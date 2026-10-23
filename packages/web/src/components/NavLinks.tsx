@@ -20,6 +20,11 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
         </NavLink>
       </li>
       <li>
+        <NavLink to="/runs" onClick={onNavigate}>
+          Runs
+        </NavLink>
+      </li>
+      <li>
         <NavLink to="/decisions" onClick={onNavigate}>
           Decisions
         </NavLink>

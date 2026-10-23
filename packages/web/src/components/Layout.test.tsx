@@ -12,7 +12,7 @@ describe("layout", () => {
     renderApp(fakeClient());
     const side = screen.getByRole("navigation", { name: "Main" });
     expect(screen.getAllByText("Watch Tower").length).toBeGreaterThan(0);
-    for (const name of [/inbox/i, /decisions/i, /agents/i]) {
+    for (const name of [/inbox/i, /runs/i, /decisions/i, /agents/i]) {
       expect(within(side).getByRole("link", { name })).toBeInTheDocument();
     }
   });

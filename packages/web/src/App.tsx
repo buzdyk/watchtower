@@ -5,6 +5,7 @@ import { AgentsPage } from "./pages/AgentsPage.tsx";
 import { DecisionsPage } from "./pages/DecisionsPage.tsx";
 import { InboxPage } from "./pages/InboxPage.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
+import { RunsPage } from "./pages/RunsPage.tsx";
 
 export function App() {
   return (
@@ -12,6 +13,7 @@ export function App() {
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<InboxPage />} />
+          <Route path="runs" element={<RunsPage />} />
           <Route path="decisions" element={<DecisionsPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="*" element={<NotFoundPage />} />

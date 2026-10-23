@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+import { useLocation } from "react-router";
 import type { Session } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -8,6 +10,7 @@ import { REFRESH_MS, usePolling } from "../usePolling.ts";
 export function AgentsPage() {
   const client = useClient();
   const state = usePolling(() => client.sessions.list(), REFRESH_MS);
+  useScrollToHash(state.data !== undefined);
   return (
     <PageBody title="Agents" state={state} empty="No agent sessions.">
       {(sessions) => (
@@ -25,7 +28,7 @@ export function AgentsPage() {
 
 function Agent({ session }: { session: Session }) {
   return (
-    <article className="card" aria-label={`${session.issue} ${session.kind}`}>
+    <article id={session.id} className="card" aria-label={`${session.issue} ${session.kind}`}>
       <p className="card-meta">
         <IssueLink issue={session.issue} />
         <span>{session.kind}</span>
@@ -40,4 +43,17 @@ function Agent({ session }: { session: Session }) {
       </p>
     </article>
   );
+}
+
+// The cards load after the page, so the browser cannot scroll to /agents#<sessionId> by itself.
+function useScrollToHash(loaded: boolean) {
+  const { hash } = useLocation();
+  const scrolled = useRef("");
+  useEffect(() => {
+    if (!loaded || !hash || scrolled.current === hash) return;
+    const target = document.getElementById(decodeURIComponent(hash.slice(1)));
+    if (!target) return;
+    scrolled.current = hash;
+    target.scrollIntoView?.({ block: "start" });
+  }, [loaded, hash]);
 }

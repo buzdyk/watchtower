@@ -1,0 +1,177 @@
+import { act, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiRequestError } from "@watchtower/contract";
+import { run, session } from "../test/fixtures.ts";
+import { fakeClient, renderApp } from "../test/render.tsx";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const keyField = () => screen.getByRole("textbox", { name: "Issue key" });
+const start = () => screen.getByRole("button", { name: "Start run" });
+
+describe("runs form", () => {
+  it("trims and upper-cases the key, sends the run, clears the key and shows the run at once", async () => {
+    const user = userEvent.setup();
+    const created = run({ id: "r9", issue: "WT-40", kind: null, mode: "interactive" });
+    const client = fakeClient({ createRun: async () => created });
+    renderApp(client, "/runs");
+    await screen.findByText("No runs yet.");
+
+    await user.type(keyField(), "  wt-40 ");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Mode" }), "Interactive");
+    expect(screen.getByRole("combobox", { name: "Kind" })).toHaveDisplayValue("From status");
+    await user.click(start());
+
+    expect(client.runs.create).toHaveBeenCalledWith({ issue: "WT-40", kind: null, mode: "interactive" });
+    expect(await screen.findByRole("article", { name: "WT-40 from status" })).toBeInTheDocument();
+    expect(keyField()).toHaveValue("");
+    expect(client.runs.list).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the chosen kind with the autonomous mode by default", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ createRun: async () => run() });
+    renderApp(client, "/runs");
+    await user.type(keyField(), "WT-12");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Kind" }), "Implementation");
+    await user.click(start());
+    expect(client.runs.create).toHaveBeenCalledWith({ issue: "WT-12", kind: "implementation", mode: "autonomous" });
+  });
+
+  it("shows the message next to an invalid key and sends nothing", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient();
+    renderApp(client, "/runs");
+    await user.type(keyField(), "WT 12");
+    await user.click(start());
+
+    expect(keyField()).toBeInvalid();
+    expect(keyField()).toHaveAccessibleDescription("Linear issue key, for example WT-12");
+    expect(client.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("shows the API message on a 409 and keeps the key", async () => {
+    const user = userEvent.setup();
+    const message = "issue WT-12 already has a queued or running run";
+    renderApp(
+      fakeClient({ createRun: () => Promise.reject(new ApiRequestError(409, { error: message })) }),
+      "/runs",
+    );
+    await user.type(keyField(), "WT-12");
+    await user.click(start());
+
+    const form = screen.getByRole("form", { name: "Start a run" });
+    expect(await within(form).findByRole("alert")).toHaveTextContent(message);
+    expect(keyField()).toHaveValue("WT-12");
+  });
+});
+
+describe("runs list", () => {
+  it("shows each status with its time, links and error, newest first", async () => {
+    const sessionId = "s7";
+    renderApp(
+      fakeClient({
+        runs: async () => [
+          run({ id: "q", issue: "WT-1", createdAt: minutesAgo(2) }),
+          run({
+            id: "r",
+            issue: "WT-2",
+            kind: "implementation",
+            status: "running",
+            sessionId,
+            createdAt: minutesAgo(10),
+            claimedAt: minutesAgo(3),
+          }),
+          run({
+            id: "d",
+            issue: "WT-3",
+            kind: null,
+            mode: "interactive",
+            status: "done",
+            sessionId: "s8",
+            prUrl: "https://github.com/acme/repo/pull/5",
+            createdAt: "2026-10-20T09:00:00.000Z",
+            claimedAt: "2026-10-20T10:00:00.000Z",
+            updatedAt: "2026-10-20T10:42:00.000Z",
+          }),
+          run({
+            id: "f",
+            issue: "WT-4",
+            status: "failed",
+            error: "worktree already exists",
+            createdAt: "2026-10-19T09:00:00.000Z",
+            claimedAt: "2026-10-19T09:00:00.000Z",
+            updatedAt: "2026-10-19T09:00:30.000Z",
+          }),
+        ],
+      }),
+      "/runs",
+    );
+
+    const cards = await screen.findAllByRole("article");
+    expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual([
+      "WT-1 scoping",
+      "WT-2 implementation",
+      "WT-3 from status",
+      "WT-4 scoping",
+    ]);
+    const [queued, running, done, failed] = cards as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+
+    expect(within(queued).getByText("queued")).toBeInTheDocument();
+    expect(within(queued).getByText("autonomous")).toBeInTheDocument();
+    expect(within(queued).getByText(/^Queued for 2m/)).toBeInTheDocument();
+    expect(within(queued).queryByRole("link", { name: "Session" })).not.toBeInTheDocument();
+    expect(within(queued).getByRole("link", { name: "WT-1" })).toHaveAttribute(
+      "href",
+      "https://linear.app/vibegarage/issue/WT-1",
+    );
+
+    expect(within(running).getByText("running")).toBeInTheDocument();
+    expect(within(running).getByText(/^Running for 3m/)).toBeInTheDocument();
+    expect(within(running).getByRole("link", { name: "Session" })).toHaveAttribute("href", `/agents#${sessionId}`);
+
+    expect(within(done).getByText("done")).toBeInTheDocument();
+    expect(within(done).getByText("interactive")).toBeInTheDocument();
+    expect(within(done).getByText("Ran for 42m 0s")).toBeInTheDocument();
+    const pr = within(done).getByRole("link", { name: "Pull request" });
+    expect(pr).toHaveAttribute("href", "https://github.com/acme/repo/pull/5");
+    expect(pr).toHaveAttribute("target", "_blank");
+
+    expect(within(failed).getByText("failed")).toBeInTheDocument();
+    expect(within(failed).getByText("Failed after 30s")).toBeInTheDocument();
+    expect(within(failed).getByText("worktree already exists")).toBeInTheDocument();
+  });
+
+  it("opens the session on the agents page", async () => {
+    const user = userEvent.setup();
+    renderApp(
+      fakeClient({
+        runs: async () => [run({ status: "running", sessionId: "s1", claimedAt: minutesAgo(1) })],
+        sessions: async () => [session()],
+      }),
+      "/runs",
+    );
+    await user.click(await screen.findByRole("link", { name: "Session" }));
+    expect(await screen.findByRole("article", { name: "WT-12 scoping" })).toHaveAttribute("id", "s1");
+  });
+
+  it("refreshes every 5 seconds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const client = fakeClient({ runs: async () => [run()] });
+    renderApp(client, "/runs");
+    await screen.findByRole("article");
+    expect(client.runs.list).toHaveBeenCalledTimes(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(client.runs.list).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the error state", async () => {
+    renderApp(fakeClient({ runs: () => Promise.reject(new Error("HTTP 500")) }), "/runs");
+    expect(await screen.findByText("Could not load: HTTP 500")).toBeInTheDocument();
+  });
+});

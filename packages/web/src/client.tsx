@@ -5,6 +5,7 @@ import type { Client } from "@watchtower/contract";
 export type WebClient = {
   questions: Pick<Client["questions"], "list" | "answer">;
   sessions: Pick<Client["sessions"], "list">;
+  runs: Pick<Client["runs"], "create" | "list">;
 };
 
 const ClientContext = createContext<WebClient | null>(null);

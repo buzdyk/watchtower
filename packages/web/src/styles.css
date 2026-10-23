@@ -331,7 +331,8 @@ a {
   color: var(--text);
 }
 
-.heartbeat {
+.heartbeat,
+.run-time {
   margin: 0;
   font-size: 0.875rem;
   color: var(--muted);
@@ -355,7 +356,8 @@ a {
   background: var(--accent-soft);
 }
 
-.badge-waiting {
+.badge-waiting,
+.badge-queued {
   color: var(--warn-text);
   background: var(--warn-soft);
 }
@@ -462,4 +464,67 @@ button.primary:disabled {
 
 .facts dd {
   margin: 0;
+}
+
+/* Runs */
+
+.run-form {
+  margin-bottom: var(--space-5);
+}
+
+.run-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-3) var(--space-4);
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.field {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.field input,
+.field select {
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  font-size: 1rem;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.field input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.field-error,
+.run-error {
+  color: var(--danger);
+}
+
+.run-form .state-error {
+  margin: var(--space-3) 0 0;
+}
+
+.run-error {
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+}
+
+.run-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: var(--space-2) 0 0;
+  font-size: 0.875rem;
 }
