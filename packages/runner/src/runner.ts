@@ -4,15 +4,21 @@ import {
   type Options,
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { Client, Session, SessionKind, Wakeup } from "@watchtower/contract";
-import { resumePrompt, SYSTEM_APPEND } from "./prompts.ts";
+import type { Client, Run, RunKind, Session, SessionKind, Wakeup } from "@watchtower/contract";
+import type { LinearPort } from "./linear.ts";
+import { issuePrompt, resumePrompt, SYSTEM_APPEND } from "./prompts.ts";
 import { ASK_QUESTION, createToolset } from "./tools.ts";
+import type { WorktreePort } from "./worktree.ts";
 
 export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
 
 export type RunnerDeps = {
   client: Client;
   query: QueryFn;
+  linear: LinearPort;
+  worktrees: WorktreePort;
+  // The most runs in progress at a time.
+  maxRuns?: number;
   toolset?: typeof createToolset;
   heartbeatMs?: number;
   pollMs?: number;
@@ -24,6 +30,8 @@ export type StartInput = {
   kind: SessionKind;
   prompt: string;
   cwd: string;
+  // The run that asked for the session.
+  run?: { id: string; branch: string };
 };
 
 export type Outcome = "done" | "waiting" | "failed";
@@ -31,9 +39,17 @@ export type Outcome = "done" | "waiting" | "failed";
 const SERVER = "watchtower";
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
 
+const KIND_FOR_STATUS: Record<string, RunKind> = {
+  Scoping: "scoping",
+  Todo: "implementation",
+};
+
 export function createRunner({
   client,
   query,
+  linear,
+  worktrees,
+  maxRuns = 2,
   toolset = createToolset,
   heartbeatMs = 30_000,
   pollMs = 5_000,
@@ -41,10 +57,72 @@ export function createRunner({
 }: RunnerDeps) {
   const active = new Map<string, Promise<Outcome>>();
   const controllers = new Set<AbortController>();
+  // Issue key to the work on its run. One run for each issue at a time.
+  const working = new Map<string, Promise<void>>();
+  // Session ID to run ID, for the runs this process started.
+  const sessionRuns = new Map<string, string>();
 
-  async function startSession({ issue, kind, prompt, cwd }: StartInput): Promise<Outcome> {
+  async function startSession({ issue, kind, prompt, cwd, run: r }: StartInput): Promise<Outcome> {
     const session = await client.sessions.create({ issue, kind, worktree: cwd });
+    if (r) {
+      await client.runs.update(r.id, { sessionId: session.id, worktree: cwd, branch: r.branch });
+      sessionRuns.set(session.id, r.id);
+    }
     return exclusive(session.id, () => run(session, prompt, cwd));
+  }
+
+  async function work(r: Run): Promise<void> {
+    try {
+      const issue = await linear.getIssue(r.issue);
+      const kind = r.kind ?? KIND_FOR_STATUS[issue.status];
+      if (!kind) {
+        throw new Error(
+          `${issue.key} has status ${issue.status || "unknown"}. Only Scoping and Todo give a run kind. Choose the kind for the run.`,
+        );
+      }
+      const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
+      if (kind === "implementation" && issue.status !== "In Progress") {
+        await linear.setStatus(issue.key, "In Progress");
+      }
+      await startSession({
+        issue: issue.key,
+        kind,
+        prompt: issuePrompt(kind, issue),
+        cwd,
+        run: { id: r.id, branch: issue.branch },
+      });
+    } catch (err) {
+      await client.runs.update(r.id, { status: "failed", error: message(err) });
+    }
+  }
+
+  async function claim(): Promise<void> {
+    while (working.size < maxRuns) {
+      const r = await client.runs.claim();
+      if (!r) return;
+      if (working.has(r.issue)) {
+        await client.runs.update(r.id, {
+          status: "failed",
+          error: `${r.issue} already has a run in progress in this runner.`,
+        });
+        continue;
+      }
+      const task = work(r)
+        .catch((err) => log(`run ${r.id}: ${err}`))
+        .finally(() => working.delete(r.issue));
+      working.set(r.issue, task);
+    }
+  }
+
+  // Sets the run of the session to the outcome. A waiting session keeps its run running.
+  async function endRun(sessionId: string, outcome: Outcome, error: string | null): Promise<void> {
+    if (outcome === "waiting") return;
+    const runId =
+      sessionRuns.get(sessionId) ??
+      (await client.runs.list()).find((r) => r.sessionId === sessionId && r.status === "running")?.id;
+    if (!runId) return;
+    await client.runs.update(runId, outcome === "done" ? { status: "done" } : { status: "failed", error });
+    sessionRuns.delete(sessionId);
   }
 
   async function resume(wakeup: Wakeup): Promise<Outcome> {
@@ -70,6 +148,20 @@ export function createRunner({
     resumeId?: string,
     onStart?: () => Promise<unknown>,
   ): Promise<Outcome> {
+    const outcome = await turn(session, prompt, cwd, resumeId, onStart);
+    await endRun(session.id, outcome.outcome, outcome.error).catch((err) =>
+      log(`end run of session ${session.id}: ${err}`),
+    );
+    return outcome.outcome;
+  }
+
+  async function turn(
+    session: Session,
+    prompt: string,
+    cwd: string,
+    resumeId?: string,
+    onStart?: () => Promise<unknown>,
+  ): Promise<{ outcome: Outcome; error: string | null }> {
     const tools = toolset({ client, sessionId: session.id, issue: session.issue });
     const abortController = new AbortController();
     controllers.add(abortController);
@@ -114,13 +206,13 @@ export function createRunner({
       controllers.delete(abortController);
     }
 
-    if (tools.asked() && !abortController.signal.aborted) return "waiting";
+    if (tools.asked() && !abortController.signal.aborted) return { outcome: "waiting", error: null };
     if (error) {
       await client.sessions.update(session.id, { status: "failed", summary: error });
-      return "failed";
+      return { outcome: "failed", error };
     }
     await client.sessions.update(session.id, { status: "done" });
-    return "done";
+    return { outcome: "done", error: null };
   }
 
   function exclusive(sessionId: string, task: () => Promise<Outcome>): Promise<Outcome> {
@@ -141,12 +233,15 @@ export function createRunner({
   async function serve(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       await poll().catch((err) => log(`poll: ${err}`));
+      if (!signal.aborted) await claim().catch((err) => log(`claim: ${err}`));
       await sleep(pollMs, signal);
     }
   }
 
   async function idle(): Promise<void> {
-    await Promise.allSettled(active.values());
+    while (active.size || working.size) {
+      await Promise.allSettled([...active.values(), ...working.values()]);
+    }
   }
 
   async function stop(): Promise<void> {
@@ -154,12 +249,16 @@ export function createRunner({
     await idle();
   }
 
-  return { startSession, poll, serve, idle, stop };
+  return { startSession, poll, claim, serve, idle, stop };
 }
 
 function resultError(message: Extract<SDKMessage, { type: "result" }>): string | null {
   if (message.subtype === "success") return message.is_error ? message.result || "error" : null;
   return message.subtype;
+}
+
+function message(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

@@ -1,10 +1,29 @@
-import type { Client, Finding, Question, Review, Wakeup } from "@watchtower/contract";
+import type { Client, Finding, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
+import type { LinearIssue } from "./linear.ts";
 
 export const SYSTEM_APPEND = [
   "You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.",
   "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
   "The run pauses after ask_question. It resumes with the answer in a new message.",
 ].join("\n");
+
+const KIND_TASK: Record<RunKind, string> = {
+  scoping: "Scope this issue: settle the open questions and write the spec. Do not write the code.",
+  implementation: "Implement this issue in this worktree. Keep to the spec in the description.",
+};
+
+// One generic prompt for each kind. Later issues give each kind its own prompt.
+export function issuePrompt(kind: RunKind, issue: LinearIssue): string {
+  return [
+    KIND_TASK[kind],
+    "",
+    `Issue: ${issue.key} ${issue.title}`,
+    `Status: ${issue.status}`,
+    `Branch: ${issue.branch}`,
+    "",
+    issue.description.trim() || "The issue has no description.",
+  ].join("\n");
+}
 
 export async function resumePrompt(client: Client, wakeup: Wakeup): Promise<string> {
   if (wakeup.reason === "question-answered") {
