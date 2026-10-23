@@ -1,0 +1,98 @@
+import { z } from "zod";
+import * as s from "./schemas.ts";
+
+// Typed client for the Watch Tower API. The web app and the runner use it; the API implements
+// the same routes. Every response is parsed, so a drift between the API and the contract fails
+// loudly at the caller.
+
+export class ApiRequestError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: s.ApiError | null,
+  ) {
+    super(body?.error ?? `HTTP ${status}`);
+    this.name = "ApiRequestError";
+  }
+}
+
+export type ClientOptions = {
+  // For example http://localhost:8100, or "/api" behind the web app's dev proxy.
+  baseUrl: string;
+  token?: string;
+  fetch?: typeof fetch;
+};
+
+export type Client = ReturnType<typeof createClient>;
+
+export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientOptions) {
+  const base = baseUrl.replace(/\/$/, "");
+
+  async function call<T extends z.ZodType>(
+    method: string,
+    path: string,
+    schema: T,
+    body?: unknown,
+  ): Promise<z.infer<T>> {
+    const headers: Record<string, string> = {};
+    if (token) headers.authorization = `Bearer ${token}`;
+    if (body !== undefined) headers["content-type"] = "application/json";
+    const res = await doFetch(`${base}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const json: unknown = await res.json().catch(() => null);
+    if (!res.ok) {
+      const parsed = s.ApiError.safeParse(json);
+      throw new ApiRequestError(res.status, parsed.success ? parsed.data : null);
+    }
+    return schema.parse(json);
+  }
+
+  const query = (params: Record<string, string | number | undefined>) => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined) q.set(k, String(v));
+    const str = q.toString();
+    return str ? `?${str}` : "";
+  };
+
+  const id = (value: string) => encodeURIComponent(value);
+
+  return {
+    sessions: {
+      create: (input: s.CreateSession) => call("POST", "/sessions", s.Session, input),
+      list: (params: { status?: s.SessionStatus } = {}) =>
+        call("GET", `/sessions${query(params)}`, z.array(s.Session)),
+      get: (sessionId: string) => call("GET", `/sessions/${id(sessionId)}`, s.Session),
+      update: (sessionId: string, input: s.UpdateSession) =>
+        call("PATCH", `/sessions/${id(sessionId)}`, s.Session, input),
+      heartbeat: (sessionId: string) =>
+        call("POST", `/sessions/${id(sessionId)}/heartbeat`, s.Session),
+    },
+    questions: {
+      create: (input: s.CreateQuestion) => call("POST", "/questions", s.Question, input),
+      list: (params: { status?: s.QuestionStatus; issue?: string } = {}) =>
+        call("GET", `/questions${query(params)}`, z.array(s.Question)),
+      get: (questionId: string) => call("GET", `/questions/${id(questionId)}`, s.Question),
+      answer: (questionId: string, input: s.AnswerQuestion) =>
+        call("POST", `/questions/${id(questionId)}/answer`, s.Question, input),
+    },
+    reviews: {
+      create: (input: s.CreateReview) => call("POST", "/reviews", s.Review, input),
+      list: (params: { repo?: string; pr?: number } = {}) =>
+        call("GET", `/reviews${query(params)}`, z.array(s.Review)),
+      get: (reviewId: string) => call("GET", `/reviews/${id(reviewId)}`, s.Review),
+      addFinding: (reviewId: string, input: s.CreateFinding) =>
+        call("POST", `/reviews/${id(reviewId)}/findings`, s.Finding, input),
+    },
+    findings: {
+      get: (findingId: string) => call("GET", `/findings/${id(findingId)}`, s.Finding),
+      answer: (findingId: string, input: s.CreateFindingAnswer) =>
+        call("POST", `/findings/${id(findingId)}/answers`, s.Finding, input),
+    },
+    wakeups: {
+      pending: () => call("GET", "/wakeups", z.array(s.Wakeup)),
+      ack: (wakeupId: string) => call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup),
+    },
+  };
+}

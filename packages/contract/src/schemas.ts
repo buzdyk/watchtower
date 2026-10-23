@@ -1,0 +1,234 @@
+import { z } from "zod";
+
+// Payload shapes shared by the API, the `watchtower` agent tools and the web app (ADR 0004, ADR 0005).
+// A change here is a change to all three.
+
+export const Id = z.string().min(1);
+export const Timestamp = z.string().datetime();
+export const IssueKey = z.string().regex(/^[A-Z]+-\d+$/, "Linear issue key, for example WT-12");
+
+// --- Sessions ----------------------------------------------------------------
+
+export const SessionKind = z.enum(["scoping", "implementation", "review"]);
+export const SessionStatus = z.enum(["running", "waiting", "done", "failed"]);
+
+export const Session = z.object({
+  id: Id,
+  issue: IssueKey,
+  kind: SessionKind,
+  status: SessionStatus,
+  worktree: z.string().nullable(),
+  // What the agent is doing now, in one line. Shown in the agents view.
+  summary: z.string().nullable(),
+  // The Agent SDK session ID. Known after the first message of the run.
+  sdkSessionId: z.string().nullable(),
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+  lastHeartbeatAt: Timestamp,
+});
+
+export const CreateSession = z.object({
+  issue: IssueKey,
+  kind: SessionKind,
+  worktree: z.string().nullable().default(null),
+  summary: z.string().nullable().default(null),
+});
+
+export const UpdateSession = z
+  .object({
+    status: SessionStatus,
+    summary: z.string().nullable(),
+    sdkSessionId: z.string().nullable(),
+  })
+  .partial();
+
+// --- Questions ---------------------------------------------------------------
+
+export const QuestionOption = z.object({
+  key: z.string().min(1),
+  label: z.string().min(1),
+  description: z.string().nullable().default(null),
+});
+
+export const Answer = z.object({
+  // The chosen option, or null for a free-text answer.
+  optionKey: z.string().nullable(),
+  text: z.string().nullable(),
+  answeredBy: z.string(),
+  answeredAt: Timestamp,
+});
+
+export const QuestionStatus = z.enum(["open", "answered"]);
+
+export const Question = z.object({
+  id: Id,
+  sessionId: Id,
+  issue: IssueKey,
+  question: z.string(),
+  options: z.array(QuestionOption),
+  // Key of the recommended option.
+  recommendation: z.string(),
+  context: z.string(),
+  status: QuestionStatus,
+  answer: Answer.nullable(),
+  adr: z.string().nullable(),
+  createdAt: Timestamp,
+});
+
+export const CreateQuestion = z
+  .object({
+    sessionId: Id,
+    issue: IssueKey,
+    question: z.string().min(1),
+    options: z.array(QuestionOption).min(2),
+    recommendation: z.string().min(1),
+    context: z.string().default(""),
+  })
+  .refine((q) => q.options.some((o) => o.key === q.recommendation), {
+    message: "recommendation must be the key of one of the options",
+    path: ["recommendation"],
+  })
+  .refine((q) => new Set(q.options.map((o) => o.key)).size === q.options.length, {
+    message: "option keys must be unique",
+    path: ["options"],
+  });
+
+export const AnswerQuestion = z
+  .object({
+    optionKey: z.string().nullable().default(null),
+    text: z.string().nullable().default(null),
+  })
+  .refine((a) => a.optionKey !== null || (a.text !== null && a.text.trim() !== ""), {
+    message: "give an option or a text",
+  });
+
+// --- Reviews -----------------------------------------------------------------
+
+export const Severity = z.enum(["blocking", "non-blocking"]);
+export const Side = z.enum(["LEFT", "RIGHT"]);
+export const Triage = z.enum(["fix", "answer", "file"]);
+
+export const FindingAnswer = z.object({
+  id: Id,
+  findingId: Id,
+  triage: Triage,
+  body: z.string(),
+  // fix: the commit and the pinning test.
+  fixedIn: z.string().nullable(),
+  pinningTest: z.string().nullable(),
+  // file: the linked issue.
+  linkedIssue: IssueKey.nullable(),
+  authorSessionId: Id,
+  createdAt: Timestamp,
+});
+
+export const CreateFindingAnswer = z
+  .object({
+    triage: Triage,
+    body: z.string().min(1),
+    fixedIn: z.string().nullable().default(null),
+    pinningTest: z.string().nullable().default(null),
+    linkedIssue: IssueKey.nullable().default(null),
+    authorSessionId: Id,
+  })
+  .refine((a) => a.triage !== "fix" || (a.fixedIn !== null && a.pinningTest !== null), {
+    message: "a fix needs fixedIn and pinningTest",
+  })
+  .refine((a) => a.triage !== "file" || a.linkedIssue !== null, {
+    message: "a filed finding needs linkedIssue",
+  });
+
+export const FindingStatus = z.enum(["open", "answered"]);
+
+export const Finding = z.object({
+  id: Id,
+  reviewId: Id,
+  // B1, B2 for blocking; N1, N2 for non-blocking.
+  label: z.string().regex(/^[BN]\d+$/),
+  severity: Severity,
+  path: z.string(),
+  line: z.number().int().positive(),
+  endLine: z.number().int().positive().nullable(),
+  side: Side,
+  scenario: z.string(),
+  fix: z.string(),
+  pinningTest: z.string().nullable(),
+  status: FindingStatus,
+  answers: z.array(FindingAnswer),
+  createdAt: Timestamp,
+});
+
+export const CreateFinding = z.object({
+  label: z.string().regex(/^[BN]\d+$/),
+  severity: Severity,
+  path: z.string().min(1),
+  line: z.number().int().positive(),
+  endLine: z.number().int().positive().nullable().default(null),
+  side: Side.default("RIGHT"),
+  scenario: z.string().min(1),
+  fix: z.string().min(1),
+  pinningTest: z.string().nullable().default(null),
+});
+
+export const Review = z.object({
+  id: Id,
+  repo: z.string().regex(/^[^/\s]+\/[^/\s]+$/, "owner/name"),
+  pr: z.number().int().positive(),
+  headSha: z.string().regex(/^[0-9a-f]{7,40}$/),
+  reviewerSessionId: Id,
+  findings: z.array(Finding),
+  createdAt: Timestamp,
+});
+
+export const CreateReview = z.object({
+  repo: Review.shape.repo,
+  pr: Review.shape.pr,
+  headSha: Review.shape.headSha,
+  reviewerSessionId: Id,
+});
+
+// --- Wakeups -----------------------------------------------------------------
+
+// The one resume signal (ADR 0004): an answered question, or a review round where every
+// finding has an answer. The runner reads pending wakeups and resumes the session.
+export const WakeupReason = z.enum(["question-answered", "review-answered"]);
+
+export const Wakeup = z.object({
+  id: Id,
+  sessionId: Id,
+  reason: WakeupReason,
+  // The answered question or the answered review.
+  refId: Id,
+  createdAt: Timestamp,
+});
+
+// --- Errors ------------------------------------------------------------------
+
+export const ApiError = z.object({
+  error: z.string(),
+  issues: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
+});
+
+export type Session = z.infer<typeof Session>;
+export type SessionKind = z.infer<typeof SessionKind>;
+export type SessionStatus = z.infer<typeof SessionStatus>;
+export type CreateSession = z.input<typeof CreateSession>;
+export type UpdateSession = z.input<typeof UpdateSession>;
+export type QuestionOption = z.infer<typeof QuestionOption>;
+export type Answer = z.infer<typeof Answer>;
+export type Question = z.infer<typeof Question>;
+export type QuestionStatus = z.infer<typeof QuestionStatus>;
+export type CreateQuestion = z.input<typeof CreateQuestion>;
+export type AnswerQuestion = z.input<typeof AnswerQuestion>;
+export type Severity = z.infer<typeof Severity>;
+export type Side = z.infer<typeof Side>;
+export type Triage = z.infer<typeof Triage>;
+export type FindingAnswer = z.infer<typeof FindingAnswer>;
+export type CreateFindingAnswer = z.input<typeof CreateFindingAnswer>;
+export type Finding = z.infer<typeof Finding>;
+export type CreateFinding = z.input<typeof CreateFinding>;
+export type Review = z.infer<typeof Review>;
+export type CreateReview = z.input<typeof CreateReview>;
+export type Wakeup = z.infer<typeof Wakeup>;
+export type WakeupReason = z.infer<typeof WakeupReason>;
+export type ApiError = z.infer<typeof ApiError>;
