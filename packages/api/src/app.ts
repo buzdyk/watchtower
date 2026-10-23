@@ -5,6 +5,7 @@ import { HttpError } from "./http.ts";
 import { findingRoutes } from "./routes/findings.ts";
 import { questionRoutes } from "./routes/questions.ts";
 import { reviewRoutes } from "./routes/reviews.ts";
+import { runRoutes } from "./routes/runs.ts";
 import { sessionRoutes } from "./routes/sessions.ts";
 import { wakeupRoutes } from "./routes/wakeups.ts";
 
@@ -22,6 +23,7 @@ export function createApp({ db, token }: AppOptions) {
   app.route("/reviews", reviewRoutes(db));
   app.route("/findings", findingRoutes(db));
   app.route("/wakeups", wakeupRoutes(db));
+  app.route("/runs", runRoutes(db));
 
   app.notFound((c) => c.json({ error: "not found" }, 404));
   app.onError((err, c) => {

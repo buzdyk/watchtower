@@ -1,8 +1,12 @@
-import { index, integer, sqliteTable, text, unique } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { index, integer, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type {
   Finding,
   QuestionOption,
   QuestionStatus,
+  RunKind,
+  RunMode,
+  RunStatus,
   SessionKind,
   SessionStatus,
   Severity,
@@ -119,4 +123,30 @@ export const wakeups = sqliteTable(
     ackedAt: text("acked_at"),
   },
   (t) => [index("wakeups_acked_idx").on(t.ackedAt)],
+);
+
+export const runs = sqliteTable(
+  "runs",
+  {
+    id: text("id").primaryKey(),
+    issue: text("issue").notNull(),
+    kind: text("kind").$type<RunKind>(),
+    mode: text("mode").$type<RunMode>().notNull(),
+    status: text("status").$type<RunStatus>().notNull(),
+    sessionId: text("session_id").references(() => sessions.id),
+    worktree: text("worktree"),
+    branch: text("branch"),
+    prUrl: text("pr_url"),
+    error: text("error"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    claimedAt: text("claimed_at"),
+  },
+  (t) => [
+    index("runs_status_idx").on(t.status),
+    // At most one queued or running run for an issue.
+    uniqueIndex("runs_active_issue_unique")
+      .on(t.issue)
+      .where(sql`${t.status} in ('queued', 'running')`),
+  ],
 );

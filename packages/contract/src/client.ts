@@ -27,12 +27,8 @@ export type Client = ReturnType<typeof createClient>;
 export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientOptions) {
   const base = baseUrl.replace(/\/$/, "");
 
-  async function call<T extends z.ZodType>(
-    method: string,
-    path: string,
-    schema: T,
-    body?: unknown,
-  ): Promise<z.infer<T>> {
+  // Returns the parsed JSON body, or undefined for a 204 response.
+  async function request(method: string, path: string, body?: unknown): Promise<unknown> {
     const headers: Record<string, string> = {};
     if (token) headers.authorization = `Bearer ${token}`;
     if (body !== undefined) headers["content-type"] = "application/json";
@@ -41,12 +37,33 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    if (res.status === 204) return undefined;
     const json: unknown = await res.json().catch(() => null);
     if (!res.ok) {
       const parsed = s.ApiError.safeParse(json);
       throw new ApiRequestError(res.status, parsed.success ? parsed.data : null);
     }
-    return schema.parse(json);
+    return json;
+  }
+
+  async function call<T extends z.ZodType>(
+    method: string,
+    path: string,
+    schema: T,
+    body?: unknown,
+  ): Promise<z.infer<T>> {
+    return schema.parse(await request(method, path, body));
+  }
+
+  // For a route that answers 204 when it has nothing to return.
+  async function callOrNull<T extends z.ZodType>(
+    method: string,
+    path: string,
+    schema: T,
+    body?: unknown,
+  ): Promise<z.infer<T> | null> {
+    const json = await request(method, path, body);
+    return json === undefined ? null : schema.parse(json);
   }
 
   const query = (params: Record<string, string | number | undefined>) => {
@@ -89,6 +106,15 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       get: (findingId: string) => call("GET", `/findings/${id(findingId)}`, s.Finding),
       answer: (findingId: string, input: s.CreateFindingAnswer) =>
         call("POST", `/findings/${id(findingId)}/answers`, s.Finding, input),
+    },
+    runs: {
+      create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),
+      list: () => call("GET", "/runs", z.array(s.Run)),
+      get: (runId: string) => call("GET", `/runs/${id(runId)}`, s.Run),
+      // The oldest queued run, now running. Null when no run is queued.
+      claim: () => callOrNull("POST", "/runs/claim", s.Run),
+      update: (runId: string, input: s.UpdateRun) =>
+        call("PATCH", `/runs/${id(runId)}`, s.Run, input),
     },
     wakeups: {
       pending: () => call("GET", "/wakeups", z.array(s.Wakeup)),

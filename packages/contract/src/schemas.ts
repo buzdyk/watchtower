@@ -202,6 +202,49 @@ export const Wakeup = z.object({
   createdAt: Timestamp,
 });
 
+// --- Runs --------------------------------------------------------------------
+
+// A run is one request to work on a Linear issue. The web app creates it. The runner claims it,
+// starts a session and reports back on the run.
+export const RunKind = z.enum(["scoping", "implementation"]);
+export const RunMode = z.enum(["interactive", "autonomous"]);
+export const RunStatus = z.enum(["queued", "running", "done", "failed"]);
+
+export const Run = z.object({
+  id: Id,
+  issue: IssueKey,
+  // Null: the runner picks the kind from the Linear status of the issue.
+  kind: RunKind.nullable(),
+  mode: RunMode,
+  status: RunStatus,
+  sessionId: Id.nullable(),
+  worktree: z.string().nullable(),
+  branch: z.string().nullable(),
+  prUrl: z.string().url().nullable(),
+  error: z.string().nullable(),
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+  // When the runner claimed the run.
+  claimedAt: Timestamp.nullable(),
+});
+
+export const CreateRun = z.object({
+  issue: IssueKey,
+  kind: RunKind.nullable().default(null),
+  mode: RunMode.default("autonomous"),
+});
+
+export const UpdateRun = z
+  .object({
+    status: RunStatus,
+    sessionId: Id.nullable(),
+    worktree: z.string().nullable(),
+    branch: z.string().nullable(),
+    prUrl: z.string().url().nullable(),
+    error: z.string().nullable(),
+  })
+  .partial();
+
 // --- Errors ------------------------------------------------------------------
 
 export const ApiError = z.object({
@@ -231,4 +274,10 @@ export type Review = z.infer<typeof Review>;
 export type CreateReview = z.input<typeof CreateReview>;
 export type Wakeup = z.infer<typeof Wakeup>;
 export type WakeupReason = z.infer<typeof WakeupReason>;
+export type Run = z.infer<typeof Run>;
+export type RunKind = z.infer<typeof RunKind>;
+export type RunMode = z.infer<typeof RunMode>;
+export type RunStatus = z.infer<typeof RunStatus>;
+export type CreateRun = z.input<typeof CreateRun>;
+export type UpdateRun = z.input<typeof UpdateRun>;
 export type ApiError = z.infer<typeof ApiError>;

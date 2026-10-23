@@ -16,7 +16,7 @@ export function setup({ token = TOKEN }: { token?: string } = {}) {
       headers,
       body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
     });
-    return { status: res.status, body: (await res.json()) as any };
+    return { status: res.status, body: (res.status === 204 ? null : await res.json()) as any };
   }
 
   const client = createClient({
@@ -62,3 +62,5 @@ export const answerInput = (authorSessionId: string) => ({
   body: "This is intended.",
   authorSessionId,
 });
+
+export const runInput = { issue: "WT-1" } as const;
