@@ -292,6 +292,73 @@ describe("issue tools", () => {
   });
 });
 
+const spec = [
+  "## What",
+  "Store the runs.",
+  "## Scope",
+  "The API.",
+  "## Done when",
+  "Tests pass.",
+  "## Open",
+  "None.",
+].join("\n");
+
+function scopingSetup() {
+  const { client } = fakeClient();
+  const linear = fakeLinear();
+  const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12", scoping: { linear } });
+  const call = (name: string, args: Record<string, unknown>) =>
+    toolset.tools.find((t) => t.name === name)!.handler(args, {});
+  return { linear, toolset, call, names: toolset.tools.map((t) => t.name) };
+}
+
+describe("scoping tools", () => {
+  it("give write_spec only to a scoping toolset", () => {
+    expect(setup().toolset.tools.map((t) => t.name)).not.toContain("write_spec");
+    expect(scopingSetup().names).toContain("write_spec");
+    expect(scopingSetup().names).not.toContain("open_pr");
+  });
+
+  it("write_spec keeps the old description, writes the spec, moves the issue to Todo and ends the session", async () => {
+    const { linear, toolset, call } = scopingSetup();
+    expect(toolset.wroteSpec()).toBe(false);
+    const res = await call("write_spec", { spec: `${spec}
+` });
+    expect(res.isError).toBeUndefined();
+    expect(linear.comment).toHaveBeenCalledWith(
+      "WT-12",
+      "Description before scoping:\n\nKeep each run in SQLite.",
+    );
+    expect(linear.setDescription).toHaveBeenCalledWith("WT-12", spec);
+    expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "Todo");
+    expect(linear.comment.mock.invocationCallOrder[0]).toBeLessThan(
+      linear.setDescription.mock.invocationCallOrder[0]!,
+    );
+    expect(toolset.wroteSpec()).toBe(true);
+  });
+
+  it("write_spec rejects a spec without a section and changes nothing", async () => {
+    const { linear, toolset, call } = scopingSetup();
+    const res = await call("write_spec", { spec: spec.replace("## Open\nNone.", "") });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain('The spec has no "## Open" section.');
+    expect(linear.comment).not.toHaveBeenCalled();
+    expect(linear.setDescription).not.toHaveBeenCalled();
+    expect(toolset.wroteSpec()).toBe(false);
+  });
+
+  it("write_spec returns the error when Linear fails after the comment, and keeps the comment", async () => {
+    const { linear, toolset, call } = scopingSetup();
+    linear.setDescription.mockRejectedValueOnce(new Error("Linear did not change the description of WT-12."));
+    const res = await call("write_spec", { spec });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toBe("Linear did not change the description of WT-12.");
+    expect(linear.comment).toHaveBeenCalledTimes(1);
+    expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(toolset.wroteSpec()).toBe(false);
+  });
+});
+
 describe("prTitle", () => {
   it.each([
     ["Store the runs", "WT-12: Store the runs"],

@@ -32,14 +32,25 @@ describe("runs form", () => {
     expect(client.runs.list).toHaveBeenCalledTimes(1);
   });
 
-  it("sends the chosen kind with the autonomous mode by default", async () => {
+  it("sends the autonomous mode when chosen", async () => {
     const user = userEvent.setup();
     const client = fakeClient({ createRun: async () => run() });
     renderApp(client, "/runs");
     await user.type(keyField(), "WT-12");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Mode" }), "Autonomous");
+    await user.click(start());
+    expect(client.runs.create).toHaveBeenCalledWith({ issue: "WT-12", kind: null, mode: "autonomous" });
+  });
+
+  it("sends the chosen kind with the mode from the kind by default", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ createRun: async () => run() });
+    renderApp(client, "/runs");
+    await user.type(keyField(), "WT-12");
+    expect(screen.getByRole("combobox", { name: "Mode" })).toHaveDisplayValue("From kind");
     await user.selectOptions(screen.getByRole("combobox", { name: "Kind" }), "Implementation");
     await user.click(start());
-    expect(client.runs.create).toHaveBeenCalledWith({ issue: "WT-12", kind: "implementation", mode: "autonomous" });
+    expect(client.runs.create).toHaveBeenCalledWith({ issue: "WT-12", kind: "implementation", mode: null });
   });
 
   it("shows the message next to an invalid key and sends nothing", async () => {
@@ -76,7 +87,7 @@ describe("runs list", () => {
     renderApp(
       fakeClient({
         runs: async () => [
-          run({ id: "q", issue: "WT-1", createdAt: minutesAgo(2) }),
+          run({ id: "q", issue: "WT-1", mode: null, createdAt: minutesAgo(2) }),
           run({
             id: "r",
             issue: "WT-2",
@@ -122,7 +133,8 @@ describe("runs list", () => {
     const [queued, running, done, failed] = cards as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
 
     expect(within(queued).getByText("queued")).toBeInTheDocument();
-    expect(within(queued).getByText("autonomous")).toBeInTheDocument();
+    expect(within(queued).getByText("from kind")).toBeInTheDocument();
+    expect(within(running).getByText("autonomous")).toBeInTheDocument();
     expect(within(queued).getByText(/^Queued for 2m/)).toBeInTheDocument();
     expect(within(queued).queryByRole("link", { name: "Session" })).not.toBeInTheDocument();
     expect(within(queued).getByRole("link", { name: "WT-1" })).toHaveAttribute(

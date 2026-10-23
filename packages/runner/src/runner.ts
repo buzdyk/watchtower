@@ -11,6 +11,7 @@ import { HAND_BACK } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
 import { issuePrompt, resumePrompt, systemAppend } from "./prompts.ts";
 import { sessionEnv } from "./session-env.ts";
+import { WRITE_SPEC } from "./scoping-tools.ts";
 import { ASK_QUESTION, createToolset } from "./tools.ts";
 import type { WorktreePort } from "./worktree.ts";
 
@@ -39,12 +40,12 @@ export type StartInput = {
   kind: SessionKind;
   prompt: string;
   cwd: string;
-  // The run that asked for the session.
-  run?: { id: string; branch: string; mode: RunMode };
+  // The run that asked for the session. A scoping run has no worktree and no branch.
+  run?: SessionRun;
 };
 
-// What the runner knows about the run of a session.
-type SessionRun = { id: string; branch: string | null; worktree: string | null; mode: RunMode };
+// What the runner knows about the run of a session. The mode is null on a run that the runner did not resolve.
+type SessionRun = { id: string; branch: string | null; worktree: string | null; mode: RunMode | null };
 
 export type Outcome = "done" | "waiting" | "failed";
 
@@ -56,6 +57,11 @@ const KIND_FOR_STATUS: Record<string, RunKind> = {
   Scoping: "scoping",
   Todo: "implementation",
 };
+
+// The mode of a run without a mode.
+export function modeForKind(kind: SessionKind): RunMode {
+  return kind === "scoping" ? "interactive" : "autonomous";
+}
 
 export function createRunner({
   client,
@@ -81,8 +87,8 @@ export function createRunner({
   async function startSession({ issue, kind, prompt, cwd, run: r }: StartInput): Promise<Outcome> {
     const session = await client.sessions.create({ issue, kind, worktree: cwd });
     if (r) {
-      await client.runs.update(r.id, { sessionId: session.id, worktree: cwd, branch: r.branch });
-      sessionRuns.set(session.id, { id: r.id, branch: r.branch, worktree: cwd, mode: r.mode });
+      await client.runs.update(r.id, { sessionId: session.id, worktree: r.worktree, branch: r.branch });
+      sessionRuns.set(session.id, r);
     }
     return exclusive(session.id, () => run(session, prompt, cwd));
   }
@@ -96,17 +102,19 @@ export function createRunner({
           `${issue.key} has status ${issue.status || "unknown"}. Only Scoping and Todo give a run kind. Choose the kind for the run.`,
         );
       }
-      const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
-      if (kind === "implementation" && issue.status !== "In Progress") {
-        await linear.setStatus(issue.key, "In Progress");
+      const mode = r.mode ?? modeForKind(kind);
+      if (!r.mode) await client.runs.update(r.id, { mode });
+      const prompt = issuePrompt(kind, issue, mode);
+      if (kind === "scoping") {
+        const cwd = worktrees.root;
+        const run = { id: r.id, branch: null, worktree: null, mode };
+        await startSession({ issue: issue.key, kind, prompt, cwd, run });
+        return;
       }
-      await startSession({
-        issue: issue.key,
-        kind,
-        prompt: issuePrompt(kind, issue, r.mode),
-        cwd,
-        run: { id: r.id, branch: issue.branch, mode: r.mode },
-      });
+      const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
+      if (issue.status !== "In Progress") await linear.setStatus(issue.key, "In Progress");
+      const run = { id: r.id, branch: issue.branch, worktree: cwd, mode };
+      await startSession({ issue: issue.key, kind, prompt, cwd, run });
     } catch (err) {
       await client.runs.update(r.id, { status: "failed", error: message(err) });
     }
@@ -150,11 +158,15 @@ export function createRunner({
   }
 
   // The issue tools need an implementation session with a run, a branch and a worktree.
-  function workFor(session: Session, r: SessionRun | undefined): Parameters<typeof toolset>[0]["work"] {
+  function workFor(
+    session: Session,
+    r: SessionRun | undefined,
+    mode: RunMode,
+  ): Parameters<typeof toolset>[0]["work"] {
     if (session.kind !== "implementation") return undefined;
     if (!r?.branch || !r.worktree) return undefined;
     return {
-      run: { id: r.id, branch: r.branch, worktree: r.worktree, mode: r.mode },
+      run: { id: r.id, branch: r.branch, worktree: r.worktree, mode },
       linear,
       github,
       base: prBase,
@@ -200,13 +212,15 @@ export function createRunner({
   ): Promise<{ outcome: Outcome; error: string | null }> {
     const r = await runOf(session.id);
     // A session without a run is interactive.
-    const mode = r?.mode ?? "interactive";
+    const mode = r ? (r.mode ?? modeForKind(session.kind)) : "interactive";
+    const scoping = session.kind === "scoping";
     const tools = toolset({
       client,
       sessionId: session.id,
       issue: session.issue,
       mode,
-      work: workFor(session, r),
+      work: workFor(session, r, mode),
+      ...(scoping ? { scoping: { linear } } : {}),
     });
     const abortController = new AbortController();
     controllers.add(abortController);
@@ -214,6 +228,8 @@ export function createRunner({
       tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : {};
     const stopAfterHandBack: HookCallback = async () =>
       tools.handedBack() ? { continue: false, stopReason: "Handed back to Scoping." } : {};
+    const stopAfterSpec: HookCallback = async () =>
+      tools.wroteSpec() ? { continue: false, stopReason: "Spec written. The issue is in Todo." } : {};
 
     const implementing = session.kind === "implementation";
     const options: Options = {
@@ -232,12 +248,15 @@ export function createRunner({
             allowDangerouslySkipPermissions: true,
           }
         : {}),
+      // A scoping session reads the repo and writes only to Linear.
+      ...(scoping ? { tools: BASE_TOOLS } : {}),
       systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(mode) },
       hooks: {
         PreToolUse: [{ hooks: [pushGate(cwd)] }],
         PostToolUse: [
           { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
           { matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] },
+          { matcher: `mcp__${SERVER}__${WRITE_SPEC}`, hooks: [stopAfterSpec] },
         ],
       },
       ...(resumeId ? { resume: resumeId } : {}),
@@ -270,7 +289,7 @@ export function createRunner({
     }
 
     if (tools.asked() && !abortController.signal.aborted) return { outcome: "waiting", error: null };
-    if (error && !tools.handedBack()) {
+    if (error && !tools.handedBack() && !tools.wroteSpec()) {
       await client.sessions.update(session.id, { status: "failed", summary: error });
       return { outcome: "failed", error };
     }

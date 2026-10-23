@@ -15,6 +15,8 @@ export type LinearPort = {
   // Moves the issue to the workflow state of its team with this name.
   setStatus: (key: string, stateName: string) => Promise<void>;
   comment: (key: string, body: string) => Promise<void>;
+  // Replaces the description of the issue with this Markdown.
+  setDescription: (key: string, markdown: string) => Promise<void>;
 };
 
 export function createLinear(apiKey: string): LinearPort {
@@ -57,6 +59,12 @@ export function createLinear(apiKey: string): LinearPort {
       const found = await issue(key);
       const res = await sdk.createComment({ issueId: found.id, body });
       if (!res.success) throw new Error(`Linear did not add the comment to ${key}.`);
+    },
+
+    async setDescription(key, markdown) {
+      const found = await issue(key);
+      const res = await sdk.updateIssue(found.id, { description: markdown });
+      if (!res.success) throw new Error(`Linear did not change the description of ${key}.`);
     },
   };
 }

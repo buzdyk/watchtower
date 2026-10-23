@@ -131,7 +131,7 @@ export const runs = sqliteTable(
     id: text("id").primaryKey(),
     issue: text("issue").notNull(),
     kind: text("kind").$type<RunKind>(),
-    mode: text("mode").$type<RunMode>().notNull(),
+    mode: text("mode").$type<RunMode>(),
     status: text("status").$type<RunStatus>().notNull(),
     sessionId: text("session_id").references(() => sessions.id),
     worktree: text("worktree"),

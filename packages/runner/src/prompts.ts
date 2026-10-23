@@ -22,13 +22,41 @@ export function issuePrompt(kind: RunKind, issue: LinearIssue, mode: RunMode = "
   return kind === "implementation" ? implementationPrompt(issue, mode) : scopingPrompt(issue, mode);
 }
 
-// The generic prompt. A later issue gives scoping its own prompt.
+// The spec template. write_spec checks for these four sections.
+const SPEC_TEMPLATE = [
+  "## What",
+  "What the change does and why, in a few sentences.",
+  "",
+  "## Scope",
+  "The parts that change. What is out of scope.",
+  "",
+  "## Done when",
+  "The checks that show that the work is done.",
+  "",
+  "## Open",
+  'Narrow picks that do not change what gets built. Write "None." when there are none.',
+];
+
 function scopingPrompt(issue: LinearIssue, mode: RunMode): string {
+  const decide =
+    mode === "autonomous"
+      ? `3. ${RECORD_STEP}`
+      : "3. For each decision that the issue, the ADRs and the code do not settle, call ask_question with options and your recommendation.";
   return [
-    "Scope this issue: settle the open questions and write the spec. Do not write the code.",
-    ...(mode === "autonomous" ? [RECORD_STEP] : []),
+    "Scope this issue and write its spec. Do not change the code.",
     "",
     ...issueHeader(issue),
+    "",
+    "Steps:",
+    "1. Read the issue, AGENTS.md, the ADRs in docs/adrs/ and the code that the issue touches.",
+    "2. Draft the spec in the four sections of the template below.",
+    decide,
+    "4. Put in Open only narrow picks that do not change what gets built.",
+    "5. Call write_spec with the spec. The session ends after this call.",
+    "",
+    "Template:",
+    "",
+    ...SPEC_TEMPLATE,
   ].join("\n");
 }
 

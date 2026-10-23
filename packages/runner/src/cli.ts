@@ -8,7 +8,10 @@ import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
   cli serve [--max-runs 2]
-  cli run WT-12 [--kind scoping|implementation] [--interactive]`;
+  cli run WT-12 [--kind scoping|implementation] [--interactive | --autonomous]
+
+Without a mode flag, the runner picks the mode from the kind:
+interactive for scoping, autonomous for implementation.`;
 
 const client = createClient({
   baseUrl: process.env.WATCHTOWER_API_URL ?? "http://localhost:8100",
@@ -20,6 +23,7 @@ const { positionals, values } = parseArgs({
   options: {
     kind: { type: "string" },
     interactive: { type: "boolean", default: false },
+    autonomous: { type: "boolean", default: false },
     "max-runs": { type: "string" },
   },
 });
@@ -29,10 +33,11 @@ switch (positionals[0]) {
     await serve();
     break;
   case "run": {
+    if (values.interactive && values.autonomous) fail(usage);
     const input = CreateRun.safeParse({
       issue: positionals[1],
       kind: values.kind ?? null,
-      mode: values.interactive ? "interactive" : "autonomous",
+      mode: values.interactive ? "interactive" : values.autonomous ? "autonomous" : null,
     });
     if (!input.success) fail(usage);
     const run = await client.runs.create(input.data);

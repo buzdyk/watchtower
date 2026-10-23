@@ -10,6 +10,8 @@ export type ExecFn = (
 ) => Promise<{ stdout: string; stderr: string }>;
 
 export type WorktreePort = {
+  // The main checkout. Scoping sessions run here.
+  root: string;
   // Returns the absolute path of the worktree for the issue. Creates it when it is missing.
   ensureWorktree: (input: { key: string; branch: string }) => Promise<string>;
 };
@@ -59,6 +61,7 @@ export function createWorktrees({
   }
 
   return {
+    root: repo,
     ensureWorktree({ key, branch }) {
       const name = key.toLowerCase();
       const path = join(repo, ".worktrees", name);

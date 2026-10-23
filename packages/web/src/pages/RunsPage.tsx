@@ -33,7 +33,7 @@ function RunCard({ run }: { run: Run }) {
       <p className="card-meta">
         <IssueLink issue={run.issue} />
         <span>{kind}</span>
-        <span>{run.mode}</span>
+        <span>{run.mode ?? "from kind"}</span>
         <span className={`badge badge-${run.status}`}>{run.status}</span>
       </p>
       <p className="run-time">{elapsed(run)}</p>

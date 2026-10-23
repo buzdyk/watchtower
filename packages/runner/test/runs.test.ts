@@ -387,18 +387,85 @@ describe("implementation sessions", () => {
   });
 });
 
+describe("mode from the kind", () => {
+  it("makes a run without a mode on a Todo issue autonomous and stores the mode", async () => {
+    const { runner, calls, runUpdates } = setup({ queue: [run({ mode: null })] });
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates()[0]).toEqual(["run1", { mode: "autonomous" }]);
+    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__record_decision");
+  });
+
+  it("makes a run without a mode on a Scoping issue interactive and stores the mode", async () => {
+    const { runner, calls, runUpdates } = setup({ found: issue({ status: "Scoping" }), queue: [run({ mode: null })] });
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates()[0]).toEqual(["run1", { mode: "interactive" }]);
+    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__ask_question");
+    expect(calls[0]!.prompt).toContain("call ask_question");
+  });
+
+  it("keeps the mode of a run that has one", async () => {
+    const { runner, calls, runUpdates } = setup({ found: issue({ status: "Scoping" }) });
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates()).not.toContainEqual(["run1", expect.objectContaining({ mode: expect.anything() })]);
+    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__record_decision");
+  });
+});
+
+const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
+
 describe("scoping sessions", () => {
-  it("keep the read-only tools and the default permissions, without secrets in the env", async () => {
-    const { runner, calls } = setup({ found: issue({ status: "Scoping" }), env: { LINEAR_TOKEN: "x", PATH: "/bin" } });
+  it("run in the repo root without a worktree or a branch, and keep the status", async () => {
+    const { fake, runner, calls, linear, worktrees, runUpdates } = setup({
+      found: issue({ status: "Scoping" }),
+      queue: [run({ mode: null })],
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(fake.sessions.create).toHaveBeenCalledWith({ issue: "WT-12", kind: "scoping", worktree: "/repo" });
+    expect(calls[0]!.options.cwd).toBe("/repo");
+    expect(runUpdates()).toEqual([
+      ["run1", { mode: "interactive" }],
+      ["run1", { sessionId: "s1", worktree: null, branch: null }],
+      ["run1", { status: "done" }],
+    ]);
+  });
+
+  it("get only the read-only tools and write_spec, with the default permissions and no secrets in the env", async () => {
+    const { runner, calls } = setup({
+      found: issue({ status: "Scoping" }),
+      queue: [run({ mode: "interactive" })],
+      env: { LINEAR_TOKEN: "x", PATH: "/bin" },
+    });
     await runner.claim();
     await runner.idle();
     const options = calls[0]!.options;
-    expect(options.tools).toBeUndefined();
+    expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
     expect(options.permissionMode).toBeUndefined();
     expect(options.allowDangerouslySkipPermissions).toBeUndefined();
-    expect(options.allowedTools).not.toContain("Bash");
-    expect(options.allowedTools).not.toContain("mcp__watchtower__open_pr");
+    expect(options.allowedTools).toEqual(expect.arrayContaining(["Read", "mcp__watchtower__write_spec"]));
+    for (const name of ["Edit", "Write", "Bash", "mcp__watchtower__open_pr", "mcp__watchtower__hand_back"]) {
+      expect(options.allowedTools).not.toContain(name);
+    }
     expect(options.env).toEqual({ PATH: "/bin" });
+  });
+
+  it("get the scoping prompt with the steps and the template", async () => {
+    const { runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run({ mode: "interactive" })] });
+    await runner.claim();
+    await runner.idle();
+    const prompt = calls[0]!.prompt;
+    expect(prompt).toContain("Issue: WT-12 Store the runs");
+    expect(prompt).toContain("AGENTS.md");
+    expect(prompt).toContain("docs/adrs/");
+    expect(prompt).toContain("call ask_question");
+    expect(prompt).toContain("Call write_spec");
+    expect(prompt).not.toContain("record_decision");
+    for (const heading of ["## What", "## Scope", "## Done when", "## Open"]) expect(prompt).toContain(heading);
   });
 
   it("get record_decision and the no-questions prompt in an autonomous run", async () => {
@@ -407,16 +474,66 @@ describe("scoping sessions", () => {
     await runner.idle();
     const { prompt, options } = calls[0]!;
     expect(prompt).toContain("do not stop to ask. Call record_decision");
+    expect(prompt).not.toContain("ask_question");
     expect(options.allowedTools).toContain("mcp__watchtower__record_decision");
     expect(options.allowedTools).not.toContain("mcp__watchtower__ask_question");
   });
 
-  it("keep ask_question and the plain prompt in an interactive run", async () => {
-    const { runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run({ mode: "interactive" })] });
+  it("end done after write_spec, with the spec in Linear, the issue in Todo and the run done", async () => {
+    let hookOutput: unknown;
+    const { fake, runner, linear, runUpdates } = setup({
+      found: issue({ status: "Scoping" }),
+      queue: [run({ mode: null })],
+      script: async function* ({ options, call }) {
+        yield init("sdk-1");
+        await call("write_spec", { spec });
+        const matcher = options.hooks!.PostToolUse!.find((m) => m.matcher === "mcp__watchtower__write_spec")!;
+        hookOutput = await matcher.hooks[0]!({} as never, "t1", { signal: new AbortController().signal });
+        yield result({ subtype: "error_during_execution" });
+      },
+    });
     await runner.claim();
     await runner.idle();
-    const { prompt, options } = calls[0]!;
-    expect(prompt).not.toContain("record_decision");
-    expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
+    expect(hookOutput).toMatchObject({ continue: false });
+    expect(linear.comment).toHaveBeenCalledWith("WT-12", "Description before scoping:\n\nKeep each run in SQLite.");
+    expect(linear.setDescription).toHaveBeenCalledWith("WT-12", spec);
+    expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "Todo");
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("go on after a write_spec that fails the check", async () => {
+    let hookOutput: unknown;
+    const { runner, linear } = setup({
+      found: issue({ status: "Scoping" }),
+      queue: [run({ mode: null })],
+      script: async function* ({ options, call }) {
+        yield init("sdk-1");
+        const res = await call("write_spec", { spec: "## What\nStore runs." });
+        expect(res).toMatchObject({ isError: true });
+        const matcher = options.hooks!.PostToolUse!.find((m) => m.matcher === "mcp__watchtower__write_spec")!;
+        hookOutput = await matcher.hooks[0]!({} as never, "t1", { signal: new AbortController().signal });
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(hookOutput).toEqual({});
+    expect(linear.setDescription).not.toHaveBeenCalled();
+  });
+
+  it("get write_spec again after a restart, in the repo root", async () => {
+    const { fake, runner, calls } = setup({ queue: [] });
+    fake.sessions.get.mockResolvedValueOnce(
+      session({ kind: "scoping", status: "waiting", sdkSessionId: "sdk-1", worktree: "/repo" }),
+    );
+    fake.runs.list.mockResolvedValueOnce([run({ sessionId: "s1", mode: "interactive" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls[0]!.options.cwd).toBe("/repo");
+    expect(calls[0]!.options.allowedTools).toEqual(
+      expect.arrayContaining(["mcp__watchtower__write_spec", "mcp__watchtower__ask_question"]),
+    );
   });
 });

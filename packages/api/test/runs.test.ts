@@ -12,7 +12,7 @@ describe("runs", () => {
     expect(body).toMatchObject({
       issue: "WT-1",
       kind: null,
-      mode: "autonomous",
+      mode: null,
       status: "queued",
       sessionId: null,
       worktree: null,
@@ -128,6 +128,15 @@ describe("runs", () => {
     });
     expect(done).toMatchObject({ status: "done", prUrl: "https://github.com/buzdyk/rental-ledger/pull/9" });
     expect(done.branch).toBe("wt-1-build-it");
+  });
+
+  it("sets the mode that the runner picks", async () => {
+    const { client } = setup();
+    const run = await client.runs.create({ issue: "WT-1" });
+    expect(run.mode).toBeNull();
+    const updated = await client.runs.update(run.id, { mode: "interactive" });
+    expect(updated.mode).toBe("interactive");
+    expect((await client.runs.get(run.id)).mode).toBe("interactive");
   });
 
   it("rejects an unknown session and an invalid update", async () => {

@@ -236,7 +236,8 @@ export const Run = z.object({
   issue: IssueKey,
   // Null: the runner picks the kind from the Linear status of the issue.
   kind: RunKind.nullable(),
-  mode: RunMode,
+  // Null: the runner picks the mode from the kind. Scoping is interactive, implementation autonomous.
+  mode: RunMode.nullable(),
   status: RunStatus,
   sessionId: Id.nullable(),
   worktree: z.string().nullable(),
@@ -252,12 +253,13 @@ export const Run = z.object({
 export const CreateRun = z.object({
   issue: IssueKey,
   kind: RunKind.nullable().default(null),
-  mode: RunMode.default("autonomous"),
+  mode: RunMode.nullable().default(null),
 });
 
 export const UpdateRun = z
   .object({
     status: RunStatus,
+    mode: RunMode,
     sessionId: Id.nullable(),
     worktree: z.string().nullable(),
     branch: z.string().nullable(),

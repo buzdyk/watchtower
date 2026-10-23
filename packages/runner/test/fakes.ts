@@ -120,6 +120,7 @@ export function fakeLinear(found: LinearIssue = issue()) {
     getIssue: vi.fn(async (_key: string) => found),
     setStatus: vi.fn(async (_key: string, _state: string) => {}),
     comment: vi.fn(async (_key: string, _body: string) => {}),
+    setDescription: vi.fn(async (_key: string, _markdown: string) => {}),
   };
 }
 
@@ -135,7 +136,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
 }
 
 export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
-  return { ensureWorktree: vi.fn(async (_input: { key: string; branch: string }) => path) };
+  return { root: "/repo", ensureWorktree: vi.fn(async (_input: { key: string; branch: string }) => path) };
 }
 
 export function wakeup(over: Partial<Wakeup> = {}): Wakeup {

@@ -9,7 +9,7 @@ export function StartRunForm({ onStarted }: Props) {
   const id = useId();
   const [key, setKey] = useState("");
   const [kind, setKind] = useState<RunKind | "">("");
-  const [mode, setMode] = useState<RunMode>("autonomous");
+  const [mode, setMode] = useState<RunMode | "">("");
   const [keyError, setKeyError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -26,7 +26,7 @@ export function StartRunForm({ onStarted }: Props) {
     setKeyError(null);
     setSending(true);
     try {
-      const run = await client.runs.create({ issue, kind: kind || null, mode });
+      const run = await client.runs.create({ issue, kind: kind || null, mode: mode || null });
       setKey("");
       onStarted(run);
     } catch (err) {
@@ -68,7 +68,8 @@ export function StartRunForm({ onStarted }: Props) {
         </label>
         <label className="field">
           <span>Mode</span>
-          <select value={mode} onChange={(e) => setMode(e.target.value as RunMode)}>
+          <select value={mode} onChange={(e) => setMode(e.target.value as RunMode | "")}>
+            <option value="">From kind</option>
             <option value="autonomous">Autonomous</option>
             <option value="interactive">Interactive</option>
           </select>

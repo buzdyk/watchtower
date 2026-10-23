@@ -12,6 +12,7 @@ import {
 } from "@watchtower/contract";
 import type { z } from "zod";
 import { createIssueTools, type IssueToolContext } from "./issue-tools.ts";
+import { createScopingTools, type ScopingToolContext } from "./scoping-tools.ts";
 
 export type ToolContext = {
   client: Client;
@@ -21,6 +22,8 @@ export type ToolContext = {
   mode?: RunMode;
   // Only an implementation session with a run gets the issue tools.
   work?: Omit<IssueToolContext, "client" | "issue" | "sessionId">;
+  // Only a scoping session gets write_spec.
+  scoping?: Omit<ScopingToolContext, "issue">;
 };
 
 export type Toolset = {
@@ -29,6 +32,8 @@ export type Toolset = {
   asked: () => boolean;
   // True after hand_back moved the issue to Scoping. The session must then end.
   handedBack: () => boolean;
+  // True after write_spec wrote the spec and moved the issue to Todo. The session must then end.
+  wroteSpec: () => boolean;
 };
 
 export const ASK_QUESTION = "ask_question";
@@ -48,6 +53,7 @@ export function createToolset({
   issue,
   mode = "interactive",
   work,
+  scoping,
 }: ToolContext): Toolset {
   let asked = false;
 
@@ -116,8 +122,15 @@ export function createToolset({
 
   const issueTools = work ? createIssueTools({ ...work, client, sessionId, issue }, run) : null;
   if (issueTools) tools.push(...issueTools.tools);
+  const scopingTools = scoping ? createScopingTools({ ...scoping, issue }, run) : null;
+  if (scopingTools) tools.push(...scopingTools.tools);
 
-  return { tools, asked: () => asked, handedBack: () => issueTools?.handedBack() ?? false };
+  return {
+    tools,
+    asked: () => asked,
+    handedBack: () => issueTools?.handedBack() ?? false,
+    wroteSpec: () => scopingTools?.wroteSpec() ?? false,
+  };
 }
 
 async function call<S extends z.ZodType>(
