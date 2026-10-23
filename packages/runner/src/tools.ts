@@ -1,0 +1,121 @@
+import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
+import {
+  ApiRequestError,
+  CreateFinding,
+  CreateFindingAnswer,
+  CreateQuestion,
+  CreateReview,
+  Id,
+  type Client,
+} from "@watchtower/contract";
+import type { z } from "zod";
+
+export type ToolContext = {
+  client: Client;
+  sessionId: string;
+  issue: string;
+};
+
+export type Toolset = {
+  tools: SdkMcpToolDefinition<any>[];
+  // True after ask_question stored a question. The turn must then end.
+  asked: () => boolean;
+};
+
+export const ASK_QUESTION = "ask_question";
+
+type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
+
+// The runner supplies these fields. The model never sees them.
+const { sessionId: _s, issue: _i, ...questionShape } = CreateQuestion.shape;
+const { reviewerSessionId: _r, ...reviewShape } = CreateReview.shape;
+const { authorSessionId: _a, ...answerShape } = CreateFindingAnswer.shape;
+
+export function createToolset({ client, sessionId, issue }: ToolContext): Toolset {
+  let asked = false;
+
+  const tools = [
+    tool(
+      ASK_QUESTION,
+      "Ask the user a decision question with options and your recommendation. The run pauses after this call and resumes with the answer.",
+      questionShape,
+      (args) =>
+        call(CreateQuestion, { ...args, sessionId, issue }, async (input) => {
+          const question = await client.questions.create(input);
+          asked = true;
+          return { questionId: question.id, status: "waiting for an answer" };
+        }),
+    ),
+    tool(
+      "open_review",
+      "Open a review round on a PR at a pinned head sha. You are the reviewer.",
+      reviewShape,
+      (args) =>
+        call(CreateReview, { ...args, reviewerSessionId: sessionId }, async (input) => {
+          const review = await client.reviews.create(input);
+          return { reviewId: review.id };
+        }),
+    ),
+    tool(
+      "post_finding",
+      "Add a finding to a review round.",
+      { reviewId: Id, ...CreateFinding.shape },
+      ({ reviewId, ...args }) =>
+        call(CreateFinding, args, async (input) => {
+          const finding = await client.reviews.addFinding(reviewId, input);
+          return { findingId: finding.id, label: finding.label };
+        }),
+    ),
+    tool(
+      "get_review",
+      "Get a review round with its findings and their answers.",
+      { reviewId: Id },
+      ({ reviewId }) => run(() => client.reviews.get(reviewId)),
+    ),
+    tool(
+      "answer_finding",
+      "Answer a review finding as fix, answer or file.",
+      { findingId: Id, ...answerShape },
+      ({ findingId, ...args }) =>
+        call(CreateFindingAnswer, { ...args, authorSessionId: sessionId }, async (input) => {
+          const finding = await client.findings.answer(findingId, input);
+          return { findingId: finding.id, status: finding.status };
+        }),
+    ),
+  ];
+
+  return { tools, asked: () => asked };
+}
+
+async function call<S extends z.ZodType>(
+  schema: S,
+  input: unknown,
+  send: (input: z.output<S>) => Promise<unknown>,
+): Promise<CallToolResult> {
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`);
+    return failure(`Invalid input. ${issues.join("; ")}`);
+  }
+  return run(() => send(parsed.data));
+}
+
+async function run(send: () => Promise<unknown>): Promise<CallToolResult> {
+  try {
+    return { content: [{ type: "text", text: JSON.stringify(await send()) }] };
+  } catch (err) {
+    return failure(describe(err));
+  }
+}
+
+function failure(text: string): CallToolResult {
+  return { content: [{ type: "text", text }], isError: true };
+}
+
+function describe(err: unknown): string {
+  if (err instanceof ApiRequestError) {
+    const issues = err.body?.issues?.map((i) => `${i.path}: ${i.message}`) ?? [];
+    return [`Watch Tower API error ${err.status}: ${err.message}`, ...issues].join("; ");
+  }
+  return err instanceof Error ? err.message : String(err);
+}

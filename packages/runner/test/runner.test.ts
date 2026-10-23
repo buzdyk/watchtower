@@ -1,0 +1,228 @@
+import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
+import { describe, expect, it, vi } from "vitest";
+import { createRunner } from "../src/runner.ts";
+import {
+  deferred,
+  fakeClient,
+  fakeQuery,
+  init,
+  result,
+  review,
+  wakeup,
+  type Script,
+} from "./fakes.ts";
+
+const start = { issue: "WT-12", kind: "scoping" as const, prompt: "Scope it.", cwd: "/repo" };
+
+function setup(script: Script, heartbeatMs = 60_000) {
+  const { fake, client } = fakeClient();
+  const q = fakeQuery(script);
+  const runner = createRunner({
+    client,
+    query: q.query,
+    toolset: q.toolset,
+    heartbeatMs,
+    log: () => {},
+  });
+  return { fake, runner, calls: q.calls };
+}
+
+describe("startSession", () => {
+  it("registers the session, stores the SDK session ID and ends done", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield init("sdk-1");
+      yield result();
+    });
+    expect(await runner.startSession(start)).toBe("done");
+    expect(fake.sessions.create).toHaveBeenCalledWith({ issue: "WT-12", kind: "scoping", worktree: "/repo" });
+    expect(fake.sessions.update).toHaveBeenCalledWith("s1", { sdkSessionId: "sdk-1" });
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
+    const options = calls[0]!.options;
+    expect(options.cwd).toBe("/repo");
+    expect(options.resume).toBeUndefined();
+    expect(options.mcpServers).toHaveProperty("watchtower");
+    expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
+  });
+
+  it("ends failed with a summary when the query throws", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      throw new Error("boom");
+    });
+    expect(await runner.startSession(start)).toBe("failed");
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", {
+      status: "failed",
+      summary: expect.stringContaining("boom"),
+    });
+  });
+
+  it("ends failed when the result is an error", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      yield result({ subtype: "error_max_turns" });
+    });
+    expect(await runner.startSession(start)).toBe("failed");
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", {
+      status: "failed",
+      summary: "error_max_turns",
+    });
+  });
+
+  it("stops the turn after ask_question and leaves the session waiting", async () => {
+    let hookOutput: unknown;
+    const { fake, runner } = setup(async function* ({ options, call }) {
+      yield init("sdk-1");
+      await call("ask_question", {
+        question: "SQLite or Postgres?",
+        options: [
+          { key: "a", label: "SQLite" },
+          { key: "b", label: "Postgres" },
+        ],
+        recommendation: "a",
+      });
+      const matcher = options.hooks!.PostToolUse![0]!;
+      expect(matcher.matcher).toBe("mcp__watchtower__ask_question");
+      const hook = matcher.hooks[0] as HookCallback;
+      hookOutput = await hook({} as never, "tu1", { signal: new AbortController().signal });
+      yield result();
+    });
+    expect(await runner.startSession(start)).toBe("waiting");
+    expect(hookOutput).toMatchObject({ continue: false });
+    expect(fake.sessions.update).not.toHaveBeenCalledWith("s1", expect.objectContaining({ status: "done" }));
+  });
+
+  it("does not stop the turn when ask_question failed", async () => {
+    let hookOutput: unknown;
+    const { fake, runner } = setup(async function* ({ options, call }) {
+      fake.questions.create.mockRejectedValueOnce(new Error("down"));
+      await call("ask_question", {
+        question: "Q?",
+        options: [
+          { key: "a", label: "A" },
+          { key: "b", label: "B" },
+        ],
+        recommendation: "a",
+      });
+      const hook = options.hooks!.PostToolUse![0]!.hooks[0] as HookCallback;
+      hookOutput = await hook({} as never, "tu1", { signal: new AbortController().signal });
+      yield result();
+    });
+    expect(await runner.startSession(start)).toBe("done");
+    expect(hookOutput).toEqual({});
+  });
+
+  it("sends heartbeats while the query runs", async () => {
+    const gate = deferred();
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      await gate.promise;
+      yield result();
+    }, 5);
+    const run = runner.startSession(start);
+    await vi.waitFor(() => expect(fake.sessions.heartbeat).toHaveBeenCalledWith("s1"));
+    gate.resolve();
+    await run;
+    const beats = fake.sessions.heartbeat.mock.calls.length;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fake.sessions.heartbeat.mock.calls.length).toBe(beats);
+  });
+});
+
+describe("wakeups", () => {
+  it("resumes with the stored SDK session ID and acks the wakeup", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield init("sdk-1");
+      yield result();
+    });
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.resume).toBe("sdk-1");
+    expect(calls[0]!.prompt).toContain("SQLite or Postgres?");
+    expect(calls[0]!.prompt).toContain("a (SQLite)");
+    expect(calls[0]!.prompt).toContain("Keep it local.");
+    expect(fake.sessions.update).toHaveBeenCalledWith("s1", { status: "running" });
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+    expect(fake.sessions.update).not.toHaveBeenCalledWith("s1", { sdkSessionId: "sdk-1" });
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
+  });
+
+  it("builds the review prompt with findings and answers", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "review-answered", refId: "r1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.reviews.get).toHaveBeenCalledWith("r1");
+    const prompt = calls[0]!.prompt;
+    expect(prompt).toContain(`${review().repo}#7`);
+    expect(prompt).toContain("B1 (blocking) src/a.ts:3");
+    expect(prompt).toContain("Answer (fix): Guarded. [fixed in def5678, pinning test test/a.test.ts]");
+  });
+
+  it("never runs one session twice at once", async () => {
+    const gate = deferred();
+    const { fake, runner, calls } = setup(async function* () {
+      yield init("sdk-1");
+      await gate.promise;
+      yield result();
+    });
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "w1" }), wakeup({ id: "w2" })]);
+    await runner.poll();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await runner.poll();
+    gate.resolve();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(fake.wakeups.ack).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips a wakeup for a session that startSession runs", async () => {
+    const gate = deferred();
+    const { fake, runner, calls } = setup(async function* () {
+      yield init("sdk-1");
+      await gate.promise;
+      yield result();
+    });
+    const run = runner.startSession(start);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    gate.resolve();
+    await run;
+    expect(calls).toHaveLength(1);
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+  });
+
+  it("fails a session that has no SDK session to resume", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.sessions.get.mockResolvedValueOnce({ ...(await fake.sessions.get()), sdkSessionId: null });
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+    expect(fake.sessions.update).toHaveBeenCalledWith("s1", expect.objectContaining({ status: "failed" }));
+  });
+
+  it("stop aborts a running query and marks the session failed", async () => {
+    const { fake, runner } = setup(async function* ({ options }) {
+      yield init("sdk-1");
+      await new Promise((_, reject) =>
+        options.abortController!.signal.addEventListener("abort", () => reject(new Error("aborted"))),
+      );
+    });
+    const run = runner.startSession(start);
+    await vi.waitFor(() => expect(fake.sessions.update).toHaveBeenCalledWith("s1", { sdkSessionId: "sdk-1" }));
+    await runner.stop();
+    expect(await run).toBe("failed");
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", {
+      status: "failed",
+      summary: "The runner stopped before the run ended.",
+    });
+  });
+});

@@ -1,0 +1,165 @@
+import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { Client, Question, Review, Session, Wakeup } from "@watchtower/contract";
+import { vi } from "vitest";
+import type { QueryFn } from "../src/runner.ts";
+import { createToolset, type Toolset } from "../src/tools.ts";
+
+const now = "2026-10-23T10:00:00.000Z";
+
+export function session(over: Partial<Session> = {}): Session {
+  return {
+    id: "s1",
+    issue: "WT-12",
+    kind: "scoping",
+    status: "running",
+    worktree: "/repo",
+    summary: null,
+    sdkSessionId: null,
+    createdAt: now,
+    updatedAt: now,
+    lastHeartbeatAt: now,
+    ...over,
+  };
+}
+
+export function question(over: Partial<Question> = {}): Question {
+  return {
+    id: "q1",
+    sessionId: "s1",
+    issue: "WT-12",
+    question: "SQLite or Postgres?",
+    options: [
+      { key: "a", label: "SQLite", description: null },
+      { key: "b", label: "Postgres", description: null },
+    ],
+    recommendation: "a",
+    context: "",
+    status: "answered",
+    answer: { optionKey: "a", text: "Keep it local.", answeredBy: "greg", answeredAt: now },
+    adr: null,
+    createdAt: now,
+    ...over,
+  };
+}
+
+export function review(): Review {
+  return {
+    id: "r1",
+    repo: "buzdyk/watchtower",
+    pr: 7,
+    headSha: "abc1234",
+    reviewerSessionId: "s2",
+    createdAt: now,
+    findings: [
+      {
+        id: "f1",
+        reviewId: "r1",
+        label: "B1",
+        severity: "blocking",
+        path: "src/a.ts",
+        line: 3,
+        endLine: null,
+        side: "RIGHT",
+        scenario: "Null input crashes.",
+        fix: "Guard it.",
+        pinningTest: null,
+        status: "answered",
+        createdAt: now,
+        answers: [
+          {
+            id: "a1",
+            findingId: "f1",
+            triage: "fix",
+            body: "Guarded.",
+            fixedIn: "def5678",
+            pinningTest: "test/a.test.ts",
+            linkedIssue: null,
+            authorSessionId: "s1",
+            createdAt: now,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+export function wakeup(over: Partial<Wakeup> = {}): Wakeup {
+  return {
+    id: "w1",
+    sessionId: "s1",
+    reason: "question-answered",
+    refId: "q1",
+    createdAt: now,
+    ...over,
+  };
+}
+
+export function fakeClient() {
+  const fake = {
+    sessions: {
+      create: vi.fn(async () => session()),
+      get: vi.fn(async () => session({ status: "waiting", sdkSessionId: "sdk-1" })),
+      update: vi.fn(async () => session()),
+      heartbeat: vi.fn(async () => session()),
+    },
+    questions: {
+      create: vi.fn(async () => question({ status: "open", answer: null })),
+      get: vi.fn(async () => question()),
+    },
+    reviews: {
+      create: vi.fn(async () => ({ ...review(), findings: [] })),
+      get: vi.fn(async () => review()),
+      addFinding: vi.fn(async () => review().findings[0]!),
+    },
+    findings: {
+      answer: vi.fn(async () => review().findings[0]!),
+    },
+    wakeups: {
+      pending: vi.fn(async (): Promise<Wakeup[]> => []),
+      ack: vi.fn(async () => ({ ...wakeup() })),
+    },
+  };
+  return { fake, client: fake as unknown as Client };
+}
+
+export type Script = (ctx: {
+  options: Options;
+  tools: Toolset;
+  call: (name: string, args: Record<string, unknown>) => Promise<unknown>;
+}) => AsyncGenerator<SDKMessage>;
+
+// A stand-in for the Agent SDK query. It runs a script with the real watchtower tools.
+export function fakeQuery(script: Script) {
+  const calls: { prompt: string; options: Options }[] = [];
+  let tools: Toolset | undefined;
+  const toolset: typeof createToolset = (ctx) => (tools = createToolset(ctx));
+  const query: QueryFn = (params) => {
+    calls.push(params);
+    const current = tools!;
+    const call = (name: string, args: Record<string, unknown>) =>
+      current.tools.find((t) => t.name === name)!.handler(args, {});
+    return script({ options: params.options, tools: current, call });
+  };
+  return { query, toolset, calls };
+}
+
+export function init(sessionId: string): SDKMessage {
+  return { type: "system", subtype: "init", session_id: sessionId } as SDKMessage;
+}
+
+export function result(over: Record<string, unknown> = {}): SDKMessage {
+  return {
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: "ok",
+    session_id: "sdk-1",
+    ...over,
+  } as SDKMessage;
+}
+
+export function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => (resolve = r));
+  return { promise, resolve };
+}
