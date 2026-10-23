@@ -88,6 +88,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     },
     questions: {
       create: (input: s.CreateQuestion) => call("POST", "/questions", s.Question, input),
+      // A decision the agent took without asking: an answered question, with no wakeup.
+      record: (input: s.RecordDecision) => call("POST", "/questions/decisions", s.Question, input),
       list: (params: { status?: s.QuestionStatus; issue?: string } = {}) =>
         call("GET", `/questions${query(params)}`, z.array(s.Question)),
       get: (questionId: string) => call("GET", `/questions/${id(questionId)}`, s.Question),

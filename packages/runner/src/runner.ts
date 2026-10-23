@@ -9,7 +9,7 @@ import { pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
 import { HAND_BACK } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
-import { issuePrompt, resumePrompt, SYSTEM_APPEND } from "./prompts.ts";
+import { issuePrompt, resumePrompt, systemAppend } from "./prompts.ts";
 import { sessionEnv } from "./session-env.ts";
 import { ASK_QUESTION, createToolset } from "./tools.ts";
 import type { WorktreePort } from "./worktree.ts";
@@ -150,9 +150,8 @@ export function createRunner({
   }
 
   // The issue tools need an implementation session with a run, a branch and a worktree.
-  async function workFor(session: Session): Promise<Parameters<typeof toolset>[0]["work"]> {
+  function workFor(session: Session, r: SessionRun | undefined): Parameters<typeof toolset>[0]["work"] {
     if (session.kind !== "implementation") return undefined;
-    const r = await runOf(session.id);
     if (!r?.branch || !r.worktree) return undefined;
     return {
       run: { id: r.id, branch: r.branch, worktree: r.worktree, mode: r.mode },
@@ -199,11 +198,15 @@ export function createRunner({
     resumeId?: string,
     onStart?: () => Promise<unknown>,
   ): Promise<{ outcome: Outcome; error: string | null }> {
+    const r = await runOf(session.id);
+    // A session without a run is interactive.
+    const mode = r?.mode ?? "interactive";
     const tools = toolset({
       client,
       sessionId: session.id,
       issue: session.issue,
-      work: await workFor(session),
+      mode,
+      work: workFor(session, r),
     });
     const abortController = new AbortController();
     controllers.add(abortController);
@@ -229,7 +232,7 @@ export function createRunner({
             allowDangerouslySkipPermissions: true,
           }
         : {}),
-      systemPrompt: { type: "preset", preset: "claude_code", append: SYSTEM_APPEND },
+      systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(mode) },
       hooks: {
         PreToolUse: [{ hooks: [pushGate(cwd)] }],
         PostToolUse: [

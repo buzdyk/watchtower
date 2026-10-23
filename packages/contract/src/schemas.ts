@@ -93,6 +93,27 @@ export const CreateQuestion = z
     path: ["options"],
   });
 
+// A decision the agent took in autonomous mode without asking. Stored as an answered question.
+export const RecordDecision = z
+  .object({
+    sessionId: Id,
+    issue: IssueKey,
+    question: z.string().min(1),
+    options: z.array(QuestionOption).min(2),
+    // Key of the option the agent took.
+    pick: z.string().min(1),
+    reason: z.string().min(1),
+    context: z.string().default(""),
+  })
+  .refine((d) => d.options.some((o) => o.key === d.pick), {
+    message: "pick must be the key of one of the options",
+    path: ["pick"],
+  })
+  .refine((d) => new Set(d.options.map((o) => o.key)).size === d.options.length, {
+    message: "option keys must be unique",
+    path: ["options"],
+  });
+
 export const AnswerQuestion = z
   .object({
     optionKey: z.string().nullable().default(null),
@@ -263,6 +284,7 @@ export type Question = z.infer<typeof Question>;
 export type QuestionStatus = z.infer<typeof QuestionStatus>;
 export type CreateQuestion = z.input<typeof CreateQuestion>;
 export type AnswerQuestion = z.input<typeof AnswerQuestion>;
+export type RecordDecision = z.input<typeof RecordDecision>;
 export type Severity = z.infer<typeof Severity>;
 export type Side = z.infer<typeof Side>;
 export type Triage = z.infer<typeof Triage>;

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { AnswerQuestion, CreateQuestion, Question } from "@watchtower/contract";
+import { AnswerQuestion, CreateQuestion, Question, RecordDecision } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
 import { questions, sessions } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
@@ -40,6 +40,30 @@ export function questionRoutes(db: Db) {
         return tx
           .insert(questions)
           .values({ id: randomUUID(), ...input, status: "open", createdAt: at })
+          .returning()
+          .get();
+      });
+      return c.json(toQuestion(row), 201);
+    })
+    // The session goes on, so its status stays and no wakeup is made.
+    .post("/decisions", async (c) => {
+      const { pick, reason, ...input } = await readBody(c, RecordDecision);
+      const row = db.transaction((tx) => {
+        requireSession(tx, input.sessionId);
+        const at = now();
+        return tx
+          .insert(questions)
+          .values({
+            id: randomUUID(),
+            ...input,
+            recommendation: pick,
+            status: "answered",
+            answerOptionKey: pick,
+            answerText: reason,
+            answeredBy: "agent",
+            answeredAt: at,
+            createdAt: at,
+          })
           .returning()
           .get();
       });

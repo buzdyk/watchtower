@@ -33,6 +33,7 @@ function Decision({ question }: { question: Question }) {
         {answer && (
           <time dateTime={answer.answeredAt}>{formatDate(answer.answeredAt)}</time>
         )}
+        {answer?.answeredBy === "agent" && <span>Decided by the agent</span>}
       </p>
       <h2 className="card-title">{question.question}</h2>
       <dl className="facts">

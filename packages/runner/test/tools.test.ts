@@ -1,11 +1,11 @@
 import { ApiRequestError } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { createToolset } from "../src/tools.ts";
-import { fakeClient, fakeGitHub, fakeLinear } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear, question } from "./fakes.ts";
 
-function setup() {
+function setup(mode?: "interactive" | "autonomous") {
   const { fake, client } = fakeClient();
-  const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12" });
+  const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12", mode });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
   return { fake, toolset, call };
@@ -105,6 +105,46 @@ describe("watchtower tools", () => {
   });
 });
 
+const decision = {
+  question: "SQLite or Postgres?",
+  options: [
+    { key: "a", label: "SQLite" },
+    { key: "b", label: "Postgres" },
+  ],
+  pick: "a",
+  reason: "The store is small.",
+};
+
+describe("record_decision", () => {
+  it("replaces ask_question in autonomous mode only", () => {
+    const names = (mode?: "interactive" | "autonomous") => setup(mode).toolset.tools.map((t) => t.name);
+    expect(names()).toContain("ask_question");
+    expect(names()).not.toContain("record_decision");
+    expect(names("autonomous")).toContain("record_decision");
+    expect(names("autonomous")).not.toContain("ask_question");
+  });
+
+  it("records with the runner's session ID and issue, and does not end the turn", async () => {
+    const { fake, toolset, call } = setup("autonomous");
+    const shape = Object.keys(toolset.tools.find((t) => t.name === "record_decision")!.inputSchema);
+    expect(shape).not.toContain("sessionId");
+    expect(shape).not.toContain("issue");
+    const res = await call("record_decision", { ...decision, sessionId: "evil", issue: "XX-1" });
+    expect(res.isError).toBeUndefined();
+    expect(fake.questions.record).toHaveBeenCalledWith(
+      expect.objectContaining({ pick: "a", reason: decision.reason, context: "", sessionId: "s1", issue: "WT-12" }),
+    );
+    expect(toolset.asked()).toBe(false);
+  });
+
+  it("rejects a pick that is not an option without an API call", async () => {
+    const { fake, call } = setup("autonomous");
+    const res = await call("record_decision", { ...decision, pick: "z" });
+    expect(res.isError).toBe(true);
+    expect(fake.questions.record).not.toHaveBeenCalled();
+  });
+});
+
 function issueSetup(mode: "interactive" | "autonomous" = "interactive") {
   const { fake, client } = fakeClient();
   const linear = fakeLinear();
@@ -114,6 +154,7 @@ function issueSetup(mode: "interactive" | "autonomous" = "interactive") {
     client,
     sessionId: "s1",
     issue: "WT-12",
+    mode,
     work: { run, linear, github, base: "main" },
   });
   const call = (name: string, args: Record<string, unknown>) =>
@@ -159,6 +200,37 @@ describe("issue tools", () => {
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "In Review");
     expect(JSON.parse(text(res))).toEqual({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
+  });
+
+  it("open_pr lists the decisions this session took without asking, oldest first", async () => {
+    const { fake, github, call } = issueSetup("autonomous");
+    const agent = (id: string, q: string, optionKey: string, sessionId = "s1") =>
+      question({
+        id,
+        sessionId,
+        question: q,
+        answer: { optionKey, text: `Reason ${id}.`, answeredBy: "agent", answeredAt: "2026-10-23T10:00:00.000Z" },
+      });
+    fake.questions.list.mockResolvedValueOnce([
+      agent("d2", "Which port?", "b"),
+      agent("other", "Other session?", "a", "s2"),
+      question({ id: "user" }),
+      agent("d1", "Which store?", "a"),
+    ]);
+    await call("open_pr", { title: "T", body: "Adds a table." });
+    expect(fake.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-12" });
+    expect(github.openDraftPr.mock.calls[0]![0].body).toBe(
+      [
+        "Adds a table.",
+        "",
+        "## Decisions made without asking",
+        "",
+        "- **Which store?**: SQLite. Reason d1.",
+        "- **Which port?**: Postgres. Reason d2.",
+        "",
+        "Linear: [WT-12](https://linear.app/vibegarage/issue/WT-12)",
+      ].join("\n"),
+    );
   });
 
   it("open_pr refuses a worktree with uncommitted changes", async () => {
