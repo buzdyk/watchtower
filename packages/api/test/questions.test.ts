@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ApiRequestError } from "@watchtower/contract";
 import { questionInput, sessionInput, setup } from "./helpers.ts";
 
 async function withSession() {
@@ -104,5 +105,53 @@ describe("questions", () => {
     const { call } = setup();
     expect((await call("GET", "/questions/missing")).status).toBe(404);
     expect((await call("POST", "/questions/missing/answer", { optionKey: "a" })).status).toBe(404);
+  });
+});
+
+describe("recorded decisions", () => {
+  const decision = (sessionId: string) => ({
+    sessionId,
+    issue: "WT-1",
+    question: "Which store?",
+    options: [
+      { key: "a", label: "SQLite" },
+      { key: "b", label: "Postgres" },
+    ],
+    pick: "a",
+    reason: "The store is small.",
+  });
+
+  it("stores an answered question by the agent, without a wakeup or a session change", async () => {
+    const { client } = setup();
+    const session = await client.sessions.create(sessionInput);
+
+    const recorded = await client.questions.record(decision(session.id));
+    expect(recorded).toMatchObject({
+      sessionId: session.id,
+      status: "answered",
+      recommendation: "a",
+      context: "",
+      answer: { optionKey: "a", text: "The store is small.", answeredBy: "agent", answeredAt: expect.any(String) },
+    });
+
+    expect((await client.sessions.get(session.id)).status).toBe("running");
+    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.questions.list({ status: "answered" })).toEqual([recorded]);
+  });
+
+  it("rejects a pick that is not an option", async () => {
+    const { client } = setup();
+    const session = await client.sessions.create(sessionInput);
+    const err = await client.questions.record({ ...decision(session.id), pick: "z" }).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiRequestError);
+    expect(err.status).toBe(400);
+    expect(err.body.issues).toEqual([{ path: "pick", message: expect.any(String) }]);
+    expect(await client.questions.list()).toEqual([]);
+  });
+
+  it("returns 404 when the session does not exist", async () => {
+    const { client } = setup();
+    const err = await client.questions.record(decision("missing")).catch((e) => e);
+    expect(err).toMatchObject({ status: 404, message: "session not found" });
   });
 });

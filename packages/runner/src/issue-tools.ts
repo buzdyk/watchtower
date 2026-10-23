@@ -1,5 +1,5 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import type { Client, RunMode } from "@watchtower/contract";
+import type { Client, Question, RunMode } from "@watchtower/contract";
 import { z } from "zod";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
@@ -14,6 +14,7 @@ export type RunContext = {
 
 export type IssueToolContext = {
   client: Client;
+  sessionId: string;
   issue: string;
   run: RunContext;
   linear: LinearPort;
@@ -34,7 +35,7 @@ export function issueUrl(key: string): string {
 
 // The tools of an implementation session: open the draft PR, comment, and hand back.
 export function createIssueTools(ctx: IssueToolContext, run: Run) {
-  const { client, issue, run: r, linear, github, base } = ctx;
+  const { client, sessionId, issue, run: r, linear, github, base } = ctx;
   let handedBack = false;
 
   const tools: SdkMcpToolDefinition<any>[] = [
@@ -55,13 +56,16 @@ export function createIssueTools(ctx: IssueToolContext, run: Run) {
               `The branch has no commits ahead of origin/${base}. Commit the change, then call open_pr again.`,
             );
           }
+          const decisions = await recordedDecisions(client, sessionId, issue);
           await github.push({ cwd: r.worktree, branch: r.branch });
           const prUrl = await github.openDraftPr({
             cwd: r.worktree,
             branch: r.branch,
             base,
             title,
-            body: `${body.trim()}\n\nLinear: [${issue}](${issueUrl(issue)})`,
+            body: [body.trim(), decisionsSection(decisions), `Linear: [${issue}](${issueUrl(issue)})`]
+              .filter(Boolean)
+              .join("\n\n"),
           });
           await client.runs.update(r.id, { prUrl });
           await linear.setStatus(issue, "In Review");
@@ -94,4 +98,19 @@ export function createIssueTools(ctx: IssueToolContext, run: Run) {
   }
 
   return { tools, handedBack: () => handedBack };
+}
+
+// The decisions this session took without asking, oldest first. The store keeps them across a resume.
+async function recordedDecisions(client: Client, sessionId: string, issue: string): Promise<Question[]> {
+  const answered = await client.questions.list({ status: "answered", issue });
+  return answered.filter((q) => q.sessionId === sessionId && q.answer?.answeredBy === "agent").reverse();
+}
+
+function decisionsSection(decisions: Question[]): string {
+  if (!decisions.length) return "";
+  const items = decisions.map((q) => {
+    const pick = q.options.find((o) => o.key === q.answer?.optionKey);
+    return `- **${q.question}**: ${pick?.label ?? q.answer?.optionKey}. ${q.answer?.text ?? ""}`.trimEnd();
+  });
+  return ["## Decisions made without asking", "", ...items].join("\n");
 }

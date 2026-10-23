@@ -44,6 +44,29 @@ describe("decisions", () => {
     expect(within(older).queryByText("ADR")).not.toBeInTheDocument();
   });
 
+  it("says when the agent decided without asking", async () => {
+    const client = fakeClient({
+      answered: async () => [
+        answered({
+          id: "agent",
+          question: "Agent question",
+          answer: { optionKey: "sqlite", text: "Keep it local.", answeredBy: "agent", answeredAt: "2026-10-22T09:00:00.000Z" },
+        }),
+        answered({
+          id: "user",
+          question: "User question",
+          answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-21T09:00:00.000Z" },
+        }),
+      ],
+    });
+    renderApp(client, "/decisions");
+
+    const [agent, user] = (await screen.findAllByRole("article")) as [HTMLElement, HTMLElement];
+    expect(within(agent).getByText("Decided by the agent")).toBeInTheDocument();
+    expect(within(agent).getByText("Keep it local.")).toBeInTheDocument();
+    expect(within(user).queryByText("Decided by the agent")).not.toBeInTheDocument();
+  });
+
   it("shows the empty state", async () => {
     renderApp(fakeClient(), "/decisions");
     expect(await screen.findByText("No decisions yet.")).toBeInTheDocument();

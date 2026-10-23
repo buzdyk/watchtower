@@ -11,6 +11,7 @@ import {
   fakeWorktrees,
   init,
   issue,
+  question,
   result,
   run,
   session,
@@ -157,7 +158,7 @@ describe("claim", () => {
       });
       yield result();
     };
-    const first = setup({ script: asks });
+    const first = setup({ script: asks, queue: [run({ mode: "interactive" })] });
     await first.runner.claim();
     await first.runner.idle();
     expect(first.runUpdates()).toHaveLength(1);
@@ -166,7 +167,7 @@ describe("claim", () => {
     const second = setup({ queue: [] });
     second.fake.runs.list.mockResolvedValueOnce([
       run({ id: "other", sessionId: "s9" }),
-      run({ sessionId: "s1" }),
+      run({ sessionId: "s1", mode: "interactive" }),
     ]);
     second.fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await second.runner.poll();
@@ -267,12 +268,72 @@ describe("implementation sessions", () => {
     expect(prompt).toContain("Call open_pr");
   });
 
-  it("ask_question in place of hand_back in an autonomous run", async () => {
+  it("in an autonomous run, get record_decision in place of ask_question and hand_back", async () => {
     const { runner, calls } = setup();
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toContain("call ask_question");
-    expect(calls[0]!.prompt).not.toContain("hand_back");
+    const { prompt, options } = calls[0]!;
+    expect(prompt).toContain("do not stop to ask. Call record_decision");
+    expect(prompt).not.toContain("hand_back");
+    expect(prompt).not.toContain("ask_question");
+    const append = (options.systemPrompt as { append: string }).append;
+    expect(append).toContain("record_decision");
+    expect(append).not.toContain("ask_question");
+    expect(options.allowedTools).toContain("mcp__watchtower__record_decision");
+    expect(options.allowedTools).not.toContain("mcp__watchtower__ask_question");
+    expect(options.allowedTools).not.toContain("mcp__watchtower__hand_back");
+  });
+
+  it("in an interactive run, keep ask_question and hand_back without record_decision", async () => {
+    const { runner, calls } = setup({ queue: [run({ mode: "interactive" })] });
+    await runner.claim();
+    await runner.idle();
+    const { options } = calls[0]!;
+    expect((options.systemPrompt as { append: string }).append).toContain("call ask_question");
+    expect(options.allowedTools).toEqual(
+      expect.arrayContaining(["mcp__watchtower__ask_question", "mcp__watchtower__hand_back"]),
+    );
+    expect(options.allowedTools).not.toContain("mcp__watchtower__record_decision");
+  });
+
+  it("record a decision in an autonomous run and put it in the PR body", async () => {
+    const { fake, runner, github, runUpdates } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        const recorded = await call("record_decision", {
+          question: "SQLite or Postgres?",
+          options: [
+            { key: "a", label: "SQLite" },
+            { key: "b", label: "Postgres" },
+          ],
+          pick: "a",
+          reason: "Keep it local.",
+          sessionId: "evil",
+        });
+        expect(recorded).not.toHaveProperty("isError");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    fake.questions.list.mockResolvedValueOnce([
+      question({ id: "d1", answer: { ...question().answer!, answeredBy: "agent" } }),
+      question({ id: "q2", answer: { ...question().answer!, answeredBy: "user" } }),
+    ]);
+    await runner.claim();
+    await runner.idle();
+    expect(fake.questions.record).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: "s1", issue: "WT-12", pick: "a", reason: "Keep it local." }),
+    );
+    expect(fake.questions.create).not.toHaveBeenCalled();
+    expect(fake.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-12" });
+    expect(github.openDraftPr.mock.calls[0]![0].body).toBe(
+      [
+        "Adds a table.",
+        "## Decisions made without asking\n\n- **SQLite or Postgres?**: SQLite. Keep it local.",
+        "Linear: [WT-12](https://linear.app/vibegarage/issue/WT-12)",
+      ].join("\n\n"),
+    );
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
   it("end done after hand_back, with the run done", async () => {
@@ -338,5 +399,24 @@ describe("scoping sessions", () => {
     expect(options.allowedTools).not.toContain("Bash");
     expect(options.allowedTools).not.toContain("mcp__watchtower__open_pr");
     expect(options.env).toEqual({ PATH: "/bin" });
+  });
+
+  it("get record_decision and the no-questions prompt in an autonomous run", async () => {
+    const { runner, calls } = setup({ found: issue({ status: "Scoping" }) });
+    await runner.claim();
+    await runner.idle();
+    const { prompt, options } = calls[0]!;
+    expect(prompt).toContain("do not stop to ask. Call record_decision");
+    expect(options.allowedTools).toContain("mcp__watchtower__record_decision");
+    expect(options.allowedTools).not.toContain("mcp__watchtower__ask_question");
+  });
+
+  it("keep ask_question and the plain prompt in an interactive run", async () => {
+    const { runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run({ mode: "interactive" })] });
+    await runner.claim();
+    await runner.idle();
+    const { prompt, options } = calls[0]!;
+    expect(prompt).not.toContain("record_decision");
+    expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
   });
 });

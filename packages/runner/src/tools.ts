@@ -6,7 +6,9 @@ import {
   CreateQuestion,
   CreateReview,
   Id,
+  RecordDecision,
   type Client,
+  type RunMode,
 } from "@watchtower/contract";
 import type { z } from "zod";
 import { createIssueTools, type IssueToolContext } from "./issue-tools.ts";
@@ -15,8 +17,10 @@ export type ToolContext = {
   client: Client;
   sessionId: string;
   issue: string;
+  // Autonomous: record_decision in place of ask_question. Interactive is the default.
+  mode?: RunMode;
   // Only an implementation session with a run gets the issue tools.
-  work?: Omit<IssueToolContext, "client" | "issue">;
+  work?: Omit<IssueToolContext, "client" | "issue" | "sessionId">;
 };
 
 export type Toolset = {
@@ -28,29 +32,50 @@ export type Toolset = {
 };
 
 export const ASK_QUESTION = "ask_question";
+export const RECORD_DECISION = "record_decision";
 
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 
 // The runner supplies these fields. The model never sees them.
 const { sessionId: _s, issue: _i, ...questionShape } = CreateQuestion.shape;
+const { sessionId: _ds, issue: _di, ...decisionShape } = RecordDecision.shape;
 const { reviewerSessionId: _r, ...reviewShape } = CreateReview.shape;
 const { authorSessionId: _a, ...answerShape } = CreateFindingAnswer.shape;
 
-export function createToolset({ client, sessionId, issue, work }: ToolContext): Toolset {
+export function createToolset({
+  client,
+  sessionId,
+  issue,
+  mode = "interactive",
+  work,
+}: ToolContext): Toolset {
   let asked = false;
 
+  const askQuestion = tool(
+    ASK_QUESTION,
+    "Ask the user a decision question with options and your recommendation. The run pauses after this call and resumes with the answer.",
+    questionShape,
+    (args) =>
+      call(CreateQuestion, { ...args, sessionId, issue }, async (input) => {
+        const question = await client.questions.create(input);
+        asked = true;
+        return { questionId: question.id, status: "waiting for an answer" };
+      }),
+  );
+
+  const recordDecision = tool(
+    RECORD_DECISION,
+    "Record a decision you took without asking: the question, the options, your pick and the reason. The run goes on.",
+    decisionShape,
+    (args) =>
+      call(RecordDecision, { ...args, sessionId, issue }, async (input) => {
+        const decision = await client.questions.record(input);
+        return { questionId: decision.id, status: "recorded" };
+      }),
+  );
+
   const tools: SdkMcpToolDefinition<any>[] = [
-    tool(
-      ASK_QUESTION,
-      "Ask the user a decision question with options and your recommendation. The run pauses after this call and resumes with the answer.",
-      questionShape,
-      (args) =>
-        call(CreateQuestion, { ...args, sessionId, issue }, async (input) => {
-          const question = await client.questions.create(input);
-          asked = true;
-          return { questionId: question.id, status: "waiting for an answer" };
-        }),
-    ),
+    mode === "autonomous" ? recordDecision : askQuestion,
     tool(
       "open_review",
       "Open a review round on a PR at a pinned head sha. You are the reviewer.",
@@ -89,7 +114,7 @@ export function createToolset({ client, sessionId, issue, work }: ToolContext): 
     ),
   ];
 
-  const issueTools = work ? createIssueTools({ ...work, client, issue }, run) : null;
+  const issueTools = work ? createIssueTools({ ...work, client, sessionId, issue }, run) : null;
   if (issueTools) tools.push(...issueTools.tools);
 
   return { tools, asked: () => asked, handedBack: () => issueTools?.handedBack() ?? false };
