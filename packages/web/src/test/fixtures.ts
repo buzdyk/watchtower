@@ -1,7 +1,10 @@
-import type { Question, Run, Session } from "@watchtower/contract";
+import { Question, Run, Session } from "@watchtower/contract";
+
+// Each fixture goes through the contract schema, so a test cannot stub a payload the API
+// would never send.
 
 export function question(overrides: Partial<Question> = {}): Question {
-  return {
+  return Question.parse({
     id: "q1",
     sessionId: "s1",
     issue: "WT-12",
@@ -17,11 +20,11 @@ export function question(overrides: Partial<Question> = {}): Question {
     adr: null,
     createdAt: "2026-10-20T10:00:00.000Z",
     ...overrides,
-  };
+  });
 }
 
 export function session(overrides: Partial<Session> = {}): Session {
-  return {
+  return Session.parse({
     id: "s1",
     issue: "WT-12",
     kind: "scoping",
@@ -33,11 +36,11 @@ export function session(overrides: Partial<Session> = {}): Session {
     updatedAt: "2026-10-20T10:00:00.000Z",
     lastHeartbeatAt: new Date(Date.now() - 3 * 60_000).toISOString(),
     ...overrides,
-  };
+  });
 }
 
 export function run(overrides: Partial<Run> = {}): Run {
-  return {
+  return Run.parse({
     id: "r1",
     issue: "WT-12",
     kind: "scoping",
@@ -52,5 +55,5 @@ export function run(overrides: Partial<Run> = {}): Run {
     updatedAt: "2026-10-20T10:00:00.000Z",
     claimedAt: null,
     ...overrides,
-  };
+  });
 }
