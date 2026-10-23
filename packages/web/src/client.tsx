@@ -1,0 +1,20 @@
+import { createContext, useContext, type ReactNode } from "react";
+import type { Client } from "@watchtower/contract";
+
+// The part of the contract client the web app uses. Tests pass a fake with the same shape.
+export type WebClient = {
+  questions: Pick<Client["questions"], "list" | "answer">;
+  sessions: Pick<Client["sessions"], "list">;
+};
+
+const ClientContext = createContext<WebClient | null>(null);
+
+export function ClientProvider({ client, children }: { client: WebClient; children: ReactNode }) {
+  return <ClientContext value={client}>{children}</ClientContext>;
+}
+
+export function useClient(): WebClient {
+  const client = useContext(ClientContext);
+  if (!client) throw new Error("useClient needs a ClientProvider");
+  return client;
+}

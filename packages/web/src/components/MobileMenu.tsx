@@ -1,0 +1,54 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { NavLinks } from "./NavLinks.tsx";
+
+const POPUP_ID = "nav-popup";
+
+export function MobileMenu() {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+
+  const close = useCallback(() => {
+    setOpen(false);
+    buttonRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    popupRef.current?.querySelector("a")?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!popupRef.current?.contains(target) && !buttonRef.current?.contains(target)) close();
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointer);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointer);
+    };
+  }, [open, close]);
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="menu-button"
+        aria-expanded={open}
+        aria-controls={POPUP_ID}
+        onClick={() => (open ? close() : setOpen(true))}
+      >
+        <span aria-hidden="true" className="menu-icon" />
+        Menu
+      </button>
+      <div ref={popupRef} id={POPUP_ID} className="nav-popup" hidden={!open}>
+        <nav aria-label="Menu">
+          <NavLinks onNavigate={close} />
+        </nav>
+      </div>
+    </>
+  );
+}
