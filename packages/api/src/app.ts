@@ -1,0 +1,33 @@
+import { Hono } from "hono";
+import { bearerAuth } from "./auth.ts";
+import type { Db } from "./db/index.ts";
+import { HttpError } from "./http.ts";
+import { findingRoutes } from "./routes/findings.ts";
+import { questionRoutes } from "./routes/questions.ts";
+import { reviewRoutes } from "./routes/reviews.ts";
+import { sessionRoutes } from "./routes/sessions.ts";
+import { wakeupRoutes } from "./routes/wakeups.ts";
+
+export type AppOptions = { db: Db; token: string };
+
+export function createApp({ db, token }: AppOptions) {
+  const app = new Hono();
+
+  app.get("/health", (c) => c.json({ ok: true }));
+  app.use("*", bearerAuth(token));
+
+  app.route("/sessions", sessionRoutes(db));
+  app.route("/questions", questionRoutes(db));
+  app.route("/reviews", reviewRoutes(db));
+  app.route("/findings", findingRoutes(db));
+  app.route("/wakeups", wakeupRoutes(db));
+
+  app.notFound((c) => c.json({ error: "not found" }, 404));
+  app.onError((err, c) => {
+    if (err instanceof HttpError) return c.json(err.body, err.status);
+    console.error(err);
+    return c.json({ error: "internal error" }, 500);
+  });
+
+  return app;
+}

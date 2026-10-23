@@ -1,0 +1,122 @@
+import { index, integer, sqliteTable, text, unique } from "drizzle-orm/sqlite-core";
+import type {
+  Finding,
+  QuestionOption,
+  QuestionStatus,
+  SessionKind,
+  SessionStatus,
+  Severity,
+  Triage,
+  WakeupReason,
+} from "@watchtower/contract";
+
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    issue: text("issue").notNull(),
+    kind: text("kind").$type<SessionKind>().notNull(),
+    status: text("status").$type<SessionStatus>().notNull(),
+    worktree: text("worktree"),
+    summary: text("summary"),
+    sdkSessionId: text("sdk_session_id"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    lastHeartbeatAt: text("last_heartbeat_at").notNull(),
+  },
+  (t) => [index("sessions_status_idx").on(t.status)],
+);
+
+export const questions = sqliteTable(
+  "questions",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => sessions.id),
+    issue: text("issue").notNull(),
+    question: text("question").notNull(),
+    options: text("options", { mode: "json" }).$type<QuestionOption[]>().notNull(),
+    recommendation: text("recommendation").notNull(),
+    context: text("context").notNull(),
+    status: text("status").$type<QuestionStatus>().notNull(),
+    answerOptionKey: text("answer_option_key"),
+    answerText: text("answer_text"),
+    answeredBy: text("answered_by"),
+    answeredAt: text("answered_at"),
+    adr: text("adr"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("questions_status_idx").on(t.status), index("questions_issue_idx").on(t.issue)],
+);
+
+export const reviews = sqliteTable(
+  "reviews",
+  {
+    id: text("id").primaryKey(),
+    repo: text("repo").notNull(),
+    pr: integer("pr").notNull(),
+    headSha: text("head_sha").notNull(),
+    reviewerSessionId: text("reviewer_session_id")
+      .notNull()
+      .references(() => sessions.id),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("reviews_repo_pr_idx").on(t.repo, t.pr)],
+);
+
+export const findings = sqliteTable(
+  "findings",
+  {
+    id: text("id").primaryKey(),
+    reviewId: text("review_id")
+      .notNull()
+      .references(() => reviews.id),
+    label: text("label").notNull(),
+    severity: text("severity").$type<Severity>().notNull(),
+    path: text("path").notNull(),
+    line: integer("line").notNull(),
+    endLine: integer("end_line"),
+    side: text("side").$type<Finding["side"]>().notNull(),
+    scenario: text("scenario").notNull(),
+    fix: text("fix").notNull(),
+    pinningTest: text("pinning_test"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [unique("findings_review_label_unique").on(t.reviewId, t.label)],
+);
+
+export const findingAnswers = sqliteTable(
+  "finding_answers",
+  {
+    id: text("id").primaryKey(),
+    findingId: text("finding_id")
+      .notNull()
+      .references(() => findings.id),
+    triage: text("triage").$type<Triage>().notNull(),
+    body: text("body").notNull(),
+    fixedIn: text("fixed_in"),
+    pinningTest: text("pinning_test"),
+    linkedIssue: text("linked_issue"),
+    authorSessionId: text("author_session_id")
+      .notNull()
+      .references(() => sessions.id),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("finding_answers_finding_idx").on(t.findingId)],
+);
+
+export const wakeups = sqliteTable(
+  "wakeups",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => sessions.id),
+    reason: text("reason").$type<WakeupReason>().notNull(),
+    refId: text("ref_id").notNull(),
+    createdAt: text("created_at").notNull(),
+    ackedAt: text("acked_at"),
+  },
+  (t) => [index("wakeups_acked_idx").on(t.ackedAt)],
+);

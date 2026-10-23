@@ -1,0 +1,92 @@
+import { randomUUID } from "node:crypto";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { Hono } from "hono";
+import { AnswerQuestion, CreateQuestion, Question } from "@watchtower/contract";
+import type { Db, Store } from "../db/index.ts";
+import { questions, sessions } from "../db/schema.ts";
+import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { requireSession } from "./sessions.ts";
+import { addWakeup } from "./wakeups.ts";
+
+const ListQuery = Question.pick({ status: true, issue: true }).partial();
+
+type Row = typeof questions.$inferSelect;
+
+function toQuestion({ answerOptionKey, answerText, answeredBy, answeredAt, ...row }: Row): Question {
+  const answer =
+    answeredBy !== null && answeredAt !== null
+      ? { optionKey: answerOptionKey, text: answerText, answeredBy, answeredAt }
+      : null;
+  return { ...row, answer };
+}
+
+function requireQuestion(store: Store, id: string): Row {
+  const row = store.select().from(questions).where(eq(questions.id, id)).get();
+  if (!row) throw notFound("question");
+  return row;
+}
+
+export function questionRoutes(db: Db) {
+  return new Hono()
+    .post("/", async (c) => {
+      const input = await readBody(c, CreateQuestion);
+      const row = db.transaction((tx) => {
+        requireSession(tx, input.sessionId);
+        const at = now();
+        tx.update(sessions)
+          .set({ status: "waiting", updatedAt: at })
+          .where(eq(sessions.id, input.sessionId))
+          .run();
+        return tx
+          .insert(questions)
+          .values({ id: randomUUID(), ...input, status: "open", createdAt: at })
+          .returning()
+          .get();
+      });
+      return c.json(toQuestion(row), 201);
+    })
+    .get("/", (c) => {
+      const { status, issue } = validate(ListQuery, c.req.query());
+      const rows = db
+        .select()
+        .from(questions)
+        .where(
+          and(
+            status ? eq(questions.status, status) : undefined,
+            issue ? eq(questions.issue, issue) : undefined,
+          ),
+        )
+        .orderBy(desc(questions.createdAt), desc(sql`rowid`))
+        .all();
+      return c.json(rows.map(toQuestion));
+    })
+    .get("/:id", (c) => c.json(toQuestion(requireQuestion(db, c.req.param("id")))))
+    .post("/:id/answer", async (c) => {
+      const input = await readBody(c, AnswerQuestion);
+      const row = db.transaction((tx) => {
+        const question = requireQuestion(tx, c.req.param("id"));
+        if (question.status === "answered") throw conflict("question is already answered");
+        if (input.optionKey !== null && !question.options.some((o) => o.key === input.optionKey)) {
+          throw new HttpError(400, {
+            error: "validation failed",
+            issues: [{ path: "optionKey", message: "not an option of this question" }],
+          });
+        }
+        const updated = tx
+          .update(questions)
+          .set({
+            status: "answered",
+            answerOptionKey: input.optionKey,
+            answerText: input.text,
+            answeredBy: "user",
+            answeredAt: now(),
+          })
+          .where(eq(questions.id, question.id))
+          .returning()
+          .get();
+        addWakeup(tx, { reason: "question-answered", sessionId: question.sessionId, refId: question.id });
+        return updated;
+      });
+      return c.json(toQuestion(row));
+    });
+}

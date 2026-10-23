@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import { ApiRequestError } from "@watchtower/contract";
+import { setup } from "./helpers.ts";
+
+// Drives the API through the contract client, so every body is parsed with the contract schemas.
+describe("contract client", () => {
+  it("runs a question and a review round end to end", async () => {
+    const { client } = setup();
+
+    const session = await client.sessions.create({ issue: "WT-16", kind: "implementation" });
+    await client.sessions.update(session.id, { summary: "Building the API" });
+    await client.sessions.heartbeat(session.id);
+    expect(await client.sessions.list({ status: "running" })).toHaveLength(1);
+
+    const question = await client.questions.create({
+      sessionId: session.id,
+      issue: "WT-16",
+      question: "Which store?",
+      options: [
+        { key: "sqlite", label: "SQLite" },
+        { key: "pg", label: "Postgres" },
+      ],
+      recommendation: "sqlite",
+    });
+    expect((await client.sessions.get(session.id)).status).toBe("waiting");
+    await client.questions.answer(question.id, { optionKey: "sqlite" });
+    expect(await client.questions.list({ status: "answered", issue: "WT-16" })).toHaveLength(1);
+    expect((await client.questions.get(question.id)).answer?.optionKey).toBe("sqlite");
+
+    const reviewer = await client.sessions.create({ issue: "WT-16", kind: "review" });
+    const review = await client.reviews.create({
+      repo: "buzdyk/rental-ledger",
+      pr: 12,
+      headSha: "0123abc",
+      reviewerSessionId: reviewer.id,
+    });
+    const finding = await client.reviews.addFinding(review.id, {
+      label: "B1",
+      severity: "blocking",
+      path: "src/app.ts",
+      line: 3,
+      endLine: 5,
+      side: "LEFT",
+      scenario: "A missing token passes.",
+      fix: "Check the token.",
+      pinningTest: "test/auth.test.ts",
+    });
+    await client.findings.answer(finding.id, {
+      triage: "file",
+      body: "Out of scope.",
+      linkedIssue: "WT-30",
+      authorSessionId: session.id,
+    });
+    expect((await client.findings.get(finding.id)).status).toBe("answered");
+    expect(await client.reviews.list({ repo: "buzdyk/rental-ledger", pr: 12 })).toHaveLength(1);
+    expect((await client.reviews.get(review.id)).findings[0]?.answers).toHaveLength(1);
+
+    const wakeups = await client.wakeups.pending();
+    expect(wakeups.map((w) => w.reason)).toEqual(["question-answered", "review-answered"]);
+    for (const w of wakeups) await client.wakeups.ack(w.id);
+    expect(await client.wakeups.pending()).toEqual([]);
+  });
+
+  it("surfaces API errors in the ApiError shape", async () => {
+    const { client } = setup();
+    const error = await client.sessions.get("missing").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiRequestError);
+    expect(error).toMatchObject({ status: 404, body: { error: "session not found" } });
+  });
+});
