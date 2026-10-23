@@ -4,6 +4,8 @@ import { createRunner } from "../src/runner.ts";
 import {
   deferred,
   fakeClient,
+  fakeLinear,
+  fakeWorktrees,
   fakeQuery,
   init,
   result,
@@ -17,14 +19,18 @@ const start = { issue: "WT-12", kind: "scoping" as const, prompt: "Scope it.", c
 function setup(script: Script, heartbeatMs = 60_000) {
   const { fake, client } = fakeClient();
   const q = fakeQuery(script);
+  const linear = fakeLinear();
+  const worktrees = fakeWorktrees();
   const runner = createRunner({
     client,
     query: q.query,
+    linear,
+    worktrees,
     toolset: q.toolset,
     heartbeatMs,
     log: () => {},
   });
-  return { fake, runner, calls: q.calls };
+  return { fake, runner, calls: q.calls, linear, worktrees };
 }
 
 describe("startSession", () => {

@@ -1,6 +1,7 @@
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { Client, Question, Review, Session, Wakeup } from "@watchtower/contract";
+import type { Client, Question, Review, Run, Session, Wakeup } from "@watchtower/contract";
 import { vi } from "vitest";
+import type { LinearIssue } from "../src/linear.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
@@ -83,6 +84,49 @@ export function review(): Review {
   };
 }
 
+export function run(over: Partial<Run> = {}): Run {
+  return {
+    id: "run1",
+    issue: "WT-12",
+    kind: null,
+    mode: "autonomous",
+    status: "running",
+    sessionId: null,
+    worktree: null,
+    branch: null,
+    prUrl: null,
+    error: null,
+    createdAt: now,
+    updatedAt: now,
+    claimedAt: now,
+    ...over,
+  };
+}
+
+export function issue(over: Partial<LinearIssue> = {}): LinearIssue {
+  return {
+    key: "WT-12",
+    title: "Store the runs",
+    description: "Keep each run in SQLite.",
+    status: "Todo",
+    team: "WT",
+    branch: "greg/wt-12-store-the-runs",
+    ...over,
+  };
+}
+
+export function fakeLinear(found: LinearIssue = issue()) {
+  return {
+    getIssue: vi.fn(async (_key: string) => found),
+    setStatus: vi.fn(async (_key: string, _state: string) => {}),
+    comment: vi.fn(async (_key: string, _body: string) => {}),
+  };
+}
+
+export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
+  return { ensureWorktree: vi.fn(async (_input: { key: string; branch: string }) => path) };
+}
+
 export function wakeup(over: Partial<Wakeup> = {}): Wakeup {
   return {
     id: "w1",
@@ -113,6 +157,11 @@ export function fakeClient() {
     },
     findings: {
       answer: vi.fn(async () => review().findings[0]!),
+    },
+    runs: {
+      list: vi.fn(async (): Promise<Run[]> => []),
+      claim: vi.fn(async (): Promise<Run | null> => null),
+      update: vi.fn(async (_id: string, _input: unknown) => run()),
     },
     wakeups: {
       pending: vi.fn(async (): Promise<Wakeup[]> => []),

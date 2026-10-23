@@ -1,55 +1,67 @@
 import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { createClient, SessionKind } from "@watchtower/contract";
+import { createClient, CreateRun } from "@watchtower/contract";
+import { createLinear } from "./linear.ts";
 import { createRunner } from "./runner.ts";
+import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
-  cli serve
-  cli start --issue WT-12 --kind scoping --prompt "..." [--cwd path]`;
+  cli serve [--max-runs 2]
+  cli run WT-12 [--kind scoping|implementation] [--interactive]`;
 
 const client = createClient({
   baseUrl: process.env.WATCHTOWER_API_URL ?? "http://localhost:8100",
   token: process.env.WATCHTOWER_TOKEN || undefined,
 });
-const runner = createRunner({ client, query });
-const shutdown = new AbortController();
-
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.once(signal, () => {
-    shutdown.abort();
-    void runner.stop();
-  });
-}
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
-    issue: { type: "string" },
     kind: { type: "string" },
-    prompt: { type: "string" },
-    cwd: { type: "string" },
+    interactive: { type: "boolean", default: false },
+    "max-runs": { type: "string" },
   },
 });
 
 switch (positionals[0]) {
   case "serve":
-    await runner.serve(shutdown.signal);
-    await runner.stop();
+    await serve();
     break;
-  case "start": {
-    const kind = SessionKind.safeParse(values.kind);
-    if (!values.issue || !values.prompt || !kind.success) fail(usage);
-    const outcome = await runner.startSession({
-      issue: values.issue,
-      kind: kind.data,
-      prompt: values.prompt,
-      cwd: values.cwd ?? process.cwd(),
+  case "run": {
+    const input = CreateRun.safeParse({
+      issue: positionals[1],
+      kind: values.kind ?? null,
+      mode: values.interactive ? "interactive" : "autonomous",
     });
-    console.log(outcome);
+    if (!input.success) fail(usage);
+    const run = await client.runs.create(input.data);
+    console.log(`${run.id} ${run.status}`);
     break;
   }
   default:
     fail(usage);
+}
+
+async function serve(): Promise<void> {
+  const token = process.env.LINEAR_TOKEN;
+  if (!token) fail("serve needs LINEAR_TOKEN. Set it to a Linear API key.");
+  const maxRuns = Number(values["max-runs"] ?? 2);
+  if (!Number.isInteger(maxRuns) || maxRuns < 1) fail("--max-runs must be a whole number of 1 or more.");
+
+  const worktrees = createWorktrees({
+    repo: await repoRoot(),
+    base: process.env.WATCHTOWER_BASE_REF || "origin/main",
+  });
+  const runner = createRunner({ client, query, linear: createLinear(token), worktrees, maxRuns });
+  const shutdown = new AbortController();
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, () => {
+      shutdown.abort();
+      void runner.stop();
+    });
+  }
+  await runner.serve(shutdown.signal);
+  await runner.stop();
 }
 
 function fail(message: string): never {
