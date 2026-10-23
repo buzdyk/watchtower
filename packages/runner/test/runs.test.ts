@@ -5,6 +5,7 @@ import { createRunner } from "../src/runner.ts";
 import {
   deferred,
   fakeClient,
+  fakeGitHub,
   fakeLinear,
   fakeQuery,
   fakeWorktrees,
@@ -12,6 +13,7 @@ import {
   issue,
   result,
   run,
+  session,
   wakeup,
   type Script,
 } from "./fakes.ts";
@@ -26,23 +28,27 @@ function setup({
   found = issue(),
   queue = [run()],
   maxRuns,
-}: { script?: Script; found?: LinearIssue; queue?: Run[]; maxRuns?: number } = {}) {
+  env,
+}: { script?: Script; found?: LinearIssue; queue?: Run[]; maxRuns?: number; env?: NodeJS.ProcessEnv } = {}) {
   const { fake, client } = fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
   const q = fakeQuery(script);
   const linear = fakeLinear(found);
   const worktrees = fakeWorktrees();
+  const github = fakeGitHub();
   const runner = createRunner({
     client,
     query: q.query,
     toolset: q.toolset,
     linear,
+    github,
     worktrees,
     maxRuns,
+    env,
     log: () => {},
   });
   const runUpdates = () => fake.runs.update.mock.calls;
-  return { fake, runner, calls: q.calls, linear, worktrees, runUpdates };
+  return { fake, runner, calls: q.calls, linear, worktrees, github, runUpdates };
 }
 
 describe("claim", () => {
@@ -214,5 +220,123 @@ describe("claim", () => {
     await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done" }));
     stop.abort();
     await serving;
+  });
+});
+
+describe("implementation sessions", () => {
+  const secrets = {
+    GH_TOKEN: "gh",
+    GITHUB_TOKEN: "gh2",
+    LINEAR_TOKEN: "lin",
+    JEV_API_TOKEN: "jev",
+    WATCHTOWER_TOKEN: "wt",
+  };
+
+  it("get the write tools, bypassPermissions, the push gate and an env without secrets", async () => {
+    const { runner, calls } = setup({ env: { ...secrets, PATH: "/bin", HOME: "/home/greg" } });
+    await runner.claim();
+    await runner.idle();
+    const options = calls[0]!.options;
+    expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash"]);
+    expect(options.allowedTools).toEqual(
+      expect.arrayContaining(["Edit", "Write", "Bash", "mcp__watchtower__open_pr", "mcp__watchtower__comment"]),
+    );
+    expect(options.allowedTools).not.toContain("mcp__watchtower__hand_back");
+    expect(options.permissionMode).toBe("bypassPermissions");
+    expect(options.allowDangerouslySkipPermissions).toBe(true);
+    expect(options.env).toEqual({ PATH: "/bin", HOME: "/home/greg" });
+    const gate = options.hooks!.PreToolUse![0]!;
+    expect(gate.matcher).toBeUndefined();
+    const decision = await gate.hooks[0]!(
+      { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "git push" } } as never,
+      "t1",
+      { signal: new AbortController().signal },
+    );
+    expect(decision).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+  });
+
+  it("get the implementation prompt with the steps", async () => {
+    const { runner, calls } = setup({ queue: [run({ mode: "interactive" })] });
+    await runner.claim();
+    await runner.idle();
+    const prompt = calls[0]!.prompt;
+    expect(prompt).toContain("Issue: WT-12 Store the runs");
+    expect(prompt).toContain("Keep each run in SQLite.");
+    expect(prompt).toContain("call hand_back");
+    expect(prompt).toContain("Do not push.");
+    expect(prompt).toContain("Call open_pr");
+  });
+
+  it("ask_question in place of hand_back in an autonomous run", async () => {
+    const { runner, calls } = setup();
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).toContain("call ask_question");
+    expect(calls[0]!.prompt).not.toContain("hand_back");
+  });
+
+  it("end done after hand_back, with the run done", async () => {
+    let hookOutput: unknown;
+    const { fake, runner, linear, runUpdates } = setup({
+      queue: [run({ mode: "interactive" })],
+      script: async function* ({ options, call }) {
+        yield init("sdk-1");
+        await call("hand_back", { gap: "No store chosen." });
+        const matcher = options.hooks!.PostToolUse![1]!;
+        expect(matcher.matcher).toBe("mcp__watchtower__hand_back");
+        hookOutput = await matcher.hooks[0]!({} as never, "t1", { signal: new AbortController().signal });
+        yield result({ subtype: "error_during_execution" });
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(hookOutput).toMatchObject({ continue: false });
+    expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("open_pr sets the PR URL on the run of the session", async () => {
+    const { runner, github, runUpdates } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(github.push).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
+    expect(runUpdates()).toContainEqual(["run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" }]);
+  });
+
+  it("get the issue tools again after a restart, from the run of the session", async () => {
+    const { fake, runner, calls } = setup({ queue: [] });
+    fake.sessions.get.mockResolvedValueOnce(
+      session({ kind: "implementation", status: "waiting", sdkSessionId: "sdk-1", worktree: "/wt" }),
+    );
+    fake.runs.list.mockResolvedValueOnce([
+      run({ sessionId: "s1", branch: "greg/wt-12", worktree: "/wt", mode: "interactive" }),
+    ]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__hand_back");
+    expect(fake.runs.list).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("scoping sessions", () => {
+  it("keep the read-only tools and the default permissions, without secrets in the env", async () => {
+    const { runner, calls } = setup({ found: issue({ status: "Scoping" }), env: { LINEAR_TOKEN: "x", PATH: "/bin" } });
+    await runner.claim();
+    await runner.idle();
+    const options = calls[0]!.options;
+    expect(options.tools).toBeUndefined();
+    expect(options.permissionMode).toBeUndefined();
+    expect(options.allowDangerouslySkipPermissions).toBeUndefined();
+    expect(options.allowedTools).not.toContain("Bash");
+    expect(options.allowedTools).not.toContain("mcp__watchtower__open_pr");
+    expect(options.env).toEqual({ PATH: "/bin" });
   });
 });

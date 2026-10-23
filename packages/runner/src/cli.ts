@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createClient, CreateRun } from "@watchtower/contract";
+import { createGitHub } from "./github.ts";
 import { createLinear } from "./linear.ts";
 import { createRunner } from "./runner.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
@@ -52,7 +53,15 @@ async function serve(): Promise<void> {
     repo: await repoRoot(),
     base: process.env.WATCHTOWER_BASE_REF || "origin/main",
   });
-  const runner = createRunner({ client, query, linear: createLinear(token), worktrees, maxRuns });
+  const runner = createRunner({
+    client,
+    query,
+    linear: createLinear(token),
+    github: createGitHub(),
+    worktrees,
+    prBase: process.env.WATCHTOWER_PR_BASE || "main",
+    maxRuns,
+  });
   const shutdown = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, () => {

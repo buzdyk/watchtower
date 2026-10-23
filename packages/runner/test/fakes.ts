@@ -123,6 +123,17 @@ export function fakeLinear(found: LinearIssue = issue()) {
   };
 }
 
+export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9") {
+  return {
+    uncommitted: vi.fn(async (_input: { cwd: string }): Promise<string[]> => []),
+    ahead: vi.fn(async (_input: { cwd: string; base: string }) => 2),
+    push: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
+    openDraftPr: vi.fn(
+      async (_input: { cwd: string; branch: string; base: string; title: string; body: string }) => prUrl,
+    ),
+  };
+}
+
 export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
   return { ensureWorktree: vi.fn(async (_input: { key: string; branch: string }) => path) };
 }
@@ -141,7 +152,9 @@ export function wakeup(over: Partial<Wakeup> = {}): Wakeup {
 export function fakeClient() {
   const fake = {
     sessions: {
-      create: vi.fn(async () => session()),
+      create: vi.fn(async (input: { issue: string; kind: Session["kind"]; worktree?: string | null }) =>
+        session({ issue: input.issue, kind: input.kind, worktree: input.worktree ?? null }),
+      ),
       get: vi.fn(async () => session({ status: "waiting", sdkSessionId: "sdk-1" })),
       update: vi.fn(async () => session()),
       heartbeat: vi.fn(async () => session()),

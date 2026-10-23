@@ -4,6 +4,7 @@ import { createRunner } from "../src/runner.ts";
 import {
   deferred,
   fakeClient,
+  fakeGitHub,
   fakeLinear,
   fakeWorktrees,
   fakeQuery,
@@ -21,16 +22,18 @@ function setup(script: Script, heartbeatMs = 60_000) {
   const q = fakeQuery(script);
   const linear = fakeLinear();
   const worktrees = fakeWorktrees();
+  const github = fakeGitHub();
   const runner = createRunner({
     client,
     query: q.query,
     linear,
+    github,
     worktrees,
     toolset: q.toolset,
     heartbeatMs,
     log: () => {},
   });
-  return { fake, runner, calls: q.calls, linear, worktrees };
+  return { fake, runner, calls: q.calls, linear, worktrees, github };
 }
 
 describe("startSession", () => {

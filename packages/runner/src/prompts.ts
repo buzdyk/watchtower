@@ -1,4 +1,4 @@
-import type { Client, Finding, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
+import type { Client, Finding, Question, Review, RunKind, RunMode, Wakeup } from "@watchtower/contract";
 import type { LinearIssue } from "./linear.ts";
 
 export const SYSTEM_APPEND = [
@@ -7,22 +7,45 @@ export const SYSTEM_APPEND = [
   "The run pauses after ask_question. It resumes with the answer in a new message.",
 ].join("\n");
 
-const KIND_TASK: Record<RunKind, string> = {
-  scoping: "Scope this issue: settle the open questions and write the spec. Do not write the code.",
-  implementation: "Implement this issue in this worktree. Keep to the spec in the description.",
-};
+export function issuePrompt(kind: RunKind, issue: LinearIssue, mode: RunMode = "autonomous"): string {
+  return kind === "implementation" ? implementationPrompt(issue, mode) : scopingPrompt(issue);
+}
 
-// One generic prompt for each kind. Later issues give each kind its own prompt.
-export function issuePrompt(kind: RunKind, issue: LinearIssue): string {
+// The generic prompt. A later issue gives scoping its own prompt.
+function scopingPrompt(issue: LinearIssue): string {
   return [
-    KIND_TASK[kind],
+    "Scope this issue: settle the open questions and write the spec. Do not write the code.",
     "",
+    ...issueHeader(issue),
+  ].join("\n");
+}
+
+function implementationPrompt(issue: LinearIssue, mode: RunMode): string {
+  const ask = mode === "interactive" ? "hand_back" : "ask_question";
+  return [
+    "Implement this issue in this worktree. Keep to the spec.",
+    "",
+    ...issueHeader(issue),
+    "",
+    "Steps:",
+    "1. Read the spec. Write a short plan.",
+    `2. If the plan needs a decision that the spec does not cover, call ${ask}. Do not guess.`,
+    "3. Install the dependencies if they are missing. For Watch Tower work, run `pnpm install` in `watchtower/`.",
+    "4. Make the change. Add tests for it.",
+    "5. Run the tests. Fix what fails.",
+    "6. Commit on the current branch with a clear message. Do not push. Do not change the branch.",
+    "7. Call open_pr with a title and a short body: what changed, and how you tested it.",
+  ].join("\n");
+}
+
+function issueHeader(issue: LinearIssue): string[] {
+  return [
     `Issue: ${issue.key} ${issue.title}`,
     `Status: ${issue.status}`,
     `Branch: ${issue.branch}`,
     "",
     issue.description.trim() || "The issue has no description.",
-  ].join("\n");
+  ];
 }
 
 export async function resumePrompt(client: Client, wakeup: Wakeup): Promise<string> {

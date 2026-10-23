@@ -4,9 +4,13 @@ import {
   type Options,
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { Client, Run, RunKind, Session, SessionKind, Wakeup } from "@watchtower/contract";
+import type { Client, Run, RunKind, RunMode, Session, SessionKind, Wakeup } from "@watchtower/contract";
+import { pushGate } from "./gate.ts";
+import type { GitHubPort } from "./github.ts";
+import { HAND_BACK } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
 import { issuePrompt, resumePrompt, SYSTEM_APPEND } from "./prompts.ts";
+import { sessionEnv } from "./session-env.ts";
 import { ASK_QUESTION, createToolset } from "./tools.ts";
 import type { WorktreePort } from "./worktree.ts";
 
@@ -16,7 +20,12 @@ export type RunnerDeps = {
   client: Client;
   query: QueryFn;
   linear: LinearPort;
+  github: GitHubPort;
   worktrees: WorktreePort;
+  // The branch that implementation PRs go into.
+  prBase?: string;
+  // The runner env. Sessions get it without the secrets.
+  env?: NodeJS.ProcessEnv;
   // The most runs in progress at a time.
   maxRuns?: number;
   toolset?: typeof createToolset;
@@ -31,13 +40,17 @@ export type StartInput = {
   prompt: string;
   cwd: string;
   // The run that asked for the session.
-  run?: { id: string; branch: string };
+  run?: { id: string; branch: string; mode: RunMode };
 };
+
+// What the runner knows about the run of a session.
+type SessionRun = { id: string; branch: string | null; worktree: string | null; mode: RunMode };
 
 export type Outcome = "done" | "waiting" | "failed";
 
 const SERVER = "watchtower";
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
+const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 
 const KIND_FOR_STATUS: Record<string, RunKind> = {
   Scoping: "scoping",
@@ -48,7 +61,10 @@ export function createRunner({
   client,
   query,
   linear,
+  github,
   worktrees,
+  prBase = "main",
+  env = process.env,
   maxRuns = 2,
   toolset = createToolset,
   heartbeatMs = 30_000,
@@ -59,14 +75,14 @@ export function createRunner({
   const controllers = new Set<AbortController>();
   // Issue key to the work on its run. One run for each issue at a time.
   const working = new Map<string, Promise<void>>();
-  // Session ID to run ID, for the runs this process started.
-  const sessionRuns = new Map<string, string>();
+  // Session ID to its run, for the runs this process started or looked up.
+  const sessionRuns = new Map<string, SessionRun>();
 
   async function startSession({ issue, kind, prompt, cwd, run: r }: StartInput): Promise<Outcome> {
     const session = await client.sessions.create({ issue, kind, worktree: cwd });
     if (r) {
       await client.runs.update(r.id, { sessionId: session.id, worktree: cwd, branch: r.branch });
-      sessionRuns.set(session.id, r.id);
+      sessionRuns.set(session.id, { id: r.id, branch: r.branch, worktree: cwd, mode: r.mode });
     }
     return exclusive(session.id, () => run(session, prompt, cwd));
   }
@@ -87,9 +103,9 @@ export function createRunner({
       await startSession({
         issue: issue.key,
         kind,
-        prompt: issuePrompt(kind, issue),
+        prompt: issuePrompt(kind, issue, r.mode),
         cwd,
-        run: { id: r.id, branch: issue.branch },
+        run: { id: r.id, branch: issue.branch, mode: r.mode },
       });
     } catch (err) {
       await client.runs.update(r.id, { status: "failed", error: message(err) });
@@ -117,12 +133,33 @@ export function createRunner({
   // Sets the run of the session to the outcome. A waiting session keeps its run running.
   async function endRun(sessionId: string, outcome: Outcome, error: string | null): Promise<void> {
     if (outcome === "waiting") return;
-    const runId =
-      sessionRuns.get(sessionId) ??
-      (await client.runs.list()).find((r) => r.sessionId === sessionId && r.status === "running")?.id;
-    if (!runId) return;
-    await client.runs.update(runId, outcome === "done" ? { status: "done" } : { status: "failed", error });
+    const r = await runOf(sessionId);
+    if (!r) return;
+    await client.runs.update(r.id, outcome === "done" ? { status: "done" } : { status: "failed", error });
     sessionRuns.delete(sessionId);
+  }
+
+  async function runOf(sessionId: string): Promise<SessionRun | undefined> {
+    const known = sessionRuns.get(sessionId);
+    if (known) return known;
+    const found = (await client.runs.list()).find((r) => r.sessionId === sessionId && r.status === "running");
+    if (!found) return undefined;
+    const r = { id: found.id, branch: found.branch, worktree: found.worktree, mode: found.mode };
+    sessionRuns.set(sessionId, r);
+    return r;
+  }
+
+  // The issue tools need an implementation session with a run, a branch and a worktree.
+  async function workFor(session: Session): Promise<Parameters<typeof toolset>[0]["work"]> {
+    if (session.kind !== "implementation") return undefined;
+    const r = await runOf(session.id);
+    if (!r?.branch || !r.worktree) return undefined;
+    return {
+      run: { id: r.id, branch: r.branch, worktree: r.worktree, mode: r.mode },
+      linear,
+      github,
+      base: prBase,
+    };
   }
 
   async function resume(wakeup: Wakeup): Promise<Outcome> {
@@ -162,20 +199,43 @@ export function createRunner({
     resumeId?: string,
     onStart?: () => Promise<unknown>,
   ): Promise<{ outcome: Outcome; error: string | null }> {
-    const tools = toolset({ client, sessionId: session.id, issue: session.issue });
+    const tools = toolset({
+      client,
+      sessionId: session.id,
+      issue: session.issue,
+      work: await workFor(session),
+    });
     const abortController = new AbortController();
     controllers.add(abortController);
     const stopAfterQuestion: HookCallback = async () =>
       tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : {};
+    const stopAfterHandBack: HookCallback = async () =>
+      tools.handedBack() ? { continue: false, stopReason: "Handed back to Scoping." } : {};
 
+    const implementing = session.kind === "implementation";
     const options: Options = {
       cwd,
       abortController,
+      env: sessionEnv(env),
       mcpServers: { [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }) },
-      allowedTools: [...BASE_TOOLS, ...tools.tools.map((t) => `mcp__${SERVER}__${t.name}`)],
+      allowedTools: [
+        ...(implementing ? IMPLEMENTATION_TOOLS : BASE_TOOLS),
+        ...tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
+      ],
+      ...(implementing
+        ? {
+            tools: IMPLEMENTATION_TOOLS,
+            permissionMode: "bypassPermissions",
+            allowDangerouslySkipPermissions: true,
+          }
+        : {}),
       systemPrompt: { type: "preset", preset: "claude_code", append: SYSTEM_APPEND },
       hooks: {
-        PostToolUse: [{ matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] }],
+        PreToolUse: [{ hooks: [pushGate(cwd)] }],
+        PostToolUse: [
+          { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
+          { matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] },
+        ],
       },
       ...(resumeId ? { resume: resumeId } : {}),
     };
@@ -207,7 +267,7 @@ export function createRunner({
     }
 
     if (tools.asked() && !abortController.signal.aborted) return { outcome: "waiting", error: null };
-    if (error) {
+    if (error && !tools.handedBack()) {
       await client.sessions.update(session.id, { status: "failed", summary: error });
       return { outcome: "failed", error };
     }

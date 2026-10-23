@@ -1,7 +1,7 @@
 import { ApiRequestError } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { createToolset } from "../src/tools.ts";
-import { fakeClient } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear } from "./fakes.ts";
 
 function setup() {
   const { fake, client } = fakeClient();
@@ -102,5 +102,119 @@ describe("watchtower tools", () => {
     const res = await call("ask_question", { ...ask, recommendation: "z" });
     expect(res.isError).toBe(true);
     expect(fake.questions.create).not.toHaveBeenCalled();
+  });
+});
+
+function issueSetup(mode: "interactive" | "autonomous" = "interactive") {
+  const { fake, client } = fakeClient();
+  const linear = fakeLinear();
+  const github = fakeGitHub();
+  const run = { id: "run1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12", mode };
+  const toolset = createToolset({
+    client,
+    sessionId: "s1",
+    issue: "WT-12",
+    work: { run, linear, github, base: "main" },
+  });
+  const call = (name: string, args: Record<string, unknown>) =>
+    toolset.tools.find((t) => t.name === name)!.handler(args, {});
+  const names = toolset.tools.map((t) => t.name);
+  return { fake, linear, github, toolset, call, names };
+}
+
+const text = (res: { content: { type: string; text?: string }[] }) => res.content[0]?.text ?? "";
+
+describe("issue tools", () => {
+  it("are only in a toolset with a run", () => {
+    expect(setup().toolset.tools.map((t) => t.name)).not.toContain("open_pr");
+    expect(issueSetup().names).toEqual(expect.arrayContaining(["open_pr", "comment", "hand_back"]));
+  });
+
+  it("give hand_back only to an interactive run", () => {
+    expect(issueSetup("autonomous").names).not.toContain("hand_back");
+    expect(issueSetup("autonomous").names).toContain("open_pr");
+  });
+
+  it("take only the model's text, not the run fields", () => {
+    const { toolset } = issueSetup();
+    const shape = (name: string) => Object.keys(toolset.tools.find((t) => t.name === name)!.inputSchema);
+    expect(shape("open_pr")).toEqual(["title", "body"]);
+    expect(shape("comment")).toEqual(["body"]);
+    expect(shape("hand_back")).toEqual(["gap"]);
+  });
+
+  it("open_pr pushes the run branch, opens a draft PR, sets prUrl and moves the issue to In Review", async () => {
+    const { fake, linear, github, call } = issueSetup();
+    const res = await call("open_pr", { title: "Store the runs", body: "Adds a table.", branch: "evil" });
+    expect(res.isError).toBeUndefined();
+    const cwd = "/repo/.worktrees/wt-12";
+    expect(github.push).toHaveBeenCalledWith({ cwd, branch: "greg/wt-12" });
+    expect(github.openDraftPr).toHaveBeenCalledWith({
+      cwd,
+      branch: "greg/wt-12",
+      base: "main",
+      title: "Store the runs",
+      body: "Adds a table.\n\nLinear: [WT-12](https://linear.app/vibegarage/issue/WT-12)",
+    });
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
+    expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "In Review");
+    expect(JSON.parse(text(res))).toEqual({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
+  });
+
+  it("open_pr refuses a worktree with uncommitted changes", async () => {
+    const { fake, linear, github, call } = issueSetup();
+    github.uncommitted.mockResolvedValueOnce([" M src/a.ts"]);
+    const res = await call("open_pr", { title: "T", body: "B" });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("uncommitted changes:  M src/a.ts. Commit them");
+    expect(github.push).not.toHaveBeenCalled();
+    expect(fake.runs.update).not.toHaveBeenCalled();
+    expect(linear.setStatus).not.toHaveBeenCalled();
+  });
+
+  it("open_pr refuses a branch with no commits ahead of the base", async () => {
+    const { github, call } = issueSetup();
+    github.ahead.mockResolvedValueOnce(0);
+    const res = await call("open_pr", { title: "T", body: "B" });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("no commits ahead of origin/main");
+    expect(github.ahead).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", base: "main" });
+    expect(github.push).not.toHaveBeenCalled();
+  });
+
+  it("open_pr returns a failed push as a tool error", async () => {
+    const { linear, github, call } = issueSetup();
+    github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
+    const res = await call("open_pr", { title: "T", body: "B" });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toBe("git push failed: rejected");
+    expect(linear.setStatus).not.toHaveBeenCalled();
+  });
+
+  it("comment adds a comment to the run's issue", async () => {
+    const { linear, call } = issueSetup();
+    await call("comment", { body: "Plan: add a table." });
+    expect(linear.comment).toHaveBeenCalledWith("WT-12", "Plan: add a table.");
+  });
+
+  it("hand_back comments the gap, moves the issue to Scoping and ends the session", async () => {
+    const { linear, toolset, call } = issueSetup();
+    expect(toolset.handedBack()).toBe(false);
+    const res = await call("hand_back", { gap: "The spec does not say which store." });
+    expect(res.isError).toBeUndefined();
+    expect(linear.comment).toHaveBeenCalledWith(
+      "WT-12",
+      "Handed back by Watch Tower: The spec does not say which store.",
+    );
+    expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "Scoping");
+    expect(toolset.handedBack()).toBe(true);
+  });
+
+  it("hand_back does not end the session when Linear fails", async () => {
+    const { linear, toolset, call } = issueSetup();
+    linear.setStatus.mockRejectedValueOnce(new Error("Linear team WT has no status \"Scoping\"."));
+    const res = await call("hand_back", { gap: "Gap." });
+    expect(res.isError).toBe(true);
+    expect(toolset.handedBack()).toBe(false);
   });
 });

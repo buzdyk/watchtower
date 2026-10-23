@@ -9,17 +9,22 @@ import {
   type Client,
 } from "@watchtower/contract";
 import type { z } from "zod";
+import { createIssueTools, type IssueToolContext } from "./issue-tools.ts";
 
 export type ToolContext = {
   client: Client;
   sessionId: string;
   issue: string;
+  // Only an implementation session with a run gets the issue tools.
+  work?: Omit<IssueToolContext, "client" | "issue">;
 };
 
 export type Toolset = {
   tools: SdkMcpToolDefinition<any>[];
   // True after ask_question stored a question. The turn must then end.
   asked: () => boolean;
+  // True after hand_back moved the issue to Scoping. The session must then end.
+  handedBack: () => boolean;
 };
 
 export const ASK_QUESTION = "ask_question";
@@ -31,10 +36,10 @@ const { sessionId: _s, issue: _i, ...questionShape } = CreateQuestion.shape;
 const { reviewerSessionId: _r, ...reviewShape } = CreateReview.shape;
 const { authorSessionId: _a, ...answerShape } = CreateFindingAnswer.shape;
 
-export function createToolset({ client, sessionId, issue }: ToolContext): Toolset {
+export function createToolset({ client, sessionId, issue, work }: ToolContext): Toolset {
   let asked = false;
 
-  const tools = [
+  const tools: SdkMcpToolDefinition<any>[] = [
     tool(
       ASK_QUESTION,
       "Ask the user a decision question with options and your recommendation. The run pauses after this call and resumes with the answer.",
@@ -84,7 +89,10 @@ export function createToolset({ client, sessionId, issue }: ToolContext): Toolse
     ),
   ];
 
-  return { tools, asked: () => asked };
+  const issueTools = work ? createIssueTools({ ...work, client, issue }, run) : null;
+  if (issueTools) tools.push(...issueTools.tools);
+
+  return { tools, asked: () => asked, handedBack: () => issueTools?.handedBack() ?? false };
 }
 
 async function call<S extends z.ZodType>(
