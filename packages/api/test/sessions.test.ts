@@ -14,6 +14,12 @@ describe("auth", () => {
     expect(wrong).toEqual({ status: 401, body: { error: "unauthorized" } });
   });
 
+  it("accepts every request when no token is set", async () => {
+    const { call } = setup({ token: "" });
+    expect((await call("GET", "/sessions", undefined, null)).status).toBe(200);
+    expect((await call("GET", "/sessions", undefined, "anything")).status).toBe(200);
+  });
+
   it("answers unknown routes with 404 for an authed caller", async () => {
     const { call } = setup();
     expect(await call("GET", "/nothing")).toEqual({ status: 404, body: { error: "not found" } });

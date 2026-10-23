@@ -8,13 +8,14 @@ import { reviewRoutes } from "./routes/reviews.ts";
 import { sessionRoutes } from "./routes/sessions.ts";
 import { wakeupRoutes } from "./routes/wakeups.ts";
 
-export type AppOptions = { db: Db; token: string };
+// Without a token, the API accepts every request. Access is then limited by who can reach it.
+export type AppOptions = { db: Db; token?: string };
 
 export function createApp({ db, token }: AppOptions) {
   const app = new Hono();
 
   app.get("/health", (c) => c.json({ ok: true }));
-  app.use("*", bearerAuth(token));
+  if (token) app.use("*", bearerAuth(token));
 
   app.route("/sessions", sessionRoutes(db));
   app.route("/questions", questionRoutes(db));

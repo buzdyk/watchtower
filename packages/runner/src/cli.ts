@@ -7,12 +7,9 @@ const usage = `Usage:
   cli serve
   cli start --issue WT-12 --kind scoping --prompt "..." [--cwd path]`;
 
-const token = process.env.WATCHTOWER_TOKEN;
-if (!token) fail("WATCHTOWER_TOKEN is required.");
-
 const client = createClient({
   baseUrl: process.env.WATCHTOWER_API_URL ?? "http://localhost:8100",
-  token,
+  token: process.env.WATCHTOWER_TOKEN || undefined,
 });
 const runner = createRunner({ client, query });
 const shutdown = new AbortController();

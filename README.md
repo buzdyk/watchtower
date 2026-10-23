@@ -12,7 +12,7 @@ The stack is TypeScript ([ADR 0005](../docs/adrs/0005-watch-tower-is-full-typesc
 
 ## Run
 
-Set `WATCHTOWER_TOKEN` in the root `.env`. The API, the web app proxy and the runner use the same token.
+The API token is optional. Without `WATCHTOWER_TOKEN`, the API accepts every request, and access depends on who can reach port 4800 (the devcontainer and the tailnet). To turn auth on, set `WATCHTOWER_TOKEN` in the root `.env`. The API, the web app proxy and the runner then use the same token.
 
 With compose, from the repo root:
 
@@ -24,8 +24,8 @@ Or in the devcontainer, from `watchtower/`:
 
 ```sh
 pnpm install
-pnpm dev:api      # needs WATCHTOWER_TOKEN in the shell
-pnpm dev:web      # proxies /api to the API and adds the token
+pnpm dev:api
+pnpm dev:web      # proxies /api to the API, and adds the token when one is set
 ```
 
 Open http://localhost:4800. The SQLite file is `watchtower/.data/watchtower.db`. Compose and `pnpm dev:api` use the same file, so run one or the other.

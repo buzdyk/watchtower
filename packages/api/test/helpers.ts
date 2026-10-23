@@ -4,8 +4,8 @@ import { openDb } from "../src/db/index.ts";
 
 export const TOKEN = "test-token";
 
-export function setup() {
-  const app = createApp({ db: openDb(":memory:"), token: TOKEN });
+export function setup({ token = TOKEN }: { token?: string } = {}) {
+  const app = createApp({ db: openDb(":memory:"), token });
 
   async function call(method: string, path: string, body?: unknown, token: string | null = TOKEN) {
     const headers: Record<string, string> = {};
@@ -21,7 +21,7 @@ export function setup() {
 
   const client = createClient({
     baseUrl: "http://watchtower.test",
-    token: TOKEN,
+    token,
     fetch: (input, init) => Promise.resolve(app.request(input instanceof Request ? input : String(input), init)),
   });
 
