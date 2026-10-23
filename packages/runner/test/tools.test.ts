@@ -1,5 +1,6 @@
 import { ApiRequestError } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
+import { prTitle } from "../src/issue-tools.ts";
 import { createToolset } from "../src/tools.ts";
 import { fakeClient, fakeGitHub, fakeLinear, question } from "./fakes.ts";
 
@@ -194,7 +195,7 @@ describe("issue tools", () => {
       cwd,
       branch: "greg/wt-12",
       base: "main",
-      title: "Store the runs",
+      title: "WT-12: Store the runs",
       body: "Adds a table.\n\nLinear: [WT-12](https://linear.app/vibegarage/issue/WT-12)",
     });
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
@@ -288,5 +289,19 @@ describe("issue tools", () => {
     const res = await call("hand_back", { gap: "Gap." });
     expect(res.isError).toBe(true);
     expect(toolset.handedBack()).toBe(false);
+  });
+});
+
+describe("prTitle", () => {
+  it.each([
+    ["Store the runs", "WT-12: Store the runs"],
+    ["WT-12: Store the runs", "WT-12: Store the runs"],
+    ["wt-12 Store the runs", "WT-12: Store the runs"],
+    ["WT-12 - Store the runs", "WT-12: Store the runs"],
+    ["Store the runs (WT-12)", "WT-12: Store the runs"],
+    ["Store the runs [WT-12]", "WT-12: Store the runs"],
+    ["WT-123: other issue", "WT-12: WT-123: other issue"],
+  ])("%s -> %s", (title, expected) => {
+    expect(prTitle("WT-12", title)).toBe(expected);
   });
 });

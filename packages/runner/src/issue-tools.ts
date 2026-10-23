@@ -33,6 +33,17 @@ export function issueUrl(key: string): string {
   return `https://linear.app/vibegarage/issue/${key}`;
 }
 
+// A PR title starts with the issue key, so the Linear GitHub integration links the PR.
+export function prTitle(key: string, title: string): string {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const rest = title
+    .trim()
+    .replace(new RegExp(`^${escaped}\\b[:\\s-]*`, "i"), "")
+    .replace(new RegExp(`\\s*[\\[(]${escaped}[\\])]$`, "i"), "")
+    .trim();
+  return `${key}: ${rest}`;
+}
+
 // The tools of an implementation session: open the draft PR, comment, and hand back.
 export function createIssueTools(ctx: IssueToolContext, run: Run) {
   const { client, sessionId, issue, run: r, linear, github, base } = ctx;
@@ -62,7 +73,7 @@ export function createIssueTools(ctx: IssueToolContext, run: Run) {
             cwd: r.worktree,
             branch: r.branch,
             base,
-            title,
+            title: prTitle(issue, title),
             body: [body.trim(), decisionsSection(decisions), `Linear: [${issue}](${issueUrl(issue)})`]
               .filter(Boolean)
               .join("\n\n"),
