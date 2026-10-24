@@ -32,7 +32,6 @@ export function questionRoutes(db: Db) {
       const input = await readBody(c, CreateQuestion);
       const row = db.transaction((tx) => {
         const at = now();
-        // A question without a session has no session to set to waiting.
         if (input.sessionId !== null) {
           requireSession(tx, input.sessionId);
           tx.update(sessions)
