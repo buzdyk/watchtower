@@ -16,6 +16,7 @@ import {
   result,
   review,
   run,
+  session,
   wakeup,
   type Script,
 } from "./fakes.ts";
@@ -384,6 +385,8 @@ describe("wakeups", () => {
       yield assistant([{ type: "text", text: "SQLite it is." }]);
       yield result();
     });
+    // A session that does not wait for an answer: the turn ends it and its run.
+    fake.sessions.get.mockResolvedValue(session({ status: "done", sdkSessionId: "sdk-1" }));
     fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Use SQLite." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -406,6 +409,7 @@ describe("wakeups", () => {
       yield assistant([{ type: "text", text: "Retried." }]);
       yield result();
     });
+    fake.sessions.get.mockResolvedValue(session({ status: "failed", sdkSessionId: "sdk-1" }));
     fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "failed", error: "boom" })]);
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Try again." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -428,6 +432,8 @@ describe("wakeups", () => {
       }
       yield result();
     });
+    // The first turn ends the session done.
+    fake.sessions.get.mockResolvedValue(session({ status: "done", sdkSessionId: "sdk-1" }));
     fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Also check the logs." })]);
     fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -446,6 +452,33 @@ describe("wakeups", () => {
     expect(calls[1]!.prompt).toContain("Also check the logs.");
     expect(calls[1]!.options.resume).toBe("sdk-1");
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+  });
+
+  it("leaves a waiting session waiting and its run running after the turn of a chat reply", async () => {
+    let turns = 0;
+    const { fake, runner, calls } = setup(async function* () {
+      turns += 1;
+      yield assistant([{ type: "text", text: turns === 1 ? "I wait for your answer." : "SQLite it is." }]);
+      yield result();
+    });
+    // The default session waits for the answer to a question.
+    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls[0]!.prompt).toContain("Your question to the user is still open.");
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "I wait for your answer." });
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "done" }));
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "waiting" });
+    expect(fake.drafts.complete).not.toHaveBeenCalled();
+
+    // The answer resumes the session, and its text goes to the same run.
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w2" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(2);
+    expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is." });
   });
 
   it("acks a chat reply and resumes no session when the watch is done", async () => {

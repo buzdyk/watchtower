@@ -194,9 +194,13 @@ export async function resumePrompt(client: Client, wakeup: Wakeup): Promise<stri
 }
 
 // The user wrote in the chat of the watch. The agent answers in one turn, and the session waits again.
-export function chatReplyPrompt(text: string): string {
+// questionOpen: the session waits for the answer to a question of the agent.
+export function chatReplyPrompt(text: string, questionOpen = false): string {
   return [
     "The user wrote in the chat of the watch. Answer the message. Then stop and wait for the next message.",
+    ...(questionOpen
+      ? ["Your question to the user is still open. Do not ask it again. Its answer comes in a later turn."]
+      : []),
     "",
     "Message from the user:",
     "",
