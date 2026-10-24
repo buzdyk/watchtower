@@ -21,7 +21,7 @@ const started = (issue: string | null, prompt = "") => ({
 
 // The page of the new watch.
 function onWatchPage(client: ReturnType<typeof fakeClient>, issue: string | null) {
-  client.watches.get.mockResolvedValue({ ...watch({ id: "w9", issue }), runs: [] });
+  client.watches.get.mockResolvedValue({ ...watch({ id: "w9", issue }), messageWaits: false, runs: [] });
 }
 
 describe("start form", () => {
@@ -259,7 +259,7 @@ describe("runs list", () => {
   it("opens the chat on the page of the watch", async () => {
     const user = userEvent.setup();
     const r = run();
-    const client = fakeClient({ runs: async () => [r], getWatch: async () => ({ ...watch(), runs: [r] }) });
+    const client = fakeClient({ runs: async () => [r], getWatch: async () => ({ ...watch(), messageWaits: false, runs: [r] }) });
     renderApp(client, "/runs");
     const link = await screen.findByRole("link", { name: "Open chat" });
     expect(link).toHaveAttribute("href", "/watches/w1");

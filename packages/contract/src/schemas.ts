@@ -310,6 +310,8 @@ export const CreateWatch = z
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
   runs: z.array(Run),
+  // True while a user message waits for the agent. Mark done waits for the reply.
+  messageWaits: z.boolean(),
 });
 
 export const StartedWatch = z.object({ watch: Watch, run: Run });

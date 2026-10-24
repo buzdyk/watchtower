@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gte, notExists, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, notExists, sql } from "drizzle-orm";
 import type { Message } from "@watchtower/contract";
 import type { Store } from "../db/index.ts";
 import { messages, runs, sessions, wakeups } from "../db/schema.ts";
@@ -76,4 +76,15 @@ export function wakeForEarlyMessages(store: Store, run: { id: string; watchId: s
     .orderBy(asc(messages.createdAt), asc(sql`${messages}.rowid`))
     .all();
   for (const message of early) addWakeup(store, { reason: "chat-reply", sessionId, refId: message.id });
+}
+
+// True while a user message waits for the agent: a chat-reply wakeup of a session of the watch has no ack.
+export function messageWaits(store: Store, watchId: string): boolean {
+  const waiting = store
+    .select({ id: wakeups.id })
+    .from(wakeups)
+    .innerJoin(runs, eq(runs.sessionId, wakeups.sessionId))
+    .where(and(eq(runs.watchId, watchId), eq(wakeups.reason, "chat-reply"), isNull(wakeups.ackedAt)))
+    .get();
+  return waiting !== undefined;
 }

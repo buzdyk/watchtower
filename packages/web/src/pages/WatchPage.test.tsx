@@ -17,7 +17,7 @@ const card = () => screen.getByRole("article", { name: "Which store holds agent 
 
 const withSession = run({ status: "running", sessionId: "s1", claimedAt: "2026-10-20T09:58:00.000Z" });
 
-const withRuns = (...runs: ReturnType<typeof run>[]) => ({ ...watch(), runs });
+const withRuns = (...runs: ReturnType<typeof run>[]) => ({ ...watch(), messageWaits: false, runs });
 
 // The chat of watch w1 with the run r1, with these questions in its session.
 function chat(questions: () => Promise<ReturnType<typeof question>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
@@ -178,7 +178,7 @@ describe("watch chat", () => {
 
   it("does not show the chat of the last watch after a move to another watch", async () => {
     const user = userEvent.setup();
-    const second = { ...watch({ id: "w2", issue: "WT-13" }), runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", sessionId: "s2" })] };
+    const second = { ...watch({ id: "w2", issue: "WT-13" }), messageWaits: false, runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", sessionId: "s2" })] };
     const client = fakeClient({
       getWatch: async (id) => (id === "w1" ? withRuns(withSession) : second),
       messages: async (watchId) => (watchId === "w1" ? [message({ text: "Chat of r1." })] : new Promise(() => {})),
@@ -229,7 +229,7 @@ describe("watch chat", () => {
     });
     const next = run({ id: "r2", issue: null, status: "queued", createdAt: "2026-10-20T11:00:00.000Z" });
     const client = fakeClient({
-      getWatch: async () => ({ ...watch({ issue: null }), runs: [scoping, next] }),
+      getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, runs: [scoping, next] }),
       messages: async () => [message({ text: "The runner logs each line twice." })],
     });
     renderApp(client, "/watches/w1");
@@ -303,7 +303,7 @@ describe("watch chat", () => {
 
   it("shows no message box in a watch that is done", async () => {
     const client = fakeClient({
-      getWatch: async () => ({ ...watch({ doneAt: "2026-10-20T12:00:00.000Z" }), runs: [run({ status: "done", sessionId: "s1" })] }),
+      getWatch: async () => ({ ...watch({ doneAt: "2026-10-20T12:00:00.000Z" }), messageWaits: false, runs: [run({ status: "done", sessionId: "s1" })] }),
       messages: async () => [message()],
     });
     renderApp(client, "/watches/w1");
@@ -723,7 +723,7 @@ describe("watch draft", () => {
   });
 
   it("has no Draft tab in a watch without an issue", async () => {
-    const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), runs: [withSession] }) });
+    const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, runs: [withSession] }) });
     renderApp(client, "/watches/w1");
     await screen.findByRole("log", { name: "Chat" });
     expect(tab("Chat")).toBeInTheDocument();
@@ -890,6 +890,21 @@ describe("mark a watch done", () => {
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
+  it("disables the button while a message waits for the agent, tells why, and enables it after the reply", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let waits = true;
+    const client = page({ getWatch: async () => ({ ...withRuns(run({ status: "done", sessionId: "s1" })), messageWaits: waits }) });
+    const reason = "A message waits for the agent. Mark done waits for the reply.";
+    await waitFor(() => expect(markDone()).toHaveAccessibleDescription(reason));
+    expect(markDone()).toBeDisabled();
+
+    waits = false;
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(markDone()).toBeEnabled();
+    expect(screen.queryByText(reason)).not.toBeInTheDocument();
+    expect(client.watches.done).not.toHaveBeenCalled();
+  });
+
   it("disables the button while extractions are unfiled, with the count and a link to the Extractions tab", async () => {
     const user = userEvent.setup();
     const client = page({
@@ -952,7 +967,7 @@ describe("mark a watch done", () => {
 
   it("shows Mark done and the question again when a poll shows that a question opened the done watch again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let current = { ...watch({ doneAt }), runs: [run({ status: "done", sessionId: "s1" })] };
+    let current = { ...watch({ doneAt }), messageWaits: false, runs: [run({ status: "done", sessionId: "s1" })] };
     let questions: ReturnType<typeof question>[] = [];
     page({ getWatch: async () => current, ofSession: async () => questions });
     await findDoneLine();
@@ -970,7 +985,7 @@ describe("mark a watch done", () => {
   });
 
   it("shows no Mark done button on a done watch", async () => {
-    page({ getWatch: async () => ({ ...watch({ doneAt }), runs: [run({ status: "done" })] }) });
+    page({ getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, runs: [run({ status: "done" })] }) });
     expect(await findDoneLine()).toHaveTextContent(`Watch done ${formatDate(doneAt)}`);
     expect(screen.queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();

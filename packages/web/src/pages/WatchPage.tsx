@@ -236,7 +236,8 @@ type MarkDoneProps = {
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
 
 // The user ends the watch. The button is disabled while a run of the watch is queued or running, while
-// a question is open, while an extraction is unfiled, and until the extractions load. The page tells why.
+// a question is open, while a message waits for the agent, while an extraction is unfiled, and until the
+// extractions load. The page tells why.
 // Mark done asks the user to confirm, because the user cannot reopen a done watch. A done watch shows when
 // it was done, and no button.
 function MarkDone({
@@ -269,6 +270,7 @@ function MarkDone({
   const reasons = [
     running && "run",
     openQuestion && "question",
+    watch.messageWaits && "message",
     loadFailed && "load",
     (toFile > 0 || filing > 0) && "extractions",
   ].filter((r): r is string => Boolean(r));
@@ -347,6 +349,11 @@ function MarkDone({
       {openQuestion && (
         <p id={`${id}-question`} className="watch-blocked" tabIndex={-1}>
           An open question waits for an answer. Answer it before you mark the watch done.
+        </p>
+      )}
+      {watch.messageWaits && (
+        <p id={`${id}-message`} className="watch-blocked" tabIndex={-1}>
+          A message waits for the agent. Mark done waits for the reply.
         </p>
       )}
       {loadFailed && (

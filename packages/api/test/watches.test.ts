@@ -201,6 +201,29 @@ describe("mark a watch done", () => {
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
   });
 
+  it("returns 409 while a message waits for the agent, and 200 once the runner acks its wakeup", async () => {
+    const { client, watch, run, session } = await withSession();
+    await client.sessions.update(session.id, { status: "done", sdkSessionId: "sdk-1" });
+    await client.runs.update(run.id, { status: "done" });
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(false);
+    await client.watches.addMessage(watch.id, { text: "One more thing." });
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({
+      status: 409,
+      body: { error: "a message waits for the agent" },
+    });
+
+    // A message that waits in another watch does not block.
+    const other = await client.watches.create({ issue: "WT-2" });
+    const otherSession = await client.sessions.create({ issue: "WT-2", kind: "scoping" });
+    await client.runs.update(other.run.id, { sessionId: otherSession.id });
+    await client.watches.addMessage(other.watch.id, { text: "Wait." });
+    const [mine] = (await client.wakeups.pending()).filter((w) => w.sessionId === session.id);
+    await client.wakeups.ack(mine!.id);
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(false);
+    expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
+  });
+
   it("opens a done watch again when one of its sessions asks a question", async () => {
     const { client, watch, run, session } = await withSession();
     await client.runs.update(run.id, { status: "done" });

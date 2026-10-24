@@ -15,7 +15,7 @@ import type { Db, Store } from "../db/index.ts";
 import { extractions, questions, runs, sightings, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { listExtractions } from "./extractions.ts";
-import { addUserMessage, listMessages } from "./messages.ts";
+import { addUserMessage, listMessages, messageWaits } from "./messages.ts";
 import { active, insertRun } from "./runs.ts";
 
 const ListQuery = Watch.pick({ issue: true }).partial();
@@ -61,8 +61,9 @@ export function reopenForSession(store: Store, sessionId: string) {
 }
 
 // The user ends the watch. A queued run would start after the end, so it blocks the same as a running
-// run. An open question blocks, because its answer resumes the session. An extraction that the runner
-// files is still unfiled. A done watch stays as it is.
+// run. An open question blocks, because its answer resumes the session. A message that waits for the
+// agent blocks, because it resumes the session. An extraction that the runner files is still unfiled.
+// A done watch stays as it is.
 function markDone(store: Store, id: string): Watch {
   const watch = requireWatch(store, id);
   if (watch.doneAt) return watch;
@@ -79,6 +80,7 @@ function markDone(store: Store, id: string): Watch {
     .where(and(eq(runs.watchId, watch.id), eq(questions.status, "open")))
     .get();
   if (question) throw conflict("a session of the watch has an open question");
+  if (messageWaits(store, watch.id)) throw conflict("a message waits for the agent");
   const unfiled = store
     .select({ count: sql<number>`count(*)` })
     .from(extractions)
@@ -115,7 +117,7 @@ export function watchRoutes(db: Db) {
         .where(eq(runs.watchId, watch.id))
         .orderBy(asc(runs.createdAt), asc(sql`rowid`))
         .all();
-      return c.json({ ...watch, runs: list } satisfies WatchWithRuns);
+      return c.json({ ...watch, runs: list, messageWaits: messageWaits(db, watch.id) } satisfies WatchWithRuns);
     })
     .get("/:id/messages", (c) => {
       const watch = requireWatch(db, c.req.param("id"));
