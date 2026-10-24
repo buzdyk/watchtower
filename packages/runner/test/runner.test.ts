@@ -13,6 +13,7 @@ import {
   fakeQuery,
   init,
   message,
+  question,
   result,
   review,
   run,
@@ -24,6 +25,13 @@ import {
 const start = { issue: "WT-12", kind: "scoping" as const, prompt: "Scope it.", cwd: "/repo" };
 // A session of a run: its text goes into the chat of the watch of the run.
 const inRun = { ...start, run: { id: "run1", branch: null, worktree: null } };
+
+// The session s1 has an open question.
+function openQuestion(fake: ReturnType<typeof fakeClient>["fake"]) {
+  fake.questions.list.mockImplementation(async (params) =>
+    params?.status === "open" && params.sessionId === "s1" ? [question({ status: "open", answer: null })] : [],
+  );
+}
 
 function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}) {
   const { fake, client } = fakeClient();
@@ -509,6 +517,7 @@ describe("wakeups", () => {
       yield result();
     });
     // The default session waits for the answer to a question.
+    openQuestion(fake);
     fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -537,6 +546,7 @@ describe("wakeups", () => {
       yield result();
     });
     // The default session waits for the answer to a question.
+    openQuestion(fake);
     fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -559,6 +569,7 @@ describe("wakeups", () => {
     const { fake, runner } = setup(async function* () {
       throw new Error("overloaded lin_api_secret");
     }, 60_000, env);
+    openQuestion(fake);
     fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -569,6 +580,25 @@ describe("wakeups", () => {
       text: "The agent could not reply: Error: overloaded [redacted]. It still waits for your answer.",
     });
     expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "waiting" });
+  });
+
+  it("keeps a running session with an open question waiting after the turn of a chat reply", async () => {
+    // The runner stopped after the status update of a resume and before its ack: the session is
+    // running, and its question is still open.
+    const { fake, runner } = setup(async function* () {
+      yield assistant([{ type: "text", text: "I still wait for your answer." }]);
+      yield result();
+    });
+    openQuestion(fake);
+    fake.sessions.get.mockResolvedValue(session({ status: "running", sdkSessionId: "sdk-1" }));
+    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.questions.list).toHaveBeenCalledWith({ sessionId: "s1", status: "open" });
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "waiting" });
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "done" }));
   });
 
   it("acks a chat reply and resumes no session when the watch is done", async () => {

@@ -289,9 +289,12 @@ export function createRunner({
       });
       return "failed";
     }
-    // A chat message to a waiting session: the question of the agent stays open. After the turn, the
-    // session waits for the answer again, and its run keeps running.
-    const keepWaiting = wakeup.reason === "chat-reply" && session.status === "waiting";
+    // A chat message to a session with an open question: the question stays open. After the turn, the
+    // session waits for the answer again, and its run keeps running. The open questions tell it, not the
+    // status of the session: the runner can stop after the status update and before the ack.
+    const keepWaiting =
+      wakeup.reason === "chat-reply" &&
+      (await client.questions.list({ sessionId: session.id, status: "open" })).length > 0;
     let prompt: string;
     if (wakeup.reason === "chat-reply") {
       const reply = await chatReply(session.id, wakeup, keepWaiting);
