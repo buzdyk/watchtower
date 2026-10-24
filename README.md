@@ -12,9 +12,21 @@ The stack is TypeScript ([ADR 0005](https://github.com/buzdyk/nestscout/blob/mai
 
 ## Run
 
+In the devcontainer:
+
+```sh
+make up       # start or restart: api and web in compose, then the runner
+make status   # the compose services, and the runner pid or "runner: not running"
+make logs     # follow .data/runner.log
+make runner   # restart the runner only
+make down     # stop the runner, then the api and the web app
+```
+
+The runner runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the sessions that are running. The command prints them. The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN`. The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.
+
 The API token is optional. Without `WATCHTOWER_TOKEN`, the API accepts every request, and access depends on who can reach port 4800 (the devcontainer and the tailnet). To turn auth on, set `WATCHTOWER_TOKEN` in `.env`. The API, the web app proxy and the runner then use the same token.
 
-With compose:
+Or compose only (api and web):
 
 ```sh
 docker compose up -d --build
