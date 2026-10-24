@@ -12,7 +12,7 @@ import { HAND_BACK } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import { issuePrompt, resumePrompt, systemAppend } from "./prompts.ts";
-import { sessionEnv } from "./session-env.ts";
+import { SECRETS, sessionEnv } from "./session-env.ts";
 import { WRITE_SPEC } from "./scoping-tools.ts";
 import { ASK_QUESTION, createToolset } from "./tools.ts";
 import type { WorktreePort } from "./worktree.ts";
@@ -317,12 +317,20 @@ export function createRunner({
             sdkSessionId = message.session_id;
             await client.sessions.update(session.id, { sdkSessionId });
           }
+        } else if (message.type === "assistant") {
+          const text = masked(assistantText(message), env);
+          if (text) {
+            await client.sessions
+              .addMessage(session.id, { text })
+              .catch((err) => log(`message ${session.id}: ${err}`));
+          }
         } else if (message.type === "result") {
-          error = resultError(message);
+          const failed = resultError(message);
+          error = failed === null ? null : masked(failed, env);
         }
       }
     } catch (err) {
-      error = abortController.signal.aborted ? "The runner stopped before the run ended." : String(err);
+      error = abortController.signal.aborted ? "The runner stopped before the run ended." : masked(String(err), env);
     } finally {
       clearInterval(beat);
       controllers.delete(abortController);
@@ -377,6 +385,27 @@ export function createRunner({
 function resultError(message: Extract<SDKMessage, { type: "result" }>): string | null {
   if (message.subtype === "success") return message.is_error ? message.result || "error" : null;
   return message.subtype;
+}
+
+// The text blocks of an assistant message, joined. Tool calls and thinking are left out.
+// A message with an error is an API error from the SDK, not agent text. The result of the run reports it.
+// The SDK sends the text before a cut at max_output_tokens as messages without an error.
+function assistantText(message: Extract<SDKMessage, { type: "assistant" }>): string {
+  if (message.error) return "";
+  return message.message.content
+    .flatMap((block) => (block.type === "text" ? [block.text.trim()] : []))
+    .filter((text) => text !== "")
+    .join("\n\n");
+}
+
+// The agent can read a secret from a file in the repo. The text it writes leaves the runner without the secret values.
+function masked(text: string, env: NodeJS.ProcessEnv): string {
+  let out = text;
+  for (const key of SECRETS) {
+    const value = env[key];
+    if (value) out = out.replaceAll(value, "[redacted]");
+  }
+  return out;
 }
 
 function message(err: unknown): string {

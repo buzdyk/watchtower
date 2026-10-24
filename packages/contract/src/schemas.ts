@@ -42,6 +42,20 @@ export const UpdateSession = z
   })
   .partial();
 
+// --- Messages ----------------------------------------------------------------
+
+// The text the agent writes during a session.
+export const Message = z.object({
+  id: Id,
+  sessionId: Id,
+  text: z.string(),
+  createdAt: Timestamp,
+});
+
+export const CreateMessage = z.object({
+  text: z.string().trim().min(1),
+});
+
 // --- Questions ---------------------------------------------------------------
 
 export const QuestionOption = z.object({
@@ -280,6 +294,8 @@ export type SessionKind = z.infer<typeof SessionKind>;
 export type SessionStatus = z.infer<typeof SessionStatus>;
 export type CreateSession = z.input<typeof CreateSession>;
 export type UpdateSession = z.input<typeof UpdateSession>;
+export type Message = z.infer<typeof Message>;
+export type CreateMessage = z.input<typeof CreateMessage>;
 export type QuestionOption = z.infer<typeof QuestionOption>;
 export type Answer = z.infer<typeof Answer>;
 export type Question = z.infer<typeof Question>;

@@ -1,7 +1,8 @@
-import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
+import type { HookCallback, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { createRunner } from "../src/runner.ts";
 import {
+  assistant,
   deferred,
   fakeClient,
   fakeGitHub,
@@ -17,7 +18,7 @@ import {
 
 const start = { issue: "WT-12", kind: "scoping" as const, prompt: "Scope it.", cwd: "/repo" };
 
-function setup(script: Script, heartbeatMs = 60_000) {
+function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}) {
   const { fake, client } = fakeClient();
   const q = fakeQuery(script);
   const linear = fakeLinear();
@@ -31,6 +32,7 @@ function setup(script: Script, heartbeatMs = 60_000) {
     worktrees,
     toolset: q.toolset,
     heartbeatMs,
+    env,
     log: () => {},
   });
   return { fake, runner, calls: q.calls, linear, worktrees, github };
@@ -51,6 +53,82 @@ describe("startSession", () => {
     expect(options.resume).toBeUndefined();
     expect(options.mcpServers).toHaveProperty("watchtower");
     expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
+  });
+
+  it("posts the text of each assistant message and skips messages without text", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      yield assistant([
+        { type: "text", text: "Reading the spec." },
+        { type: "tool_use", id: "t1", name: "Read", input: {} },
+        { type: "text", text: "Found the route." },
+      ]);
+      yield assistant([{ type: "tool_use", id: "t2", name: "Edit", input: {} }]);
+      yield result();
+    });
+    expect(await runner.startSession(start)).toBe("done");
+    expect(fake.sessions.addMessage).toHaveBeenCalledTimes(1);
+    expect(fake.sessions.addMessage).toHaveBeenCalledWith("s1", {
+      text: "Reading the spec.\n\nFound the route.",
+    });
+  });
+
+  it("does not post an API error from the SDK as an agent message", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      yield { ...assistant([{ type: "text", text: "API Error: rate limit" }]), error: "rate_limit" } as SDKMessage;
+      yield result({ is_error: true, result: "rate limit" });
+    });
+    expect(await runner.startSession(start)).toBe("failed");
+    expect(fake.sessions.addMessage).not.toHaveBeenCalled();
+  });
+
+  it("posts the text before a cut at the output token limit, not the API error after it", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      yield assistant([{ type: "text", text: "The plan has three" }]);
+      // The SDK sends this message after the text when the response hits the token limit.
+      const cut = "API Error: Claude's response exceeded the 32000 output token maximum.";
+      yield { ...assistant([{ type: "text", text: cut }]), error: "max_output_tokens" } as SDKMessage;
+      yield result();
+    });
+    expect(await runner.startSession(start)).toBe("done");
+    expect(fake.sessions.addMessage).toHaveBeenCalledTimes(1);
+    expect(fake.sessions.addMessage).toHaveBeenCalledWith("s1", { text: "The plan has three" });
+  });
+
+  it("masks the runner secrets in the error when the query throws", async () => {
+    const env = { LINEAR_TOKEN: "lin_api_secret" };
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      throw new Error("x lin_api_secret");
+    }, 60_000, env);
+    expect(await runner.startSession(start)).toBe("failed");
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "failed", summary: "Error: x [redacted]" });
+  });
+
+  it("masks the runner secrets in the agent text", async () => {
+    const env = { LINEAR_TOKEN: "lin_api_secret", HOME: "/home/agent" };
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      yield assistant([{ type: "text", text: "The .env has LINEAR_TOKEN=lin_api_secret in /home/agent." }]);
+      yield result({ is_error: true, result: "Failed with lin_api_secret" });
+    }, 60_000, env);
+    expect(await runner.startSession(start)).toBe("failed");
+    expect(fake.sessions.addMessage).toHaveBeenCalledWith("s1", {
+      text: "The .env has LINEAR_TOKEN=[redacted] in /home/agent.",
+    });
+    expect(fake.sessions.update).toHaveBeenCalledWith("s1", { status: "failed", summary: "Failed with [redacted]" });
+  });
+
+  it("goes on when a message cannot be posted", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      yield assistant([{ type: "text", text: "Hello." }]);
+      yield result();
+    });
+    fake.sessions.addMessage.mockRejectedValueOnce(new Error("down"));
+    expect(await runner.startSession(start)).toBe("done");
   });
 
   it("ends failed with a summary when the query throws", async () => {
