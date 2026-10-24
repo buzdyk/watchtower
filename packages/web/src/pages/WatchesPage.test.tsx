@@ -268,7 +268,7 @@ describe("done list", () => {
     renderApp(client, "/watches/done");
     const card = await screen.findByRole("article", { name: "WT-50" });
     expect(within(card).getByText("Sync the issues")).toBeInTheDocument();
-    expect(within(card).getByText("Done")).toBeInTheDocument();
+    expect(within(card).getByText("Done")).toHaveTextContent("Linear status Done");
     const prs = within(card).getAllByRole("link", { name: /^WT-50: / });
     expect(prs.map((a) => a.getAttribute("href"))).toEqual([
       "https://github.com/acme/repo/pull/14",

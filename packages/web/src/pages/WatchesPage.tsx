@@ -136,7 +136,10 @@ function IssueCard({ issue }: { issue: Issue }) {
     <article className="card" aria-label={issue.key}>
       <p className="card-meta">
         <IssueLink issue={issue.key} />
-        <span className="badge">{issue.status}</span>
+        <span className="badge">
+          <span className="visually-hidden">Linear status </span>
+          {issue.status}
+        </span>
       </p>
       <p className="card-title">{issue.title}</p>
       {issue.prs.length > 0 && (
