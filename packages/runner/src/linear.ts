@@ -24,6 +24,16 @@ export type ListIssuesInput = {
   signal?: AbortSignal;
 };
 
+export type CreateIssueInput = {
+  // The id of the issue, a UUID v4.
+  id: string;
+  team: Team;
+  title: string;
+  description: string;
+  // The name of the workflow state of the team, for example "Backlog".
+  status: string;
+};
+
 export type LinearPort = {
   // All the issues of the teams, in all statuses and archived ones too, but not deleted ones.
   listIssues: (input: ListIssuesInput) => Promise<IssuePage>;
@@ -33,6 +43,10 @@ export type LinearPort = {
   comment: (key: string, body: string) => Promise<void>;
   // Replaces the description of the issue with this Markdown.
   setDescription: (key: string, markdown: string) => Promise<void>;
+  // Creates the issue in the workflow state of the team with this name. Returns the key of the issue.
+  // When Linear has an issue with the id, returns its key and creates no issue.
+  // When that issue is deleted, throws.
+  createIssue: (input: CreateIssueInput) => Promise<string>;
 };
 
 // One query for each page. The lazy fields of the SDK models would make a request for each issue.
@@ -58,6 +72,36 @@ const ISSUES_QUERY = `
     }
   }
 `;
+
+// The issue with the id, and the workflow state of the team with the name.
+const CREATE_LOOKUP_QUERY = `
+  query WatchtowerCreateLookup($issue: IssueFilter!, $team: TeamFilter!, $state: WorkflowStateFilter!) {
+    issues(filter: $issue, first: 1, includeArchived: true) {
+      nodes { identifier trashed }
+    }
+    teams(filter: $team, first: 1) {
+      nodes { id states(filter: $state, first: 1) { nodes { id } } }
+    }
+  }
+`;
+
+type CreateLookupData = {
+  // Linear archives a deleted issue and sets trashed.
+  issues: { nodes: { identifier: string; trashed: boolean | null }[] };
+  teams: { nodes: { id: string; states: { nodes: { id: string }[] } }[] };
+};
+
+// One request. The SDK createIssue gets the created issue with a second, lazy request.
+const ISSUE_CREATE_MUTATION = `
+  mutation WatchtowerIssueCreate($input: IssueCreateInput!) {
+    issueCreate(input: $input) {
+      success
+      issue { identifier }
+    }
+  }
+`;
+
+type IssueCreateData = { issueCreate: { success: boolean; issue: { identifier: string } | null } };
 
 type IssueNode = {
   identifier: string;
@@ -105,7 +149,7 @@ export function toIssue(node: IssueNode): UpsertIssue {
   };
 }
 
-// timeout: the most milliseconds for one page of listIssues.
+// timeout: the most milliseconds for one page of listIssues, and for one request of createIssue.
 export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: number } = {}): LinearPort {
   const sdk = new LinearClient({ apiKey });
 
@@ -117,26 +161,31 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
     }
   }
 
+  // One GraphQL request that stops after the timeout or when the signal aborts. what: the words
+  // for the error, for example "list the issues".
+  async function request<T>(query: string, variables: Record<string, unknown>, what: string, signal?: AbortSignal) {
+    const timeoutSignal = AbortSignal.timeout(timeout);
+    // The SDK has no signal for one request. A client for each request gets the signal.
+    const client = new LinearGraphQLClient(sdk.options.apiUrl, {
+      headers: sdk.options.headers,
+      signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
+    });
+    try {
+      return (await client.rawRequest<T, Record<string, unknown>>(query, variables)).data;
+    } catch (err) {
+      throw new Error(`Linear could not ${what}: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
   return {
     async listIssues({ teams, updatedSince, after, signal }) {
       const filter = {
         team: { key: { in: teams } },
         ...(updatedSince ? { updatedAt: { gte: updatedSince } } : {}),
       };
-      const timeoutSignal = AbortSignal.timeout(timeout);
-      // The SDK has no signal for one request. A client for each request gets the signal.
-      const client = new LinearGraphQLClient(sdk.options.apiUrl, {
-        headers: sdk.options.headers,
-        signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
-      });
-      let res;
-      try {
-        res = await client.rawRequest<IssuesData, Record<string, unknown>>(ISSUES_QUERY, { filter, after });
-      } catch (err) {
-        throw new Error(`Linear could not list the issues: ${err instanceof Error ? err.message : err}`);
-      }
-      if (!res.data) throw new Error("Linear sent no issues.");
-      const { nodes, pageInfo } = res.data.issues;
+      const data = await request<IssuesData>(ISSUES_QUERY, { filter, after }, "list the issues", signal);
+      if (!data) throw new Error("Linear sent no issues.");
+      const { nodes, pageInfo } = data.issues;
       const kept = nodes.filter((n) => !n.trashed);
       return { issues: kept.map(toIssue), next: pageInfo.hasNextPage ? pageInfo.endCursor : null };
     },
@@ -175,6 +224,35 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       const found = await issue(key);
       const res = await sdk.updateIssue(found.id, { description: markdown });
       if (!res.success) throw new Error(`Linear did not change the description of ${key}.`);
+    },
+
+    async createIssue({ id, team: teamKey, title, description, status }) {
+      // A retry after Linear created the issue finds it here. A failed lookup throws, so that no
+      // second issue is created.
+      const found = await request<CreateLookupData>(
+        CREATE_LOOKUP_QUERY,
+        { issue: { id: { eq: id } }, team: { key: { eq: teamKey } }, state: { name: { eq: status } } },
+        `look up the issue "${title}"`,
+      );
+      if (!found) throw new Error(`Linear sent no answer for the issue "${title}".`);
+      const existing = found.issues.nodes[0];
+      // The lookup gets archived issues too, so it can find a deleted one. Then the filing stays
+      // pending: Linear does not create a second issue with the id.
+      if (existing?.trashed) {
+        throw new Error(
+          `Linear could not create the issue "${title}": ${existing.identifier} has this id and is deleted.`,
+        );
+      }
+      if (existing) return existing.identifier;
+      const team = found.teams.nodes[0];
+      if (!team) throw new Error(`Linear has no team ${teamKey}.`);
+      const state = team.states.nodes[0];
+      if (!state) throw new Error(`Linear team ${teamKey} has no status "${status}".`);
+      const input = { id, teamId: team.id, title, description, stateId: state.id };
+      const res = await request<IssueCreateData>(ISSUE_CREATE_MUTATION, { input }, `create the issue "${title}"`);
+      const created = res?.issueCreate.success ? res.issueCreate.issue : null;
+      if (!created) throw new Error(`Linear did not create the issue "${title}" in ${teamKey}.`);
+      return created.identifier;
     },
   };
 }

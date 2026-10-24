@@ -1,0 +1,186 @@
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { Team, type Extraction } from "@watchtower/contract";
+import { useClient } from "../client.tsx";
+import { IssueLink } from "../components/IssueLink.tsx";
+import { formatDate } from "../time.ts";
+
+export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status === "unfiled").length;
+
+type ListProps = {
+  extractions: Extraction[];
+  onChange: (extraction: Extraction) => void;
+};
+
+// The extractions of a watch, oldest first. An unfiled one has "File" and "Drop", but not while
+// the runner files it.
+export function ExtractionList({ extractions, onChange }: ListProps) {
+  if (extractions.length === 0) return <p className="state">No extractions yet.</p>;
+  return (
+    <ol className="stack" aria-label="Extractions">
+      {extractions.map((e) => (
+        <li key={e.id}>
+          <ExtractionCard extraction={e} onChange={onChange} />
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+type CardProps = {
+  extraction: Extraction;
+  onChange: (extraction: Extraction) => void;
+};
+
+function ExtractionCard({ extraction: e, onChange }: CardProps) {
+  const client = useClient();
+  const id = useId();
+  const [editing, setEditing] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The new state after File or Drop. The status element announces it.
+  const [announcement, setAnnouncement] = useState("");
+  // After File or Drop, the button goes away. The heading gets the focus.
+  const heading = useRef<HTMLHeadingElement>(null);
+  // After Cancel, the form goes away. The File button gets the focus again.
+  const focusFile = useRef(false);
+
+  const send = async (action: () => Promise<Extraction>) => {
+    setSending(true);
+    setError(null);
+    try {
+      const changed = await action();
+      onChange(changed);
+      setEditing(false);
+      setAnnouncement(`The extraction is ${changed.filing ? "filing" : changed.status}.`);
+      heading.current?.focus();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const status = e.filing ? "filing" : e.status;
+  const fileable = e.status === "unfiled" && !e.filing;
+  // A poll can show that another tab filed or dropped the extraction. Then the form closes, the
+  // status element announces the new state, and the heading gets the focus. While this tab sends,
+  // send does these steps.
+  useEffect(() => {
+    if (!editing || fileable || sending) return;
+    setEditing(false);
+    setAnnouncement(`The extraction is ${status} in another tab.`);
+    heading.current?.focus();
+  }, [editing, fileable, sending, status]);
+  return (
+    <article className="card" aria-labelledby={`${id}-title`}>
+      <p className="card-meta">
+        <span className={`badge badge-${status}`}>{status}</span>
+        <span>{e.team}</span>
+        {e.issue && <IssueLink issue={e.issue} />}
+        <time dateTime={e.createdAt}>{formatDate(e.createdAt)}</time>
+      </p>
+      <h2 id={`${id}-title`} ref={heading} className="card-title" tabIndex={-1}>
+        {e.title}
+      </h2>
+      <p className="visually-hidden" role="status">
+        {announcement}
+      </p>
+      {editing && fileable ? (
+        <FileForm
+          extraction={e}
+          sending={sending}
+          onCancel={() => {
+            focusFile.current = true;
+            setEditing(false);
+          }}
+          onSubmit={(input) => send(() => client.extractions.file(e.id, input))}
+        />
+      ) : (
+        <>
+          {e.body && <p className="message-text">{e.body}</p>}
+          {fileable && (
+            <div className="actions">
+              <button type="button" className="secondary" disabled={sending} onClick={() => send(() => client.extractions.drop(e.id))}>
+                Drop
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={sending}
+                onClick={() => setEditing(true)}
+                ref={(button) => {
+                  if (button && focusFile.current) {
+                    focusFile.current = false;
+                    button.focus();
+                  }
+                }}
+              >
+                File
+              </button>
+            </div>
+          )}
+        </>
+      )}
+      {error && (
+        <p className="state-error" role="alert">
+          Could not change the extraction: {error}
+        </p>
+      )}
+    </article>
+  );
+}
+
+type FormProps = {
+  extraction: Extraction;
+  sending: boolean;
+  onCancel: () => void;
+  onSubmit: (input: { title: string; body: string; team: Team }) => void;
+};
+
+// The user can change the title, the body and the team before the runner files the extraction.
+function FileForm({ extraction, sending, onCancel, onSubmit }: FormProps) {
+  const id = useId();
+  const [title, setTitle] = useState(extraction.title);
+  const [body, setBody] = useState(extraction.body);
+  const [team, setTeam] = useState<Team>(extraction.team);
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!title.trim()) return;
+    onSubmit({ title: title.trim(), body, team });
+  };
+
+  return (
+    <form onSubmit={submit}>
+      <fieldset className="watch-fields" disabled={sending}>
+        <legend className="visually-hidden">File to Linear</legend>
+        <div className="field">
+          <label htmlFor={`${id}-title`}>Title</label>
+          <input id={`${id}-title`} value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
+        </div>
+        <div className="field">
+          <label htmlFor={`${id}-body`}>Body</label>
+          <textarea id={`${id}-body`} value={body} rows={4} onChange={(e) => setBody(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor={`${id}-team`}>Team</label>
+          <select id={`${id}-team`} value={team} onChange={(e) => setTeam(Team.parse(e.target.value))}>
+            {Team.options.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </div>
+      </fieldset>
+      <div className="actions">
+        <button type="button" className="secondary" disabled={sending} onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="submit" className="primary" disabled={sending || !title.trim()}>
+          {sending ? "Filing…" : "File to Linear"}
+        </button>
+      </div>
+    </form>
+  );
+}

@@ -5,6 +5,9 @@ import type { LinearIssue } from "./linear.ts";
 const RECORD_BAR =
   "Call record_decision for a choice that you took without asking only when it departs from the spec, or when the user will probably want to know it. Do not record small choices.";
 
+const EXTRACTION_LINE =
+  "When you find work that has no ticket, call record_extraction for each piece. The user files it to Linear later.";
+
 // `issue` is false in a watch without an issue. That session has no ask_question and no record_decision.
 export function systemAppend(linear = false, issue = true): string {
   const decide = issue
@@ -23,7 +26,12 @@ export function systemAppend(linear = false, issue = true): string {
         "Linear is read-only for you. The mcp__linear__ tools only read.",
       ]
     : [];
-  return ["You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.", ...decide, ...read].join("\n");
+  return [
+    "You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.",
+    ...decide,
+    EXTRACTION_LINE,
+    ...read,
+  ].join("\n");
 }
 
 // Adds the run prompt (message) after the issue prompt, as the first user message.
@@ -44,7 +52,7 @@ export function watchScopingPrompt(message: string): string {
     "Steps:",
     "1. Read AGENTS.md, the ADRs in docs/adrs/ and the code that the message touches.",
     "2. Answer the message. Say what the work is, how it splits into issues, and which decisions it needs.",
-    "3. List each piece of unfiled work that you find, with a short title and what it is. The user files it to Linear later.",
+    "3. Call record_extraction for each piece of unfiled work that you find, with a short title and what it is. The user files it to Linear later.",
     "4. End with a short summary of the work.",
   ].join("\n");
 }
@@ -107,7 +115,7 @@ function implementationPrompt(issue: LinearIssue): string {
     `   ${RECORD_BAR}`,
     "   If the spec does not cover the work at all, call hand_back. Say what is missing.",
     "3. `make worktree` installed the dependencies when it created this worktree. If they are missing, run `pnpm install --frozen-lockfile` in the worktree root.",
-    "4. Make the change. Add tests for it.",
+    "4. Make the change. Add tests for it. Do not build work outside the spec: call record_extraction for each piece of it.",
     "5. Run the tests. Fix what fails.",
     "6. Commit on the current branch with a clear message. Do not push. Do not change the branch.",
     "7. Call open_pr with a title and a short body: what changed, and how you tested it.",

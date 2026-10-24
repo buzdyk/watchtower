@@ -1,0 +1,174 @@
+import { describe, expect, it } from "vitest";
+import { issueInput, setup, startRun } from "./helpers.ts";
+
+const extraction = { title: "Retry the Linear sync", body: "It stops after one error.", team: "WT" } as const;
+
+// A watch on WT-1 with a running run and its session.
+async function running() {
+  const t = setup();
+  const run = await startRun(t.client, "WT-1");
+  const session = await t.client.sessions.create({ issue: "WT-1", kind: "implementation" });
+  await t.client.runs.update(run.id, { sessionId: session.id });
+  return { ...t, run, session };
+}
+
+const unfiled = (list: { status: string }[]) => list.filter((e) => e.status === "unfiled").length;
+
+describe("extractions", () => {
+  it("records an unfiled extraction on the watch of the run of the session", async () => {
+    const { client, call, run, session } = await running();
+    const { status, body } = await call("POST", "/extractions", { sessionId: session.id, ...extraction });
+    expect(status).toBe(201);
+    expect(body).toMatchObject({
+      watchId: run.watchId,
+      runId: run.id,
+      ...extraction,
+      status: "unfiled",
+      issue: null,
+      filing: false,
+    });
+    const second = await client.extractions.record({ sessionId: session.id, ...extraction, title: "Second" });
+    const list = await client.watches.extractions(run.watchId);
+    expect(list.map((e) => e.id)).toEqual([body.id, second.id]);
+    expect(unfiled(list)).toBe(2);
+  });
+
+  it("returns 400 for a session without a run, and 404 for an unknown session", async () => {
+    const { call, client } = setup();
+    const session = await client.sessions.create({ issue: "WT-1", kind: "scoping" });
+    const noRun = await call("POST", "/extractions", { sessionId: session.id, ...extraction });
+    expect(noRun.status).toBe(400);
+    expect(noRun.body.error).toBe("the session has no run");
+    const unknown = await call("POST", "/extractions", { sessionId: "missing", ...extraction });
+    expect(unknown).toEqual({ status: 404, body: { error: "session not found" } });
+  });
+
+  it("returns 400 for a team other than NS and WT", async () => {
+    const { call, session } = await running();
+    const { status } = await call("POST", "/extractions", { sessionId: session.id, ...extraction, team: "AB" });
+    expect(status).toBe(400);
+  });
+
+  it("files with the changes of the user: a file-extraction wakeup, and no run starts", async () => {
+    const { client, run, session } = await running();
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    const filed = await client.extractions.file(e.id, { title: "Retry the sync", team: "NS" });
+    expect(filed).toMatchObject({ title: "Retry the sync", body: extraction.body, team: "NS", status: "unfiled" });
+    const wakeups = await client.wakeups.pending();
+    expect(wakeups).toEqual([expect.objectContaining({ reason: "file-extraction", sessionId: session.id, refId: e.id })]);
+    expect(await client.runs.list()).toEqual([expect.objectContaining({ id: run.id })]);
+  });
+
+  it("files without changes", async () => {
+    const { client, session } = await running();
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    expect(await client.extractions.file(e.id)).toEqual({ ...e, filing: true });
+  });
+
+  it("shows a filed extraction as filing until the runner links the Linear issue", async () => {
+    const { client, session, run } = await running();
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    const other = await client.extractions.record({ sessionId: session.id, ...extraction, title: "Other" });
+    expect(await client.extractions.file(e.id)).toMatchObject({ status: "unfiled", filing: true });
+    expect(await client.watches.extractions(run.watchId)).toEqual([
+      expect.objectContaining({ id: e.id, status: "unfiled", filing: true }),
+      expect.objectContaining({ id: other.id, status: "unfiled", filing: false }),
+    ]);
+    expect(await client.extractions.get(e.id)).toMatchObject({ filing: true });
+    // The runner links before it acks the wakeup. The extraction is filed, not filing.
+    expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", filing: false });
+    expect(await client.wakeups.pending()).toHaveLength(1);
+    expect(await client.watches.extractions(run.watchId)).toEqual([
+      expect.objectContaining({ id: e.id, status: "filed", issue: "WT-200", filing: false }),
+      expect.objectContaining({ id: other.id, filing: false }),
+    ]);
+    expect(await client.extractions.get(e.id)).toMatchObject({ filing: false });
+  });
+
+  it("returns 409 when the extraction is already being filed", async () => {
+    const { call, client, session } = await running();
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    await client.extractions.file(e.id);
+    expect(await call("POST", `/extractions/${e.id}/file`, {})).toEqual({
+      status: 409,
+      body: { error: "extraction is already being filed" },
+    });
+    expect((await call("POST", `/extractions/${e.id}/drop`)).status).toBe(409);
+    expect(await client.wakeups.pending()).toHaveLength(1);
+  });
+
+  it("links the Linear issue: the extraction is filed", async () => {
+    const { call, client, session, run } = await running();
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    await client.extractions.file(e.id);
+    const linked = await client.extractions.link(e.id, { issue: "WT-200" });
+    expect(linked).toMatchObject({ status: "filed", issue: "WT-200" });
+    // The runner can link again after a crash before its ack.
+    expect(await client.extractions.link(e.id, { issue: "WT-200" })).toEqual(linked);
+    expect((await call("POST", `/extractions/${e.id}/link`, { issue: "WT-201" })).status).toBe(409);
+    expect(unfiled(await client.watches.extractions(run.watchId))).toBe(0);
+    expect(await call("POST", `/extractions/${e.id}/file`, {})).toEqual({
+      status: 409,
+      body: { error: "extraction is already filed" },
+    });
+  });
+
+  it("does not open a sighting for the Linear issue of a filed extraction", async () => {
+    const { client, session, run } = await running();
+    await client.issues.upsert([issueInput({ key: "WT-1" })]);
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    await client.extractions.file(e.id);
+    await client.extractions.link(e.id, { issue: "WT-200" });
+    // The runner can link again after a crash before its ack.
+    await client.extractions.link(e.id, { issue: "WT-200" });
+    // The sync gets the new Backlog issue after the first sync.
+    const later = new Date(Date.now() + 60_000).toISOString();
+    await client.issues.upsert([issueInput({ key: "WT-200", status: "Backlog", updatedAt: later })]);
+    expect(await client.sightings.list({ status: "open" })).toEqual([]);
+    expect(await client.sightings.list()).toEqual([
+      expect.objectContaining({
+        issue: "WT-200",
+        status: "dismissed",
+        message: `Filed from an extraction in watch ${run.watchId}`,
+        watchId: null,
+      }),
+    ]);
+  });
+
+  it("dismisses the open sighting of the Linear issue when the sync gets the issue before the link", async () => {
+    const { client, session, run } = await running();
+    await client.issues.upsert([issueInput({ key: "WT-1" })]);
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    await client.extractions.file(e.id);
+    const later = new Date(Date.now() + 60_000).toISOString();
+    await client.issues.upsert([issueInput({ key: "WT-200", status: "Backlog", updatedAt: later })]);
+    expect(await client.sightings.list({ status: "open" })).toHaveLength(1);
+    await client.extractions.link(e.id, { issue: "WT-200" });
+    expect(await client.sightings.list()).toEqual([
+      expect.objectContaining({ issue: "WT-200", status: "dismissed", message: `Filed from an extraction in watch ${run.watchId}` }),
+    ]);
+  });
+
+  it("drops an extraction: the unfiled count goes down by one", async () => {
+    const { call, client, session, run } = await running();
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    await client.extractions.record({ sessionId: session.id, ...extraction });
+    expect(unfiled(await client.watches.extractions(run.watchId))).toBe(2);
+    expect(await client.extractions.drop(e.id)).toMatchObject({ status: "dropped", issue: null, filing: false });
+    expect(unfiled(await client.watches.extractions(run.watchId))).toBe(1);
+    expect(await call("POST", `/extractions/${e.id}/drop`)).toEqual({
+      status: 409,
+      body: { error: "extraction is already dropped" },
+    });
+    expect((await call("POST", `/extractions/${e.id}/file`, {})).status).toBe(409);
+    expect(await client.wakeups.pending()).toEqual([]);
+  });
+
+  it("returns 404 for an unknown extraction or watch", async () => {
+    const { call } = setup();
+    expect(await call("GET", "/extractions/missing")).toEqual({ status: 404, body: { error: "extraction not found" } });
+    expect((await call("POST", "/extractions/missing/file", {})).status).toBe(404);
+    expect((await call("POST", "/extractions/missing/drop")).status).toBe(404);
+    expect(await call("GET", "/watches/missing/extractions")).toEqual({ status: 404, body: { error: "watch not found" } });
+  });
+});
