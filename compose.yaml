@@ -2,6 +2,12 @@
 # devcontainer, so run one or the other. The runner runs in the devcontainer.
 #
 #   docker compose up -d --build    api on port 8100, web app on port 4800
+#
+# watchtower-browser is a Playwright browser server for screenshots and e2e specs. It opens the
+# web app at http://watchtower-web:4800. Its port on the host is random, so each worktree stack
+# gets its own: `docker compose port watchtower-browser 3000` (or `make status`) prints it.
+# Connect with chromium.connect("ws://localhost:<port>/"). The client needs the same Playwright
+# version as docker/browser/Dockerfile.
 
 services:
   watchtower-api:
@@ -31,6 +37,8 @@ services:
     environment:
       WATCHTOWER_API_URL: http://watchtower-api:8100
       WATCHTOWER_TOKEN: ${WATCHTOWER_TOKEN:-}
+      # The browser sidecar opens the app by its service name.
+      WATCHTOWER_ALLOWED_HOSTS: watchtower-web
     volumes:
       - .:/app
       - /app/node_modules
@@ -41,3 +49,12 @@ services:
     depends_on:
       watchtower-api:
         condition: service_healthy
+
+  watchtower-browser:
+    build: docker/browser
+    restart: unless-stopped
+    init: true
+    # Chromium needs a large /dev/shm.
+    ipc: host
+    ports:
+      - "127.0.0.1::3000"

@@ -11,7 +11,7 @@ PROJECT := $(call env,COMPOSE_PROJECT_NAME)
 # The default provenance attestation gives each build a new image id, and a new image recreates
 # the containers. Without it, compose up is a no-op for unchanged images.
 COMPOSE := BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose $(if $(PROJECT),-p $(PROJECT))
-SERVICES := watchtower-api watchtower-web
+SERVICES := watchtower-api watchtower-web watchtower-browser
 RUNNER ?= pnpm --filter @watchtower/runner start serve
 # The test points DATA at a temp dir.
 DATA ?= .data
