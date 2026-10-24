@@ -35,6 +35,29 @@ describe("drafts", () => {
     expect(reopened.docs.map((d) => d.ref)).toEqual(["WT-2"]);
   });
 
+  it("reopens without a member: deletes its doc and removes it from the blockedBy of the other docs", async () => {
+    const { client, save } = await opened();
+    await save({ ref: "WT-3", action: "update" });
+    await save({ ref: "WT-2", action: "update", blockedBy: ["WT-3"] });
+    await save({ ref: "new-a", action: "create", blockedBy: ["WT-3", "WT-2"] });
+    const next = await client.sessions.create({ issue: "WT-1", kind: "scoping" });
+    const reopened = await client.drafts.open("WT-1", { sessionId: next.id, members: members.slice(0, 2) });
+    expect(reopened.docs.map((d) => [d.ref, d.blockedBy])).toEqual([
+      ["WT-2", []],
+      ["new-a", ["WT-2"]],
+    ]);
+    const blocked = await save({ ref: "WT-2", action: "update", blockedBy: ["WT-3"] }, "t1", next.id);
+    expect(blocked.status).toBe(400);
+  });
+
+  it("reopens without a member: deletes its cancel doc", async () => {
+    const { client, save } = await opened();
+    await save({ ref: "WT-3", action: "cancel", markdown: "" });
+    const next = await client.sessions.create({ issue: "WT-1", kind: "scoping" });
+    const reopened = await client.drafts.open("WT-1", { sessionId: next.id, members: members.slice(0, 2) });
+    expect(reopened.docs).toEqual([]);
+  });
+
   it("rejects an open whose first member is not the root", async () => {
     const { call, session } = await opened();
     const res = await call("POST", "/drafts/WT-1", { sessionId: session.id, members: members.slice(1) });

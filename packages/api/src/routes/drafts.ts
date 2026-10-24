@@ -70,10 +70,31 @@ function findCycle(edges: Map<string, string[]>): string[] | null {
   return null;
 }
 
+// Deletes the "update" and "cancel" docs of issues that are not in the members, and removes
+// the refs that are not in the draft from the blockedBy of the other docs.
+function pruneLeftMembers(store: Store, root: string, members: string[]) {
+  const keys = new Set(members);
+  const docs = docRows(store, root);
+  const left = docs.filter((d) => d.action !== "create" && !keys.has(d.ref));
+  for (const doc of left) {
+    store.delete(draftDocs).where(and(eq(draftDocs.root, root), eq(draftDocs.ref, doc.ref))).run();
+  }
+  const known = new Set([...keys, ...docs.filter((d) => !left.includes(d)).map((d) => d.ref)]);
+  for (const doc of docs) {
+    if (left.includes(doc)) continue;
+    const blockedBy = doc.blockedBy.filter((ref) => known.has(ref));
+    if (blockedBy.length === doc.blockedBy.length) continue;
+    store
+      .update(draftDocs)
+      .set({ blockedBy })
+      .where(and(eq(draftDocs.root, root), eq(draftDocs.ref, doc.ref)))
+      .run();
+  }
+}
+
 export function draftRoutes(db: Db) {
   return new Hono()
-    // The runner opens the draft at the start of a scoping session. A draft from an earlier session
-    // keeps its docs.
+    // Opens the draft of a scoping session. A draft from an earlier session keeps its docs.
     .post("/:root", async (c) => {
       const root = rootParam(c.req.param("root"));
       const { sessionId, members } = await readBody(c, OpenDraft);
@@ -87,6 +108,7 @@ export function draftRoutes(db: Db) {
           .onConflictDoUpdate({ target: drafts.root, set: { sessionId, members, completedAt: null, updatedAt: at } })
           .returning()
           .get();
+        pruneLeftMembers(tx, root, members.map((m) => m.key));
         return toDraft(tx, row);
       });
       return c.json(draft satisfies ScopingDraft);
@@ -157,7 +179,7 @@ export function draftRoutes(db: Db) {
       });
       return c.json(draft satisfies ScopingDraft);
     })
-    // The runner completes the draft when the scoping session ends done.
+    // Sets completedAt of the draft.
     .post("/:root/complete", async (c) => {
       const root = rootParam(c.req.param("root"));
       const { sessionId } = await readBody(c, DraftSession);
