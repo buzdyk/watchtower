@@ -23,6 +23,11 @@ describe("lineDiff", () => {
     expect(lineDiff("a", "")).toEqual([{ kind: "del", text: "a" }]);
   });
 
+  it("ignores one newline at the end of a text", () => {
+    expect(lineDiff("a\n", "a")).toEqual([{ kind: "same", text: "a" }]);
+    expect(lineDiff("a", "a\n")).toEqual([{ kind: "same", text: "a" }]);
+  });
+
   it("gives no change for the same text", () => {
     expect(lineDiff("a\nb", "a\nb").every((l) => l.kind === "same")).toBe(true);
   });
