@@ -280,6 +280,9 @@ export function createRunner({
     const session = await client.sessions.get(wakeup.sessionId);
     if (!session.sdkSessionId) {
       await client.wakeups.ack(wakeup.id);
+      // The session failed before the Agent SDK gave it an ID. A chat message does not change its status
+      // or its summary: the summary keeps the first error.
+      if (wakeup.reason === "chat-reply") return "failed";
       await client.sessions.update(session.id, {
         status: "failed",
         summary: "No Agent SDK session to resume.",

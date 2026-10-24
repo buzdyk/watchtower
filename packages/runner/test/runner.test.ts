@@ -380,6 +380,22 @@ describe("wakeups", () => {
     expect(fake.sessions.update).toHaveBeenCalledWith("s1", expect.objectContaining({ status: "failed" }));
   });
 
+  it("only acks a chat reply to a session that has no SDK session, and keeps its summary", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.sessions.get.mockResolvedValue(session({ status: "failed", summary: "Linear is down", sdkSessionId: null }));
+    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "failed", error: "Linear is down" })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+    expect(fake.sessions.update).not.toHaveBeenCalled();
+    expect(fake.runs.update).not.toHaveBeenCalled();
+  });
+
   it("resumes the session with the user text on a chat-reply wakeup and posts the reply to the run", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield assistant([{ type: "text", text: "SQLite it is." }]);
