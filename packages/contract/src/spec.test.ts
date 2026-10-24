@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkSpec } from "../src/spec.ts";
+import { checkSpec } from "./spec.ts";
 
 const spec = (sections: Record<string, string>) =>
   Object.entries(sections)

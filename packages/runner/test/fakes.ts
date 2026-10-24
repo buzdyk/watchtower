@@ -9,6 +9,8 @@ import type {
   Question,
   Review,
   Run,
+  SaveDraftDocRequest,
+  ScopingDraft,
   Session,
   SightingHint,
   UpsertIssue,
@@ -127,6 +129,7 @@ export function issue(over: Partial<LinearIssue> = {}): LinearIssue {
     status: "Todo",
     team: "WT",
     branch: "greg/wt-12-store-the-runs",
+    updatedAt: "2026-10-22T09:00:00.000Z",
     ...over,
   };
 }
@@ -138,6 +141,7 @@ export function fakeLinear(found: LinearIssue = issue()) {
     created,
     listIssues: vi.fn(async (_input: ListIssuesInput): Promise<IssuePage> => ({ issues: [], next: null })),
     getIssue: vi.fn(async (_key: string) => found),
+    children: vi.fn(async (_key: string): Promise<LinearIssue[]> => []),
     setStatus: vi.fn(async (_key: string, _state: string) => {}),
     comment: vi.fn(async (_key: string, _body: string) => {}),
     setDescription: vi.fn(async (_key: string, _markdown: string) => {}),
@@ -190,6 +194,18 @@ export function extraction(over: Partial<Extraction> = {}): Extraction {
   };
 }
 
+export function draft(over: Partial<ScopingDraft> = {}): ScopingDraft {
+  return {
+    root: "WT-12",
+    sessionId: "s1",
+    members: [{ key: "WT-12", updatedAt: "2026-10-22T09:00:00.000Z" }],
+    docs: [],
+    completedAt: null,
+    updatedAt: now,
+    ...over,
+  };
+}
+
 export function fakeClient() {
   const fake = {
     sessions: {
@@ -233,6 +249,32 @@ export function fakeClient() {
       record: vi.fn(async (_input: unknown) => extraction()),
       get: vi.fn(async (_id: string) => extraction()),
       link: vi.fn(async (_id: string, input: { issue: string }) => extraction({ status: "filed", issue: input.issue })),
+    },
+    drafts: {
+      open: vi.fn(async (root: string, input: { sessionId: string; members: ScopingDraft["members"] }) =>
+        draft({ root, ...input }),
+      ),
+      get: vi.fn(async (_root: string) => draft()),
+      save: vi.fn(async (_root: string, input: SaveDraftDocRequest) =>
+        draft({
+          docs: [
+            {
+              ref: input.ref,
+              action: input.action,
+              title: input.title,
+              markdown: input.markdown ?? "",
+              blockedBy: input.blockedBy ?? [],
+              problems: [],
+              linearKey: null,
+              publishedAt: null,
+              previous: null,
+              linearUpdatedAt: null,
+            },
+          ],
+        }),
+      ),
+      drop: vi.fn(async (_root: string, _ref: string, _input: { sessionId: string }) => draft()),
+      complete: vi.fn(async (_root: string, _input: { sessionId: string }) => draft({ completedAt: now })),
     },
     sightings: {
       pendingHints: vi.fn(async (): Promise<PendingHint[]> => []),

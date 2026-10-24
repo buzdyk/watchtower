@@ -1,7 +1,7 @@
 import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
-import type { Extraction, Question, Run, Session, Sighting } from "@watchtower/contract";
+import { ApiRequestError, type Extraction, type Question, type Run, type Session, type Sighting } from "@watchtower/contract";
 import { App } from "../App.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
 
@@ -24,8 +24,12 @@ export function fakeClient(overrides: {
   // Every question, for a list without a status. Defaults to the open and the answered ones.
   all?: () => Promise<Question[]>;
   ofSession?: WebClient["questions"]["list"];
+  // The questions of a list with an issue. Without it, such a list gives the open or the answered ones.
+  ofIssue?: WebClient["questions"]["list"];
   sightings?: () => Promise<Sighting[]>;
   decide?: WebClient["sightings"]["decide"];
+  // Defaults to a 404: the issue has no draft.
+  getDraft?: WebClient["drafts"]["get"];
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -33,6 +37,7 @@ export function fakeClient(overrides: {
     questions: {
       list: vi.fn<WebClient["questions"]["list"]>(async (params = {}) => {
         if (params.sessionId) return (overrides.ofSession ?? (() => Promise.resolve([])))(params);
+        if (params.issue && overrides.ofIssue) return overrides.ofIssue(params);
         if (params.status === "answered") return answered();
         if (params.status === "open") return open();
         return overrides.all ? overrides.all() : [...(await open()), ...(await answered())];
@@ -75,6 +80,11 @@ export function fakeClient(overrides: {
       list: vi.fn<WebClient["sightings"]["list"]>(overrides.sightings ?? (() => Promise.resolve([]))),
       decide: vi.fn<WebClient["sightings"]["decide"]>(
         overrides.decide ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
+    },
+    drafts: {
+      get: vi.fn<WebClient["drafts"]["get"]>(
+        overrides.getDraft ?? (() => Promise.reject(new ApiRequestError(404, { error: "draft not found" }))),
       ),
     },
   } satisfies WebClient;
