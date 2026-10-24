@@ -543,6 +543,22 @@ describe("wakeups", () => {
     expect(fake.sessions.update).not.toHaveBeenCalled();
   });
 
+  it("keeps the chat-reply wakeup when the run cannot run again, so the next poll tries again", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.sessions.get.mockResolvedValue(session({ status: "done", sdkSessionId: "sdk-1" }));
+    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "done" })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.runs.update.mockRejectedValueOnce(new ApiRequestError(500, { error: "boom" }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    expect(fake.sessions.update).not.toHaveBeenCalled();
+  });
+
   it("files an extraction to Linear in Backlog with no model call, links it and acks", async () => {
     const { fake, runner, calls, linear } = setup(async function* () {
       yield result();
