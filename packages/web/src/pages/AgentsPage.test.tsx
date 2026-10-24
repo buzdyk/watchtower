@@ -14,7 +14,7 @@ describe("agents", () => {
       "/agents",
     );
     const first = await screen.findByRole("article", { name: "WT-12 scoping" });
-    expect(within(first).getByRole("link", { name: "WT-12" })).toBeInTheDocument();
+    expect(within(first).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/issues/WT-12");
     expect(within(first).getByText("running")).toBeInTheDocument();
     expect(within(first).getByText("Reading the API routes")).toBeInTheDocument();
     expect(within(first).getByText("3 minutes ago")).toBeInTheDocument();

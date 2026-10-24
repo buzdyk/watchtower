@@ -26,7 +26,7 @@ export function RunsPage() {
   );
 }
 
-function RunCard({ run }: { run: Run }) {
+export function RunCard({ run }: { run: Run }) {
   const kind = run.kind ?? "from status";
   return (
     <article className="card" aria-label={`${run.issue} ${kind}`}>

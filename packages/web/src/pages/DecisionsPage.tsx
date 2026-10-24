@@ -23,7 +23,7 @@ export function DecisionsPage() {
   );
 }
 
-function Decision({ question }: { question: Question }) {
+export function Decision({ question }: { question: Question }) {
   const { answer } = question;
   const option = question.options.find((o) => o.key === answer?.optionKey);
   return (
@@ -56,7 +56,7 @@ function Decision({ question }: { question: Question }) {
   );
 }
 
-function newestFirst(questions: Question[]): Question[] {
+export function newestFirst(questions: Question[]): Question[] {
   const at = (q: Question) => q.answer?.answeredAt ?? q.createdAt;
   return questions.toSorted((a, b) => at(b).localeCompare(at(a)));
 }

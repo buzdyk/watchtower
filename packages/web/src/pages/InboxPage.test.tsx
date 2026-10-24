@@ -12,7 +12,7 @@ describe("inbox", () => {
     const q = await screen.findByRole("article", { name: "Which store holds agent messages?" });
     expect(within(q).getByRole("link", { name: "WT-12" })).toHaveAttribute(
       "href",
-      "https://linear.app/vibegarage/issue/WT-12",
+      "/issues/WT-12",
     );
     expect(within(q).getByText(/resume sessions after a restart/)).toBeInTheDocument();
     expect(within(q).getByRole("radio", { name: /SQLite file/ })).toHaveAccessibleDescription(

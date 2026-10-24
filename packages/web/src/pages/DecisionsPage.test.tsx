@@ -37,7 +37,7 @@ describe("decisions", () => {
     expect(within(newer).getByText("0004")).toBeInTheDocument();
     expect(within(newer).getByRole("link", { name: "WT-30" })).toHaveAttribute(
       "href",
-      "https://linear.app/vibegarage/issue/WT-30",
+      "/issues/WT-30",
     );
     expect(within(newer).getByText(/Oct 22, 2026/)).toHaveAttribute("datetime", "2026-10-22T09:00:00.000Z");
     expect(within(older).getByText("SQLite file")).toBeInTheDocument();

@@ -4,6 +4,7 @@ import { OpenQuestionsProvider } from "./openQuestions.tsx";
 import { AgentsPage } from "./pages/AgentsPage.tsx";
 import { DecisionsPage } from "./pages/DecisionsPage.tsx";
 import { InboxPage } from "./pages/InboxPage.tsx";
+import { IssueRoute } from "./pages/IssuePage.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { RunsPage } from "./pages/RunsPage.tsx";
 
@@ -16,6 +17,7 @@ export function App() {
           <Route path="runs" element={<RunsPage />} />
           <Route path="decisions" element={<DecisionsPage />} />
           <Route path="agents" element={<AgentsPage />} />
+          <Route path="issues/:key" element={<IssueRoute />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>
