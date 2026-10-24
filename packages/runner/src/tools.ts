@@ -26,8 +26,8 @@ export type ToolContext = {
   linear?: LinearPort;
   // Only an implementation session with a run gets the issue tools.
   work?: Omit<IssueToolContext, "client" | "issue" | "sessionId">;
-  // Only a scoping session gets write_spec.
-  scoping?: Omit<ScopingToolContext, "issue">;
+  // Only a scoping session on an issue gets the draft tools. The issue is the root of the draft.
+  scoping?: Omit<ScopingToolContext, "client" | "sessionId" | "root">;
 };
 
 export type Toolset = {
@@ -36,8 +36,6 @@ export type Toolset = {
   asked: () => boolean;
   // True after hand_back moved the issue to Scoping. The session must then end.
   handedBack: () => boolean;
-  // True after write_spec wrote the spec and moved the issue to Todo. The session must then end.
-  wroteSpec: () => boolean;
 };
 
 export const ASK_QUESTION = "ask_question";
@@ -147,14 +145,12 @@ export function createToolset({
 
   const issueTools = work && issue ? createIssueTools({ ...work, client, sessionId, issue }, run) : null;
   if (issueTools) tools.push(...issueTools.tools);
-  const scopingTools = scoping && issue ? createScopingTools({ ...scoping, issue }, run) : null;
-  if (scopingTools) tools.push(...scopingTools.tools);
+  if (scoping && issue) tools.push(...createScopingTools({ ...scoping, client, sessionId, root: issue }, call, run).tools);
 
   return {
     tools,
     asked: () => asked,
     handedBack: () => issueTools?.handedBack() ?? false,
-    wroteSpec: () => scopingTools?.wroteSpec() ?? false,
   };
 }
 

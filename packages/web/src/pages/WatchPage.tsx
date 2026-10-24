@@ -5,6 +5,7 @@ import { useClient, type WebClient } from "../client.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling, type Polled } from "../usePolling.ts";
+import { DraftPanel, loadDraft } from "./Draft.tsx";
 import { ExtractionList, unfiledCount } from "./Extractions.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { RunCard } from "./RunCard.tsx";
@@ -17,8 +18,9 @@ type Entry =
 
 type Chat = { watch: WatchWithRuns; entries: Entry[] };
 
-// One watch in two tabs. Chat: the prompts of its runs, the agent's messages and its questions,
-// oldest first. Extractions: the work without a ticket that its agents recorded.
+// One watch in tabs. Chat: the prompts of its runs, the agent's messages and its questions,
+// oldest first. Extractions: the work without a ticket that its agents recorded. Draft: the spec
+// drafts of the epic of its issue; a watch without an issue has no draft.
 // The key makes a new chat for each watch, so the chat of the last watch does not show.
 export function WatchPage() {
   const watchId = useParams().id ?? "";
@@ -51,7 +53,7 @@ function RunRedirectTo({ runId }: { runId: string }) {
   );
 }
 
-type Tab = "chat" | "extractions";
+type Tab = "chat" | "extractions" | "draft";
 
 function WatchChat({ watchId }: { watchId: string }) {
   const client = useClient();
@@ -60,6 +62,8 @@ function WatchChat({ watchId }: { watchId: string }) {
   const state = usePolling(() => loadChat(client, watchId), REFRESH_MS);
   const extractions = usePolling(() => client.watches.extractions(watchId), REFRESH_MS);
   const [tab, setTab] = useState<Tab>("chat");
+  // True when the draft could not load and no earlier load gave a draft.
+  const [draftFailed, setDraftFailed] = useState(false);
   // The question that the user answered last. Its card gets the focus.
   const [focusId, setFocusId] = useState<string | null>(null);
   const answered = (q: Question) => {
@@ -90,27 +94,33 @@ function WatchChat({ watchId }: { watchId: string }) {
             </>
           )}
           {/* With no count, the tab looks the same as a watch with no unfiled extractions. */}
-          {!extractions.data && extractions.error && (
-            <>
-              {" "}
-              <span className="count count-error">
-                <span aria-hidden="true">!</span>
-                <span className="visually-hidden">could not load</span>
-              </span>
-            </>
-          )}
+          {!extractions.data && extractions.error && <FailedMark />}
         </>
       ),
     },
   ];
+  const issue = state.data?.watch.issue ?? null;
+  if (issue) {
+    tabs.push({
+      key: "draft",
+      label: (
+        <>
+          Draft
+          {draftFailed && <FailedMark />}
+        </>
+      ),
+    });
+  }
   const selectTab = (next: Tab) => {
     setTab(next);
     document.getElementById(`${id}-${next}-tab`)?.focus();
   };
-  // Left and right arrows move between the tabs.
+  // Left and right arrows move between the tabs, and wrap at the ends.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    selectTab(tab === "chat" ? "extractions" : "chat");
+    const at = tabs.findIndex((t) => t.key === tab);
+    const step = event.key === "ArrowRight" ? 1 : -1;
+    selectTab(tabs[(at + step + tabs.length) % tabs.length]!.key);
   };
   const done = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
   return (
@@ -153,7 +163,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           </button>
         ))}
       </div>
-      {/* Both panels stay in the page, so the log is there before the first message.
+      {/* The panels stay in the page, so the log is there before the first message.
           A screen reader announces a message only when it goes into a log that is already there. */}
       <div id={`${id}-chat`} role="tabpanel" aria-labelledby={`${id}-chat-tab`} hidden={tab !== "chat"}>
         <LoadState state={state} />
@@ -170,7 +180,40 @@ function WatchChat({ watchId }: { watchId: string }) {
           <ExtractionList extractions={extractions.data} onChange={changed} />
         )}
       </div>
+      {issue && (
+        <div id={`${id}-draft`} role="tabpanel" aria-labelledby={`${id}-draft-tab`} hidden={tab !== "draft"}>
+          <DraftTab issue={issue} onFailed={setDraftFailed} />
+        </div>
+      )}
     </section>
+  );
+}
+
+// The mark on a tab whose data could not load.
+function FailedMark() {
+  return (
+    <>
+      {" "}
+      <span className="count count-error">
+        <span aria-hidden="true">!</span>
+        <span className="visually-hidden">could not load</span>
+      </span>
+    </>
+  );
+}
+
+// Mounted once the issue of the watch is known, so the first load already asks for its draft.
+// onFailed gets true when the draft could not load and no earlier load gave a draft.
+function DraftTab({ issue, onFailed }: { issue: string; onFailed: (failed: boolean) => void }) {
+  const client = useClient();
+  const draft = usePolling(() => loadDraft(client, issue), REFRESH_MS);
+  const failed = draft.data === undefined && draft.error !== undefined;
+  useEffect(() => onFailed(failed), [failed, onFailed]);
+  return (
+    <>
+      <LoadState state={draft} />
+      {draft.data !== undefined && <DraftPanel view={draft.data} />}
+    </>
   );
 }
 
@@ -369,7 +412,7 @@ function LoadState({ state: { data, error, loading } }: { state: Pick<Polled<unk
   if (!error) return null;
   return (
     <p className="state state-error" role="alert">
-      {data ? "Could not refresh. Showing the last data." : `Could not load: ${error.message}`}
+      {data !== undefined ? "Could not refresh. Showing the last data." : `Could not load: ${error.message}`}
     </p>
   );
 }

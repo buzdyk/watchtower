@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
-import { index, integer, real, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, real, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type {
+  DraftAction,
+  EpicMember,
   ExtractionStatus,
   Finding,
   HintAnswer,
@@ -268,4 +270,40 @@ export const sightingHints = sqliteTable(
     createdAt: text("created_at").notNull(),
   },
   (t) => [uniqueIndex("sighting_hints_sighting_updated_at_unique").on(t.sightingId, t.forUpdatedAt)],
+);
+
+// The spec drafts of an epic during scoping (ADR 0008). One draft for each root issue.
+export const drafts = sqliteTable("drafts", {
+  root: text("root").primaryKey(),
+  // The session that may change the draft. A later session on the root takes it over.
+  sessionId: text("session_id")
+    .notNull()
+    .references(() => sessions.id),
+  // The root first, then its children.
+  members: text("members", { mode: "json" }).$type<EpicMember[]>().notNull(),
+  completedAt: text("completed_at"),
+  updatedAt: text("updated_at").notNull(),
+});
+
+// One document of a draft for each ref. The rowid keeps the order of the first save.
+export const draftDocs = sqliteTable(
+  "draft_docs",
+  {
+    root: text("root")
+      .notNull()
+      .references(() => drafts.root),
+    ref: text("ref").notNull(),
+    action: text("action").$type<DraftAction>().notNull(),
+    title: text("title").notNull(),
+    markdown: text("markdown").notNull(),
+    blockedBy: text("blocked_by", { mode: "json" }).$type<string[]>().notNull(),
+    problems: text("problems", { mode: "json" }).$type<string[]>().notNull(),
+    linearKey: text("linear_key"),
+    publishedAt: text("published_at"),
+    previous: text("previous"),
+    linearUpdatedAt: text("linear_updated_at"),
+    // The turn of the last save. The first save of a new turn sets previous.
+    turn: text("turn").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.root, t.ref] })],
 );

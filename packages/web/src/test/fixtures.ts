@@ -1,4 +1,16 @@
-import { Extraction, Issue, Message, Question, Run, Session, Sighting, SightingHint, Watch } from "@watchtower/contract";
+import {
+  DraftDoc,
+  Extraction,
+  Issue,
+  Message,
+  Question,
+  Run,
+  ScopingDraft,
+  Session,
+  Sighting,
+  SightingHint,
+  Watch,
+} from "@watchtower/contract";
 
 // Each fixture goes through the contract schema, so a test cannot stub a payload the API
 // would never send.
@@ -136,6 +148,34 @@ export function issue(overrides: Partial<Issue> = {}): Issue {
     closedAt: "2026-10-20T12:00:00.000Z",
     updatedAt: "2026-10-20T12:00:00.000Z",
     syncedAt: "2026-10-20T12:01:00.000Z",
+    ...overrides,
+  });
+}
+
+export function draftDoc(overrides: Partial<DraftDoc> = {}): DraftDoc {
+  return DraftDoc.parse({
+    ref: "WT-12",
+    action: "update",
+    title: "Store the runs",
+    markdown: "## What\nStore the runs.",
+    blockedBy: [],
+    problems: [],
+    linearKey: null,
+    publishedAt: null,
+    previous: null,
+    linearUpdatedAt: "2026-10-20T09:00:00.000Z",
+    ...overrides,
+  });
+}
+
+export function draft(overrides: Partial<ScopingDraft> = {}): ScopingDraft {
+  return ScopingDraft.parse({
+    root: "WT-12",
+    sessionId: "s1",
+    members: [{ key: "WT-12", updatedAt: "2026-10-20T09:00:00.000Z" }],
+    docs: [],
+    completedAt: null,
+    updatedAt: "2026-10-20T10:03:00.000Z",
     ...overrides,
   });
 }

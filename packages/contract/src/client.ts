@@ -167,6 +167,19 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       addHint: (sightingId: string, input: s.CreateSightingHint) =>
         call("POST", `/sightings/${id(sightingId)}/hints`, s.SightingHint, input),
     },
+    drafts: {
+      // Opens the draft of a scoping session on an issue.
+      open: (root: string, input: s.OpenDraft) => call("POST", `/drafts/${id(root)}`, s.ScopingDraft, input),
+      get: (root: string) => call("GET", `/drafts/${id(root)}`, s.ScopingDraft),
+      save: (root: string, input: s.SaveDraftDocRequest) =>
+        call("PUT", `/drafts/${id(root)}/docs/${id(input.ref)}`, s.ScopingDraft, input),
+      // Drops a proposed child.
+      drop: (root: string, ref: string, input: s.DraftSession) =>
+        call("DELETE", `/drafts/${id(root)}/docs/${id(ref)}`, s.ScopingDraft, input),
+      // Sets completedAt of the draft.
+      complete: (root: string, input: s.DraftSession) =>
+        call("POST", `/drafts/${id(root)}/complete`, s.ScopingDraft, input),
+    },
     wakeups: {
       pending: () => call("GET", "/wakeups", z.array(s.Wakeup)),
       ack: (wakeupId: string) => call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup),

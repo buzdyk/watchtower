@@ -40,7 +40,7 @@ export function withUserMessage(prompt: string, message: string): string {
   return [prompt, "", "Message from the user:", "", message.trim()].join("\n");
 }
 
-// A scoping run in a watch without an issue. It has no write_spec: there is no issue to write the spec to.
+// A scoping run in a watch without an issue. It has no draft: a draft belongs to an issue.
 export function watchScopingPrompt(message: string): string {
   return [
     "Scope this work with the user. Do not change the code. The work has no Linear issue.",
@@ -57,13 +57,16 @@ export function watchScopingPrompt(message: string): string {
   ].join("\n");
 }
 
-// `answers` and `open` are the answered and open questions of the issue that have no session.
-// Only the scoping prompt uses them.
-export function issuePrompt(kind: RunKind, issue: LinearIssue, answers: Question[] = [], open: Question[] = []): string {
-  return kind === "implementation" ? implementationPrompt(issue) : scopingPrompt(issue, answers, open);
+// What a scoping prompt on an issue gets besides the issue. `children` are the sub-issues of the
+// issue, one level. `answers` and `open` are the answered and open questions of the issue that have
+// no session.
+export type ScopingContext = { children?: LinearIssue[]; answers?: Question[]; open?: Question[] };
+
+export function issuePrompt(kind: RunKind, issue: LinearIssue, context: ScopingContext = {}): string {
+  return kind === "implementation" ? implementationPrompt(issue) : scopingPrompt(issue, context);
 }
 
-// The spec template. write_spec checks for the four sections other than Contract.
+// The spec template. save_draft checks for the four sections other than Contract.
 const SPEC_TEMPLATE = [
   "## What",
   "What the change does and why, in a few sentences. End with the size: S, M or L.",
@@ -82,20 +85,34 @@ const SPEC_TEMPLATE = [
   'Narrow picks that do not change what gets built. Write "None." when there are none.',
 ];
 
-function scopingPrompt(issue: LinearIssue, answers: Question[], open: Question[]): string {
+// One session scopes the whole epic (ADR 0008). Watch Tower holds the drafts until the publish.
+function scopingPrompt(issue: LinearIssue, { children = [], answers = [], open = [] }: ScopingContext): string {
+  const epic = children.length
+    ? [
+        "The epic is the parent issue and its sub-issues. Scope them as one. Put the shared contracts in the parent spec, and let the children point to them.",
+        "",
+        "Parent:",
+        "",
+        ...issueHeader(issue),
+        "",
+        ...children.flatMap((child) => ["Child:", "", ...childHeader(child), ""]),
+      ]
+    : ["The issue has no sub-issues. It is an epic without children.", "", ...issueHeader(issue), ""];
   return [
-    "Scope this issue and write its spec. Do not change the code.",
+    "Scope this epic and save its spec drafts in Watch Tower. Do not change the code.",
     "",
-    ...issueHeader(issue),
-    "",
+    ...epic,
     ...answersSection(answers),
     ...openSection(open),
     "Steps:",
-    "1. Read the issue, AGENTS.md, the ADRs in docs/adrs/ and the code that the issue touches.",
-    "2. Draft the spec in the sections of the template below. Keep it short: a reader sees the whole change in a minute.",
-    "3. For each decision that the issue, the ADRs and the code do not settle, call ask_question with options and your recommendation.",
+    "1. Read the issues, AGENTS.md, the ADRs in docs/adrs/ and the code that the epic touches.",
+    "2. Draft each spec in the sections of the template below. Keep each spec short: a reader sees the whole change in a minute.",
+    "3. For each decision that the issues, the ADRs and the code do not settle, call ask_question with options and your recommendation.",
     `4. Put in Open only narrow picks that do not change what gets built. ${RECORD_BAR}`,
-    "5. If no open question above stops the spec, call write_spec with the spec. The session ends after this call.",
+    `5. Call save_draft for each document: action "update" for the parent and for each child that changes, and action "cancel" for a child that the epic does not need. A save does not end the session. Save a document again to change it. Call get_draft to read the draft.`,
+    `6. New work inside the epic is a proposed child: call save_draft with action "create" and a ref "new-<slug>". Use blockedBy for the order of the children. Call drop_draft to drop a proposed child. Work outside the epic is an extraction: call record_extraction.`,
+    "7. When save_draft returns problems, fix the spec and save it again.",
+    "8. End the session with a short summary of the draft.",
     "",
     "Template:",
     "",
@@ -133,7 +150,7 @@ function answersSection(answers: Question[]): string[] {
   return ["Answered questions on this issue. Use the answers. Do not ask these questions again.", "", ...items, ""];
 }
 
-// A later answer makes no wakeup, and write_spec moves the issue to Todo, so a question that changes the build stops the spec.
+// A later answer makes no wakeup, so a question that changes the build stops the spec.
 function openSection(open: Question[]): string[] {
   if (!open.length) return [];
   const items = open.map((q) =>
@@ -142,10 +159,19 @@ function openSection(open: Question[]): string[] {
   return [
     "Open questions on this issue. The user has not answered these questions yet. Do not decide them. Do not ask these questions again.",
     "If an open question is a narrow pick that does not change what gets built, put it under Open in the spec.",
-    "If an open question changes what gets built, do not call write_spec. End the session, and name the open questions that stop the spec.",
+    "If an open question changes what gets built, do not decide it in the draft. End the session, and name the open questions that stop the spec.",
     "",
     ...items,
     "",
+  ];
+}
+
+function childHeader(issue: LinearIssue): string[] {
+  return [
+    `Issue: ${issue.key} ${issue.title}`,
+    `Status: ${issue.status}`,
+    "",
+    issue.description.trim() || "The issue has no description.",
   ];
 }
 

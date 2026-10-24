@@ -7,6 +7,8 @@ import {
   CreateWatch,
   DecideSighting,
   hintAnswer,
+  OpenDraft,
+  SaveDraftDoc,
 } from "./schemas.ts";
 
 const question = {
@@ -112,6 +114,48 @@ describe("DecideSighting", () => {
     expect(DecideSighting.parse({ action: "scoping", message: "Look." })).toEqual({ action: "scoping", message: "Look." });
     expect(DecideSighting.parse({ action: "implementation", message: " " })).toEqual({ action: "implementation", message: null });
     expect(DecideSighting.safeParse({ action: "later" }).success).toBe(false);
+  });
+});
+
+describe("SaveDraftDoc", () => {
+  const doc = { ref: "WT-12", action: "update", title: "Store the runs", markdown: "## What" };
+
+  it("fills the defaults", () => {
+    expect(SaveDraftDoc.parse({ ref: "WT-12", action: "cancel", title: "Old" })).toEqual({
+      ref: "WT-12",
+      action: "cancel",
+      title: "Old",
+      markdown: "",
+      blockedBy: [],
+    });
+  });
+
+  it.each([
+    ["update", "WT-12", true],
+    ["cancel", "WT-12", true],
+    ["create", "new-retry-the-sync", true],
+    ["create", "WT-12", false],
+    ["update", "new-retry", false],
+    ["cancel", "new-retry", false],
+  ])("%s with the ref %s: %s", (action, ref, ok) => {
+    expect(SaveDraftDoc.safeParse({ ...doc, action, ref }).success).toBe(ok);
+  });
+
+  it("rejects a duplicate blocker", () => {
+    expect(SaveDraftDoc.safeParse({ ...doc, blockedBy: ["WT-1", "WT-1"] }).success).toBe(false);
+  });
+
+  it.each(["new-", "new-Retry", "retry", "new-a_b"])("rejects the ref %s", (ref) => {
+    expect(SaveDraftDoc.safeParse({ ...doc, action: "create", ref }).success).toBe(false);
+  });
+});
+
+describe("OpenDraft", () => {
+  const member = { key: "WT-12", updatedAt: "2026-10-20T10:00:00.000Z" };
+
+  it("rejects no members and duplicate members", () => {
+    expect(OpenDraft.safeParse({ sessionId: "s1", members: [] }).success).toBe(false);
+    expect(OpenDraft.safeParse({ sessionId: "s1", members: [member, member] }).success).toBe(false);
   });
 });
 
