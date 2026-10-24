@@ -4,10 +4,10 @@ import { fileURLToPath } from "node:url";
 import type { PendingHint } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { createHints } from "../src/hints.ts";
-import { createJev, JEV_URL, type JevPort } from "../src/jev.ts";
+import { createJev, JEV_URL, JevError, jevFromEnv, type JevPort } from "../src/jev.ts";
 import routing from "../src/jev-routing.json" with { type: "json" };
 import { createRunner } from "../src/runner.ts";
-import { fakeClient, fakeGitHub, fakeLinear, fakeWorktrees } from "./fakes.ts";
+import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeWorktrees } from "./fakes.ts";
 
 const pending = (over: Partial<PendingHint> = {}): PendingHint => ({
   sightingId: "si1",
@@ -65,6 +65,40 @@ describe("jev", () => {
     const noDev = { model: "jev-1.14.0", answers: { next: { probabilities: { scoping: 1 } } } };
     await expect(createJev("t", { fetch: fakeFetch(() => json(noDev)) }).routing(pending())).rejects.toThrow("no probability for dev");
   });
+
+  it("rejects a probability outside 0 to 1 as an answer that is not valid", async () => {
+    const routing = createJev("t", { fetch: fakeFetch(() => json(jevResponse(1.2))) }).routing(pending());
+    await expect(routing).rejects.toMatchObject({ name: "JevError", failure: "rejected" });
+    await expect(createJev("t", { fetch: fakeFetch(() => json(jevResponse(-0.1))) }).routing(pending())).rejects.toThrow(JevError);
+  });
+
+  it.each([
+    [401, "auth"],
+    [400, "rejected"],
+    [422, "rejected"],
+    [408, "transient"],
+    [429, "transient"],
+    [503, "transient"],
+  ])("tells the failure of an HTTP %s: %s", async (status, failure) => {
+    const routing = createJev("t", { fetch: fakeFetch(() => json({ error: "no" }, status)) }).routing(pending());
+    await expect(routing).rejects.toMatchObject({ failure, message: `Jev: HTTP ${status}` });
+  });
+
+  it("tells a body that is not JSON as an answer that is not valid", async () => {
+    const fetch = fakeFetch(() => new Response("<html>", { status: 200 }));
+    await expect(createJev("t", { fetch }).routing(pending())).rejects.toMatchObject({ failure: "rejected" });
+  });
+});
+
+describe("jevFromEnv", () => {
+  it("gives no Jev port without JEV_API_TOKEN", () => {
+    expect(jevFromEnv({})).toBeUndefined();
+    expect(jevFromEnv({ JEV_API_TOKEN: "" })).toBeUndefined();
+  });
+
+  it("gives a Jev port with JEV_API_TOKEN", () => {
+    expect(jevFromEnv({ JEV_API_TOKEN: "secret" })).toEqual({ routing: expect.any(Function) });
+  });
 });
 
 // The git blob of nestscout spikes/wt-22-decision-classifier/schemas/v3/routing.json. A change to the
@@ -115,11 +149,65 @@ describe("hints", () => {
     await hints.hint();
     expect(fake.sightings.addHint.mock.calls.map(([id]) => id)).toEqual(["si2", "si1"]);
   });
+
+  it("stops the round on a 401 and logs it once", async () => {
+    const { fake, client } = fakeClient();
+    fake.sightings.pendingHints.mockResolvedValue([pending(), pending({ sightingId: "si2", issue: "WT-31" })]);
+    const fetch = fakeFetch(() => json({ error: "bad token" }, 401));
+    const logs: string[] = [];
+    const hints = createHints({ client, jev: createJev("t", { fetch }), log: (m) => logs.push(m) });
+
+    await hints.hint();
+    await hints.hint();
+    // One call for each round, not one for each sighting.
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(logs).toEqual(["hints: JevError: Jev: HTTP 401. The sightings get no hint until Jev takes JEV_API_TOKEN."]);
+    expect(fake.sightings.addHint).not.toHaveBeenCalled();
+  });
+
+  it("does not ask Jev again about a sighting it refused with a 4xx until the issue changes", async () => {
+    const { fake, client } = fakeClient();
+    fake.sightings.pendingHints.mockResolvedValue([pending(), pending({ sightingId: "si2", issue: "WT-31", title: "Refused" })]);
+    const fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) =>
+      String(init?.body).includes("Refused") ? json({ error: "too long" }, 400) : json(jevResponse(0.94)),
+    );
+    const titles = () => fetch.mock.calls.map(([, init]) => (String(init?.body).includes("Refused") ? "Refused" : "other"));
+    const logs: string[] = [];
+    const hints = createHints({ client, jev: createJev("t", { fetch }), log: (m) => logs.push(m) });
+
+    for (let i = 0; i < 3; i++) {
+      await hints.hint();
+      // The API lists si1 as not pending after its hint.
+      fake.sightings.pendingHints.mockResolvedValue([pending({ sightingId: "si2", issue: "WT-31", title: "Refused" })]);
+    }
+    expect(titles().filter((t) => t === "Refused")).toHaveLength(1);
+    expect(fake.sightings.addHint.mock.calls.map(([id]) => id)).toEqual(["si1"]);
+    expect(logs).toEqual(["hint WT-31: JevError: Jev: HTTP 400"]);
+
+    fake.sightings.pendingHints.mockResolvedValue([
+      pending({ sightingId: "si2", issue: "WT-31", title: "Refused", updatedAt: "2026-10-24T11:00:00.000Z" }),
+    ]);
+    await hints.hint();
+    expect(titles().filter((t) => t === "Refused")).toHaveLength(2);
+  });
+
+  it("does not ask Jev again about a sighting with an answer that is not valid", async () => {
+    const { fake, client } = fakeClient();
+    fake.sightings.pendingHints.mockResolvedValue([pending()]);
+    const fetch = fakeFetch(() => json(jevResponse(1.2)));
+    const hints = createHints({ client, jev: createJev("t", { fetch }), log: () => {} });
+
+    await hints.hint();
+    await hints.hint();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fake.sightings.addHint).not.toHaveBeenCalled();
+  });
 });
 
 describe("serve", () => {
   function setup(jev?: JevPort) {
     const { fake, client } = fakeClient();
+    const logs: string[] = [];
     const runner = createRunner({
       client,
       query: () => (async function* () {})(),
@@ -129,9 +217,9 @@ describe("serve", () => {
       pollMs: 1,
       hintMs: 0,
       jev,
-      log: () => {},
+      log: (m) => logs.push(m),
     });
-    return { fake, runner };
+    return { fake, runner, logs };
   }
 
   async function serveUntil(runner: ReturnType<typeof createRunner>, done: () => boolean) {
@@ -155,12 +243,37 @@ describe("serve", () => {
     });
   });
 
-  it("asks Jev nothing and stores no hint without JEV_API_TOKEN", async () => {
+  it("asks Jev nothing and stores no hint without a Jev port", async () => {
     const { fake, runner } = setup(undefined);
     fake.sightings.pendingHints.mockResolvedValue([pending()]);
     await serveUntil(runner, () => fake.runs.claim.mock.calls.length >= 3);
     expect(fake.sightings.pendingHints).not.toHaveBeenCalled();
     expect(fake.sightings.addHint).not.toHaveBeenCalled();
+  });
+
+  it("stop does not wait for a hung Jev call", async () => {
+    const hang = deferred();
+    const jev = {
+      routing: vi.fn(async (_input: unknown, _signal?: AbortSignal) => {
+        await hang.promise;
+        return { model: "jev-latest@1.14.0", pDev: 0.94 };
+      }),
+    };
+    const { fake, runner, logs } = setup(jev);
+    fake.sightings.pendingHints.mockResolvedValue([pending()]);
+    const stop = new AbortController();
+    const serving = runner.serve(stop.signal);
+    await vi.waitFor(() => expect(jev.routing).toHaveBeenCalledTimes(1));
+    expect(jev.routing.mock.calls[0]![1]?.aborted).toBe(false);
+    stop.abort();
+    await serving;
+
+    await runner.stop();
+    expect(jev.routing.mock.calls[0]![1]?.aborted).toBe(true);
+    hang.resolve();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(fake.sightings.addHint).not.toHaveBeenCalled();
+    expect(logs.filter((m) => m.startsWith("hint"))).toEqual([]);
   });
 
   it("tries a failed sighting again on a later tick", async () => {

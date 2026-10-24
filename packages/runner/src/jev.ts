@@ -13,9 +13,29 @@ export type RoutingAnswer = { model: string; pDev: number };
 
 export type JevPort = { routing(input: RoutingInput, signal?: AbortSignal): Promise<RoutingAnswer> };
 
+// Why a Jev call failed:
+// - "auth": Jev refused the token. No call can get an answer.
+// - "rejected": Jev refused the input with a 4xx, or its answer is not valid. The same input fails again.
+// - "transient": a later call can get an answer.
+export type JevFailure = "auth" | "rejected" | "transient";
+
+export class JevError extends Error {
+  override name = "JevError";
+  constructor(
+    message: string,
+    readonly failure: JevFailure,
+  ) {
+    super(message);
+  }
+}
+
+// 408 and 429 tell the caller to try again later. The other 4xx codes refuse the request.
+const failureOf = (status: number): JevFailure =>
+  status === 401 ? "auth" : status >= 400 && status < 500 && status !== 408 && status !== 429 ? "rejected" : "transient";
+
 const Response = z.object({
   model: z.string(),
-  answers: z.record(z.string(), z.object({ probabilities: z.record(z.string(), z.number()) })),
+  answers: z.record(z.string(), z.object({ probabilities: z.record(z.string(), z.number().min(0).max(1)) })),
 });
 
 // The same state as the cases of the spike.
@@ -34,11 +54,16 @@ export function createJev(token: string, { fetch: doFetch = fetch, timeoutMs = 1
         }),
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
       });
-      if (!res.ok) throw new Error(`Jev: HTTP ${res.status}`);
-      const body = Response.parse(await res.json());
-      const pDev = body.answers[routing.key]?.probabilities.dev;
-      if (pDev === undefined) throw new Error(`Jev: no probability for dev in the answer to ${routing.key}`);
-      return { model: `${JEV_MODEL}@${body.model.replace(/^jev-/, "")}`, pDev };
+      if (!res.ok) throw new JevError(`Jev: HTTP ${res.status}`, failureOf(res.status));
+      const body = Response.safeParse(await res.json().catch(() => undefined));
+      if (!body.success) throw new JevError(`Jev: the answer is not valid: ${z.prettifyError(body.error)}`, "rejected");
+      const pDev = body.data.answers[routing.key]?.probabilities.dev;
+      if (pDev === undefined) throw new JevError(`Jev: no probability for dev in the answer to ${routing.key}`, "rejected");
+      return { model: `${JEV_MODEL}@${body.data.model.replace(/^jev-/, "")}`, pDev };
     },
   };
 }
+
+// The Jev port when the env has JEV_API_TOKEN. Without the token, the sightings get no hint.
+export const jevFromEnv = (env: Record<string, string | undefined>): JevPort | undefined =>
+  env.JEV_API_TOKEN ? createJev(env.JEV_API_TOKEN) : undefined;

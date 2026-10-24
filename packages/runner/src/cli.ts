@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createClient, CreateWatch } from "@watchtower/contract";
 import { createGitHub } from "./github.ts";
-import { createJev } from "./jev.ts";
+import { jevFromEnv } from "./jev.ts";
 import { createLinear } from "./linear.ts";
 import { createRunner } from "./runner.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
@@ -59,8 +59,7 @@ async function serve(): Promise<void> {
     worktrees,
     prBase: process.env.WATCHTOWER_PR_BASE || "main",
     maxRuns,
-    // Without the token, the sightings get no hint.
-    jev: process.env.JEV_API_TOKEN ? createJev(process.env.JEV_API_TOKEN) : undefined,
+    jev: jevFromEnv(process.env),
   });
   const shutdown = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
