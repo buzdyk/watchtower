@@ -96,6 +96,38 @@ wt="$repo/.worktrees/wt-101"
 check "a branch with slashes on origin only: its commits, and it tracks origin" \
   '[ $rc -eq 0 ] && [ "$(git -C "$wt" rev-parse HEAD)" = "$slash_tip" ] && [ "$(git -C "$wt" rev-parse --abbrev-ref "@{upstream}")" = origin/user/wt-101-a-feature ]'
 
+# A branch on origin and on a second remote: the script asks for origin/<branch>. A plain
+# `git worktree add <path> <branch>` does not choose between two remotes.
+git init -q --bare "$tmp/fork.git"
+git -C "$tmp/other" checkout -q -b twin main
+git -C "$tmp/other" commit -q --allow-empty -m "twin on origin"
+git -C "$tmp/other" push -q origin twin 2>/dev/null
+twin_tip=$(git -C "$tmp/other" rev-parse HEAD)
+git -C "$tmp/other" commit -q --allow-empty -m "twin on fork"
+git -C "$tmp/other" push -q "$tmp/fork.git" twin 2>/dev/null
+git -C "$repo" remote add fork "$tmp/fork.git"
+git -C "$repo" fetch -q fork
+out=$(mw NAME=twin 2>&1); rc=$?
+wt="$repo/.worktrees/twin"
+check "a branch on origin and on a second remote: it is the origin branch, and it tracks origin" \
+  '[ $rc -eq 0 ] && [ "$(git -C "$wt" rev-parse HEAD)" = "$twin_tip" ] && [ "$(git -C "$wt" rev-parse --abbrev-ref "@{upstream}")" = origin/twin ]'
+
+# The project of the main checkout is the prefix of the worktree project. The runner clone has
+# COMPOSE_PROJECT_NAME=watchtower-runner, so a worktree with the same NAME gets another project.
+git clone -q "$tmp/origin.git" "$tmp/runner" 2>/dev/null
+printf 'COMPOSE_PROJECT_NAME=watchtower-runner\r\n' >"$tmp/runner/.env"
+out=$(cd "$tmp/runner" && make --no-print-directory worktree NAME=same 2>&1); rc=$?
+check "a checkout with the project watchtower-runner: the project is watchtower-runner-<name>" \
+  '[ $rc -eq 0 ] && [ "$(env_of "$tmp/runner/.worktrees/same" COMPOSE_PROJECT_NAME)" = watchtower-runner-same ]'
+out=$(mw NAME=same 2>&1); rc=$?
+check "a checkout with the project watchtower: the project is watchtower-<name>" \
+  '[ $rc -eq 0 ] && [ "$(env_of "$repo/.worktrees/same" COMPOSE_PROJECT_NAME)" = watchtower-same ]'
+check "the same NAME in the two checkouts gives two projects" \
+  '[ "$(env_of "$tmp/runner/.worktrees/same" COMPOSE_PROJECT_NAME)" != "$(env_of "$repo/.worktrees/same" COMPOSE_PROJECT_NAME)" ]'
+out=$(cd "$tmp/runner" && make --no-print-directory worktree NAME=User/Wt.1 2>&1); rc=$?
+check "a NAME with '/', '.' and capitals: a valid project name" \
+  '[ $rc -eq 0 ] && [ "$(env_of "$tmp/runner/.worktrees/User/Wt.1" COMPOSE_PROJECT_NAME)" = watchtower-runner-user-wt-1 ]'
+
 # BASE can be any ref, e.g. refs/pr/<n>.
 git -C "$repo" fetch -q origin "pr-branch:refs/pr/7"
 out=$(mw NAME=review-7 BRANCH=review-7 BASE=refs/pr/7 2>&1); rc=$?
@@ -113,13 +145,20 @@ check "no .env: a new .env with the project name and ports" \
 # not up does not hold its ports. A node wrapper records the arguments of the picker.
 mkdir -p "$tmp/bin" "$repo/.worktrees/idle"
 printf 'WATCHTOWER_API_PORT=40001\r\nWATCHTOWER_WEB_PORT=40002\n' >"$repo/.worktrees/idle/.env"
+# NAME=a/b/c: a worktree three levels down. The script does not read node_modules.
+mkdir -p "$repo/.worktrees/a/b/c" "$repo/.worktrees/a/node_modules/pkg"
+printf 'WATCHTOWER_API_PORT=40011\nWATCHTOWER_WEB_PORT=40012\n' >"$repo/.worktrees/a/b/c/.env"
+printf 'WATCHTOWER_API_PORT=40021\n' >"$repo/.worktrees/a/node_modules/pkg/.env"
 real_node=$(command -v node)
 printf '#!/bin/sh\necho "$@" >"%s/node-args"\nexec "%s" "$@"\n' "$tmp" "$real_node" >"$tmp/bin/node"
 chmod +x "$tmp/bin/node"
 out=$(PATH="$tmp/bin:$PATH" mw NAME=ports 2>&1); rc=$?
 check "the ports of other worktrees (also with CRLF) are avoided" \
   '[ $rc -eq 0 ] && grep -qw 40001 "$tmp/node-args" && grep -qw 40002 "$tmp/node-args"'
-rm -rf "$repo/.worktrees/idle"
+check "the ports of a worktree three levels down are avoided" \
+  'grep -qw 40011 "$tmp/node-args" && grep -qw 40012 "$tmp/node-args"'
+check "a .env in node_modules is not read" '! grep -qw 40021 "$tmp/node-args"'
+rm -rf "$repo/.worktrees/idle" "$repo/.worktrees/a"
 
 # A failed run removes the worktree and the new branch, so the next run starts again.
 printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/pnpm"
@@ -130,10 +169,37 @@ check "a failed install: exit 1, no worktree, no branch" \
 out=$(mw NAME=broken 2>&1); rc=$?
 check "the next run after a failure makes the worktree with its own project" \
   '[ $rc -eq 0 ] && [[ $out != *"no change"* ]] && [ "$(env_of "$repo/.worktrees/broken" COMPOSE_PROJECT_NAME)" = watchtower-broken ]'
+# The undo continues when git worktree prune fails, or remove and prune both fail, and still
+# deletes the branch that it made. A git wrapper makes the named worktree commands fail.
+mkdir -p "$tmp/gitbin"
+real_git=$(command -v git)
+cat >"$tmp/gitbin/git" <<STUB
+#!/bin/sh
+case "\$1" in
+  fetch) [ -n "\${GIT_STUB_HANG_FETCH:-}" ] && exec sleep 30 ;;
+  worktree) case " \${GIT_STUB_FAIL:-} " in *" \$2 "*) exit 1 ;; esac ;;
+esac
+exec "$real_git" "\$@"
+STUB
+chmod +x "$tmp/gitbin/git"
+out=$(PATH="$tmp/gitbin:$tmp/bin:$PATH" GIT_STUB_FAIL=prune WORKTREE_SKIP_INSTALL= mw NAME=noprune 2>&1); rc=$?
+check "a failed install and a failed prune: no worktree, no branch" \
+  '[ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/noprune" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/noprune'
+out=$(PATH="$tmp/gitbin:$tmp/bin:$PATH" GIT_STUB_FAIL="remove prune" WORKTREE_SKIP_INSTALL= mw NAME=noremove 2>&1); rc=$?
+check "a failed install, a failed remove and a failed prune: no worktree, no branch" \
+  '[ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/noremove" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/noremove'
+git -C "$repo" worktree prune
+
 git -C "$repo" branch keep main
 out=$(PATH="$tmp/bin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=keep 2>&1); rc=$?
 check "a failed run keeps a branch that it did not make" \
   '[ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/keep" ] && git -C "$repo" show-ref --verify --quiet refs/heads/keep'
+
+# A fetch that hangs: after WORKTREE_FETCH_TIMEOUT seconds the script warns and continues.
+start=$SECONDS
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_HANG_FETCH=1 WORKTREE_FETCH_TIMEOUT=1 mw NAME=slow 2>&1); rc=$?
+check "a fetch that hangs: a warning and the worktree, in less than 15 s" \
+  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/slow" ] && [[ $out == *"WARN: git fetch origin"* ]] && [ $((SECONDS - start)) -lt 15 ]'
 
 # A quote or a backtick in BRANCH does not go into the shell text of the recipe.
 out=$(cd "$repo" && NAME=quoted BRANCH='q"b`x' make --no-print-directory worktree 2>&1); rc=$?

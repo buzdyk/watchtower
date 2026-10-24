@@ -49,11 +49,11 @@ describe("ensureWorktree", () => {
 
   it("reports the stderr of a failed make", async () => {
     const failing = vi.fn<ExecFn>(async () => {
-      throw Object.assign(new Error("Command failed"), { stderr: "ERROR: all 9 port slots are in use.\n" });
+      throw Object.assign(new Error("Command failed"), { stderr: "scripts/worktree: no free ports found.\n" });
     });
     const { worktrees } = setup(failing);
     await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b" })).rejects.toThrow(
-      "make worktree NAME=wt-12 failed: ERROR: all 9 port slots are in use.",
+      "make worktree NAME=wt-12 failed: scripts/worktree: no free ports found.",
     );
   });
 

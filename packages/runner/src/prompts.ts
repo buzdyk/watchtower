@@ -77,7 +77,7 @@ function implementationPrompt(issue: LinearIssue): string {
     "2. Call ask_question only when a decision stops you: it changes what you build, and the spec, the code and the conventions do not settle it. For other choices, take the conventional option and go on.",
     `   ${RECORD_BAR}`,
     "   If the spec does not cover the work at all, call hand_back. Say what is missing.",
-    "3. Install the dependencies if they are missing. For Watch Tower work, run `pnpm install` in `watchtower/`.",
+    "3. `make worktree` installed the dependencies when it created this worktree. If they are missing, run `pnpm install --frozen-lockfile` in the worktree root.",
     "4. Make the change. Add tests for it.",
     "5. Run the tests. Fix what fails.",
     "6. Commit on the current branch with a clear message. Do not push. Do not change the branch.",

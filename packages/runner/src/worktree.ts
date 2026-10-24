@@ -42,7 +42,8 @@ export function createWorktrees({
   exec?: ExecFn;
   exists?: (path: string) => boolean;
 }): WorktreePort {
-  // scripts/worktree picks a free port slot, so two creations must not overlap.
+  // scripts/worktree fetches and adds worktrees in one repo, and picks host ports that the other
+  // worktrees do not use. Two creations at the same time can collide, so they run in sequence.
   let queue: Promise<unknown> = Promise.resolve();
 
   async function create(name: string, path: string, branch: string): Promise<string> {
