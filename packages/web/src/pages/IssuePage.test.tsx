@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { ApiRequestError } from "@watchtower/contract";
 import { question, run, session, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
@@ -127,6 +128,43 @@ describe("issue page", () => {
     expect(client.runs.create).not.toHaveBeenCalled();
     expect(await screen.findByRole("heading", { name: "WT-86 watch" })).toBeInTheDocument();
     expect(client.watches.get).toHaveBeenCalledWith("w9");
+  });
+
+  it("starts a dev run in a new watch when another tab marked the watch done after the list loaded", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      watches: async () => [watch({ id: "w2", issue: "WT-86" })],
+      createWatch: async () => ({
+        watch: watch({ id: "w9", issue: "WT-86" }),
+        run: run({ id: "r9", watchId: "w9", issue: "WT-86", kind: "implementation" }),
+      }),
+      getWatch: async () => ({ ...watch({ id: "w9", issue: "WT-86" }), runs: [] }),
+    });
+    client.runs.create.mockRejectedValue(new ApiRequestError(409, { error: "the watch is done" }));
+    renderApp(client, "/issues/WT-86");
+    await screen.findByRole("region", { name: "Watches" });
+    await user.click(screen.getByRole("button", { name: "Start dev run" }));
+
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w2", kind: "implementation" });
+    expect(await screen.findByRole("heading", { name: "WT-86 watch" })).toBeInTheDocument();
+    expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-86", kind: "implementation" });
+    expect(client.watches.get).toHaveBeenCalledWith("w9");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows the API message of a 409 that is not a done watch, and starts no new watch", async () => {
+    const user = userEvent.setup();
+    const client = issueClient();
+    client.runs.create.mockRejectedValue(
+      new ApiRequestError(409, { error: "issue WT-86 already has a queued or running run" }),
+    );
+    renderApp(client, "/issues/WT-86");
+    await screen.findByRole("region", { name: "Watches" });
+    await user.click(screen.getByRole("button", { name: "Start dev run" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not start the dev run: issue WT-86 already has a queued or running run",
+    );
+    expect(client.watches.create).not.toHaveBeenCalled();
   });
 
   it("shows the API message when the dev run does not start", async () => {

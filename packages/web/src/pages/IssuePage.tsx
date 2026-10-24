@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { IssueKey, type Question, type Run, type Session, type Watch } from "@watchtower/contract";
+import { ApiRequestError, IssueKey, type Question, type Run, type Session, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { issueUrl } from "../components/IssueLink.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
@@ -85,7 +85,8 @@ export function IssuePage({ issue }: { issue: string }) {
 }
 
 // Starts an implementation run in the newest watch of the issue that is not done. When every watch
-// of the issue is done, or the issue has no watch, a new watch starts. A done watch gets no run.
+// of the issue is done, or the issue has no watch, a new watch starts. A done watch gets no run, so a
+// watch that another tab marked done after the list also gets a new watch.
 function StartDevRun({ issue }: { issue: string }) {
   const client = useClient();
   const navigate = useNavigate();
@@ -97,9 +98,17 @@ function StartDevRun({ issue }: { issue: string }) {
     setError(null);
     try {
       const watch = (await client.watches.list({ issue })).find((w) => !w.doneAt);
-      const watchId = watch
-        ? (await client.runs.create({ watchId: watch.id, kind: "implementation" })).watchId
-        : (await client.watches.create({ issue, kind: "implementation" })).watch.id;
+      const newWatch = async () => (await client.watches.create({ issue, kind: "implementation" })).watch.id;
+      let watchId: string;
+      try {
+        watchId = watch
+          ? (await client.runs.create({ watchId: watch.id, kind: "implementation" })).watchId
+          : await newWatch();
+      } catch (err) {
+        // Another tab marked the watch done after the list loaded.
+        if (!(err instanceof ApiRequestError && err.status === 409 && err.body?.error === "the watch is done")) throw err;
+        watchId = await newWatch();
+      }
       navigate(`/watches/${encodeURIComponent(watchId)}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
