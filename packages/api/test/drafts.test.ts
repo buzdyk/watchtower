@@ -79,11 +79,20 @@ describe("drafts", () => {
     expect((await call("DELETE", "/drafts/WT-9/docs/new-a", { sessionId: session.id })).status).toBe(404);
   });
 
-  it("returns 409 for PUT, DELETE and complete with the session of another draft", async () => {
+  it("returns 409 for PUT, DELETE and complete with a sessionId that is not the draft's", async () => {
     const { call, save } = await opened();
     expect((await save({ ref: "WT-2", action: "update" }, "t1", "other")).status).toBe(409);
     expect((await call("DELETE", "/drafts/WT-1/docs/new-a", { sessionId: "other" })).status).toBe(409);
     expect((await call("POST", "/drafts/WT-1/complete", { sessionId: "other" })).status).toBe(409);
+  });
+
+  it("returns 409 for the session that a reopen took the draft from", async () => {
+    const { call, client, save, session } = await opened();
+    const next = await client.sessions.create({ issue: "WT-1", kind: "scoping" });
+    await client.drafts.open("WT-1", { sessionId: next.id, members });
+    expect((await save({ ref: "WT-2", action: "update" }, "t1", session.id)).status).toBe(409);
+    expect((await call("POST", "/drafts/WT-1/complete", { sessionId: session.id })).status).toBe(409);
+    expect((await save({ ref: "WT-2", action: "update" }, "t1", next.id)).status).toBe(200);
   });
 
   it("adds a doc for a new ref with previous null, and the linearUpdatedAt of the member", async () => {
@@ -108,7 +117,7 @@ describe("drafts", () => {
 
   it("copies linearUpdatedAt for a cancel, stores no markdown, and none for a create", async () => {
     const { save } = await opened();
-    const cancel = await save({ ref: "WT-3", action: "cancel", markdown: "" });
+    const cancel = await save({ ref: "WT-3", action: "cancel", markdown: spec });
     expect(cancel.body.docs[0]).toMatchObject({ markdown: "", problems: [], linearUpdatedAt: members[2]!.updatedAt });
     const create = await save({ ref: "new-retry", action: "create" });
     expect(create.body.docs[1]).toMatchObject({ ref: "new-retry", linearUpdatedAt: null, previous: null });
