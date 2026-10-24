@@ -123,8 +123,15 @@ function WatchChat({ watchId }: { watchId: string }) {
     selectTab(tabs[(at + step + tabs.length) % tabs.length]!.key);
   };
   const done = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
-  const sent = (message: Message) =>
+  // A sent message can make Mark done wait for the agent. The watch tells if it does, so the page
+  // does not wait for the next poll. A failed load keeps the last watch until that poll.
+  const sent = (message: Message) => {
     state.update((chat) => ({ ...chat, entries: [...chat.entries, { kind: "message", message }] }));
+    client.watches.get(watchId).then(
+      (watch) => state.update((chat) => ({ ...chat, watch })),
+      () => {},
+    );
+  };
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title">{state.data?.watch.issue ? `${state.data.watch.issue} watch` : "Watch"}</h1>

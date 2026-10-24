@@ -930,6 +930,26 @@ describe("mark a watch done", () => {
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
+  it("disables the button when a sent message waits for the agent, before the next poll", async () => {
+    const user = userEvent.setup();
+    let waits = false;
+    const sent = message({ id: "m9", author: "user", runId: null, text: "Use SQLite.", createdAt: "2026-10-20T10:30:00.000Z" });
+    page({
+      getWatch: async () => ({ ...withRuns(run({ status: "done", sessionId: "s1" })), messageWaits: waits }),
+      addMessage: async () => {
+        waits = true;
+        return sent;
+      },
+    });
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Use SQLite.");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription("A message waits for the agent. Mark done waits for the reply."),
+    );
+    expect(markDone()).toBeDisabled();
+  });
+
   it("disables the button while extractions are unfiled, with the count and a link to the Extractions tab", async () => {
     const user = userEvent.setup();
     const client = page({
