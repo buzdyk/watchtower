@@ -1,3 +1,14 @@
+## Conventions
+
+- Work in the devcontainer (`.devcontainer/`). It starts the stack with `make up`.
+- `.env` files hold secrets: never reproduce their contents in tool calls or messages.
+- `repos/` holds the target repos of the runner, gitignored. `repos/watchtower` is a clone of
+  this repo: the runner works there (`WATCHTOWER_REPO`), not in this checkout.
+- Features get a worktree with `make worktree NAME=<slug>` at `.worktrees/<slug>`, on a branch off
+  `origin/main`. They land on `main` through a reviewed PR. `make up` in a worktree runs its own
+  stack.
+- Commit and push only when the user asks.
+
 ## Work tracking
 
 Issues, specs and plans live in Linear, team `WT`. See `docs/agents/issue-tracker.md`.

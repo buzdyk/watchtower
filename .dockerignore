@@ -1,3 +1,11 @@
 **/node_modules
 **/dist
 .data
+# Secrets, at any depth. No build step reads a .env file: compose passes the variables at run time.
+**/.env
+**/.env.*
+!**/.env.example
+# The devcontainer, the target repos of the runner and the feature worktrees.
+.devcontainer/
+repos/
+.worktrees/

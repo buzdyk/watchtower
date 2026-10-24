@@ -1,0 +1,18 @@
+{
+  "attribution": { "commit": "", "pr": "" },
+  "permissions": {
+    "defaultMode": "auto",
+    "allow": [
+      "Bash(scripts/prose-lint:*)",
+      "Bash(./scripts/prose-lint:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/prose-lint --hook" }]
+      }
+    ]
+  }
+}

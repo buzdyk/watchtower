@@ -1,7 +1,12 @@
-# Secrets.
+# Secrets, at any depth (for example .devcontainer/.env).
 .env
 .env.*
 !.env.example
+# Host ~/.claude.json snapshot staged for the devcontainer.
+.devcontainer/.claude.json.seed
+
+# Target repos of the runner, cloned by .devcontainer/post-create.sh.
+/repos/
 
 # Worktrees from make worktree.
 /.worktrees/

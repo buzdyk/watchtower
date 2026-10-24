@@ -56,8 +56,10 @@ status:
 
 ## Create .worktrees/$(NAME) on its branch, with the env files, its own compose project and ports.
 ## NAME=<name> [BRANCH=<branch>] [BASE=<ref>]
+## make gives the script NAME, BRANCH and BASE in its env, from the command line or the env.
+## The values do not go into the shell text, so a quote or a backtick in them does no harm.
 worktree:
-	NAME="$(NAME)" BRANCH="$(BRANCH)" BASE="$(BASE)" scripts/worktree
+	scripts/worktree
 
 # setsid makes the runner the leader of a new session, so a closed terminal does not stop it.
 # The session leader writes its own pid: setsid forks when it is already a process group leader.

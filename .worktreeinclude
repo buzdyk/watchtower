@@ -1,0 +1,5 @@
+# Files Claude Code copies into worktrees it creates (claude --worktree, subagent
+# worktrees). .gitignore syntax; only gitignored matches are copied. A bare `.env`
+# matches every gitignored `.env` at any depth (root and .devcontainer). `make
+# worktree` copies the same set for its .worktrees/<name> path (see scripts/worktree).
+.env

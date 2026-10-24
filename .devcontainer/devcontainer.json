@@ -1,0 +1,69 @@
+{
+  "name": "Watch Tower",
+  "image": "mcr.microsoft.com/devcontainers/base:bookworm",
+
+  // Short in-container path instead of the default /workspaces/<repo>.
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+  "workspaceFolder": "/workspace",
+
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "dockerDashComposeVersion": "v2"
+    },
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22",
+      "pnpmVersion": "12"
+    },
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+
+  // .devcontainer/.env (git-ignored) holds the tokens in .devcontainer/.env.example; make sure it
+  // exists so --env-file never fails.
+  // Also make sure ~/.claude exists for the bind mount below, and snapshot the host ~/.claude.json
+  // into the (git-ignored) workspace for post-create.sh to seed from.
+  "initializeCommand": "touch .devcontainer/.env && mkdir -p \"$HOME/.claude\" && { cp \"$HOME/.claude.json\" .devcontainer/.claude.json.seed 2>/dev/null || true; }",
+  // Watch Tower web app, published on the host loopback only. Tailscale serve on the host
+  // exposes it to the tailnet.
+  "runArgs": [
+    "--env-file", "${localWorkspaceFolder}/.devcontainer/.env",
+    "-p", "127.0.0.1:4800:4800"
+  ],
+
+  // The runner works on the clone in repos/watchtower (post-create.sh), not on this checkout.
+  "containerEnv": {
+    "WATCHTOWER_REPO": "/workspace/repos/watchtower"
+  },
+
+  // Reuse the host's Claude Code login: share ~/.claude (holds .credentials.json, kept writable
+  // so token refreshes land on the host too). ~/.claude.json is not mounted: a single-file bind
+  // mount goes stale (vanishes in the container) as soon as the host rewrites it atomically.
+  "mounts": [
+    "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind"
+  ],
+
+  "forwardPorts": [4800, 8100],
+  "portsAttributes": {
+    "4800": { "label": "Watch Tower web", "onAutoForward": "silent" },
+    "8100": { "label": "Watch Tower api", "onAutoForward": "silent" }
+  },
+
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "postStartCommand": "bash .devcontainer/post-start.sh",
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "ms-azuretools.vscode-docker",
+        "redhat.vscode-yaml"
+      ],
+      "settings": {
+        "[typescript][typescriptreact][javascript][json]": {
+          "editor.defaultFormatter": "esbenp.prettier-vscode",
+          "editor.formatOnSave": true
+        }
+      }
+    }
+  }
+}

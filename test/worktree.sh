@@ -46,6 +46,7 @@ wt="$repo/.worktrees/feat"
 check "a new branch: exit 0 and the worktree exists" '[ $rc -eq 0 ] && [ -d "$wt" ]'
 check "a new branch is on BRANCH=NAME" '[ "$(git -C "$wt" branch --show-current)" = feat ]'
 check "a new branch starts at origin/main, not HEAD" '[ "$(git -C "$wt" rev-parse HEAD)" = "$(git -C "$repo" rev-parse origin/main)" ]'
+check "a new branch does not track origin/main" '! git -C "$wt" rev-parse --abbrev-ref "@{upstream}" >/dev/null 2>&1'
 
 # .env copied, with its own project name and ports.
 check ".env is copied (the token is there)" '[ "$(env_of "$wt" WATCHTOWER_TOKEN)" = secret ]'
@@ -85,6 +86,16 @@ wt="$repo/.worktrees/pr-branch"
 check "a branch on origin only: its commits are there" '[ $rc -eq 0 ] && [ "$(git -C "$wt" rev-parse HEAD)" = "$tip" ]'
 check "a branch on origin only: it tracks origin" '[ "$(git -C "$wt" rev-parse --abbrev-ref "@{upstream}")" = origin/pr-branch ]'
 
+# A branch on origin only, with slashes, as Linear names it (the runner form).
+git -C "$tmp/other" checkout -q -b user/wt-101-a-feature
+git -C "$tmp/other" commit -q --allow-empty -m "slash work"
+git -C "$tmp/other" push -q origin user/wt-101-a-feature 2>/dev/null
+slash_tip=$(git -C "$tmp/other" rev-parse HEAD)
+out=$(cd "$repo" && NAME=wt-101 BRANCH=user/wt-101-a-feature make --no-print-directory worktree 2>&1); rc=$?
+wt="$repo/.worktrees/wt-101"
+check "a branch with slashes on origin only: its commits, and it tracks origin" \
+  '[ $rc -eq 0 ] && [ "$(git -C "$wt" rev-parse HEAD)" = "$slash_tip" ] && [ "$(git -C "$wt" rev-parse --abbrev-ref "@{upstream}")" = origin/user/wt-101-a-feature ]'
+
 # BASE can be any ref, e.g. refs/pr/<n>.
 git -C "$repo" fetch -q origin "pr-branch:refs/pr/7"
 out=$(mw NAME=review-7 BRANCH=review-7 BASE=refs/pr/7 2>&1); rc=$?
@@ -98,10 +109,44 @@ wt="$repo/.worktrees/bare"
 check "no .env: a new .env with the project name and ports" \
   '[ $rc -eq 0 ] && [ "$(env_of "$wt" COMPOSE_PROJECT_NAME)" = watchtower-bare ] && [ "$(env_of "$wt" WATCHTOWER_API_PORT)" -gt 0 ] && [ ! -e "$wt/.devcontainer/.env" ]'
 
+# The ports of the other worktrees go to the port picker as ports to avoid: a stack that is
+# not up does not hold its ports. A node wrapper records the arguments of the picker.
+mkdir -p "$tmp/bin" "$repo/.worktrees/idle"
+printf 'WATCHTOWER_API_PORT=40001\r\nWATCHTOWER_WEB_PORT=40002\n' >"$repo/.worktrees/idle/.env"
+real_node=$(command -v node)
+printf '#!/bin/sh\necho "$@" >"%s/node-args"\nexec "%s" "$@"\n' "$tmp" "$real_node" >"$tmp/bin/node"
+chmod +x "$tmp/bin/node"
+out=$(PATH="$tmp/bin:$PATH" mw NAME=ports 2>&1); rc=$?
+check "the ports of other worktrees (also with CRLF) are avoided" \
+  '[ $rc -eq 0 ] && grep -qw 40001 "$tmp/node-args" && grep -qw 40002 "$tmp/node-args"'
+rm -rf "$repo/.worktrees/idle"
+
+# A failed run removes the worktree and the new branch, so the next run starts again.
+printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/pnpm"
+chmod +x "$tmp/bin/pnpm"
+out=$(PATH="$tmp/bin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=broken 2>&1); rc=$?
+check "a failed install: exit 1, no worktree, no branch" \
+  '[ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/broken" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/broken && ! git -C "$repo" worktree list | grep -q broken'
+out=$(mw NAME=broken 2>&1); rc=$?
+check "the next run after a failure makes the worktree with its own project" \
+  '[ $rc -eq 0 ] && [[ $out != *"no change"* ]] && [ "$(env_of "$repo/.worktrees/broken" COMPOSE_PROJECT_NAME)" = watchtower-broken ]'
+git -C "$repo" branch keep main
+out=$(PATH="$tmp/bin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=keep 2>&1); rc=$?
+check "a failed run keeps a branch that it did not make" \
+  '[ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/keep" ] && git -C "$repo" show-ref --verify --quiet refs/heads/keep'
+
+# A quote or a backtick in BRANCH does not go into the shell text of the recipe.
+out=$(cd "$repo" && NAME=quoted BRANCH='q"b`x' make --no-print-directory worktree 2>&1); rc=$?
+check "a quote and a backtick in BRANCH: exit 0, the branch has that name" \
+  '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/quoted" branch --show-current)" = "q\"b\`x" ]'
+
 # Errors.
 out=$(mw 2>&1); rc=$?
 check "no NAME: exit 1 with a message" '[ $rc -ne 0 ] && [[ $out == *"NAME is required"* ]]'
 out=$(mw NAME=bad BASE=no-such-ref 2>&1); rc=$?
 check "a BASE that is not a ref: exit 1 with a message" '[ $rc -ne 0 ] && [[ $out == *"is not a commit"* ]] && [ ! -e "$repo/.worktrees/bad" ]'
+
+out=$(mw NAME=../escape 2>&1); rc=$?
+check "a NAME with '..': exit 1, nothing outside .worktrees/" '[ $rc -ne 0 ] && [[ $out == *"part"* ]] && [ ! -e "$repo/escape" ]'
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

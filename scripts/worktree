@@ -17,7 +17,8 @@
 #   - else a new branch $BRANCH from $BASE.
 # An existing branch is never put on $BASE again.
 #
-# An existing .worktrees/$NAME is not changed: the script exits 0.
+# An existing .worktrees/$NAME is not changed: the script exits 0. A run that fails removes
+# the worktree that it added, and the branch that it made, so the next run starts again.
 set -euo pipefail
 
 fail() {
@@ -29,6 +30,8 @@ trap 'fail "the command on line $LINENO failed (exit $?)."' ERR
 NAME="${NAME:-}"
 [[ -n "$NAME" ]] || fail "NAME is required. Usage: make worktree NAME=<name> [BRANCH=<branch>] [BASE=<ref>]"
 [[ "$NAME" =~ ^[A-Za-z0-9._/-]+$ ]] || fail "NAME '$NAME' has characters that are not safe. Use only [A-Za-z0-9._/-]."
+[[ "/$NAME/" != */../* && "/$NAME/" != */./* && "/$NAME/" != *//* ]] ||
+  fail "NAME '$NAME' has an empty, '.' or '..' part. The worktree must be in .worktrees/."
 BRANCH="${BRANCH:-$NAME}"
 BASE="${BASE:-origin/main}"
 
@@ -43,6 +46,21 @@ if [[ -e "$WT" ]]; then
   exit 0
 fi
 
+# Remove a worktree that this run added, and a branch that it made, when the run fails.
+# Else the next run finds the worktree, changes nothing, and the worktree has no own .env
+# or no dependencies.
+added=""
+made_branch=""
+undo() {
+  local rc=$?
+  [[ $rc -ne 0 && -n "$added" ]] || return 0
+  echo "scripts/worktree: removing $WT after the failure." >&2
+  git worktree remove --force "$WT" >/dev/null 2>&1 || rm -rf "$WT"
+  git worktree prune
+  [[ -z "$made_branch" ]] || git branch -D "$BRANCH" >/dev/null 2>&1 || true
+}
+trap undo EXIT
+
 if git remote get-url origin >/dev/null 2>&1; then
   git fetch --quiet origin || echo "WARN: git fetch origin failed; the script uses the refs that it has." >&2
 fi
@@ -52,12 +70,17 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
   git worktree add "$WT" "$BRANCH"
 elif git show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
   echo "==> $WT on the branch $BRANCH from origin/$BRANCH"
-  git worktree add "$WT" "$BRANCH"
+  git worktree add --track -b "$BRANCH" "$WT" "origin/$BRANCH"
+  made_branch=1
 else
   git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null || fail "BASE '$BASE' is not a commit."
   echo "==> $WT on the new branch $BRANCH from $BASE"
-  git worktree add -b "$BRANCH" "$WT" "$BASE"
+  # --no-track: the new branch does not track BASE (origin/main), so a plain `git push` or
+  # `git pull` does not go to main.
+  git worktree add --no-track -b "$BRANCH" "$WT" "$BASE"
+  made_branch=1
 fi
+added=1
 
 for f in .env .devcontainer/.env; do
   if [[ -f "$f" ]]; then
@@ -70,9 +93,16 @@ done
 # Own compose project and host ports, so `make up` in the worktree runs beside the primary
 # stack and does not take it over. The ports are explicit, not 0: the Makefile builds
 # WATCHTOWER_API_URL from WATCHTOWER_API_PORT.
-env_value() { { sed -n "s/^$1=//p" .env 2>/dev/null || true; } | tail -1; }
-primary_api=$(env_value WATCHTOWER_API_PORT)
-primary_web=$(env_value WATCHTOWER_WEB_PORT)
+# Avoid the ports of the primary .env and of the other worktrees: a stack that is not up does
+# not hold its ports, so the free-port check does not see them.
+taken_ports() {
+  local f
+  for f in .env .worktrees/*/.env .worktrees/*/*/.env; do
+    [[ -f "$f" && "$f" != "$WT/.env" ]] || continue
+    sed -n -E 's/^WATCHTOWER_(API|WEB)_PORT=([0-9]+).*/\2/p' "$f"
+  done
+}
+mapfile -t avoid_ports < <(taken_ports)
 read -r api_port web_port < <(node -e '
 const net = require("net");
 const avoid = new Set(process.argv.slice(1).filter(Boolean).map(Number));
@@ -91,7 +121,7 @@ const take = () => new Promise((resolve, reject) => {
   console.log(ports.join(" "));
   servers.forEach((s) => s.close());
 })().catch((e) => { console.error(e.message); process.exit(1); });
-' "$primary_api" "$primary_web" 8100 4800)
+' "${avoid_ports[@]}" 8100 4800)
 [[ "${api_port:-0}" -gt 0 && "${web_port:-0}" -gt 0 ]] || fail "no free ports found."
 
 PROJECT="watchtower-$(tr 'A-Z/.' 'a-z--' <<<"$NAME")"
