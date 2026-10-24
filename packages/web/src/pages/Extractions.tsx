@@ -61,6 +61,8 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
   };
 
   const status = e.filing ? "filing" : e.status;
+  // A poll can show that another tab filed or dropped the extraction. Then the form closes.
+  const fileable = e.status === "unfiled" && !e.filing;
   return (
     <article className="card" aria-labelledby={`${id}-title`}>
       <p className="card-meta">
@@ -75,7 +77,7 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
       <p className="visually-hidden" role="status">
         {announcement}
       </p>
-      {editing ? (
+      {editing && fileable ? (
         <FileForm
           extraction={e}
           sending={sending}
@@ -88,7 +90,7 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
       ) : (
         <>
           {e.body && <p className="message-text">{e.body}</p>}
-          {e.status === "unfiled" && !e.filing && (
+          {fileable && (
             <div className="actions">
               <button type="button" className="secondary" disabled={sending} onClick={() => send(() => client.extractions.drop(e.id))}>
                 Drop

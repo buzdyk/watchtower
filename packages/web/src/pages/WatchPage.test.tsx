@@ -378,6 +378,22 @@ describe("watch extractions", () => {
     expect(screen.getByRole("button", { name: "File" })).toHaveFocus();
   });
 
+  it("closes the file form when the next poll shows the extraction as filing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let list = [extraction({ id: "e1" })];
+    extractions(async () => list);
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(screen.getByRole("button", { name: "File" }));
+    expect(screen.getByRole("button", { name: "File to Linear" })).toBeInTheDocument();
+
+    list = [extraction({ id: "e1", filing: true })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+    expect(within(card).getByText("filing")).toBeInTheDocument();
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it("drops an extraction: the count goes down by one", async () => {
     const user = userEvent.setup();
     const client = extractions(async () => [extraction({ id: "e1" }), extraction({ id: "e2", title: "Second" })], {
