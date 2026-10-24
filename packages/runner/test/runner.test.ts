@@ -83,6 +83,26 @@ describe("startSession", () => {
     expect(fake.sessions.addMessage).not.toHaveBeenCalled();
   });
 
+  it("posts the text of a message cut at the output token limit", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      yield { ...assistant([{ type: "text", text: "The plan has three" }]), error: "max_output_tokens" } as SDKMessage;
+      yield result();
+    });
+    expect(await runner.startSession(start)).toBe("done");
+    expect(fake.sessions.addMessage).toHaveBeenCalledWith("s1", { text: "The plan has three" });
+  });
+
+  it("masks the runner secrets in the error when the query throws", async () => {
+    const env = { LINEAR_TOKEN: "lin_api_secret" };
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      throw new Error("x lin_api_secret");
+    }, 60_000, env);
+    expect(await runner.startSession(start)).toBe("failed");
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "failed", summary: "Error: x [redacted]" });
+  });
+
   it("masks the runner secrets in the agent text", async () => {
     const env = { LINEAR_TOKEN: "lin_api_secret", HOME: "/home/agent" };
     const { fake, runner } = setup(async function* () {
