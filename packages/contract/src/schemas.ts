@@ -396,6 +396,41 @@ export const FileExtraction = z
 // The Linear issue that was created for the extraction.
 export const LinkExtraction = z.object({ issue: IssueKey });
 
+// --- Sightings ----------------------------------------------------------------
+
+// A sighting is a new issue in the inbox that waits for a decision of the user. It is not yet work in
+// Watch Tower. The user dismisses it or starts a watch on its issue.
+export const SightingStatus = z.enum(["open", "dismissed", "watched"]);
+
+export const Sighting = z.object({
+  id: Id,
+  issue: IssueKey,
+  status: SightingStatus,
+  // The message of the decision: the first user message of the run, or the reason for a dismiss.
+  message: z.string().nullable(),
+  // The watch that the decision started.
+  watchId: Id.nullable(),
+  createdAt: Timestamp,
+  decidedAt: Timestamp.nullable(),
+  // The title and the Linear status of the issue, from the synced issues. The API reads them when it
+  // sends the sighting, so they follow each sync. They are null when the store has no row for the issue.
+  issueTitle: z.string().nullable(),
+  issueStatus: z.string().nullable(),
+});
+
+// "scoping" and "implementation" start a watch with a run of that kind.
+export const SightingAction = z.enum(["dismiss", "scoping", "implementation"]);
+
+export const DecideSighting = z.object({
+  action: SightingAction,
+  // An empty message is stored as null.
+  message: z
+    .string()
+    .nullable()
+    .default(null)
+    .transform((m) => (m && m.trim() ? m : null)),
+});
+
 // --- Errors ------------------------------------------------------------------
 
 export const ApiError = z.object({
@@ -447,4 +482,8 @@ export type ExtractionStatus = z.infer<typeof ExtractionStatus>;
 export type RecordExtraction = z.input<typeof RecordExtraction>;
 export type FileExtraction = z.input<typeof FileExtraction>;
 export type LinkExtraction = z.input<typeof LinkExtraction>;
+export type SightingStatus = z.infer<typeof SightingStatus>;
+export type Sighting = z.infer<typeof Sighting>;
+export type SightingAction = z.infer<typeof SightingAction>;
+export type DecideSighting = z.input<typeof DecideSighting>;
 export type ApiError = z.infer<typeof ApiError>;

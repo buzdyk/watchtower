@@ -1,0 +1,290 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { issueInput, setup } from "./helpers.ts";
+
+// The API clock at the first sync of a test, and at the syncs after it.
+const FIRST_SYNC = "2026-10-24T10:00:00.000Z";
+const LATER_SYNC = "2026-10-24T11:00:00.000Z";
+
+// An updatedAt between the first sync and the later syncs, as for an issue that Linear created
+// after the first sync.
+const after = (minutes = 1) => new Date(Date.parse(FIRST_SYNC) + minutes * 60_000).toISOString();
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(FIRST_SYNC);
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+// A store after its first sync, with one old issue. The clock then moves to the later syncs.
+async function synced() {
+  const ctx = setup();
+  await ctx.client.issues.upsert([issueInput({ key: "WT-1" })]);
+  vi.setSystemTime(LATER_SYNC);
+  return ctx;
+}
+
+describe("sightings", () => {
+  it("opens a sighting for a new issue in Backlog, Scoping or Todo, and not in other statuses", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([
+      issueInput({ key: "WT-2", status: "Backlog", updatedAt: after() }),
+      issueInput({ key: "NS-3", team: "NS", status: "Scoping", updatedAt: after() }),
+      issueInput({ key: "WT-4", status: "Todo", updatedAt: after() }),
+      issueInput({ key: "WT-5", status: "In Progress", updatedAt: after() }),
+      issueInput({ key: "WT-6", status: "Done", closedAt: after(), updatedAt: after() }),
+    ]);
+
+    const open = await client.sightings.list({ status: "open" });
+    expect(open.map((s) => s.issue).sort()).toEqual(["NS-3", "WT-2", "WT-4"]);
+    expect(open[0]).toEqual({
+      id: expect.any(String),
+      issue: expect.any(String),
+      status: "open",
+      message: null,
+      watchId: null,
+      createdAt: expect.any(String),
+      decidedAt: null,
+      issueTitle: "Sync the issues",
+      issueStatus: expect.any(String),
+    });
+  });
+
+  it("sends the title and the status of the issue, and they follow the issue after a sync", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", title: "Add sightings", status: "Backlog", updatedAt: after(1) })]);
+    expect(await client.sightings.list()).toMatchObject([{ issue: "WT-2", issueTitle: "Add sightings", issueStatus: "Backlog" }]);
+
+    await client.issues.upsert([issueInput({ key: "WT-2", title: "Add the inbox", status: "Todo", updatedAt: after(2) })]);
+    const [sighting] = await client.sightings.list();
+    expect(sighting).toMatchObject({ issueTitle: "Add the inbox", issueStatus: "Todo" });
+
+    const decided = await client.sightings.decide(sighting!.id, { action: "dismiss", message: null });
+    expect(decided).toMatchObject({ status: "dismissed", issueTitle: "Add the inbox", issueStatus: "Todo" });
+    const watched = await client.issues.upsert([issueInput({ key: "WT-3", title: "Start a watch", updatedAt: after(3) })]);
+    const open = (await client.sightings.list({ status: "open" })).find((s) => s.issue === watched[0]!.key);
+    expect(await client.sightings.decide(open!.id, { action: "scoping", message: null })).toMatchObject({
+      status: "watched",
+      issueTitle: "Start a watch",
+      issueStatus: "Todo",
+    });
+  });
+
+  it("sends a null title and status when the store has no row for the issue", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([
+      issueInput({ key: "WT-2", updatedAt: after(1) }),
+      issueInput({ key: "NS-9", team: "NS", updatedAt: after(1) }),
+    ]);
+    // NS-9 has a sighting, so the sighting of WT-2 keeps its key when WT-2 moves to NS-9.
+    await client.issues.upsert([issueInput({ key: "NS-9", team: "NS", previousKeys: ["WT-2"], updatedAt: after(2) })]);
+
+    const byIssue = new Map((await client.sightings.list()).map((s) => [s.issue, s]));
+    expect(byIssue.get("WT-2")).toMatchObject({ issueTitle: null, issueStatus: null });
+    expect(byIssue.get("NS-9")).toMatchObject({ issueTitle: "Sync the issues", issueStatus: "Todo" });
+  });
+
+  it("opens a sighting when a new issue moves to Todo later, and only one", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "In Progress", updatedAt: after(1) })]);
+    expect(await client.sightings.list()).toEqual([]);
+
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "Todo", updatedAt: after(2) })]);
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "Backlog", updatedAt: after(3) })]);
+    expect((await client.sightings.list()).map((s) => s.issue)).toEqual(["WT-2"]);
+  });
+
+  it("opens no sighting for the issues of the first sync, in all its chunks", async () => {
+    const { client } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-1", updatedAt: "2026-10-01T00:00:00.000Z" })]);
+    await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: "2026-10-02T00:00:00.000Z" })]);
+    vi.setSystemTime(LATER_SYNC);
+    // An issue of the first sync that changes later is not new.
+    await client.issues.upsert([issueInput({ key: "WT-1", status: "Scoping", updatedAt: after() })]);
+
+    expect(await client.sightings.list()).toEqual([]);
+  });
+
+  it("opens a sighting for a new child issue, as for every new issue", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", parent: "WT-1", status: "Scoping", updatedAt: after() })]);
+
+    expect((await client.sightings.list({ status: "open" })).map((s) => s.issue)).toEqual(["WT-2"]);
+  });
+
+  it("takes an open sighting out of the inbox when its issue goes to Done", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "Todo", updatedAt: after(1) })]);
+    expect((await client.sightings.list({ status: "open" })).map((s) => s.issue)).toEqual(["WT-2"]);
+
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "Done", closedAt: after(2), updatedAt: after(2) })]);
+    expect(await client.sightings.list()).toEqual([]);
+
+    // The issue waits for work again, so it is a sighting again.
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "Todo", updatedAt: after(3) })]);
+    expect((await client.sightings.list({ status: "open" })).map((s) => s.issue)).toEqual(["WT-2"]);
+  });
+
+  it("keeps a decided sighting when its issue goes to Done", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after(1) }), issueInput({ key: "WT-3", updatedAt: after(1) })]);
+    const byIssue = new Map((await client.sightings.list()).map((s) => [s.issue, s.id]));
+    await client.sightings.decide(byIssue.get("WT-2")!, { action: "dismiss", message: null });
+    await client.sightings.decide(byIssue.get("WT-3")!, { action: "scoping", message: null });
+
+    await client.issues.upsert([
+      issueInput({ key: "WT-2", status: "Done", closedAt: after(2), updatedAt: after(2) }),
+      issueInput({ key: "WT-3", status: "Canceled", closedAt: after(2), updatedAt: after(2) }),
+    ]);
+    expect((await client.sightings.list()).map((s) => [s.issue, s.status]).sort()).toEqual([
+      ["WT-2", "dismissed"],
+      ["WT-3", "watched"],
+    ]);
+  });
+
+  it("returns 404 on a decision for a sighting that left the inbox", async () => {
+    const { client, call } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after(1) })]);
+    const [sighting] = await client.sightings.list();
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "Canceled", updatedAt: after(2) })]);
+
+    const late = await call("POST", `/sightings/${sighting!.id}/decision`, { action: "implementation", message: null });
+    expect(late.status).toBe(404);
+    expect(await client.watches.list()).toEqual([]);
+  });
+
+  it("opens no sighting for an issue with a watch", async () => {
+    const { client } = await synced();
+    await client.watches.create({ issue: "WT-2" });
+    await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after() })]);
+
+    expect(await client.sightings.list()).toEqual([]);
+  });
+
+  it("starts a watch with a scoping run and the message as its prompt on Start scoping", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after() })]);
+    const [sighting] = await client.sightings.list();
+
+    const decided = await client.sightings.decide(sighting!.id, { action: "scoping", message: "Look at the API first." });
+    expect(decided).toMatchObject({ status: "watched", message: "Look at the API first.", decidedAt: expect.any(String) });
+    const watch = await client.watches.get(decided.watchId!);
+    expect(watch.issue).toBe("WT-2");
+    expect(watch.runs).toMatchObject([{ kind: "scoping", prompt: "Look at the API first.", status: "queued" }]);
+  });
+
+  it("starts a watch with an implementation run on Start dev run", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after() })]);
+    const [sighting] = await client.sightings.list();
+
+    const decided = await client.sightings.decide(sighting!.id, { action: "implementation", message: "Keep it small." });
+    expect(decided.status).toBe("watched");
+    const watch = await client.watches.get(decided.watchId!);
+    expect(watch.runs).toMatchObject([{ kind: "implementation", prompt: "Keep it small.", issue: "WT-2" }]);
+  });
+
+  it("starts a run with an empty prompt and stores no message when the message is empty", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after() })]);
+    const [sighting] = await client.sightings.list();
+
+    const decided = await client.sightings.decide(sighting!.id, { action: "scoping", message: "  " });
+    expect(decided.message).toBeNull();
+    expect((await client.watches.get(decided.watchId!)).runs[0]?.prompt).toBe("");
+  });
+
+  it("dismisses the sighting with the message as the reason, and starts no watch", async () => {
+    const { client } = await synced();
+    const [issue] = await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after() })]);
+    const [sighting] = await client.sightings.list();
+
+    const decided = await client.sightings.decide(sighting!.id, { action: "dismiss", message: "Not now." });
+    expect(decided).toMatchObject({ status: "dismissed", message: "Not now.", watchId: null, decidedAt: expect.any(String) });
+    expect(await client.watches.list()).toEqual([]);
+    expect(await client.runs.list()).toEqual([]);
+    expect((await client.issues.list()).find((i) => i.key === "WT-2")).toEqual(issue);
+  });
+
+  it("does not list a dismissed or a watched sighting as open", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([
+      issueInput({ key: "WT-2", updatedAt: after() }),
+      issueInput({ key: "WT-3", updatedAt: after() }),
+      issueInput({ key: "WT-4", updatedAt: after() }),
+    ]);
+    const byIssue = new Map((await client.sightings.list()).map((s) => [s.issue, s.id]));
+    await client.sightings.decide(byIssue.get("WT-2")!, { action: "dismiss", message: null });
+    await client.sightings.decide(byIssue.get("WT-3")!, { action: "scoping", message: null });
+
+    expect((await client.sightings.list({ status: "open" })).map((s) => s.issue)).toEqual(["WT-4"]);
+    expect((await client.sightings.list({ status: "dismissed" })).map((s) => s.issue)).toEqual(["WT-2"]);
+    expect((await client.sightings.list({ status: "watched" })).map((s) => s.issue)).toEqual(["WT-3"]);
+  });
+
+  it("does not open a dismissed issue again when it changes in Linear, and a watch can still start", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after(1) })]);
+    const [sighting] = await client.sightings.list();
+    await client.sightings.decide(sighting!.id, { action: "dismiss", message: null });
+
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "Scoping", title: "New title", updatedAt: after(2) })]);
+    expect(await client.sightings.list({ status: "open" })).toEqual([]);
+
+    const started = await client.watches.create({ issue: "WT-2" });
+    expect(started.run.issue).toBe("WT-2");
+    expect((await client.sightings.list())[0]).toMatchObject({ status: "dismissed", watchId: null });
+  });
+
+  it("marks an open sighting watched when a watch on its issue starts from the issue page", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after() })]);
+
+    const { watch } = await client.watches.create({ issue: "WT-2", kind: "implementation", prompt: "Go." });
+    expect(await client.sightings.list()).toMatchObject([{ status: "watched", watchId: watch.id, message: "Go." }]);
+  });
+
+  it("keeps the decision of an issue that moved to another team", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after(1) })]);
+    const [sighting] = await client.sightings.list();
+    await client.sightings.decide(sighting!.id, { action: "dismiss", message: null });
+
+    await client.issues.upsert([issueInput({ key: "NS-9", team: "NS", previousKeys: ["WT-2"], updatedAt: after(2) })]);
+    expect(await client.sightings.list()).toMatchObject([{ issue: "NS-9", status: "dismissed" }]);
+  });
+
+  it("opens no sighting for a watched issue that moved to another team", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "In Progress", updatedAt: after(1) })]);
+    await client.watches.create({ issue: "WT-2" });
+
+    await client.issues.upsert([
+      issueInput({ key: "NS-9", team: "NS", status: "Todo", previousKeys: ["WT-2"], updatedAt: after(2) }),
+    ]);
+    expect(await client.sightings.list()).toEqual([]);
+  });
+
+  it("opens no sighting for an old issue that moved to another team", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "NS-9", team: "NS", previousKeys: ["WT-1"], updatedAt: after() })]);
+
+    expect(await client.sightings.list()).toEqual([]);
+  });
+
+  it("returns 409 on a decided sighting and 404 on an unknown one", async () => {
+    const { client, call } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after() })]);
+    const [sighting] = await client.sightings.list();
+    await client.sightings.decide(sighting!.id, { action: "dismiss", message: null });
+
+    const again = await call("POST", `/sightings/${sighting!.id}/decision`, { action: "scoping", message: null });
+    expect(again.status).toBe(409);
+    expect(await client.watches.list()).toEqual([]);
+    const missing = await call("POST", "/sightings/nope/decision", { action: "dismiss" });
+    expect(missing.status).toBe(404);
+    const invalid = await call("POST", `/sightings/${sighting!.id}/decision`, { action: "later" });
+    expect(invalid.status).toBe(400);
+  });
+});

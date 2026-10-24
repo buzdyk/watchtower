@@ -8,7 +8,7 @@ import { conflict, HttpError, notFound, now, readBody, validate } from "../http.
 import { requireSession } from "./sessions.ts";
 import { requireWatch } from "./watches.ts";
 
-const active: RunStatus[] = ["queued", "running"];
+export const active: RunStatus[] = ["queued", "running"];
 
 const ListQuery = Run.pick({ issue: true }).partial();
 

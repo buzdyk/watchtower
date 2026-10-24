@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { issueInput, setup } from "./helpers.ts";
+import { issueInput, questionInput, setup, startRun } from "./helpers.ts";
 
 describe("issues", () => {
   it("stores every issue, open or closed, and lists them by status", async () => {
@@ -69,6 +69,41 @@ describe("issues", () => {
     const rows = await client.issues.list({ status: "Todo" });
     expect(rows.map((i) => i.key)).toEqual(["NS-12", "WT-6"]);
     expect(rows.find((i) => i.key === "WT-6")?.parent).toBe("NS-12");
+  });
+
+  it("moves the watches, runs, sessions and questions of a moved issue to its new key", async () => {
+    const { client } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-5" })]);
+    const done = await startRun(client, "WT-5");
+    await client.runs.update(done.id, { status: "done" });
+    const queued = await startRun(client, "WT-5");
+    const session = await client.sessions.create({ issue: "WT-5", kind: "implementation" });
+    await client.questions.create({ ...questionInput(session.id), issue: "WT-5" });
+
+    await client.issues.upsert([
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+    expect((await client.watches.list({ issue: "NS-12" })).map((w) => w.id).sort()).toEqual(
+      [done.watchId, queued.watchId].sort(),
+    );
+    expect((await client.runs.list({ issue: "NS-12" })).map((r) => r.id).sort()).toEqual([done.id, queued.id].sort());
+    expect((await client.sessions.list({ issue: "NS-12" })).map((s) => s.id)).toEqual([session.id]);
+    expect(await client.questions.list({ issue: "NS-12" })).toHaveLength(1);
+    expect(await client.watches.list({ issue: "WT-5" })).toEqual([]);
+  });
+
+  it("keeps a queued run on the previous key when the new key has a queued run too", async () => {
+    const { client } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-5" })]);
+    const old = await startRun(client, "WT-5");
+    const current = await startRun(client, "NS-12");
+
+    const written = await client.issues.upsert([
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+    expect(written.map((i) => i.key)).toEqual(["NS-12"]);
+    expect((await client.runs.list({ issue: "NS-12" })).map((r) => r.id)).toEqual([current.id]);
+    expect((await client.runs.list({ issue: "WT-5" })).map((r) => r.id)).toEqual([old.id]);
   });
 
   it("keeps the row of an issue that moved back to its team when it did not change", async () => {

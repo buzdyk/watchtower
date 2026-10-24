@@ -11,6 +11,7 @@ import type {
   SessionKind,
   SessionStatus,
   Severity,
+  SightingStatus,
   Team,
   Triage,
   WakeupReason,
@@ -200,6 +201,8 @@ export const issues = sqliteTable(
     closedAt: text("closed_at"),
     updatedAt: text("updated_at").notNull(),
     syncedAt: text("synced_at").notNull(),
+    // True: the issue came after the first sync, so it can become a sighting.
+    sightable: integer("sightable", { mode: "boolean" }).notNull().default(false),
   },
   (t) => [index("issues_status_idx").on(t.status), index("issues_updated_at_idx").on(t.updatedAt)],
 );
@@ -223,4 +226,25 @@ export const extractions = sqliteTable(
     createdAt: text("created_at").notNull(),
   },
   (t) => [index("extractions_watch_idx").on(t.watchId)],
+);
+
+// One row: when the API stored the first issues. Issues that come after it can become sightings.
+export const issueSync = sqliteTable("issue_sync", {
+  id: integer("id").primaryKey(),
+  firstSyncAt: text("first_sync_at").notNull(),
+});
+
+// One sighting for each issue at most. A decided sighting stays, so the issue does not come back.
+export const sightings = sqliteTable(
+  "sightings",
+  {
+    id: text("id").primaryKey(),
+    issue: text("issue").notNull(),
+    status: text("status").$type<SightingStatus>().notNull(),
+    message: text("message"),
+    watchId: text("watch_id").references(() => watches.id),
+    createdAt: text("created_at").notNull(),
+    decidedAt: text("decided_at"),
+  },
+  (t) => [uniqueIndex("sightings_issue_unique").on(t.issue), index("sightings_status_idx").on(t.status)],
 );

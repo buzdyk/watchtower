@@ -472,21 +472,6 @@ button.primary:disabled {
   opacity: 0.5;
 }
 
-button.secondary {
-  padding: var(--space-2) var(--space-4);
-  font: inherit;
-  color: var(--text);
-  cursor: pointer;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-
-button.secondary:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
 .facts {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -655,4 +640,30 @@ button.link-button:hover {
 .badge-filed {
   color: var(--ok-text);
   background: var(--ok-soft);
+}
+
+/* Sightings */
+
+.sighting-title {
+  color: var(--text);
+}
+
+.sighting-actions {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+button.secondary {
+  padding: var(--space-2) var(--space-4);
+  font: inherit;
+  color: var(--text);
+  cursor: pointer;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+button.secondary:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }

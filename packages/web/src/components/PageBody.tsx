@@ -15,7 +15,10 @@ export function PageBody<T>({ title, state, empty, intro, children }: Props<T>) 
   const { data, error, loading } = state;
   return (
     <section className="page" aria-labelledby="page-title">
-      <h1 id="page-title">{title}</h1>
+      {/* A page can move the focus to its title, for example when the focused card goes. */}
+      <h1 id="page-title" tabIndex={-1}>
+        {title}
+      </h1>
       {intro}
       {loading && <p className="state" role="status">Loading…</p>}
       {error && (

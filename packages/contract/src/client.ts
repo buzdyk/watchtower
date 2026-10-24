@@ -152,6 +152,14 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Only the cursor of the sync, so that the runner does not get every row on each sync.
       cursor: () => call("GET", "/issues/cursor", s.IssueCursor),
     },
+    sightings: {
+      // Newest first.
+      list: (params: { status?: s.SightingStatus } = {}) =>
+        call("GET", `/sightings${query(params)}`, z.array(s.Sighting)),
+      // Dismisses the sighting, or starts a watch on its issue.
+      decide: (sightingId: string, input: s.DecideSighting) =>
+        call("POST", `/sightings/${id(sightingId)}/decision`, s.Sighting, input),
+    },
     wakeups: {
       pending: () => call("GET", "/wakeups", z.array(s.Wakeup)),
       ack: (wakeupId: string) => call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup),
