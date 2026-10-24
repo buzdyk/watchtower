@@ -216,7 +216,7 @@ describe("done list", () => {
         watch({ id: "w1", issue: null, doneAt: "2026-10-20T10:00:00.000Z" }),
       ],
       runs: async () => [run({ id: "r2", watchId: "w2", issue: "WT-2", status: "done" })],
-      issues: async (status) => closed.filter((i) => i.status === status),
+      issues: async () => closed,
     });
 
   it("shows the done watches and the closed issues with no watch, newest first", async () => {
@@ -225,7 +225,6 @@ describe("done list", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
     const cards = await screen.findAllByRole("article");
     expect(cardLabels(cards)).toEqual(["WT-50", "WT-2 watch", "NS-3", "No issue watch", "WT-51"]);
-    expect(client.issues.list.mock.calls.map(([p]) => p?.status).toSorted()).toEqual(["Canceled", "Done", "Duplicate"]);
 
     const [, doneWatch, , noIssue] = cards as HTMLElement[];
     expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
@@ -234,22 +233,34 @@ describe("done list", () => {
     expect(within(noIssue!).getByText("No issue")).toBeInTheDocument();
   });
 
+  it("shows an issue once when its status changes between two reads", async () => {
+    // The first read sees WT-60 as Done, a later read as Canceled. A read per status would list it twice.
+    let reads = 0;
+    const client = fakeClient({
+      issues: async (status) => {
+        reads += 1;
+        const moved = issue({ key: "WT-60", status: reads === 1 ? "Done" : "Canceled" });
+        return [moved].filter((i) => status === undefined || i.status === status);
+      },
+    });
+    renderApp(client, "/watches/done");
+    expect(await screen.findAllByRole("article", { name: "WT-60" })).toHaveLength(1);
+    expect(client.issues.list.mock.calls.map(([p]) => p?.status)).toEqual([undefined]);
+  });
+
   it("shows the key, the title, the Linear status and the PR links of a closed issue", async () => {
     const user = userEvent.setup();
     const client = fakeClient({
-      issues: async (status) =>
-        status === "Done"
-          ? [
-              issue({
-                key: "WT-50",
-                title: "Sync the issues",
-                prs: [
-                  { url: "https://github.com/acme/repo/pull/14", title: "WT-50: Sync the issues" },
-                  { url: "https://github.com/acme/repo/pull/15", title: "WT-50: Fix the cursor" },
-                ],
-              }),
-            ]
-          : [],
+      issues: async () => [
+        issue({
+          key: "WT-50",
+          title: "Sync the issues",
+          prs: [
+            { url: "https://github.com/acme/repo/pull/14", title: "WT-50: Sync the issues" },
+            { url: "https://github.com/acme/repo/pull/15", title: "WT-50: Fix the cursor" },
+          ],
+        }),
+      ],
     });
     renderApp(client, "/watches/done");
     const card = await screen.findByRole("article", { name: "WT-50" });

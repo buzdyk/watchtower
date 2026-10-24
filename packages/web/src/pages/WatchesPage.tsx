@@ -54,15 +54,15 @@ export function InProgressPage() {
 export function DonePage() {
   const client = useClient();
   const state = usePolling(async (): Promise<(WatchRow | IssueRow)[]> => {
-    const [watches, runs, ...closed] = await Promise.all([
+    // One read of the issues: a read per status can see an issue twice when its status changes between them.
+    const [watches, runs, synced] = await Promise.all([
       client.watches.list(),
       client.runs.list(),
-      ...CLOSED.map((status) => client.issues.list({ status })),
+      client.issues.list(),
     ]);
     const watched = new Set(watches.map((w) => w.issue));
-    const issues: IssueRow[] = closed
-      .flat()
-      .filter((i) => !watched.has(i.key))
+    const issues: IssueRow[] = synced
+      .filter((i) => CLOSED.includes(i.status) && !watched.has(i.key))
       .map((issue) => ({ kind: "issue", issue }));
     const rows = [
       ...toWatchRows(

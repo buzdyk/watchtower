@@ -28,7 +28,7 @@ export function fakeClient(overrides: {
   ofIssue?: WebClient["questions"]["list"];
   sightings?: () => Promise<Sighting[]>;
   decide?: WebClient["sightings"]["decide"];
-  // The synced issues with a status. The test filters them by the status.
+  // The synced issues. It gets the status of the read, if the read has one.
   issues?: (status: string | undefined) => Promise<Issue[]>;
   // Defaults to a 404: the issue has no draft.
   getDraft?: WebClient["drafts"]["get"];
