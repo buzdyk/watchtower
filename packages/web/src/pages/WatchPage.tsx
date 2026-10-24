@@ -149,7 +149,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           </button>
         ))}
       </div>
-      {/* Both panels stay in the page, so the log is there before the first message.
+      {/* The panels stay in the page, so the log is there before the first message.
           A screen reader announces a message only when it goes into a log that is already there. */}
       <div id={`${id}-chat`} role="tabpanel" aria-labelledby={`${id}-chat-tab`} hidden={tab !== "chat"}>
         <LoadState state={state} />
