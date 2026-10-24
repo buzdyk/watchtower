@@ -1,0 +1,38 @@
+# 0002. Watch Tower's web app is the decision surface; Linear is the queue
+
+> [ADR 0008](0008-watch-tower-holds-the-spec-until-scoping-is-complete.md) changes when the spec goes into the Linear issue: Watch Tower holds the draft until scoping is complete.
+
+Status: accepted
+Date: 2026-10-23
+
+## Context
+
+The goal is to stay on top of technical decisions without reading the task queue and calling
+shots issue by issue. Linear is good at holding and routing work but not at presenting an agent's
+open questions, letting the user answer them, and getting the asking agent back to work.
+
+## Decision
+
+- Scoping is broad and done by the user (with an agent) at the level of projects, milestones and
+  rough issues.
+- Watch Tower picks up issues that need scoping (see [ADR 0003](0003-workflow-statuses.md)) and
+  runs a scoping agent on each.
+- Every decision the agent cannot settle on its own becomes a question with options and a
+  recommendation, shown in the Watch Tower web app. The user answers there and the same agent
+  session resumes.
+- Each run has a chat page. The page shows the agent's messages and its questions in one
+  timeline. The user answers a question in the chat, and the answered question stays in the
+  timeline.
+- The inbox shows the events of all runs: questions, decisions, run status and PRs. Each event
+  of a run links to its run chat. The user answers a question that has no run on the inbox page.
+- The agent writes the resulting spec into the Linear issue. Decisions at ground-rule level are
+  also proposed as ADRs in `docs/adrs/`.
+- The web app keeps a log of all decisions, linked to their issues and ADRs.
+- Linear stays the queue and the record of work. How messages travel between agents and the web
+  app (Linear agent sessions or our own store) is an implementation detail, not decided here.
+
+## Consequences
+
+- Watch Tower needs its own web app; a Linear-only setup is ruled out.
+- The user's attention goes to the inbox, the run chats and the decision log, not to issue triage.
+- Scoping agents need repo access and the ability to pause and resume across sessions.

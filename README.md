@@ -1,7 +1,7 @@
 # Watch Tower
 
-Web app, API and agent runner for the decision loop in [ADR 0002](https://github.com/buzdyk/nestscout/blob/main/docs/adrs/0002-watch-tower-web-app-is-the-decision-surface.md).
-The stack is TypeScript ([ADR 0005](https://github.com/buzdyk/nestscout/blob/main/docs/adrs/0005-watch-tower-is-full-typescript.md)). The store is SQLite.
+Web app, API and agent runner for the decision loop in [ADR 0002](docs/adrs/0002-watch-tower-web-app-is-the-decision-surface.md).
+The stack is TypeScript ([ADR 0005](docs/adrs/0005-watch-tower-is-full-typescript.md)). The store is SQLite.
 
 | Package | What | Port |
 |---|---|---|
@@ -49,7 +49,11 @@ pnpm dev:runner serve                                              # resume sess
 pnpm dev:runner start --issue WT-12 --kind scoping --prompt "..."  # start one session
 ```
 
-A person can post a question on an issue without a runner session. Send `POST /questions` with `"sessionId": null`. Answer it on `/issues/<key>` or in the inbox. No session resumes on the answer. The next scoping session on the issue reads it. Agents use the `watchtower` tools, not the API ([ADR 0004](https://github.com/buzdyk/nestscout/blob/main/docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)).
+A person can post a question on an issue without a runner session. Send `POST /questions` with `"sessionId": null`. Answer it on `/issues/<key>` or in the inbox. No session resumes on the answer. The next scoping session on the issue reads it. Agents use the `watchtower` tools, not the API ([ADR 0004](docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)).
+
+## Decisions
+
+The ADRs are in `docs/adrs/`. They keep the numbers that they had in buzdyk/nestscout, so a number names one ADR in both repos. The numbers that are not here are ADRs of buzdyk/nestscout. [ADR 0001](https://github.com/buzdyk/nestscout/blob/main/docs/adrs/0001-linear-is-the-work-tracker.md) (Linear is the work tracker) is in buzdyk/nestscout and applies here too.
 
 ## Check
 

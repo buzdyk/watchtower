@@ -1,0 +1,43 @@
+# 0007. Runner implementation sessions commit and push
+
+Status: accepted
+Date: 2026-10-23
+
+## Context
+
+`AGENTS.md` says that an agent commits and pushes only when the user asks. The Watch Tower runner
+starts implementation sessions that go from a spec to a draft PR. No user is there to ask for a
+commit. Each session works in its own worktree, on the branch of its Linear issue (WT-33).
+
+## Decision
+
+- A runner implementation session commits on the branch of its worktree. It does not change the
+  branch.
+- Only the `open_pr` tool of the runner pushes. It pushes only the branch of the worktree, and it
+  opens a draft PR for that branch.
+- Nothing merges from a session. A person merges the PR after review.
+- The runner gives a session no GitHub or Linear token. The runner keeps the tokens for its own
+  tools.
+- A session gets read-only access to Linear through an in-process MCP server in the runner. That
+  server forwards only the read tools of the Linear MCP server, as `mcp__linear__` tools, and
+  refuses every other call. The Linear token stays in the runner.
+- A session writes to its own issue only through the `watchtower` tools.
+- A `PreToolUse` hook in the runner blocks these calls and gives the reason to the agent:
+  - every `git push` from `Bash`;
+  - `gh pr create`, `merge`, `close`, `edit`, `ready` and `reopen`;
+  - `gh api` calls that write;
+  - `Edit`, `Write` and `NotebookEdit` on a path outside the worktree;
+  - every `mcp__linear__` tool that does not read.
+- Sessions under `AGENTS.md` that a user starts keep the rule: commit only when the user asks.
+
+## Consequences
+
+- The hook is a safety check, not a sandbox. `Bash` can still write outside the worktree by
+  other means, for example with a script or a git alias.
+- A session that has uncommitted changes, or no commits ahead of the base, cannot open a PR.
+  `open_pr` tells the agent what to do.
+- A change to what a session can push or merge needs a new ADR.
+
+## Related
+
+- ADRs: [0003](0003-workflow-statuses.md), [0006 in buzdyk/nestscout](https://github.com/buzdyk/nestscout/blob/main/docs/adrs/0006-watch-tower-will-move-to-its-own-repo.md).
