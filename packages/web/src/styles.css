@@ -506,7 +506,8 @@ button.primary:disabled {
   border: 0;
 }
 
-.watch-fields > *,
+/* Not the hidden legend: at 100% width it sticks out of the page. */
+.watch-fields > :not(legend),
 .watch-fields .field {
   width: 100%;
 }
