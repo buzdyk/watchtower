@@ -6,9 +6,10 @@ Date: 2026-10-23
 ## Context
 
 [ADR 0002](0002-watch-tower-web-app-is-the-decision-surface.md) left open how messages travel
-between agents and the web app: Linear agent sessions or a store of our own. Three kinds of
+between agents and the web app: Linear agent sessions or a store of our own. Four kinds of
 message travel between agents and the user, or between two agents: decision questions, PR review
-findings and answers to those findings. Each kind can resume a paused agent session.
+findings, answers to those findings and chat messages from the user in a watch. Each kind can
+resume an agent session.
 
 ## Decision
 
@@ -17,7 +18,8 @@ findings and answers to those findings. Each kind can resume a paused agent sess
   - sessions: register, heartbeat, status;
   - questions: create, list, get, answer;
   - review findings: open a round on a PR at a pinned head sha, add findings, get a round;
-  - review answers: answer a finding as fix, answer or file, in a thread.
+  - review answers: answer a finding as fix, answer or file, in a thread;
+  - chat messages: the user and the agents write in the chat of a watch.
 - Agents will reach the API only through an in-process Agent SDK MCP server (`watchtower`
   tools). Agents will not call the API through raw HTTP. The runner, not the model, will supply
   the session ID.
@@ -25,6 +27,9 @@ findings and answers to those findings. Each kind can resume a paused agent sess
   is posted as one review.
 - An answer to a question and a complete set of answers to a review round will resume the waiting
   session through one resume signal.
+- A chat message from the user will resume the session of the latest run of the watch through the
+  same resume signal. It can resume a done or failed session that has an Agent SDK session ID.
+  A session that waits for an answer keeps its open question and waits again after the reply.
 - Linear agent sessions are not used. They do not hold review findings, and the web app is the
   decision surface.
 
@@ -41,4 +46,4 @@ findings and answers to those findings. Each kind can resume a paused agent sess
 ## Related
 
 - Issues: WT-16 (API, store, sessions), WT-17 (questions), WT-18 (review findings),
-  WT-19 (review answers), WT-20 (Agent SDK tools).
+  WT-19 (review answers), WT-20 (Agent SDK tools), WT-102 (chat messages in a watch).
