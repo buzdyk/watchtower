@@ -41,6 +41,8 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
   const [announcement, setAnnouncement] = useState("");
   // After File or Drop, the button goes away. The heading gets the focus.
   const heading = useRef<HTMLHeadingElement>(null);
+  // After Cancel, the form goes away. The File button gets the focus again.
+  const focusFile = useRef(false);
 
   const send = async (action: () => Promise<Extraction>) => {
     setSending(true);
@@ -77,7 +79,10 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
         <FileForm
           extraction={e}
           sending={sending}
-          onCancel={() => setEditing(false)}
+          onCancel={() => {
+            focusFile.current = true;
+            setEditing(false);
+          }}
           onSubmit={(input) => send(() => client.extractions.file(e.id, input))}
         />
       ) : (
@@ -88,7 +93,18 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
               <button type="button" className="secondary" disabled={sending} onClick={() => send(() => client.extractions.drop(e.id))}>
                 Drop
               </button>
-              <button type="button" className="primary" disabled={sending} onClick={() => setEditing(true)}>
+              <button
+                type="button"
+                className="primary"
+                disabled={sending}
+                onClick={() => setEditing(true)}
+                ref={(button) => {
+                  if (button && focusFile.current) {
+                    focusFile.current = false;
+                    button.focus();
+                  }
+                }}
+              >
                 File
               </button>
             </div>

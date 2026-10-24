@@ -367,7 +367,7 @@ describe("watch extractions", () => {
     expect(within(card).queryByRole("button", { name: "Drop" })).not.toBeInTheDocument();
   });
 
-  it("cancels the file form without a request", async () => {
+  it("cancels the file form without a request, and gives the focus back to File", async () => {
     const user = userEvent.setup();
     const client = extractions(async () => [extraction()]);
     await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
@@ -375,6 +375,7 @@ describe("watch extractions", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("textbox", { name: "Title" })).not.toBeInTheDocument();
     expect(client.extractions.file).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "File" })).toHaveFocus();
   });
 
   it("drops an extraction: the count goes down by one", async () => {
