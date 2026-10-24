@@ -56,12 +56,17 @@ export function addUserMessage(store: Store, watchId: string, text: string): Mes
 // had no agent. Only the latest run gets the messages: the messages after a later run go to that run.
 export function wakeForEarlyMessages(store: Store, run: { id: string; watchId: string }, sessionId: string) {
   if (latestRun(store, run.watchId)?.id !== run.id) return;
-  const early = store
+  for (const message of unwokenMessages(store, run.watchId).all()) addWakeup(store, { reason: "chat-reply", sessionId, refId: message.id });
+}
+
+// The user messages of the watch that have no chat-reply wakeup, oldest first.
+function unwokenMessages(store: Store, watchId: string) {
+  return store
     .select({ id: messages.id })
     .from(messages)
     .where(
       and(
-        eq(messages.watchId, run.watchId),
+        eq(messages.watchId, watchId),
         eq(messages.author, "user"),
         notExists(
           store
@@ -71,9 +76,7 @@ export function wakeForEarlyMessages(store: Store, run: { id: string; watchId: s
         ),
       ),
     )
-    .orderBy(asc(messages.createdAt), asc(sql`${messages}.rowid`))
-    .all();
-  for (const message of early) addWakeup(store, { reason: "chat-reply", sessionId, refId: message.id });
+    .orderBy(asc(messages.createdAt), asc(sql`${messages}.rowid`));
 }
 
 // True when the latest run of the watch is done or failed and has no Agent SDK session: no agent
@@ -83,8 +86,10 @@ export function latestRunUnstarted(store: Store, watchId: string): boolean {
   return latest !== undefined && (latest.runStatus === "done" || latest.runStatus === "failed") && !latest.sdkSessionId;
 }
 
-// True while a user message waits for the agent: a chat-reply wakeup of a session of the watch has no ack.
+// True while a user message waits for the agent: a chat-reply wakeup of a session of the watch has no
+// ack, or the latest run did not start and a message has no wakeup. A new run reads that message.
 export function messageWaits(store: Store, watchId: string): boolean {
+  if (latestRunUnstarted(store, watchId) && unwokenMessages(store, watchId).get()) return true;
   const waiting = store
     .select({ id: wakeups.id })
     .from(wakeups)

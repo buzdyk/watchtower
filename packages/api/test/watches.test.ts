@@ -218,6 +218,28 @@ describe("mark a watch done", () => {
     expect((await client.watches.get(other.watch.id)).latestRunUnstarted).toBe(true);
   });
 
+  it("returns 409 while a message waits for a new run because the latest run did not start", async () => {
+    const { client } = setup();
+    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    await client.runs.update(run.id, { status: "failed", error: "no worktree" });
+    await client.watches.addMessage(watch.id, { text: "Use SQLite." });
+    expect(await client.wakeups.pending()).toEqual([]);
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({
+      status: 409,
+      body: { error: "a message waits for the agent" },
+    });
+
+    // A new run reads the message: its session gets the wakeup, and the runner acks it.
+    const next = await client.runs.create({ watchId: watch.id, kind: "scoping" });
+    const session = await client.sessions.create({ issue: "WT-1", kind: "scoping" });
+    await client.runs.update(next.id, { sessionId: session.id });
+    const [wakeup] = await client.wakeups.pending();
+    await client.wakeups.ack(wakeup!.id);
+    await client.runs.update(next.id, { status: "done" });
+    expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
+  });
+
   it("returns 409 while a message waits for the agent, and 200 once the runner acks its wakeup", async () => {
     const { client, watch, run, session } = await withSession();
     await client.sessions.update(session.id, { status: "done", sdkSessionId: "sdk-1" });

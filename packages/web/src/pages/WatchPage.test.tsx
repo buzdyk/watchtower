@@ -981,6 +981,17 @@ describe("mark a watch done", () => {
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
+  it("disables the button while a message waits for a new run because the latest run did not start", async () => {
+    const client = page({
+      getWatch: async () => ({ ...withRuns(run({ status: "failed" })), messageWaits: true, latestRunUnstarted: true }),
+    });
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription("A message waits for a new run. Mark done waits for a run to read it."),
+    );
+    expect(markDone()).toBeDisabled();
+    expect(client.watches.done).not.toHaveBeenCalled();
+  });
+
   it("disables the button when a sent message waits for the agent, before the next poll", async () => {
     const user = userEvent.setup();
     let waits = false;

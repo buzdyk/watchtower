@@ -381,7 +381,9 @@ function MarkDone({
       )}
       {watch.messageWaits && (
         <p id={`${id}-message`} className="watch-blocked" tabIndex={-1}>
-          A message waits for the agent. Mark done waits for the reply.
+          {watch.latestRunUnstarted
+            ? "A message waits for a new run. Mark done waits for a run to read it."
+            : "A message waits for the agent. Mark done waits for the reply."}
         </p>
       )}
       {loadFailed && (

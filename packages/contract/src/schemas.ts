@@ -310,7 +310,8 @@ export const CreateWatch = z
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
   runs: z.array(Run),
-  // True while a user message waits for the agent. Mark done waits for the reply.
+  // True while a user message waits for the agent, also for a new run when the latest run did not start.
+  // Mark done waits for the reply.
   messageWaits: z.boolean(),
   // True when the latest run ended before its agent started: it has no Agent SDK session. No agent
   // reads a new message now. The next run reads it when it starts.
