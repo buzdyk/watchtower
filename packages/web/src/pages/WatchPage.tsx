@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Link, Navigate, useParams } from "react-router";
 import {
   ApiRequestError,
@@ -309,8 +309,9 @@ function MarkDone({
   }, [reasonKey]);
   // A Confirm button that is shown while the button is disabled would send a request that fails.
   // When the group closes with the focus in it, or the button is disabled with the focus on it, the
-  // first reason gets the focus. The disabled button cannot keep the focus.
-  useEffect(() => {
+  // first reason gets the focus. The disabled button cannot keep the focus. A layout effect, so it
+  // runs before the effect below that moves the focus.
+  useLayoutEffect(() => {
     if (!disabled || sending) return;
     if (confirming) {
       if (confirmGroup.current?.contains(document.activeElement)) focusNext.current = "reason";
@@ -320,7 +321,9 @@ function MarkDone({
     }
   }, [disabled, sending, confirming]);
 
-  useEffect(() => {
+  // In the commit of the render, so the focus moves before the next paint and does not wait for a
+  // timer.
+  useLayoutEffect(() => {
     const target = focusNext.current;
     if (!target) return;
     focusNext.current = null;
