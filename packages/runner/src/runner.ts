@@ -11,7 +11,7 @@ import type { GitHubPort } from "./github.ts";
 import { HAND_BACK } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
-import { issuePrompt, resumePrompt, systemAppend } from "./prompts.ts";
+import { issuePrompt, resumePrompt, systemAppend, watchScopingPrompt, withUserMessage } from "./prompts.ts";
 import { SECRETS, sessionEnv } from "./session-env.ts";
 import { WRITE_SPEC } from "./scoping-tools.ts";
 import { createSync } from "./sync.ts";
@@ -46,7 +46,8 @@ export type RunnerDeps = {
 };
 
 export type StartInput = {
-  issue: string;
+  // Null: a session in a watch without an issue.
+  issue: string | null;
   kind: SessionKind;
   prompt: string;
   cwd: string;
@@ -87,7 +88,7 @@ export function createRunner({
 }: RunnerDeps) {
   const active = new Map<string, Promise<Outcome>>();
   const controllers = new Set<AbortController>();
-  // Issue key to the work on its run. One run for each issue at a time.
+  // Issue key (or watch ID, in a watch without an issue) to the work on its run. One run for each at a time.
   const working = new Map<string, Promise<void>>();
   // Session ID to its run, for the runs this process started or looked up.
   const sessionRuns = new Map<string, SessionRun>();
@@ -110,6 +111,14 @@ export function createRunner({
 
   async function work(r: Run): Promise<void> {
     try {
+      if (!r.issue) {
+        // A watch without an issue: a scoping run on the prompt of the user, in the repo root.
+        if (r.kind === "implementation") throw new Error("An implementation run needs a watch with an issue.");
+        const run = { id: r.id, branch: null, worktree: null };
+        const prompt = watchScopingPrompt(r.prompt);
+        await startSession({ issue: null, kind: "scoping", prompt, cwd: worktrees.root, run });
+        return;
+      }
       const issue = await linear.getIssue(r.issue);
       const kind = r.kind ?? KIND_FOR_STATUS[issue.status];
       if (!kind) {
@@ -119,7 +128,7 @@ export function createRunner({
       }
       const { answered, open } =
         kind === "scoping" ? await questionsWithoutSession(issue.key) : { answered: [], open: [] };
-      const prompt = issuePrompt(kind, issue, answered, open);
+      const prompt = withUserMessage(issuePrompt(kind, issue, answered, open), r.prompt);
       if (kind === "scoping") {
         const cwd = worktrees.root;
         const run = { id: r.id, branch: null, worktree: null };
@@ -149,17 +158,18 @@ export function createRunner({
     while (working.size < maxRuns) {
       const r = await client.runs.claim();
       if (!r) return;
-      if (working.has(r.issue)) {
+      const key = r.issue ?? r.watchId;
+      if (working.has(key)) {
         await client.runs.update(r.id, {
           status: "failed",
-          error: `${r.issue} already has a run in progress in this runner.`,
+          error: `${r.issue ?? "The watch"} already has a run in progress in this runner.`,
         });
         continue;
       }
       const task = work(r)
         .catch((err) => log(`run ${r.id}: ${err}`))
-        .finally(() => working.delete(r.issue));
-      working.set(r.issue, task);
+        .finally(() => working.delete(key));
+      working.set(key, task);
     }
   }
 
@@ -252,7 +262,8 @@ export function createRunner({
       issue: session.issue,
       linear,
       work: workFor(session, r),
-      ...(scoping ? { scoping: { linear } } : {}),
+      // A scoping run in a watch without an issue has no write_spec: it has no issue to write to.
+      ...(scoping && session.issue ? { scoping: { linear } } : {}),
     });
     const abortController = new AbortController();
     controllers.add(abortController);
@@ -305,7 +316,7 @@ export function createRunner({
           : {}),
         // A scoping session reads the repo and writes only to Linear.
         ...(scoping ? { tools: BASE_TOOLS } : {}),
-        systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(withLinear) },
+        systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(withLinear, session.issue !== null) },
         hooks: {
           PreToolUse: [{ hooks: [pushGate(cwd)] }],
           PostToolUse: [

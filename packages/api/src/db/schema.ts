@@ -19,7 +19,8 @@ export const sessions = sqliteTable(
   "sessions",
   {
     id: text("id").primaryKey(),
-    issue: text("issue").notNull(),
+    // Null for a session in a watch without an issue.
+    issue: text("issue"),
     kind: text("kind").$type<SessionKind>().notNull(),
     status: text("status").$type<SessionStatus>().notNull(),
     worktree: text("worktree"),
@@ -142,12 +143,27 @@ export const wakeups = sqliteTable(
   (t) => [index("wakeups_acked_idx").on(t.ackedAt)],
 );
 
+export const watches = sqliteTable(
+  "watches",
+  {
+    id: text("id").primaryKey(),
+    issue: text("issue"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("watches_issue_idx").on(t.issue)],
+);
+
 export const runs = sqliteTable(
   "runs",
   {
     id: text("id").primaryKey(),
-    issue: text("issue").notNull(),
+    watchId: text("watch_id")
+      .notNull()
+      .references(() => watches.id),
+    // The issue of the watch, copied. Null in a watch without an issue.
+    issue: text("issue"),
     kind: text("kind").$type<RunKind>(),
+    prompt: text("prompt").notNull().default(""),
     status: text("status").$type<RunStatus>().notNull(),
     sessionId: text("session_id").references(() => sessions.id),
     worktree: text("worktree"),
@@ -160,6 +176,7 @@ export const runs = sqliteTable(
   },
   (t) => [
     index("runs_status_idx").on(t.status),
+    index("runs_watch_idx").on(t.watchId),
     // At most one queued or running run for an issue.
     uniqueIndex("runs_active_issue_unique")
       .on(t.issue)

@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { CreateRun, Run, UpdateRun, type RunStatus } from "@watchtower/contract";
+import { CreateRun, Run, UpdateRun, type RunKind, type RunStatus, type Watch } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
 import { runs } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { requireSession } from "./sessions.ts";
+import { requireWatch } from "./watches.ts";
 
 const active: RunStatus[] = ["queued", "running"];
 
@@ -17,41 +18,51 @@ function requireRun(store: Store, id: string): Run {
   return row;
 }
 
-// Throws 409 when another queued or running run exists for the issue.
-function requireNoActiveRun(store: Store, issue: string, exceptId?: string) {
-  const taken = store
-    .select({ id: runs.id })
-    .from(runs)
-    .where(
-      and(
-        eq(runs.issue, issue),
-        inArray(runs.status, active),
-        exceptId ? ne(runs.id, exceptId) : undefined,
-      ),
-    )
+// Throws 409 when another queued or running run exists for the issue or in the watch.
+function requireNoActiveRun(store: Store, run: { watchId: string; issue: string | null }, exceptId?: string) {
+  const taken = (column: typeof runs.issue | typeof runs.watchId, value: string) =>
+    store
+      .select({ id: runs.id })
+      .from(runs)
+      .where(and(eq(column, value), inArray(runs.status, active), exceptId ? ne(runs.id, exceptId) : undefined))
+      .get();
+  if (run.issue && taken(runs.issue, run.issue)) {
+    throw conflict(`issue ${run.issue} already has a queued or running run`);
+  }
+  if (taken(runs.watchId, run.watchId)) throw conflict("the watch already has a queued or running run");
+}
+
+// Queues a run in the watch. The run takes the issue of the watch.
+export function insertRun(store: Store, watch: Watch, kind: RunKind, prompt: string): Run {
+  // An implementation run builds an issue: it needs its spec, its branch and its worktree.
+  if (kind === "implementation" && !watch.issue) {
+    throw new HttpError(400, {
+      error: "an implementation run needs a watch with an issue",
+      issues: [{ path: "kind", message: "an implementation run needs a watch with an issue" }],
+    });
+  }
+  // Without an issue, the prompt is the only message to the agent.
+  if (!watch.issue && !prompt.trim()) {
+    throw new HttpError(400, {
+      error: "a run in a watch without an issue needs a prompt",
+      issues: [{ path: "prompt", message: "a run in a watch without an issue needs a prompt" }],
+    });
+  }
+  const run = { watchId: watch.id, issue: watch.issue };
+  requireNoActiveRun(store, run);
+  const at = now();
+  return store
+    .insert(runs)
+    .values({ id: randomUUID(), ...run, kind, prompt, status: "queued", createdAt: at, updatedAt: at })
+    .returning()
     .get();
-  if (taken) throw conflict(`issue ${issue} already has a queued or running run`);
 }
 
 export function runRoutes(db: Db) {
   return new Hono()
     .post("/", async (c) => {
       const input = await readBody(c, CreateRun);
-      const row = db.transaction((tx) => {
-        requireNoActiveRun(tx, input.issue);
-        const at = now();
-        return tx
-          .insert(runs)
-          .values({
-            id: randomUUID(),
-            ...input,
-            status: "queued",
-            createdAt: at,
-            updatedAt: at,
-          })
-          .returning()
-          .get();
-      });
+      const row = db.transaction((tx) => insertRun(tx, requireWatch(tx, input.watchId), input.kind, input.prompt));
       return c.json(row satisfies Run, 201);
     })
     .get("/", (c) => {
@@ -89,7 +100,7 @@ export function runRoutes(db: Db) {
         const run = requireRun(tx, c.req.param("id"));
         if (input.sessionId) requireSession(tx, input.sessionId);
         if (input.status && active.includes(input.status)) {
-          requireNoActiveRun(tx, run.issue, run.id);
+          requireNoActiveRun(tx, run, run.id);
         }
         return tx
           .update(runs)

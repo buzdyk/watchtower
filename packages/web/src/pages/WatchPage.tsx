@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useParams } from "react-router";
-import type { Message, Question, Run } from "@watchtower/contract";
+import { Navigate, useParams } from "react-router";
+import type { Message, Question, Run, WatchWithRuns } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
@@ -9,21 +9,51 @@ import { REFRESH_MS, usePolling } from "../usePolling.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { RunCard } from "./RunsPage.tsx";
 
-type Entry = { kind: "message"; message: Message } | { kind: "question"; question: Question };
+// The prompt of a run is the first user message of the run.
+type Entry =
+  | { kind: "prompt"; run: Run }
+  | { kind: "message"; message: Message }
+  | { kind: "question"; question: Question };
 
-type Chat = { run: Run; entries: Entry[] };
+type Chat = { watch: WatchWithRuns; entries: Entry[] };
 
-// One run as a chat: the agent's messages and its questions, oldest first.
-// The key makes a new chat for each run, so the chat of the last run does not show.
-export function RunPage() {
-  const runId = useParams().id ?? "";
-  return <RunChat key={runId} runId={runId} />;
+// One watch as a chat: the prompts of its runs, the agent's messages and its questions, oldest first.
+// The key makes a new chat for each watch, so the chat of the last watch does not show.
+export function WatchPage() {
+  const watchId = useParams().id ?? "";
+  return <WatchChat key={watchId} watchId={watchId} />;
 }
 
-function RunChat({ runId }: { runId: string }) {
+// Sends an old run link to the page of its watch.
+export function RunRedirect() {
+  const runId = useParams().id ?? "";
+  return <RunRedirectTo key={runId} runId={runId} />;
+}
+
+function RunRedirectTo({ runId }: { runId: string }) {
+  const client = useClient();
+  const { data, error } = usePolling(() => client.runs.get(runId));
+  if (data) return <Navigate to={`/watches/${encodeURIComponent(data.watchId)}`} replace />;
+  return (
+    <section className="page" aria-labelledby="page-title">
+      <h1 id="page-title">Run</h1>
+      {error ? (
+        <p className="state state-error" role="alert">
+          Could not load: {error.message}
+        </p>
+      ) : (
+        <p className="state" role="status">
+          Loading…
+        </p>
+      )}
+    </section>
+  );
+}
+
+function WatchChat({ watchId }: { watchId: string }) {
   const client = useClient();
   const openQuestions = useOpenQuestions();
-  const state = usePolling(() => loadChat(client, runId), REFRESH_MS);
+  const state = usePolling(() => loadChat(client, watchId), REFRESH_MS);
   // The question that the user answered last. Its card gets the focus.
   const [focusId, setFocusId] = useState<string | null>(null);
   const answered = (q: Question) => {
@@ -39,14 +69,18 @@ function RunChat({ runId }: { runId: string }) {
   const chat = { ...state, data: state.data && [state.data.entries], update: () => {} };
   return (
     <PageBody
-      title={state.data ? `${state.data.run.issue} run` : "Run"}
+      title={state.data?.watch.issue ? `${state.data.watch.issue} watch` : "Watch"}
       state={chat}
       empty="No messages yet."
       intro={
         state.data && (
-          <div className="run-intro">
-            <RunCard run={state.data.run} chatLink={false} />
-          </div>
+          <ul className="stack run-intro" aria-label="Runs">
+            {state.data.watch.runs.map((r) => (
+              <li key={r.id}>
+                <RunCard run={r} chatLink={false} />
+              </li>
+            ))}
+          </ul>
         )
       }
     >
@@ -65,8 +99,10 @@ function ChatLog({ entries, focusId, onAnswered }: ChatLogProps) {
       ) : (
         <ol className="stack chat">
           {entries.map((e) => (
-            <li key={e.kind === "message" ? e.message.id : e.question.id}>
-              {e.kind === "message" ? (
+            <li key={entryKey(e)}>
+              {e.kind === "prompt" ? (
+                <UserMessage run={e.run} />
+              ) : e.kind === "message" ? (
                 <AgentMessage message={e.message} />
               ) : e.question.status === "open" ? (
                 <QuestionCard question={e.question} onAnswered={onAnswered} />
@@ -81,22 +117,46 @@ function ChatLog({ entries, focusId, onAnswered }: ChatLogProps) {
   );
 }
 
-async function loadChat(client: WebClient, runId: string): Promise<Chat> {
-  const run = await client.runs.get(runId);
-  if (!run.sessionId) return { run, entries: [] };
+async function loadChat(client: WebClient, watchId: string): Promise<Chat> {
+  const watch = await client.watches.get(watchId);
+  const perRun = await Promise.all(watch.runs.map((run) => runEntries(client, run)));
+  return { watch, entries: perRun.flat().toSorted((a, b) => at(a).localeCompare(at(b))) };
+}
+
+async function runEntries(client: WebClient, run: Run): Promise<Entry[]> {
+  const prompt: Entry[] = run.prompt.trim() ? [{ kind: "prompt", run }] : [];
+  if (!run.sessionId) return prompt;
   const [messages, questions] = await Promise.all([
     client.sessions.messages(run.sessionId),
     client.questions.list({ sessionId: run.sessionId }),
   ]);
-  const entries: Entry[] = [
+  return [
+    ...prompt,
     ...messages.map((message) => ({ kind: "message" as const, message })),
     ...questions.map((question) => ({ kind: "question" as const, question })),
   ];
-  return { run, entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))) };
 }
 
 function at(e: Entry): string {
+  if (e.kind === "prompt") return e.run.createdAt;
   return e.kind === "message" ? e.message.createdAt : e.question.createdAt;
+}
+
+function entryKey(e: Entry): string {
+  if (e.kind === "prompt") return `prompt-${e.run.id}`;
+  return e.kind === "message" ? e.message.id : e.question.id;
+}
+
+function UserMessage({ run }: { run: Run }) {
+  return (
+    <article className="card message message-user" aria-label="Your message">
+      <p className="card-meta">
+        <span>You</span>
+        <time dateTime={run.createdAt}>{formatDate(run.createdAt)}</time>
+      </p>
+      <p className="message-text">{run.prompt.trim()}</p>
+    </article>
+  );
 }
 
 function AgentMessage({ message }: { message: Message }) {

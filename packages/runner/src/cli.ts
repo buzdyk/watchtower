@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { createClient, CreateRun } from "@watchtower/contract";
+import { createClient, CreateWatch } from "@watchtower/contract";
 import { createGitHub } from "./github.ts";
 import { createLinear } from "./linear.ts";
 import { createRunner } from "./runner.ts";
@@ -8,7 +8,7 @@ import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
   cli serve [--max-runs 2]
-  cli run WT-12 [--kind scoping|implementation]`;
+  cli run [WT-12] [--kind scoping|implementation] [--prompt "text"]`;
 
 const client = createClient({
   baseUrl: process.env.WATCHTOWER_API_URL ?? "http://localhost:8100",
@@ -19,6 +19,7 @@ const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     kind: { type: "string" },
+    prompt: { type: "string" },
     "max-runs": { type: "string" },
   },
 });
@@ -28,13 +29,10 @@ switch (positionals[0]) {
     await serve();
     break;
   case "run": {
-    const input = CreateRun.safeParse({
-      issue: positionals[1],
-      kind: values.kind ?? null,
-    });
+    const input = CreateWatch.safeParse({ issue: positionals[1] ?? null, prompt: values.prompt, kind: values.kind });
     if (!input.success) fail(usage);
-    const run = await client.runs.create(input.data);
-    console.log(`${run.id} ${run.status}`);
+    const { watch, run } = await client.watches.create(input.data);
+    console.log(`watch ${watch.id}, run ${run.id} ${run.status}`);
     break;
   }
   default:

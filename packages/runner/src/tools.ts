@@ -18,7 +18,9 @@ import { createScopingTools, type ScopingToolContext } from "./scoping-tools.ts"
 export type ToolContext = {
   client: Client;
   sessionId: string;
-  issue: string;
+  // Null in a watch without an issue. Questions and decisions belong to an issue, so that
+  // session gets no ask_question and no record_decision.
+  issue: string | null;
   // Gets a comment for each recorded decision.
   linear?: LinearPort;
   // Only an implementation session with a run gets the issue tools.
@@ -58,37 +60,40 @@ export function createToolset({
 }: ToolContext): Toolset {
   let asked = false;
 
-  const askQuestion = tool(
-    ASK_QUESTION,
-    "Ask the user a decision question with options and your recommendation. The run pauses after this call and resumes with the answer.",
-    questionShape,
-    (args) =>
-      call(CreateQuestion, { ...args, sessionId, issue }, async (input) => {
-        const question = await client.questions.create(input);
-        asked = true;
-        return { questionId: question.id, status: "waiting for an answer" };
-      }),
-  );
+  const questionTools = (issue: string): SdkMcpToolDefinition<any>[] => {
+    const askQuestion = tool(
+      ASK_QUESTION,
+      "Ask the user a decision question with options and your recommendation. The run pauses after this call and resumes with the answer.",
+      questionShape,
+      (args) =>
+        call(CreateQuestion, { ...args, sessionId, issue }, async (input) => {
+          const question = await client.questions.create(input);
+          asked = true;
+          return { questionId: question.id, status: "waiting for an answer" };
+        }),
+    );
 
-  const recordDecision = tool(
-    RECORD_DECISION,
-    "Record a decision you took without asking: the question, the options, your pick and the reason. The run goes on.",
-    decisionShape,
-    (args) =>
-      call(RecordDecision, { ...args, sessionId, issue }, async (input) => {
-        const decision = await client.questions.record(input);
-        // The decision is stored. A failed comment must not make the agent record it again.
-        const logged = await linear?.comment(issue, decisionComment(input)).then(
-          () => true,
-          () => false,
-        );
-        return { questionId: decision.id, status: logged === false ? "recorded, the Linear comment failed" : "recorded" };
-      }),
-  );
+    const recordDecision = tool(
+      RECORD_DECISION,
+      "Record a decision you took without asking: the question, the options, your pick and the reason. The run goes on.",
+      decisionShape,
+      (args) =>
+        call(RecordDecision, { ...args, sessionId, issue }, async (input) => {
+          const decision = await client.questions.record(input);
+          // The decision is stored. A failed comment must not make the agent record it again.
+          const logged = await linear?.comment(issue, decisionComment(input)).then(
+            () => true,
+            () => false,
+          );
+          return { questionId: decision.id, status: logged === false ? "recorded, the Linear comment failed" : "recorded" };
+        }),
+    );
 
-  const tools: SdkMcpToolDefinition<any>[] = [
-    askQuestion,
-    recordDecision,
+    return [askQuestion, recordDecision];
+  };
+
+  const tools: SdkMcpToolDefinition<any>[] = issue ? questionTools(issue) : [];
+  tools.push(
     tool(
       "open_review",
       "Open a review round on a PR at a pinned head sha. You are the reviewer.",
@@ -125,11 +130,11 @@ export function createToolset({
           return { findingId: finding.id, status: finding.status };
         }),
     ),
-  ];
+  );
 
-  const issueTools = work ? createIssueTools({ ...work, client, sessionId, issue }, run) : null;
+  const issueTools = work && issue ? createIssueTools({ ...work, client, sessionId, issue }, run) : null;
   if (issueTools) tools.push(...issueTools.tools);
-  const scopingTools = scoping ? createScopingTools({ ...scoping, issue }, run) : null;
+  const scopingTools = scoping && issue ? createScopingTools({ ...scoping, issue }, run) : null;
   if (scopingTools) tools.push(...scopingTools.tools);
 
   return {

@@ -90,7 +90,7 @@ pid=$$(cat $(PID) 2>/dev/null); \
 if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then \
 	running=$$(curl -fsS --max-time 5 $${WATCHTOWER_TOKEN:+-H "Authorization: Bearer $$WATCHTOWER_TOKEN"} \
 		"$$WATCHTOWER_API_URL/sessions?status=running" 2>/dev/null \
-		| jq -r '.[] | "  \(.id) \(.issue) \(.kind)"' 2>/dev/null); \
+		| jq -r '.[] | "  \(.id) \(.issue // "no issue") \(.kind)"' 2>/dev/null); \
 	if [ -n "$$running" ]; then echo "runner restart stops these running sessions:"; echo "$$running"; fi; \
 	echo "runner: stopping $$pid"; \
 	kill -TERM "$$pid" 2>/dev/null; \

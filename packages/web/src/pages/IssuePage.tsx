@@ -1,9 +1,10 @@
-import type { ReactNode } from "react";
-import { useParams } from "react-router";
-import { IssueKey, type Question, type Run, type Session } from "@watchtower/contract";
+import { useState, type ReactNode } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import { IssueKey, type Question, type Run, type Session, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { issueUrl } from "../components/IssueLink.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
+import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
 import { Agent } from "./Agent.tsx";
 import { Decision, newestFirst } from "./Decision.tsx";
@@ -18,19 +19,20 @@ export function IssueRoute() {
   return <IssuePage key={key} issue={key} />;
 }
 
-type IssueData = { open: Question[]; answered: Question[]; sessions: Session[]; runs: Run[] };
+type IssueData = { open: Question[]; answered: Question[]; sessions: Session[]; runs: Run[]; watches: Watch[] };
 
 export function IssuePage({ issue }: { issue: string }) {
   const client = useClient();
   const inbox = useOpenQuestions();
   const state = usePolling(async (): Promise<IssueData> => {
-    const [open, answered, sessions, runs] = await Promise.all([
+    const [open, answered, sessions, runs, watches] = await Promise.all([
       client.questions.list({ status: "open", issue }),
       client.questions.list({ status: "answered", issue }),
       client.sessions.list({ issue }),
       client.runs.list({ issue }),
+      client.watches.list({ issue }),
     ]);
-    return { open, answered: newestFirst(answered), sessions, runs };
+    return { open, answered: newestFirst(answered), sessions, runs, watches };
   }, REFRESH_MS);
   const { data, error, loading } = state;
 
@@ -52,6 +54,7 @@ export function IssuePage({ issue }: { issue: string }) {
           Open in Linear
         </a>
       </p>
+      <StartDevRun issue={issue} />
       {loading && <p className="state" role="status">Loading…</p>}
       {error && (
         <p className="state state-error" role="alert">
@@ -60,6 +63,9 @@ export function IssuePage({ issue }: { issue: string }) {
       )}
       {data && (
         <>
+          <Part title="Watches" items={data.watches} empty="No watches on this issue.">
+            {(w) => <WatchItem watch={w} />}
+          </Part>
           <Part title="Open questions" items={data.open} empty="No open questions on this issue.">
             {(q) => <QuestionCard question={q} onAnswered={move} headingLevel={3} />}
           </Part>
@@ -75,6 +81,51 @@ export function IssuePage({ issue }: { issue: string }) {
         </>
       )}
     </section>
+  );
+}
+
+// Starts an implementation run in the newest watch of the issue, or in a new watch when the issue
+// has none. A watch has no done state yet (WT-103), so every watch counts as not done.
+function StartDevRun({ issue }: { issue: string }) {
+  const client = useClient();
+  const navigate = useNavigate();
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const start = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      const [watch] = await client.watches.list({ issue });
+      const watchId = watch
+        ? (await client.runs.create({ watchId: watch.id, kind: "implementation" })).watchId
+        : (await client.watches.create({ issue, kind: "implementation" })).watch.id;
+      navigate(`/watches/${encodeURIComponent(watchId)}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="issue-actions">
+      <button type="button" className="primary" onClick={start} disabled={sending}>
+        {sending ? "Starting…" : "Start dev run"}
+      </button>
+      {error && (
+        <p className="state-error" role="alert">
+          Could not start the dev run: {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function WatchItem({ watch }: { watch: Watch }) {
+  return (
+    <Link to={`/watches/${encodeURIComponent(watch.id)}`}>
+      Watch started <time dateTime={watch.createdAt}>{formatDate(watch.createdAt)}</time>
+    </Link>
   );
 }
 

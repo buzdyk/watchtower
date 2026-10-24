@@ -87,8 +87,10 @@ export function review(): Review {
 export function run(over: Partial<Run> = {}): Run {
   return {
     id: "run1",
+    watchId: "w1",
     issue: "WT-12",
     kind: null,
+    prompt: "",
     status: "running",
     sessionId: null,
     worktree: null,

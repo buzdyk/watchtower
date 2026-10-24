@@ -43,6 +43,13 @@ describe("sessions", () => {
     expect(body.lastHeartbeatAt).toBe(body.createdAt);
   });
 
+  it("creates a session without an issue, for a watch without an issue", async () => {
+    const { client } = setup();
+    const session = await client.sessions.create({ issue: null, kind: "scoping" });
+    expect(session.issue).toBeNull();
+    expect(await client.sessions.get(session.id)).toEqual(session);
+  });
+
   it("returns 400 with issues for an invalid body", async () => {
     const { call } = setup();
     const { status, body } = await call("POST", "/sessions", { issue: "nope", kind: "x" });

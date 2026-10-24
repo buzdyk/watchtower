@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { question, run, session } from "../test/fixtures.ts";
+import { question, run, session, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
 const part = (name: string) => screen.getByRole("region", { name });
@@ -21,6 +21,7 @@ function issueClient() {
     answered: async () => [answered],
     sessions: async () => [session({ issue: "WT-86" })],
     runs: async () => [run({ issue: "WT-86", status: "running", sessionId: "s1" })],
+    watches: async () => [watch({ id: "w2", issue: "WT-86", createdAt: "2026-10-21T10:00:00.000Z" }), watch({ issue: "WT-86" })],
     answer: async () => question({ issue: "WT-86", status: "answered" }),
   });
 }
@@ -46,6 +47,64 @@ describe("issue page", () => {
     expect(client.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-86" });
     expect(client.sessions.list).toHaveBeenCalledWith({ issue: "WT-86" });
     expect(client.runs.list).toHaveBeenCalledWith({ issue: "WT-86" });
+  });
+
+  it("lists the watches of the issue, with links to their pages", async () => {
+    const client = issueClient();
+    renderApp(client, "/issues/WT-86");
+    const watches = await screen.findByRole("region", { name: "Watches" });
+    expect(within(watches).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([
+      "/watches/w2",
+      "/watches/w1",
+    ]);
+    expect(within(watches).getAllByRole("link")[0]).toHaveTextContent(/^Watch started /);
+    expect(client.watches.list).toHaveBeenCalledWith({ issue: "WT-86" });
+  });
+
+  it("starts a dev run in the newest watch of the issue and opens the watch", async () => {
+    const user = userEvent.setup();
+    const client = issueClient();
+    client.runs.create.mockResolvedValue(run({ id: "r9", watchId: "w2", issue: "WT-86", kind: "implementation" }));
+    client.watches.get.mockResolvedValue({ ...watch({ id: "w2", issue: "WT-86" }), runs: [] });
+    renderApp(client, "/issues/WT-86");
+    await screen.findByRole("region", { name: "Watches" });
+    await user.click(screen.getByRole("button", { name: "Start dev run" }));
+
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w2", kind: "implementation" });
+    expect(client.watches.create).not.toHaveBeenCalled();
+    expect(await screen.findByRole("heading", { name: "WT-86 watch" })).toBeInTheDocument();
+    expect(client.watches.get).toHaveBeenCalledWith("w2");
+  });
+
+  it("starts a watch on the issue with a dev run when the issue has no watch", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      createWatch: async () => ({
+        watch: watch({ id: "w9", issue: "WT-86" }),
+        run: run({ id: "r9", watchId: "w9", issue: "WT-86", kind: "implementation" }),
+      }),
+      getWatch: async () => ({ ...watch({ id: "w9", issue: "WT-86" }), runs: [] }),
+    });
+    renderApp(client, "/issues/WT-86");
+    await screen.findByText("No watches on this issue.");
+    await user.click(screen.getByRole("button", { name: "Start dev run" }));
+
+    expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-86", kind: "implementation" });
+    expect(client.runs.create).not.toHaveBeenCalled();
+    expect(await screen.findByRole("heading", { name: "WT-86 watch" })).toBeInTheDocument();
+  });
+
+  it("shows the API message when the dev run does not start", async () => {
+    const user = userEvent.setup();
+    const client = issueClient();
+    client.runs.create.mockRejectedValue(new Error("the watch already has a queued or running run"));
+    renderApp(client, "/issues/WT-86");
+    await screen.findByRole("region", { name: "Watches" });
+    await user.click(screen.getByRole("button", { name: "Start dev run" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not start the dev run: the watch already has a queued or running run",
+    );
+    expect(screen.getByRole("button", { name: "Start dev run" })).toBeEnabled();
   });
 
   it("answers an open question and takes it out of the open list", async () => {
@@ -110,6 +169,7 @@ describe("issue page", () => {
     expect(screen.getByText("No answered questions on this issue.")).toBeInTheDocument();
     expect(screen.getByText("No sessions on this issue.")).toBeInTheDocument();
     expect(screen.getByText("No runs on this issue.")).toBeInTheDocument();
+    expect(screen.getByText("No watches on this issue.")).toBeInTheDocument();
   });
 
   it("shows the error state", async () => {
@@ -126,6 +186,7 @@ describe("issue page", () => {
     renderApp(issueClient(), "/issues/WT-86");
     await screen.findByRole("region", { name: "Runs" });
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Watches",
       "Open questions",
       "Answered questions",
       "Sessions",

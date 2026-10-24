@@ -54,8 +54,8 @@ Open http://localhost:4800. The SQLite file is `.data/watchtower.db`. Compose an
 The runner runs in the devcontainer, because it needs the repo and the Claude login:
 
 ```sh
-pnpm dev:runner serve                                              # resume sessions on answers
-pnpm dev:runner start --issue WT-12 --kind scoping --prompt "..."  # start one session
+pnpm dev:runner serve                    # claim runs, and resume sessions on answers
+pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; the key is optional
 ```
 
 A person can post a question on an issue without a runner session. Send `POST /questions` with `"sessionId": null`. Answer it on `/issues/<key>`. The inbox links there. No session resumes on the answer. The next scoping session on the issue reads it. Agents use the `watchtower` tools, not the API ([ADR 0004](docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)).

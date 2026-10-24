@@ -603,6 +603,73 @@ describe("scoping sessions", () => {
   });
 });
 
+describe("watches", () => {
+  const append = (options: Options) => (options.systemPrompt as { append: string }).append;
+  const unlinked = () => run({ issue: null, kind: "scoping", prompt: "Look into why the runner logs twice." });
+
+  it("work a scoping run in a watch without an issue on the prompt, in the repo root, without Linear", async () => {
+    const { fake, runner, calls, linear, worktrees, runUpdates } = setup({ queue: [unlinked()] });
+    await runner.claim();
+    await runner.idle();
+    expect(linear.getIssue).not.toHaveBeenCalled();
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(fake.sessions.create).toHaveBeenCalledWith({ issue: null, kind: "scoping", worktree: "/repo" });
+    const prompt = calls[0]!.prompt;
+    expect(prompt).toContain("The work has no Linear issue.");
+    expect(prompt).toContain("Message from the user:\n\nLook into why the runner logs twice.");
+    expect(prompt).toContain("unfiled work");
+    expect(prompt).not.toContain("write_spec");
+    expect(runUpdates()).toEqual([
+      ["run1", { sessionId: "s1", worktree: null, branch: null }],
+      ["run1", { status: "done" }],
+    ]);
+  });
+
+  it("give a scoping run in a watch without an issue no write_spec and no issue tools", async () => {
+    const { runner, calls } = setup({ queue: [unlinked()] });
+    await runner.claim();
+    await runner.idle();
+    const options = calls[0]!.options;
+    expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
+    expect(options.allowedTools).toContain("mcp__watchtower__get_review");
+    for (const name of ["write_spec", "ask_question", "record_decision", "open_pr", "hand_back"]) {
+      expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
+    }
+    expect(append(options)).toContain("This watch has no Linear issue");
+    expect(append(options)).not.toContain("call ask_question");
+  });
+
+  it("fail an implementation run in a watch without an issue", async () => {
+    const { fake, runner, runUpdates } = setup({ queue: [run({ issue: null, kind: "implementation" })] });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.sessions.create).not.toHaveBeenCalled();
+    expect(runUpdates()).toEqual([
+      ["run1", { status: "failed", error: "An implementation run needs a watch with an issue." }],
+    ]);
+  });
+
+  it.each([
+    ["scoping", issue({ status: "Scoping" })],
+    ["implementation", issue()],
+  ] as const)("put the prompt of a %s run on an issue after the issue prompt, as the user message", async (kind, found) => {
+    const { runner, calls } = setup({ found, queue: [run({ kind, prompt: "  Keep it small.  " })] });
+    await runner.claim();
+    await runner.idle();
+    const prompt = calls[0]!.prompt;
+    expect(prompt).toContain("Issue: WT-12 Store the runs");
+    expect(prompt.endsWith("\n\nMessage from the user:\n\nKeep it small.")).toBe(true);
+  });
+
+  it("start a run on an issue without a prompt as a run starts now, with no user message", async () => {
+    const { runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run({ kind: "scoping" })] });
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).not.toContain("Message from the user");
+    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__write_spec");
+  });
+});
+
 describe("Linear access", () => {
   const read = async (options: Options, tool: string) =>
     options.hooks!.PreToolUse![0]!.hooks[0]!(

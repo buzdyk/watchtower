@@ -329,6 +329,14 @@ function scopingSetup() {
 }
 
 describe("scoping tools", () => {
+  it("give no write_spec, ask_question or record_decision to a toolset without an issue", async () => {
+    const { client } = fakeClient();
+    const linear = fakeLinear();
+    const toolset = createToolset({ client, sessionId: "s1", issue: null, linear, scoping: { linear } });
+    const names = toolset.tools.map((t) => t.name);
+    expect(names).toEqual(["open_review", "post_finding", "get_review", "answer_finding"]);
+  });
+
   it("give write_spec only to a scoping toolset", () => {
     expect(setup().toolset.tools.map((t) => t.name)).not.toContain("write_spec");
     expect(scopingSetup().names).toContain("write_spec");

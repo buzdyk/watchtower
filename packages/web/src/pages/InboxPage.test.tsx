@@ -1,7 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { question, run } from "../test/fixtures.ts";
+import { question, run, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
 const answer = (answeredBy: string) => ({
@@ -41,7 +41,7 @@ describe("inbox", () => {
       "WT-7 Run started.",
     ]);
     expect(within(cards[0]!).getByText("needs answer")).toBeInTheDocument();
-    expect(within(cards[0]!).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/runs/r1");
+    expect(within(cards[0]!).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
     expect(within(cards[1]!).getByRole("link", { name: "Pull request" })).toHaveAttribute(
       "href",
       "https://github.com/buzdyk/watchtower/pull/9",
@@ -55,7 +55,7 @@ describe("inbox", () => {
     expect(await screen.findByRole("article", { name: "WT-12 Run failed: boom" })).toBeInTheDocument();
     const decided = screen.getByRole("article", { name: "WT-12 Agent decided: Which store holds agent messages?" });
     expect(within(decided).queryByText("needs answer")).not.toBeInTheDocument();
-    expect(within(decided).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/runs/r1");
+    expect(within(decided).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
   });
 
   it("shows the pull request of a running run", async () => {
@@ -96,16 +96,28 @@ describe("inbox", () => {
     expect(within(last as HTMLElement).getAllByRole("link").map((l) => l.textContent)).toEqual(["Open chat", "Pull request"]);
   });
 
-  it("opens the run chat from an event", async () => {
+  it("opens the watch chat from an event", async () => {
     const user = userEvent.setup();
     const r = run({ status: "running", sessionId: "s1", claimedAt: "2026-10-20T09:00:00.000Z" });
-    const client = fakeClient({ runs: async () => [r], getRun: async () => r, all: async () => [question()] });
+    const client = fakeClient({
+      runs: async () => [r],
+      getWatch: async () => ({ ...watch(), runs: [r] }),
+      all: async () => [question()],
+    });
     renderApp(client);
     const link = await screen.findByRole("link", { name: "Answer in the chat" });
-    expect(link).toHaveAttribute("href", "/runs/r1");
+    expect(link).toHaveAttribute("href", "/watches/w1");
     await user.click(link);
-    expect(await screen.findByRole("heading", { name: "WT-12 run" })).toBeInTheDocument();
-    expect(client.runs.get).toHaveBeenCalledWith("r1");
+    expect(await screen.findByRole("heading", { name: "WT-12 watch" })).toBeInTheDocument();
+    expect(client.watches.get).toHaveBeenCalledWith("w1");
+  });
+
+  it("shows a run in a watch without an issue, with a link to its chat", async () => {
+    const runs = [run({ issue: null, status: "done", updatedAt: "2026-10-20T12:00:00.000Z" })];
+    renderApp(fakeClient({ runs: async () => runs }));
+    const card = await screen.findByRole("article", { name: "No issue Run done." });
+    expect(within(card).getByText("No issue")).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
   });
 
   it("shows a loading state, then the empty state", async () => {

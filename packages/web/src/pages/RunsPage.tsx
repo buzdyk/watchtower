@@ -1,11 +1,11 @@
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import type { Question, Run, Session } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { formatDate, formatDuration, formatRelative } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
-import { StartRunForm } from "./StartRunForm.tsx";
+import { StartWatchForm } from "./StartWatchForm.tsx";
 
 // A run with the agent session that runs it and the decisions of that session.
 type RunRow = { run: Run; session: Session | null; decisions: number };
@@ -20,11 +20,11 @@ export function RunsPage() {
     ]);
     return toRows(newestFirst(runs), sessions, answered);
   }, REFRESH_MS);
-  // A new run has no session and no decisions yet.
-  const add = (run: Run) =>
-    state.update((rows) => [{ run, session: null, decisions: 0 }, ...rows.filter((r) => r.run.id !== run.id)]);
+  const navigate = useNavigate();
+  // The chat of the new watch is on its page.
+  const open = (watchId: string) => navigate(`/watches/${encodeURIComponent(watchId)}`);
   return (
-    <PageBody title="Runs" state={state} empty="No runs yet." intro={<StartRunForm onStarted={add} />}>
+    <PageBody title="Runs" state={state} empty="No runs yet." intro={<StartWatchForm onStarted={(s) => open(s.watch.id)} />}>
       {(rows) => (
         <ul className="stack">
           {rows.map((r) => (
@@ -62,7 +62,7 @@ type RunCardProps = {
 export function RunCard({ run, chatLink = true, session, decisions }: RunCardProps) {
   const kind = run.kind ?? "from status";
   return (
-    <article className="card" aria-label={`${run.issue} ${kind}`}>
+    <article className="card" aria-label={`${run.issue ?? "No issue"} ${kind}`}>
       <p className="card-meta">
         <IssueLink issue={run.issue} />
         <span>{kind}</span>
@@ -85,7 +85,7 @@ export function RunCard({ run, chatLink = true, session, decisions }: RunCardPro
       {run.error && <p className="run-error">{run.error}</p>}
       {(chatLink || run.prUrl) && (
         <p className="run-links">
-          {chatLink && <Link to={`/runs/${encodeURIComponent(run.id)}`}>Open chat</Link>}
+          {chatLink && <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>Open chat</Link>}
           {run.prUrl && (
             <a href={run.prUrl} target="_blank" rel="noreferrer">
               Pull request

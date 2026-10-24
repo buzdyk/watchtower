@@ -114,6 +114,13 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       answer: (findingId: string, input: s.CreateFindingAnswer) =>
         call("POST", `/findings/${id(findingId)}/answers`, s.Finding, input),
     },
+    watches: {
+      // Starts the watch and its first run.
+      create: (input: s.CreateWatch) => call("POST", "/watches", s.StartedWatch, input),
+      // Newest first.
+      list: (params: { issue?: string } = {}) => call("GET", `/watches${query(params)}`, z.array(s.Watch)),
+      get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
+    },
     runs: {
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),
       list: (params: { issue?: string } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),

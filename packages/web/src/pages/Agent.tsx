@@ -4,7 +4,7 @@ import { formatDate, formatRelative } from "../time.ts";
 
 export function Agent({ session }: { session: Session }) {
   return (
-    <article className="card" aria-label={`${session.issue} ${session.kind}`}>
+    <article className="card" aria-label={`${session.issue ?? "No issue"} ${session.kind}`}>
       <p className="card-meta">
         <IssueLink issue={session.issue} />
         <span>{session.kind}</span>

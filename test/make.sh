@@ -7,12 +7,16 @@ tmp=$(mktemp -d)
 fails=0
 port=$((20000 + RANDOM % 20000))
 
-# The fake API returns one running session.
+# The fake API returns two running sessions, one of them without an issue.
 node -e '
 require("http").createServer((req, res) => {
   res.setHeader("content-type", "application/json");
   res.end(req.url === "/sessions?status=running"
-    ? JSON.stringify([{ id: "s-1", issue: "WT-1", kind: "implementation" }]) : "[]");
+    ? JSON.stringify([
+        { id: "s-1", issue: "WT-1", kind: "implementation" },
+        { id: "s-2", issue: null, kind: "scoping" },
+      ])
+    : "[]");
 }).listen(process.argv[1]);' "$port" &
 api=$!
 
@@ -43,6 +47,7 @@ check "the runner has no controlling terminal" '[ "$(ps -o tty= -p "$first" | tr
 out=$(m runner)
 second=$(cat "$tmp/runner.pid")
 check "a restart lists the running sessions" '[[ $out == *"s-1 WT-1 implementation"* ]]'
+check "a session without an issue shows no issue, not null" '[[ $out == *"s-2 no issue scoping"* && $out != *null* ]]'
 check "a restart stops the old session, child too" '[ "$(session_count "$first")" -eq 0 ]'
 check "a restart starts one new runner" 'alive "$second" && [ "$second" != "$first" ]'
 check "one runner from this pid file" '[ "$(pgrep -f "^sh test/stub-runner.sh" | wc -l)" -eq 1 ]'

@@ -5,12 +5,18 @@ import type { LinearIssue } from "./linear.ts";
 const RECORD_BAR =
   "Call record_decision for a choice that you took without asking only when it departs from the spec, or when the user will probably want to know it. Do not record small choices.";
 
-export function systemAppend(linear = false): string {
-  const decide = [
-    "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
-    "The run pauses after ask_question. It resumes with the answer in a new message.",
-    RECORD_BAR,
-  ];
+// `issue` is false in a watch without an issue. That session has no ask_question and no record_decision.
+export function systemAppend(linear = false, issue = true): string {
+  const decide = issue
+    ? [
+        "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
+        "The run pauses after ask_question. It resumes with the answer in a new message.",
+        RECORD_BAR,
+      ]
+    : [
+        "This watch has no Linear issue, so you have no ask_question and no record_decision.",
+        "Write the decisions that you cannot settle yourself in your reply, with options and your recommendation.",
+      ];
   const read = linear
     ? [
         "Use the mcp__linear__ tools to read Linear: other issues, projects, milestones, relations and comments.",
@@ -18,6 +24,29 @@ export function systemAppend(linear = false): string {
       ]
     : [];
   return ["You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.", ...decide, ...read].join("\n");
+}
+
+// Adds the run prompt (message) after the issue prompt, as the first user message.
+export function withUserMessage(prompt: string, message: string): string {
+  if (!message.trim()) return prompt;
+  return [prompt, "", "Message from the user:", "", message.trim()].join("\n");
+}
+
+// A scoping run in a watch without an issue. It has no write_spec: there is no issue to write the spec to.
+export function watchScopingPrompt(message: string): string {
+  return [
+    "Scope this work with the user. Do not change the code. The work has no Linear issue.",
+    "",
+    "Message from the user:",
+    "",
+    message.trim(),
+    "",
+    "Steps:",
+    "1. Read AGENTS.md, the ADRs in docs/adrs/ and the code that the message touches.",
+    "2. Answer the message. Say what the work is, how it splits into issues, and which decisions it needs.",
+    "3. List each piece of unfiled work that you find, with a short title and what it is. The user files it to Linear later.",
+    "4. End with a short summary of the work.",
+  ].join("\n");
 }
 
 // `answers` and `open` are the answered and open questions of the issue that have no session.

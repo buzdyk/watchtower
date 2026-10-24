@@ -1,17 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
-import { runInput, sessionInput, setup } from "./helpers.ts";
+import { sessionInput, setup, startRun } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
 describe("runs", () => {
-  it("creates a queued run with defaults", async () => {
+  it("queues a run in a watch, with the issue of the watch", async () => {
     const { call, client } = setup();
-    const { status, body } = await call("POST", "/runs", runInput);
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const first = await client.runs.list();
+    await client.runs.update(first[0]!.id, { status: "done" });
+
+    const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "implementation" });
     expect(status).toBe(201);
     expect(body).toMatchObject({
+      watchId: watch.id,
       issue: "WT-1",
-      kind: null,
+      kind: "implementation",
+      prompt: "",
       status: "queued",
       sessionId: null,
       worktree: null,
@@ -22,30 +28,48 @@ describe("runs", () => {
     });
     expect(body.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(body.updatedAt).toBe(body.createdAt);
-
-    const run = await client.runs.create({ issue: "WT-2", kind: "scoping" });
-    expect(run).toMatchObject({ kind: "scoping" });
-    expect(run).not.toHaveProperty("mode");
   });
 
-  it("ignores the mode that an older client sends", async () => {
-    const { call } = setup();
-    const { status, body } = await call("POST", "/runs", { issue: "WT-1", mode: "autonomous" });
-    expect(status).toBe(201);
-    expect(body).not.toHaveProperty("mode");
-  });
-
-  it("returns 400 with issues for an invalid body", async () => {
-    const { call } = setup();
-    const { status, body } = await call("POST", "/runs", { issue: "nope", kind: "review" });
+  it("returns 400 for an implementation run in a watch without an issue", async () => {
+    const { call, client } = setup();
+    const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
+    await client.runs.update(run.id, { status: "done" });
+    const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "implementation" });
     expect(status).toBe(400);
-    expect(body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["issue", "kind"]);
+    expect(body).toMatchObject({ error: "an implementation run needs a watch with an issue" });
+    expect(body.issues.map((i: { path: string }) => i.path)).toEqual(["kind"]);
+    // A scoping run in the same watch is fine.
+    expect((await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" })).issue).toBeNull();
+  });
+
+  it("returns 400 for a run without a prompt in a watch without an issue", async () => {
+    const { call, client } = setup();
+    const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
+    await client.runs.update(run.id, { status: "done" });
+    for (const prompt of [undefined, "   "]) {
+      const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt });
+      expect(status).toBe(400);
+      expect(body).toMatchObject({ error: "a run in a watch without an issue needs a prompt" });
+      expect(body.issues).toEqual([{ path: "prompt", message: "a run in a watch without an issue needs a prompt" }]);
+    }
+    expect((await client.watches.get(watch.id)).runs).toHaveLength(1);
+  });
+
+  it("returns 404 for an unknown watch and 400 with issues for an invalid body", async () => {
+    const { call } = setup();
+    expect(await call("POST", "/runs", { watchId: "missing", kind: "scoping" })).toMatchObject({
+      status: 404,
+      body: { error: "watch not found" },
+    });
+    const { status, body } = await call("POST", "/runs", { issue: "WT-1", kind: "review" });
+    expect(status).toBe(400);
+    expect(body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["kind", "watchId"]);
   });
 
   it("lists newest first, filters by issue and gets one run", async () => {
     const { client } = setup();
-    const first = await client.runs.create({ issue: "WT-1" });
-    const second = await client.runs.create({ issue: "WT-2" });
+    const first = await startRun(client, "WT-1");
+    const second = await startRun(client, "WT-2");
     expect((await client.runs.list()).map((r) => r.id)).toEqual([second.id, first.id]);
     expect((await client.runs.list({ issue: "WT-2" })).map((r) => r.id)).toEqual([second.id]);
     expect(await client.runs.get(first.id)).toEqual(first);
@@ -64,9 +88,9 @@ describe("runs", () => {
 
   it("allows one queued or running run per issue", async () => {
     const { client } = setup();
-    const run = await client.runs.create({ issue: "WT-1" });
+    const run = await startRun(client, "WT-1");
 
-    const queued = await errorOf(client.runs.create({ issue: "WT-1" }));
+    const queued = await errorOf(startRun(client, "WT-1"));
     expect(queued).toBeInstanceOf(ApiRequestError);
     expect(queued).toMatchObject({
       status: 409,
@@ -74,11 +98,11 @@ describe("runs", () => {
     });
 
     await client.runs.claim();
-    expect(await errorOf(client.runs.create({ issue: "WT-1" }))).toMatchObject({ status: 409 });
-    expect((await client.runs.create({ issue: "WT-2" })).status).toBe("queued");
+    expect(await errorOf(startRun(client, "WT-1"))).toMatchObject({ status: 409 });
+    expect((await startRun(client, "WT-2")).status).toBe("queued");
 
     await client.runs.update(run.id, { status: "failed", error: "worktree exists" });
-    const retry = await client.runs.create({ issue: "WT-1" });
+    const retry = await client.runs.create({ watchId: run.watchId, kind: "implementation" });
     expect(retry.status).toBe("queued");
 
     // A failed run cannot go back to queued while the retry is queued.
@@ -92,8 +116,8 @@ describe("runs", () => {
     expect(await call("POST", "/runs/claim")).toEqual({ status: 204, body: null });
     expect(await client.runs.claim()).toBeNull();
 
-    const first = await client.runs.create({ issue: "WT-1" });
-    await client.runs.create({ issue: "WT-2" });
+    const first = await startRun(client, "WT-1");
+    await startRun(client, "WT-2");
     const claimed = await client.runs.claim();
     expect(claimed).toMatchObject({ id: first.id, status: "running" });
     expect(claimed?.claimedAt).toBe(claimed?.updatedAt);
@@ -101,8 +125,8 @@ describe("runs", () => {
 
   it("gives two claims at the same time different runs", async () => {
     const { client } = setup();
-    const a = await client.runs.create({ issue: "WT-1" });
-    const b = await client.runs.create({ issue: "WT-2" });
+    const a = await startRun(client, "WT-1");
+    const b = await startRun(client, "WT-2");
 
     const claims = await Promise.all([client.runs.claim(), client.runs.claim(), client.runs.claim()]);
     const ids = claims.map((r) => r?.id ?? null);
@@ -113,7 +137,7 @@ describe("runs", () => {
 
   it("updates the session, worktree, branch, PR URL and status", async () => {
     const { client } = setup();
-    const run = await client.runs.create({ issue: "WT-1" });
+    const run = await startRun(client, "WT-1");
     await client.runs.claim();
     const session = await client.sessions.create(sessionInput);
 
@@ -140,7 +164,7 @@ describe("runs", () => {
 
   it("rejects an unknown session and an invalid update", async () => {
     const { call, client } = setup();
-    const run = await client.runs.create({ issue: "WT-1" });
+    const run = await startRun(client, "WT-1");
     expect(await errorOf(client.runs.update(run.id, { sessionId: "missing" }))).toMatchObject({
       status: 404,
       body: { error: "session not found" },

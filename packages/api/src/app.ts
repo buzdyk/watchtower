@@ -9,6 +9,7 @@ import { reviewRoutes } from "./routes/reviews.ts";
 import { runRoutes } from "./routes/runs.ts";
 import { sessionRoutes } from "./routes/sessions.ts";
 import { wakeupRoutes } from "./routes/wakeups.ts";
+import { watchRoutes } from "./routes/watches.ts";
 
 // Without a token, the API accepts every request. Access is then limited by who can reach it.
 export type AppOptions = { db: Db; token?: string };
@@ -24,6 +25,7 @@ export function createApp({ db, token }: AppOptions) {
   app.route("/reviews", reviewRoutes(db));
   app.route("/findings", findingRoutes(db));
   app.route("/wakeups", wakeupRoutes(db));
+  app.route("/watches", watchRoutes(db));
   app.route("/runs", runRoutes(db));
   app.route("/issues", issueRoutes(db));
 

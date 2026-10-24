@@ -13,6 +13,9 @@ export function fakeClient(overrides: {
   runs?: () => Promise<Run[]>;
   getRun?: WebClient["runs"]["get"];
   createRun?: WebClient["runs"]["create"];
+  watches?: WebClient["watches"]["list"];
+  getWatch?: WebClient["watches"]["get"];
+  createWatch?: WebClient["watches"]["create"];
   messages?: WebClient["sessions"]["messages"];
   // Every question, for a list without a status. Defaults to the open and the answered ones.
   all?: () => Promise<Question[]>;
@@ -41,6 +44,13 @@ export function fakeClient(overrides: {
       get: vi.fn<WebClient["runs"]["get"]>(overrides.getRun ?? (() => Promise.reject(new Error("not stubbed")))),
       create: vi.fn<WebClient["runs"]["create"]>(
         overrides.createRun ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
+    },
+    watches: {
+      list: vi.fn<WebClient["watches"]["list"]>(overrides.watches ?? (() => Promise.resolve([]))),
+      get: vi.fn<WebClient["watches"]["get"]>(overrides.getWatch ?? (() => Promise.reject(new Error("not stubbed")))),
+      create: vi.fn<WebClient["watches"]["create"]>(
+        overrides.createWatch ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
     },
   } satisfies WebClient;

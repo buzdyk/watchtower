@@ -14,7 +14,8 @@ export const SessionStatus = z.enum(["running", "waiting", "done", "failed"]);
 
 export const Session = z.object({
   id: Id,
-  issue: IssueKey,
+  // Null: a session in a watch without an issue.
+  issue: IssueKey.nullable(),
   kind: SessionKind,
   status: SessionStatus,
   worktree: z.string().nullable(),
@@ -28,7 +29,7 @@ export const Session = z.object({
 });
 
 export const CreateSession = z.object({
-  issue: IssueKey,
+  issue: IssueKey.nullable(),
   kind: SessionKind,
   worktree: z.string().nullable().default(null),
   summary: z.string().nullable().default(null),
@@ -239,18 +240,32 @@ export const Wakeup = z.object({
   createdAt: Timestamp,
 });
 
+// --- Watches -----------------------------------------------------------------
+
+// A watch holds all the work on one topic or ticket: its chat, its runs and its extractions.
+// It can link to one Linear issue, or to none.
+export const Watch = z.object({
+  id: Id,
+  issue: IssueKey.nullable(),
+  createdAt: Timestamp,
+});
+
 // --- Runs --------------------------------------------------------------------
 
-// A run is one request to work on a Linear issue. The web app creates it. The runner claims it,
+// A run is one agent run inside a watch. The web app creates it. The runner claims it,
 // starts a session and reports back on the run.
 export const RunKind = z.enum(["scoping", "implementation"]);
 export const RunStatus = z.enum(["queued", "running", "done", "failed"]);
 
 export const Run = z.object({
   id: Id,
-  issue: IssueKey,
-  // Null: the runner picks the kind from the Linear status of the issue.
+  watchId: Id,
+  // The issue of the watch. Null in a watch without an issue.
+  issue: IssueKey.nullable(),
+  // Null: a run from before watches. The runner picks the kind from the Linear status of the issue.
   kind: RunKind.nullable(),
+  // The first user message of the run. Empty: the run starts from the issue only.
+  prompt: z.string(),
   status: RunStatus,
   sessionId: Id.nullable(),
   worktree: z.string().nullable(),
@@ -264,9 +279,29 @@ export const Run = z.object({
 });
 
 export const CreateRun = z.object({
-  issue: IssueKey,
-  kind: RunKind.nullable().default(null),
+  watchId: Id,
+  kind: RunKind,
+  prompt: z.string().default(""),
 });
+
+// Starts a watch and its first run, a scoping run unless kind says otherwise.
+export const CreateWatch = z
+  .object({
+    prompt: z.string().default(""),
+    issue: IssueKey.nullable().default(null),
+    kind: RunKind.default("scoping"),
+  })
+  .refine((w) => w.issue !== null || w.prompt.trim() !== "", {
+    message: "write a prompt, or give an issue key",
+    path: ["prompt"],
+  });
+
+export const WatchWithRuns = Watch.extend({
+  // Oldest first.
+  runs: z.array(Run),
+});
+
+export const StartedWatch = z.object({ watch: Watch, run: Run });
 
 export const UpdateRun = z
   .object({
@@ -350,6 +385,10 @@ export type Review = z.infer<typeof Review>;
 export type CreateReview = z.input<typeof CreateReview>;
 export type Wakeup = z.infer<typeof Wakeup>;
 export type WakeupReason = z.infer<typeof WakeupReason>;
+export type Watch = z.infer<typeof Watch>;
+export type CreateWatch = z.input<typeof CreateWatch>;
+export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
+export type StartedWatch = z.infer<typeof StartedWatch>;
 export type Run = z.infer<typeof Run>;
 export type RunKind = z.infer<typeof RunKind>;
 export type RunStatus = z.infer<typeof RunStatus>;

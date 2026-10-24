@@ -1,4 +1,4 @@
-import { createClient, type UpsertIssue } from "@watchtower/contract";
+import { createClient, type Client, type UpsertIssue } from "@watchtower/contract";
 import { createApp } from "../src/app.ts";
 import { openDb } from "../src/db/index.ts";
 
@@ -63,7 +63,8 @@ export const answerInput = (authorSessionId: string) => ({
   authorSessionId,
 });
 
-export const runInput = { issue: "WT-1" } as const;
+// Starts a watch on the issue and returns its first run.
+export const startRun = async (client: Client, issue: string) => (await client.watches.create({ issue })).run;
 
 export const issueInput = (over: Partial<UpsertIssue> = {}): UpsertIssue => ({
   key: "WT-1",

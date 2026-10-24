@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AnswerQuestion, CreateFindingAnswer, CreateQuestion } from "./schemas.ts";
+import { AnswerQuestion, CreateFindingAnswer, CreateQuestion, CreateWatch } from "./schemas.ts";
 
 const question = {
   sessionId: "s1",
@@ -78,5 +78,22 @@ describe("CreateFindingAnswer", () => {
 
   it("accepts a plain answer", () => {
     expect(CreateFindingAnswer.safeParse({ ...base, triage: "answer" }).success).toBe(true);
+  });
+});
+
+describe("CreateWatch", () => {
+  it("starts a scoping run by default", () => {
+    expect(CreateWatch.parse({ prompt: "Look into the runner logs" })).toEqual({
+      prompt: "Look into the runner logs",
+      issue: null,
+      kind: "scoping",
+    });
+    expect(CreateWatch.parse({ issue: "WT-12" })).toEqual({ prompt: "", issue: "WT-12", kind: "scoping" });
+  });
+
+  it("needs a prompt or an issue key, and puts the error on the prompt", () => {
+    const result = CreateWatch.safeParse({ prompt: "  ", issue: null });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((i) => i.path)).toEqual([["prompt"]]);
   });
 });

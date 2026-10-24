@@ -4,8 +4,8 @@ import { OpenQuestionsProvider } from "./openQuestions.tsx";
 import { InboxPage } from "./pages/InboxPage.tsx";
 import { IssueRoute } from "./pages/IssuePage.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
-import { RunPage } from "./pages/RunPage.tsx";
 import { RunsPage } from "./pages/RunsPage.tsx";
+import { RunRedirect, WatchPage } from "./pages/WatchPage.tsx";
 
 export function App() {
   return (
@@ -14,7 +14,9 @@ export function App() {
         <Route element={<Layout />}>
           <Route index element={<InboxPage />} />
           <Route path="runs" element={<RunsPage />} />
-          <Route path="runs/:id" element={<RunPage />} />
+          <Route path="watches/:id" element={<WatchPage />} />
+          {/* The chat of a run is on the page of its watch. */}
+          <Route path="runs/:id" element={<RunRedirect />} />
           {/* The runs page shows the decisions and the agents of each run. Old links go there. */}
           <Route path="decisions" element={<Navigate to="/runs" replace />} />
           <Route path="agents" element={<Navigate to="/runs" replace />} />

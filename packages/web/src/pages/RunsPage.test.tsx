@@ -1,8 +1,8 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
-import { question, run, session } from "../test/fixtures.ts";
+import { question, run, session, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
 afterEach(() => {
@@ -10,61 +10,139 @@ afterEach(() => {
 });
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const promptBox = () => screen.getByRole("textbox", { name: "Prompt" });
 const keyField = () => screen.getByRole("textbox", { name: "Issue key" });
-const start = () => screen.getByRole("button", { name: "Start run" });
+const advanced = () => screen.getByRole("button", { name: "Advanced ›" });
+const start = () => screen.getByRole("button", { name: "Start watch" });
+const started = (issue: string | null, prompt = "") => ({
+  watch: watch({ id: "w9", issue }),
+  run: run({ id: "r9", watchId: "w9", issue, prompt }),
+});
 
-describe("runs form", () => {
-  it("trims and upper-cases the key, sends the run, clears the key and shows the run at once", async () => {
+// The page of the new watch.
+function onWatchPage(client: ReturnType<typeof fakeClient>, issue: string | null) {
+  client.watches.get.mockResolvedValue({ ...watch({ id: "w9", issue }), runs: [] });
+}
+
+describe("start form", () => {
+  it("hides the issue key until the user clicks Advanced, and has no kind select", async () => {
     const user = userEvent.setup();
-    const created = run({ id: "r9", issue: "WT-40", kind: null });
-    const client = fakeClient({ createRun: async () => created });
-    renderApp(client, "/runs");
+    renderApp(fakeClient(), "/runs");
     await screen.findByText("No runs yet.");
+    expect(promptBox()).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: "Issue key" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(advanced()).toHaveAttribute("aria-expanded", "false");
 
-    await user.type(keyField(), "  wt-40 ");
-    expect(screen.getByRole("combobox", { name: "Kind" })).toHaveDisplayValue("From status");
-    await user.click(start());
-
-    expect(client.runs.create).toHaveBeenCalledWith({ issue: "WT-40", kind: null });
-    expect(await screen.findByRole("article", { name: "WT-40 from status" })).toBeInTheDocument();
-    expect(keyField()).toHaveValue("");
-    expect(client.runs.list).toHaveBeenCalledTimes(1);
+    await user.click(advanced());
+    expect(advanced()).toHaveAttribute("aria-expanded", "true");
+    expect(keyField()).toBeVisible();
   });
 
-  it("sends the chosen kind, with no mode to choose", async () => {
+  it("starts a watch without an issue from a prompt and opens its page", async () => {
     const user = userEvent.setup();
-    const client = fakeClient({ createRun: async () => run() });
+    const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
+    onWatchPage(client, null);
     renderApp(client, "/runs");
-    await user.type(keyField(), "WT-12");
-    expect(screen.queryByRole("combobox", { name: "Mode" })).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByRole("combobox", { name: "Kind" }), "Implementation");
+    await user.type(promptBox(), "Look into the logs");
     await user.click(start());
-    expect(client.runs.create).toHaveBeenCalledWith({ issue: "WT-12", kind: "implementation" });
+
+    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Look into the logs", issue: null });
+    expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    expect(client.watches.get).toHaveBeenCalledWith("w9");
+  });
+
+  it("starts a watch on an issue without a prompt, with the key trimmed and upper-cased", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ createWatch: async () => started("WT-40") });
+    onWatchPage(client, "WT-40");
+    renderApp(client, "/runs");
+    await user.click(advanced());
+    await user.type(keyField(), "  wt-40 ");
+    await user.click(start());
+
+    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "", issue: "WT-40" });
+    expect(await screen.findByRole("heading", { name: "WT-40 watch" })).toBeInTheDocument();
+  });
+
+  it("starts a watch on an issue with a prompt", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ createWatch: async () => started("WT-40", "Keep it small") });
+    onWatchPage(client, "WT-40");
+    renderApp(client, "/runs");
+    await user.type(promptBox(), "Keep it small");
+    await user.click(advanced());
+    await user.type(keyField(), "WT-40");
+    await user.click(start());
+    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Keep it small", issue: "WT-40" });
+  });
+
+  it("shows an error on the prompt box without a prompt and an issue key, and sends nothing", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient();
+    renderApp(client, "/runs");
+    await user.type(promptBox(), "   ");
+    await user.click(start());
+
+    expect(promptBox()).toBeInvalid();
+    expect(promptBox()).toHaveAccessibleDescription("write a prompt, or give an issue key");
+    expect(promptBox()).toHaveFocus();
+    expect(client.watches.create).not.toHaveBeenCalled();
+  });
+
+  it("shows the 400 of the API on the prompt box", async () => {
+    const user = userEvent.setup();
+    const error = new ApiRequestError(400, {
+      error: "validation failed",
+      issues: [{ path: "prompt", message: "write a prompt, or give an issue key" }],
+    });
+    renderApp(fakeClient({ createWatch: () => Promise.reject(error) }), "/runs");
+    await user.type(promptBox(), "Look into it");
+    await user.click(start());
+    await waitFor(() => expect(promptBox()).toBeInvalid());
+    expect(promptBox()).toHaveAccessibleDescription("write a prompt, or give an issue key");
+    expect(promptBox()).toHaveFocus();
   });
 
   it("shows the message next to an invalid key and sends nothing", async () => {
     const user = userEvent.setup();
     const client = fakeClient();
     renderApp(client, "/runs");
+    await user.click(advanced());
     await user.type(keyField(), "WT 12");
     await user.click(start());
 
     expect(keyField()).toBeInvalid();
     expect(keyField()).toHaveAccessibleDescription("Linear issue key, for example WT-12");
-    expect(client.runs.create).not.toHaveBeenCalled();
+    expect(keyField()).toHaveFocus();
+    expect(client.watches.create).not.toHaveBeenCalled();
+  });
+
+  it("sends no issue key when the user closes Advanced", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
+    onWatchPage(client, null);
+    renderApp(client, "/runs");
+    await user.click(advanced());
+    await user.type(keyField(), "WT-12");
+    await user.click(advanced());
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Look into the logs", issue: null });
   });
 
   it("shows the API message on a 409 and keeps the key", async () => {
     const user = userEvent.setup();
     const message = "issue WT-12 already has a queued or running run";
     renderApp(
-      fakeClient({ createRun: () => Promise.reject(new ApiRequestError(409, { error: message })) }),
+      fakeClient({ createWatch: () => Promise.reject(new ApiRequestError(409, { error: message })) }),
       "/runs",
     );
+    await user.click(advanced());
     await user.type(keyField(), "WT-12");
     await user.click(start());
 
-    const form = screen.getByRole("form", { name: "Start a run" });
+    const form = screen.getByRole("form", { name: "Start a watch" });
     expect(await within(form).findByRole("alert")).toHaveTextContent(message);
     expect(keyField()).toHaveValue("WT-12");
   });
@@ -178,16 +256,16 @@ describe("runs list", () => {
     expect(within(card).getByText(/^Ran for/)).toHaveTextContent(/^Ran for 4m 0s$/);
   });
 
-  it("opens the run chat", async () => {
+  it("opens the chat on the page of the watch", async () => {
     const user = userEvent.setup();
     const r = run();
-    const client = fakeClient({ runs: async () => [r], getRun: async () => r });
+    const client = fakeClient({ runs: async () => [r], getWatch: async () => ({ ...watch(), runs: [r] }) });
     renderApp(client, "/runs");
     const link = await screen.findByRole("link", { name: "Open chat" });
-    expect(link).toHaveAttribute("href", "/runs/r1");
+    expect(link).toHaveAttribute("href", "/watches/w1");
     await user.click(link);
-    expect(await screen.findByRole("heading", { name: "WT-12 run" })).toBeInTheDocument();
-    expect(client.runs.get).toHaveBeenCalledWith("r1");
+    expect(await screen.findByRole("heading", { name: "WT-12 watch" })).toBeInTheDocument();
+    expect(client.watches.get).toHaveBeenCalledWith("w1");
     expect(screen.getByText("No messages yet.")).toBeInTheDocument();
   });
 

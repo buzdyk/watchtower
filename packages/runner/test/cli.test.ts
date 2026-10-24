@@ -1,0 +1,48 @@
+import { execFile } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { describe, expect, it } from "vitest";
+import { run } from "./fakes.ts";
+
+const exec = promisify(execFile);
+const dir = fileURLToPath(new URL("..", import.meta.url));
+
+// Runs the cli against a fake API and returns the bodies of the requests to it.
+async function cli(args: string[]): Promise<unknown[]> {
+  const bodies: unknown[] = [];
+  const server = createServer((req, res) => {
+    let data = "";
+    req.on("data", (chunk) => (data += chunk));
+    req.on("end", () => {
+      bodies.push(JSON.parse(data || "null"));
+      const watch = { id: "w1", issue: "WT-1", createdAt: "2026-01-01T00:00:00.000Z" };
+      res.writeHead(201, { "content-type": "application/json" });
+      res.end(JSON.stringify({ watch, run: run({ watchId: "w1", issue: "WT-1", kind: "scoping", status: "queued" }) }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    await exec("node_modules/.bin/tsx", ["src/cli.ts", ...args], {
+      cwd: dir,
+      env: { ...process.env, WATCHTOWER_API_URL: `http://127.0.0.1:${port}`, WATCHTOWER_TOKEN: "" },
+    });
+  } finally {
+    server.close();
+  }
+  return bodies;
+}
+
+describe("cli run", () => {
+  it("starts a scoping run without --kind", async () => {
+    expect(await cli(["run", "WT-1"])).toEqual([{ issue: "WT-1", prompt: "", kind: "scoping" }]);
+  }, 20_000);
+
+  it("starts the kind of --kind", async () => {
+    expect(await cli(["run", "WT-1", "--kind", "implementation"])).toEqual([
+      { issue: "WT-1", prompt: "", kind: "implementation" },
+    ]);
+  }, 20_000);
+});
