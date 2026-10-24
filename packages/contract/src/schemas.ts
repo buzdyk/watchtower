@@ -44,7 +44,7 @@ export const UpdateSession = z
 
 // --- Messages ----------------------------------------------------------------
 
-// The text the agent writes during a session. The run chat shows it next to the questions.
+// The text the agent writes during a session.
 export const Message = z.object({
   id: Id,
   sessionId: Id,

@@ -174,9 +174,13 @@ describe("runs list", () => {
   it("opens the run chat", async () => {
     const user = userEvent.setup();
     const r = run();
-    renderApp(fakeClient({ runs: async () => [r], getRun: async () => r }), "/runs");
-    await user.click(await screen.findByRole("link", { name: "Chat" }));
+    const client = fakeClient({ runs: async () => [r], getRun: async () => r });
+    renderApp(client, "/runs");
+    const link = await screen.findByRole("link", { name: "Chat" });
+    expect(link).toHaveAttribute("href", "/runs/r1");
+    await user.click(link);
     expect(await screen.findByRole("heading", { name: "WT-12 run" })).toBeInTheDocument();
+    expect(client.runs.get).toHaveBeenCalledWith("r1");
     expect(screen.getByText("No messages yet.")).toBeInTheDocument();
   });
 

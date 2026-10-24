@@ -26,7 +26,6 @@ export function RunsPage() {
   );
 }
 
-// chatLink: false on the run's own page.
 export function RunCard({ run, chatLink = true }: { run: Run; chatLink?: boolean }) {
   const kind = run.kind ?? "from status";
   return (
