@@ -43,6 +43,16 @@ describe("extractions", () => {
     expect(unknown).toEqual({ status: 404, body: { error: "session not found" } });
   });
 
+  it("returns 409 for an extraction from a session whose watch is done", async () => {
+    // The run ended, and the session resumes later, for example on an answer to its question.
+    const { call, client, run, session } = await running();
+    await client.runs.update(run.id, { status: "failed" });
+    await client.watches.done(run.watchId);
+    const { status, body } = await call("POST", "/extractions", { sessionId: session.id, ...extraction });
+    expect({ status, body }).toEqual({ status: 409, body: { error: "the watch is done" } });
+    expect(await client.watches.extractions(run.watchId)).toEqual([]);
+  });
+
   it("returns 400 for a team other than NS and WT", async () => {
     const { call, session } = await running();
     const { status } = await call("POST", "/extractions", { sessionId: session.id, ...extraction, team: "AB" });

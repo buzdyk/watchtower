@@ -55,6 +55,21 @@ describe("runs", () => {
     expect((await client.watches.get(watch.id)).runs).toHaveLength(1);
   });
 
+  it("returns 409 for a run on a done watch", async () => {
+    const { call, client } = setup();
+    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.done(watch.id);
+    expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "implementation" }))).toMatchObject({
+      status: 409,
+      body: { error: "the watch is done" },
+    });
+    // A run of the done watch does not become queued or running again.
+    const requeue = await call("PATCH", `/runs/${run.id}`, { status: "queued" });
+    expect(requeue).toEqual({ status: 409, body: { error: "the watch is done" } });
+    expect((await client.watches.get(watch.id)).runs.map((r) => r.status)).toEqual(["done"]);
+  });
+
   it("returns 404 for an unknown watch and 400 with issues for an invalid body", async () => {
     const { call } = setup();
     expect(await call("POST", "/runs", { watchId: "missing", kind: "scoping" })).toMatchObject({

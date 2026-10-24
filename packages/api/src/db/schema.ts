@@ -152,6 +152,8 @@ export const watches = sqliteTable(
     id: text("id").primaryKey(),
     issue: text("issue"),
     createdAt: text("created_at").notNull(),
+    // Set when the user marks the watch done.
+    doneAt: text("done_at"),
   },
   (t) => [index("watches_issue_idx").on(t.issue)],
 );

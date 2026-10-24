@@ -31,6 +31,18 @@ afterEach(() => {
 });
 
 describe("migrations", () => {
+  // Drizzle runs a migration only when its `when` is later than the `when` of the last migration
+  // that the store ran. A migration with an earlier `when` does not run.
+  it("have a journal in which each entry is later than the entry before it", () => {
+    const journal = JSON.parse(readFileSync(join(migrationsFolder, "meta", "_journal.json"), "utf8"));
+    const entries = journal.entries as { tag: string; when: number }[];
+    for (const [i, entry] of entries.entries()) {
+      if (i === 0) continue;
+      const before = entries[i - 1]!;
+      expect(entry.when, `${entry.tag} after ${before.tag}`).toBeGreaterThan(before.when);
+    }
+  });
+
   it("keep the existing runs and their indexes when they drop the run mode", () => {
     const client = new Database(":memory:");
     client.pragma("foreign_keys = ON");
@@ -183,5 +195,17 @@ describe("migrations", () => {
     });
     await api.issues.upsert([issueInput({ key: "WT-3", updatedAt: "2026-01-02T12:00:00.000Z" })]);
     expect((await api.sightings.list({ status: "open" })).map((s) => s.issue)).toEqual(["WT-3"]);
+  });
+
+  it("keep the old watches open", () => {
+    const client = new Database(":memory:");
+    const before = migrationsUpTo("0010_sighting_hints");
+    dirs.push(before);
+    migrate(drizzle({ client }), { migrationsFolder: before });
+    client
+      .prepare(`INSERT INTO watches (id, issue, created_at) VALUES (?, ?, ?)`)
+      .run("w1", "WT-1", "2026-01-01T00:00:00.000Z");
+    migrate(drizzle({ client }), { migrationsFolder });
+    expect(client.prepare("SELECT id, done_at FROM watches").all()).toEqual([{ id: "w1", done_at: null }]);
   });
 });
