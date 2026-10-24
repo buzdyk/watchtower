@@ -216,12 +216,12 @@ describe("children", () => {
       identifier: "WT-6",
       title: "Store it",
       description: null,
-      updatedAt: "2026-10-07T00:00:00.000Z",
+      updatedAt: "2026-10-07T00:00:00Z",
       branchName: "greg/wt-6-store-it",
       state: { name: "Scoping" },
       team: { key: "WT" },
     };
-    const requests = stubFetch({ data: { issue: { children: { nodes: [child] } } } });
+    const requests = stubFetch({ data: { issue: { children: { nodes: [child], pageInfo: { hasNextPage: false } } } } });
     const linear = createLinear("lin_api_test");
 
     expect(await linear.children("WT-5")).toEqual([
@@ -237,6 +237,11 @@ describe("children", () => {
     ]);
     expect(requests).toHaveLength(1);
     expect(requests[0]!.body.variables).toEqual({ key: "WT-5" });
+  });
+
+  it("throws when the issue has more sub-issues than one page", async () => {
+    stubFetch({ data: { issue: { children: { nodes: [], pageInfo: { hasNextPage: true } } } } });
+    await expect(createLinear("lin_api_test").children("WT-5")).rejects.toThrow("WT-5 has more than 250 sub-issues");
   });
 
   it("throws when Linear has no issue with the key", async () => {

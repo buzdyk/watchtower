@@ -114,6 +114,7 @@ const CHILDREN_QUERY = `
     issue(id: $key) {
       children(first: 250) {
         nodes { identifier title description updatedAt branchName state { name } team { key } }
+        pageInfo { hasNextPage }
       }
     }
   }
@@ -131,6 +132,7 @@ type ChildrenData = {
         state: { name: string } | null;
         team: { key: string } | null;
       }[];
+      pageInfo: { hasNextPage: boolean };
     };
   } | null;
 };
@@ -239,6 +241,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
     async children(key) {
       const data = await request<ChildrenData>(CHILDREN_QUERY, { key }, `get the sub-issues of ${key}`);
       if (!data?.issue) throw new Error(`Linear sent no issue ${key}.`);
+      if (data.issue.children.pageInfo.hasNextPage) throw new Error(`${key} has more than 250 sub-issues.`);
       return data.issue.children.nodes.map((n) => ({
         key: n.identifier,
         title: n.title,
@@ -246,7 +249,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
         status: n.state?.name ?? "",
         team: n.team?.key ?? "",
         branch: n.branchName,
-        updatedAt: n.updatedAt,
+        updatedAt: new Date(n.updatedAt).toISOString(),
       }));
     },
 
