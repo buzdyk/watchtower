@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { PendingHint } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { createHints } from "../src/hints.ts";
@@ -51,6 +54,7 @@ describe("jev", () => {
   });
 
   it("uses the routing schema of the WT-22 spike: one choice question, dev or scoping", () => {
+    expect(routing.cases).toBe("routing-v3.1.jsonl");
     expect(routing.key).toBe("next");
     expect(routing.questions.next.type).toBe("choice");
     expect(Object.keys(routing.questions.next.criteria).sort()).toEqual(["dev", "scoping"]);
@@ -60,6 +64,18 @@ describe("jev", () => {
     await expect(createJev("t", { fetch: fakeFetch(() => json({ error: "no" }, 401)) }).routing(pending())).rejects.toThrow("Jev: HTTP 401");
     const noDev = { model: "jev-1.14.0", answers: { next: { probabilities: { scoping: 1 } } } };
     await expect(createJev("t", { fetch: fakeFetch(() => json(noDev)) }).routing(pending())).rejects.toThrow("no probability for dev");
+  });
+});
+
+// The git blob of nestscout spikes/wt-22-decision-classifier/schemas/v3/routing.json. A change to the
+// copy must come from a change to that file.
+const ROUTING_BLOB = "7f847151fc970191eb56ffba5a87c48d57ef2455";
+
+describe("jev-routing.json", () => {
+  it("is an exact copy of the routing schema of the spike", () => {
+    const bytes = readFileSync(fileURLToPath(new URL("../src/jev-routing.json", import.meta.url)));
+    const blob = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+    expect(blob).toBe(ROUTING_BLOB);
   });
 });
 
