@@ -13,8 +13,13 @@ type WatchRow = { kind: "watch"; watch: Watch; latest: Run | null };
 // A closed synced issue with no watch.
 type IssueRow = { kind: "issue"; issue: Issue };
 
-// The Linear statuses of a closed issue.
+// The Linear statuses of a closed issue. An issue in another status is closed when it has a closedAt: a team can
+// name its own completed status, for example "Released".
 const CLOSED = ["Done", "Canceled", "Duplicate"];
+
+function isClosed(issue: Issue): boolean {
+  return issue.closedAt !== null || CLOSED.includes(issue.status);
+}
 
 // The watches that are not done, newest first.
 export function InProgressPage() {
@@ -62,7 +67,7 @@ export function DonePage() {
     ]);
     const watched = new Set(watches.map((w) => w.issue));
     const issues: IssueRow[] = synced
-      .filter((i) => CLOSED.includes(i.status) && !watched.has(i.key))
+      .filter((i) => isClosed(i) && !watched.has(i.key))
       .map((issue) => ({ kind: "issue", issue }));
     const rows = [
       ...toWatchRows(

@@ -215,6 +215,8 @@ describe("done list", () => {
     issue({ key: "WT-2", status: "Done", closedAt: "2026-10-20T15:00:00.000Z" }),
     // Its watch w3 is in progress, so neither the watch nor the issue shows.
     issue({ key: "WT-3", status: "Done", closedAt: "2026-10-20T16:00:00.000Z" }),
+    // A custom completed status: its closedAt makes it closed.
+    issue({ key: "WT-53", status: "Released", closedAt: "2026-10-20T13:00:00.000Z" }),
     // Not closed, so it does not show.
     issue({ key: "WT-52", status: "In Progress", closedAt: null }),
   ];
@@ -234,11 +236,12 @@ describe("done list", () => {
     renderApp(client, "/watches/done");
     expect(screen.getByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
     const cards = await screen.findAllByRole("article");
-    expect(cardLabels(cards)).toEqual(["WT-50", "WT-2 watch", "NS-3", "No issue watch", "WT-51"]);
+    expect(cardLabels(cards)).toEqual(["WT-50", "WT-53", "WT-2 watch", "NS-3", "No issue watch", "WT-51"]);
+    expect(screen.queryByRole("article", { name: "WT-52" })).not.toBeInTheDocument();
     expect(screen.queryByRole("article", { name: "WT-3" })).not.toBeInTheDocument();
     expect(screen.queryByRole("article", { name: "WT-3 watch" })).not.toBeInTheDocument();
 
-    const [, doneWatch, , noIssue] = cards as HTMLElement[];
+    const [, , doneWatch, , noIssue] = cards as HTMLElement[];
     expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
     expect(within(doneWatch!).getByText("done")).toHaveTextContent("Latest run done");
     expect(within(doneWatch!).getByRole("link", { name: /^WT-2 watch started/i })).toHaveAttribute("href", "/watches/w2");
