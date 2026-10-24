@@ -255,52 +255,7 @@ export function createRunner({
     const stopAfterSpec: HookCallback = async () =>
       tools.wroteSpec() ? { continue: false, stopReason: "Spec written. The issue is in Todo." } : {};
 
-    const implementing = session.kind === "implementation";
-    // Without the proxy, the session runs without Linear: no server, no allow rule and no prompt lines.
-    const linearServer = linearRemote
-      ? await linearProxy(linearRemote).catch((err) => {
-          log(`Linear MCP for session ${session.id}: ${err}. The session runs without Linear.`);
-          return undefined;
-        })
-      : undefined;
-    const withLinear = linearServer !== undefined;
-    const options: Options = {
-      cwd,
-      abortController,
-      env: sessionEnv(env),
-      mcpServers: {
-        [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }),
-        ...(linearServer ? { [LINEAR_SERVER]: linearServer } : {}),
-      },
-      // Only the servers above. A Linear server from a user or project config would skip the read-only rule.
-      strictMcpConfig: true,
-      // The proxy gives only the Linear read tools. The push gate also denies every Linear tool that does not read.
-      allowedTools: [
-        ...(implementing ? IMPLEMENTATION_TOOLS : BASE_TOOLS),
-        ...tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
-        ...(withLinear ? [`mcp__${LINEAR_SERVER}`] : []),
-      ],
-      ...(implementing
-        ? {
-            tools: IMPLEMENTATION_TOOLS,
-            permissionMode: "bypassPermissions",
-            allowDangerouslySkipPermissions: true,
-          }
-        : {}),
-      // A scoping session reads the repo and writes only to Linear.
-      ...(scoping ? { tools: BASE_TOOLS } : {}),
-      systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(mode, withLinear) },
-      hooks: {
-        PreToolUse: [{ hooks: [pushGate(cwd)] }],
-        PostToolUse: [
-          { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
-          { matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] },
-          { matcher: `mcp__${SERVER}__${WRITE_SPEC}`, hooks: [stopAfterSpec] },
-        ],
-      },
-      ...(resumeId ? { resume: resumeId } : {}),
-    };
-
+    // Before the Linear proxy, so that a slow Linear MCP server does not stop the heartbeats.
     const beat = setInterval(() => {
       client.sessions.heartbeat(session.id).catch((err) => log(`heartbeat ${session.id}: ${err}`));
     }, heartbeatMs);
@@ -308,6 +263,52 @@ export function createRunner({
     let sdkSessionId = session.sdkSessionId;
     let error: string | null = null;
     try {
+      const implementing = session.kind === "implementation";
+      // Without the proxy, the session runs without Linear: no server, no allow rule and no prompt lines.
+      const linearServer = linearRemote
+        ? await linearProxy(linearRemote).catch((err) => {
+            log(`Linear MCP for session ${session.id}: ${err}. The session runs without Linear.`);
+            return undefined;
+          })
+        : undefined;
+      const withLinear = linearServer !== undefined;
+      const options: Options = {
+        cwd,
+        abortController,
+        env: sessionEnv(env),
+        mcpServers: {
+          [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }),
+          ...(linearServer ? { [LINEAR_SERVER]: linearServer } : {}),
+        },
+        // Only the servers above. A Linear server from a user or project config would skip the read-only rule.
+        strictMcpConfig: true,
+        // The proxy gives only the Linear read tools. The push gate also denies every Linear tool that does not read.
+        allowedTools: [
+          ...(implementing ? IMPLEMENTATION_TOOLS : BASE_TOOLS),
+          ...tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
+          ...(withLinear ? [`mcp__${LINEAR_SERVER}`] : []),
+        ],
+        ...(implementing
+          ? {
+              tools: IMPLEMENTATION_TOOLS,
+              permissionMode: "bypassPermissions",
+              allowDangerouslySkipPermissions: true,
+            }
+          : {}),
+        // A scoping session reads the repo and writes only to Linear.
+        ...(scoping ? { tools: BASE_TOOLS } : {}),
+        systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(mode, withLinear) },
+        hooks: {
+          PreToolUse: [{ hooks: [pushGate(cwd)] }],
+          PostToolUse: [
+            { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
+            { matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] },
+            { matcher: `mcp__${SERVER}__${WRITE_SPEC}`, hooks: [stopAfterSpec] },
+          ],
+        },
+        ...(resumeId ? { resume: resumeId } : {}),
+      };
+
       const messages = query({ prompt, options });
       await onStart?.();
       for await (const message of messages) {
