@@ -463,7 +463,9 @@ describe("scoping sessions", () => {
     expect(prompt).toContain("AGENTS.md");
     expect(prompt).toContain("docs/adrs/");
     expect(prompt).toContain("call ask_question");
-    expect(prompt).toContain("Call write_spec");
+    expect(prompt).toContain(
+      "5. If no open question above stops the spec, call write_spec with the spec. The session ends after this call.",
+    );
     expect(prompt).not.toContain("record_decision");
     for (const heading of ["## What", "## Contract", "## Scope", "## Done when", "## Open"]) expect(prompt).toContain(heading);
   });

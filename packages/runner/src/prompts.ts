@@ -66,7 +66,7 @@ function scopingPrompt(issue: LinearIssue, mode: RunMode, answers: Question[], o
     "2. Draft the spec in the sections of the template below. Keep it short: a reader sees the whole change in a minute.",
     decide,
     "4. Put in Open only narrow picks that do not change what gets built.",
-    "5. Call write_spec with the spec. The session ends after this call.",
+    "5. If no open question above stops the spec, call write_spec with the spec. The session ends after this call.",
     "",
     "Template:",
     "",
