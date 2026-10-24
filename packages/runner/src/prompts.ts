@@ -18,8 +18,14 @@ export function systemAppend(mode: RunMode): string {
 const RECORD_STEP =
   "If you meet a decision that you would ask the user about, do not stop to ask. Call record_decision with the options and your pick, then go on.";
 
-export function issuePrompt(kind: RunKind, issue: LinearIssue, mode: RunMode = "autonomous"): string {
-  return kind === "implementation" ? implementationPrompt(issue, mode) : scopingPrompt(issue, mode);
+// `answers` are the answered questions of the issue that have no session. Only the scoping prompt uses them.
+export function issuePrompt(
+  kind: RunKind,
+  issue: LinearIssue,
+  mode: RunMode = "autonomous",
+  answers: Question[] = [],
+): string {
+  return kind === "implementation" ? implementationPrompt(issue, mode) : scopingPrompt(issue, mode, answers);
 }
 
 // The spec template. write_spec checks for the four sections other than Contract.
@@ -41,7 +47,7 @@ const SPEC_TEMPLATE = [
   'Narrow picks that do not change what gets built. Write "None." when there are none.',
 ];
 
-function scopingPrompt(issue: LinearIssue, mode: RunMode): string {
+function scopingPrompt(issue: LinearIssue, mode: RunMode, answers: Question[]): string {
   const decide =
     mode === "autonomous"
       ? `3. ${RECORD_STEP}`
@@ -51,6 +57,7 @@ function scopingPrompt(issue: LinearIssue, mode: RunMode): string {
     "",
     ...issueHeader(issue),
     "",
+    ...answersSection(answers),
     "Steps:",
     "1. Read the issue, AGENTS.md, the ADRs in docs/adrs/ and the code that the issue touches.",
     "2. Draft the spec in the sections of the template below. Keep it short: a reader sees the whole change in a minute.",
@@ -85,6 +92,17 @@ function implementationPrompt(issue: LinearIssue, mode: RunMode): string {
   ].join("\n");
 }
 
+// The user answered these questions in Watch Tower. No session asked them, so no session got the answers.
+function answersSection(answers: Question[]): string[] {
+  if (!answers.length) return [];
+  const items = answers.map((q) => {
+    const lines = [`- Question: ${q.question}`, `  Chosen option: ${chosenOption(q)}`];
+    if (q.answer?.text) lines.push(`  Answer text: ${q.answer.text}`);
+    return lines.join("\n");
+  });
+  return ["Answered questions on this issue. Use the answers. Do not ask these questions again.", "", ...items, ""];
+}
+
 function issueHeader(issue: LinearIssue): string[] {
   return [
     `Issue: ${issue.key} ${issue.title}`,
@@ -103,15 +121,19 @@ export async function resumePrompt(client: Client, wakeup: Wakeup): Promise<stri
 }
 
 function questionPrompt(q: Question): string {
-  const option = q.options.find((o) => o.key === q.answer?.optionKey);
   const lines = [
     "Your question has an answer. Continue the work.",
     "",
     `Question: ${q.question}`,
-    `Chosen option: ${option ? `${option.key} (${option.label})` : "none"}`,
+    `Chosen option: ${chosenOption(q)}`,
   ];
   if (q.answer?.text) lines.push(`Answer text: ${q.answer.text}`);
   return lines.join("\n");
+}
+
+function chosenOption(q: Question): string {
+  const option = q.options.find((o) => o.key === q.answer?.optionKey);
+  return option ? `${option.key} (${option.label})` : "none";
 }
 
 function reviewPrompt(r: Review): string {

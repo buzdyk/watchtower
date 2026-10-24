@@ -4,7 +4,7 @@ import {
   type Options,
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { Client, Run, RunKind, RunMode, Session, SessionKind, Wakeup } from "@watchtower/contract";
+import type { Client, Question, Run, RunKind, RunMode, Session, SessionKind, Wakeup } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
 import { pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
@@ -105,7 +105,8 @@ export function createRunner({
       }
       const mode = r.mode ?? modeForKind(kind);
       if (!r.mode) await client.runs.update(r.id, { mode });
-      const prompt = issuePrompt(kind, issue, mode);
+      const answers = kind === "scoping" ? await answersWithoutSession(issue.key) : [];
+      const prompt = issuePrompt(kind, issue, mode, answers);
       if (kind === "scoping") {
         const cwd = worktrees.root;
         const run = { id: r.id, branch: null, worktree: null, mode };
@@ -119,6 +120,12 @@ export function createRunner({
     } catch (err) {
       await client.runs.update(r.id, { status: "failed", error: message(err) });
     }
+  }
+
+  // The answered questions of the issue that no session asked, oldest first.
+  async function answersWithoutSession(issue: string): Promise<Question[]> {
+    const answered = await client.questions.list({ status: "answered", issue });
+    return answered.filter((q) => q.sessionId === null).reverse();
   }
 
   async function claim(): Promise<void> {

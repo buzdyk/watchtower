@@ -228,7 +228,7 @@ describe("issue tools", () => {
 
   it("open_pr lists the decisions this session took without asking, oldest first", async () => {
     const { fake, github, call } = issueSetup("autonomous");
-    const agent = (id: string, q: string, optionKey: string, sessionId = "s1") =>
+    const agent = (id: string, q: string, optionKey: string, sessionId: string | null = "s1") =>
       question({
         id,
         sessionId,
@@ -238,6 +238,7 @@ describe("issue tools", () => {
     fake.questions.list.mockResolvedValueOnce([
       agent("d2", "Which port?", "b"),
       agent("other", "Other session?", "a", "s2"),
+      agent("none", "No session?", "a", null),
       question({ id: "user" }),
       agent("d1", "Which store?", "a"),
     ]);

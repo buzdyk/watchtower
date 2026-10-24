@@ -468,6 +468,37 @@ describe("scoping sessions", () => {
     for (const heading of ["## What", "## Contract", "## Scope", "## Done when", "## Open"]) expect(prompt).toContain(heading);
   });
 
+  it("get the answered questions of the issue that have no session in the prompt", async () => {
+    const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run({ mode: "interactive" })] });
+    fake.questions.list.mockResolvedValueOnce([
+      question({ id: "q3", sessionId: null, question: "Which port?", answer: { ...question().answer!, optionKey: null, text: "Use 8100." } }),
+      question({ id: "q2", sessionId: "s9", question: "Asked by a session?" }),
+      question({ id: "q1", sessionId: null }),
+    ]);
+    await runner.claim();
+    await runner.idle();
+    expect(fake.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-12" });
+    const prompt = calls[0]!.prompt;
+    expect(prompt).toContain(
+      [
+        "- Question: SQLite or Postgres?",
+        "  Chosen option: a (SQLite)",
+        "  Answer text: Keep it local.",
+        "- Question: Which port?",
+        "  Chosen option: none",
+        "  Answer text: Use 8100.",
+      ].join("\n"),
+    );
+    expect(prompt).not.toContain("Asked by a session?");
+  });
+
+  it("get no answers section when the issue has no answered questions without a session", async () => {
+    const { runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run({ mode: "interactive" })] });
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).not.toContain("Answered questions on this issue");
+  });
+
   it("get record_decision and the no-questions prompt in an autonomous run", async () => {
     const { runner, calls } = setup({ found: issue({ status: "Scoping" }) });
     await runner.claim();
