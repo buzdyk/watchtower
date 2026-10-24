@@ -70,8 +70,12 @@ function EventCard({ event, focus, onAnswered }: EventProps) {
         <time dateTime={event.at}>{formatDate(event.at)}</time>
         {event.open && <span className="badge badge-waiting">needs answer</span>}
       </p>
-      <p className="summary">{event.text}</p>
-      {event.question && <QuestionCard question={event.question} onAnswered={onAnswered} />}
+      {event.question ? (
+        // The question card shows the question. The summary does not show it a second time.
+        <QuestionCard question={event.question} onAnswered={onAnswered} />
+      ) : (
+        <p className="summary">{event.text}</p>
+      )}
       {(event.runId || event.prUrl) && (
         <p className="run-links">
           {event.runId && (

@@ -3,7 +3,7 @@ import type { Question } from "@watchtower/contract";
 import { useClient } from "./client.tsx";
 import { REFRESH_MS, usePolling, type Polled } from "./usePolling.ts";
 
-// One shared poll of the open questions. An answer removes its question from the poll at once.
+// One shared poll of the open questions.
 const OpenQuestionsContext = createContext<Polled<Question[]> | null>(null);
 
 export function OpenQuestionsProvider({ children }: { children: ReactNode }) {
