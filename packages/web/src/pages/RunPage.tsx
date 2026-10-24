@@ -1,7 +1,9 @@
+import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
 import type { Message, Question, Run } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
 import { PageBody } from "../components/PageBody.tsx";
+import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
@@ -12,16 +14,27 @@ type Entry = { kind: "message"; message: Message } | { kind: "question"; questio
 type Chat = { run: Run; entries: Entry[] };
 
 // One run as a chat: the agent's messages and its questions, oldest first.
+// The key makes a new chat for each run, so the chat of the last run does not show.
 export function RunPage() {
-  const client = useClient();
   const runId = useParams().id ?? "";
+  return <RunChat key={runId} runId={runId} />;
+}
+
+function RunChat({ runId }: { runId: string }) {
+  const client = useClient();
+  const openQuestions = useOpenQuestions();
   const state = usePolling(() => loadChat(client, runId), REFRESH_MS);
-  const answered = (q: Question) =>
+  // The question that the user answered last. Its card gets the focus.
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const answered = (q: Question) => {
     state.update((chat) => ({
       ...chat,
       entries: chat.entries.map((e) => (e.kind === "question" && e.question.id === q.id ? { ...e, question: q } : e)),
     }));
-  // PageBody shows the entries; the run goes above them in every loaded state.
+    openQuestions.update((list) => list.filter((o) => o.id !== q.id));
+    setFocusId(q.id);
+  };
+  // PageBody lists the entries. The run card goes above them once the chat loads.
   const entries = { ...state, data: state.data?.entries, update: () => {} };
   return (
     <PageBody
@@ -31,19 +44,21 @@ export function RunPage() {
       intro={state.data && <RunCard run={state.data.run} chatLink={false} />}
     >
       {(list) => (
-        <ol className="stack chat" aria-label="Chat">
-          {list.map((e) => (
-            <li key={e.kind === "message" ? e.message.id : e.question.id}>
-              {e.kind === "message" ? (
-                <AgentMessage message={e.message} />
-              ) : e.question.status === "open" ? (
-                <QuestionCard question={e.question} onAnswered={answered} />
-              ) : (
-                <AnsweredQuestion question={e.question} />
-              )}
-            </li>
-          ))}
-        </ol>
+        <div role="log" aria-label="Chat">
+          <ol className="stack chat">
+            {list.map((e) => (
+              <li key={e.kind === "message" ? e.message.id : e.question.id}>
+                {e.kind === "message" ? (
+                  <AgentMessage message={e.message} />
+                ) : e.question.status === "open" ? (
+                  <QuestionCard question={e.question} onAnswered={answered} />
+                ) : (
+                  <AnsweredQuestion question={e.question} focus={e.question.id === focusId} />
+                )}
+              </li>
+            ))}
+          </ol>
+        </div>
       )}
     </PageBody>
   );
@@ -79,11 +94,16 @@ function AgentMessage({ message }: { message: Message }) {
   );
 }
 
-function AnsweredQuestion({ question }: { question: Question }) {
+function AnsweredQuestion({ question, focus }: { question: Question; focus: boolean }) {
   const { answer } = question;
   const option = question.options.find((o) => o.key === answer?.optionKey);
+  const ref = useRef<HTMLElement>(null);
+  // The form goes away with the answer. The focus goes to the answered card, not to the body.
+  useEffect(() => {
+    if (focus) ref.current?.focus();
+  }, [focus]);
   return (
-    <article className="card" aria-label={question.question}>
+    <article ref={ref} className="card" aria-label={question.question} tabIndex={-1}>
       <p className="card-meta">
         <span className="badge badge-done">answered</span>
         {answer && <time dateTime={answer.answeredAt}>{formatDate(answer.answeredAt)}</time>}

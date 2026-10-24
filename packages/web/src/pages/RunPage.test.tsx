@@ -1,6 +1,9 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter, useNavigate } from "react-router";
 import { describe, expect, it } from "vitest";
+import { App } from "../App.tsx";
+import { ClientProvider } from "../client.tsx";
 import { message, question, run } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
@@ -32,7 +35,7 @@ describe("run chat", () => {
 
   it("marks the recommended option", async () => {
     chat(async () => [question({ recommendation: "linear" })]);
-    await screen.findByRole("list", { name: "Chat" });
+    await screen.findByRole("log", { name: "Chat" });
     expect(screen.getByRole("radio", { name: "Linear agent sessions Recommended" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "SQLite file" })).toBeInTheDocument();
   });
@@ -46,19 +49,49 @@ describe("run chat", () => {
           answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
         }),
     });
-    await screen.findByRole("list", { name: "Chat" });
+    await screen.findByRole("log", { name: "Chat" });
     const confirm = within(card()).getByRole("button", { name: "Confirm answer" });
     expect(confirm).toBeDisabled();
 
     await user.click(within(card()).getByRole("radio", { name: "Linear agent sessions" }));
     expect(client.questions.answer).not.toHaveBeenCalled();
 
-    client.questions.list.mockClear();
     await user.click(confirm);
     expect(client.questions.answer).toHaveBeenCalledWith("q1", { optionKey: "linear", text: null });
     await waitFor(() => expect(within(card()).queryByRole("radio")).not.toBeInTheDocument());
     expect(within(card()).getByText("answered")).toBeInTheDocument();
     expect(within(card()).getByText("Linear agent sessions")).toBeInTheDocument();
+    expect(card()).toHaveFocus();
+  });
+
+  it("removes the answered question from the open count at once", async () => {
+    const user = userEvent.setup();
+    chat(async () => [question()], {
+      open: async () => [question()],
+      answer: async () =>
+        question({
+          status: "answered",
+          answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+        }),
+    });
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(await within(nav).findByRole("link", { name: /^Inbox\s*1\s*open$/ })).toBeInTheDocument();
+    await screen.findByRole("log", { name: "Chat" });
+    await user.click(screen.getByRole("radio", { name: /SQLite file/ }));
+    await user.click(screen.getByRole("button", { name: "Confirm answer" }));
+    await waitFor(() => expect(within(card()).queryByRole("radio")).not.toBeInTheDocument());
+    expect(within(nav).getByRole("link", { name: /^Inbox$/ })).toBeInTheDocument();
+  });
+
+  it("does not move the focus to an answered question on load", async () => {
+    chat(async () => [
+      question({
+        status: "answered",
+        answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+      }),
+    ]);
+    await screen.findByRole("log", { name: "Chat" });
+    expect(card()).not.toHaveFocus();
   });
 
   it("sends a free-text answer", async () => {
@@ -70,7 +103,7 @@ describe("run chat", () => {
           answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
         }),
     });
-    await screen.findByRole("list", { name: "Chat" });
+    await screen.findByRole("log", { name: "Chat" });
     await user.click(screen.getByRole("radio", { name: "Write my own answer" }));
     const confirm = screen.getByRole("button", { name: "Confirm answer" });
     expect(confirm).toBeDisabled();
@@ -83,7 +116,7 @@ describe("run chat", () => {
   it("keeps the card and shows the error when the answer fails", async () => {
     const user = userEvent.setup();
     chat(async () => [question()], { answer: () => Promise.reject(new Error("HTTP 409")) });
-    await screen.findByRole("list", { name: "Chat" });
+    await screen.findByRole("log", { name: "Chat" });
     await user.click(screen.getByRole("radio", { name: /SQLite file/ }));
     await user.click(screen.getByRole("button", { name: "Confirm answer" }));
     expect(await within(card()).findByRole("alert")).toHaveTextContent("HTTP 409");
@@ -98,7 +131,10 @@ describe("run chat", () => {
       ],
     });
     expect(await screen.findByRole("heading", { name: "WT-12 run" })).toBeInTheDocument();
-    const items = within(await screen.findByRole("list", { name: "Chat" })).getAllByRole("article");
+    expect(client.runs.get).toHaveBeenCalledWith("r1");
+    const log = await screen.findByRole("log", { name: "Chat" });
+    expect(within(log).getByRole("list")).toBeInTheDocument();
+    const items = within(log).getAllByRole("article");
     const names = items.map((a) => a.getAttribute("aria-label") ?? a.querySelector("h2")?.textContent);
     expect(names).toEqual([
       "Agent message",
@@ -118,7 +154,7 @@ describe("run chat", () => {
         answer: { optionKey: "sqlite", text: "Keep it local.", answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
       }),
     ]);
-    await screen.findByRole("list", { name: "Chat" });
+    await screen.findByRole("log", { name: "Chat" });
     expect(within(card()).queryByRole("button")).not.toBeInTheDocument();
     expect(within(card()).getByText("SQLite file")).toBeInTheDocument();
     expect(within(card()).getByText("Keep it local.")).toBeInTheDocument();
@@ -130,6 +166,31 @@ describe("run chat", () => {
     expect(await screen.findByText("No messages yet.")).toBeInTheDocument();
     expect(screen.getByRole("article", { name: "WT-12 scoping" })).toHaveTextContent("queued");
     expect(client.sessions.messages).not.toHaveBeenCalled();
+  });
+
+  it("does not show the chat of the last run after a move to another run", async () => {
+    const user = userEvent.setup();
+    const second = run({ id: "r2", issue: "WT-13", status: "running", sessionId: "s2" });
+    const client = fakeClient({
+      getRun: async (id) => (id === "r1" ? withSession : second),
+      messages: async (sessionId) => (sessionId === "s1" ? [message({ text: "Chat of r1." })] : new Promise(() => {})),
+    });
+    function GoToR2() {
+      const navigate = useNavigate();
+      return <button onClick={() => navigate("/runs/r2")}>Go to r2</button>;
+    }
+    render(
+      <ClientProvider client={client}>
+        <MemoryRouter initialEntries={["/runs/r1"]}>
+          <App />
+          <GoToR2 />
+        </MemoryRouter>
+      </ClientProvider>,
+    );
+    expect(await screen.findByText("Chat of r1.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Go to r2" }));
+    expect(screen.queryByText("Chat of r1.")).not.toBeInTheDocument();
+    expect(client.runs.get).toHaveBeenCalledWith("r2");
   });
 
   it("shows the error state", async () => {
