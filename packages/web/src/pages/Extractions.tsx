@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Team, type Extraction } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -61,8 +61,16 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
   };
 
   const status = e.filing ? "filing" : e.status;
-  // A poll can show that another tab filed or dropped the extraction. Then the form closes.
   const fileable = e.status === "unfiled" && !e.filing;
+  // A poll can show that another tab filed or dropped the extraction. Then the form closes, the
+  // status element announces the new state, and the heading gets the focus. While this tab sends,
+  // send does these steps.
+  useEffect(() => {
+    if (!editing || fileable || sending) return;
+    setEditing(false);
+    setAnnouncement(`The extraction is ${status} in another tab.`);
+    heading.current?.focus();
+  }, [editing, fileable, sending, status]);
   return (
     <article className="card" aria-labelledby={`${id}-title`}>
       <p className="card-meta">

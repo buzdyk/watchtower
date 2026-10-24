@@ -392,6 +392,36 @@ describe("watch extractions", () => {
     const card = screen.getByRole("article", { name: "Retry the Linear sync" });
     expect(within(card).getByText("filing")).toBeInTheDocument();
     expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus();
+    expect(within(card).getByRole("status")).toHaveTextContent("The extraction is filing in another tab.");
+
+    // The extraction is unfiled again. The form does not open by itself.
+    list = [extraction({ id: "e1" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(within(card).getByRole("button", { name: "File" })).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "File to Linear" })).not.toBeInTheDocument();
+  });
+
+  it("does not name another tab when a poll shows the extraction as filing while this tab files it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let list = [extraction({ id: "e1" })];
+    let answer: (value: ReturnType<typeof extraction>) => void = () => {};
+    extractions(async () => list, {
+      fileExtraction: () => new Promise((resolve) => (answer = resolve)),
+    });
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(screen.getByRole("button", { name: "File" }));
+    await user.click(screen.getByRole("button", { name: "File to Linear" }));
+    const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+
+    list = [extraction({ id: "e1", filing: true })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(within(card).getByRole("status")).toBeEmptyDOMElement();
+
+    await act(async () => answer(extraction({ id: "e1", filing: true })));
+    expect(within(card).getByRole("status")).toHaveTextContent(/^The extraction is filing\.$/);
+    expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus();
   });
 
   it("drops an extraction: the count goes down by one", async () => {
