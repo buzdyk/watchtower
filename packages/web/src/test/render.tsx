@@ -23,6 +23,8 @@ export function fakeClient(overrides: {
   // Every question, for a list without a status. Defaults to the open and the answered ones.
   all?: () => Promise<Question[]>;
   ofSession?: WebClient["questions"]["list"];
+  // The questions of a list with an issue. Without it, such a list gives the open or the answered ones.
+  ofIssue?: WebClient["questions"]["list"];
   sightings?: () => Promise<Sighting[]>;
   decide?: WebClient["sightings"]["decide"];
   // Defaults to a 404: the issue has no draft.
@@ -34,6 +36,7 @@ export function fakeClient(overrides: {
     questions: {
       list: vi.fn<WebClient["questions"]["list"]>(async (params = {}) => {
         if (params.sessionId) return (overrides.ofSession ?? (() => Promise.resolve([])))(params);
+        if (params.issue && overrides.ofIssue) return overrides.ofIssue(params);
         if (params.status === "answered") return answered();
         if (params.status === "open") return open();
         return overrides.all ? overrides.all() : [...(await open()), ...(await answered())];

@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useNavigate } from "react-router";
+import { ApiRequestError } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
@@ -507,17 +508,22 @@ describe("watch draft", () => {
     const client = drafted({
       getDraft: async () => epic,
       ofSession: async () => [question({ question: "Which store holds agent messages?" })],
+      ofIssue: async () => [
+        question({ id: "q2", sessionId: null, question: "Who owns the sync?", createdAt: "2026-10-20T08:00:00.000Z" }),
+        question({ question: "Which store holds agent messages?" }),
+      ],
     });
     await user.click(await screen.findByRole("tab", { name: "Draft" }));
     const panel = screen.getByRole("tabpanel", { name: "Draft" });
     await within(panel).findByRole("region", { name: "Parent" });
     expect(client.drafts.get).toHaveBeenCalledWith("WT-12");
     expect(client.questions.list).toHaveBeenCalledWith({ sessionId: "s1", status: "open" });
+    expect(client.questions.list).toHaveBeenCalledWith({ issue: "WT-12", status: "open" });
 
     const parent = within(panel).getByRole("region", { name: "Parent" });
     expect(within(parent).getByRole("article", { name: "Store the runs" })).toHaveTextContent("update");
 
-    const children = within(within(panel).getByRole("list", { name: "Children" })).getAllByRole("article");
+    const children = within(within(panel).getByRole("region", { name: "Children" })).getAllByRole("article");
     expect(children).toHaveLength(2);
     const [created, canceled] = children as [HTMLElement, HTMLElement];
     expect(within(created).getByRole("heading", { name: "Retry the sync" })).toBeInTheDocument();
@@ -530,8 +536,33 @@ describe("watch draft", () => {
     expect(within(canceled).getByText("cancel")).toBeInTheDocument();
     expect(within(canceled).getByRole("heading", { name: "Old child" })).toBeInTheDocument();
 
-    const questions = within(panel).getByRole("list", { name: "Open questions" });
-    expect(within(questions).getByRole("listitem")).toHaveTextContent("Which store holds agent messages?");
+    const questions = within(panel).getByRole("region", { name: "Open questions" });
+    expect(within(questions).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Who owns the sync?",
+      "Which store holds agent messages?",
+    ]);
+  });
+
+  it("names each section by its heading only", async () => {
+    const user = userEvent.setup();
+    drafted({ getDraft: async () => epic });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const panel = screen.getByRole("tabpanel", { name: "Draft" });
+    for (const name of ["Open questions", "Parent", "Children"]) {
+      const region = await within(panel).findByRole("region", { name });
+      expect(region).not.toHaveAttribute("aria-label");
+      expect(within(region).getByRole("heading", { level: 2 }).id).toBe(region.getAttribute("aria-labelledby"));
+      expect(within(region).queryByRole("list", { name })).toBeNull();
+    }
+  });
+
+  it("says session done when the draft is complete", async () => {
+    const user = userEvent.setup();
+    drafted({ getDraft: async () => draft({ completedAt: "2026-10-20T11:00:00.000Z" }) });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const panel = screen.getByRole("tabpanel", { name: "Draft" });
+    expect(await within(panel).findByText("session done")).toBeVisible();
+    expect(within(panel).queryByText("complete")).toBeNull();
   });
 
   it("shows the diff from previous to markdown, and the markdown of a new doc", async () => {
@@ -540,15 +571,50 @@ describe("watch draft", () => {
     await user.click(await screen.findByRole("tab", { name: "Draft" }));
     const panel = screen.getByRole("tabpanel", { name: "Draft" });
     const parent = await within(panel).findByRole("region", { name: "Parent" });
-    const diff = parent.querySelector("pre.diff")!;
-    expect(diff).toHaveAccessibleName("Changes");
-    expect([...diff.querySelectorAll("del")].map((d) => d.textContent)).toEqual(["- Store runs."]);
-    expect([...diff.querySelectorAll("ins")].map((d) => d.textContent)).toEqual(["+ Store the runs."]);
+    const diff = within(parent).getByRole("figure", { name: "Changes in the last turn" });
+    expect(within(diff).getByText("Changes in the last turn")).toBeVisible();
+    expect(within(diff).getByRole("deletion")).toHaveTextContent("- Store runs.");
+    expect(within(diff).getByRole("insertion")).toHaveTextContent("+ Store the runs.");
     expect(diff).toHaveTextContent("## What");
 
     const created = within(panel).getByRole("article", { name: "Retry the sync" });
-    expect(created.querySelector("pre.diff")).toBeNull();
-    expect(created.querySelector("pre")).toHaveTextContent("## What Retry.");
+    expect(within(created).queryByRole("figure")).toBeNull();
+    expect(within(created).getByText(/## What\s+Retry\./)).toBeVisible();
+  });
+
+  it("shows no diff when only a newline at the end changed", async () => {
+    const user = userEvent.setup();
+    const doc = draftDoc({ previous: "## What\nStore the runs.\n", markdown: "## What\nStore the runs." });
+    drafted({ getDraft: async () => draft({ docs: [doc] }) });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const parent = await within(screen.getByRole("tabpanel", { name: "Draft" })).findByRole("region", { name: "Parent" });
+    expect(within(parent).queryByRole("figure")).toBeNull();
+    expect(within(parent).getByText(/## What\s+Store the runs\./)).toBeVisible();
+  });
+
+  it("marks the tab when the draft could not load", async () => {
+    drafted({ getDraft: () => Promise.reject(new Error("the API is down")) });
+    expect(await screen.findByRole("tab", { name: /^Draft\s*could not load$/ })).toBeInTheDocument();
+  });
+
+  it("keeps showing no draft when a refresh fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = false;
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    drafted({
+      getDraft: () =>
+        fail
+          ? Promise.reject(new Error("the API is down"))
+          : Promise.reject(new ApiRequestError(404, { error: "draft not found" })),
+    });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const panel = screen.getByRole("tabpanel", { name: "Draft" });
+    expect(await within(panel).findByText("No draft yet. A scoping run on the issue writes it.")).toBeVisible();
+    fail = true;
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(within(panel).getByRole("alert")).toHaveTextContent("Could not refresh. Showing the last data.");
+    expect(within(panel).getByText("No draft yet. A scoping run on the issue writes it.")).toBeVisible();
+    expect(tab("Draft")).toHaveAccessibleName("Draft");
   });
 
   it("says when the issue has no draft yet", async () => {

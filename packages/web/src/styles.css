@@ -701,6 +701,15 @@ button.secondary:disabled {
   border-radius: 8px;
 }
 
+.diff-figure {
+  margin: var(--space-3) 0 0;
+}
+
+.diff-caption {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
 /* One block for each line. An empty line keeps its height. */
 .diff > * {
   display: block;

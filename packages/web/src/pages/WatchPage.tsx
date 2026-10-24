@@ -62,6 +62,8 @@ function WatchChat({ watchId }: { watchId: string }) {
   const state = usePolling(() => loadChat(client, watchId), REFRESH_MS);
   const extractions = usePolling(() => client.watches.extractions(watchId), REFRESH_MS);
   const [tab, setTab] = useState<Tab>("chat");
+  // True when the draft could not load and no earlier load gave a draft.
+  const [draftFailed, setDraftFailed] = useState(false);
   // The question that the user answered last. Its card gets the focus.
   const [focusId, setFocusId] = useState<string | null>(null);
   const answered = (q: Question) => {
@@ -92,21 +94,23 @@ function WatchChat({ watchId }: { watchId: string }) {
             </>
           )}
           {/* With no count, the tab looks the same as a watch with no unfiled extractions. */}
-          {!extractions.data && extractions.error && (
-            <>
-              {" "}
-              <span className="count count-error">
-                <span aria-hidden="true">!</span>
-                <span className="visually-hidden">could not load</span>
-              </span>
-            </>
-          )}
+          {!extractions.data && extractions.error && <FailedMark />}
         </>
       ),
     },
   ];
   const issue = state.data?.watch.issue ?? null;
-  if (issue) tabs.push({ key: "draft", label: "Draft" });
+  if (issue) {
+    tabs.push({
+      key: "draft",
+      label: (
+        <>
+          Draft
+          {draftFailed && <FailedMark />}
+        </>
+      ),
+    });
+  }
   // Left and right arrows move between the tabs, and wrap at the ends.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -164,17 +168,33 @@ function WatchChat({ watchId }: { watchId: string }) {
       </div>
       {issue && (
         <div id={`${id}-draft`} role="tabpanel" aria-labelledby={`${id}-draft-tab`} hidden={tab !== "draft"}>
-          <DraftTab issue={issue} />
+          <DraftTab issue={issue} onFailed={setDraftFailed} />
         </div>
       )}
     </section>
   );
 }
 
+// The mark on a tab whose data could not load.
+function FailedMark() {
+  return (
+    <>
+      {" "}
+      <span className="count count-error">
+        <span aria-hidden="true">!</span>
+        <span className="visually-hidden">could not load</span>
+      </span>
+    </>
+  );
+}
+
 // Mounted once the issue of the watch is known, so the first load already asks for its draft.
-function DraftTab({ issue }: { issue: string }) {
+// onFailed gets true when the draft could not load and no earlier load gave a draft.
+function DraftTab({ issue, onFailed }: { issue: string; onFailed: (failed: boolean) => void }) {
   const client = useClient();
   const draft = usePolling(() => loadDraft(client, issue), REFRESH_MS);
+  const failed = draft.data === undefined && draft.error !== undefined;
+  useEffect(() => onFailed(failed), [failed, onFailed]);
   return (
     <>
       <LoadState state={draft} />
@@ -188,7 +208,7 @@ function LoadState({ state: { data, error, loading } }: { state: Pick<Polled<unk
   if (!error) return null;
   return (
     <p className="state state-error" role="alert">
-      {data ? "Could not refresh. Showing the last data." : `Could not load: ${error.message}`}
+      {data !== undefined ? "Could not refresh. Showing the last data." : `Could not load: ${error.message}`}
     </p>
   );
 }
