@@ -114,7 +114,7 @@ export function createRunner({
       }
       if (issue && epic) await client.drafts.open(issue, { sessionId: session.id, members: epic });
     } catch (err) {
-      // The session does not start. The caller fails the run with the same error.
+      // The session does not start.
       await client.sessions
         .update(session.id, { status: "failed", summary: message(err) })
         .catch((e) => log(`session ${session.id}: ${e}`));

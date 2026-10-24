@@ -179,7 +179,6 @@ export function draftRoutes(db: Db) {
       });
       return c.json(draft satisfies ScopingDraft);
     })
-    // Sets completedAt of the draft.
     .post("/:root/complete", async (c) => {
       const root = rootParam(c.req.param("root"));
       const { sessionId } = await readBody(c, DraftSession);

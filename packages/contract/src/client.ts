@@ -169,7 +169,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Drops a proposed child.
       drop: (root: string, ref: string, input: s.DraftSession) =>
         call("DELETE", `/drafts/${id(root)}/docs/${id(ref)}`, s.ScopingDraft, input),
-      // Sets completedAt when the scoping session ends done.
+      // Sets completedAt of the draft.
       complete: (root: string, input: s.DraftSession) =>
         call("POST", `/drafts/${id(root)}/complete`, s.ScopingDraft, input),
     },
