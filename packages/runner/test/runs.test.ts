@@ -513,8 +513,12 @@ describe("scoping sessions", () => {
     await runner.idle();
     expect(fake.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-12" });
     const prompt = calls[0]!.prompt;
+    expect(prompt).toContain("The user has not answered these questions yet. Do not decide them.");
     expect(prompt).toContain(
-      "The user has not answered these questions yet. Do not decide them. Put them under Open in the spec.",
+      "If an open question is a narrow pick that does not change what gets built, put it under Open in the spec.",
+    );
+    expect(prompt).toContain(
+      "If an open question changes what gets built, do not call write_spec. End the session, and name the open questions that stop the spec.",
     );
     expect(prompt).toContain(["- Question: Which port?", "  Option a: SQLite", "  Option b: Postgres"].join("\n"));
     expect(prompt).not.toContain("Asked by a session?");

@@ -106,14 +106,16 @@ function answersSection(answers: Question[]): string[] {
   return ["Answered questions on this issue. Use the answers. Do not ask these questions again.", "", ...items, ""];
 }
 
-// The user has not answered these questions. A later answer makes no wakeup, so the spec must not decide them.
+// A later answer makes no wakeup, and write_spec moves the issue to Todo, so a question that changes the build stops the spec.
 function openSection(open: Question[]): string[] {
   if (!open.length) return [];
   const items = open.map((q) =>
     [`- Question: ${q.question}`, ...q.options.map((o) => `  Option ${o.key}: ${o.label}`)].join("\n"),
   );
   return [
-    "Open questions on this issue. The user has not answered these questions yet. Do not decide them. Put them under Open in the spec.",
+    "Open questions on this issue. The user has not answered these questions yet. Do not decide them.",
+    "If an open question is a narrow pick that does not change what gets built, put it under Open in the spec.",
+    "If an open question changes what gets built, do not call write_spec. End the session, and name the open questions that stop the spec.",
     "",
     ...items,
     "",
