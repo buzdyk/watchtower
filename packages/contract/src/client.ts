@@ -123,6 +123,13 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
     },
+    issues: {
+      // Writes the issues that are new or have a newer updatedAt, and returns the rows it wrote.
+      upsert: (issues: s.UpsertIssue[]) => call("PUT", "/issues", z.array(s.Issue), issues),
+      list: (params: { status?: string } = {}) => call("GET", `/issues${query(params)}`, z.array(s.Issue)),
+      // Only the cursor of the sync, so that the runner does not get every row on each sync.
+      cursor: () => call("GET", "/issues/cursor", s.IssueCursor),
+    },
     wakeups: {
       pending: () => call("GET", "/wakeups", z.array(s.Wakeup)),
       ack: (wakeupId: string) => call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup),

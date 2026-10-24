@@ -14,6 +14,7 @@ import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import { issuePrompt, resumePrompt, systemAppend } from "./prompts.ts";
 import { SECRETS, sessionEnv } from "./session-env.ts";
 import { WRITE_SPEC } from "./scoping-tools.ts";
+import { createSync } from "./sync.ts";
 import { ASK_QUESTION, createToolset } from "./tools.ts";
 import type { WorktreePort } from "./worktree.ts";
 
@@ -38,6 +39,9 @@ export type RunnerDeps = {
   toolset?: typeof createToolset;
   heartbeatMs?: number;
   pollMs?: number;
+  // The least time between two syncs of the Linear issues. A tick of the serve loop starts a sync
+  // when this time has passed since the last one started.
+  syncMs?: number;
   log?: (message: string) => void;
 };
 
@@ -78,6 +82,7 @@ export function createRunner({
   toolset = createToolset,
   heartbeatMs = 30_000,
   pollMs = 5_000,
+  syncMs = 60_000,
   log = console.error,
 }: RunnerDeps) {
   const active = new Map<string, Promise<Outcome>>();
@@ -88,6 +93,11 @@ export function createRunner({
   const sessionRuns = new Map<string, SessionRun>();
   // One connection to the Linear MCP server for all the sessions.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
+  const issueSync = createSync({ client, linear });
+  // stop() aborts it, so that the sync does not wait for Linear.
+  const syncStop = new AbortController();
+  let syncing: Promise<void> | undefined;
+  let lastSyncAt = -Infinity;
 
   async function startSession({ issue, kind, prompt, cwd, run: r }: StartInput): Promise<Outcome> {
     const session = await client.sessions.create({ issue, kind, worktree: cwd });
@@ -358,8 +368,22 @@ export function createRunner({
     }
   }
 
+  // Starts a sync of the Linear issues in the background, so that a slow or failed Linear call does
+  // not stop the wakeups and the runs. At most one sync at a time.
+  function syncIssues(): void {
+    if (syncing || syncStop.signal.aborted || Date.now() - lastSyncAt < syncMs) return;
+    lastSyncAt = Date.now();
+    syncing = issueSync
+      .sync(syncStop.signal)
+      .catch((err) => {
+        if (!syncStop.signal.aborted) log(`sync: ${err}`);
+      })
+      .finally(() => (syncing = undefined));
+  }
+
   async function serve(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
+      syncIssues();
       await poll().catch((err) => log(`poll: ${err}`));
       if (!signal.aborted) await claim().catch((err) => log(`claim: ${err}`));
       await sleep(pollMs, signal);
@@ -374,7 +398,8 @@ export function createRunner({
 
   async function stop(): Promise<void> {
     for (const controller of controllers) controller.abort();
-    await idle();
+    syncStop.abort();
+    await Promise.all([idle(), syncing]);
   }
 
   return { startSession, poll, claim, serve, idle, stop };

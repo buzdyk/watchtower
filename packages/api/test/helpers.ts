@@ -1,4 +1,4 @@
-import { createClient } from "@watchtower/contract";
+import { createClient, type UpsertIssue } from "@watchtower/contract";
 import { createApp } from "../src/app.ts";
 import { openDb } from "../src/db/index.ts";
 
@@ -64,3 +64,17 @@ export const answerInput = (authorSessionId: string) => ({
 });
 
 export const runInput = { issue: "WT-1" } as const;
+
+export const issueInput = (over: Partial<UpsertIssue> = {}): UpsertIssue => ({
+  key: "WT-1",
+  team: "WT",
+  title: "Sync the issues",
+  status: "Todo",
+  parent: null,
+  labels: [],
+  description: "Keep a copy.",
+  prs: [],
+  closedAt: null,
+  updatedAt: "2026-10-01T00:00:00.000Z",
+  ...over,
+});

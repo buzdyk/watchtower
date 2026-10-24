@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { index, integer, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type {
   Finding,
+  IssuePr,
   QuestionOption,
   QuestionStatus,
   RunKind,
@@ -9,6 +10,7 @@ import type {
   SessionKind,
   SessionStatus,
   Severity,
+  Team,
   Triage,
   WakeupReason,
 } from "@watchtower/contract";
@@ -163,4 +165,23 @@ export const runs = sqliteTable(
       .on(t.issue)
       .where(sql`${t.status} in ('queued', 'running')`),
   ],
+);
+
+// A copy of each Linear issue of the teams.
+export const issues = sqliteTable(
+  "issues",
+  {
+    key: text("key").primaryKey(),
+    team: text("team").$type<Team>().notNull(),
+    title: text("title").notNull(),
+    status: text("status").notNull(),
+    parent: text("parent"),
+    labels: text("labels", { mode: "json" }).$type<string[]>().notNull(),
+    description: text("description").notNull(),
+    prs: text("prs", { mode: "json" }).$type<IssuePr[]>().notNull(),
+    closedAt: text("closed_at"),
+    updatedAt: text("updated_at").notNull(),
+    syncedAt: text("synced_at").notNull(),
+  },
+  (t) => [index("issues_status_idx").on(t.status), index("issues_updated_at_idx").on(t.updatedAt)],
 );

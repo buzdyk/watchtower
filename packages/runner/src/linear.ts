@@ -1,4 +1,5 @@
-import { LinearClient } from "@linear/sdk";
+import { LinearClient, LinearGraphQLClient } from "@linear/sdk";
+import { Team, type UpsertIssue } from "@watchtower/contract";
 
 export type LinearIssue = {
   key: string;
@@ -10,7 +11,22 @@ export type LinearIssue = {
   branch: string;
 };
 
+// One page of the issues of the teams, in no fixed order.
+export type IssuePage = { issues: UpsertIssue[]; next: string | null };
+
+export type ListIssuesInput = {
+  teams: readonly Team[];
+  // Only the issues with this updatedAt or a later one. Null: all the issues.
+  updatedSince: string | null;
+  // The cursor of the page to get. Null: the first page.
+  after: string | null;
+  // When it aborts, the request stops.
+  signal?: AbortSignal;
+};
+
 export type LinearPort = {
+  // All the issues of the teams, in all statuses and archived ones too, but not deleted ones.
+  listIssues: (input: ListIssuesInput) => Promise<IssuePage>;
   getIssue: (key: string) => Promise<LinearIssue>;
   // Moves the issue to the workflow state of its team with this name.
   setStatus: (key: string, stateName: string) => Promise<void>;
@@ -19,7 +35,78 @@ export type LinearPort = {
   setDescription: (key: string, markdown: string) => Promise<void>;
 };
 
-export function createLinear(apiKey: string): LinearPort {
+// One query for each page. The lazy fields of the SDK models would make a request for each issue.
+const ISSUES_QUERY = `
+  query WatchtowerIssues($filter: IssueFilter!, $after: String) {
+    issues(filter: $filter, after: $after, first: 50, orderBy: updatedAt, includeArchived: true) {
+      nodes {
+        identifier
+        previousIdentifiers
+        title
+        description
+        updatedAt
+        completedAt
+        canceledAt
+        trashed
+        team { key }
+        state { name }
+        parent { identifier }
+        labels(first: 50) { nodes { name } }
+        attachments(first: 50) { nodes { url title } }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+`;
+
+type IssueNode = {
+  identifier: string;
+  previousIdentifiers: string[];
+  title: string;
+  description: string | null;
+  updatedAt: string;
+  completedAt: string | null;
+  canceledAt: string | null;
+  // Linear archives a deleted issue and sets trashed.
+  trashed: boolean | null;
+  team: { key: string };
+  state: { name: string } | null;
+  parent: { identifier: string } | null;
+  labels: { nodes: { name: string }[] };
+  attachments: { nodes: { url: string; title: string }[] };
+};
+
+type IssuesData = {
+  issues: { nodes: IssueNode[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
+};
+
+const GITHUB_PR = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
+
+// A key of an issue of a team that Watch Tower stores. The API rejects a chunk that has a key of
+// another team with a digit in it, for example AB2-3. No row of another team exists, so toIssue
+// drops these keys.
+const TEAM_KEY = new RegExp(`^(${Team.options.join("|")})-\\d+$`);
+
+export function toIssue(node: IssueNode): UpsertIssue {
+  const parent = node.parent?.identifier ?? null;
+  return {
+    key: node.identifier,
+    previousKeys: node.previousIdentifiers.filter((k) => TEAM_KEY.test(k)),
+    team: node.team.key as Team,
+    title: node.title,
+    status: node.state?.name ?? "",
+    // A parent in another team is not stored.
+    parent: parent && TEAM_KEY.test(parent) ? parent : null,
+    labels: node.labels.nodes.map((l) => l.name),
+    description: node.description ?? "",
+    prs: node.attachments.nodes.filter((a) => GITHUB_PR.test(a.url)).map((a) => ({ url: a.url, title: a.title })),
+    closedAt: node.completedAt ?? node.canceledAt ?? null,
+    updatedAt: node.updatedAt,
+  };
+}
+
+// timeout: the most milliseconds for one page of listIssues.
+export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: number } = {}): LinearPort {
   const sdk = new LinearClient({ apiKey });
 
   async function issue(key: string) {
@@ -31,6 +118,29 @@ export function createLinear(apiKey: string): LinearPort {
   }
 
   return {
+    async listIssues({ teams, updatedSince, after, signal }) {
+      const filter = {
+        team: { key: { in: teams } },
+        ...(updatedSince ? { updatedAt: { gte: updatedSince } } : {}),
+      };
+      const timeoutSignal = AbortSignal.timeout(timeout);
+      // The SDK has no signal for one request. A client for each request gets the signal.
+      const client = new LinearGraphQLClient(sdk.options.apiUrl, {
+        headers: sdk.options.headers,
+        signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
+      });
+      let res;
+      try {
+        res = await client.rawRequest<IssuesData, Record<string, unknown>>(ISSUES_QUERY, { filter, after });
+      } catch (err) {
+        throw new Error(`Linear could not list the issues: ${err instanceof Error ? err.message : err}`);
+      }
+      if (!res.data) throw new Error("Linear sent no issues.");
+      const { nodes, pageInfo } = res.data.issues;
+      const kept = nodes.filter((n) => !n.trashed);
+      return { issues: kept.map(toIssue), next: pageInfo.hasNextPage ? pageInfo.endCursor : null };
+    },
+
     async getIssue(key) {
       const found = await issue(key);
       const [state, team] = await Promise.all([found.state, found.team]);

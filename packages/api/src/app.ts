@@ -3,6 +3,7 @@ import { bearerAuth } from "./auth.ts";
 import type { Db } from "./db/index.ts";
 import { HttpError } from "./http.ts";
 import { findingRoutes } from "./routes/findings.ts";
+import { issueRoutes } from "./routes/issues.ts";
 import { questionRoutes } from "./routes/questions.ts";
 import { reviewRoutes } from "./routes/reviews.ts";
 import { runRoutes } from "./routes/runs.ts";
@@ -24,6 +25,7 @@ export function createApp({ db, token }: AppOptions) {
   app.route("/findings", findingRoutes(db));
   app.route("/wakeups", wakeupRoutes(db));
   app.route("/runs", runRoutes(db));
+  app.route("/issues", issueRoutes(db));
 
   app.notFound((c) => c.json({ error: "not found" }, 404));
   app.onError((err, c) => {

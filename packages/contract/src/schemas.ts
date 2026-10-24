@@ -279,6 +279,45 @@ export const UpdateRun = z
   })
   .partial();
 
+// --- Issues ----------------------------------------------------------------
+
+export const Team = z.enum(["NS", "WT"]);
+
+export const IssuePr = z.object({ url: z.string().url(), title: z.string() });
+
+// A copy of a Linear issue. Linear stays the source of truth.
+export const Issue = z.object({
+  key: IssueKey,
+  team: Team,
+  title: z.string(),
+  // The name of the workflow state, for example "Todo".
+  status: z.string(),
+  parent: IssueKey.nullable(),
+  labels: z.array(z.string()),
+  description: z.string(),
+  // The GitHub PR links of the issue.
+  prs: z.array(IssuePr),
+  // When the issue was completed or canceled.
+  closedAt: Timestamp.nullable(),
+  // The updatedAt of the issue in Linear.
+  updatedAt: Timestamp,
+  // When the API last wrote the row.
+  syncedAt: Timestamp,
+});
+
+// The API sets syncedAt.
+export const UpsertIssue = Issue.omit({ syncedAt: true }).extend({
+  // The keys the issue had before it moved to another team. The API deletes their rows and does not
+  // store these keys.
+  previousKeys: z.array(IssueKey).default([]),
+});
+
+export const UpsertIssues = z.array(UpsertIssue);
+
+// Where the sync continues: the highest stored updatedAt, and the keys of the issues with that
+// updatedAt. Null and no keys when no issue is stored.
+export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(IssueKey) });
+
 // --- Errors ------------------------------------------------------------------
 
 export const ApiError = z.object({
@@ -316,4 +355,9 @@ export type RunKind = z.infer<typeof RunKind>;
 export type RunStatus = z.infer<typeof RunStatus>;
 export type CreateRun = z.input<typeof CreateRun>;
 export type UpdateRun = z.input<typeof UpdateRun>;
+export type Team = z.infer<typeof Team>;
+export type IssuePr = z.infer<typeof IssuePr>;
+export type Issue = z.infer<typeof Issue>;
+export type UpsertIssue = z.input<typeof UpsertIssue>;
+export type IssueCursor = z.infer<typeof IssueCursor>;
 export type ApiError = z.infer<typeof ApiError>;

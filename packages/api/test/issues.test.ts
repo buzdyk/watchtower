@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import { issueInput, setup } from "./helpers.ts";
+
+describe("issues", () => {
+  it("stores every issue, open or closed, and lists them by status", async () => {
+    const { client } = setup();
+    const open = issueInput({ key: "WT-1" });
+    const done = issueInput({
+      key: "NS-2",
+      team: "NS",
+      status: "Done",
+      parent: "NS-1",
+      labels: ["api"],
+      prs: [{ url: "https://github.com/buzdyk/nestscout/pull/4", title: "NS-2: Add the route" }],
+      closedAt: "2026-10-02T00:00:00.000Z",
+    });
+    const duplicate = issueInput({ key: "WT-3", status: "Duplicate", closedAt: "2026-10-03T00:00:00.000Z" });
+
+    const written = await client.issues.upsert([open, done, duplicate]);
+    expect(written.map((i) => i.key)).toEqual(["WT-1", "NS-2", "WT-3"]);
+
+    const all = await client.issues.list();
+    expect(all).toHaveLength(3);
+    const [stored] = await client.issues.list({ status: "Done" });
+    expect(stored).toEqual({ ...done, syncedAt: expect.any(String) });
+    expect((await client.issues.list({ status: "Duplicate" }))[0]?.closedAt).toBe("2026-10-03T00:00:00.000Z");
+  });
+
+  it("writes an issue again when its updatedAt is newer", async () => {
+    const { client } = setup();
+    await client.issues.upsert([issueInput()]);
+    const changed = issueInput({ description: "New text.", updatedAt: "2026-10-05T00:00:00.000Z" });
+
+    expect(await client.issues.upsert([changed])).toHaveLength(1);
+    const [stored] = await client.issues.list();
+    expect(stored).toMatchObject({ description: "New text.", updatedAt: "2026-10-05T00:00:00.000Z" });
+  });
+
+  it("does not write an issue with the same or an older updatedAt", async () => {
+    const { client } = setup();
+    const [first] = await client.issues.upsert([issueInput()]);
+
+    const same = issueInput({ title: "Same time" });
+    const older = issueInput({ title: "Older", updatedAt: "2026-09-01T00:00:00.000Z" });
+    expect(await client.issues.upsert([same, older])).toEqual([]);
+    expect(await client.issues.list()).toEqual([first]);
+  });
+
+  it("compares timestamps in time order whatever their format", async () => {
+    const { client } = setup();
+    await client.issues.upsert([issueInput({ updatedAt: "2026-10-01T00:00:00.500Z" })]);
+    expect(await client.issues.upsert([issueInput({ updatedAt: "2026-10-01T00:00:00Z" })])).toEqual([]);
+    const [stored] = await client.issues.upsert([issueInput({ updatedAt: "2026-10-01T00:00:01Z" })]);
+    expect(stored?.updatedAt).toBe("2026-10-01T00:00:01.000Z");
+  });
+
+  it("replaces the row of an issue that moved to another team", async () => {
+    const { client } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-5" }), issueInput({ key: "WT-6", parent: "WT-5" })]);
+    const moved = issueInput({
+      key: "NS-12",
+      team: "NS",
+      previousKeys: ["WT-5"],
+      updatedAt: "2026-10-02T00:00:00.000Z",
+    });
+
+    const [written] = await client.issues.upsert([moved]);
+    expect(written).not.toHaveProperty("previousKeys");
+    const rows = await client.issues.list({ status: "Todo" });
+    expect(rows.map((i) => i.key)).toEqual(["NS-12", "WT-6"]);
+    expect(rows.find((i) => i.key === "WT-6")?.parent).toBe("NS-12");
+  });
+
+  it("keeps the row of an issue that moved back to its team when it did not change", async () => {
+    const { client } = setup();
+    const [first] = await client.issues.upsert([issueInput({ key: "WT-5" })]);
+    const back = issueInput({ key: "WT-5", title: "Same time", previousKeys: ["WT-5", "NS-12"] });
+
+    expect(await client.issues.upsert([back])).toEqual([]);
+    expect(await client.issues.list()).toEqual([first]);
+  });
+
+  it("gives no cursor when no issue is stored", async () => {
+    const { client } = setup();
+    expect(await client.issues.cursor()).toEqual({ at: null, keys: [] });
+  });
+
+  it("gives the highest stored updatedAt as the cursor, with the keys of the issues at it", async () => {
+    const { client } = setup();
+    await client.issues.upsert([
+      issueInput({ key: "WT-1", updatedAt: "2026-10-01T00:00:00.000Z" }),
+      issueInput({ key: "WT-9", updatedAt: "2026-10-05T00:00:00Z" }),
+      issueInput({ key: "NS-2", team: "NS", updatedAt: "2026-10-05T00:00:00.000Z" }),
+      issueInput({ key: "WT-3", updatedAt: "2026-10-04T23:59:59.999Z" }),
+    ]);
+    expect(await client.issues.cursor()).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["NS-2", "WT-9"] });
+  });
+
+  it("rejects an issue of another team", async () => {
+    const { call } = setup();
+    const res = await call("PUT", "/issues", [{ ...issueInput(), key: "XX-1", team: "XX" }]);
+    expect(res.status).toBe(400);
+  });
+});

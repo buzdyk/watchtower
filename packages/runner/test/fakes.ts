@@ -1,7 +1,7 @@
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { Client, Question, Review, Run, Session, Wakeup } from "@watchtower/contract";
+import type { Client, Issue, IssueCursor, Question, Review, Run, Session, UpsertIssue, Wakeup } from "@watchtower/contract";
 import { vi } from "vitest";
-import type { LinearIssue } from "../src/linear.ts";
+import type { IssuePage, LinearIssue, ListIssuesInput } from "../src/linear.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
@@ -116,6 +116,7 @@ export function issue(over: Partial<LinearIssue> = {}): LinearIssue {
 
 export function fakeLinear(found: LinearIssue = issue()) {
   return {
+    listIssues: vi.fn(async (_input: ListIssuesInput): Promise<IssuePage> => ({ issues: [], next: null })),
     getIssue: vi.fn(async (_key: string) => found),
     setStatus: vi.fn(async (_key: string, _state: string) => {}),
     comment: vi.fn(async (_key: string, _body: string) => {}),
@@ -183,6 +184,10 @@ export function fakeClient() {
       list: vi.fn(async (): Promise<Run[]> => []),
       claim: vi.fn(async (): Promise<Run | null> => null),
       update: vi.fn(async (_id: string, _input: unknown) => run()),
+    },
+    issues: {
+      upsert: vi.fn(async (issues: UpsertIssue[]): Promise<Issue[]> => issues.map((i) => ({ ...i, syncedAt: now }))),
+      cursor: vi.fn(async (): Promise<IssueCursor> => ({ at: null, keys: [] })),
     },
     wakeups: {
       pending: vi.fn(async (): Promise<Wakeup[]> => []),

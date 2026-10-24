@@ -1,0 +1,357 @@
+import { UpsertIssue, type Client, type Issue, type IssueCursor } from "@watchtower/contract";
+import { describe, expect, it, vi } from "vitest";
+import { toIssue, type ListIssuesInput } from "../src/linear.ts";
+import { createRunner } from "../src/runner.ts";
+import { createSync } from "../src/sync.ts";
+import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeWorktrees } from "./fakes.ts";
+
+function linearIssue(over: Partial<UpsertIssue> = {}): UpsertIssue {
+  return {
+    key: "WT-1",
+    team: "WT",
+    title: "Sync the issues",
+    status: "Todo",
+    parent: null,
+    labels: [],
+    description: "Keep a copy.",
+    prs: [],
+    closedAt: null,
+    updatedAt: "2026-10-01T00:00:00.000Z",
+    ...over,
+  };
+}
+
+// A stand-in for Linear: the issues of the teams, two on each page, with the updatedAt filter.
+function fakeLinearIssues(issues: UpsertIssue[]) {
+  const state = { issues };
+  const listIssues = vi.fn(async ({ teams, updatedSince, after }: ListIssuesInput) => {
+    const matching = state.issues.filter(
+      (i) => teams.includes(i.team) && (!updatedSince || Date.parse(i.updatedAt) >= Date.parse(updatedSince)),
+    );
+    const start = after ? Number(after) : 0;
+    const next = start + 2 < matching.length ? String(start + 2) : null;
+    return { issues: matching.slice(start, start + 2), next };
+  });
+  return { state, linear: { listIssues } };
+}
+
+// A stand-in for the API store. It writes every issue it gets, so a test sees each write.
+function fakeStore(stored: Issue[] = []) {
+  const rows = new Map(stored.map((i) => [i.key, i]));
+  let tick = 0;
+  const upsert = vi.fn(async (issues: UpsertIssue[]) => {
+    tick++;
+    const written = issues.map((i) => ({ ...i, syncedAt: `2026-10-24T00:00:0${tick}.000Z` }) as Issue);
+    for (const i of written) rows.set(i.key, i);
+    return written;
+  });
+  // A test checks that the sync does not call list. cursor gives the highest updatedAt in the API format.
+  const list = vi.fn(async () => [...rows.values()]);
+  const cursor = vi.fn(async (): Promise<IssueCursor> => {
+    const times = [...rows.values()].map((i) => Date.parse(i.updatedAt));
+    if (!times.length) return { at: null, keys: [] };
+    const top = Math.max(...times);
+    const keys = [...rows.values()].filter((i) => Date.parse(i.updatedAt) === top).map((i) => i.key);
+    return { at: new Date(top).toISOString(), keys: keys.sort() };
+  });
+  const client = { issues: { upsert, list, cursor } } as unknown as Client;
+  return { rows, upsert, list, cursor, client };
+}
+
+const closedIssue = (key: string, status: string, day: string) =>
+  linearIssue({
+    key,
+    team: key.startsWith("NS") ? "NS" : "WT",
+    status,
+    closedAt: `2026-10-${day}T00:00:00.000Z`,
+    updatedAt: `2026-10-${day}T00:00:00.000Z`,
+  });
+
+const closed = [
+  closedIssue("WT-2", "Done", "02"),
+  closedIssue("NS-3", "Canceled", "03"),
+  closedIssue("NS-4", "Duplicate", "04"),
+];
+
+describe("sync", () => {
+  it("stores every issue of both teams in all statuses on the first sync, page by page", async () => {
+    const newest = linearIssue({ key: "NS-9", team: "NS", updatedAt: "2026-10-05T00:00:00.000Z" });
+    const all = [newest, ...closed, linearIssue()];
+    const { linear } = fakeLinearIssues(all);
+    const store = fakeStore();
+    await createSync({ client: store.client, linear }).sync();
+
+    expect(linear.listIssues).toHaveBeenCalledTimes(3);
+    expect(linear.listIssues).toHaveBeenCalledWith({ teams: ["NS", "WT"], updatedSince: null, after: null });
+    expect([...store.rows.keys()].sort()).toEqual(["NS-3", "NS-4", "NS-9", "WT-1", "WT-2"]);
+    // Oldest first.
+    expect(store.upsert.mock.calls[0]![0].map((i) => i.key)).toEqual(["WT-1", "WT-2", "NS-3", "NS-4", "NS-9"]);
+  });
+
+  it("writes an issue again when it changes in Linear, and only that issue", async () => {
+    const { state, linear } = fakeLinearIssues([linearIssue(), ...closed]);
+    const store = fakeStore();
+    const { sync } = createSync({ client: store.client, linear });
+    await sync();
+
+    const changed = linearIssue({ description: "New text.", updatedAt: "2026-10-10T00:00:00.000Z" });
+    state.issues = [changed, ...closed];
+    await sync();
+
+    expect(linear.listIssues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ updatedSince: "2026-10-04T00:00:00.000Z" }),
+    );
+    expect(store.upsert).toHaveBeenLastCalledWith([changed]);
+    expect(store.rows.get("WT-1")).toMatchObject({ description: "New text.", updatedAt: "2026-10-10T00:00:00.000Z" });
+  });
+
+  it("does not write an issue that did not change", async () => {
+    const { linear } = fakeLinearIssues([linearIssue(), ...closed]);
+    const store = fakeStore();
+    const { sync } = createSync({ client: store.client, linear });
+    await sync();
+    const before = new Map(store.rows);
+
+    await sync();
+    await sync();
+
+    expect(store.upsert).toHaveBeenCalledTimes(1);
+    expect(store.rows).toEqual(before);
+  });
+
+  it("continues from the highest stored updatedAt after a restart", async () => {
+    const stored = [linearIssue(), ...closed].map((i) => ({ ...i, syncedAt: "2026-10-20T00:00:00.000Z" }));
+    const newer = linearIssue({ key: "WT-7", updatedAt: "2026-10-11T00:00:00.000Z" });
+    const { linear } = fakeLinearIssues([linearIssue(), ...closed, newer]);
+    const store = fakeStore(stored);
+
+    await createSync({ client: store.client, linear }).sync();
+
+    expect(store.cursor).toHaveBeenCalledTimes(1);
+    expect(store.list).not.toHaveBeenCalled();
+    expect(linear.listIssues).toHaveBeenCalledTimes(1);
+    expect(linear.listIssues).toHaveBeenCalledWith(
+      expect.objectContaining({ updatedSince: "2026-10-04T00:00:00.000Z", after: null }),
+    );
+    // NS-4 is at the cursor and is stored already.
+    expect(store.upsert).toHaveBeenCalledWith([newer]);
+  });
+
+  it("fills the store again after the API loses its rows", async () => {
+    const { linear } = fakeLinearIssues([linearIssue(), ...closed]);
+    const store = fakeStore();
+    const { sync } = createSync({ client: store.client, linear });
+    await sync();
+
+    store.rows.clear();
+    await sync();
+
+    expect(linear.listIssues).toHaveBeenLastCalledWith(expect.objectContaining({ updatedSince: null }));
+    expect(store.rows.size).toBe(4);
+  });
+
+  it("keeps the cursor before a chunk that failed to store", async () => {
+    const at = (n: number) => new Date(Date.UTC(2026, 9, 1, 0, n)).toISOString();
+    const all = Array.from({ length: 150 }, (_, n) => linearIssue({ key: `WT-${n + 1}`, updatedAt: at(n) }));
+    const { linear } = fakeLinearIssues(all);
+    const store = fakeStore();
+    const { sync } = createSync({ client: store.client, linear });
+    const upsert = store.upsert.getMockImplementation()!;
+    store.upsert.mockImplementationOnce(upsert).mockRejectedValueOnce(new Error("The API is down"));
+
+    await expect(sync()).rejects.toThrow("The API is down");
+    expect(store.rows.size).toBe(100);
+
+    await sync();
+    expect(linear.listIssues).toHaveBeenLastCalledWith(expect.objectContaining({ updatedSince: at(99) }));
+    expect(store.rows.size).toBe(150);
+  });
+
+  it("writes the issue at the cursor again when it changes", async () => {
+    const { state, linear } = fakeLinearIssues([linearIssue(), ...closed]);
+    const store = fakeStore();
+    const { sync } = createSync({ client: store.client, linear });
+    await sync();
+
+    const changed = { ...closed[2]!, title: "New title", updatedAt: "2026-10-04T00:00:01.000Z" };
+    state.issues = [linearIssue(), closed[0]!, closed[1]!, changed];
+    await sync();
+
+    expect(store.upsert).toHaveBeenLastCalledWith([changed]);
+    expect(store.rows.get("NS-4")).toMatchObject({ title: "New title" });
+  });
+
+  it("stores nothing when a Linear page fails, and gets all the issues on the next call", async () => {
+    const { linear } = fakeLinearIssues([linearIssue(), ...closed]);
+    const store = fakeStore();
+    const { sync } = createSync({ client: store.client, linear });
+    linear.listIssues.mockImplementationOnce(async () => ({ issues: [linearIssue()], next: "1" }));
+    linear.listIssues.mockRejectedValueOnce(new Error("Linear is down"));
+
+    await expect(sync()).rejects.toThrow("Linear is down");
+    expect(store.upsert).not.toHaveBeenCalled();
+
+    await sync();
+    expect(linear.listIssues).toHaveBeenLastCalledWith(expect.objectContaining({ updatedSince: null }));
+    expect(store.rows.size).toBe(4);
+  });
+});
+
+describe("toIssue", () => {
+  const node = {
+    identifier: "WT-5",
+    previousIdentifiers: [],
+    title: "Ship it",
+    description: "The text.",
+    updatedAt: "2026-10-06T00:00:00.000Z",
+    completedAt: null,
+    canceledAt: null,
+    trashed: null,
+    team: { key: "WT" },
+    state: { name: "In Progress" },
+    parent: { identifier: "WT-1" },
+    labels: { nodes: [{ name: "api" }, { name: "runner" }] },
+    attachments: {
+      nodes: [
+        { url: "https://github.com/buzdyk/watchtower/pull/14", title: "WT-5: Ship it" },
+        { url: "https://github.com/buzdyk/watchtower/issues/3", title: "An issue" },
+        { url: "https://example.com/doc", title: "A doc" },
+      ],
+    },
+  };
+
+  it("keeps the GitHub PR links of the issue and no other link", () => {
+    expect(toIssue(node)).toEqual({
+      key: "WT-5",
+      previousKeys: [],
+      team: "WT",
+      title: "Ship it",
+      status: "In Progress",
+      parent: "WT-1",
+      labels: ["api", "runner"],
+      description: "The text.",
+      prs: [{ url: "https://github.com/buzdyk/watchtower/pull/14", title: "WT-5: Ship it" }],
+      closedAt: null,
+      updatedAt: "2026-10-06T00:00:00.000Z",
+    });
+  });
+
+  it("gives an issue that moved to another team the keys it had before", () => {
+    const moved = toIssue({ ...node, identifier: "NS-12", team: { key: "NS" }, previousIdentifiers: ["WT-5"] });
+    expect(moved).toMatchObject({ key: "NS-12", team: "NS", previousKeys: ["WT-5"] });
+  });
+
+  it("keeps only the previous keys and the parent of the stored teams", () => {
+    const moved = toIssue({ ...node, previousIdentifiers: ["WT-5", "AB2-3", "OPS-9"] });
+    expect(moved.previousKeys).toEqual(["WT-5"]);
+    expect(UpsertIssue.safeParse(moved).success).toBe(true);
+    expect(toIssue({ ...node, parent: { identifier: "AB2-3" } }).parent).toBeNull();
+    expect(toIssue({ ...node, parent: { identifier: "OPS-9" } }).parent).toBeNull();
+    expect(toIssue({ ...node, parent: { identifier: "NS-1" } }).parent).toBe("NS-1");
+  });
+
+  it.each([
+    ["Done", { completedAt: "2026-10-07T00:00:00.000Z" }],
+    ["Canceled", { canceledAt: "2026-10-07T00:00:00.000Z" }],
+    ["Duplicate", { canceledAt: "2026-10-07T00:00:00.000Z" }],
+  ])("gives a %s issue its title, description, PR links and closedAt", (status, at) => {
+    const issue = toIssue({ ...node, ...at, state: { name: status }, description: null });
+    expect(issue).toMatchObject({
+      status,
+      title: "Ship it",
+      description: "",
+      prs: [{ url: "https://github.com/buzdyk/watchtower/pull/14", title: "WT-5: Ship it" }],
+      closedAt: "2026-10-07T00:00:00.000Z",
+    });
+  });
+});
+
+describe("serve", () => {
+  function setup(syncMs = 0) {
+    const { fake, client } = fakeClient();
+    const linear = fakeLinear();
+    const logs: string[] = [];
+    const runner = createRunner({
+      client,
+      query: () => (async function* () {})(),
+      linear,
+      github: fakeGitHub(),
+      worktrees: fakeWorktrees(),
+      pollMs: 1,
+      syncMs,
+      log: (m) => logs.push(m),
+    });
+    return { fake, linear, runner, logs };
+  }
+
+  async function serveUntil(runner: ReturnType<typeof createRunner>, done: () => boolean) {
+    const stop = new AbortController();
+    const serving = runner.serve(stop.signal);
+    await vi.waitFor(() => expect(done()).toBe(true));
+    stop.abort();
+    await serving;
+    await runner.stop();
+  }
+
+  it("syncs the issues on a tick", async () => {
+    const { fake, linear, runner } = setup();
+    linear.listIssues.mockResolvedValue({ issues: [linearIssue()], next: null });
+    await serveUntil(runner, () => fake.issues.upsert.mock.calls.length > 0);
+    expect(fake.issues.upsert).toHaveBeenCalledWith([linearIssue()]);
+  });
+
+  it("logs a failed Linear call, tries again on the next tick and goes on with the other work", async () => {
+    const { fake, linear, runner, logs } = setup();
+    linear.listIssues.mockRejectedValueOnce(new Error("Linear is down"));
+    const ticks = () => linear.listIssues.mock.calls.length >= 2 && fake.runs.claim.mock.calls.length >= 2;
+    await serveUntil(runner, ticks);
+    expect(logs).toContain("sync: Error: Linear is down");
+    expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("claims runs while a Linear call hangs, and starts no second sync", async () => {
+    const { fake, linear, runner } = setup();
+    const hang = deferred();
+    linear.listIssues.mockImplementation(async () => {
+      await hang.promise;
+      return { issues: [], next: null };
+    });
+    fake.runs.claim.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    const stop = new AbortController();
+    const serving = runner.serve(stop.signal);
+    await vi.waitFor(() => expect(fake.runs.claim.mock.calls.length).toBeGreaterThanOrEqual(3));
+    expect(linear.listIssues).toHaveBeenCalledTimes(1);
+    stop.abort();
+    await serving;
+    await runner.stop();
+  });
+
+  it("stop does not wait for a hung Linear call", async () => {
+    const { fake, linear, runner, logs } = setup();
+    const hang = deferred();
+    linear.listIssues.mockImplementation(async () => {
+      await hang.promise;
+      return { issues: [linearIssue()], next: null };
+    });
+    const stop = new AbortController();
+    const serving = runner.serve(stop.signal);
+    await vi.waitFor(() => expect(linear.listIssues).toHaveBeenCalledTimes(1));
+    expect(linear.listIssues.mock.calls[0]![0].signal?.aborted).toBe(false);
+    stop.abort();
+    await serving;
+
+    await runner.stop();
+    expect(linear.listIssues.mock.calls[0]![0].signal?.aborted).toBe(true);
+    hang.resolve();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(fake.issues.upsert).not.toHaveBeenCalled();
+    expect(logs.filter((m) => m.startsWith("sync:"))).toEqual([]);
+  });
+
+  it("starts no second sync before syncMs has passed", async () => {
+    const { fake, linear, runner } = setup(60_000);
+    await serveUntil(runner, () => fake.runs.claim.mock.calls.length >= 3);
+    expect(linear.listIssues).toHaveBeenCalledTimes(1);
+  });
+});
+
