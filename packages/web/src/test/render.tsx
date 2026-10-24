@@ -16,6 +16,7 @@ export function fakeClient(overrides: {
   watches?: WebClient["watches"]["list"];
   getWatch?: WebClient["watches"]["get"];
   createWatch?: WebClient["watches"]["create"];
+  doneWatch?: WebClient["watches"]["done"];
   messages?: WebClient["sessions"]["messages"];
   extractions?: () => Promise<Extraction[]>;
   fileExtraction?: WebClient["extractions"]["file"];
@@ -63,6 +64,9 @@ export function fakeClient(overrides: {
         overrides.createWatch ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
       extractions: vi.fn<WebClient["watches"]["extractions"]>(overrides.extractions ?? (() => Promise.resolve([]))),
+      done: vi.fn<WebClient["watches"]["done"]>(
+        overrides.doneWatch ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
     },
     extractions: {
       file: vi.fn<WebClient["extractions"]["file"]>(

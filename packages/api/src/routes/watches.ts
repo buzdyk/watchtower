@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { CreateWatch, Watch, type Extraction, type RunKind, type StartedWatch, type WatchWithRuns } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { runs, sightings, watches } from "../db/schema.ts";
-import { notFound, now, readBody, validate } from "../http.ts";
+import { extractions, questions, runs, sightings, watches } from "../db/schema.ts";
+import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { listExtractions } from "./extractions.ts";
-import { insertRun } from "./runs.ts";
+import { active, insertRun } from "./runs.ts";
 
 const ListQuery = Watch.pick({ issue: true }).partial();
 
@@ -14,6 +14,11 @@ export function requireWatch(store: Store, id: string): Watch {
   const row = store.select().from(watches).where(eq(watches.id, id)).get();
   if (!row) throw notFound("watch");
   return row;
+}
+
+// Throws 409 when the user marked the watch done. A done watch gets no new run and no new extraction.
+export function requireNotDone(watch: Watch) {
+  if (watch.doneAt) throw conflict("the watch is done");
 }
 
 // Starts the watch and its first run. An open sighting of the issue becomes watched, with the
@@ -33,6 +38,45 @@ export function startWatch(
       .run();
   }
   return { watch, run };
+}
+
+// A session of a done watch asked a question, so the watch is open again: the session waits for the
+// answer, and the page shows the question and Mark done. A session with no run is in no watch.
+export function reopenForSession(store: Store, sessionId: string) {
+  store
+    .update(watches)
+    .set({ doneAt: null })
+    .where(inArray(watches.id, store.select({ id: runs.watchId }).from(runs).where(eq(runs.sessionId, sessionId))))
+    .run();
+}
+
+// The user ends the watch. A queued run would start after the end, so it blocks the same as a running
+// run. An open question blocks, because its answer resumes the session. An extraction that the runner
+// files is still unfiled. A done watch stays as it is.
+function markDone(store: Store, id: string): Watch {
+  const watch = requireWatch(store, id);
+  if (watch.doneAt) return watch;
+  const run = store
+    .select({ id: runs.id })
+    .from(runs)
+    .where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)))
+    .get();
+  if (run) throw conflict("the watch has a queued or running run");
+  const question = store
+    .select({ id: questions.id })
+    .from(questions)
+    .innerJoin(runs, eq(runs.sessionId, questions.sessionId))
+    .where(and(eq(runs.watchId, watch.id), eq(questions.status, "open")))
+    .get();
+  if (question) throw conflict("a session of the watch has an open question");
+  const unfiled = store
+    .select({ count: sql<number>`count(*)` })
+    .from(extractions)
+    .where(and(eq(extractions.watchId, watch.id), eq(extractions.status, "unfiled")))
+    .get();
+  const count = unfiled?.count ?? 0;
+  if (count) throw conflict(`the watch has ${count} unfiled ${count === 1 ? "extraction" : "extractions"}`);
+  return store.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id)).returning().get();
 }
 
 export function watchRoutes(db: Db) {
@@ -66,5 +110,9 @@ export function watchRoutes(db: Db) {
     .get("/:id/extractions", (c) => {
       const watch = requireWatch(db, c.req.param("id"));
       return c.json(listExtractions(db, watch.id) satisfies Extraction[]);
+    })
+    .post("/:id/done", (c) => {
+      const watch = db.transaction((tx) => markDone(tx, c.req.param("id")));
+      return c.json(watch satisfies Watch);
     });
 }

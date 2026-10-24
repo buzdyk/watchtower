@@ -1,0 +1,1 @@
+ALTER TABLE `watches` ADD `done_at` text;

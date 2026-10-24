@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useNavigate } from "react-router";
 import { ApiRequestError } from "@watchtower/contract";
@@ -7,6 +7,7 @@ import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
 import { draft, draftDoc, extraction, message, question, run, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
+import { formatDate } from "../time.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -662,5 +663,250 @@ describe("watch draft", () => {
     expect(tab("Chat")).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Draft" })).not.toBeInTheDocument();
     expect(client.drafts.get).not.toHaveBeenCalled();
+  });
+});
+
+describe("mark a watch done", () => {
+  const markDone = () => screen.getByRole("button", { name: /^Mark done/ });
+  const doneAt = "2026-10-21T12:00:00.000Z";
+  // The done line by its visible text. The badge splits the text into more than one element.
+  const findDoneLine = () =>
+    screen.findByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""));
+
+  function page(more: Parameters<typeof fakeClient>[0] = {}) {
+    const client = fakeClient({ getWatch: async () => withRuns(run({ status: "done", sessionId: "s1" })), ...more });
+    renderApp(client, "/watches/w1");
+    return client;
+  }
+
+  it("asks to confirm, then marks the watch done: the button goes away and the page shows when it was done", async () => {
+    const user = userEvent.setup();
+    const client = page({
+      extractions: async () => [extraction({ status: "filed", issue: "WT-200" })],
+      doneWatch: async () => watch({ doneAt }),
+    });
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    await user.click(markDone());
+    expect(client.watches.done).not.toHaveBeenCalled();
+    expect(screen.getByRole("group", { name: "Mark this watch done? You can't reopen it." })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(client.watches.done).toHaveBeenCalledWith("w1");
+
+    // The focused element reads as a whole: "Watch done" and the time.
+    const done = await findDoneLine();
+    expect(done).toHaveFocus();
+    expect(done).toHaveTextContent(`Watch done ${formatDate(doneAt)}`);
+    expect(within(done).getByText(formatDate(doneAt))).toHaveAttribute("dateTime", doneAt);
+    expect(screen.queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+    // The run status does not change.
+    expect(within(screen.getByRole("list", { name: "Runs" })).getByText("done", { selector: ".badge" })).toBeInTheDocument();
+  });
+
+  it("moves the focus to Confirm, and Cancel moves it back to Mark done without a request", async () => {
+    const user = userEvent.setup();
+    const client = page();
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    await user.click(markDone());
+    expect(screen.getByRole("button", { name: "Confirm" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+    expect(markDone()).toHaveFocus();
+    expect(client.watches.done).not.toHaveBeenCalled();
+  });
+
+  it("closes the confirm group when a poll shows a queued run, and moves the focus to the reason", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let runs = [run({ status: "done", sessionId: "s1" })];
+    const client = page({ getWatch: async () => withRuns(...runs) });
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    await user.click(markDone());
+    expect(screen.getByRole("button", { name: "Confirm" })).toHaveFocus();
+
+    runs = [run({ status: "done", sessionId: "s1" }), run({ id: "r2", status: "queued" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+    expect(markDone()).toBeDisabled();
+    expect(
+      screen.getByText("A run of the watch is queued or running. Mark done waits for the run to end."),
+    ).toHaveFocus();
+    expect(client.watches.done).not.toHaveBeenCalled();
+  });
+
+  it("moves the focus to the reason when a poll disables Mark done while it has the focus", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let runs = [run({ status: "done", sessionId: "s1" })];
+    const client = page({ getWatch: async () => withRuns(...runs) });
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    act(() => markDone().focus());
+    expect(markDone()).toHaveFocus();
+
+    runs = [run({ status: "done", sessionId: "s1" }), run({ id: "r2", status: "queued" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(markDone()).toBeDisabled();
+    expect(
+      screen.getByText("A run of the watch is queued or running. Mark done waits for the run to end."),
+    ).toHaveFocus();
+    expect(client.watches.done).not.toHaveBeenCalled();
+  });
+
+  it("shows the error of a failed Mark done and keeps the button enabled", async () => {
+    const user = userEvent.setup();
+    page({ doneWatch: () => Promise.reject(new Error("the watch has a queued or running run")) });
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    await user.click(markDone());
+    await user.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not mark the watch done: the watch has a queued or running run",
+    );
+    expect(markDone()).toBeEnabled();
+    expect(markDone()).toHaveFocus();
+  });
+
+  it("removes the error of a failed Mark done when a poll shows that the condition changed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    // The API has a queued run that the page did not load yet.
+    let runs = [run({ status: "done", sessionId: "s1" })];
+    page({
+      getWatch: async () => withRuns(...runs),
+      doneWatch: () => Promise.reject(new Error("the watch has a queued or running run")),
+    });
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    await user.click(markDone());
+    await user.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("the watch has a queued or running run");
+
+    runs = [run({ status: "done", sessionId: "s1" }), run({ id: "r2", status: "queued" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(screen.queryByText(/^Could not mark the watch done/)).not.toBeInTheDocument();
+    expect(markDone()).toBeDisabled();
+
+    runs = [run({ status: "done", sessionId: "s1" }), run({ id: "r2", status: "done" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(markDone()).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("disables the button while a run of the watch is queued or running, and tells why", async () => {
+    for (const status of ["queued", "running"] as const) {
+      const client = page({ getWatch: async () => withRuns(run({ status, sessionId: "s1" })) });
+      await waitFor(() =>
+        expect(markDone()).toHaveAccessibleDescription(
+          "A run of the watch is queued or running. Mark done waits for the run to end.",
+        ),
+      );
+      expect(markDone()).toBeDisabled();
+      expect(client.watches.done).not.toHaveBeenCalled();
+      cleanup();
+    }
+  });
+
+  it("disables the button while a question is open, tells why, and enables it when the user answers", async () => {
+    const user = userEvent.setup();
+    const client = page({
+      ofSession: async () => [question()],
+      answer: async () =>
+        question({
+          status: "answered",
+          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+        }),
+    });
+    const reason = "An open question waits for an answer. Answer it before you mark the watch done.";
+    await waitFor(() => expect(markDone()).toHaveAccessibleDescription(reason));
+    expect(markDone()).toBeDisabled();
+
+    await user.click(within(card()).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(card()).getByRole("button", { name: "Confirm answer" }));
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    expect(screen.queryByText(reason)).not.toBeInTheDocument();
+    expect(client.watches.done).not.toHaveBeenCalled();
+  });
+
+  it("disables the button while extractions are unfiled, with the count and a link to the Extractions tab", async () => {
+    const user = userEvent.setup();
+    const client = page({
+      extractions: async () => [extraction({ id: "e1" }), extraction({ id: "e2" }), extraction({ id: "e3", status: "dropped" })],
+    });
+    const link = await screen.findByRole("link", { name: "Open the Extractions tab" });
+    expect(markDone()).toBeDisabled();
+    expect(markDone()).toHaveAccessibleDescription(
+      "2 unfiled extractions. File or drop them before you mark the watch done. Open the Extractions tab",
+    );
+    await user.click(link);
+    expect(screen.getByRole("tab", { name: /^Extractions/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Extractions/ })).toHaveFocus();
+    expect(client.watches.done).not.toHaveBeenCalled();
+  });
+
+  it("tells that an extraction the user filed waits for the runner, not for File or drop", async () => {
+    page({ extractions: async () => [extraction({ id: "e1", filing: true })] });
+    await screen.findByRole("link", { name: "Open the Extractions tab" });
+    expect(markDone()).toBeDisabled();
+    expect(markDone()).toHaveAccessibleDescription(
+      "1 extraction waits for the runner to file it. Mark done waits for the runner. Open the Extractions tab",
+    );
+  });
+
+  it("tells both counts when one extraction is unfiled and one waits for the runner", async () => {
+    page({ extractions: async () => [extraction({ id: "e1" }), extraction({ id: "e2", filing: true })] });
+    await screen.findByRole("link", { name: "Open the Extractions tab" });
+    expect(markDone()).toHaveAccessibleDescription(
+      "1 unfiled extraction. File or drop it before you mark the watch done. " +
+        "1 extraction waits for the runner to file it. Mark done waits for the runner. Open the Extractions tab",
+    );
+  });
+
+  it("enables the button when a poll shows the last extraction as filed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let list = [extraction({ id: "e1" })];
+    page({ extractions: async () => list });
+    expect(await screen.findByText(/^1 unfiled extraction\. File or drop it/)).toBeInTheDocument();
+    expect(markDone()).toBeDisabled();
+
+    list = [extraction({ id: "e1", status: "filed", issue: "WT-200" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(markDone()).toBeEnabled();
+    expect(screen.queryByRole("link", { name: "Open the Extractions tab" })).not.toBeInTheDocument();
+  });
+
+  it("disables the button until the extractions load", async () => {
+    page({ extractions: () => new Promise(() => {}) });
+    expect(await screen.findByRole("button", { name: /^Mark done/ })).toBeDisabled();
+  });
+
+  it("disables the button and tells why when the extractions do not load", async () => {
+    page({ extractions: () => Promise.reject(new Error("HTTP 500")) });
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription("Could not load the extractions. Mark done waits for them."),
+    );
+    expect(markDone()).toBeDisabled();
+  });
+
+  it("shows Mark done and the question again when a poll shows that a question opened the done watch again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let current = { ...watch({ doneAt }), runs: [run({ status: "done", sessionId: "s1" })] };
+    let questions: ReturnType<typeof question>[] = [];
+    page({ getWatch: async () => current, ofSession: async () => questions });
+    await findDoneLine();
+    expect(screen.queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
+
+    current = { ...current, doneAt: null };
+    questions = [question()];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(markDone()).toBeDisabled();
+    expect(markDone()).toHaveAccessibleDescription(
+      "An open question waits for an answer. Answer it before you mark the watch done.",
+    );
+    expect(card()).toBeInTheDocument();
+    expect(screen.queryByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""))).toBeNull();
+  });
+
+  it("shows no Mark done button on a done watch", async () => {
+    page({ getWatch: async () => ({ ...watch({ doneAt }), runs: [run({ status: "done" })] }) });
+    expect(await findDoneLine()).toHaveTextContent(`Watch done ${formatDate(doneAt)}`);
+    expect(screen.queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 });

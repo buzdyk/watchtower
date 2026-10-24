@@ -7,6 +7,7 @@ import { extractions, runs, sightings, wakeups } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody } from "../http.ts";
 import { requireSession } from "./sessions.ts";
 import { addWakeup } from "./wakeups.ts";
+import { requireNotDone, requireWatch } from "./watches.ts";
 
 type ExtractionRow = typeof extractions.$inferSelect;
 
@@ -90,6 +91,9 @@ export function extractionRoutes(db: Db) {
             issues: [{ path: "sessionId", message: "the session has no run" }],
           });
         }
+        // A session can resume after its run ended, for example on an answer to its question. A new
+        // extraction would be unfiled, and a done watch has no unfiled extraction.
+        requireNotDone(requireWatch(tx, run.watchId));
         return tx
           .insert(extractions)
           .values({
