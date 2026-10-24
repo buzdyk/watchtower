@@ -139,6 +139,10 @@ describe("SaveDraftDoc", () => {
     expect(SaveDraftDoc.safeParse({ ...doc, action, ref }).success).toBe(ok);
   });
 
+  it("rejects a duplicate blocker", () => {
+    expect(SaveDraftDoc.safeParse({ ...doc, blockedBy: ["WT-1", "WT-1"] }).success).toBe(false);
+  });
+
   it.each(["new-", "new-Retry", "retry", "new-a_b"])("rejects the ref %s", (ref) => {
     expect(SaveDraftDoc.safeParse({ ...doc, action: "create", ref }).success).toBe(false);
   });

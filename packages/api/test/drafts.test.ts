@@ -142,6 +142,7 @@ describe("drafts", () => {
     ["cancel of the root", { ref: "WT-1", action: "cancel" }],
     ["blockedBy with a ref that is not in the draft", { ref: "WT-2", action: "update", blockedBy: ["new-missing"] }],
     ["a doc blocked by itself", { ref: "WT-2", action: "update", blockedBy: ["WT-2"] }],
+    ["a duplicate blocker", { ref: "WT-2", action: "update", blockedBy: ["WT-3", "WT-3"] }],
   ])("returns 400 for %s", async (_name, doc) => {
     const { save, call } = await opened();
     expect((await save(doc)).status).toBe(400);

@@ -489,7 +489,10 @@ const draftDocShape = {
   action: DraftAction,
   title: z.string().trim().min(1),
   markdown: z.string().default(""),
-  blockedBy: z.array(DraftRef).default([]),
+  blockedBy: z
+    .array(DraftRef)
+    .refine((refs) => new Set(refs).size === refs.length, "blockedBy refs must be unique")
+    .default([]),
 };
 
 // A proposed child is created. An issue is updated or canceled.
