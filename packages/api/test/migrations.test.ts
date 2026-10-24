@@ -31,6 +31,18 @@ afterEach(() => {
 });
 
 describe("migrations", () => {
+  // Drizzle runs a migration only when its `when` is later than the `when` of the last migration
+  // that the store ran. A migration with an earlier `when` does not run.
+  it("have a journal in which each entry is later than the entry before it", () => {
+    const journal = JSON.parse(readFileSync(join(migrationsFolder, "meta", "_journal.json"), "utf8"));
+    const entries = journal.entries as { tag: string; when: number }[];
+    for (const [i, entry] of entries.entries()) {
+      if (i === 0) continue;
+      const before = entries[i - 1]!;
+      expect(entry.when, `${entry.tag} after ${before.tag}`).toBeGreaterThan(before.when);
+    }
+  });
+
   it("keep the existing runs and their indexes when they drop the run mode", () => {
     const client = new Database(":memory:");
     client.pragma("foreign_keys = ON");
