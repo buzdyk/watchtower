@@ -309,7 +309,7 @@ describe("watch extractions", () => {
   it("files with the title, body and team that the user changed, and shows it as filing", async () => {
     const user = userEvent.setup();
     const client = extractions(async () => [extraction()], {
-      fileExtraction: async (_id, input) => extraction({ ...input }),
+      fileExtraction: async (_id, input) => extraction({ ...input, filing: true }),
     });
     await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
     await user.click(screen.getByRole("button", { name: "File" }));
@@ -329,6 +329,34 @@ describe("watch extractions", () => {
     const card = await screen.findByRole("article", { name: "Retry the sync" });
     expect(within(card).getByText("filing")).toBeInTheDocument();
     expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("shows filed with the issue when the next poll has the link, and filing no more", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let list = [extraction({ id: "e1" })];
+    extractions(async () => list, { fileExtraction: async (id) => extraction({ id, filing: true }) });
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(screen.getByRole("button", { name: "File" }));
+    await user.click(screen.getByRole("button", { name: "File to Linear" }));
+    const card = await screen.findByRole("article", { name: "Retry the Linear sync" });
+    expect(within(card).getByText("filing")).toBeInTheDocument();
+
+    list = [extraction({ id: "e1", status: "filed", issue: "WT-200" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(within(card).getByText("filed")).toHaveClass("badge-filed");
+    expect(within(card).queryByText("filing")).not.toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/issues/WT-200");
+  });
+
+  it("shows an extraction that the runner files as filing, with no File or Drop", async () => {
+    const user = userEvent.setup();
+    extractions(async () => [extraction({ id: "e1", filing: true })]);
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+    expect(within(card).getByText("filing")).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "File" })).not.toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "Drop" })).not.toBeInTheDocument();
   });
 
   it("cancels the file form without a request", async () => {

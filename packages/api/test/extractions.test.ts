@@ -25,6 +25,7 @@ describe("extractions", () => {
       ...extraction,
       status: "unfiled",
       issue: null,
+      filing: false,
     });
     const second = await client.extractions.record({ sessionId: session.id, ...extraction, title: "Second" });
     const list = await client.watches.extractions(run.watchId);
@@ -61,7 +62,27 @@ describe("extractions", () => {
   it("files without changes", async () => {
     const { client, session } = await running();
     const e = await client.extractions.record({ sessionId: session.id, ...extraction });
-    expect(await client.extractions.file(e.id)).toEqual(e);
+    expect(await client.extractions.file(e.id)).toEqual({ ...e, filing: true });
+  });
+
+  it("shows a filed extraction as filing until the runner links the Linear issue", async () => {
+    const { client, session, run } = await running();
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    const other = await client.extractions.record({ sessionId: session.id, ...extraction, title: "Other" });
+    expect(await client.extractions.file(e.id)).toMatchObject({ status: "unfiled", filing: true });
+    expect(await client.watches.extractions(run.watchId)).toEqual([
+      expect.objectContaining({ id: e.id, status: "unfiled", filing: true }),
+      expect.objectContaining({ id: other.id, status: "unfiled", filing: false }),
+    ]);
+    expect(await client.extractions.get(e.id)).toMatchObject({ filing: true });
+    // The runner links before it acks the wakeup. The extraction is filed, not filing.
+    expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", filing: false });
+    expect(await client.wakeups.pending()).toHaveLength(1);
+    expect(await client.watches.extractions(run.watchId)).toEqual([
+      expect.objectContaining({ id: e.id, status: "filed", issue: "WT-200", filing: false }),
+      expect.objectContaining({ id: other.id, filing: false }),
+    ]);
+    expect(await client.extractions.get(e.id)).toMatchObject({ filing: false });
   });
 
   it("returns 409 when the extraction is already being filed", async () => {
@@ -97,7 +118,7 @@ describe("extractions", () => {
     const e = await client.extractions.record({ sessionId: session.id, ...extraction });
     await client.extractions.record({ sessionId: session.id, ...extraction });
     expect(unfiled(await client.watches.extractions(run.watchId))).toBe(2);
-    expect(await client.extractions.drop(e.id)).toMatchObject({ status: "dropped", issue: null });
+    expect(await client.extractions.drop(e.id)).toMatchObject({ status: "dropped", issue: null, filing: false });
     expect(unfiled(await client.watches.extractions(run.watchId))).toBe(1);
     expect(await call("POST", `/extractions/${e.id}/drop`)).toEqual({
       status: 409,

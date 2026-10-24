@@ -371,6 +371,9 @@ export const Extraction = z.object({
   // The Linear issue of a filed extraction.
   issue: IssueKey.nullable(),
   createdAt: Timestamp,
+  // True when the user filed the extraction and the runner has not linked the Linear issue yet.
+  // The API gets it from the file-extraction wakeups. The status stays "unfiled".
+  filing: z.boolean(),
 });
 
 // The record_extraction tool sends it. The API finds the run and the watch from the session.

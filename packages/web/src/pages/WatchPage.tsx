@@ -60,8 +60,6 @@ function WatchChat({ watchId }: { watchId: string }) {
   const state = usePolling(() => loadChat(client, watchId), REFRESH_MS);
   const extractions = usePolling(() => client.watches.extractions(watchId), REFRESH_MS);
   const [tab, setTab] = useState<Tab>("chat");
-  // The extractions that the user filed. They wait for the runner to link the Linear issue.
-  const [filing, setFiling] = useState<ReadonlySet<string>>(new Set());
   // The question that the user answered last. Its card gets the focus.
   const [focusId, setFocusId] = useState<string | null>(null);
   const answered = (q: Question) => {
@@ -72,10 +70,8 @@ function WatchChat({ watchId }: { watchId: string }) {
     openQuestions.update((list) => list.filter((o) => o.id !== q.id));
     setFocusId(q.id);
   };
-  const changed = (extraction: Extraction, filed: boolean) => {
+  const changed = (extraction: Extraction) =>
     extractions.update((list) => list.map((e) => (e.id === extraction.id ? extraction : e)));
-    if (filed) setFiling((ids) => new Set(ids).add(extraction.id));
-  };
   const unfiled = extractions.data ? unfiledCount(extractions.data) : 0;
   const tabs: { key: Tab; label: ReactNode }[] = [
     { key: "chat", label: "Chat" },
@@ -147,7 +143,7 @@ function WatchChat({ watchId }: { watchId: string }) {
       >
         <LoadState state={extractions} />
         {extractions.data && (
-          <ExtractionList extractions={extractions.data} filing={filing} onChange={changed} />
+          <ExtractionList extractions={extractions.data} onChange={changed} />
         )}
       </div>
     </section>

@@ -89,6 +89,7 @@ export function extraction(overrides: Partial<Extraction> = {}): Extraction {
     status: "unfiled",
     issue: null,
     createdAt: "2026-10-20T10:02:00.000Z",
+    filing: false,
     ...overrides,
   });
 }

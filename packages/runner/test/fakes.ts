@@ -170,6 +170,7 @@ export function extraction(over: Partial<Extraction> = {}): Extraction {
     status: "unfiled",
     issue: null,
     createdAt: now,
+    filing: false,
     ...over,
   };
 }

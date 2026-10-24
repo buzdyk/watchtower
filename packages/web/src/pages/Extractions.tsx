@@ -8,19 +8,18 @@ export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status 
 
 type ListProps = {
   extractions: Extraction[];
-  // The IDs of the extractions that the user filed and the runner has not linked yet.
-  filing: ReadonlySet<string>;
-  onChange: (extraction: Extraction, filing: boolean) => void;
+  onChange: (extraction: Extraction) => void;
 };
 
-// The extractions of a watch, oldest first. An unfiled one has "File" and "Drop".
-export function ExtractionList({ extractions, filing, onChange }: ListProps) {
+// The extractions of a watch, oldest first. An unfiled one has "File" and "Drop", but not while
+// the runner files it.
+export function ExtractionList({ extractions, onChange }: ListProps) {
   if (extractions.length === 0) return <p className="state">No extractions yet.</p>;
   return (
     <ol className="stack" aria-label="Extractions">
       {extractions.map((e) => (
         <li key={e.id}>
-          <ExtractionCard extraction={e} filing={filing.has(e.id)} onChange={onChange} />
+          <ExtractionCard extraction={e} onChange={onChange} />
         </li>
       ))}
     </ol>
@@ -29,22 +28,21 @@ export function ExtractionList({ extractions, filing, onChange }: ListProps) {
 
 type CardProps = {
   extraction: Extraction;
-  filing: boolean;
-  onChange: (extraction: Extraction, filing: boolean) => void;
+  onChange: (extraction: Extraction) => void;
 };
 
-function ExtractionCard({ extraction: e, filing, onChange }: CardProps) {
+function ExtractionCard({ extraction: e, onChange }: CardProps) {
   const client = useClient();
   const id = useId();
   const [editing, setEditing] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const send = async (action: () => Promise<Extraction>, filed: boolean) => {
+  const send = async (action: () => Promise<Extraction>) => {
     setSending(true);
     setError(null);
     try {
-      onChange(await action(), filed);
+      onChange(await action());
       setEditing(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -53,7 +51,7 @@ function ExtractionCard({ extraction: e, filing, onChange }: CardProps) {
     }
   };
 
-  const status = filing ? "filing" : e.status;
+  const status = e.filing ? "filing" : e.status;
   return (
     <article className="card" aria-labelledby={`${id}-title`}>
       <p className="card-meta">
@@ -70,14 +68,14 @@ function ExtractionCard({ extraction: e, filing, onChange }: CardProps) {
           extraction={e}
           sending={sending}
           onCancel={() => setEditing(false)}
-          onSubmit={(input) => send(() => client.extractions.file(e.id, input), true)}
+          onSubmit={(input) => send(() => client.extractions.file(e.id, input))}
         />
       ) : (
         <>
           {e.body && <p className="message-text">{e.body}</p>}
-          {e.status === "unfiled" && !filing && (
+          {e.status === "unfiled" && !e.filing && (
             <div className="actions">
-              <button type="button" className="secondary" disabled={sending} onClick={() => send(() => client.extractions.drop(e.id), false)}>
+              <button type="button" className="secondary" disabled={sending} onClick={() => send(() => client.extractions.drop(e.id))}>
                 Drop
               </button>
               <button type="button" className="primary" disabled={sending} onClick={() => setEditing(true)}>
