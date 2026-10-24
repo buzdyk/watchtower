@@ -13,6 +13,7 @@ import type {
   UpsertIssue,
   Wakeup,
 } from "@watchtower/contract";
+import { hintAnswer } from "@watchtower/contract";
 import { vi } from "vitest";
 import type { IssuePage, LinearIssue, ListIssuesInput } from "../src/linear.ts";
 import type { QueryFn } from "../src/runner.ts";
@@ -211,7 +212,7 @@ export function fakeClient() {
         forUpdatedAt: input.forUpdatedAt,
         model: input.model,
         pDev: input.pDev,
-        answer: input.pDev >= 0.9 ? "dev" : "scoping",
+        answer: hintAnswer(input.pDev),
         createdAt: now,
       })),
     },
