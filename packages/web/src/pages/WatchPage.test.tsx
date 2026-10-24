@@ -583,6 +583,27 @@ describe("mark a watch done", () => {
     }
   });
 
+  it("disables the button while a question is open, tells why, and enables it when the user answers", async () => {
+    const user = userEvent.setup();
+    const client = page({
+      ofSession: async () => [question()],
+      answer: async () =>
+        question({
+          status: "answered",
+          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+        }),
+    });
+    const reason = "An open question waits for an answer. Answer it before you mark the watch done.";
+    await waitFor(() => expect(markDone()).toHaveAccessibleDescription(reason));
+    expect(markDone()).toBeDisabled();
+
+    await user.click(within(card()).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(card()).getByRole("button", { name: "Confirm answer" }));
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    expect(screen.queryByText(reason)).not.toBeInTheDocument();
+    expect(client.watches.done).not.toHaveBeenCalled();
+  });
+
   it("disables the button while extractions are unfiled, with the count and a link to the Extractions tab", async () => {
     const user = userEvent.setup();
     const client = page({

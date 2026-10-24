@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setup } from "./helpers.ts";
+import { questionInput, setup } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -178,6 +178,26 @@ describe("mark a watch done", () => {
     expect((await client.watches.get(watch.id)).doneAt).toBeNull();
 
     await client.extractions.link(second.id, { issue: "WT-200" });
+    expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
+  });
+
+  it("returns 409 while a session of the watch has an open question, and 200 once it is answered", async () => {
+    const { client, watch, run, session } = await withSession();
+    const question = await client.questions.create(questionInput(session.id));
+    await client.runs.update(run.id, { status: "done" });
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({
+      status: 409,
+      body: { error: "a session of the watch has an open question" },
+    });
+    expect((await client.watches.get(watch.id)).doneAt).toBeNull();
+
+    // A question without a session, and an open question of a session in another watch, do not block.
+    await client.questions.create({ ...questionInput(session.id), sessionId: null });
+    const { run: otherRun } = await client.watches.create({ issue: "WT-2" });
+    const otherSession = await client.sessions.create({ issue: "WT-2", kind: "scoping" });
+    await client.runs.update(otherRun.id, { sessionId: otherSession.id });
+    await client.questions.create({ ...questionInput(otherSession.id), issue: "WT-2" });
+    await client.questions.answer(question.id, { optionKey: "a", text: null });
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
   });
 

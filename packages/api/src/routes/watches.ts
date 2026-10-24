@@ -3,7 +3,7 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { CreateWatch, Watch, type Extraction, type RunKind, type StartedWatch, type WatchWithRuns } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { extractions, runs, sightings, watches } from "../db/schema.ts";
+import { extractions, questions, runs, sightings, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { listExtractions } from "./extractions.ts";
 import { active, insertRun } from "./runs.ts";
@@ -41,7 +41,8 @@ export function startWatch(
 }
 
 // The user ends the watch. A queued run would start after the end, so it blocks the same as a running
-// run. An extraction that the runner files is still unfiled. A done watch stays as it is.
+// run. An open question blocks, because its answer resumes the session. An extraction that the runner
+// files is still unfiled. A done watch stays as it is.
 function markDone(store: Store, id: string): Watch {
   const watch = requireWatch(store, id);
   if (watch.doneAt) return watch;
@@ -51,6 +52,13 @@ function markDone(store: Store, id: string): Watch {
     .where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)))
     .get();
   if (run) throw conflict("the watch has a queued or running run");
+  const question = store
+    .select({ id: questions.id })
+    .from(questions)
+    .innerJoin(runs, eq(runs.sessionId, questions.sessionId))
+    .where(and(eq(runs.watchId, watch.id), eq(questions.status, "open")))
+    .get();
+  if (question) throw conflict("a session of the watch has an open question");
   const unfiled = store
     .select({ count: sql<number>`count(*)` })
     .from(extractions)

@@ -128,6 +128,7 @@ function WatchChat({ watchId }: { watchId: string }) {
       {state.data && (
         <MarkDone
           watch={state.data.watch}
+          openQuestion={state.data.entries.some((e) => e.kind === "question" && e.question.status === "open")}
           extractions={extractions.data ?? null}
           extractionsFailed={Boolean(extractions.error)}
           extractionsTab={`#${id}-extractions`}
@@ -175,6 +176,8 @@ function WatchChat({ watchId }: { watchId: string }) {
 
 type MarkDoneProps = {
   watch: WatchWithRuns;
+  // True while a session of a run of the watch has an open question.
+  openQuestion: boolean;
   // Null until the extractions load.
   extractions: Extraction[] | null;
   // True when the extractions did not load.
@@ -187,9 +190,18 @@ type MarkDoneProps = {
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
 
 // The user ends the watch. The button is disabled while a run of the watch is queued or running, while
-// an extraction is unfiled, and until the extractions load. The page tells why. Mark done asks the user
-// to confirm, because a done watch cannot be reopened. A done watch shows when it was done, and no button.
-function MarkDone({ watch, extractions, extractionsFailed, extractionsTab, onShowExtractions, onDone }: MarkDoneProps) {
+// a question is open, while an extraction is unfiled, and until the extractions load. The page tells why.
+// Mark done asks the user to confirm, because a done watch cannot be reopened. A done watch shows when it
+// was done, and no button.
+function MarkDone({
+  watch,
+  openQuestion,
+  extractions,
+  extractionsFailed,
+  extractionsTab,
+  onShowExtractions,
+  onDone,
+}: MarkDoneProps) {
   const client = useClient();
   const id = useId();
   const [confirming, setConfirming] = useState(false);
@@ -210,6 +222,7 @@ function MarkDone({ watch, extractions, extractionsFailed, extractionsTab, onSho
   const filing = extractions?.filter((e) => e.status === "unfiled" && e.filing).length ?? 0;
   const reasons = [
     running && "run",
+    openQuestion && "question",
     loadFailed && "load",
     (toFile > 0 || filing > 0) && "extractions",
   ].filter((r): r is string => Boolean(r));
@@ -279,6 +292,11 @@ function MarkDone({ watch, extractions, extractionsFailed, extractionsTab, onSho
       {running && (
         <p id={`${id}-run`} className="watch-blocked" tabIndex={-1}>
           A run of the watch is queued or running. Mark done waits for the run to end.
+        </p>
+      )}
+      {openQuestion && (
+        <p id={`${id}-question`} className="watch-blocked" tabIndex={-1}>
+          An open question waits for an answer. Answer it before you mark the watch done.
         </p>
       )}
       {loadFailed && (
