@@ -16,6 +16,11 @@ export function requireWatch(store: Store, id: string): Watch {
   return row;
 }
 
+// Throws 409 when the user marked the watch done. A done watch gets no new run and no new extraction.
+export function requireNotDone(watch: Watch) {
+  if (watch.doneAt) throw conflict("the watch is done");
+}
+
 // Starts the watch and its first run. An open sighting of the issue becomes watched, with the
 // prompt as its message.
 export function startWatch(

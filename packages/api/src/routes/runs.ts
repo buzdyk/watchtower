@@ -6,7 +6,7 @@ import type { Db, Store } from "../db/index.ts";
 import { runs } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { requireSession } from "./sessions.ts";
-import { requireWatch } from "./watches.ts";
+import { requireNotDone, requireWatch } from "./watches.ts";
 
 export const active: RunStatus[] = ["queued", "running"];
 
@@ -32,8 +32,9 @@ function requireNoActiveRun(store: Store, run: { watchId: string; issue: string 
   if (taken(runs.watchId, run.watchId)) throw conflict("the watch already has a queued or running run");
 }
 
-// Queues a run in the watch. The run takes the issue of the watch.
+// Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run.
 export function insertRun(store: Store, watch: Watch, kind: RunKind, prompt: string): Run {
+  requireNotDone(watch);
   // An implementation run builds an issue: it needs its spec, its branch and its worktree.
   if (kind === "implementation" && !watch.issue) {
     throw new HttpError(400, {
@@ -100,6 +101,8 @@ export function runRoutes(db: Db) {
         const run = requireRun(tx, c.req.param("id"));
         if (input.sessionId) requireSession(tx, input.sessionId);
         if (input.status && active.includes(input.status)) {
+          // A run that becomes queued or running again is a new run for the watch.
+          requireNotDone(requireWatch(tx, run.watchId));
           requireNoActiveRun(tx, run, run.id);
         }
         return tx

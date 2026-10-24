@@ -84,8 +84,8 @@ export function IssuePage({ issue }: { issue: string }) {
   );
 }
 
-// Starts an implementation run in the newest watch of the issue, or in a new watch when the issue
-// has none. A watch has no done state yet (WT-103), so every watch counts as not done.
+// Starts an implementation run in the newest watch of the issue that is not done. When every watch
+// of the issue is done, or the issue has no watch, a new watch starts. A done watch gets no run.
 function StartDevRun({ issue }: { issue: string }) {
   const client = useClient();
   const navigate = useNavigate();
@@ -96,7 +96,7 @@ function StartDevRun({ issue }: { issue: string }) {
     setSending(true);
     setError(null);
     try {
-      const [watch] = await client.watches.list({ issue });
+      const watch = (await client.watches.list({ issue })).find((w) => !w.doneAt);
       const watchId = watch
         ? (await client.runs.create({ watchId: watch.id, kind: "implementation" })).watchId
         : (await client.watches.create({ issue, kind: "implementation" })).watch.id;

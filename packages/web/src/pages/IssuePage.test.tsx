@@ -94,6 +94,26 @@ describe("issue page", () => {
     expect(await screen.findByRole("heading", { name: "WT-86 watch" })).toBeInTheDocument();
   });
 
+  it("starts a dev run in a new watch when the newest watch of the issue is done", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      watches: async () => [watch({ id: "w2", issue: "WT-86", doneAt: "2026-10-22T10:00:00.000Z" })],
+      createWatch: async () => ({
+        watch: watch({ id: "w9", issue: "WT-86" }),
+        run: run({ id: "r9", watchId: "w9", issue: "WT-86", kind: "implementation" }),
+      }),
+      getWatch: async () => ({ ...watch({ id: "w9", issue: "WT-86" }), runs: [] }),
+    });
+    renderApp(client, "/issues/WT-86");
+    await screen.findByRole("region", { name: "Watches" });
+    await user.click(screen.getByRole("button", { name: "Start dev run" }));
+
+    expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-86", kind: "implementation" });
+    expect(client.runs.create).not.toHaveBeenCalled();
+    expect(await screen.findByRole("heading", { name: "WT-86 watch" })).toBeInTheDocument();
+    expect(client.watches.get).toHaveBeenCalledWith("w9");
+  });
+
   it("shows the API message when the dev run does not start", async () => {
     const user = userEvent.setup();
     const client = issueClient();
