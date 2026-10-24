@@ -1,17 +1,15 @@
 # Watch Tower stack: the API and the web app in compose, the runner detached in the devcontainer.
-# From the repo root: make watchtower, make watchtower-down, make watchtower-logs, make watchtower-status.
+# make up, make down, make logs, make status, make runner.
 
-# --project-directory .. applies the root .env, with the worktree project name and ports.
-# -p gives the project name of the root .env precedence over COMPOSE_PROJECT_NAME in the shell:
+# -p gives the project name of .env precedence over COMPOSE_PROJECT_NAME in the shell:
 # without it, a worktree takes over the containers of the primary checkout.
 # The test points ENV_FILE at a temp file.
-ENV_FILE ?= ../.env
+ENV_FILE ?= .env
 env = $(shell sed -n 's/^$(1)=//p' $(ENV_FILE) 2>/dev/null)
 PROJECT := $(call env,COMPOSE_PROJECT_NAME)
 # The default provenance attestation gives each build a new image id, and a new image recreates
 # the containers. Without it, compose up is a no-op for unchanged images.
-COMPOSE := BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose --project-directory .. -f ../compose.yaml $(if $(PROJECT),-p $(PROJECT)) --profile watchtower
-# Only the Watch Tower services. The services without a profile (postgis, osrm, tiles) are not started or stopped.
+COMPOSE := BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose $(if $(PROJECT),-p $(PROJECT))
 SERVICES := watchtower-api watchtower-web
 RUNNER ?= pnpm --filter @watchtower/runner start serve
 # The test points DATA at a temp dir.
@@ -21,7 +19,7 @@ LOG := $(DATA)/runner.log
 # Seconds to wait after SIGTERM, then SIGKILL.
 STOP_TIMEOUT ?= 10
 
-# The runner reads the API URL and the token from its env. The port of the root .env wins over the
+# The runner reads the API URL and the token from its env. The port of .env wins over the
 # shell, as the project name does. The token of the shell wins, as it does for compose.
 WATCHTOWER_API_PORT := $(or $(call env,WATCHTOWER_API_PORT),8100)
 WATCHTOWER_TOKEN ?= $(call env,WATCHTOWER_TOKEN)

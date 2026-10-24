@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks the runner targets of watchtower/Makefile with a stub runner and a fake API.
+# Checks the runner targets of the Makefile with a stub runner and a fake API.
 # Compose is not used: the test calls the runner and the status targets of the runner only.
 set -u
 cd "$(dirname "$0")/.."
@@ -71,8 +71,8 @@ check "status without a runner says not running" '[[ $out == *"runner: not runni
 
 printf 'COMPOSE_PROJECT_NAME=wt-test\nWATCHTOWER_API_PORT=10100\n' > "$tmp/env"
 out=$(COMPOSE_PROJECT_NAME=primary WATCHTOWER_API_PORT=8100 make -n up ENV_FILE="$tmp/env" 2>/dev/null)
-check "the project name of the root .env wins over the shell" '[[ $out == *"-p wt-test --profile watchtower up -d --build watchtower-api watchtower-web"* ]]'
+check "the project name of .env wins over the shell" '[[ $out == *"-p wt-test up -d --build watchtower-api watchtower-web"* ]]'
 out=$(COMPOSE_PROJECT_NAME=primary WATCHTOWER_API_PORT=8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" print <<<'print: ; @echo $$WATCHTOWER_API_PORT $$WATCHTOWER_API_URL')
-check "the port of the root .env wins over the shell" '[ "$out" = "10100 http://localhost:10100" ]'
+check "the port of .env wins over the shell" '[ "$out" = "10100 http://localhost:10100" ]'
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
