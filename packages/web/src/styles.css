@@ -564,7 +564,12 @@ button.link-button:hover {
   color: var(--danger);
 }
 
-.run-form .state-error {
+.message-form {
+  margin-top: var(--space-4);
+}
+
+.run-form .state-error,
+.message-form .state-error {
   margin: var(--space-3) 0 0;
 }
 

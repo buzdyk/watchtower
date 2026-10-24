@@ -5,6 +5,7 @@ import type {
   Extraction,
   Issue,
   IssueCursor,
+  Message,
   PendingHint,
   Question,
   Review,
@@ -121,6 +122,18 @@ export function run(over: Partial<Run> = {}): Run {
   };
 }
 
+export function message(over: Partial<Message> = {}): Message {
+  return {
+    id: "m1",
+    watchId: "w1",
+    author: "user",
+    runId: null,
+    text: "Use SQLite.",
+    createdAt: now,
+    ...over,
+  };
+}
+
 export function issue(over: Partial<LinearIssue> = {}): LinearIssue {
   return {
     key: "WT-12",
@@ -215,12 +228,6 @@ export function fakeClient() {
       get: vi.fn(async () => session({ status: "waiting", sdkSessionId: "sdk-1" })),
       update: vi.fn(async () => session()),
       heartbeat: vi.fn(async () => session()),
-      addMessage: vi.fn(async (_id: string, _input: { text: string }) => ({
-        id: "m1",
-        sessionId: "s1",
-        text: "",
-        createdAt: now,
-      })),
     },
     questions: {
       create: vi.fn(async () => question({ status: "open", answer: null })),
@@ -240,6 +247,12 @@ export function fakeClient() {
       list: vi.fn(async (): Promise<Run[]> => []),
       claim: vi.fn(async (): Promise<Run | null> => null),
       update: vi.fn(async (_id: string, _input: unknown) => run()),
+      addMessage: vi.fn(async (runId: string, input: { text: string }) =>
+        message({ author: "agent", runId, text: input.text }),
+      ),
+    },
+    watches: {
+      messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
     },
     issues: {
       upsert: vi.fn(async (issues: UpsertIssue[]): Promise<Issue[]> => issues.map((i) => ({ ...i, syncedAt: now }))),

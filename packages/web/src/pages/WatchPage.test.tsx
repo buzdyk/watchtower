@@ -150,7 +150,7 @@ describe("watch chat", () => {
       "Agent message",
     ]);
     expect(items[0]).toHaveTextContent("Reading the API routes.");
-    expect(client.sessions.messages).toHaveBeenCalledWith("s1");
+    expect(client.watches.messages).toHaveBeenCalledWith("w1");
     expect(client.questions.list).toHaveBeenCalledWith({ sessionId: "s1" });
     expect(screen.queryByRole("link", { name: "Chat" })).not.toBeInTheDocument();
   });
@@ -173,7 +173,7 @@ describe("watch chat", () => {
     renderApp(client, "/watches/w1");
     expect(await screen.findByText("No messages yet.")).toBeInTheDocument();
     expect(screen.getByRole("article", { name: "WT-12 scoping" })).toHaveTextContent("queued");
-    expect(client.sessions.messages).not.toHaveBeenCalled();
+    expect(client.questions.list).not.toHaveBeenCalledWith(expect.objectContaining({ sessionId: expect.anything() }));
   });
 
   it("does not show the chat of the last watch after a move to another watch", async () => {
@@ -181,7 +181,7 @@ describe("watch chat", () => {
     const second = { ...watch({ id: "w2", issue: "WT-13" }), runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", sessionId: "s2" })] };
     const client = fakeClient({
       getWatch: async (id) => (id === "w1" ? withRuns(withSession) : second),
-      messages: async (sessionId) => (sessionId === "s1" ? [message({ text: "Chat of r1." })] : new Promise(() => {})),
+      messages: async (watchId) => (watchId === "w1" ? [message({ text: "Chat of r1." })] : new Promise(() => {})),
     });
     function GoToW2() {
       const navigate = useNavigate();
@@ -243,7 +243,73 @@ describe("watch chat", () => {
     expect(cards.map((a) => a.getAttribute("aria-label"))).toEqual(["No issue scoping", "No issue scoping"]);
     // Both runs have the same label: the status tells them apart, oldest first.
     expect(cards.map((a) => within(a).getByText(/^(done|queued)$/).textContent)).toEqual(["done", "queued"]);
-    expect(client.sessions.messages).toHaveBeenCalledTimes(1);
+    expect(client.watches.messages).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the messages of the user and of all runs in one timeline, in createdAt order", async () => {
+    const first = run({ status: "done", sessionId: "s1" });
+    const second = run({ id: "r2", status: "running", sessionId: "s2", createdAt: "2026-10-20T10:10:00.000Z" });
+    const client = fakeClient({
+      getWatch: async () => withRuns(first, second),
+      messages: async () => [
+        message({ id: "m3", runId: "r2", text: "Second run.", createdAt: "2026-10-20T10:11:00.000Z" }),
+        message({ id: "m1", text: "First run.", createdAt: "2026-10-20T10:01:00.000Z" }),
+        message({ id: "m2", author: "user", runId: null, text: "Go on.", createdAt: "2026-10-20T10:05:00.000Z" }),
+      ],
+    });
+    renderApp(client, "/watches/w1");
+    const log = await screen.findByRole("log", { name: "Chat" });
+    await within(log).findByText("Second run.");
+    const items = within(log).getAllByRole("article");
+    expect(items.map((a) => [a.getAttribute("aria-label"), a.querySelector(".message-text")?.textContent])).toEqual([
+      ["Agent message", "First run."],
+      ["Your message", "Go on."],
+      ["Agent message", "Second run."],
+    ]);
+  });
+
+  it("sends a message and shows it in the chat", async () => {
+    const user = userEvent.setup();
+    const sent = message({ id: "m9", author: "user", runId: null, text: "Use SQLite.", createdAt: "2026-10-20T10:30:00.000Z" });
+    const client = chat(async () => [], { addMessage: async () => sent });
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    await user.type(box, "Use SQLite.");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(client.watches.addMessage).toHaveBeenCalledWith("w1", { text: "Use SQLite." });
+    const log = screen.getByRole("log", { name: "Chat" });
+    expect(await within(log).findByRole("article", { name: "Your message" })).toHaveTextContent("Use SQLite.");
+    expect(box).toHaveValue("");
+    await waitFor(() => expect(box).toHaveFocus());
+  });
+
+  it("does not send an empty message", async () => {
+    const user = userEvent.setup();
+    const client = chat(async () => []);
+    await user.type(await screen.findByRole("textbox", { name: "Message" }), "   ");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Write a message.");
+    expect(client.watches.addMessage).not.toHaveBeenCalled();
+  });
+
+  it("keeps the text and shows the error when the message cannot be sent", async () => {
+    const user = userEvent.setup();
+    chat(async () => [], { addMessage: () => Promise.reject(new ApiRequestError(409, { error: "the watch is done" })) });
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    await user.type(box, "One more thing.");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not send the message: the watch is done");
+    expect(box).toHaveValue("One more thing.");
+  });
+
+  it("shows no message box in a watch that is done", async () => {
+    const client = fakeClient({
+      getWatch: async () => ({ ...watch({ doneAt: "2026-10-20T12:00:00.000Z" }), runs: [run({ status: "done", sessionId: "s1" })] }),
+      messages: async () => [message()],
+    });
+    renderApp(client, "/watches/w1");
+    expect(await screen.findByText("Reading the API routes.")).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Send a message" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
   });
 
   it("sends an old run link to the page of its watch", async () => {

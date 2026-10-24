@@ -1,5 +1,6 @@
 import type { HookCallback, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
+import { ApiRequestError } from "@watchtower/contract";
 import { createRunner } from "../src/runner.ts";
 import {
   assistant,
@@ -11,13 +12,17 @@ import {
   fakeWorktrees,
   fakeQuery,
   init,
+  message,
   result,
   review,
+  run,
   wakeup,
   type Script,
 } from "./fakes.ts";
 
 const start = { issue: "WT-12", kind: "scoping" as const, prompt: "Scope it.", cwd: "/repo" };
+// A session of a run: its text goes into the chat of the watch of the run.
+const inRun = { ...start, run: { id: "run1", branch: null, worktree: null } };
 
 function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}) {
   const { fake, client } = fakeClient();
@@ -67,9 +72,9 @@ describe("startSession", () => {
       yield assistant([{ type: "tool_use", id: "t2", name: "Edit", input: {} }]);
       yield result();
     });
-    expect(await runner.startSession(start)).toBe("done");
-    expect(fake.sessions.addMessage).toHaveBeenCalledTimes(1);
-    expect(fake.sessions.addMessage).toHaveBeenCalledWith("s1", {
+    expect(await runner.startSession(inRun)).toBe("done");
+    expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "Reading the spec.\n\nFound the route.",
     });
   });
@@ -80,8 +85,8 @@ describe("startSession", () => {
       yield { ...assistant([{ type: "text", text: "API Error: rate limit" }]), error: "rate_limit" } as SDKMessage;
       yield result({ is_error: true, result: "rate limit" });
     });
-    expect(await runner.startSession(start)).toBe("failed");
-    expect(fake.sessions.addMessage).not.toHaveBeenCalled();
+    expect(await runner.startSession(inRun)).toBe("failed");
+    expect(fake.runs.addMessage).not.toHaveBeenCalled();
   });
 
   it("posts the text before a cut at the output token limit, not the API error after it", async () => {
@@ -93,9 +98,9 @@ describe("startSession", () => {
       yield { ...assistant([{ type: "text", text: cut }]), error: "max_output_tokens" } as SDKMessage;
       yield result();
     });
-    expect(await runner.startSession(start)).toBe("done");
-    expect(fake.sessions.addMessage).toHaveBeenCalledTimes(1);
-    expect(fake.sessions.addMessage).toHaveBeenCalledWith("s1", { text: "The plan has three" });
+    expect(await runner.startSession(inRun)).toBe("done");
+    expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The plan has three" });
   });
 
   it("masks the runner secrets in the error when the query throws", async () => {
@@ -104,7 +109,7 @@ describe("startSession", () => {
       yield init("sdk-1");
       throw new Error("x lin_api_secret");
     }, 60_000, env);
-    expect(await runner.startSession(start)).toBe("failed");
+    expect(await runner.startSession(inRun)).toBe("failed");
     expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "failed", summary: "Error: x [redacted]" });
   });
 
@@ -115,8 +120,8 @@ describe("startSession", () => {
       yield assistant([{ type: "text", text: "The .env has LINEAR_TOKEN=lin_api_secret in /home/agent." }]);
       yield result({ is_error: true, result: "Failed with lin_api_secret" });
     }, 60_000, env);
-    expect(await runner.startSession(start)).toBe("failed");
-    expect(fake.sessions.addMessage).toHaveBeenCalledWith("s1", {
+    expect(await runner.startSession(inRun)).toBe("failed");
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The .env has LINEAR_TOKEN=[redacted] in /home/agent.",
     });
     expect(fake.sessions.update).toHaveBeenCalledWith("s1", { status: "failed", summary: "Failed with [redacted]" });
@@ -128,8 +133,18 @@ describe("startSession", () => {
       yield assistant([{ type: "text", text: "Hello." }]);
       yield result();
     });
-    fake.sessions.addMessage.mockRejectedValueOnce(new Error("down"));
+    fake.runs.addMessage.mockRejectedValueOnce(new Error("down"));
+    expect(await runner.startSession(inRun)).toBe("done");
+  });
+
+  it("posts no message for a session without a run, since it has no chat", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      yield assistant([{ type: "text", text: "Hello." }]);
+      yield result();
+    });
     expect(await runner.startSession(start)).toBe("done");
+    expect(fake.runs.addMessage).not.toHaveBeenCalled();
   });
 
   it("ends failed with a summary when the query throws", async () => {
@@ -362,6 +377,90 @@ describe("wakeups", () => {
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     expect(fake.sessions.update).toHaveBeenCalledWith("s1", expect.objectContaining({ status: "failed" }));
+  });
+
+  it("resumes the session with the user text on a chat-reply wakeup and posts the reply to the run", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield assistant([{ type: "text", text: "SQLite it is." }]);
+      yield result();
+    });
+    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Use SQLite." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.watches.messages).toHaveBeenCalledWith("w1");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.resume).toBe("sdk-1");
+    expect(calls[0]!.prompt).toContain("Message from the user:\n\nUse SQLite.");
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "SQLite it is." });
+    // The run was running: it does not start again, and the turn ends it.
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running" }));
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
+  });
+
+  it("runs a done or failed run again for the turn of a chat reply", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield assistant([{ type: "text", text: "Retried." }]);
+      yield result();
+    });
+    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "failed", error: "boom" })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Try again." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", { status: "running", error: null });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "Retried." });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
+  });
+
+  it("gives a chat message to the agent when the turn ends", async () => {
+    const gate = deferred();
+    let turns = 0;
+    const { fake, runner, calls } = setup(async function* () {
+      turns += 1;
+      if (turns === 1) {
+        yield init("sdk-1");
+        await gate.promise;
+      }
+      yield result();
+    });
+    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Also check the logs." })]);
+    fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    const first = runner.startSession(inRun);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    // The agent works: the wakeup waits.
+    await runner.poll();
+    expect(calls).toHaveLength(1);
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    gate.resolve();
+    await first;
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]).mockResolvedValue([]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.prompt).toContain("Also check the logs.");
+    expect(calls[1]!.options.resume).toBe("sdk-1");
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+  });
+
+  it("acks a chat reply and resumes no session when the watch is done", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "done" })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.runs.update.mockRejectedValueOnce(new ApiRequestError(409, { error: "the watch is done" }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+    expect(fake.sessions.update).not.toHaveBeenCalled();
   });
 
   it("files an extraction to Linear in Backlog with no model call, links it and acks", async () => {

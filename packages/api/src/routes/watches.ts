@@ -1,11 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { CreateWatch, Watch, type Extraction, type RunKind, type StartedWatch, type WatchWithRuns } from "@watchtower/contract";
+import {
+  CreateMessage,
+  CreateWatch,
+  Watch,
+  type Extraction,
+  type Message,
+  type RunKind,
+  type StartedWatch,
+  type WatchWithRuns,
+} from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
 import { extractions, questions, runs, sightings, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { listExtractions } from "./extractions.ts";
+import { addUserMessage, listMessages } from "./messages.ts";
 import { active, insertRun } from "./runs.ts";
 
 const ListQuery = Watch.pick({ issue: true }).partial();
@@ -106,6 +116,20 @@ export function watchRoutes(db: Db) {
         .orderBy(asc(runs.createdAt), asc(sql`rowid`))
         .all();
       return c.json({ ...watch, runs: list } satisfies WatchWithRuns);
+    })
+    .get("/:id/messages", (c) => {
+      const watch = requireWatch(db, c.req.param("id"));
+      return c.json(listMessages(db, watch.id) satisfies Message[]);
+    })
+    // A done watch gets no message: no session resumes in it.
+    .post("/:id/messages", async (c) => {
+      const input = await readBody(c, CreateMessage);
+      const row = db.transaction((tx) => {
+        const watch = requireWatch(tx, c.req.param("id"));
+        requireNotDone(watch);
+        return addUserMessage(tx, watch.id, input.text);
+      });
+      return c.json(row satisfies Message, 201);
     })
     .get("/:id/extractions", (c) => {
       const watch = requireWatch(db, c.req.param("id"));

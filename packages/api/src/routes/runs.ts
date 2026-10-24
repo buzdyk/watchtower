@@ -1,10 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { CreateRun, Run, UpdateRun, type RunKind, type RunStatus, type Watch } from "@watchtower/contract";
+import {
+  CreateMessage,
+  CreateRun,
+  Run,
+  UpdateRun,
+  type Message,
+  type RunKind,
+  type RunStatus,
+  type Watch,
+} from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
 import { runs } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { insertMessage } from "./messages.ts";
 import { requireSession } from "./sessions.ts";
 import { requireNotDone, requireWatch } from "./watches.ts";
 
@@ -113,5 +123,14 @@ export function runRoutes(db: Db) {
           .get();
       });
       return c.json(row satisfies Run);
+    })
+    // The text of the agent goes into the chat of the watch of the run.
+    .post("/:id/messages", async (c) => {
+      const input = await readBody(c, CreateMessage);
+      const row = db.transaction((tx) => {
+        const run = requireRun(tx, c.req.param("id"));
+        return insertMessage(tx, { watchId: run.watchId, author: "agent", runId: run.id, text: input.text });
+      });
+      return c.json(row satisfies Message, 201);
     });
 }

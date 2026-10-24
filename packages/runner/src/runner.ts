@@ -5,7 +5,17 @@ import {
   type Options,
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { Client, EpicMember, Question, Run, RunKind, Session, SessionKind, Wakeup } from "@watchtower/contract";
+import {
+  ApiRequestError,
+  type Client,
+  type EpicMember,
+  type Question,
+  type Run,
+  type RunKind,
+  type Session,
+  type SessionKind,
+  type Wakeup,
+} from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
@@ -14,7 +24,14 @@ import type { JevPort } from "./jev.ts";
 import { HAND_BACK } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
-import { issuePrompt, resumePrompt, systemAppend, watchScopingPrompt, withUserMessage } from "./prompts.ts";
+import {
+  chatReplyPrompt,
+  issuePrompt,
+  resumePrompt,
+  systemAppend,
+  watchScopingPrompt,
+  withUserMessage,
+} from "./prompts.ts";
 import { SECRETS, sessionEnv } from "./session-env.ts";
 import { createSync } from "./sync.ts";
 import { ASK_QUESTION, createToolset } from "./tools.ts";
@@ -264,7 +281,14 @@ export function createRunner({
       });
       return "failed";
     }
-    const prompt = await resumePrompt(client, wakeup);
+    let prompt: string;
+    if (wakeup.reason === "chat-reply") {
+      const reply = await chatReply(session.id, wakeup);
+      if (!reply) return "done";
+      prompt = reply;
+    } else {
+      prompt = await resumePrompt(client, wakeup);
+    }
     await client.sessions.update(session.id, { status: "running" });
     const cwd = session.worktree ?? process.cwd();
     return run(session, prompt, cwd, session.sdkSessionId, async () => {
@@ -272,6 +296,28 @@ export function createRunner({
       // After the ack, so that a resume that runs again does not log the answer again.
       if (wakeup.reason === "question-answered") await logAnswer(wakeup.refId);
     });
+  }
+
+  // The prompt for a user message in the chat of the watch. The run of the session can be done or failed:
+  // it runs again for the turn, so the page shows the agent at work. Null when the watch is done or
+  // another run of it is active: the API then keeps the run as it is, and no session resumes.
+  async function chatReply(sessionId: string, wakeup: Wakeup): Promise<string | null> {
+    const found = (await client.runs.list()).find((r) => r.sessionId === sessionId);
+    if (!found) throw new Error(`No run for session ${sessionId}.`);
+    const text = (await client.watches.messages(found.watchId)).find((m) => m.id === wakeup.refId)?.text;
+    if (text === undefined) throw new Error(`No message ${wakeup.refId} in watch ${found.watchId}.`);
+    if (found.status !== "running") {
+      try {
+        await client.runs.update(found.id, { status: "running", error: null });
+      } catch (err) {
+        if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
+        log(`chat reply ${wakeup.refId}: ${err.message}. No session resumes.`);
+        await client.wakeups.ack(wakeup.id);
+        return null;
+      }
+    }
+    sessionRuns.set(sessionId, { id: found.id, branch: found.branch, worktree: found.worktree });
+    return chatReplyPrompt(text);
   }
 
   async function logAnswer(questionId: string): Promise<void> {
@@ -385,9 +431,10 @@ export function createRunner({
           }
         } else if (message.type === "assistant") {
           const text = masked(assistantText(message), env);
-          if (text) {
-            await client.sessions
-              .addMessage(session.id, { text })
+          // The chat is the chat of the watch of the run. A session without a run has no chat.
+          if (text && r) {
+            await client.runs
+              .addMessage(r.id, { text })
               .catch((err) => log(`message ${session.id}: ${err}`));
           }
         } else if (message.type === "result") {

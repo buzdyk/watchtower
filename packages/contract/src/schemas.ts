@@ -45,10 +45,15 @@ export const UpdateSession = z
 
 // --- Messages ----------------------------------------------------------------
 
-// The text the agent writes during a session.
+// The chat of a watch: the messages of the user and the text the agent writes in each run of the watch.
+export const MessageAuthor = z.enum(["agent", "user"]);
+
 export const Message = z.object({
   id: Id,
-  sessionId: Id,
+  watchId: Id,
+  author: MessageAuthor,
+  // The run of an agent message. Null for a user message.
+  runId: Id.nullable(),
   text: z.string(),
   createdAt: Timestamp,
 });
@@ -227,17 +232,18 @@ export const CreateReview = z.object({
 
 // --- Wakeups -----------------------------------------------------------------
 
-// The one resume signal (ADR 0004): an answered question, or a review round where every
-// finding has an answer. The runner reads pending wakeups and resumes the session.
+// The one resume signal (ADR 0004): an answered question, a review round where every
+// finding has an answer, or a user message in the chat of the watch (chat-reply). The runner reads
+// pending wakeups and resumes the session.
 // A file-extraction wakeup resumes no session: the runner files the extraction to Linear.
-export const WakeupReason = z.enum(["question-answered", "review-answered", "file-extraction"]);
+export const WakeupReason = z.enum(["question-answered", "review-answered", "file-extraction", "chat-reply"]);
 
 export const Wakeup = z.object({
   id: Id,
   // file-extraction: the session that recorded the extraction.
   sessionId: Id,
   reason: WakeupReason,
-  // The answered question, the answered review or the extraction to file.
+  // The answered question, the answered review, the extraction to file or the user message.
   refId: Id,
   createdAt: Timestamp,
 });
@@ -568,6 +574,7 @@ export type SessionKind = z.infer<typeof SessionKind>;
 export type SessionStatus = z.infer<typeof SessionStatus>;
 export type CreateSession = z.input<typeof CreateSession>;
 export type UpdateSession = z.input<typeof UpdateSession>;
+export type MessageAuthor = z.infer<typeof MessageAuthor>;
 export type Message = z.infer<typeof Message>;
 export type CreateMessage = z.input<typeof CreateMessage>;
 export type QuestionOption = z.infer<typeof QuestionOption>;
