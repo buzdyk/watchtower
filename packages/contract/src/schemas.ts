@@ -62,7 +62,8 @@ export const QuestionStatus = z.enum(["open", "answered"]);
 
 export const Question = z.object({
   id: Id,
-  sessionId: Id,
+  // Null: a person or a plain Claude Code session posted the question without a runner session.
+  sessionId: Id.nullable(),
   issue: IssueKey,
   question: z.string(),
   options: z.array(QuestionOption),
@@ -77,7 +78,7 @@ export const Question = z.object({
 
 export const CreateQuestion = z
   .object({
-    sessionId: Id,
+    sessionId: Id.nullable().default(null),
     issue: IssueKey,
     question: z.string().min(1),
     options: z.array(QuestionOption).min(2),

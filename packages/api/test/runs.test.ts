@@ -35,11 +35,12 @@ describe("runs", () => {
     expect(body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["issue", "kind", "mode"]);
   });
 
-  it("lists newest first and gets one run", async () => {
+  it("lists newest first, filters by issue and gets one run", async () => {
     const { client } = setup();
     const first = await client.runs.create({ issue: "WT-1" });
     const second = await client.runs.create({ issue: "WT-2" });
     expect((await client.runs.list()).map((r) => r.id)).toEqual([second.id, first.id]);
+    expect((await client.runs.list({ issue: "WT-2" })).map((r) => r.id)).toEqual([second.id]);
     expect(await client.runs.get(first.id)).toEqual(first);
   });
 

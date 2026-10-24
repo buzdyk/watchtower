@@ -78,7 +78,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
   return {
     sessions: {
       create: (input: s.CreateSession) => call("POST", "/sessions", s.Session, input),
-      list: (params: { status?: s.SessionStatus } = {}) =>
+      list: (params: { status?: s.SessionStatus; issue?: string } = {}) =>
         call("GET", `/sessions${query(params)}`, z.array(s.Session)),
       get: (sessionId: string) => call("GET", `/sessions/${id(sessionId)}`, s.Session),
       update: (sessionId: string, input: s.UpdateSession) =>
@@ -111,7 +111,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     },
     runs: {
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),
-      list: () => call("GET", "/runs", z.array(s.Run)),
+      list: (params: { issue?: string } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
       get: (runId: string) => call("GET", `/runs/${id(runId)}`, s.Run),
       // The oldest queued run, now running. Null when no run is queued.
       claim: () => callOrNull("POST", "/runs/claim", s.Run),

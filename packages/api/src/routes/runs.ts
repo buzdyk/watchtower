@@ -4,10 +4,12 @@ import { Hono } from "hono";
 import { CreateRun, Run, UpdateRun, type RunStatus } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
 import { runs } from "../db/schema.ts";
-import { conflict, notFound, now, readBody } from "../http.ts";
+import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { requireSession } from "./sessions.ts";
 
 const active: RunStatus[] = ["queued", "running"];
+
+const ListQuery = Run.pick({ issue: true }).partial();
 
 function requireRun(store: Store, id: string): Run {
   const row = store.select().from(runs).where(eq(runs.id, id)).get();
@@ -53,7 +55,13 @@ export function runRoutes(db: Db) {
       return c.json(row satisfies Run, 201);
     })
     .get("/", (c) => {
-      const rows = db.select().from(runs).orderBy(desc(runs.createdAt), desc(sql`rowid`)).all();
+      const { issue } = validate(ListQuery, c.req.query());
+      const rows = db
+        .select()
+        .from(runs)
+        .where(issue ? eq(runs.issue, issue) : undefined)
+        .orderBy(desc(runs.createdAt), desc(sql`rowid`))
+        .all();
       return c.json(rows satisfies Run[]);
     })
     // One statement selects and updates the run, so two claims never get the same run.

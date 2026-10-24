@@ -35,9 +35,8 @@ export const questions = sqliteTable(
   "questions",
   {
     id: text("id").primaryKey(),
-    sessionId: text("session_id")
-      .notNull()
-      .references(() => sessions.id),
+    // Null for a question that was posted without a runner session.
+    sessionId: text("session_id").references(() => sessions.id),
     issue: text("issue").notNull(),
     question: text("question").notNull(),
     options: text("options", { mode: "json" }).$type<QuestionOption[]>().notNull(),
