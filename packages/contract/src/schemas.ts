@@ -62,7 +62,7 @@ export const QuestionStatus = z.enum(["open", "answered"]);
 
 export const Question = z.object({
   id: Id,
-  // Null: a person or a plain Claude Code session posted the question without a runner session.
+  // Null: a person posted the question through the API, without a runner session (ADR 0004).
   sessionId: Id.nullable(),
   issue: IssueKey,
   question: z.string(),
