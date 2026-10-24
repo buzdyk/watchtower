@@ -1,0 +1,2 @@
+# drizzle-kit writes a full schema snapshot for each migration. GitHub collapses them in diffs.
+packages/api/drizzle/meta/*.json linguist-generated=true
