@@ -664,6 +664,19 @@ describe("watch draft", () => {
     expect(screen.queryByRole("tab", { name: "Draft" })).not.toBeInTheDocument();
     expect(client.drafts.get).not.toHaveBeenCalled();
   });
+
+  it("moves between Chat and Extractions with the arrow keys in a watch without an issue", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), runs: [withSession] }) }), "/watches/w1");
+    await screen.findByRole("log", { name: "Chat" });
+    await user.click(tab("Chat"));
+    await user.keyboard("{ArrowRight}");
+    expect(tab(/^Extractions/)).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(tab("Chat")).toHaveFocus();
+    await user.keyboard("{ArrowLeft}");
+    expect(tab(/^Extractions/)).toHaveAttribute("aria-selected", "true");
+  });
 });
 
 describe("mark a watch done", () => {
@@ -801,6 +814,20 @@ describe("mark a watch done", () => {
       expect(client.watches.done).not.toHaveBeenCalled();
       cleanup();
     }
+  });
+
+  it("keeps the button enabled when only the draft shows an open question of the issue", async () => {
+    const user = userEvent.setup();
+    const client = page({
+      getDraft: async () => draft(),
+      ofIssue: async () => [question({ id: "q0", sessionId: "s0", question: "Which queue holds the retries?" })],
+    });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const panel = screen.getByRole("tabpanel", { name: "Draft" });
+    await within(panel).findByRole("region", { name: "Open questions" });
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    expect(markDone()).not.toHaveAccessibleDescription();
+    expect(client.questions.list).toHaveBeenCalledWith({ issue: "WT-12", status: "open" });
   });
 
   it("disables the button while a question is open, tells why, and enables it when the user answers", async () => {
