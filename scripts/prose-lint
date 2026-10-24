@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# scripts/prose-lint : flag Claude-flavoured prose in docs.
+#
+# Rules live in scripts/prose-lint.d/patterns (one label + regex per line); add to
+# that file as new tics show up. Two modes: lint files by hand, or gate Claude's
+# writes before they reach disk (refusing a flagged file at most twice).
+#
+# Usage:
+#   scripts/prose-lint PATH...        # lint files/dirs; prints file:line: label: text
+#   scripts/prose-lint --hook         # Claude Code PreToolUse hook (Write|Edit); reads the
+#                                     # tool call JSON on stdin and checks the text BEFORE
+#                                     # it reaches disk
+#   scripts/prose-lint --help
+#
+# Hook behaviour: a flagged write is refused with the hits fed back to Claude so it
+# rewrites. The same file is refused at most PROSE_LINT_MAX_REFUSALS times (default 2)
+# per session; the next attempt is not refused (the hook makes no permission decision,
+# so the usual prompt still applies), with the remaining hits shown to the user, so
+# prose can never stall the flow indefinitely. A clean write resets the counter. State lives under ${TMPDIR:-/tmp}/prose-lint/<session_id>/.
+#
+# File mode exits 1 if anything was flagged, so it can serve as a soft CI signal.
+set -uo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+patterns="$here/prose-lint.d/patterns"
+
+# Prose files only. Source files are out: the rules run over whole lines, so an
+# identifier such as `guard` or a test name such as "two rows, not three" is flagged
+# as if it were prose. Code comments come back when the linter can extract them
+# per language.
+lintable='\.(md|mdx|txt)$'
+
+usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
+
+# lint_text  (reads the text from $tmp) → TSV "line<TAB>label<TAB>fragment<TAB>hint"
+lint_text() {
+  local line label rest regex hint
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in ''|'#'*) continue ;; esac
+    label=${line%%[[:space:]]*}
+    rest=${line#"$label"}
+    hint=""
+    case "$rest" in *' ## '*) hint=${rest##*' ## '}; rest=${rest%' ## '*} ;; esac
+    regex=${rest#"${rest%%[![:space:]]*}"}
+    regex=${regex%"${regex##*[![:space:]]}"}
+    [ -z "$regex" ] && continue
+    grep -onE -i -e "$regex" -- "$tmp" 2>/dev/null \
+      | sed -E "s/^([0-9]+):(.*)$/\1\t$label\t\2\t$hint/"
+  done < "$patterns" | sort -t"$(printf '\t')" -k1,1n -s
+}
+
+# group_by_line < TSV → one line per source line:
+#   L3: "frag" (rule: hint) · "frag" (rule: hint)
+group_by_line() {
+  awk -F'\t' '
+    function flush() {
+      if (cur == "") return
+      out = ""
+      for (i = 1; i <= nf; i++) out = out (i > 1 ? " · " : "") "\"" frags[i] "\" (" rules[frags[i]] ")"
+      printf "  L%s: %s\n", cur, out
+      delete frags; delete rules; nf = 0
+    }
+    $1 != cur { flush(); cur = $1 }
+    {
+      f = $3; r = $2 ($4 != "" ? ": " $4 : "")
+      if (!(f in rules)) { frags[++nf] = f; rules[f] = r } else rules[f] = rules[f] "; " r
+    }
+    END { flush() }'
+}
+
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+
+case "${1:-}" in
+  --help|-h) usage; exit 0 ;;
+
+  --hook)
+    input=$(cat)
+    tool=$(jq -r '.tool_name // ""' <<<"$input")
+    path=$(jq -r '.tool_input.file_path // ""' <<<"$input")
+    session=$(jq -r '.session_id // "nosession"' <<<"$input")
+    case "$tool" in Write|Edit|MultiEdit) ;; *) exit 0 ;; esac
+    [[ "$path" =~ $lintable ]] || exit 0
+
+    # Write carries the whole file; Edit only the replacement text, so its line
+    # numbers are relative to the snippet.
+    if [ "$tool" = Write ]; then
+      jq -r '.tool_input.content // ""' <<<"$input" > "$tmp"; where=$path
+    else
+      jq -r '[.tool_input.new_string // empty] + [.tool_input.edits[]?.new_string] | join("\n")' <<<"$input" > "$tmp"
+      where="$path (edited text)"
+    fi
+
+    state_dir="${TMPDIR:-/tmp}/prose-lint/$session"
+    mkdir -p "$state_dir"
+    counter="$state_dir/$(cksum <<<"$path" | cut -d' ' -f1)"
+    max=${PROSE_LINT_MAX_REFUSALS:-2}
+
+    rel=${path#"$PWD/"}
+    hits=$(lint_text | group_by_line | head -12)
+    if [ -z "$hits" ]; then
+      rm -f "$counter"
+      exit 0
+    fi
+    n=$(wc -l <<<"$hits")
+    [ "$tool" = Write ] || hits="$hits"$'\n'"  (line numbers count from the start of the edited text)"
+    refusals=$(cat "$counter" 2>/dev/null || echo 0)
+
+    if [ "$refusals" -ge "$max" ]; then
+      # Cap reached: stop refusing, tell the user what is still in there, start over.
+      # No permissionDecision here — "allow" would skip the prompt the write would
+      # otherwise get. The linter stands aside; the normal permission flow decides.
+      rm -f "$counter"
+      jq -n --arg n "$n" --arg path "$rel" --arg max "$max" '{
+        systemMessage: ("prose-lint: " + $path + " no longer refused after " + $max + " refusals, " + $n + " flagged line(s) remain")
+      }'
+      exit 0
+    fi
+
+    refusals=$((refusals + 1))
+    printf '%s\n' "$refusals" > "$counter"
+    jq -n --arg hits "$hits" --arg n "$n" --arg path "$rel" --arg r "$refusals" --arg max "$max" '{
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: ("prose-lint " + $r + "/" + $max + ": rewrite the quoted fragments in " + $path + " plainly, then retry.\n" + $hits)
+      },
+      systemMessage: ("prose-lint: refused " + $path + " (" + $r + "/" + $max + "), " + $n + " line(s)")
+    }'
+    exit 0 ;;
+
+  '') usage >&2; exit 2 ;;
+
+  *)
+    out=$(for target in "$@"; do
+      if [ -d "$target" ]; then
+        find -H "$target" -type f -not -path '*/node_modules/*' -not -path '*/.git/*' | grep -E "$lintable"
+      else
+        printf '%s\n' "$target"
+      fi
+    done | sort -u | while IFS= read -r f; do
+      [ -r "$f" ] || continue
+      cp -- "$f" "$tmp"
+      lint_text | awk -F'\t' -v f="$f" '{ printf "%s:%s: %s: \"%s\"%s\n", f, $1, $2, $3, ($4 != "" ? "  -> " $4 : "") }'
+    done)
+    [ -z "$out" ] && exit 0
+    printf '%s\n' "$out"
+    exit 1 ;;
+esac

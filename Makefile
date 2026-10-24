@@ -1,5 +1,5 @@
 # Watch Tower stack: the API and the web app in compose, the runner detached in the devcontainer.
-# make up, make down, make logs, make status, make runner.
+# make up, make down, make logs, make status, make runner, make worktree.
 
 # -p gives the project name of .env precedence over COMPOSE_PROJECT_NAME in the shell:
 # without it, a worktree takes over the containers of the primary checkout.
@@ -26,7 +26,7 @@ WATCHTOWER_TOKEN ?= $(call env,WATCHTOWER_TOKEN)
 WATCHTOWER_API_URL ?= http://localhost:$(WATCHTOWER_API_PORT)
 export WATCHTOWER_API_URL WATCHTOWER_TOKEN
 
-.PHONY: up down runner logs status
+.PHONY: up down runner logs status worktree
 
 ## Start or restart the stack: compose up (api, web), then restart the runner.
 up:
@@ -53,6 +53,11 @@ status:
 	@$(COMPOSE) ps $(SERVICES)
 	@pid=$$(cat $(PID) 2>/dev/null); \
 	if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then echo "runner: $$pid"; else echo "runner: not running"; fi
+
+## Create .worktrees/$(NAME) on its branch, with the env files, its own compose project and ports.
+## NAME=<name> [BRANCH=<branch>] [BASE=<ref>]
+worktree:
+	NAME="$(NAME)" BRANCH="$(BRANCH)" BASE="$(BASE)" scripts/worktree
 
 # setsid makes the runner the leader of a new session, so a closed terminal does not stop it.
 # The session leader writes its own pid: setsid forks when it is already a process group leader.

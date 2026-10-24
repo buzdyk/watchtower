@@ -3,6 +3,9 @@
 .env.*
 !.env.example
 
+# Worktrees from make worktree.
+/.worktrees/
+
 # SQLite store.
 .data/
 

@@ -1,0 +1,55 @@
+## Work tracking
+
+Issues, specs and plans live in Linear, team `WT`. See `docs/agents/issue-tracker.md`.
+Ground rules are ADRs in `docs/adrs/`. Create and update them through the skill
+(`docs/skills/adr/SKILL.md`, Claude: `/adr`).
+
+## Agent skills
+
+Repo skills are agent-agnostic and live at `docs/skills/<name>/SKILL.md`, one
+directory per skill and nothing else in there. `.claude/skills/` holds only
+symlinks into `docs/skills/`: Claude discovers and slash-invokes through them;
+other agents read the same files via this section. Frontmatter keys beyond
+`name`/`description` (e.g. `allowed-tools`) are Claude-harness config, ignored
+elsewhere. The flat docs in `docs/agents/` are the bindings skills resolve
+against: repo facts, tool mappings and shared method (e.g. `docs/agents/review-lens.md`).
+
+Nest Scout has the same skills. A later change provisions them from Watch Tower (WT-111).
+
+### Grill the PR before review
+
+Before requesting review, run the review lens over the PR diff. The lens is
+`docs/agents/review-lens.md`; the skill applies it. See `docs/skills/grill-pr/SKILL.md` (Claude: `/grill-pr`).
+
+### Review someone else's PR
+
+The same lens from the reviewer's seat: findings become draft review comments, the set is
+worked with the user until confirmed, then posted to GitHub as one review. See
+`docs/skills/grill-pr-review/SKILL.md` (Claude: `/grill-pr-review`).
+
+### Hand a PR off for review
+
+An orchestrator that grills a PR from the author's seat and then the reviewer's, fixes as
+it goes, and records the proof. See `docs/skills/handoff-pr/SKILL.md` (Claude: `/handoff-pr`).
+
+### Prove a PR
+
+Screenshots or video for a web change, commands and their output for an api or runner change,
+uploaded to the Linear issue, put in order in a Linear document on the issue and linked from
+the PR body. See `docs/skills/proof-pr/SKILL.md` (Claude: `/proof-pr`).
+
+### Answer a review round
+
+Work the whole round in one pass: triage each thread to fix, answer or file, write the pinning
+test for every fix, re-grill the fix commits, then push and reply together. See
+`docs/skills/answer-pr/SKILL.md` (Claude: `/answer-pr`).
+
+### Commit
+
+Docs as one commit, then the rest in whole-file buckets, on the current branch. User-invoked
+only. See `docs/skills/commit/SKILL.md` (Claude: `/commit`).
+
+### Prose
+
+Write prose in ASD-STE100 Simplified Technical English: one word per meaning, short sentences,
+active voice. See `docs/agents/prose.md`. `scripts/prose-lint <path>` flags the patterns it can find.

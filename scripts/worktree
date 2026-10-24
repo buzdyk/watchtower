@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# scripts/worktree: create .worktrees/<name> for a feature, a review or a runner session.
+#
+# Puts the worktree on its branch, copies the gitignored env files that a fresh checkout does
+# not have, gives the worktree its own compose project and host ports, and installs the
+# dependencies. The runner calls it through `make worktree` (packages/runner/src/worktree.ts).
+#
+# Inputs, from the env:
+#   NAME    required. The worktree is .worktrees/$NAME.
+#   BRANCH  the branch. Default: $NAME.
+#   BASE    the start of a new branch. Default: origin/main. Any ref, e.g. refs/pr/<n>.
+#   WORKTREE_SKIP_INSTALL=1  no pnpm install (the tests use it).
+#
+# The branch:
+#   - a local branch $BRANCH: the worktree uses it as it is.
+#   - else origin/$BRANCH: git makes a local branch that tracks it.
+#   - else a new branch $BRANCH from $BASE.
+# An existing branch is never put on $BASE again.
+#
+# An existing .worktrees/$NAME is not changed: the script exits 0.
+set -euo pipefail
+
+fail() {
+  echo "scripts/worktree: $*" >&2
+  exit 1
+}
+trap 'fail "the command on line $LINENO failed (exit $?)."' ERR
+
+NAME="${NAME:-}"
+[[ -n "$NAME" ]] || fail "NAME is required. Usage: make worktree NAME=<name> [BRANCH=<branch>] [BASE=<ref>]"
+[[ "$NAME" =~ ^[A-Za-z0-9._/-]+$ ]] || fail "NAME '$NAME' has characters that are not safe. Use only [A-Za-z0-9._/-]."
+BRANCH="${BRANCH:-$NAME}"
+BASE="${BASE:-origin/main}"
+
+# The main checkout, also when this runs from a worktree.
+common=$(git rev-parse --path-format=absolute --git-common-dir) || fail "not in a git repo."
+ROOT=$(dirname "$common")
+cd "$ROOT"
+WT=".worktrees/$NAME"
+
+if [[ -e "$WT" ]]; then
+  echo "$WT exists: no change."
+  exit 0
+fi
+
+if git remote get-url origin >/dev/null 2>&1; then
+  git fetch --quiet origin || echo "WARN: git fetch origin failed; the script uses the refs that it has." >&2
+fi
+
+if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
+  echo "==> $WT on the local branch $BRANCH"
+  git worktree add "$WT" "$BRANCH"
+elif git show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
+  echo "==> $WT on the branch $BRANCH from origin/$BRANCH"
+  git worktree add "$WT" "$BRANCH"
+else
+  git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null || fail "BASE '$BASE' is not a commit."
+  echo "==> $WT on the new branch $BRANCH from $BASE"
+  git worktree add -b "$BRANCH" "$WT" "$BASE"
+fi
+
+for f in .env .devcontainer/.env; do
+  if [[ -f "$f" ]]; then
+    mkdir -p "$WT/$(dirname "$f")"
+    cp "$f" "$WT/$f"
+    echo "    copied $f"
+  fi
+done
+
+# Own compose project and host ports, so `make up` in the worktree runs beside the primary
+# stack and does not take it over. The ports are explicit, not 0: the Makefile builds
+# WATCHTOWER_API_URL from WATCHTOWER_API_PORT.
+env_value() { { sed -n "s/^$1=//p" .env 2>/dev/null || true; } | tail -1; }
+primary_api=$(env_value WATCHTOWER_API_PORT)
+primary_web=$(env_value WATCHTOWER_WEB_PORT)
+read -r api_port web_port < <(node -e '
+const net = require("net");
+const avoid = new Set(process.argv.slice(1).filter(Boolean).map(Number));
+const servers = [];
+const take = () => new Promise((resolve, reject) => {
+  const s = net.createServer();
+  s.on("error", reject);
+  s.listen(0, () => { servers.push(s); resolve(s.address().port); });
+});
+(async () => {
+  const ports = [];
+  while (ports.length < 2) {
+    const p = await take();
+    if (p > 0 && !avoid.has(p)) ports.push(p);
+  }
+  console.log(ports.join(" "));
+  servers.forEach((s) => s.close());
+})().catch((e) => { console.error(e.message); process.exit(1); });
+' "$primary_api" "$primary_web" 8100 4800)
+[[ "${api_port:-0}" -gt 0 && "${web_port:-0}" -gt 0 ]] || fail "no free ports found."
+
+PROJECT="watchtower-$(tr 'A-Z/.' 'a-z--' <<<"$NAME")"
+touch "$WT/.env"
+sed -i -E '/^(COMPOSE_PROJECT_NAME|WATCHTOWER_API_PORT|WATCHTOWER_WEB_PORT)=/d' "$WT/.env"
+{
+  echo ""
+  echo "# Written by scripts/worktree: own compose project and host ports."
+  echo "COMPOSE_PROJECT_NAME=$PROJECT"
+  echo "WATCHTOWER_API_PORT=$api_port"
+  echo "WATCHTOWER_WEB_PORT=$web_port"
+} >>"$WT/.env"
+echo "    compose project $PROJECT, api on port $api_port, web on port $web_port"
+
+if [[ "${WORKTREE_SKIP_INSTALL:-}" != 1 ]]; then
+  echo "==> pnpm install"
+  (cd "$WT" && pnpm install --frozen-lockfile) || fail "pnpm install --frozen-lockfile failed in $WT."
+fi
+
+echo "Worktree ready: $WT (branch $BRANCH)"

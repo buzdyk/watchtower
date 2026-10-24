@@ -1,0 +1,35 @@
+# scripts/prose-lint.d/patterns: one rule per line
+#
+#   <label> <extended-regex> ## <hint: what to write instead>
+#
+# Label is the first whitespace-delimited token. The regex runs from there to the
+# " ## " separator (grep -E, case-insensitive, per line). The hint is shown next to
+# every hit, so make it actionable. Blank lines and # comments are ignored. Add a
+# rule whenever a tic slips through; delete one when it over-fires.
+
+# Rhetorical setups. "Two X, not one, and the split is the point"
+x-not-y-and         , not [^,.]{1,40}, and \b                 ## state the choice; drop the "not Y" unless a reader would assume Y
+n-not-m             \b(one|two|three|four|a single) [a-z-]+s?, not (one|two|three|none|zero)\b ## just give the number
+is-the-point        \b(is|was|that's|thats) the (whole |real |entire )?(point|key|trick|win)\b ## say why it matters, in the sentence itself
+not-because-but     \bnot because [^.]{3,60}, but because\b   ## give the actual reason only
+not-just-but        \bnot (just|merely|only|simply) [^.]{3,60}, but\b ## cut "not just X"; say Y
+this-isnt-about     \bthis (isn't|is not|is no longer) (just |only )?(about|a) \b ## say what it is
+no-x-no-y-just      \bno [a-z-]+, no [a-z-]+,? (just|only)\b  ## list what is there, drop the negations
+heres-the-thing     \bhere's the (thing|catch|kicker|rub|short version)\b ## delete; start with the thing
+the-upshot          ^\s*(the )?(upshot|takeaway|bottom line|net effect|short version)[:.] ## delete the label; state the conclusion
+
+# Filler openers and asides
+sentence-adverb     (^\s*|\. )(crucially|notably|importantly|critically|interestingly|essentially|ultimately|fundamentally), ## delete the adverb
+worth-noting        \b(it's |its )?worth (noting|mentioning|calling out)\b ## delete; just note it
+in-other-words      \b(in other words|put differently|put simply|simply put|to be clear)\b ## delete; keep one phrasing
+
+# Vocabulary
+seam                \bseams?\b                                ## boundary, interface, join, handoff, cut point
+guard               \bguards?\b                               ## check, precondition, gate, rejects X, protects Y
+delve               \bdelve\b                                 ## look at, examine, read
+robust              \brobust\b                                ## say what it survives, or drop
+leverage-verb       \bleverag(e|es|ing)\b                     ## use
+
+# Off by default: these fire on nearly every write.
+#em-dash             —                                        ## comma, colon, or a new sentence
+#bold-lead-bullet    ^\s*([-*]|[0-9]+\.)\s+\*\*[^*]+\*\*[:.]?\s ## plain sentence bullet, no bold label
