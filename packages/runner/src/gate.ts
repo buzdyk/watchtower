@@ -32,7 +32,6 @@ const LINEAR_PREFIX = `mcp__${LINEAR_SERVER}__`;
 const LINEAR_READS = /^(get|list|search)_/;
 
 // The Linear MCP tools that only read. extract_images reads the images of an issue, and Linear marks it read-only.
-// The Linear proxy of the runner gives a session only these tools.
 export function isLinearRead(name: string): boolean {
   return LINEAR_READS.test(name) || name === "extract_images";
 }

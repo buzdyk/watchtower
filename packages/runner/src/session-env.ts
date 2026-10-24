@@ -1,5 +1,4 @@
 // The runner keeps these for its own tools. A session never gets them.
-// The Linear proxy in the runner uses LINEAR_TOKEN for the Linear read tools of a session.
 export const SECRETS = ["GH_TOKEN", "GITHUB_TOKEN", "LINEAR_TOKEN", "JEV_API_TOKEN", "WATCHTOWER_TOKEN"];
 
 // The env of a Claude Code process. The Agent SDK uses it in place of process.env, not merged.
