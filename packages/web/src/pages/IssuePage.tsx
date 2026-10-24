@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ApiRequestError, IssueKey, type Question, type Run, type Session, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
@@ -130,17 +130,24 @@ function StartDevRun({ issue }: { issue: string }) {
   );
 }
 
+// The done badge is outside the link, so the underline of the link ends at the date. The badge describes
+// the link, so a screen reader that moves from link to link still hears "done".
 function WatchItem({ watch }: { watch: Watch }) {
+  const badge = useId();
   return (
-    <Link to={`/watches/${encodeURIComponent(watch.id)}`}>
-      Watch started <time dateTime={watch.createdAt}>{formatDate(watch.createdAt)}</time>
+    <>
+      <Link to={`/watches/${encodeURIComponent(watch.id)}`} aria-describedby={watch.doneAt ? badge : undefined}>
+        Watch started <time dateTime={watch.createdAt}>{formatDate(watch.createdAt)}</time>
+      </Link>
       {watch.doneAt && (
         <>
           {" "}
-          <span className="badge badge-done">done</span>
+          <span id={badge} className="badge badge-done">
+            done
+          </span>
         </>
       )}
-    </Link>
+    </>
   );
 }
 

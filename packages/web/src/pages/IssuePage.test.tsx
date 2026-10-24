@@ -72,9 +72,14 @@ describe("issue page", () => {
       }),
       "/issues/WT-86",
     );
-    const links = within(await screen.findByRole("region", { name: "Watches" })).getAllByRole("link");
-    expect(links[0]).not.toHaveTextContent(/done/);
-    expect(links[1]).toHaveTextContent(/^Watch started .+ done$/);
+    const [open, done] = within(await screen.findByRole("region", { name: "Watches" })).getAllByRole("listitem");
+    expect(open).not.toHaveTextContent(/done/);
+    expect(done).toHaveTextContent(/^Watch started .+ done$/);
+    // The badge is outside the link, so the underline of the link ends at the date. It describes the link.
+    const link = within(done!).getByRole("link");
+    expect(link).not.toHaveTextContent(/done/);
+    expect(link).toHaveAccessibleDescription("done");
+    expect(within(open!).getByRole("link")).not.toHaveAccessibleDescription();
   });
 
   it("starts a dev run in the newest watch of the issue and opens the watch", async () => {
