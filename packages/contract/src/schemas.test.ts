@@ -19,6 +19,15 @@ describe("CreateQuestion", () => {
     expect(parsed.options[0]?.description).toBeNull();
   });
 
+  it("accepts a question with a null session", () => {
+    expect(CreateQuestion.parse({ ...question, sessionId: null }).sessionId).toBeNull();
+  });
+
+  it("rejects a question without the session field", () => {
+    const { sessionId: _, ...withoutSession } = question;
+    expect(CreateQuestion.safeParse(withoutSession).success).toBe(false);
+  });
+
   it("rejects a recommendation that is not an option", () => {
     expect(CreateQuestion.safeParse({ ...question, recommendation: "mysql" }).success).toBe(false);
   });

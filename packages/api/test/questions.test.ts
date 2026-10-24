@@ -36,6 +36,40 @@ describe("questions", () => {
     });
   });
 
+  it("creates a question without a session and changes no session", async () => {
+    const { call, session } = await withSession();
+    const { status, body } = await call("POST", "/questions", { ...questionInput(session.id), sessionId: null });
+    expect(status).toBe(201);
+    expect(body).toMatchObject({ sessionId: null, status: "open", answer: null });
+    expect((await call("GET", `/sessions/${session.id}`)).body.status).toBe("running");
+  });
+
+  it("rejects a question without the session field", async () => {
+    const { call } = setup();
+    const { sessionId: _, ...withoutSession } = questionInput("unused");
+    const { status, body } = await call("POST", "/questions", withoutSession);
+    expect(status).toBe(400);
+    expect(body.issues).toEqual([{ path: "sessionId", message: expect.any(String) }]);
+  });
+
+  it("answers a question without a session and makes no wakeup", async () => {
+    const { call } = setup();
+    const question = (await call("POST", "/questions", { ...questionInput("unused"), sessionId: null })).body;
+    const { status, body } = await call("POST", `/questions/${question.id}/answer`, { optionKey: "b", text: "Scale" });
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ sessionId: null, status: "answered", answer: { optionKey: "b", text: "Scale" } });
+    expect((await call("GET", "/wakeups")).body).toEqual([]);
+  });
+
+  it("lists the questions of an issue with and without a session", async () => {
+    const { client } = setup();
+    const session = await client.sessions.create({ ...sessionInput, issue: "WT-86" });
+    const withSession = await client.questions.create({ ...questionInput(session.id), issue: "WT-86" });
+    const without = await client.questions.create({ ...questionInput(session.id), issue: "WT-86", sessionId: null });
+    await client.questions.create({ ...questionInput(session.id), issue: "WT-1", sessionId: null });
+    expect((await client.questions.list({ issue: "WT-86" })).map((q) => q.id)).toEqual([without.id, withSession.id]);
+  });
+
   it("rejects a recommendation that is not an option", async () => {
     const { call, session } = await withSession();
     const { status, body } = await call("POST", "/questions", {
@@ -163,5 +197,15 @@ describe("recorded decisions", () => {
     const { client } = setup();
     const err = await client.questions.record(decision("missing")).catch((e) => e);
     expect(err).toMatchObject({ status: 404, message: "session not found" });
+  });
+
+  it("still needs a session", async () => {
+    const { call } = setup();
+    const { sessionId: _, ...withoutSession } = decision("unused");
+    for (const body of [withoutSession, { ...withoutSession, sessionId: null }]) {
+      const { status, body: error } = await call("POST", "/questions/decisions", body);
+      expect(status).toBe(400);
+      expect(error.issues).toEqual([{ path: "sessionId", message: expect.any(String) }]);
+    }
   });
 });

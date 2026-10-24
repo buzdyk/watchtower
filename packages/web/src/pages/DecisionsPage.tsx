@@ -23,7 +23,8 @@ export function DecisionsPage() {
   );
 }
 
-function Decision({ question }: { question: Question }) {
+export function Decision({ question, headingLevel = 2 }: { question: Question; headingLevel?: 2 | 3 }) {
+  const Heading = `h${headingLevel}` as const;
   const { answer } = question;
   const option = question.options.find((o) => o.key === answer?.optionKey);
   return (
@@ -35,7 +36,7 @@ function Decision({ question }: { question: Question }) {
         )}
         {answer?.answeredBy === "agent" && <span>Decided by the agent</span>}
       </p>
-      <h2 className="card-title">{question.question}</h2>
+      <Heading className="card-title">{question.question}</Heading>
       <dl className="facts">
         <dt>Decision</dt>
         <dd>{option?.label ?? answer?.text ?? "No answer recorded"}</dd>
@@ -56,7 +57,7 @@ function Decision({ question }: { question: Question }) {
   );
 }
 
-function newestFirst(questions: Question[]): Question[] {
+export function newestFirst(questions: Question[]): Question[] {
   const at = (q: Question) => q.answer?.answeredAt ?? q.createdAt;
   return questions.toSorted((a, b) => at(b).localeCompare(at(a)));
 }

@@ -109,7 +109,7 @@ export function toEvents(runs: Run[], questions: Question[]): Event[] {
     }
   }
   for (const q of questions) {
-    const base = { issue: q.issue, runId: runFor.get(q.sessionId) ?? null, prUrl: null, question: null };
+    const base = { issue: q.issue, runId: (q.sessionId && runFor.get(q.sessionId)) || null, prUrl: null, question: null };
     if (q.answer?.answeredBy === "agent") {
       events.push({ ...base, key: `${q.id}-decided`, at: q.answer.answeredAt, open: false, text: `Agent decided: ${q.question}` });
       continue;

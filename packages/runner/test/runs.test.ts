@@ -478,9 +478,97 @@ describe("scoping sessions", () => {
     expect(prompt).toContain("AGENTS.md");
     expect(prompt).toContain("docs/adrs/");
     expect(prompt).toContain("call ask_question");
-    expect(prompt).toContain("Call write_spec");
+    expect(prompt).toContain(
+      "5. If no open question above stops the spec, call write_spec with the spec. The session ends after this call.",
+    );
     expect(prompt).not.toContain("record_decision");
     for (const heading of ["## What", "## Contract", "## Scope", "## Done when", "## Open"]) expect(prompt).toContain(heading);
+  });
+
+  it("get the answered questions of the issue that have no session in the prompt", async () => {
+    const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run({ mode: "interactive" })] });
+    fake.questions.list.mockResolvedValueOnce([
+      question({ id: "q3", sessionId: null, question: "Which port?", answer: { ...question().answer!, optionKey: null, text: "Use 8100." } }),
+      question({ id: "q2", sessionId: "s9", question: "Asked by a session?" }),
+      question({ id: "q1", sessionId: null }),
+    ]);
+    await runner.claim();
+    await runner.idle();
+    expect(fake.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-12" });
+    const prompt = calls[0]!.prompt;
+    expect(prompt).toContain(
+      [
+        "- Question: SQLite or Postgres?",
+        "  Chosen option: a (SQLite)",
+        "  Answer text: Keep it local.",
+        "- Question: Which port?",
+        "  Chosen option: none",
+        "  Answer text: Use 8100.",
+      ].join("\n"),
+    );
+    expect(prompt).not.toContain("Asked by a session?");
+  });
+
+  it("get no answers section when the issue has no answered questions without a session", async () => {
+    const { runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run({ mode: "interactive" })] });
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).not.toContain("Answered questions on this issue");
+  });
+
+  it("get the open questions of the issue that have no session in the prompt, not to decide", async () => {
+    const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }) });
+    fake.questions.list.mockImplementation(async (params) =>
+      params?.status === "open"
+        ? [
+            question({ id: "q5", sessionId: "s9", status: "open", answer: null, question: "Asked by a session?" }),
+            question({
+              id: "q4",
+              sessionId: null,
+              status: "open",
+              answer: null,
+              question: "Which port?",
+              createdAt: "2026-10-22T10:00:00.000Z",
+            }),
+            question({
+              id: "q3",
+              sessionId: null,
+              status: "open",
+              answer: null,
+              question: "Which host?",
+              createdAt: "2026-10-21T10:00:00.000Z",
+            }),
+          ]
+        : [],
+    );
+    await runner.claim();
+    await runner.idle();
+    expect(fake.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-12" });
+    const prompt = calls[0]!.prompt;
+    expect(prompt).toContain(
+      "The user has not answered these questions yet. Do not decide them. Do not ask these questions again.",
+    );
+    expect(prompt).toContain(
+      "If an open question is a narrow pick that does not change what gets built, put it under Open in the spec.",
+    );
+    expect(prompt).toContain(
+      "If an open question changes what gets built, do not call write_spec. End the session, and name the open questions that stop the spec.",
+    );
+    expect(prompt).toContain(["- Question: Which port?", "  Option a: SQLite", "  Option b: Postgres"].join("\n"));
+    expect(prompt).not.toContain("Asked by a session?");
+    // The API lists the newest first. The prompt lists the oldest first.
+    expect(prompt.indexOf("- Question: Which host?")).toBeGreaterThan(-1);
+    expect(prompt.indexOf("- Question: Which host?")).toBeLessThan(prompt.indexOf("- Question: Which port?"));
+  });
+
+  it("get no open questions section when the issue has no open questions without a session", async () => {
+    const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }) });
+    fake.questions.list.mockImplementation(async (params) =>
+      params?.status === "open" ? [question({ sessionId: "s9", status: "open", answer: null })] : [],
+    );
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).not.toContain("Open questions on this issue");
   });
 
   it("get record_decision and the no-questions prompt in an autonomous run", async () => {

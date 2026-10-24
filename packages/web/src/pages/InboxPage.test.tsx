@@ -109,6 +109,14 @@ describe("inbox", () => {
     expect(screen.getByRole("article", { name })).toHaveFocus();
   });
 
+  it("answers a question without a session in the inbox", async () => {
+    const runs = [run({ status: "running", sessionId: "s1", claimedAt: "2026-10-20T09:00:00.000Z" })];
+    renderApp(fakeClient({ runs: async () => runs, all: async () => [question({ sessionId: null })] }));
+    const asked = await screen.findByRole("article", { name: "WT-12 Agent asks: Which store holds agent messages?" });
+    expect(within(asked).getByRole("button", { name: "Confirm answer" })).toBeInTheDocument();
+    expect(within(asked).queryByRole("link", { name: /chat/i })).not.toBeInTheDocument();
+  });
+
   it("opens the run chat from an event", async () => {
     const user = userEvent.setup();
     const r = run({ status: "running", sessionId: "s1", claimedAt: "2026-10-20T09:00:00.000Z" });

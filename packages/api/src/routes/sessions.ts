@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { CreateMessage, CreateSession, Message, Session, UpdateSession } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
 import { messages, sessions } from "../db/schema.ts";
 import { notFound, now, readBody, validate } from "../http.ts";
 
-const ListQuery = Session.pick({ status: true }).partial();
+const ListQuery = Session.pick({ status: true, issue: true }).partial();
 
 export function requireSession(store: Store, id: string): Session {
   const row = store.select().from(sessions).where(eq(sessions.id, id)).get();
@@ -35,11 +35,16 @@ export function sessionRoutes(db: Db) {
       return c.json(row satisfies Session, 201);
     })
     .get("/", (c) => {
-      const { status } = validate(ListQuery, c.req.query());
+      const { status, issue } = validate(ListQuery, c.req.query());
       const rows = db
         .select()
         .from(sessions)
-        .where(status ? eq(sessions.status, status) : undefined)
+        .where(
+          and(
+            status ? eq(sessions.status, status) : undefined,
+            issue ? eq(sessions.issue, issue) : undefined,
+          ),
+        )
         .orderBy(desc(sessions.createdAt), desc(sql`rowid`))
         .all();
       return c.json(rows satisfies Session[]);

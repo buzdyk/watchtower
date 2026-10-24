@@ -139,7 +139,7 @@ describe("runs list", () => {
     expect(within(queued).queryByRole("link", { name: "Session" })).not.toBeInTheDocument();
     expect(within(queued).getByRole("link", { name: "WT-1" })).toHaveAttribute(
       "href",
-      "https://linear.app/vibegarage/issue/WT-1",
+      "/issues/WT-1",
     );
 
     expect(within(running).getByText("running")).toBeInTheDocument();

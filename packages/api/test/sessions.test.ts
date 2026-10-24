@@ -59,7 +59,7 @@ describe("sessions", () => {
     });
   });
 
-  it("lists newest first and filters by status", async () => {
+  it("lists newest first and filters by status and issue", async () => {
     const { call } = setup();
     const first = (await call("POST", "/sessions", sessionInput)).body;
     const second = (await call("POST", "/sessions", { ...sessionInput, issue: "WT-2" })).body;
@@ -70,6 +70,10 @@ describe("sessions", () => {
     const done = (await call("GET", "/sessions?status=done")).body;
     expect(done.map((s: { id: string }) => s.id)).toEqual([first.id]);
     expect((await call("GET", "/sessions?status=bogus")).status).toBe(400);
+    const ofIssue = (await call("GET", "/sessions?issue=WT-2")).body;
+    expect(ofIssue.map((s: { id: string }) => s.id)).toEqual([second.id]);
+    expect((await call("GET", "/sessions?issue=WT-2&status=done")).body).toEqual([]);
+    expect((await call("GET", "/sessions?issue=wt2")).status).toBe(400);
   });
 
   it("gets, patches and heartbeats a session", async () => {

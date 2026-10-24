@@ -31,12 +31,14 @@ export function questionRoutes(db: Db) {
     .post("/", async (c) => {
       const input = await readBody(c, CreateQuestion);
       const row = db.transaction((tx) => {
-        requireSession(tx, input.sessionId);
         const at = now();
-        tx.update(sessions)
-          .set({ status: "waiting", updatedAt: at })
-          .where(eq(sessions.id, input.sessionId))
-          .run();
+        if (input.sessionId !== null) {
+          requireSession(tx, input.sessionId);
+          tx.update(sessions)
+            .set({ status: "waiting", updatedAt: at })
+            .where(eq(sessions.id, input.sessionId))
+            .run();
+        }
         return tx
           .insert(questions)
           .values({ id: randomUUID(), ...input, status: "open", createdAt: at })
@@ -109,7 +111,10 @@ export function questionRoutes(db: Db) {
           .where(eq(questions.id, question.id))
           .returning()
           .get();
-        addWakeup(tx, { reason: "question-answered", sessionId: question.sessionId, refId: question.id });
+        // A question without a session has no session to resume. The next scoping session reads the answer.
+        if (question.sessionId !== null) {
+          addWakeup(tx, { reason: "question-answered", sessionId: question.sessionId, refId: question.id });
+        }
         return updated;
       });
       return c.json(toQuestion(row));

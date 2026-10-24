@@ -7,7 +7,7 @@ The stack is TypeScript ([ADR 0005](https://github.com/buzdyk/nestscout/blob/mai
 |---|---|---|
 | `packages/contract` | zod schemas and the typed API client. The other packages use it. | |
 | `packages/api` | HTTP API (Hono) and the SQLite store (drizzle) | 8100 |
-| `packages/web` | Web app (React, Vite): inbox, decisions, agents | 4800 |
+| `packages/web` | Web app (React, Vite): inbox, issue page, runs, decisions, agents | 4800 |
 | `packages/runner` | Starts and resumes Agent SDK sessions with the `watchtower` tools and the read-only Linear tools | |
 
 ## Run
@@ -48,6 +48,8 @@ The runner runs in the devcontainer, because it needs the repo and the Claude lo
 pnpm dev:runner serve                                              # resume sessions on answers
 pnpm dev:runner start --issue WT-12 --kind scoping --prompt "..."  # start one session
 ```
+
+A person can post a question on an issue without a runner session. Send `POST /questions` with `"sessionId": null`. Answer it on `/issues/<key>` or in the inbox. No session resumes on the answer. The next scoping session on the issue reads it. Agents use the `watchtower` tools, not the API ([ADR 0004](https://github.com/buzdyk/nestscout/blob/main/docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)).
 
 ## Check
 

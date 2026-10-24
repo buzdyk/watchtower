@@ -26,7 +26,7 @@ export function AgentsPage() {
   );
 }
 
-function Agent({ session }: { session: Session }) {
+export function Agent({ session }: { session: Session }) {
   return (
     <article id={session.id} className="card" aria-label={`${session.issue} ${session.kind}`}>
       <p className="card-meta">

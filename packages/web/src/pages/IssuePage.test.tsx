@@ -1,0 +1,157 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { question, run, session } from "../test/fixtures.ts";
+import { fakeClient, renderApp } from "../test/render.tsx";
+
+const part = (name: string) => screen.getByRole("region", { name });
+
+const answered = question({
+  id: "q2",
+  issue: "WT-86",
+  sessionId: null,
+  question: "Which port?",
+  status: "answered",
+  answer: { optionKey: null, text: "Use 8100.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z" },
+});
+
+function issueClient() {
+  return fakeClient({
+    open: async () => [question({ issue: "WT-86", sessionId: null })],
+    answered: async () => [answered],
+    sessions: async () => [session({ issue: "WT-86" })],
+    runs: async () => [run({ issue: "WT-86", status: "running", sessionId: "s1" })],
+    answer: async () => question({ issue: "WT-86", status: "answered" }),
+  });
+}
+
+describe("issue page", () => {
+  it("shows the open and answered questions, sessions and runs of the issue", async () => {
+    const client = issueClient();
+    renderApp(client, "/issues/WT-86");
+    expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open in Linear" })).toHaveAttribute(
+      "href",
+      "https://linear.app/vibegarage/issue/WT-86",
+    );
+
+    await within(part("Open questions")).findByRole("radio", { name: /SQLite file/ });
+    expect(within(part("Answered questions")).getByRole("article", { name: "Which port?" })).toHaveTextContent(
+      "Use 8100.",
+    );
+    expect(within(part("Sessions")).getByRole("article", { name: "WT-86 scoping" })).toBeInTheDocument();
+    expect(within(part("Runs")).getByRole("article", { name: "WT-86 scoping" })).toBeInTheDocument();
+
+    expect(client.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-86" });
+    expect(client.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-86" });
+    expect(client.sessions.list).toHaveBeenCalledWith({ issue: "WT-86" });
+    expect(client.runs.list).toHaveBeenCalledWith({ issue: "WT-86" });
+  });
+
+  it("answers an open question and takes it out of the open list", async () => {
+    const user = userEvent.setup();
+    const client = issueClient();
+    renderApp(client, "/issues/WT-86");
+    const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    await user.click(within(open).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
+    expect(client.questions.answer).toHaveBeenCalledWith("q1", { optionKey: "linear", text: null });
+    await waitFor(() =>
+      expect(within(part("Open questions")).getByText("No open questions on this issue.")).toBeInTheDocument(),
+    );
+  });
+
+  it("shows the answered question in the answered list before the next poll", async () => {
+    const user = userEvent.setup();
+    // After the answer, a poll does not resolve, so only the answer can fill the answered list.
+    let sent = false;
+    const load = <T,>(value: T) => (sent ? new Promise<T>(() => {}) : Promise.resolve(value));
+    const client = fakeClient({
+      open: () => load([question({ issue: "WT-86", sessionId: null })]),
+      answered: () => load([answered]),
+      answer: async () => {
+        sent = true;
+        return question({
+          issue: "WT-86",
+          sessionId: null,
+          status: "answered",
+          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-22T10:00:00.000Z" },
+        });
+      },
+    });
+    renderApp(client, "/issues/WT-86");
+    const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    await user.click(within(open).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
+    const card = await within(part("Answered questions")).findByRole("article", {
+      name: "Which store holds agent messages?",
+    });
+    expect(card).toHaveTextContent("Linear agent sessions");
+    expect(within(part("Answered questions")).getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual([
+      "Which store holds agent messages?",
+      "Which port?",
+    ]);
+  });
+
+  it("takes the answered question out of the inbox count", async () => {
+    const user = userEvent.setup();
+    renderApp(issueClient(), "/issues/WT-86");
+    const inbox = screen.getByRole("link", { name: /^Inbox/ });
+    await waitFor(() => expect(inbox).toHaveTextContent("1 open"));
+    const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    await user.click(within(open).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
+    await waitFor(() => expect(inbox).not.toHaveTextContent("open"));
+  });
+
+  it("shows the empty state of each part", async () => {
+    renderApp(fakeClient(), "/issues/WT-86");
+    expect(await screen.findByText("No open questions on this issue.")).toBeInTheDocument();
+    expect(screen.getByText("No answered questions on this issue.")).toBeInTheDocument();
+    expect(screen.getByText("No sessions on this issue.")).toBeInTheDocument();
+    expect(screen.getByText("No runs on this issue.")).toBeInTheDocument();
+  });
+
+  it("shows the error state", async () => {
+    renderApp(fakeClient({ runs: () => Promise.reject(new Error("HTTP 500")) }), "/issues/WT-86");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: HTTP 500");
+  });
+
+  it("shows page not found for a key that is not an issue key", async () => {
+    renderApp(fakeClient(), "/issues/nope");
+    expect(screen.getByRole("heading", { name: "Page not found" })).toBeInTheDocument();
+  });
+
+  it("puts the question titles one level below the part titles", async () => {
+    renderApp(issueClient(), "/issues/WT-86");
+    await screen.findByRole("region", { name: "Runs" });
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Open questions",
+      "Answered questions",
+      "Sessions",
+      "Runs",
+    ]);
+    expect(
+      within(part("Open questions")).getByRole("heading", { level: 3, name: "Which store holds agent messages?" }),
+    ).toBeInTheDocument();
+    expect(within(part("Answered questions")).getByRole("heading", { level: 3, name: "Which port?" })).toBeInTheDocument();
+  });
+
+  it("marks each issue link on the issue page as the current page", async () => {
+    renderApp(issueClient(), "/issues/WT-86");
+    await screen.findByRole("region", { name: "Runs" });
+    const links = screen.getAllByRole("link", { name: "WT-86" });
+    expect(links).toHaveLength(4);
+    for (const link of links) expect(link).toHaveAttribute("aria-current", "page");
+  });
+
+  it("opens from the issue key of an inbox card", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient({ open: async () => [question({ issue: "WT-86" })] }));
+    const card = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    const link = within(card).getByRole("link", { name: "WT-86" });
+    expect(link).not.toHaveAttribute("aria-current");
+    await user.click(link);
+    expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
+  });
+});
