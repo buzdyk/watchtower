@@ -89,6 +89,24 @@ describe("inbox", () => {
     expect(within(nav).getByRole("link", { name: /^Inbox$/ })).toBeInTheDocument();
   });
 
+  it("moves the focus to the event card when its form goes away with the answer", async () => {
+    const user = userEvent.setup();
+    const orphan = question({ sessionId: "s-orphan" });
+    renderApp(
+      fakeClient({
+        all: async () => [orphan],
+        answer: async () => question({ sessionId: "s-orphan", status: "answered", answer: answer("user") }),
+      }),
+    );
+    const name = "WT-12 Agent asks: Which store holds agent messages?";
+    const asked = await screen.findByRole("article", { name });
+    expect(asked).not.toHaveFocus();
+    await user.click(within(asked).getByRole("radio", { name: /SQLite file/ }));
+    await user.click(within(asked).getByRole("button", { name: "Confirm answer" }));
+    await screen.findByRole("article", { name: "WT-12 Answered: Which store holds agent messages?" });
+    expect(screen.getByRole("article", { name })).toHaveFocus();
+  });
+
   it("opens the run chat from an event", async () => {
     const user = userEvent.setup();
     const r = run({ status: "running", sessionId: "s1", claimedAt: "2026-10-20T09:00:00.000Z" });

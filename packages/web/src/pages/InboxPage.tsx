@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Question, Run } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
@@ -31,9 +32,12 @@ export function InboxPage() {
     const [runs, questions] = await Promise.all([client.runs.list(), client.questions.list()]);
     return { runs, questions };
   }, REFRESH_MS);
+  // The event of the question that the user answered last. Its card gets the focus.
+  const [focusKey, setFocusKey] = useState<string | null>(null);
   const answered = (q: Question) => {
     state.update((feed) => ({ ...feed, questions: feed.questions.map((o) => (o.id === q.id ? q : o)) }));
     openQuestions.update((list) => list.filter((o) => o.id !== q.id));
+    setFocusKey(`${q.id}-asked`);
   };
   const events = { ...state, data: state.data && toEvents(state.data.runs, state.data.questions), update: () => {} };
   return (
@@ -42,7 +46,7 @@ export function InboxPage() {
         <ul className="stack">
           {list.map((e) => (
             <li key={e.key}>
-              <EventCard event={e} onAnswered={answered} />
+              <EventCard event={e} focus={e.key === focusKey} onAnswered={answered} />
             </li>
           ))}
         </ul>
@@ -51,9 +55,16 @@ export function InboxPage() {
   );
 }
 
-function EventCard({ event, onAnswered }: { event: Event; onAnswered: (answered: Question) => void }) {
+type EventProps = { event: Event; focus: boolean; onAnswered: (answered: Question) => void };
+
+function EventCard({ event, focus, onAnswered }: EventProps) {
+  const ref = useRef<HTMLElement>(null);
+  // The form goes away with the answer. The focus goes to the card, not to the body.
+  useEffect(() => {
+    if (focus) ref.current?.focus();
+  }, [focus]);
   return (
-    <article className="card event" aria-label={`${event.issue} ${event.text}`}>
+    <article ref={ref} className="card event" aria-label={`${event.issue} ${event.text}`} tabIndex={-1}>
       <p className="card-meta">
         <IssueLink issue={event.issue} />
         <time dateTime={event.at}>{formatDate(event.at)}</time>
