@@ -1,27 +1,6 @@
 import type { Question } from "@watchtower/contract";
-import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
-import { PageBody } from "../components/PageBody.tsx";
 import { formatDate } from "../time.ts";
-import { usePolling } from "../usePolling.ts";
-
-export function DecisionsPage() {
-  const client = useClient();
-  const state = usePolling(async () => newestFirst(await client.questions.list({ status: "answered" })));
-  return (
-    <PageBody title="Decisions" state={state} empty="No decisions yet.">
-      {(questions) => (
-        <ul className="stack">
-          {questions.map((q) => (
-            <li key={q.id}>
-              <Decision question={q} />
-            </li>
-          ))}
-        </ul>
-      )}
-    </PageBody>
-  );
-}
 
 export function Decision({ question, headingLevel = 2 }: { question: Question; headingLevel?: 2 | 3 }) {
   const Heading = `h${headingLevel}` as const;

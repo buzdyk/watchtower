@@ -7,7 +7,7 @@ The stack is TypeScript ([ADR 0005](docs/adrs/0005-watch-tower-is-full-typescrip
 |---|---|---|
 | `packages/contract` | zod schemas and the typed API client. The other packages use it. | |
 | `packages/api` | HTTP API (Hono) and the SQLite store (drizzle) | 8100 |
-| `packages/web` | Web app (React, Vite): inbox, issue page, runs, decisions, agents | 4800 |
+| `packages/web` | Web app (React, Vite): inbox, issue page, runs with their chat | 4800 |
 | `packages/runner` | Starts and resumes Agent SDK sessions with the `watchtower` tools and the read-only Linear tools | |
 
 ## Run
@@ -49,7 +49,7 @@ pnpm dev:runner serve                                              # resume sess
 pnpm dev:runner start --issue WT-12 --kind scoping --prompt "..."  # start one session
 ```
 
-A person can post a question on an issue without a runner session. Send `POST /questions` with `"sessionId": null`. Answer it on `/issues/<key>` or in the inbox. No session resumes on the answer. The next scoping session on the issue reads it. Agents use the `watchtower` tools, not the API ([ADR 0004](docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)).
+A person can post a question on an issue without a runner session. Send `POST /questions` with `"sessionId": null`. Answer it on `/issues/<key>`. The inbox links there. No session resumes on the answer. The next scoping session on the issue reads it. Agents use the `watchtower` tools, not the API ([ADR 0004](docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)).
 
 CI (`.github/workflows/ci.yml`) runs on every PR and on every push to `main`. The check `CI / Watch Tower` runs `pnpm install --frozen-lockfile`, `pnpm -r typecheck` and `pnpm test` (Node 22, pnpm 12). A failed test makes the check red.
 

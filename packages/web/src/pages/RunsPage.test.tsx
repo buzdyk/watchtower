@@ -2,7 +2,7 @@ import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
-import { run, session } from "../test/fixtures.ts";
+import { question, run, session } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
 afterEach(() => {
@@ -136,7 +136,6 @@ describe("runs list", () => {
     expect(within(queued).getByText("from kind")).toBeInTheDocument();
     expect(within(running).getByText("autonomous")).toBeInTheDocument();
     expect(within(queued).getByText(/^Queued for 2m/)).toBeInTheDocument();
-    expect(within(queued).queryByRole("link", { name: "Session" })).not.toBeInTheDocument();
     expect(within(queued).getByRole("link", { name: "WT-1" })).toHaveAttribute(
       "href",
       "/issues/WT-1",
@@ -144,7 +143,6 @@ describe("runs list", () => {
 
     expect(within(running).getByText("running")).toBeInTheDocument();
     expect(within(running).getByText(/^Running for 3m/)).toBeInTheDocument();
-    expect(within(running).getByRole("link", { name: "Session" })).toHaveAttribute("href", `/agents#${sessionId}`);
 
     expect(within(done).getByText("done")).toBeInTheDocument();
     expect(within(done).getByText("interactive")).toBeInTheDocument();
@@ -158,17 +156,41 @@ describe("runs list", () => {
     expect(within(failed).getByText("worktree already exists")).toBeInTheDocument();
   });
 
-  it("opens the session on the agents page", async () => {
-    const user = userEvent.setup();
+  it("shows the session summary, the last heartbeat and the decisions of a run", async () => {
+    const answered = { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T11:00:00.000Z" };
     renderApp(
       fakeClient({
-        runs: async () => [run({ status: "running", sessionId: "s1", claimedAt: minutesAgo(1) })],
+        runs: async () => [
+          run({ status: "running", sessionId: "s1", createdAt: minutesAgo(6), claimedAt: minutesAgo(5) }),
+          run({ id: "r2", issue: "WT-2", createdAt: minutesAgo(10) }),
+        ],
+        sessions: async () => [session({ summary: "Writing the spec.", lastHeartbeatAt: minutesAgo(1) })],
+        answered: async () => [
+          question({ id: "q1", status: "answered", answer: answered }),
+          question({ id: "q2", status: "answered", answer: answered }),
+          question({ id: "q3", sessionId: "other", status: "answered", answer: answered }),
+        ],
+      }),
+      "/runs",
+    );
+    const [withSession, queued] = (await screen.findAllByRole("article")) as [HTMLElement, HTMLElement];
+    expect(within(withSession).getByText("Writing the spec.")).toBeInTheDocument();
+    expect(within(withSession).getByText(/^Running for 5m/)).toHaveTextContent(
+      /^Running for 5m \d+s · last heartbeat 1 minute ago · 2 decisions$/,
+    );
+    expect(within(queued).queryByText(/heartbeat|decision/)).not.toBeInTheDocument();
+  });
+
+  it("shows no heartbeat once the run is done", async () => {
+    renderApp(
+      fakeClient({
+        runs: async () => [run({ status: "done", sessionId: "s1", claimedAt: minutesAgo(5), updatedAt: minutesAgo(1) })],
         sessions: async () => [session()],
       }),
       "/runs",
     );
-    await user.click(await screen.findByRole("link", { name: "Session" }));
-    expect(await screen.findByRole("article", { name: "WT-12 scoping" })).toHaveAttribute("id", "s1");
+    const card = await screen.findByRole("article");
+    expect(within(card).getByText(/^Ran for/)).toHaveTextContent(/^Ran for 4m 0s$/);
   });
 
   it("opens the run chat", async () => {
@@ -176,7 +198,7 @@ describe("runs list", () => {
     const r = run();
     const client = fakeClient({ runs: async () => [r], getRun: async () => r });
     renderApp(client, "/runs");
-    const link = await screen.findByRole("link", { name: "Chat" });
+    const link = await screen.findByRole("link", { name: "Open chat" });
     expect(link).toHaveAttribute("href", "/runs/r1");
     await user.click(link);
     expect(await screen.findByRole("heading", { name: "WT-12 run" })).toBeInTheDocument();

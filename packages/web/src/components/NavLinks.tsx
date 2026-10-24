@@ -24,16 +24,6 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           Runs
         </NavLink>
       </li>
-      <li>
-        <NavLink to="/decisions" onClick={onNavigate}>
-          Decisions
-        </NavLink>
-      </li>
-      <li>
-        <NavLink to="/agents" onClick={onNavigate}>
-          Agents
-        </NavLink>
-      </li>
     </ul>
   );
 }

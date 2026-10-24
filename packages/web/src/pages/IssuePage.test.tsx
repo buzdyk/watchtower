@@ -147,8 +147,8 @@ describe("issue page", () => {
 
   it("opens from the issue key of an inbox card", async () => {
     const user = userEvent.setup();
-    renderApp(fakeClient({ open: async () => [question({ issue: "WT-86" })] }));
-    const card = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    renderApp(fakeClient({ all: async () => [question({ issue: "WT-86" })] }));
+    const card = await screen.findByRole("article", { name: "WT-86 Agent asks: Which store holds agent messages?" });
     const link = within(card).getByRole("link", { name: "WT-86" });
     expect(link).not.toHaveAttribute("aria-current");
     await user.click(link);
