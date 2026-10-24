@@ -51,6 +51,8 @@ pnpm dev:runner start --issue WT-12 --kind scoping --prompt "..."  # start one s
 
 A person can post a question on an issue without a runner session. Send `POST /questions` with `"sessionId": null`. Answer it on `/issues/<key>` or in the inbox. No session resumes on the answer. The next scoping session on the issue reads it. Agents use the `watchtower` tools, not the API ([ADR 0004](docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)).
 
+CI (`.github/workflows/ci.yml`) runs on every PR and on every push to `main`. The check `CI / Watch Tower` runs `pnpm install --frozen-lockfile`, `pnpm -r typecheck` and `pnpm test` (Node 22, pnpm 12). A failed test makes the check red.
+
 ## Decisions
 
 The ADRs are in `docs/adrs/`. They keep the numbers that they had in buzdyk/nestscout, so a number names one ADR in both repos. The numbers that are not here are ADRs of buzdyk/nestscout. [ADR 0001](https://github.com/buzdyk/nestscout/blob/main/docs/adrs/0001-linear-is-the-work-tracker.md) (Linear is the work tracker) is in buzdyk/nestscout and applies here too.
