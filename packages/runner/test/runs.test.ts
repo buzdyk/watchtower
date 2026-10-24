@@ -570,7 +570,7 @@ describe("Linear access", () => {
     const tokens: string[] = [];
     const linearMcp = vi.fn((token: string) => {
       tokens.push(token);
-      return { listTools, callTool: vi.fn(async () => ({ content: [] })) };
+      return { listTools, instructions: vi.fn(async () => undefined), callTool: vi.fn(async () => ({ content: [] })) };
     });
     return { linearMcp, tokens, listTools };
   }

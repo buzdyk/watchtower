@@ -15,7 +15,10 @@ import { isLinearRead, LINEAR_SERVER } from "./gate.ts";
 // The Linear MCP server, as the runner sees it. The runner holds the token, and a session never gets it.
 export type LinearMcpPort = {
   listTools: () => Promise<Tool[]>;
-  callTool: (name: string, args: Record<string, unknown> | undefined) => Promise<CallToolResult>;
+  // The notes of the server for the model. Undefined when the server gives none.
+  instructions: () => Promise<string | undefined>;
+  // When the signal aborts, the client cancels the call at the remote server.
+  callTool: (name: string, args: Record<string, unknown> | undefined, signal?: AbortSignal) => Promise<CallToolResult>;
 };
 
 const LINEAR_MCP_URL = "https://mcp.linear.app/mcp";
@@ -24,7 +27,7 @@ const LINEAR_MCP_URL = "https://mcp.linear.app/mcp";
 // After a failure of the connection, the next call connects again.
 export function createLinearMcp(
   token: string,
-  { url = LINEAR_MCP_URL, fetch }: { url?: string; fetch?: typeof globalThis.fetch } = {},
+  { url = LINEAR_MCP_URL, fetch, timeout }: { url?: string; fetch?: typeof globalThis.fetch; timeout?: number } = {},
 ): LinearMcpPort {
   let connection: Promise<Client> | undefined;
 
@@ -67,37 +70,51 @@ export function createLinearMcp(
     listTools: () =>
       withClient(async (client) => {
         const tools: Tool[] = [];
+        // A server that gives the same cursor again would make the loop go on without end.
+        const cursors = new Set<string>();
         let cursor: string | undefined;
         do {
           const page = await client.listTools(cursor ? { cursor } : undefined);
           tools.push(...page.tools);
           cursor = page.nextCursor;
+          if (cursor && cursors.has(cursor)) break;
+          if (cursor) cursors.add(cursor);
         } while (cursor);
         return tools;
       }),
-    callTool: (name, args) =>
-      withClient(async (client) => (await client.callTool({ name, arguments: args })) as CallToolResult),
+    instructions: () => withClient(async (client) => client.getInstructions()),
+    callTool: (name, args, signal) =>
+      withClient(
+        async (client) =>
+          (await client.callTool({ name, arguments: args }, undefined, {
+            ...(signal ? { signal } : {}),
+            ...(timeout ? { timeout } : {}),
+          })) as CallToolResult,
+      ),
   };
 }
 
-// An in-process MCP server for one session that forwards the Linear read tools to the remote server.
-// The Agent SDK sends the config of an http server to Claude Code as a CLI argument, so its headers
-// would show in the process list. An sdk server stays in the runner process, and the token with it.
-// The remote tools have JSON schemas, and McpServer.registerTool takes zod schemas. So the proxy sets
-// the list and call handlers on the low-level server.
+// An in-process MCP server for one session. It forwards the Linear read tools to the remote server.
+// An http server config goes to Claude Code as a CLI argument, so its token would show in the process list.
+// The remote tools have JSON schemas, so the proxy sets the list and call handlers on the low-level server.
 // Throws when the remote server cannot list its tools or lists no read tools.
 export async function linearProxy(remote: LinearMcpPort): Promise<McpSdkServerConfigWithInstance> {
   const reads = (await remote.listTools()).filter((t) => isLinearRead(t.name));
   if (!reads.length) throw new Error("The Linear MCP server lists no read tools.");
   const names = new Set(reads.map((t) => t.name));
-  const instance = new McpServer({ name: LINEAR_SERVER, version: "1.0.0" }, { capabilities: { tools: {} } });
+  // The session gets the notes of Linear for its tools.
+  const instructions = await remote.instructions();
+  const instance = new McpServer(
+    { name: LINEAR_SERVER, version: "1.0.0" },
+    { capabilities: { tools: {} }, ...(instructions ? { instructions } : {}) },
+  );
   instance.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: reads }));
-  instance.server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+  instance.server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
     if (!names.has(params.name)) {
       return refusal(`Linear ${params.name} is blocked: Linear is read-only in a session.`);
     }
     try {
-      return await remote.callTool(params.name, params.arguments);
+      return await remote.callTool(params.name, params.arguments, extra.signal);
     } catch (err) {
       return refusal(`Linear ${params.name} failed: ${err instanceof Error ? err.message : err}`);
     }
@@ -107,9 +124,10 @@ export async function linearProxy(remote: LinearMcpPort): Promise<McpSdkServerCo
 
 // All the sessions use the same connection, and closing it fails the calls of the other sessions.
 // A JSON-RPC error from the server, or a check in the client, does not break the connection.
+// A timeout or an abort of one call (RequestTimeout) also does not break it.
 function broken(err: unknown): boolean {
   if (!(err instanceof McpError)) return true;
-  return err.code === ErrorCode.ConnectionClosed || err.code === ErrorCode.RequestTimeout;
+  return err.code === ErrorCode.ConnectionClosed;
 }
 
 function refusal(text: string): CallToolResult {
