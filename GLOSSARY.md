@@ -10,4 +10,4 @@ The names of Watch Tower. A change that adds or changes a name updates this tabl
 | Chat | The messages of a watch, from the user and from its runs. The first tab of the watch page. |
 | Extraction | Unfiled work that an agent found in a watch. The second tab. The user files it to Linear or drops it. |
 | Epic | A parent issue and its sub-issues, one level. A single issue is an epic without children. One scoping session scopes the whole epic. |
-| Draft | The spec drafts of an epic that Watch Tower holds during scoping (ADR 0008). One document for each issue or proposed child. The third tab of the watch page. |
+| Draft | The spec documents of an epic that Watch Tower holds during scoping (ADR 0008). One document for each issue or proposed child. The third tab of the watch page, only in a watch with an issue. |

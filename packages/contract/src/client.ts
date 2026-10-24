@@ -161,7 +161,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("POST", `/sightings/${id(sightingId)}/decision`, s.Sighting, input),
     },
     drafts: {
-      // The runner opens the draft at the start of a scoping session on an issue.
+      // Opens the draft of a scoping session on an issue.
       open: (root: string, input: s.OpenDraft) => call("POST", `/drafts/${id(root)}`, s.ScopingDraft, input),
       get: (root: string) => call("GET", `/drafts/${id(root)}`, s.ScopingDraft),
       save: (root: string, input: s.SaveDraftDocRequest) =>
@@ -169,7 +169,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Drops a proposed child.
       drop: (root: string, ref: string, input: s.DraftSession) =>
         call("DELETE", `/drafts/${id(root)}/docs/${id(ref)}`, s.ScopingDraft, input),
-      // The runner completes the draft when the scoping session ends done.
+      // Sets completedAt when the scoping session ends done.
       complete: (root: string, input: s.DraftSession) =>
         call("POST", `/drafts/${id(root)}/complete`, s.ScopingDraft, input),
     },
