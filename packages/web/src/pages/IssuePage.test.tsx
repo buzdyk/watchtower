@@ -61,6 +61,38 @@ describe("issue page", () => {
     );
   });
 
+  it("shows the answered question in the answered list before the next poll", async () => {
+    const user = userEvent.setup();
+    // After the answer, a poll does not resolve, so only the answer can fill the answered list.
+    let sent = false;
+    const load = <T,>(value: T) => (sent ? new Promise<T>(() => {}) : Promise.resolve(value));
+    const client = fakeClient({
+      open: () => load([question({ issue: "WT-86", sessionId: null })]),
+      answered: () => load([answered]),
+      answer: async () => {
+        sent = true;
+        return question({
+          issue: "WT-86",
+          sessionId: null,
+          status: "answered",
+          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-22T10:00:00.000Z" },
+        });
+      },
+    });
+    renderApp(client, "/issues/WT-86");
+    const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    await user.click(within(open).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
+    const card = await within(part("Answered questions")).findByRole("article", {
+      name: "Which store holds agent messages?",
+    });
+    expect(card).toHaveTextContent("Linear agent sessions");
+    expect(within(part("Answered questions")).getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual([
+      "Which store holds agent messages?",
+      "Which port?",
+    ]);
+  });
+
   it("shows the empty state of each part", async () => {
     renderApp(fakeClient(), "/issues/WT-86");
     expect(await screen.findByText("No open questions on this issue.")).toBeInTheDocument();

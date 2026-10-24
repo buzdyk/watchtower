@@ -34,10 +34,14 @@ export function IssuePage({ issue }: { issue: string }) {
   }, REFRESH_MS);
   const { data, error, loading } = state;
 
-  // The answered question leaves the open list now. The next poll puts it in the answered list.
-  const remove = (id: string) => {
-    state.update((d) => ({ ...d, open: d.open.filter((q) => q.id !== id) }));
-    inbox.update((list) => list.filter((q) => q.id !== id));
+  // The answered question moves to the answered list now, before the next poll.
+  const move = (answered: Question) => {
+    state.update((d) => ({
+      ...d,
+      open: d.open.filter((q) => q.id !== answered.id),
+      answered: newestFirst([answered, ...d.answered.filter((q) => q.id !== answered.id)]),
+    }));
+    inbox.update((list) => list.filter((q) => q.id !== answered.id));
   };
 
   return (
@@ -57,7 +61,7 @@ export function IssuePage({ issue }: { issue: string }) {
       {data && (
         <>
           <Part title="Open questions" items={data.open} empty="No open questions on this issue.">
-            {(q) => <QuestionCard question={q} onAnswered={() => remove(q.id)} headingLevel={3} />}
+            {(q) => <QuestionCard question={q} onAnswered={move} headingLevel={3} />}
           </Part>
           <Part title="Answered questions" items={data.answered} empty="No answered questions on this issue.">
             {(q) => <Decision question={q} headingLevel={3} />}
