@@ -507,7 +507,22 @@ describe("scoping sessions", () => {
       params?.status === "open"
         ? [
             question({ id: "q5", sessionId: "s9", status: "open", answer: null, question: "Asked by a session?" }),
-            question({ id: "q4", sessionId: null, status: "open", answer: null, question: "Which port?" }),
+            question({
+              id: "q4",
+              sessionId: null,
+              status: "open",
+              answer: null,
+              question: "Which port?",
+              createdAt: "2026-10-22T10:00:00.000Z",
+            }),
+            question({
+              id: "q3",
+              sessionId: null,
+              status: "open",
+              answer: null,
+              question: "Which host?",
+              createdAt: "2026-10-21T10:00:00.000Z",
+            }),
           ]
         : [],
     );
@@ -526,6 +541,9 @@ describe("scoping sessions", () => {
     );
     expect(prompt).toContain(["- Question: Which port?", "  Option a: SQLite", "  Option b: Postgres"].join("\n"));
     expect(prompt).not.toContain("Asked by a session?");
+    // The API lists the newest first. The prompt lists the oldest first.
+    expect(prompt.indexOf("- Question: Which host?")).toBeGreaterThan(-1);
+    expect(prompt.indexOf("- Question: Which host?")).toBeLessThan(prompt.indexOf("- Question: Which port?"));
   });
 
   it("get no open questions section when the issue has no open questions without a session", async () => {
