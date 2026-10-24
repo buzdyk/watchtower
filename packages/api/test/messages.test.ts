@@ -83,6 +83,43 @@ describe("watch messages", () => {
     expect(await client.wakeups.pending()).toEqual([]);
   });
 
+  it("makes a chat-reply wakeup for a message from the start of the run when its session attaches", async () => {
+    const { client } = setup();
+    const { watch } = await client.watches.create({ prompt: "Look into the logs", issue: null });
+    // A message before the run, to the earlier session, keeps its one wakeup.
+    const earlier = await client.runs.claim();
+    const old = await client.sessions.create(sessionInput);
+    await client.runs.update(earlier!.id, { sessionId: old.id });
+    const before = await client.watches.addMessage(watch.id, { text: "First." });
+    await client.runs.update(earlier!.id, { status: "done" });
+    const next = await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on." });
+
+    const run = await client.runs.claim();
+    expect(run?.id).toBe(next.id);
+    const message = await client.watches.addMessage(watch.id, { text: "And the API." });
+    expect((await client.wakeups.pending()).map((w) => w.refId)).toEqual([before.id]);
+
+    const session = await client.sessions.create(sessionInput);
+    await client.runs.update(next.id, { sessionId: session.id });
+    // A second update of the run makes no second wakeup.
+    await client.runs.update(next.id, { sessionId: session.id, worktree: null });
+    expect(await client.wakeups.pending()).toEqual([
+      expect.objectContaining({ reason: "chat-reply", sessionId: old.id, refId: before.id }),
+      expect.objectContaining({ reason: "chat-reply", sessionId: session.id, refId: message.id }),
+    ]);
+  });
+
+  it("makes no wakeup when a session attaches to a run that is not the latest", async () => {
+    const { client } = setup();
+    const { watch, run } = await client.watches.create({ prompt: "Look into the logs", issue: null });
+    await client.runs.update(run.id, { status: "failed", error: "boom" });
+    await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Again." });
+    await client.watches.addMessage(watch.id, { text: "And the API." });
+    const session = await client.sessions.create(sessionInput);
+    await client.runs.update(run.id, { sessionId: session.id });
+    expect(await client.wakeups.pending()).toEqual([]);
+  });
+
   it("returns 409 for a message to a watch that is done", async () => {
     const { client } = setup();
     const { watch, run } = await watchWithSession(client, { status: "done", sdkSessionId: "sdk-1" });

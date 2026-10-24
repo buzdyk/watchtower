@@ -454,6 +454,37 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
   });
 
+  it("gives a message from the start of the run to the agent after the first turn, not before", async () => {
+    const attached = deferred();
+    const { fake, runner, calls } = setup(async function* () {
+      yield init("sdk-1");
+      yield result();
+    });
+    fake.sessions.get.mockResolvedValue(session({ status: "done", sdkSessionId: "sdk-1" }));
+    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Also check the logs." })]);
+    // The API makes the wakeup when the session attaches to the run.
+    fake.runs.update.mockImplementationOnce(async () => {
+      await attached.promise;
+      return run({ sessionId: "s1" });
+    });
+    fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    const first = runner.startSession(inRun);
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledTimes(1));
+    await runner.poll();
+    expect(fake.sessions.get).not.toHaveBeenCalled();
+    attached.resolve();
+    await first;
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.prompt).toBe("Scope it.");
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]).mockResolvedValue([]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.prompt).toContain("Also check the logs.");
+    expect(calls[1]!.options.resume).toBe("sdk-1");
+  });
+
   it("leaves a waiting session waiting and its run running after the turn of a chat reply", async () => {
     let turns = 0;
     const { fake, runner, calls } = setup(async function* () {

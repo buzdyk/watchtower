@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, notExists, sql } from "drizzle-orm";
 import type { Message } from "@watchtower/contract";
 import type { Store } from "../db/index.ts";
-import { messages, runs, sessions } from "../db/schema.ts";
+import { messages, runs, sessions, wakeups } from "../db/schema.ts";
 import { now } from "../http.ts";
 import { addWakeup } from "./wakeups.ts";
 
@@ -27,22 +27,53 @@ export function insertMessage(
     .get();
 }
 
-// A user message resumes the session of the latest run of the watch, through a chat-reply wakeup.
-// While the agent works, the runner keeps the wakeup until the turn ends. A session that does not run
-// needs an Agent SDK session ID to resume, also after a failed run. A run with no session yet gets no
-// wakeup.
-export function addUserMessage(store: Store, watchId: string, text: string): Message {
-  const message = insertMessage(store, { watchId, author: "user", runId: null, text });
-  const latest = store
-    .select({ sessionId: sessions.id, status: sessions.status, sdkSessionId: sessions.sdkSessionId })
+// The latest run of the watch and its session.
+function latestRun(store: Store, watchId: string) {
+  return store
+    .select({ id: runs.id, sessionId: sessions.id, status: sessions.status, sdkSessionId: sessions.sdkSessionId })
     .from(runs)
     .leftJoin(sessions, eq(sessions.id, runs.sessionId))
     .where(eq(runs.watchId, watchId))
     .orderBy(desc(runs.createdAt), desc(sql`${runs}.rowid`))
     .limit(1)
     .get();
+}
+
+// A user message resumes the session of the latest run through a chat-reply wakeup: a running
+// session, or one with an Agent SDK session ID. A latest run with no session gets a wakeup when its
+// session attaches.
+export function addUserMessage(store: Store, watchId: string, text: string): Message {
+  const message = insertMessage(store, { watchId, author: "user", runId: null, text });
+  const latest = latestRun(store, watchId);
   if (latest?.sessionId && (latest.status === "running" || latest.sdkSessionId)) {
     addWakeup(store, { reason: "chat-reply", sessionId: latest.sessionId, refId: message.id });
   }
   return message;
+}
+
+// A session attaches to a run. Each user message of the watch from the time of the run that has no
+// wakeup gets a chat-reply wakeup for the session: the user sent it while the run was queued or
+// started. The runner gives it to the agent after the first turn. Only the latest run gets the
+// messages: the messages after a later run go to that run.
+export function wakeForEarlyMessages(store: Store, run: { id: string; watchId: string; createdAt: string }, sessionId: string) {
+  if (latestRun(store, run.watchId)?.id !== run.id) return;
+  const early = store
+    .select({ id: messages.id })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.watchId, run.watchId),
+        eq(messages.author, "user"),
+        gte(messages.createdAt, run.createdAt),
+        notExists(
+          store
+            .select({ id: wakeups.id })
+            .from(wakeups)
+            .where(and(eq(wakeups.reason, "chat-reply"), eq(wakeups.refId, messages.id))),
+        ),
+      ),
+    )
+    .orderBy(asc(messages.createdAt), asc(sql`${messages}.rowid`))
+    .all();
+  for (const message of early) addWakeup(store, { reason: "chat-reply", sessionId, refId: message.id });
 }

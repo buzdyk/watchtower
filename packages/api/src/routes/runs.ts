@@ -14,7 +14,7 @@ import {
 import type { Db, Store } from "../db/index.ts";
 import { runs } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
-import { insertMessage } from "./messages.ts";
+import { insertMessage, wakeForEarlyMessages } from "./messages.ts";
 import { requireSession } from "./sessions.ts";
 import { requireNotDone, requireWatch } from "./watches.ts";
 
@@ -115,12 +115,14 @@ export function runRoutes(db: Db) {
           requireNotDone(requireWatch(tx, run.watchId));
           requireNoActiveRun(tx, run, run.id);
         }
-        return tx
+        const row = tx
           .update(runs)
           .set({ ...input, updatedAt: now() })
           .where(eq(runs.id, run.id))
           .returning()
           .get();
+        if (input.sessionId) wakeForEarlyMessages(tx, row, input.sessionId);
+        return row;
       });
       return c.json(row satisfies Run);
     })
