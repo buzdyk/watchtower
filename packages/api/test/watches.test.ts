@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { setup } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("watches", () => {
   it("starts a watch without an issue from a prompt, with a scoping run", async () => {
@@ -126,17 +130,21 @@ describe("mark a watch done", () => {
     await client.extractions.drop(dropped.id);
     await client.runs.update(run.id, { status: "done" });
 
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-21T12:00:00.000Z"));
     const { status, body } = await call("POST", `/watches/${watch.id}/done`);
     expect(status).toBe(200);
     expect(body).toMatchObject({ id: watch.id, issue: "WT-1", createdAt: watch.createdAt });
-    expect(Date.parse(body.doneAt)).not.toBeNaN();
+    expect(body.doneAt).toBe("2026-10-21T12:00:00.000Z");
     const got = await client.watches.get(watch.id);
     expect(got.doneAt).toBe(body.doneAt);
     // The run status does not change.
     expect(got.runs.map((r) => r.status)).toEqual(["done"]);
     expect((await client.watches.list()).map((w) => w.doneAt)).toEqual([body.doneAt]);
-    // A second call keeps the first doneAt.
-    expect((await client.watches.done(watch.id)).doneAt).toBe(body.doneAt);
+    // A second call, one hour later, keeps the first doneAt.
+    vi.setSystemTime(new Date("2026-10-21T13:00:00.000Z"));
+    expect((await client.watches.done(watch.id)).doneAt).toBe("2026-10-21T12:00:00.000Z");
+    expect((await client.watches.get(watch.id)).doneAt).toBe("2026-10-21T12:00:00.000Z");
   });
 
   it("returns 409 while a run of the watch is running or queued", async () => {
