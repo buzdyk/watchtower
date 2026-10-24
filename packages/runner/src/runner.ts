@@ -6,10 +6,11 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { Client, Run, RunKind, RunMode, Session, SessionKind, Wakeup } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
-import { pushGate } from "./gate.ts";
+import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
 import { HAND_BACK } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
+import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import { issuePrompt, resumePrompt, systemAppend } from "./prompts.ts";
 import { sessionEnv } from "./session-env.ts";
 import { WRITE_SPEC } from "./scoping-tools.ts";
@@ -28,6 +29,10 @@ export type RunnerDeps = {
   prBase?: string;
   // The runner env. Sessions get it without the secrets.
   env?: NodeJS.ProcessEnv;
+  // Gives each session the read tools of the Linear MCP server, through a proxy in the runner.
+  // The token stays in the runner process. A session gets neither the token nor the remote server.
+  linearToken?: string;
+  linearMcp?: typeof createLinearMcp;
   // The most runs in progress at a time.
   maxRuns?: number;
   toolset?: typeof createToolset;
@@ -72,6 +77,8 @@ export function createRunner({
   worktrees,
   prBase = "main",
   env = process.env,
+  linearToken,
+  linearMcp = createLinearMcp,
   maxRuns = 2,
   toolset = createToolset,
   heartbeatMs = 30_000,
@@ -84,6 +91,8 @@ export function createRunner({
   const working = new Map<string, Promise<void>>();
   // Session ID to its run, for the runs this process started or looked up.
   const sessionRuns = new Map<string, SessionRun>();
+  // One connection to the Linear MCP server for all the sessions.
+  const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
 
   async function startSession({ issue, kind, prompt, cwd, run: r }: StartInput): Promise<Outcome> {
     const session = await client.sessions.create({ issue, kind, worktree: cwd });
@@ -246,37 +255,7 @@ export function createRunner({
     const stopAfterSpec: HookCallback = async () =>
       tools.wroteSpec() ? { continue: false, stopReason: "Spec written. The issue is in Todo." } : {};
 
-    const implementing = session.kind === "implementation";
-    const options: Options = {
-      cwd,
-      abortController,
-      env: sessionEnv(env),
-      mcpServers: { [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }) },
-      allowedTools: [
-        ...(implementing ? IMPLEMENTATION_TOOLS : BASE_TOOLS),
-        ...tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
-      ],
-      ...(implementing
-        ? {
-            tools: IMPLEMENTATION_TOOLS,
-            permissionMode: "bypassPermissions",
-            allowDangerouslySkipPermissions: true,
-          }
-        : {}),
-      // A scoping session reads the repo and writes only to Linear.
-      ...(scoping ? { tools: BASE_TOOLS } : {}),
-      systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(mode) },
-      hooks: {
-        PreToolUse: [{ hooks: [pushGate(cwd)] }],
-        PostToolUse: [
-          { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
-          { matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] },
-          { matcher: `mcp__${SERVER}__${WRITE_SPEC}`, hooks: [stopAfterSpec] },
-        ],
-      },
-      ...(resumeId ? { resume: resumeId } : {}),
-    };
-
+    // Before the Linear proxy, so that a slow Linear MCP server does not stop the heartbeats.
     const beat = setInterval(() => {
       client.sessions.heartbeat(session.id).catch((err) => log(`heartbeat ${session.id}: ${err}`));
     }, heartbeatMs);
@@ -284,6 +263,52 @@ export function createRunner({
     let sdkSessionId = session.sdkSessionId;
     let error: string | null = null;
     try {
+      const implementing = session.kind === "implementation";
+      // Without the proxy, the session runs without Linear: no server, no allow rule and no prompt lines.
+      const linearServer = linearRemote
+        ? await linearProxy(linearRemote).catch((err) => {
+            log(`Linear MCP for session ${session.id}: ${err}. The session runs without Linear.`);
+            return undefined;
+          })
+        : undefined;
+      const withLinear = linearServer !== undefined;
+      const options: Options = {
+        cwd,
+        abortController,
+        env: sessionEnv(env),
+        mcpServers: {
+          [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }),
+          ...(linearServer ? { [LINEAR_SERVER]: linearServer } : {}),
+        },
+        // Only the servers above. A Linear server from a user or project config would skip the read-only rule.
+        strictMcpConfig: true,
+        // The proxy gives only the Linear read tools. The push gate also denies every Linear tool that does not read.
+        allowedTools: [
+          ...(implementing ? IMPLEMENTATION_TOOLS : BASE_TOOLS),
+          ...tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
+          ...(withLinear ? [`mcp__${LINEAR_SERVER}`] : []),
+        ],
+        ...(implementing
+          ? {
+              tools: IMPLEMENTATION_TOOLS,
+              permissionMode: "bypassPermissions",
+              allowDangerouslySkipPermissions: true,
+            }
+          : {}),
+        // A scoping session reads the repo and writes only to Linear.
+        ...(scoping ? { tools: BASE_TOOLS } : {}),
+        systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(mode, withLinear) },
+        hooks: {
+          PreToolUse: [{ hooks: [pushGate(cwd)] }],
+          PostToolUse: [
+            { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
+            { matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] },
+            { matcher: `mcp__${SERVER}__${WRITE_SPEC}`, hooks: [stopAfterSpec] },
+          ],
+        },
+        ...(resumeId ? { resume: resumeId } : {}),
+      };
+
       const messages = query({ prompt, options });
       await onStart?.();
       for await (const message of messages) {

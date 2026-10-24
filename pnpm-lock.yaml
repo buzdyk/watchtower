@@ -60,6 +60,9 @@ importers:
       '@linear/sdk':
         specifier: ^99.0.0
         version: 99.0.0(graphql@17.0.2)
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.1
+        version: 1.32.1(zod@4.6.7)
       '@watchtower/contract':
         specifier: workspace:*
         version: link:../contract

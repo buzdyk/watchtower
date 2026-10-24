@@ -3,6 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 // The push gate. Only the runner's open_pr tool pushes, and nothing merges.
+// The gate also keeps the Linear tools read-only. Writes to Linear go through the watchtower tools.
 // It is a seat belt, not a sandbox: Bash can still write outside the worktree
 // by other means, for example with a script, a redirect or a git alias.
 
@@ -25,10 +26,20 @@ const SHELLS = new Set(["sh", "bash", "zsh", "dash", "eval"]);
 const GIT_OPTIONS_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"]);
 const GH_PR_WRITES = new Set(["create", "merge", "close", "edit", "ready", "reopen"]);
 const GH_API_FIELDS = new Set(["-f", "-F", "--field", "--raw-field", "--input"]);
+export const LINEAR_SERVER = "linear";
+const LINEAR_PREFIX = `mcp__${LINEAR_SERVER}__`;
+// A prefix rule and not a list, so a write tool that Linear adds later stays blocked.
+const LINEAR_READS = /^(get|list|search)_/;
+
+// The Linear MCP tools that only read. extract_images reads the images of an issue, and Linear marks it read-only.
+export function isLinearRead(name: string): boolean {
+  return LINEAR_READS.test(name) || name === "extract_images";
+}
 
 export function checkToolUse(toolName: string, input: unknown, ctx: GateContext): GateDecision {
   const fields = (input ?? {}) as Record<string, unknown>;
   if (toolName === "Bash") return checkCommand(String(fields.command ?? ""));
+  if (toolName.startsWith(LINEAR_PREFIX)) return checkLinear(toolName.slice(LINEAR_PREFIX.length));
   const key = FILE_TOOLS[toolName];
   if (key) return checkPath(toolName, String(fields[key] ?? ""), ctx);
   return ALLOW;
@@ -68,6 +79,13 @@ function realpathOfNearest(path: string): string {
   const parent = dirname(path);
   if (parent === path) return path;
   return join(realpathOfNearest(parent), basename(path));
+}
+
+function checkLinear(name: string): GateDecision {
+  if (isLinearRead(name)) return ALLOW;
+  return deny(
+    `Linear ${name} is blocked: Linear is read-only in a session. Use the mcp__watchtower__ tools to write to the issue.`,
+  );
 }
 
 function checkCommand(command: string): GateDecision {

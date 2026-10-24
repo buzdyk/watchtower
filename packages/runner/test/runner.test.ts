@@ -135,6 +135,38 @@ describe("startSession", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(fake.sessions.heartbeat.mock.calls.length).toBe(beats);
   });
+
+  it("sends heartbeats while it waits for the Linear MCP server", async () => {
+    const linearUp = deferred();
+    const listTools = vi.fn(async () => {
+      await linearUp.promise;
+      return [{ name: "get_issue", inputSchema: { type: "object" as const } }];
+    });
+    const linearMcp = () => ({ listTools, instructions: async () => undefined, callTool: vi.fn() });
+    const { fake, client } = fakeClient();
+    const { query, toolset, calls } = fakeQuery(async function* () {
+      yield init("sdk-1");
+      yield result();
+    });
+    const runner = createRunner({
+      client,
+      query,
+      toolset,
+      linear: fakeLinear(),
+      github: fakeGitHub(),
+      worktrees: fakeWorktrees(),
+      linearToken: "lin",
+      linearMcp,
+      heartbeatMs: 5,
+      log: () => {},
+    });
+    const run = runner.startSession(start);
+    await vi.waitFor(() => expect(fake.sessions.heartbeat).toHaveBeenCalledWith("s1"));
+    expect(calls).toHaveLength(0);
+    linearUp.resolve();
+    expect(await run).toBe("done");
+    expect(calls[0]!.options.mcpServers).toHaveProperty("linear");
+  });
 });
 
 describe("wakeups", () => {
