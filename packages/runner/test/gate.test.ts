@@ -83,7 +83,7 @@ describe("push gate: Bash", () => {
 describe("push gate: Linear", () => {
   const linear = (name: string) => checkToolUse(`mcp__linear__${name}`, {}, { worktree });
 
-  it.each(["get_issue", "list_issues", "list_comments", "get_project", "search_documentation"])(
+  it.each(["get_issue", "list_issues", "list_comments", "get_project", "search_documentation", "extract_images"])(
     "allows %s",
     (name) => {
       expect(linear(name)).toEqual({ allow: true });

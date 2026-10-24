@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 // The push gate. Only the runner's open_pr tool pushes, and nothing merges.
-// The gate also keeps the Linear MCP server read-only. Writes to Linear go through the watchtower tools.
+// The gate also keeps the Linear tools read-only. Writes to Linear go through the watchtower tools.
 // It is a seat belt, not a sandbox: Bash can still write outside the worktree
 // by other means, for example with a script, a redirect or a git alias.
 
@@ -30,6 +30,12 @@ export const LINEAR_SERVER = "linear";
 const LINEAR_PREFIX = `mcp__${LINEAR_SERVER}__`;
 // A prefix rule and not a list, so a write tool that Linear adds later stays blocked.
 const LINEAR_READS = /^(get|list|search)_/;
+
+// The Linear MCP tools that only read. extract_images reads the images of an issue, and Linear marks it read-only.
+// The Linear proxy of the runner gives a session only these tools.
+export function isLinearRead(name: string): boolean {
+  return LINEAR_READS.test(name) || name === "extract_images";
+}
 
 export function checkToolUse(toolName: string, input: unknown, ctx: GateContext): GateDecision {
   const fields = (input ?? {}) as Record<string, unknown>;
@@ -77,7 +83,7 @@ function realpathOfNearest(path: string): string {
 }
 
 function checkLinear(name: string): GateDecision {
-  if (LINEAR_READS.test(name)) return ALLOW;
+  if (isLinearRead(name)) return ALLOW;
   return deny(
     `Linear ${name} is blocked: Linear is read-only in a session. Use the mcp__watchtower__ tools to write to the issue.`,
   );
