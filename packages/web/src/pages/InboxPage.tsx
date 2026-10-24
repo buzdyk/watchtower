@@ -66,7 +66,8 @@ function EventCard({ event, focus, onAnswered }: EventProps) {
   return (
     <article ref={ref} className="card event" aria-label={`${event.issue} ${event.text}`} tabIndex={-1}>
       <p className="card-meta">
-        <IssueLink issue={event.issue} />
+        {/* The question card shows the issue of an inline question. */}
+        {!event.question && <IssueLink issue={event.issue} />}
         <time dateTime={event.at}>{formatDate(event.at)}</time>
         {event.open && <span className="badge badge-waiting">needs answer</span>}
       </p>

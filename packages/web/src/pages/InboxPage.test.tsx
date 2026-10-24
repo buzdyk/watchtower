@@ -80,6 +80,7 @@ describe("inbox", () => {
     expect(await within(nav).findByRole("link", { name: /^Inbox\s*1\s*open$/ })).toBeInTheDocument();
     expect(within(asked).getByText("needs answer")).toBeInTheDocument();
     expect(within(asked).getAllByText(/Which store holds agent messages\?/)).toHaveLength(1);
+    expect(within(asked).getAllByRole("link", { name: "WT-12" })).toHaveLength(1);
 
     await user.click(within(asked).getByRole("radio", { name: /SQLite file/ }));
     await user.click(within(asked).getByRole("button", { name: "Confirm answer" }));
