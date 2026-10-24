@@ -531,6 +531,23 @@ describe("mark a watch done", () => {
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
+  it("moves the focus to the reason when a poll disables Mark done while it has the focus", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let runs = [run({ status: "done", sessionId: "s1" })];
+    const client = page({ getWatch: async () => withRuns(...runs) });
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    act(() => markDone().focus());
+    expect(markDone()).toHaveFocus();
+
+    runs = [run({ status: "done", sessionId: "s1" }), run({ id: "r2", status: "queued" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(markDone()).toBeDisabled();
+    expect(
+      screen.getByText("A run of the watch is queued or running. Mark done waits for the run to end."),
+    ).toHaveFocus();
+    expect(client.watches.done).not.toHaveBeenCalled();
+  });
+
   it("shows the error of a failed Mark done and keeps the button enabled", async () => {
     const user = userEvent.setup();
     page({ doneWatch: () => Promise.reject(new Error("the watch has a queued or running run")) });

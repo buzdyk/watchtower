@@ -235,12 +235,16 @@ function MarkDone({
     setError(null);
   }, [reasonKey]);
   // A Confirm button that is shown while the button is disabled would send a request that fails.
-  // When the group closes with the focus in it, the first reason gets the focus. The disabled
-  // button cannot get the focus.
+  // When the group closes with the focus in it, or the button is disabled with the focus on it, the
+  // first reason gets the focus. The disabled button cannot keep the focus.
   useEffect(() => {
-    if (!disabled || sending || !confirming) return;
-    if (confirmGroup.current?.contains(document.activeElement)) focusNext.current = "reason";
-    setConfirming(false);
+    if (!disabled || sending) return;
+    if (confirming) {
+      if (confirmGroup.current?.contains(document.activeElement)) focusNext.current = "reason";
+      setConfirming(false);
+    } else if (markButton.current === document.activeElement) {
+      focusNext.current = "reason";
+    }
   }, [disabled, sending, confirming]);
 
   useEffect(() => {
