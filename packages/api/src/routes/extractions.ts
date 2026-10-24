@@ -3,7 +3,7 @@ import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { FileExtraction, LinkExtraction, RecordExtraction, type Extraction } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { extractions, runs, wakeups } from "../db/schema.ts";
+import { extractions, runs, sightings, wakeups } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody } from "../http.ts";
 import { requireSession } from "./sessions.ts";
 import { addWakeup } from "./wakeups.ts";
@@ -41,6 +41,24 @@ function requireExtraction(store: Store, id: string): Extraction {
 function requireUnfiled(extraction: Extraction) {
   if (extraction.status !== "unfiled") throw conflict(`extraction is already ${extraction.status}`);
   if (extraction.filing) throw conflict("extraction is already being filed");
+}
+
+// A filed extraction is work of a watch, not a new issue for the inbox. The Linear issue gets a
+// dismissed sighting, so the sync does not open a sighting for it. An open sighting from a sync
+// before the link is dismissed. A decided sighting stays as it is.
+function dismissFiled(store: Store, extraction: Extraction, issue: string) {
+  const at = now();
+  const message = `Filed from an extraction in watch ${extraction.watchId}`;
+  store
+    .update(sightings)
+    .set({ status: "dismissed", message, decidedAt: at })
+    .where(and(eq(sightings.issue, issue), eq(sightings.status, "open")))
+    .run();
+  store
+    .insert(sightings)
+    .values({ id: randomUUID(), issue, status: "dismissed", message, watchId: null, createdAt: at, decidedAt: at })
+    .onConflictDoNothing({ target: sightings.issue })
+    .run();
 }
 
 // The extractions of the watch, oldest first.
@@ -120,7 +138,7 @@ export function extractionRoutes(db: Db) {
       });
       return c.json(row satisfies Extraction);
     })
-    // Links the Linear issue. The extraction is filed.
+    // Links the Linear issue. The extraction is filed, and the issue does not become a sighting.
     .post("/:id/link", async (c) => {
       const { issue } = await readBody(c, LinkExtraction);
       const row = db.transaction((tx) => {
@@ -133,6 +151,7 @@ export function extractionRoutes(db: Db) {
           .where(eq(extractions.id, extraction.id))
           .returning()
           .get();
+        dismissFiled(tx, extraction, issue);
         return toExtraction(tx, row);
       });
       return c.json(row satisfies Extraction);

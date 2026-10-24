@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { setup, startRun } from "./helpers.ts";
+import { issueInput, setup, startRun } from "./helpers.ts";
 
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error.", team: "WT" } as const;
 
@@ -111,6 +111,42 @@ describe("extractions", () => {
       status: 409,
       body: { error: "extraction is already filed" },
     });
+  });
+
+  it("does not open a sighting for the Linear issue of a filed extraction", async () => {
+    const { client, session, run } = await running();
+    await client.issues.upsert([issueInput({ key: "WT-1" })]);
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    await client.extractions.file(e.id);
+    await client.extractions.link(e.id, { issue: "WT-200" });
+    // The runner can link again after a crash before its ack.
+    await client.extractions.link(e.id, { issue: "WT-200" });
+    // The sync gets the new Backlog issue after the first sync.
+    const later = new Date(Date.now() + 60_000).toISOString();
+    await client.issues.upsert([issueInput({ key: "WT-200", status: "Backlog", updatedAt: later })]);
+    expect(await client.sightings.list({ status: "open" })).toEqual([]);
+    expect(await client.sightings.list()).toEqual([
+      expect.objectContaining({
+        issue: "WT-200",
+        status: "dismissed",
+        message: `Filed from an extraction in watch ${run.watchId}`,
+        watchId: null,
+      }),
+    ]);
+  });
+
+  it("dismisses the open sighting of the Linear issue when the sync gets the issue before the link", async () => {
+    const { client, session, run } = await running();
+    await client.issues.upsert([issueInput({ key: "WT-1" })]);
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    await client.extractions.file(e.id);
+    const later = new Date(Date.now() + 60_000).toISOString();
+    await client.issues.upsert([issueInput({ key: "WT-200", status: "Backlog", updatedAt: later })]);
+    expect(await client.sightings.list({ status: "open" })).toHaveLength(1);
+    await client.extractions.link(e.id, { issue: "WT-200" });
+    expect(await client.sightings.list()).toEqual([
+      expect.objectContaining({ issue: "WT-200", status: "dismissed", message: `Filed from an extraction in watch ${run.watchId}` }),
+    ]);
   });
 
   it("drops an extraction: the unfiled count goes down by one", async () => {
