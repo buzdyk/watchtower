@@ -146,7 +146,7 @@ function IssueCard({ issue }: { issue: Issue }) {
         <p className="run-links">
           {issue.prs.map((pr) => (
             <a key={pr.url} href={pr.url} target="_blank" rel="noreferrer">
-              {pr.title}
+              {pr.title || pr.url}
             </a>
           ))}
         </p>

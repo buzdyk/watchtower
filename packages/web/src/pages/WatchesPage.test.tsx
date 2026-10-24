@@ -282,6 +282,13 @@ describe("done list", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "WT-50" })).toBeInTheDocument();
   });
 
+  it("shows the URL of a PR with an empty title", async () => {
+    const url = "https://github.com/acme/repo/pull/16";
+    renderApp(fakeClient({ issues: async () => [issue({ key: "WT-50", prs: [{ url, title: "" }] })] }), "/watches/done");
+    const card = await screen.findByRole("article", { name: "WT-50" });
+    expect(within(card).getByRole("link", { name: url })).toHaveAttribute("href", url);
+  });
+
   it("says so when nothing is done", async () => {
     renderApp(fakeClient({ watches: async () => [watch()] }), "/watches/done");
     expect(await screen.findByText("Nothing is done yet.")).toBeInTheDocument();
