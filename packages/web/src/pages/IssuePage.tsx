@@ -130,7 +130,6 @@ function StartDevRun({ issue }: { issue: string }) {
   );
 }
 
-// A done watch has a "done" badge.
 function WatchItem({ watch }: { watch: Watch }) {
   return (
     <Link to={`/watches/${encodeURIComponent(watch.id)}`}>

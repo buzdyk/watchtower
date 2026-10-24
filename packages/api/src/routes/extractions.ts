@@ -91,8 +91,8 @@ export function extractionRoutes(db: Db) {
             issues: [{ path: "sessionId", message: "the session has no run" }],
           });
         }
-        // A session can resume after its run ended, for example on an answer to its question. A done
-        // watch has no unfiled extraction, so it takes no new extraction.
+        // A session can resume after its run ended, for example on an answer to its question. A new
+        // extraction would be unfiled, and a done watch has no unfiled extraction.
         requireNotDone(requireWatch(tx, run.watchId));
         return tx
           .insert(extractions)
