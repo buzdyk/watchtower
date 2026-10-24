@@ -148,6 +148,8 @@ describe("start form", () => {
 });
 
 const cardLabels = (cards: HTMLElement[]) => cards.map((c) => c.getAttribute("aria-label"));
+// The visible "No issue" of a card. The link of the watch has a hidden "No issue" too.
+const noIssueText = (card: HTMLElement) => within(card).getByText("No issue", { ignore: ".visually-hidden" });
 
 describe("in progress list", () => {
   it("shows the watches that are not done, with the issue and the status of the latest run", async () => {
@@ -172,7 +174,7 @@ describe("in progress list", () => {
     expect(cardLabels(cards)).toEqual(["No issue watch", "WT-1 watch"]);
     const [noIssue, withIssue] = cards as [HTMLElement, HTMLElement];
 
-    expect(within(noIssue).getAllByText("No issue")[0]).not.toHaveAttribute("href");
+    expect(noIssueText(noIssue).closest("a")).toBeNull();
     // The runs read did not see a run of the watch: no badge.
     expect(within(noIssue).queryByText(/Latest run/)).not.toBeInTheDocument();
     expect(within(noIssue).queryByText("No runs")).not.toBeInTheDocument();
@@ -240,7 +242,7 @@ describe("done list", () => {
     expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
     expect(within(doneWatch!).getByText("done")).toHaveTextContent("Latest run done");
     expect(within(doneWatch!).getByRole("link", { name: /^WT-2 watch started/i })).toHaveAttribute("href", "/watches/w2");
-    expect(within(noIssue!).getAllByText("No issue")[0]).toBeInTheDocument();
+    expect(noIssueText(noIssue!).closest("a")).toBeNull();
   });
 
   it("shows an issue once when its status changes between two reads", async () => {
