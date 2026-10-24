@@ -507,17 +507,15 @@ describe("watch draft", () => {
     const user = userEvent.setup();
     const client = drafted({
       getDraft: async () => epic,
-      ofSession: async () => [question({ question: "Which store holds agent messages?" })],
       ofIssue: async () => [
-        question({ id: "q2", sessionId: null, question: "Who owns the sync?", createdAt: "2026-10-20T08:00:00.000Z" }),
         question({ question: "Which store holds agent messages?" }),
+        question({ id: "q2", sessionId: null, question: "Who owns the sync?", createdAt: "2026-10-20T08:00:00.000Z" }),
       ],
     });
     await user.click(await screen.findByRole("tab", { name: "Draft" }));
     const panel = screen.getByRole("tabpanel", { name: "Draft" });
     await within(panel).findByRole("region", { name: "Parent" });
     expect(client.drafts.get).toHaveBeenCalledWith("WT-12");
-    expect(client.questions.list).toHaveBeenCalledWith({ sessionId: "s1", status: "open" });
     expect(client.questions.list).toHaveBeenCalledWith({ issue: "WT-12", status: "open" });
 
     const parent = within(panel).getByRole("region", { name: "Parent" });
@@ -541,6 +539,39 @@ describe("watch draft", () => {
       "Who owns the sync?",
       "Which store holds agent messages?",
     ]);
+  });
+
+  it("fetches the questions one time for each poll, by the issue only", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const client = drafted({ getDraft: async () => epic, ofIssue: async () => [] });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    await within(screen.getByRole("tabpanel", { name: "Draft" })).findByRole("region", { name: "Parent" });
+    // The lists of the draft. The chat lists its session with no status, and the app lists all open questions.
+    const ofDraft = () =>
+      client.questions.list.mock.calls
+        .map(([params]) => params ?? {})
+        .filter((params) => params.status === "open" && (params.issue !== undefined || params.sessionId !== undefined));
+    const before = ofDraft().length;
+    expect(before).toBeGreaterThan(0);
+    expect(client.drafts.get.mock.calls.length).toBe(before);
+
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(client.drafts.get.mock.calls.length).toBe(before + 1);
+    expect(ofDraft()).toHaveLength(before + 1);
+    expect(ofDraft().every((params) => params.issue === "WT-12" && params.sessionId === undefined)).toBe(true);
+  });
+
+  it("shows an open question of the issue from an earlier session", async () => {
+    const user = userEvent.setup();
+    drafted({
+      getDraft: async () => epic,
+      ofIssue: async () => [question({ id: "q0", sessionId: "s0", question: "Which queue holds the retries?" })],
+    });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const panel = screen.getByRole("tabpanel", { name: "Draft" });
+    const questions = await within(panel).findByRole("region", { name: "Open questions" });
+    expect(within(questions).getByRole("listitem")).toHaveTextContent("Which queue holds the retries?");
   });
 
   it("names each section by its heading only", async () => {

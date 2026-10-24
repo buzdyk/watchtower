@@ -4,7 +4,7 @@ import type { WebClient } from "../client.tsx";
 import { lineDiff } from "../diff.ts";
 import { formatDate } from "../time.ts";
 
-// The draft of the epic of a watch, and the open questions of its session and its issue. Null: the
+// The draft of the epic of a watch, and the open questions of its issue from all sessions. Null: the
 // issue has no draft yet.
 export type DraftView = { draft: ScopingDraft; questions: Question[] } | null;
 
@@ -16,13 +16,9 @@ export async function loadDraft(client: WebClient, root: string): Promise<DraftV
     if (err instanceof ApiRequestError && err.status === 404) return null;
     throw err;
   }
-  const [ofSession, ofIssue] = await Promise.all([
-    client.questions.list({ sessionId: draft.sessionId, status: "open" }),
-    client.questions.list({ issue: root, status: "open" }),
-  ]);
-  // A question of the session is also a question of the issue. Show it one time, oldest first.
-  const byId = new Map([...ofSession, ...ofIssue].map((q) => [q.id, q]));
-  const questions = [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  // The questions of the session carry the issue, so the issue filter also gives them. Oldest first.
+  const open = await client.questions.list({ issue: root, status: "open" });
+  const questions = [...open].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   return { draft, questions };
 }
 
