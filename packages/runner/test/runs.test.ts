@@ -499,6 +499,37 @@ describe("scoping sessions", () => {
     expect(calls[0]!.prompt).not.toContain("Answered questions on this issue");
   });
 
+  it("get the open questions of the issue that have no session in the prompt, not to decide", async () => {
+    const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }) });
+    fake.questions.list.mockImplementation(async (params) =>
+      params?.status === "open"
+        ? [
+            question({ id: "q5", sessionId: "s9", status: "open", answer: null, question: "Asked by a session?" }),
+            question({ id: "q4", sessionId: null, status: "open", answer: null, question: "Which port?" }),
+          ]
+        : [],
+    );
+    await runner.claim();
+    await runner.idle();
+    expect(fake.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-12" });
+    const prompt = calls[0]!.prompt;
+    expect(prompt).toContain(
+      "The user has not answered these questions yet. Do not decide them. Put them under Open in the spec.",
+    );
+    expect(prompt).toContain(["- Question: Which port?", "  Option a: SQLite", "  Option b: Postgres"].join("\n"));
+    expect(prompt).not.toContain("Asked by a session?");
+  });
+
+  it("get no open questions section when the issue has no open questions without a session", async () => {
+    const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }) });
+    fake.questions.list.mockImplementation(async (params) =>
+      params?.status === "open" ? [question({ sessionId: "s9", status: "open", answer: null })] : [],
+    );
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).not.toContain("Open questions on this issue");
+  });
+
   it("get record_decision and the no-questions prompt in an autonomous run", async () => {
     const { runner, calls } = setup({ found: issue({ status: "Scoping" }) });
     await runner.claim();

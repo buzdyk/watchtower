@@ -18,14 +18,16 @@ export function systemAppend(mode: RunMode): string {
 const RECORD_STEP =
   "If you meet a decision that you would ask the user about, do not stop to ask. Call record_decision with the options and your pick, then go on.";
 
-// `answers` are the answered questions of the issue that have no session. Only the scoping prompt uses them.
+// `answers` and `open` are the answered and open questions of the issue that have no session.
+// Only the scoping prompt uses them.
 export function issuePrompt(
   kind: RunKind,
   issue: LinearIssue,
   mode: RunMode = "autonomous",
   answers: Question[] = [],
+  open: Question[] = [],
 ): string {
-  return kind === "implementation" ? implementationPrompt(issue, mode) : scopingPrompt(issue, mode, answers);
+  return kind === "implementation" ? implementationPrompt(issue, mode) : scopingPrompt(issue, mode, answers, open);
 }
 
 // The spec template. write_spec checks for the four sections other than Contract.
@@ -47,7 +49,7 @@ const SPEC_TEMPLATE = [
   'Narrow picks that do not change what gets built. Write "None." when there are none.',
 ];
 
-function scopingPrompt(issue: LinearIssue, mode: RunMode, answers: Question[]): string {
+function scopingPrompt(issue: LinearIssue, mode: RunMode, answers: Question[], open: Question[]): string {
   const decide =
     mode === "autonomous"
       ? `3. ${RECORD_STEP}`
@@ -58,6 +60,7 @@ function scopingPrompt(issue: LinearIssue, mode: RunMode, answers: Question[]): 
     ...issueHeader(issue),
     "",
     ...answersSection(answers),
+    ...openSection(open),
     "Steps:",
     "1. Read the issue, AGENTS.md, the ADRs in docs/adrs/ and the code that the issue touches.",
     "2. Draft the spec in the sections of the template below. Keep it short: a reader sees the whole change in a minute.",
@@ -101,6 +104,20 @@ function answersSection(answers: Question[]): string[] {
     return lines.join("\n");
   });
   return ["Answered questions on this issue. Use the answers. Do not ask these questions again.", "", ...items, ""];
+}
+
+// The user has not answered these questions. A later answer makes no wakeup, so the spec must not decide them.
+function openSection(open: Question[]): string[] {
+  if (!open.length) return [];
+  const items = open.map((q) =>
+    [`- Question: ${q.question}`, ...q.options.map((o) => `  Option ${o.key}: ${o.label}`)].join("\n"),
+  );
+  return [
+    "Open questions on this issue. The user has not answered these questions yet. Do not decide them. Put them under Open in the spec.",
+    "",
+    ...items,
+    "",
+  ];
 }
 
 function issueHeader(issue: LinearIssue): string[] {

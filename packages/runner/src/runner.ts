@@ -105,8 +105,9 @@ export function createRunner({
       }
       const mode = r.mode ?? modeForKind(kind);
       if (!r.mode) await client.runs.update(r.id, { mode });
-      const answers = kind === "scoping" ? await answersWithoutSession(issue.key) : [];
-      const prompt = issuePrompt(kind, issue, mode, answers);
+      const { answered, open } =
+        kind === "scoping" ? await questionsWithoutSession(issue.key) : { answered: [], open: [] };
+      const prompt = issuePrompt(kind, issue, mode, answered, open);
       if (kind === "scoping") {
         const cwd = worktrees.root;
         const run = { id: r.id, branch: null, worktree: null, mode };
@@ -122,10 +123,14 @@ export function createRunner({
     }
   }
 
-  // The answered questions of the issue that no session asked, oldest first.
-  async function answersWithoutSession(issue: string): Promise<Question[]> {
-    const answered = await client.questions.list({ status: "answered", issue });
-    return answered.filter((q) => q.sessionId === null).reverse();
+  // The answered and open questions of the issue that no session asked, oldest first.
+  async function questionsWithoutSession(issue: string): Promise<{ answered: Question[]; open: Question[] }> {
+    const [answered, open] = await Promise.all([
+      client.questions.list({ status: "answered", issue }),
+      client.questions.list({ status: "open", issue }),
+    ]);
+    const withoutSession = (list: Question[]) => list.filter((q) => q.sessionId === null).reverse();
+    return { answered: withoutSession(answered), open: withoutSession(open) };
   }
 
   async function claim(): Promise<void> {
