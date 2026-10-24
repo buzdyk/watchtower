@@ -106,7 +106,7 @@ describe("inbox", () => {
     const r = run({ status: "running", sessionId: "s1", claimedAt: "2026-10-20T09:00:00.000Z" });
     const client = fakeClient({
       runs: async () => [r],
-      getWatch: async () => ({ ...watch(), messageWaits: false, runs: [r] }),
+      getWatch: async () => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, runs: [r] }),
       all: async () => [question()],
     });
     renderApp(client);

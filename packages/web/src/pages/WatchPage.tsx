@@ -188,7 +188,14 @@ function WatchChat({ watchId }: { watchId: string }) {
       <div id={`${id}-chat`} role="tabpanel" aria-labelledby={`${id}-chat-tab`} hidden={tab !== "chat"}>
         <LoadState state={state} />
         {state.data && <ChatLog entries={state.data.entries} focusId={focusId} onAnswered={answered} />}
-        {state.data && <MessageBox watchId={watchId} done={Boolean(state.data.watch.doneAt)} onSent={sent} />}
+        {state.data && (
+          <MessageBox
+            watchId={watchId}
+            done={Boolean(state.data.watch.doneAt)}
+            unstarted={state.data.watch.latestRunUnstarted}
+            onSent={sent}
+          />
+        )}
       </div>
       <div
         id={`${id}-extractions`}
@@ -513,12 +520,13 @@ function UserMessage({ text, createdAt }: { text: string; createdAt: string }) {
   );
 }
 
-type MessageBoxProps = { watchId: string; done: boolean; onSent: (message: Message) => void };
+type MessageBoxProps = { watchId: string; done: boolean; unstarted: boolean; onSent: (message: Message) => void };
 
 // The user writes to the agent of the latest run. The agent answers in the chat after its turn.
 // A done watch has no box. The text that the user wrote and did not send stays on the page, so that
-// the user can copy it.
-function MessageBox({ watchId, done, onSent }: MessageBoxProps) {
+// the user can copy it. When the latest run did not start, the box tells the user that no agent
+// reads the message now.
+function MessageBox({ watchId, done, unstarted, onSent }: MessageBoxProps) {
   const client = useClient();
   const id = useId();
   const [text, setText] = useState("");
@@ -585,8 +593,16 @@ function MessageBox({ watchId, done, onSent }: MessageBoxProps) {
             placeholder="Write to the agent"
             rows={3}
             aria-invalid={fieldError ? true : undefined}
-            aria-describedby={fieldError ? `${id}-text-error` : undefined}
+            aria-describedby={
+              [unstarted ? `${id}-unstarted` : null, fieldError ? `${id}-text-error` : null].filter(Boolean).join(" ") ||
+              undefined
+            }
           />
+          {unstarted && (
+            <span id={`${id}-unstarted`} className="card-meta">
+              The latest run did not start, so no agent reads this message now. A new run reads it when it starts.
+            </span>
+          )}
           {fieldError && (
             <span id={`${id}-text-error`} className="field-error">
               {fieldError}

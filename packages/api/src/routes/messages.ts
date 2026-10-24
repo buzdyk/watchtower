@@ -30,7 +30,7 @@ export function insertMessage(
 // The latest run of the watch and its session.
 function latestRun(store: Store, watchId: string) {
   return store
-    .select({ id: runs.id, sessionId: sessions.id, status: sessions.status, sdkSessionId: sessions.sdkSessionId })
+    .select({ id: runs.id, runStatus: runs.status, sessionId: sessions.id, status: sessions.status, sdkSessionId: sessions.sdkSessionId })
     .from(runs)
     .leftJoin(sessions, eq(sessions.id, runs.sessionId))
     .where(eq(runs.watchId, watchId))
@@ -76,6 +76,13 @@ export function wakeForEarlyMessages(store: Store, run: { id: string; watchId: s
     .orderBy(asc(messages.createdAt), asc(sql`${messages}.rowid`))
     .all();
   for (const message of early) addWakeup(store, { reason: "chat-reply", sessionId, refId: message.id });
+}
+
+// True when the latest run of the watch is done or failed and has no Agent SDK session: no agent
+// reads a user message now.
+export function latestRunUnstarted(store: Store, watchId: string): boolean {
+  const latest = latestRun(store, watchId);
+  return latest !== undefined && (latest.runStatus === "done" || latest.runStatus === "failed") && !latest.sdkSessionId;
 }
 
 // True while a user message waits for the agent: a chat-reply wakeup of a session of the watch has no ack.

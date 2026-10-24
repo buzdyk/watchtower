@@ -15,7 +15,7 @@ import type { Db, Store } from "../db/index.ts";
 import { extractions, questions, runs, sightings, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { listExtractions } from "./extractions.ts";
-import { addUserMessage, listMessages, messageWaits } from "./messages.ts";
+import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { active, insertRun } from "./runs.ts";
 
 const ListQuery = Watch.pick({ issue: true }).partial();
@@ -117,7 +117,12 @@ export function watchRoutes(db: Db) {
         .where(eq(runs.watchId, watch.id))
         .orderBy(asc(runs.createdAt), asc(sql`rowid`))
         .all();
-      return c.json({ ...watch, runs: list, messageWaits: messageWaits(db, watch.id) } satisfies WatchWithRuns);
+      return c.json({
+        ...watch,
+        runs: list,
+        messageWaits: messageWaits(db, watch.id),
+        latestRunUnstarted: latestRunUnstarted(db, watch.id),
+      } satisfies WatchWithRuns);
     })
     .get("/:id/messages", (c) => {
       const watch = requireWatch(db, c.req.param("id"));

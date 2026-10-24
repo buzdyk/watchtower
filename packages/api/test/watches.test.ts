@@ -201,6 +201,23 @@ describe("mark a watch done", () => {
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
   });
 
+  it("tells when the latest run ended with no Agent SDK session", async () => {
+    const { client, watch, run, session } = await withSession();
+    // Queued, then running: the agent starts or works.
+    expect((await client.watches.get(watch.id)).latestRunUnstarted).toBe(false);
+    await client.sessions.update(session.id, { status: "failed", summary: "no worktree" });
+    await client.runs.update(run.id, { status: "failed", error: "no worktree" });
+    expect((await client.watches.get(watch.id)).latestRunUnstarted).toBe(true);
+    // A run with an Agent SDK session resumes on a message.
+    await client.sessions.update(session.id, { sdkSessionId: "sdk-1" });
+    expect((await client.watches.get(watch.id)).latestRunUnstarted).toBe(false);
+    // A failed run with no session at all.
+    const other = await client.watches.create({ issue: "WT-2" });
+    expect((await client.watches.get(other.watch.id)).latestRunUnstarted).toBe(false);
+    await client.runs.update(other.run.id, { status: "failed", error: "claim failed" });
+    expect((await client.watches.get(other.watch.id)).latestRunUnstarted).toBe(true);
+  });
+
   it("returns 409 while a message waits for the agent, and 200 once the runner acks its wakeup", async () => {
     const { client, watch, run, session } = await withSession();
     await client.sessions.update(session.id, { status: "done", sdkSessionId: "sdk-1" });
