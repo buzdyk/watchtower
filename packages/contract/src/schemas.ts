@@ -229,13 +229,15 @@ export const CreateReview = z.object({
 
 // The one resume signal (ADR 0004): an answered question, or a review round where every
 // finding has an answer. The runner reads pending wakeups and resumes the session.
-export const WakeupReason = z.enum(["question-answered", "review-answered"]);
+// A file-extraction wakeup resumes no session: the runner files the extraction to Linear.
+export const WakeupReason = z.enum(["question-answered", "review-answered", "file-extraction"]);
 
 export const Wakeup = z.object({
   id: Id,
+  // file-extraction: the session that recorded the extraction.
   sessionId: Id,
   reason: WakeupReason,
-  // The answered question or the answered review.
+  // The answered question, the answered review or the extraction to file.
   refId: Id,
   createdAt: Timestamp,
 });
@@ -353,6 +355,44 @@ export const UpsertIssues = z.array(UpsertIssue);
 // updatedAt. Null and no keys when no issue is stored.
 export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(IssueKey) });
 
+// --- Extractions ----------------------------------------------------------
+
+// Work without a ticket that an agent found during a run. The user files it to Linear or drops it.
+export const ExtractionStatus = z.enum(["unfiled", "filed", "dropped"]);
+
+export const Extraction = z.object({
+  id: Id,
+  watchId: Id,
+  runId: Id,
+  title: z.string(),
+  body: z.string(),
+  team: Team,
+  status: ExtractionStatus,
+  // The Linear issue of a filed extraction.
+  issue: IssueKey.nullable(),
+  createdAt: Timestamp,
+});
+
+// The record_extraction tool sends it. The API finds the run and the watch from the session.
+export const RecordExtraction = z.object({
+  sessionId: Id,
+  title: z.string().trim().min(1),
+  body: z.string().default(""),
+  team: Team,
+});
+
+// The user can change the title, the body and the team before the runner files the extraction.
+export const FileExtraction = z
+  .object({
+    title: z.string().trim().min(1),
+    body: z.string(),
+    team: Team,
+  })
+  .partial();
+
+// The runner sends it after it created the Linear issue.
+export const LinkExtraction = z.object({ issue: IssueKey });
+
 // --- Errors ------------------------------------------------------------------
 
 export const ApiError = z.object({
@@ -399,4 +439,9 @@ export type IssuePr = z.infer<typeof IssuePr>;
 export type Issue = z.infer<typeof Issue>;
 export type UpsertIssue = z.input<typeof UpsertIssue>;
 export type IssueCursor = z.infer<typeof IssueCursor>;
+export type Extraction = z.infer<typeof Extraction>;
+export type ExtractionStatus = z.infer<typeof ExtractionStatus>;
+export type RecordExtraction = z.input<typeof RecordExtraction>;
+export type FileExtraction = z.input<typeof FileExtraction>;
+export type LinkExtraction = z.input<typeof LinkExtraction>;
 export type ApiError = z.infer<typeof ApiError>;

@@ -92,6 +92,8 @@ export function createRunner({
   const working = new Map<string, Promise<void>>();
   // Session ID to its run, for the runs this process started or looked up.
   const sessionRuns = new Map<string, SessionRun>();
+  // Wakeup ID to the filing of its extraction. One filing for each wakeup at a time.
+  const filing = new Map<string, Promise<void>>();
   // One connection to the Linear MCP server for all the sessions.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
   const issueSync = createSync({ client, linear });
@@ -202,6 +204,22 @@ export function createRunner({
       github,
       base: prBase,
     };
+  }
+
+  // Files the extraction to Linear: a new issue in Backlog, with no model call. No session resumes.
+  async function fileExtraction(wakeup: Wakeup): Promise<void> {
+    const extraction = await client.extractions.get(wakeup.refId);
+    // A filed extraction: the runner stopped after the link and before the ack.
+    if (extraction.status === "unfiled") {
+      const key = await linear.createIssue({
+        team: extraction.team,
+        title: extraction.title,
+        description: extraction.body,
+        status: "Backlog",
+      });
+      await client.extractions.link(extraction.id, { issue: key });
+    }
+    await client.wakeups.ack(wakeup.id);
   }
 
   async function resume(wakeup: Wakeup): Promise<Outcome> {
@@ -372,6 +390,14 @@ export function createRunner({
 
   async function poll(): Promise<void> {
     for (const wakeup of await client.wakeups.pending()) {
+      if (wakeup.reason === "file-extraction") {
+        if (filing.has(wakeup.id)) continue;
+        const task = fileExtraction(wakeup)
+          .catch((err) => log(`file extraction ${wakeup.refId}: ${err}`))
+          .finally(() => filing.delete(wakeup.id));
+        filing.set(wakeup.id, task);
+        continue;
+      }
       if (active.has(wakeup.sessionId)) continue;
       exclusive(wakeup.sessionId, () => resume(wakeup)).catch((err) =>
         log(`resume ${wakeup.sessionId}: ${err}`),
@@ -402,8 +428,8 @@ export function createRunner({
   }
 
   async function idle(): Promise<void> {
-    while (active.size || working.size) {
-      await Promise.allSettled([...active.values(), ...working.values()]);
+    while (active.size || working.size || filing.size) {
+      await Promise.allSettled([...active.values(), ...working.values(), ...filing.values()]);
     }
   }
 

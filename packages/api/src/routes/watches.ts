@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { asc, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { CreateWatch, Watch, type StartedWatch, type WatchWithRuns } from "@watchtower/contract";
+import { CreateWatch, Watch, type Extraction, type StartedWatch, type WatchWithRuns } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
 import { runs, watches } from "../db/schema.ts";
 import { notFound, now, readBody, validate } from "../http.ts";
+import { listExtractions } from "./extractions.ts";
 import { insertRun } from "./runs.ts";
 
 const ListQuery = Watch.pick({ issue: true }).partial();
@@ -50,5 +51,9 @@ export function watchRoutes(db: Db) {
         .orderBy(asc(runs.createdAt), asc(sql`rowid`))
         .all();
       return c.json({ ...watch, runs: list } satisfies WatchWithRuns);
+    })
+    .get("/:id/extractions", (c) => {
+      const watch = requireWatch(db, c.req.param("id"));
+      return c.json(listExtractions(db, watch.id) satisfies Extraction[]);
     });
 }

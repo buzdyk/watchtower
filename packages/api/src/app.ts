@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { bearerAuth } from "./auth.ts";
 import type { Db } from "./db/index.ts";
 import { HttpError } from "./http.ts";
+import { extractionRoutes } from "./routes/extractions.ts";
 import { findingRoutes } from "./routes/findings.ts";
 import { issueRoutes } from "./routes/issues.ts";
 import { questionRoutes } from "./routes/questions.ts";
@@ -28,6 +29,7 @@ export function createApp({ db, token }: AppOptions) {
   app.route("/watches", watchRoutes(db));
   app.route("/runs", runRoutes(db));
   app.route("/issues", issueRoutes(db));
+  app.route("/extractions", extractionRoutes(db));
 
   app.notFound((c) => c.json({ error: "not found" }, 404));
   app.onError((err, c) => {

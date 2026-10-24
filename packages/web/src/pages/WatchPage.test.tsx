@@ -4,7 +4,7 @@ import { MemoryRouter, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
-import { message, question, run, watch } from "../test/fixtures.ts";
+import { extraction, message, question, run, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
 afterEach(() => {
@@ -250,5 +250,128 @@ describe("watch chat", () => {
     expect(await screen.findByRole("heading", { name: "WT-12 watch" })).toBeInTheDocument();
     expect(client.runs.get).toHaveBeenCalledWith("r1");
     expect(client.watches.get).toHaveBeenCalledWith("w1");
+  });
+});
+
+describe("watch extractions", () => {
+  const tab = (name: RegExp) => screen.getByRole("tab", { name });
+
+  function extractions(list: () => Promise<ReturnType<typeof extraction>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
+    const client = fakeClient({ getWatch: async () => withRuns(withSession), extractions: list, ...more });
+    renderApp(client, "/watches/w1");
+    return client;
+  }
+
+  it("shows the Chat tab first, and no count when the watch has no unfiled extractions", async () => {
+    const client = extractions(async () => [
+      extraction({ id: "e1", status: "filed", issue: "WT-200" }),
+      extraction({ id: "e2", status: "dropped" }),
+    ]);
+    await screen.findByRole("log", { name: "Chat" });
+    await waitFor(() => expect(client.watches.extractions).toHaveBeenCalledWith("w1"));
+    expect(screen.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Extractions" })).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByRole("tabpanel", { name: "Chat" })).toBeVisible();
+  });
+
+  it("counts the unfiled extractions, and the count goes up when the agent records one", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let list = [extraction({ id: "e1" }), extraction({ id: "e2", status: "filed", issue: "WT-200" })];
+    extractions(async () => list);
+    expect(await screen.findByRole("tab", { name: /^Extractions\s*1\s*unfiled$/ })).toBeInTheDocument();
+
+    list = [...list, extraction({ id: "e3", title: "Second" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(tab(/^Extractions/)).toHaveAccessibleName(/^Extractions\s*2\s*unfiled$/);
+  });
+
+  it("lists the extractions with their status and the issue of a filed one", async () => {
+    const user = userEvent.setup();
+    extractions(async () => [
+      extraction({ id: "e1" }),
+      extraction({ id: "e2", title: "Filed one", status: "filed", issue: "WT-200" }),
+    ]);
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    expect(tab(/^Extractions/)).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tabpanel", { name: "Chat" })).not.toBeInTheDocument();
+    expect(screen.getByRole("log", { name: "Chat", hidden: true })).not.toBeVisible();
+    const list = within(screen.getByRole("tabpanel", { name: /^Extractions/ })).getByRole("list", { name: "Extractions" });
+    const [unfiled, filed] = within(list).getAllByRole("article");
+    expect(unfiled).toHaveAccessibleName("Retry the Linear sync");
+    expect(unfiled).toHaveTextContent("It stops after one error.");
+    expect(within(unfiled!).getByRole("button", { name: "File" })).toBeInTheDocument();
+    expect(within(unfiled!).getByRole("button", { name: "Drop" })).toBeInTheDocument();
+    expect(within(filed!).getByText("filed")).toBeInTheDocument();
+    expect(within(filed!).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/issues/WT-200");
+    expect(within(filed!).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("files with the title, body and team that the user changed, and shows it as filing", async () => {
+    const user = userEvent.setup();
+    const client = extractions(async () => [extraction()], {
+      fileExtraction: async (_id, input) => extraction({ ...input }),
+    });
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(screen.getByRole("button", { name: "File" }));
+    const title = screen.getByRole("textbox", { name: "Title" });
+    await user.clear(title);
+    await user.type(title, "Retry the sync");
+    await user.type(screen.getByRole("textbox", { name: "Body" }), " Twice.");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Team" }), "NS");
+    expect(client.extractions.file).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "File to Linear" }));
+    expect(client.extractions.file).toHaveBeenCalledWith("e1", {
+      title: "Retry the sync",
+      body: "It stops after one error. Twice.",
+      team: "NS",
+    });
+    const card = await screen.findByRole("article", { name: "Retry the sync" });
+    expect(within(card).getByText("filing")).toBeInTheDocument();
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("cancels the file form without a request", async () => {
+    const user = userEvent.setup();
+    const client = extractions(async () => [extraction()]);
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(screen.getByRole("button", { name: "File" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("textbox", { name: "Title" })).not.toBeInTheDocument();
+    expect(client.extractions.file).not.toHaveBeenCalled();
+  });
+
+  it("drops an extraction: the count goes down by one", async () => {
+    const user = userEvent.setup();
+    const client = extractions(async () => [extraction({ id: "e1" }), extraction({ id: "e2", title: "Second" })], {
+      dropExtraction: async (id) => extraction({ id, status: "dropped" }),
+    });
+    await user.click(await screen.findByRole("tab", { name: /^Extractions\s*2\s*unfiled$/ }));
+    const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+    await user.click(within(card).getByRole("button", { name: "Drop" }));
+    expect(client.extractions.drop).toHaveBeenCalledWith("e1");
+    await waitFor(() => expect(tab(/^Extractions/)).toHaveAccessibleName(/^Extractions\s*1\s*unfiled$/));
+    expect(within(card).getByText("dropped")).toBeInTheDocument();
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("shows the error when a drop fails and keeps the buttons", async () => {
+    const user = userEvent.setup();
+    extractions(async () => [extraction()], { dropExtraction: () => Promise.reject(new Error("extraction is already filed")) });
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(screen.getByRole("button", { name: "Drop" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("extraction is already filed");
+    expect(screen.getByRole("button", { name: "Drop" })).toBeEnabled();
+  });
+
+  it("moves between the tabs with the arrow keys", async () => {
+    const user = userEvent.setup();
+    extractions(async () => []);
+    await screen.findByRole("log", { name: "Chat" });
+    await user.click(screen.getByRole("tab", { name: "Chat" }));
+    await user.keyboard("{ArrowRight}");
+    expect(tab(/^Extractions/)).toHaveFocus();
+    expect(tab(/^Extractions/)).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("No extractions yet.")).toBeVisible();
   });
 });

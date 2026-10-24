@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Navigate, useParams } from "react-router";
-import type { Message, Question, Run, WatchWithRuns } from "@watchtower/contract";
+import type { Extraction, Message, Question, Run, WatchWithRuns } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
-import { PageBody } from "../components/PageBody.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
-import { REFRESH_MS, usePolling } from "../usePolling.ts";
+import { REFRESH_MS, usePolling, type Polled } from "../usePolling.ts";
+import { ExtractionList, unfiledCount } from "./Extractions.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { RunCard } from "./RunsPage.tsx";
 
@@ -17,7 +17,8 @@ type Entry =
 
 type Chat = { watch: WatchWithRuns; entries: Entry[] };
 
-// One watch as a chat: the prompts of its runs, the agent's messages and its questions, oldest first.
+// One watch in two tabs. Chat: the prompts of its runs, the agent's messages and its questions,
+// oldest first. Extractions: the work without a ticket that its agents recorded.
 // The key makes a new chat for each watch, so the chat of the last watch does not show.
 export function WatchPage() {
   const watchId = useParams().id ?? "";
@@ -50,10 +51,17 @@ function RunRedirectTo({ runId }: { runId: string }) {
   );
 }
 
+type Tab = "chat" | "extractions";
+
 function WatchChat({ watchId }: { watchId: string }) {
   const client = useClient();
   const openQuestions = useOpenQuestions();
+  const id = useId();
   const state = usePolling(() => loadChat(client, watchId), REFRESH_MS);
+  const extractions = usePolling(() => client.watches.extractions(watchId), REFRESH_MS);
+  const [tab, setTab] = useState<Tab>("chat");
+  // The extractions that the user filed. They wait for the runner to link the Linear issue.
+  const [filing, setFiling] = useState<ReadonlySet<string>>(new Set());
   // The question that the user answered last. Its card gets the focus.
   const [focusId, setFocusId] = useState<string | null>(null);
   const answered = (q: Question) => {
@@ -64,28 +72,95 @@ function WatchChat({ watchId }: { watchId: string }) {
     openQuestions.update((list) => list.filter((o) => o.id !== q.id));
     setFocusId(q.id);
   };
-  // PageBody gets the chat as one item, so the log is there before the first message.
-  // A screen reader announces a message only when it goes into a log that is already there.
-  const chat = { ...state, data: state.data && [state.data.entries], update: () => {} };
+  const changed = (extraction: Extraction, filed: boolean) => {
+    extractions.update((list) => list.map((e) => (e.id === extraction.id ? extraction : e)));
+    if (filed) setFiling((ids) => new Set(ids).add(extraction.id));
+  };
+  const unfiled = extractions.data ? unfiledCount(extractions.data) : 0;
+  const tabs: { key: Tab; label: ReactNode }[] = [
+    { key: "chat", label: "Chat" },
+    {
+      key: "extractions",
+      label: (
+        <>
+          Extractions
+          {unfiled > 0 && (
+            <>
+              {" "}
+              <span className="count">
+                {unfiled}
+                <span className="visually-hidden"> unfiled</span>
+              </span>
+            </>
+          )}
+        </>
+      ),
+    },
+  ];
+  // Left and right arrows move between the tabs.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const next: Tab = tab === "chat" ? "extractions" : "chat";
+    setTab(next);
+    document.getElementById(`${id}-${next}-tab`)?.focus();
+  };
   return (
-    <PageBody
-      title={state.data?.watch.issue ? `${state.data.watch.issue} watch` : "Watch"}
-      state={chat}
-      empty="No messages yet."
-      intro={
-        state.data && (
-          <ul className="stack run-intro" aria-label="Runs">
-            {state.data.watch.runs.map((r) => (
-              <li key={r.id}>
-                <RunCard run={r} chatLink={false} />
-              </li>
-            ))}
-          </ul>
-        )
-      }
-    >
-      {(one) => <ChatLog entries={one.flat()} focusId={focusId} onAnswered={answered} />}
-    </PageBody>
+    <section className="page" aria-labelledby="page-title">
+      <h1 id="page-title">{state.data?.watch.issue ? `${state.data.watch.issue} watch` : "Watch"}</h1>
+      {state.data && (
+        <ul className="stack run-intro" aria-label="Runs">
+          {state.data.watch.runs.map((r) => (
+            <li key={r.id}>
+              <RunCard run={r} chatLink={false} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="tabs" role="tablist" aria-label="Watch" onKeyDown={onKeyDown}>
+        {tabs.map((t) => (
+          <button
+            key={t.key}
+            id={`${id}-${t.key}-tab`}
+            type="button"
+            role="tab"
+            className="tab"
+            aria-selected={tab === t.key}
+            aria-controls={`${id}-${t.key}`}
+            tabIndex={tab === t.key ? 0 : -1}
+            onClick={() => setTab(t.key)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {/* Both panels stay in the page, so the log is there before the first message.
+          A screen reader announces a message only when it goes into a log that is already there. */}
+      <div id={`${id}-chat`} role="tabpanel" aria-labelledby={`${id}-chat-tab`} hidden={tab !== "chat"}>
+        <LoadState state={state} />
+        {state.data && <ChatLog entries={state.data.entries} focusId={focusId} onAnswered={answered} />}
+      </div>
+      <div
+        id={`${id}-extractions`}
+        role="tabpanel"
+        aria-labelledby={`${id}-extractions-tab`}
+        hidden={tab !== "extractions"}
+      >
+        <LoadState state={extractions} />
+        {extractions.data && (
+          <ExtractionList extractions={extractions.data} filing={filing} onChange={changed} />
+        )}
+      </div>
+    </section>
+  );
+}
+
+function LoadState({ state: { data, error, loading } }: { state: Pick<Polled<unknown>, "data" | "error" | "loading"> }) {
+  if (loading) return <p className="state" role="status">Loading…</p>;
+  if (!error) return null;
+  return (
+    <p className="state state-error" role="alert">
+      {data ? "Could not refresh. Showing the last data." : `Could not load: ${error.message}`}
+    </p>
   );
 }
 

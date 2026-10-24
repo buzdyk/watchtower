@@ -24,6 +24,14 @@ export type ListIssuesInput = {
   signal?: AbortSignal;
 };
 
+export type CreateIssueInput = {
+  team: Team;
+  title: string;
+  description: string;
+  // The name of the workflow state of the team, for example "Backlog".
+  status: string;
+};
+
 export type LinearPort = {
   // All the issues of the teams, in all statuses and archived ones too, but not deleted ones.
   listIssues: (input: ListIssuesInput) => Promise<IssuePage>;
@@ -33,6 +41,8 @@ export type LinearPort = {
   comment: (key: string, body: string) => Promise<void>;
   // Replaces the description of the issue with this Markdown.
   setDescription: (key: string, markdown: string) => Promise<void>;
+  // Creates the issue in the workflow state of the team with this name. Returns the key of the issue.
+  createIssue: (input: CreateIssueInput) => Promise<string>;
 };
 
 // One query for each page. The lazy fields of the SDK models would make a request for each issue.
@@ -175,6 +185,19 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       const found = await issue(key);
       const res = await sdk.updateIssue(found.id, { description: markdown });
       if (!res.success) throw new Error(`Linear did not change the description of ${key}.`);
+    },
+
+    async createIssue({ team: teamKey, title, description, status }) {
+      const teams = await sdk.teams({ filter: { key: { eq: teamKey } } });
+      const team = teams.nodes[0];
+      if (!team) throw new Error(`Linear has no team ${teamKey}.`);
+      const states = await team.states({ filter: { name: { eq: status } } });
+      const state = states.nodes[0];
+      if (!state) throw new Error(`Linear team ${teamKey} has no status "${status}".`);
+      const res = await sdk.createIssue({ teamId: team.id, title, description, stateId: state.id });
+      const created = res.success ? await res.issue : undefined;
+      if (!created) throw new Error(`Linear did not create the issue "${title}" in ${teamKey}.`);
+      return created.identifier;
     },
   };
 }

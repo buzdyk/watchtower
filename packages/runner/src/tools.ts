@@ -7,6 +7,7 @@ import {
   CreateReview,
   Id,
   RecordDecision,
+  RecordExtraction,
   type Client,
 } from "@watchtower/contract";
 import type { z } from "zod";
@@ -41,6 +42,7 @@ export type Toolset = {
 
 export const ASK_QUESTION = "ask_question";
 export const RECORD_DECISION = "record_decision";
+export const RECORD_EXTRACTION = "record_extraction";
 
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 
@@ -49,6 +51,7 @@ const { sessionId: _s, issue: _i, ...questionShape } = CreateQuestion.shape;
 const { sessionId: _ds, issue: _di, ...decisionShape } = RecordDecision.shape;
 const { reviewerSessionId: _r, ...reviewShape } = CreateReview.shape;
 const { authorSessionId: _a, ...answerShape } = CreateFindingAnswer.shape;
+const { sessionId: _es, ...extractionShape } = RecordExtraction.shape;
 
 export function createToolset({
   client,
@@ -94,6 +97,16 @@ export function createToolset({
 
   const tools: SdkMcpToolDefinition<any>[] = issue ? questionTools(issue) : [];
   tools.push(
+    tool(
+      RECORD_EXTRACTION,
+      "Record work that has no ticket as an extraction on this watch: a short title, what the work is, and the Linear team (NS or WT). The user files it to Linear or drops it. The run goes on.",
+      extractionShape,
+      (args) =>
+        call(RecordExtraction, { ...args, sessionId }, async (input) => {
+          const extraction = await client.extractions.record(input);
+          return { extractionId: extraction.id, status: "recorded" };
+        }),
+    ),
     tool(
       "open_review",
       "Open a review round on a PR at a pinned head sha. You are the reviewer.",

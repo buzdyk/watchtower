@@ -1,7 +1,7 @@
 import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
-import type { Question, Run, Session } from "@watchtower/contract";
+import type { Extraction, Question, Run, Session } from "@watchtower/contract";
 import { App } from "../App.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
 
@@ -17,6 +17,9 @@ export function fakeClient(overrides: {
   getWatch?: WebClient["watches"]["get"];
   createWatch?: WebClient["watches"]["create"];
   messages?: WebClient["sessions"]["messages"];
+  extractions?: () => Promise<Extraction[]>;
+  fileExtraction?: WebClient["extractions"]["file"];
+  dropExtraction?: WebClient["extractions"]["drop"];
   // Every question, for a list without a status. Defaults to the open and the answered ones.
   all?: () => Promise<Question[]>;
   ofSession?: WebClient["questions"]["list"];
@@ -51,6 +54,15 @@ export function fakeClient(overrides: {
       get: vi.fn<WebClient["watches"]["get"]>(overrides.getWatch ?? (() => Promise.reject(new Error("not stubbed")))),
       create: vi.fn<WebClient["watches"]["create"]>(
         overrides.createWatch ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
+      extractions: vi.fn<WebClient["watches"]["extractions"]>(overrides.extractions ?? (() => Promise.resolve([]))),
+    },
+    extractions: {
+      file: vi.fn<WebClient["extractions"]["file"]>(
+        overrides.fileExtraction ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
+      drop: vi.fn<WebClient["extractions"]["drop"]>(
+        overrides.dropExtraction ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
     },
   } satisfies WebClient;

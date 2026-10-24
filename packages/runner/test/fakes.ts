@@ -1,7 +1,7 @@
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { Client, Issue, IssueCursor, Question, Review, Run, Session, UpsertIssue, Wakeup } from "@watchtower/contract";
+import type { Client, Extraction, Issue, IssueCursor, Question, Review, Run, Session, UpsertIssue, Wakeup } from "@watchtower/contract";
 import { vi } from "vitest";
-import type { IssuePage, LinearIssue, ListIssuesInput } from "../src/linear.ts";
+import type { CreateIssueInput, IssuePage, LinearIssue, ListIssuesInput } from "../src/linear.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
@@ -123,6 +123,7 @@ export function fakeLinear(found: LinearIssue = issue()) {
     setStatus: vi.fn(async (_key: string, _state: string) => {}),
     comment: vi.fn(async (_key: string, _body: string) => {}),
     setDescription: vi.fn(async (_key: string, _markdown: string) => {}),
+    createIssue: vi.fn(async (_input: CreateIssueInput) => "WT-200"),
   };
 }
 
@@ -147,6 +148,21 @@ export function wakeup(over: Partial<Wakeup> = {}): Wakeup {
     sessionId: "s1",
     reason: "question-answered",
     refId: "q1",
+    createdAt: now,
+    ...over,
+  };
+}
+
+export function extraction(over: Partial<Extraction> = {}): Extraction {
+  return {
+    id: "e1",
+    watchId: "w1",
+    runId: "run1",
+    title: "Retry the Linear sync",
+    body: "It stops after one error.",
+    team: "WT",
+    status: "unfiled",
+    issue: null,
     createdAt: now,
     ...over,
   };
@@ -190,6 +206,11 @@ export function fakeClient() {
     issues: {
       upsert: vi.fn(async (issues: UpsertIssue[]): Promise<Issue[]> => issues.map((i) => ({ ...i, syncedAt: now }))),
       cursor: vi.fn(async (): Promise<IssueCursor> => ({ at: null, keys: [] })),
+    },
+    extractions: {
+      record: vi.fn(async (_input: unknown) => extraction()),
+      get: vi.fn(async (_id: string) => extraction()),
+      link: vi.fn(async (_id: string, input: { issue: string }) => extraction({ status: "filed", issue: input.issue })),
     },
     wakeups: {
       pending: vi.fn(async (): Promise<Wakeup[]> => []),

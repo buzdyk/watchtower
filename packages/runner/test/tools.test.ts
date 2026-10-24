@@ -32,6 +32,42 @@ describe("watchtower tools", () => {
     expect(shape("answer_finding")).not.toContain("authorSessionId");
   });
 
+  it("record_extraction records an unfiled extraction with the runner's session ID", async () => {
+    const { fake, toolset, call } = setup();
+    expect(Object.keys(toolset.tools.find((t) => t.name === "record_extraction")!.inputSchema)).toEqual([
+      "title",
+      "body",
+      "team",
+    ]);
+    const res = await call("record_extraction", {
+      title: "Retry the Linear sync",
+      body: "It stops after one error.",
+      team: "WT",
+      sessionId: "evil",
+    });
+    expect(res.isError).toBeUndefined();
+    expect(fake.extractions.record).toHaveBeenCalledWith({
+      sessionId: "s1",
+      title: "Retry the Linear sync",
+      body: "It stops after one error.",
+      team: "WT",
+    });
+    expect(JSON.parse((res.content[0] as { text: string }).text)).toEqual({ extractionId: "e1", status: "recorded" });
+  });
+
+  it("record_extraction rejects a team other than NS and WT", async () => {
+    const { fake, call } = setup();
+    const res = await call("record_extraction", { title: "X", body: "", team: "AB" });
+    expect(res.isError).toBe(true);
+    expect(fake.extractions.record).not.toHaveBeenCalled();
+  });
+
+  it("gives record_extraction to a session in a watch without an issue", () => {
+    const { client } = fakeClient();
+    const toolset = createToolset({ client, sessionId: "s1", issue: null });
+    expect(toolset.tools.map((t) => t.name)).toContain("record_extraction");
+  });
+
   it("ask_question uses the runner's session ID and issue, not the model's", async () => {
     const { fake, toolset, call } = setup();
     const res = await call("ask_question", { ...ask, sessionId: "evil", issue: "XX-1" });
@@ -334,7 +370,7 @@ describe("scoping tools", () => {
     const linear = fakeLinear();
     const toolset = createToolset({ client, sessionId: "s1", issue: null, linear, scoping: { linear } });
     const names = toolset.tools.map((t) => t.name);
-    expect(names).toEqual(["open_review", "post_finding", "get_review", "answer_finding"]);
+    expect(names).toEqual(["record_extraction", "open_review", "post_finding", "get_review", "answer_finding"]);
   });
 
   it("give write_spec only to a scoping toolset", () => {
