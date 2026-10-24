@@ -1,5 +1,6 @@
 # Watch Tower stack: the API and the web app in compose, the runner detached in the devcontainer.
 # make up, make down, make logs, make status, make runner, make worktree.
+# make rebuild and make shell run on the host: they drive the devcontainer of this checkout.
 
 # -p gives the project name of .env precedence over COMPOSE_PROJECT_NAME in the shell:
 # without it, a worktree takes over the containers of the primary checkout.
@@ -18,6 +19,8 @@ PID := $(DATA)/runner.pid
 LOG := $(DATA)/runner.log
 # Seconds to wait after SIGTERM, then SIGKILL.
 STOP_TIMEOUT ?= 10
+# The devcontainer CLI. Set DEVCONTAINER=devcontainer to use an installed binary in place of npx.
+DEVCONTAINER ?= npx --yes @devcontainers/cli@0.89.0
 
 # The runner reads the API URL and the token from its env. The port of .env wins over the
 # shell, as the project name does. The token of the shell wins, as it does for compose.
@@ -26,7 +29,7 @@ WATCHTOWER_TOKEN ?= $(call env,WATCHTOWER_TOKEN)
 WATCHTOWER_API_URL ?= http://localhost:$(WATCHTOWER_API_PORT)
 export WATCHTOWER_API_URL WATCHTOWER_TOKEN
 
-.PHONY: up down runner logs status worktree
+.PHONY: up down runner logs status worktree rebuild shell
 
 ## Start or restart the stack: compose up (api, web), then restart the runner.
 up:
@@ -60,6 +63,15 @@ status:
 ## The values do not go into the shell text, so a quote or a backtick in them does no harm.
 worktree:
 	scripts/worktree
+
+## On the host: remove the devcontainer of this checkout and build it again from .devcontainer/.
+rebuild:
+	$(DEVCONTAINER) up --workspace-folder . --remove-existing-container
+
+## On the host: open a bash shell in the devcontainer of this checkout. Starts it when it is down.
+shell:
+	@$(DEVCONTAINER) up --workspace-folder . >/dev/null
+	$(DEVCONTAINER) exec --workspace-folder . bash
 
 # setsid makes the runner the leader of a new session, so a closed terminal does not stop it.
 # The session leader writes its own pid: setsid forks when it is already a process group leader.

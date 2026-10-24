@@ -22,6 +22,13 @@ make runner   # restart the runner only
 make down     # stop the runner, then the api and the web app
 ```
 
+On the host:
+
+```sh
+make rebuild  # remove the devcontainer and build it again from .devcontainer/
+make shell    # open a bash shell in the devcontainer, start it when it is down
+```
+
 `make worktree NAME=<name> [BRANCH=<branch>] [BASE=<ref>]` makes `.worktrees/<name>` on its branch, with a copy of the `.env` files, its own compose project and its own API and web ports. `make up` in the worktree then runs beside the primary stack.
 
 The runner runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the sessions that are running. The command prints them. The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN`. The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.
