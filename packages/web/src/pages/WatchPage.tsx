@@ -196,8 +196,9 @@ function MarkDone({ watch, extractions, extractionsFailed, extractionsTab, onSho
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The element that gets the focus after the next render: the Confirm button, the Mark done button,
-  // or the done line.
-  const focusNext = useRef<"confirm" | "button" | "done" | null>(null);
+  // the first reason, or the done line.
+  const focusNext = useRef<"confirm" | "button" | "reason" | "done" | null>(null);
+  const confirmGroup = useRef<HTMLDivElement>(null);
   const confirmButton = useRef<HTMLButtonElement>(null);
   const markButton = useRef<HTMLButtonElement>(null);
   const doneLine = useRef<HTMLParagraphElement>(null);
@@ -221,9 +222,13 @@ function MarkDone({ watch, extractions, extractionsFailed, extractionsTab, onSho
     setError(null);
   }, [reasonKey]);
   // A Confirm button that is shown while the button is disabled would send a request that fails.
+  // When the group closes with the focus in it, the first reason gets the focus. The disabled
+  // button cannot get the focus.
   useEffect(() => {
-    if (disabled && !sending) setConfirming(false);
-  }, [disabled, sending]);
+    if (!disabled || sending || !confirming) return;
+    if (confirmGroup.current?.contains(document.activeElement)) focusNext.current = "reason";
+    setConfirming(false);
+  }, [disabled, sending, confirming]);
 
   useEffect(() => {
     const target = focusNext.current;
@@ -231,6 +236,7 @@ function MarkDone({ watch, extractions, extractionsFailed, extractionsTab, onSho
     focusNext.current = null;
     if (target === "confirm") confirmButton.current?.focus();
     if (target === "button") markButton.current?.focus();
+    if (target === "reason" && reasons[0]) document.getElementById(`${id}-${reasons[0]}`)?.focus();
     if (target === "done") doneLine.current?.focus();
   });
 
@@ -271,17 +277,17 @@ function MarkDone({ watch, extractions, extractionsFailed, extractionsTab, onSho
   return (
     <div className="watch-end">
       {running && (
-        <p id={`${id}-run`} className="watch-blocked">
+        <p id={`${id}-run`} className="watch-blocked" tabIndex={-1}>
           A run of the watch is queued or running. Mark done waits for the run to end.
         </p>
       )}
       {loadFailed && (
-        <p id={`${id}-load`} className="watch-blocked">
+        <p id={`${id}-load`} className="watch-blocked" tabIndex={-1}>
           Could not load the extractions. Mark done waits for them.
         </p>
       )}
       {(toFile > 0 || filing > 0) && (
-        <p id={`${id}-extractions`} className="watch-blocked">
+        <p id={`${id}-extractions`} className="watch-blocked" tabIndex={-1}>
           {toFile > 0 && (
             <>
               {plural(toFile, "unfiled extraction", "unfiled extractions")}. File or drop{" "}
@@ -306,7 +312,7 @@ function MarkDone({ watch, extractions, extractionsFailed, extractionsTab, onSho
         </p>
       )}
       {confirming ? (
-        <div className="watch-confirm" role="group" aria-labelledby={`${id}-confirm`}>
+        <div ref={confirmGroup} className="watch-confirm" role="group" aria-labelledby={`${id}-confirm`}>
           <p id={`${id}-confirm`}>Mark this watch done? It can't be reopened.</p>
           <button ref={confirmButton} type="button" className="primary" disabled={sending} onClick={markDone}>
             {sending ? "Marking done…" : "Confirm"}
