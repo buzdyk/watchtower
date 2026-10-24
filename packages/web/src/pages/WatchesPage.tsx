@@ -7,7 +7,7 @@ import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
 import { StartWatchForm } from "./StartWatchForm.tsx";
 
-// A watch with its newest run. A watch has no run only for a short time after it starts.
+// A watch with its newest run. latest is null only when the watches read sees a watch that the runs read did not.
 type WatchRow = { kind: "watch"; watch: Watch; latest: Run | null };
 
 // A closed synced issue with no watch.
@@ -114,13 +114,11 @@ function WatchCard({ row: { watch, latest } }: { row: WatchRow }) {
     <article className="card" aria-label={`${watch.issue ?? "No issue"} watch`}>
       <p className="card-meta">
         <IssueLink issue={watch.issue} />
-        {latest ? (
+        {latest && (
           <span className={`badge badge-${latest.status}`}>
             <span className="visually-hidden">Latest run </span>
             {latest.status}
           </span>
-        ) : (
-          <span>No runs</span>
         )}
       </p>
       <p className="run-links">

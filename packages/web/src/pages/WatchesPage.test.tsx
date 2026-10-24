@@ -172,7 +172,9 @@ describe("in progress list", () => {
     const [noIssue, withIssue] = cards as [HTMLElement, HTMLElement];
 
     expect(within(noIssue).getByText("No issue")).not.toHaveAttribute("href");
-    expect(within(noIssue).getByText("No runs")).toBeInTheDocument();
+    // The runs read did not see a run of the watch: no badge.
+    expect(within(noIssue).queryByText(/Latest run/)).not.toBeInTheDocument();
+    expect(within(noIssue).queryByText("No runs")).not.toBeInTheDocument();
     expect(within(withIssue).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
     expect(within(withIssue).getByText("running")).toHaveTextContent("Latest run running");
 
