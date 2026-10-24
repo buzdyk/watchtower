@@ -1,7 +1,7 @@
 import type { Client, Finding, Question, Review, RunKind, RunMode, Wakeup } from "@watchtower/contract";
 import type { LinearIssue } from "./linear.ts";
 
-export function systemAppend(mode: RunMode): string {
+export function systemAppend(mode: RunMode, linear = false): string {
   const decide =
     mode === "autonomous"
       ? [
@@ -12,7 +12,13 @@ export function systemAppend(mode: RunMode): string {
           "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
           "The run pauses after ask_question. It resumes with the answer in a new message.",
         ];
-  return ["You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.", ...decide].join("\n");
+  const read = linear
+    ? [
+        "Use the mcp__linear__ tools to read Linear: other issues, projects, milestones, relations and comments.",
+        "Linear is read-only for you. Only the get_, list_ and search_ tools work.",
+      ]
+    : [];
+  return ["You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.", ...decide, ...read].join("\n");
 }
 
 const RECORD_STEP =

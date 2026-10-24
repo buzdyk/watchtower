@@ -1,3 +1,4 @@
+import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import type { Run } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import type { LinearIssue } from "../src/linear.ts";
@@ -30,7 +31,15 @@ function setup({
   queue = [run()],
   maxRuns,
   env,
-}: { script?: Script; found?: LinearIssue; queue?: Run[]; maxRuns?: number; env?: NodeJS.ProcessEnv } = {}) {
+  linearToken,
+}: {
+  script?: Script;
+  found?: LinearIssue;
+  queue?: Run[];
+  maxRuns?: number;
+  env?: NodeJS.ProcessEnv;
+  linearToken?: string;
+} = {}) {
   const { fake, client } = fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
   const q = fakeQuery(script);
@@ -46,6 +55,7 @@ function setup({
     worktrees,
     maxRuns,
     env,
+    linearToken,
     log: () => {},
   });
   const runUpdates = () => fake.runs.update.mock.calls;
@@ -535,5 +545,46 @@ describe("scoping sessions", () => {
     expect(calls[0]!.options.allowedTools).toEqual(
       expect.arrayContaining(["mcp__watchtower__write_spec", "mcp__watchtower__ask_question"]),
     );
+  });
+});
+
+describe("Linear access", () => {
+  const read = async (options: Options, tool: string) =>
+    options.hooks!.PreToolUse![0]!.hooks[0]!(
+      { hook_event_name: "PreToolUse", tool_name: tool, tool_input: {} } as never,
+      "t1",
+      { signal: new AbortController().signal },
+    );
+
+  it.each([
+    ["scoping", { found: issue({ status: "Scoping" }), queue: [run({ mode: "interactive" })] }],
+    ["implementation", {}],
+  ])("gives a %s session the Linear server with the token in the headers, not in the env", async (_kind, over) => {
+    const { runner, calls } = setup({ ...over, linearToken: "lin", env: { LINEAR_TOKEN: "lin", PATH: "/bin" } });
+    await runner.claim();
+    await runner.idle();
+    const options = calls[0]!.options;
+    expect(options.mcpServers!.linear).toEqual({
+      type: "http",
+      url: "https://mcp.linear.app/mcp",
+      headers: { Authorization: "Bearer lin" },
+    });
+    expect(options.allowedTools).toContain("mcp__linear");
+    expect(options.env).toEqual({ PATH: "/bin" });
+    expect((options.systemPrompt as { append: string }).append).toContain("Linear is read-only for you.");
+    expect(await read(options, "mcp__linear__get_issue")).toEqual({});
+    expect(await read(options, "mcp__linear__save_issue")).toMatchObject({
+      hookSpecificOutput: { permissionDecision: "deny" },
+    });
+  });
+
+  it("gives no Linear server without a token", async () => {
+    const { runner, calls } = setup();
+    await runner.claim();
+    await runner.idle();
+    const options = calls[0]!.options;
+    expect(options.mcpServers).not.toHaveProperty("linear");
+    expect(options.allowedTools).not.toContain("mcp__linear");
+    expect((options.systemPrompt as { append: string }).append).not.toContain("mcp__linear__");
   });
 });
