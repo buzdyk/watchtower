@@ -485,7 +485,7 @@ describe("mark a watch done", () => {
     await waitFor(() => expect(markDone()).toBeEnabled());
     await user.click(markDone());
     expect(client.watches.done).not.toHaveBeenCalled();
-    expect(screen.getByRole("group", { name: "Mark this watch done? It can't be reopened." })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Mark this watch done? You can't reopen it." })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Confirm" }));
     expect(client.watches.done).toHaveBeenCalledWith("w1");
 

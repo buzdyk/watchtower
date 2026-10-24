@@ -335,7 +335,7 @@ function MarkDone({
       )}
       {confirming ? (
         <div ref={confirmGroup} className="watch-confirm" role="group" aria-labelledby={`${id}-confirm`}>
-          <p id={`${id}-confirm`}>Mark this watch done? It can't be reopened.</p>
+          <p id={`${id}-confirm`}>Mark this watch done? You can't reopen it.</p>
           <button ref={confirmButton} type="button" className="primary" disabled={sending} onClick={markDone}>
             {sending ? "Marking done…" : "Confirm"}
           </button>
