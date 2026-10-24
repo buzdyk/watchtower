@@ -171,14 +171,15 @@ describe("in progress list", () => {
     expect(cardLabels(cards)).toEqual(["No issue watch", "WT-1 watch"]);
     const [noIssue, withIssue] = cards as [HTMLElement, HTMLElement];
 
-    expect(within(noIssue).getByText("No issue")).not.toHaveAttribute("href");
+    expect(within(noIssue).getAllByText("No issue")[0]).not.toHaveAttribute("href");
     // The runs read did not see a run of the watch: no badge.
     expect(within(noIssue).queryByText(/Latest run/)).not.toBeInTheDocument();
     expect(within(noIssue).queryByText("No runs")).not.toBeInTheDocument();
     expect(within(withIssue).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
     expect(within(withIssue).getByText("running")).toHaveTextContent("Latest run running");
 
-    const link = within(withIssue).getByRole("link", { name: /^Watch started/ });
+    expect(within(noIssue).getByRole("link", { name: /^No issue watch started/i })).toHaveAttribute("href", "/watches/w3");
+    const link = within(withIssue).getByRole("link", { name: /^WT-1 watch started/i });
     expect(link).toHaveAttribute("href", "/watches/w1");
     await user.click(link);
     expect(await screen.findByRole("heading", { name: "WT-1 watch" })).toBeInTheDocument();
@@ -231,8 +232,8 @@ describe("done list", () => {
     const [, doneWatch, , noIssue] = cards as HTMLElement[];
     expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
     expect(within(doneWatch!).getByText("done")).toHaveTextContent("Latest run done");
-    expect(within(doneWatch!).getByRole("link", { name: /^Watch started/ })).toHaveAttribute("href", "/watches/w2");
-    expect(within(noIssue!).getByText("No issue")).toBeInTheDocument();
+    expect(within(doneWatch!).getByRole("link", { name: /^WT-2 watch started/i })).toHaveAttribute("href", "/watches/w2");
+    expect(within(noIssue!).getAllByText("No issue")[0]).toBeInTheDocument();
   });
 
   it("shows an issue once when its status changes between two reads", async () => {

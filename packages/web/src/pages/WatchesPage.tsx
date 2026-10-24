@@ -123,7 +123,8 @@ function WatchCard({ row: { watch, latest } }: { row: WatchRow }) {
       </p>
       <p className="run-links">
         <Link to={`/watches/${encodeURIComponent(watch.id)}`}>
-          Watch started <time dateTime={watch.createdAt}>{formatDate(watch.createdAt)}</time>
+          <span className="visually-hidden">{watch.issue ?? "No issue"}</span> Watch started{" "}
+          <time dateTime={watch.createdAt}>{formatDate(watch.createdAt)}</time>
         </Link>
       </p>
     </article>
