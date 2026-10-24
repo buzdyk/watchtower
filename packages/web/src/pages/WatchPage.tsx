@@ -128,7 +128,8 @@ function WatchChat({ watchId }: { watchId: string }) {
       {state.data && (
         <MarkDone
           watch={state.data.watch}
-          unfiled={extractions.data ? unfiled : null}
+          extractions={extractions.data ?? null}
+          extractionsFailed={Boolean(extractions.error)}
           extractionsTab={`#${id}-extractions`}
           onShowExtractions={() => selectTab("extractions")}
           onDone={done}
@@ -173,62 +174,126 @@ function WatchChat({ watchId }: { watchId: string }) {
 }
 
 type MarkDoneProps = {
-  watch: Watch;
+  watch: WatchWithRuns;
   // Null until the extractions load.
-  unfiled: number | null;
+  extractions: Extraction[] | null;
+  // True when the extractions did not load.
+  extractionsFailed: boolean;
   extractionsTab: string;
   onShowExtractions: () => void;
   onDone: (watch: Watch) => void;
 };
 
-// The user ends the watch. The button is disabled while an extraction is unfiled. A done watch shows
-// when it was done, and no button.
-function MarkDone({ watch, unfiled, extractionsTab, onShowExtractions, onDone }: MarkDoneProps) {
+const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
+
+// The user ends the watch. The button is disabled while a run of the watch is queued or running, while
+// an extraction is unfiled, and until the extractions load. The page tells why. Mark done asks the user
+// to confirm, because a done watch cannot be reopened. A done watch shows when it was done, and no button.
+function MarkDone({ watch, extractions, extractionsFailed, extractionsTab, onShowExtractions, onDone }: MarkDoneProps) {
   const client = useClient();
   const id = useId();
+  const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // After Mark done, the button goes away. The done line gets the focus.
-  const focusDone = useRef(false);
+  // The element that gets the focus after the next render: the Confirm button, the Mark done button,
+  // or the done line.
+  const focusNext = useRef<"confirm" | "button" | "done" | null>(null);
+  const confirmButton = useRef<HTMLButtonElement>(null);
+  const markButton = useRef<HTMLButtonElement>(null);
+  const doneLine = useRef<HTMLParagraphElement>(null);
+
+  const running = watch.runs.some((r) => r.status === "queued" || r.status === "running");
+  const loadFailed = extractions === null && extractionsFailed;
+  // An unfiled extraction waits for the user, or for the runner when the user filed it.
+  const toFile = extractions?.filter((e) => e.status === "unfiled" && !e.filing).length ?? 0;
+  const filing = extractions?.filter((e) => e.status === "unfiled" && e.filing).length ?? 0;
+  const reasons = [
+    running && "run",
+    loadFailed && "load",
+    (toFile > 0 || filing > 0) && "extractions",
+  ].filter((r): r is string => Boolean(r));
+  const blocked = reasons.length > 0;
+  const disabled = sending || blocked || extractions === null;
+  // The reasons change when a run ends or an extraction is filed. The error of the last Mark done is
+  // then old, so it goes away.
+  const reasonKey = `${reasons.join(" ")}|${toFile}|${filing}`;
+  useEffect(() => {
+    setError(null);
+  }, [reasonKey]);
+  // A Confirm button that is shown while the button is disabled would send a request that fails.
+  useEffect(() => {
+    if (disabled && !sending) setConfirming(false);
+  }, [disabled, sending]);
+
+  useEffect(() => {
+    const target = focusNext.current;
+    if (!target) return;
+    focusNext.current = null;
+    if (target === "confirm") confirmButton.current?.focus();
+    if (target === "button") markButton.current?.focus();
+    if (target === "done") doneLine.current?.focus();
+  });
 
   if (watch.doneAt) {
     return (
-      <p
-        className="watch-done"
-        tabIndex={-1}
-        ref={(p) => {
-          if (p && focusDone.current) {
-            focusDone.current = false;
-            p.focus();
-          }
-        }}
-      >
-        <span className="badge badge-done">done</span> <time dateTime={watch.doneAt}>{formatDate(watch.doneAt)}</time>
+      <p ref={doneLine} className="watch-done" tabIndex={-1}>
+        Watch <span className="badge badge-done">done</span>{" "}
+        <time dateTime={watch.doneAt}>{formatDate(watch.doneAt)}</time>
       </p>
     );
   }
 
+  const ask = () => {
+    setError(null);
+    setConfirming(true);
+    focusNext.current = "confirm";
+  };
+  const cancel = () => {
+    setConfirming(false);
+    focusNext.current = "button";
+  };
   const markDone = async () => {
     setSending(true);
     setError(null);
     try {
       const changed = await client.watches.done(watch.id);
-      focusDone.current = true;
+      focusNext.current = "done";
       onDone(changed);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      setConfirming(false);
+      focusNext.current = "button";
     } finally {
       setSending(false);
     }
   };
 
-  const blocked = unfiled !== null && unfiled > 0;
   return (
     <div className="watch-end">
-      {blocked && (
-        <p id={`${id}-blocked`} className="watch-blocked">
-          {unfiled} unfiled {unfiled === 1 ? "extraction" : "extractions"}. File or drop{" "}
-          {unfiled === 1 ? "it" : "them"} before you mark the watch done.{" "}
+      {running && (
+        <p id={`${id}-run`} className="watch-blocked">
+          A run of the watch is queued or running. Mark done waits for the run to end.
+        </p>
+      )}
+      {loadFailed && (
+        <p id={`${id}-load`} className="watch-blocked">
+          Could not load the extractions. Mark done waits for them.
+        </p>
+      )}
+      {(toFile > 0 || filing > 0) && (
+        <p id={`${id}-extractions`} className="watch-blocked">
+          {toFile > 0 && (
+            <>
+              {plural(toFile, "unfiled extraction", "unfiled extractions")}. File or drop{" "}
+              {toFile === 1 ? "it" : "them"} before you mark the watch done.{" "}
+            </>
+          )}
+          {filing > 0 && (
+            <>
+              {plural(filing, "extraction waits", "extractions wait")} for the runner to file{" "}
+              {filing === 1 ? "it" : "them"}. Mark done waits for the runner.{" "}
+            </>
+          )}
           <a
             href={extractionsTab}
             onClick={(event) => {
@@ -240,15 +305,28 @@ function MarkDone({ watch, unfiled, extractionsTab, onShowExtractions, onDone }:
           </a>
         </p>
       )}
-      <button
-        type="button"
-        className="primary"
-        disabled={sending || unfiled === null || blocked}
-        aria-describedby={blocked ? `${id}-blocked` : undefined}
-        onClick={markDone}
-      >
-        {sending ? "Marking done…" : "Mark done"}
-      </button>
+      {confirming ? (
+        <div className="watch-confirm" role="group" aria-labelledby={`${id}-confirm`}>
+          <p id={`${id}-confirm`}>Mark this watch done? It can't be reopened.</p>
+          <button ref={confirmButton} type="button" className="primary" disabled={sending} onClick={markDone}>
+            {sending ? "Marking done…" : "Confirm"}
+          </button>
+          <button type="button" className="secondary" disabled={sending} onClick={cancel}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button
+          ref={markButton}
+          type="button"
+          className="primary"
+          disabled={disabled}
+          aria-describedby={blocked ? reasons.map((r) => `${id}-${r}`).join(" ") : undefined}
+          onClick={ask}
+        >
+          Mark done
+        </button>
+      )}
       {error && (
         <p className="state-error" role="alert">
           Could not mark the watch done: {error}
