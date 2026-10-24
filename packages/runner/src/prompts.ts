@@ -22,16 +22,20 @@ export function issuePrompt(kind: RunKind, issue: LinearIssue, mode: RunMode = "
   return kind === "implementation" ? implementationPrompt(issue, mode) : scopingPrompt(issue, mode);
 }
 
-// The spec template. write_spec checks for these four sections.
+// The spec template. write_spec checks for the four sections other than Contract.
 const SPEC_TEMPLATE = [
   "## What",
-  "What the change does and why, in a few sentences.",
+  "What the change does and why, in a few sentences. End with the size: S, M or L.",
+  "",
+  "## Contract",
+  "Only when an interface changes. Put types, routes and tool inputs in a code block.",
+  "Put the behavior in a table of cases and results. Do not repeat it in prose.",
   "",
   "## Scope",
-  "The parts that change. What is out of scope.",
+  "One line for each surface that changes. The implementer finds the files. Then a line that starts with \"Out:\".",
   "",
   "## Done when",
-  "The checks that show that the work is done.",
+  "The checks that show that the work is done. Point to the Contract table. Do not list its cases again.",
   "",
   "## Open",
   'Narrow picks that do not change what gets built. Write "None." when there are none.',
@@ -49,7 +53,7 @@ function scopingPrompt(issue: LinearIssue, mode: RunMode): string {
     "",
     "Steps:",
     "1. Read the issue, AGENTS.md, the ADRs in docs/adrs/ and the code that the issue touches.",
-    "2. Draft the spec in the four sections of the template below.",
+    "2. Draft the spec in the sections of the template below. Keep it short: a reader sees the whole change in a minute.",
     decide,
     "4. Put in Open only narrow picks that do not change what gets built.",
     "5. Call write_spec with the spec. The session ends after this call.",

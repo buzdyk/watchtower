@@ -465,7 +465,7 @@ describe("scoping sessions", () => {
     expect(prompt).toContain("call ask_question");
     expect(prompt).toContain("Call write_spec");
     expect(prompt).not.toContain("record_decision");
-    for (const heading of ["## What", "## Scope", "## Done when", "## Open"]) expect(prompt).toContain(heading);
+    for (const heading of ["## What", "## Contract", "## Scope", "## Done when", "## Open"]) expect(prompt).toContain(heading);
   });
 
   it("get record_decision and the no-questions prompt in an autonomous run", async () => {
@@ -495,7 +495,7 @@ describe("scoping sessions", () => {
     await runner.claim();
     await runner.idle();
     expect(hookOutput).toMatchObject({ continue: false });
-    expect(linear.comment).toHaveBeenCalledWith("WT-12", "Description before scoping:\n\nKeep each run in SQLite.");
+    expect(linear.comment).not.toHaveBeenCalled();
     expect(linear.setDescription).toHaveBeenCalledWith("WT-12", spec);
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "Todo");
     expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });

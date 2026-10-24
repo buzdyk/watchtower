@@ -157,6 +157,41 @@ describe("wakeups", () => {
     expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
   });
 
+  it("logs the answer as a Linear comment on the issue of the question", async () => {
+    const { fake, runner, linear } = setup(async function* () {
+      yield result();
+    });
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(linear.comment).toHaveBeenCalledWith(
+      "WT-12",
+      "**Answered:** SQLite or Postgres?\nChosen: SQLite (a)\nAnswer: Keep it local.\nBy greg.",
+    );
+    expect(fake.wakeups.ack.mock.invocationCallOrder[0]).toBeLessThan(linear.comment.mock.invocationCallOrder[0]!);
+  });
+
+  it("goes on with the resume when the answer comment fails", async () => {
+    const { fake, runner, linear } = setup(async function* () {
+      yield result();
+    });
+    linear.comment.mockRejectedValueOnce(new Error("Linear is down"));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
+  });
+
+  it("does not comment for a review wakeup", async () => {
+    const { fake, runner, linear } = setup(async function* () {
+      yield result();
+    });
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "review-answered", refId: "r1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(linear.comment).not.toHaveBeenCalled();
+  });
+
   it("builds the review prompt with findings and answers", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();

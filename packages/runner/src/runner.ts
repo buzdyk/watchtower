@@ -5,6 +5,7 @@ import {
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { Client, Run, RunKind, RunMode, Session, SessionKind, Wakeup } from "@watchtower/contract";
+import { answerComment } from "./activity.ts";
 import { pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
 import { HAND_BACK } from "./issue-tools.ts";
@@ -186,7 +187,20 @@ export function createRunner({
     const prompt = await resumePrompt(client, wakeup);
     await client.sessions.update(session.id, { status: "running" });
     const cwd = session.worktree ?? process.cwd();
-    return run(session, prompt, cwd, session.sdkSessionId, () => client.wakeups.ack(wakeup.id));
+    return run(session, prompt, cwd, session.sdkSessionId, async () => {
+      await client.wakeups.ack(wakeup.id);
+      // After the ack, so that a resume that runs again does not log the answer again.
+      if (wakeup.reason === "question-answered") await logAnswer(wakeup.refId);
+    });
+  }
+
+  async function logAnswer(questionId: string): Promise<void> {
+    try {
+      const q = await client.questions.get(questionId);
+      await linear.comment(q.issue, answerComment(q));
+    } catch (err) {
+      log(`log answer ${questionId}: ${err}`);
+    }
   }
 
   async function run(
@@ -218,6 +232,7 @@ export function createRunner({
       client,
       sessionId: session.id,
       issue: session.issue,
+      linear,
       mode,
       work: workFor(session, r, mode),
       ...(scoping ? { scoping: { linear } } : {}),

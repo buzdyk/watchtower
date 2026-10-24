@@ -144,6 +144,29 @@ describe("record_decision", () => {
     expect(res.isError).toBe(true);
     expect(fake.questions.record).not.toHaveBeenCalled();
   });
+
+  it("logs the decision as a Linear comment on the issue", async () => {
+    const { client } = fakeClient();
+    const linear = fakeLinear();
+    const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12", mode: "autonomous", linear });
+    const res = await toolset.tools.find((t) => t.name === "record_decision")!.handler(decision, {});
+    expect(text(res)).toContain('"recorded"');
+    expect(linear.comment).toHaveBeenCalledWith(
+      "WT-12",
+      "**Decided without asking:** SQLite or Postgres?\nPick: SQLite (a)\nReason: The store is small.",
+    );
+  });
+
+  it("still records when the Linear comment fails, so the agent does not record again", async () => {
+    const { fake, client } = fakeClient();
+    const linear = fakeLinear();
+    linear.comment.mockRejectedValueOnce(new Error("Linear is down"));
+    const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12", mode: "autonomous", linear });
+    const res = await toolset.tools.find((t) => t.name === "record_decision")!.handler(decision, {});
+    expect(res.isError).toBeUndefined();
+    expect(text(res)).toContain("recorded, the Linear comment failed");
+    expect(fake.questions.record).toHaveBeenCalledOnce();
+  });
 });
 
 function issueSetup(mode: "interactive" | "autonomous" = "interactive") {
@@ -319,21 +342,15 @@ describe("scoping tools", () => {
     expect(scopingSetup().names).not.toContain("open_pr");
   });
 
-  it("write_spec keeps the old description, writes the spec, moves the issue to Todo and ends the session", async () => {
+  it("write_spec writes the spec, moves the issue to Todo and ends the session, with no comment", async () => {
     const { linear, toolset, call } = scopingSetup();
     expect(toolset.wroteSpec()).toBe(false);
     const res = await call("write_spec", { spec: `${spec}
 ` });
     expect(res.isError).toBeUndefined();
-    expect(linear.comment).toHaveBeenCalledWith(
-      "WT-12",
-      "Description before scoping:\n\nKeep each run in SQLite.",
-    );
     expect(linear.setDescription).toHaveBeenCalledWith("WT-12", spec);
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "Todo");
-    expect(linear.comment.mock.invocationCallOrder[0]).toBeLessThan(
-      linear.setDescription.mock.invocationCallOrder[0]!,
-    );
+    expect(linear.comment).not.toHaveBeenCalled();
     expect(toolset.wroteSpec()).toBe(true);
   });
 
@@ -342,18 +359,16 @@ describe("scoping tools", () => {
     const res = await call("write_spec", { spec: spec.replace("## Open\nNone.", "") });
     expect(res.isError).toBe(true);
     expect(text(res)).toContain('The spec has no "## Open" section.');
-    expect(linear.comment).not.toHaveBeenCalled();
     expect(linear.setDescription).not.toHaveBeenCalled();
     expect(toolset.wroteSpec()).toBe(false);
   });
 
-  it("write_spec returns the error when Linear fails after the comment, and keeps the comment", async () => {
+  it("write_spec returns the error when Linear fails", async () => {
     const { linear, toolset, call } = scopingSetup();
     linear.setDescription.mockRejectedValueOnce(new Error("Linear did not change the description of WT-12."));
     const res = await call("write_spec", { spec });
     expect(res.isError).toBe(true);
     expect(text(res)).toBe("Linear did not change the description of WT-12.");
-    expect(linear.comment).toHaveBeenCalledTimes(1);
     expect(linear.setStatus).not.toHaveBeenCalled();
     expect(toolset.wroteSpec()).toBe(false);
   });

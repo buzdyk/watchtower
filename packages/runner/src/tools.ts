@@ -11,13 +11,17 @@ import {
   type RunMode,
 } from "@watchtower/contract";
 import type { z } from "zod";
+import { decisionComment } from "./activity.ts";
 import { createIssueTools, type IssueToolContext } from "./issue-tools.ts";
+import type { LinearPort } from "./linear.ts";
 import { createScopingTools, type ScopingToolContext } from "./scoping-tools.ts";
 
 export type ToolContext = {
   client: Client;
   sessionId: string;
   issue: string;
+  // Gets a comment for each recorded decision.
+  linear?: LinearPort;
   // Autonomous: record_decision in place of ask_question. Interactive is the default.
   mode?: RunMode;
   // Only an implementation session with a run gets the issue tools.
@@ -51,6 +55,7 @@ export function createToolset({
   client,
   sessionId,
   issue,
+  linear,
   mode = "interactive",
   work,
   scoping,
@@ -76,7 +81,12 @@ export function createToolset({
     (args) =>
       call(RecordDecision, { ...args, sessionId, issue }, async (input) => {
         const decision = await client.questions.record(input);
-        return { questionId: decision.id, status: "recorded" };
+        // The decision is stored. A failed comment must not make the agent record it again.
+        const logged = await linear?.comment(issue, decisionComment(input)).then(
+          () => true,
+          () => false,
+        );
+        return { questionId: decision.id, status: logged === false ? "recorded, the Linear comment failed" : "recorded" };
       }),
   );
 
