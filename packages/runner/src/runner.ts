@@ -280,8 +280,7 @@ export function createRunner({
     const session = await client.sessions.get(wakeup.sessionId);
     if (!session.sdkSessionId) {
       await client.wakeups.ack(wakeup.id);
-      // The session failed before the Agent SDK gave it an ID. A chat message does not change its status
-      // or its summary: the summary keeps the first error.
+      // The session has no Agent SDK session ID. A chat message does not change its status or its summary.
       if (wakeup.reason === "chat-reply") return "failed";
       await client.sessions.update(session.id, {
         status: "failed",
@@ -365,7 +364,7 @@ export function createRunner({
     cwd: string,
     resumeId?: string,
     onStart?: () => Promise<unknown>,
-    // True for a chat turn of a session that waits for an answer. A done turn leaves the session waiting.
+    // True for a chat turn of a session with an open question. The turn leaves the session waiting, also when it fails.
     keepWaiting = false,
   ): Promise<{ outcome: Outcome; error: string | null }> {
     const r = await runOf(session.id);
