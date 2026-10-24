@@ -601,6 +601,29 @@ describe("wakeups", () => {
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "done" }));
   });
 
+  it("keeps a waiting session waiting after a chat turn while the answer to its question waits", async () => {
+    // The user answered the question after the message: no question is open, and the answer
+    // resumes the session after the chat turn.
+    let turns = 0;
+    const { fake, runner } = setup(async function* () {
+      turns += 1;
+      yield assistant([{ type: "text", text: turns === 1 ? "Noted." : "SQLite it is." }]);
+      yield result();
+    });
+    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "waiting" });
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "done" }));
+
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w2" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is." });
+  });
+
   it("acks a chat reply and resumes no session when the watch is done", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();

@@ -288,12 +288,14 @@ export function createRunner({
       });
       return "failed";
     }
-    // A chat message to a session with an open question: the question stays open. After the turn, the
-    // session waits for the answer again, and its run keeps running. The open questions tell it, not the
-    // status of the session: the runner can stop after the status update and before the ack.
+    // A chat message to a session that waits for an answer: after the turn, the session waits for the
+    // answer again, and its run keeps running. A waiting session can have an answer whose wakeup is not
+    // done yet. A running session can have an open question: the runner can stop after the status update
+    // and before the ack.
     const keepWaiting =
       wakeup.reason === "chat-reply" &&
-      (await client.questions.list({ sessionId: session.id, status: "open" })).length > 0;
+      (session.status === "waiting" ||
+        (await client.questions.list({ sessionId: session.id, status: "open" })).length > 0);
     let prompt: string;
     if (wakeup.reason === "chat-reply") {
       const reply = await chatReply(session.id, wakeup, keepWaiting);
@@ -364,7 +366,7 @@ export function createRunner({
     cwd: string,
     resumeId?: string,
     onStart?: () => Promise<unknown>,
-    // True for a chat turn of a session with an open question. The turn leaves the session waiting, also when it fails.
+    // True for a chat turn of a session that waits for an answer. The turn leaves the session waiting, also when it fails.
     keepWaiting = false,
   ): Promise<{ outcome: Outcome; error: string | null }> {
     const r = await runOf(session.id);
