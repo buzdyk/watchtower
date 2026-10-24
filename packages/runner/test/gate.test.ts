@@ -80,6 +80,24 @@ describe("push gate: Bash", () => {
   });
 });
 
+describe("push gate: Linear", () => {
+  const linear = (name: string) => checkToolUse(`mcp__linear__${name}`, {}, { worktree });
+
+  it.each(["get_issue", "list_issues", "list_comments", "get_project", "search_documentation"])(
+    "allows %s",
+    (name) => {
+      expect(linear(name)).toEqual({ allow: true });
+    },
+  );
+
+  it.each(["save_issue", "save_comment", "delete_comment", "create_attachment", "mark_notification", "update_issue"])(
+    "blocks %s",
+    (name) => {
+      expect(linear(name)).toEqual({ allow: false, reason: expect.stringContaining("read-only") });
+    },
+  );
+});
+
 describe("push gate: files", () => {
   it.each([
     ["Edit", { file_path: join(worktree, "src/a.ts") }],
