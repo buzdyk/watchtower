@@ -37,6 +37,11 @@ export function createHints({ client, jev, log = console.error }: HintDeps) {
           authRefused = true;
           return;
         }
+        if (err instanceof JevError && err.failure === "throttled") {
+          // A call for the next sighting gets a 429 too. The next round tries again.
+          log(`hints: ${err}. The round stops.`);
+          return;
+        }
         if (err instanceof JevError && err.failure === "rejected") refused.add(key(pending));
         log(`hint ${pending.issue}: ${err}`);
       }

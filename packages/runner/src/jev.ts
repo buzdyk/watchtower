@@ -14,10 +14,11 @@ export type RoutingAnswer = { model: string; pDev: number };
 export type JevPort = { routing(input: RoutingInput, signal?: AbortSignal): Promise<RoutingAnswer> };
 
 // Why a Jev call failed:
-// - "auth": Jev refused the token. No call can get an answer.
+// - "auth": Jev refused the token (401 or 403). No call can get an answer.
+// - "throttled": Jev asks for fewer calls (429). A later call can get an answer.
 // - "rejected": Jev refused the input with a 4xx, or its answer is not valid. The same input fails again.
 // - "transient": a later call can get an answer.
-export type JevFailure = "auth" | "rejected" | "transient";
+export type JevFailure = "auth" | "throttled" | "rejected" | "transient";
 
 export class JevError extends Error {
   override name = "JevError";
@@ -29,9 +30,12 @@ export class JevError extends Error {
   }
 }
 
-// 408 and 429 tell the caller to try again later. The other 4xx codes refuse the request.
-const failureOf = (status: number): JevFailure =>
-  status === 401 ? "auth" : status >= 400 && status < 500 && status !== 408 && status !== 429 ? "rejected" : "transient";
+// 408 tells the caller to try again later. The other 4xx codes refuse the request.
+const failureOf = (status: number): JevFailure => {
+  if (status === 401 || status === 403) return "auth";
+  if (status === 429) return "throttled";
+  return status >= 400 && status < 500 && status !== 408 ? "rejected" : "transient";
+};
 
 const Response = z.object({
   model: z.string(),

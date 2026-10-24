@@ -74,10 +74,11 @@ describe("jev", () => {
 
   it.each([
     [401, "auth"],
+    [403, "auth"],
     [400, "rejected"],
     [422, "rejected"],
     [408, "transient"],
-    [429, "transient"],
+    [429, "throttled"],
     [503, "transient"],
   ])("tells the failure of an HTTP %s: %s", async (status, failure) => {
     const routing = createJev("t", { fetch: fakeFetch(() => json({ error: "no" }, status)) }).routing(pending());
@@ -163,6 +164,22 @@ describe("hints", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(logs).toEqual(["hints: JevError: Jev: HTTP 401. The sightings get no hint until Jev takes JEV_API_TOKEN."]);
     expect(fake.sightings.addHint).not.toHaveBeenCalled();
+  });
+
+  it("stops the round on a 429, and asks again on the next round", async () => {
+    const { fake, client } = fakeClient();
+    fake.sightings.pendingHints.mockResolvedValue([pending(), pending({ sightingId: "si2", issue: "WT-31" })]);
+    const fetch = fakeFetch(() => json(jevResponse(0.94)));
+    fetch.mockResolvedValueOnce(json({ error: "slow down" }, 429));
+    const logs: string[] = [];
+    const hints = createHints({ client, jev: createJev("t", { fetch }), log: (m) => logs.push(m) });
+
+    await hints.hint();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(logs).toEqual(["hints: JevError: Jev: HTTP 429. The round stops."]);
+
+    await hints.hint();
+    expect(fake.sightings.addHint.mock.calls.map(([id]) => id)).toEqual(["si1", "si2"]);
   });
 
   it("does not ask Jev again about a sighting it refused with a 4xx until the issue changes", async () => {
