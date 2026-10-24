@@ -1,7 +1,7 @@
 import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
-import type { Extraction, Question, Run, Session, Sighting } from "@watchtower/contract";
+import { ApiRequestError, type Extraction, type Question, type Run, type Session, type Sighting } from "@watchtower/contract";
 import { App } from "../App.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
 
@@ -25,6 +25,8 @@ export function fakeClient(overrides: {
   ofSession?: WebClient["questions"]["list"];
   sightings?: () => Promise<Sighting[]>;
   decide?: WebClient["sightings"]["decide"];
+  // Defaults to a 404: the issue has no draft.
+  getDraft?: WebClient["drafts"]["get"];
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -71,6 +73,11 @@ export function fakeClient(overrides: {
       list: vi.fn<WebClient["sightings"]["list"]>(overrides.sightings ?? (() => Promise.resolve([]))),
       decide: vi.fn<WebClient["sightings"]["decide"]>(
         overrides.decide ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
+    },
+    drafts: {
+      get: vi.fn<WebClient["drafts"]["get"]>(
+        overrides.getDraft ?? (() => Promise.reject(new ApiRequestError(404, { error: "draft not found" }))),
       ),
     },
   } satisfies WebClient;

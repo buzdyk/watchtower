@@ -9,6 +9,7 @@ export type WebClient = {
   watches: Pick<Client["watches"], "create" | "list" | "get" | "extractions">;
   extractions: Pick<Client["extractions"], "file" | "drop">;
   sightings: Pick<Client["sightings"], "list" | "decide">;
+  drafts: Pick<Client["drafts"], "get">;
 };
 
 const ClientContext = createContext<WebClient | null>(null);

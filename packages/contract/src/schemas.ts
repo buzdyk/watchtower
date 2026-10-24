@@ -431,6 +431,85 @@ export const DecideSighting = z.object({
     .transform((m) => (m && m.trim() ? m : null)),
 });
 
+// --- Drafts ------------------------------------------------------------------
+
+// During scoping, Watch Tower holds the spec drafts of an epic (ADR 0008). An epic is a parent issue
+// and its sub-issues. A single issue is an epic without children. The draft has the key of the parent.
+
+// A proposed child that has no issue yet, for example "new-retry-the-sync".
+export const NewRef = z.string().regex(/^new-[a-z0-9]+(-[a-z0-9]+)*$/, 'a proposed child: "new-<slug>"');
+// An issue key, or the ref of a proposed child.
+export const DraftRef = z.union([IssueKey, NewRef]);
+
+export const DraftAction = z.enum(["update", "create", "cancel"]);
+
+// The Linear updatedAt of the issue when the runner read it.
+export const EpicMember = z.object({ key: IssueKey, updatedAt: Timestamp });
+
+export const DraftDoc = z.object({
+  ref: DraftRef,
+  action: DraftAction,
+  title: z.string(),
+  // Empty for "cancel".
+  markdown: z.string(),
+  // Refs in the same draft.
+  blockedBy: z.array(DraftRef),
+  // checkSpec on markdown.
+  problems: z.array(z.string()),
+  // Set at publish (WT-77).
+  linearKey: IssueKey.nullable(),
+  publishedAt: Timestamp.nullable(),
+  // The markdown before the first save of the current turn. Null for a new doc.
+  previous: z.string().nullable(),
+  // From the epic member. Null for "create". The publish checks it for drift (WT-77).
+  linearUpdatedAt: Timestamp.nullable(),
+});
+
+export const ScopingDraft = z.object({
+  root: IssueKey,
+  sessionId: Id,
+  // The root first, then its children.
+  members: z.array(EpicMember),
+  // In the order of their first save.
+  docs: z.array(DraftDoc),
+  completedAt: Timestamp.nullable(),
+  updatedAt: Timestamp,
+});
+
+// The runner opens the draft at the start of the session: the root first, then its children.
+export const OpenDraft = z
+  .object({ sessionId: Id, members: z.array(EpicMember).min(1) })
+  .refine((d) => new Set(d.members.map((m) => m.key)).size === d.members.length, {
+    message: "member keys must be unique",
+    path: ["members"],
+  });
+
+const draftDocShape = {
+  ref: DraftRef,
+  action: DraftAction,
+  title: z.string().trim().min(1),
+  markdown: z.string().default(""),
+  blockedBy: z.array(DraftRef).default([]),
+};
+
+// A proposed child is created. An issue is updated or canceled.
+const refFitsAction = (d: { ref: string; action: DraftAction }) =>
+  d.action === "create" ? NewRef.safeParse(d.ref).success : IssueKey.safeParse(d.ref).success;
+const refFitsActionMessage = {
+  message: 'use a "new-<slug>" ref for create, and an issue key for update and cancel',
+  path: ["ref"],
+};
+
+// The input of the save_draft tool and the payload of the API (ADR 0004).
+export const SaveDraftDoc = z.object(draftDocShape).refine(refFitsAction, refFitsActionMessage);
+
+// The runner supplies sessionId and turn: one turn ID for each query call.
+export const SaveDraftDocRequest = z
+  .object({ ...draftDocShape, sessionId: Id, turn: Id })
+  .refine(refFitsAction, refFitsActionMessage);
+
+export const DraftSession = z.object({ sessionId: Id });
+
 // --- Errors ------------------------------------------------------------------
 
 export const ApiError = z.object({
@@ -486,4 +565,14 @@ export type SightingStatus = z.infer<typeof SightingStatus>;
 export type Sighting = z.infer<typeof Sighting>;
 export type SightingAction = z.infer<typeof SightingAction>;
 export type DecideSighting = z.input<typeof DecideSighting>;
+export type NewRef = z.infer<typeof NewRef>;
+export type DraftRef = z.infer<typeof DraftRef>;
+export type DraftAction = z.infer<typeof DraftAction>;
+export type EpicMember = z.infer<typeof EpicMember>;
+export type DraftDoc = z.infer<typeof DraftDoc>;
+export type ScopingDraft = z.infer<typeof ScopingDraft>;
+export type OpenDraft = z.input<typeof OpenDraft>;
+export type SaveDraftDoc = z.input<typeof SaveDraftDoc>;
+export type SaveDraftDocRequest = z.input<typeof SaveDraftDocRequest>;
+export type DraftSession = z.input<typeof DraftSession>;
 export type ApiError = z.infer<typeof ApiError>;

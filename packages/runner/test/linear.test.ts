@@ -209,3 +209,38 @@ describe("createIssue", () => {
     expect(sent).toBe(hung + 1);
   });
 });
+
+describe("children", () => {
+  it("gets the sub-issues of the issue in one request", async () => {
+    const child = {
+      identifier: "WT-6",
+      title: "Store it",
+      description: null,
+      updatedAt: "2026-10-07T00:00:00.000Z",
+      branchName: "greg/wt-6-store-it",
+      state: { name: "Scoping" },
+      team: { key: "WT" },
+    };
+    const requests = stubFetch({ data: { issue: { children: { nodes: [child] } } } });
+    const linear = createLinear("lin_api_test");
+
+    expect(await linear.children("WT-5")).toEqual([
+      {
+        key: "WT-6",
+        title: "Store it",
+        description: "",
+        status: "Scoping",
+        team: "WT",
+        branch: "greg/wt-6-store-it",
+        updatedAt: "2026-10-07T00:00:00.000Z",
+      },
+    ]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.body.variables).toEqual({ key: "WT-5" });
+  });
+
+  it("throws when Linear has no issue with the key", async () => {
+    stubFetch({ data: { issue: null } });
+    await expect(createLinear("lin_api_test").children("WT-5")).rejects.toThrow("Linear sent no issue WT-5.");
+  });
+});

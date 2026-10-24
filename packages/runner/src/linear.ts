@@ -9,6 +9,8 @@ export type LinearIssue = {
   status: string;
   team: string;
   branch: string;
+  // The updatedAt of the issue in Linear.
+  updatedAt: string;
 };
 
 // One page of the issues of the teams, in no fixed order.
@@ -38,6 +40,8 @@ export type LinearPort = {
   // All the issues of the teams, in all statuses and archived ones too, but not deleted ones.
   listIssues: (input: ListIssuesInput) => Promise<IssuePage>;
   getIssue: (key: string) => Promise<LinearIssue>;
+  // The sub-issues of the issue, one level, without archived and deleted ones.
+  children: (key: string) => Promise<LinearIssue[]>;
   // Moves the issue to the workflow state of its team with this name.
   setStatus: (key: string, stateName: string) => Promise<void>;
   comment: (key: string, body: string) => Promise<void>;
@@ -102,6 +106,34 @@ const ISSUE_CREATE_MUTATION = `
 `;
 
 type IssueCreateData = { issueCreate: { success: boolean; issue: { identifier: string } | null } };
+
+// The sub-issues of an issue in one request. The lazy state and team of the SDK models would make
+// two requests for each child.
+const CHILDREN_QUERY = `
+  query WatchtowerChildren($key: String!) {
+    issue(id: $key) {
+      children(first: 250) {
+        nodes { identifier title description updatedAt branchName state { name } team { key } }
+      }
+    }
+  }
+`;
+
+type ChildrenData = {
+  issue: {
+    children: {
+      nodes: {
+        identifier: string;
+        title: string;
+        description: string | null;
+        updatedAt: string;
+        branchName: string;
+        state: { name: string } | null;
+        team: { key: string } | null;
+      }[];
+    };
+  } | null;
+};
 
 type IssueNode = {
   identifier: string;
@@ -200,7 +232,22 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
         status: state?.name ?? "",
         team: team?.key ?? "",
         branch: found.branchName,
+        updatedAt: found.updatedAt.toISOString(),
       };
+    },
+
+    async children(key) {
+      const data = await request<ChildrenData>(CHILDREN_QUERY, { key }, `get the sub-issues of ${key}`);
+      if (!data?.issue) throw new Error(`Linear sent no issue ${key}.`);
+      return data.issue.children.nodes.map((n) => ({
+        key: n.identifier,
+        title: n.title,
+        description: n.description ?? "",
+        status: n.state?.name ?? "",
+        team: n.team?.key ?? "",
+        branch: n.branchName,
+        updatedAt: n.updatedAt,
+      }));
     },
 
     async setStatus(key, stateName) {

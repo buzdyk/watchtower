@@ -1,38 +1,59 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import { z } from "zod";
-import type { LinearPort } from "./linear.ts";
-import { checkSpec } from "./spec.ts";
+import { DraftRef, SaveDraftDoc, type Client } from "@watchtower/contract";
+import type { z } from "zod";
 
 export type ScopingToolContext = {
-  issue: string;
-  linear: LinearPort;
+  client: Client;
+  sessionId: string;
+  // The root issue of the epic: the key of the draft.
+  root: string;
+  // One turn ID for each query call. The first save of a ref in a turn keeps the markdown before it.
+  turn: string;
 };
 
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
+type Call = <S extends z.ZodType>(
+  schema: S,
+  input: unknown,
+  send: (input: z.output<S>) => Promise<unknown>,
+) => Promise<CallToolResult>;
 type Run = (send: () => Promise<unknown>) => Promise<CallToolResult>;
 
-export const WRITE_SPEC = "write_spec";
+export const SAVE_DRAFT = "save_draft";
+export const DROP_DRAFT = "drop_draft";
+export const GET_DRAFT = "get_draft";
 
-// The tool of a scoping session: write the spec to the issue and move it to Todo.
-export function createScopingTools({ issue, linear }: ScopingToolContext, run: Run) {
-  let wroteSpec = false;
-
+// The tools of a scoping session on an issue. Watch Tower holds the spec drafts of the epic until
+// the publish (ADR 0008). A save does not end the session.
+export function createScopingTools({ client, sessionId, root, turn }: ScopingToolContext, call: Call, run: Run) {
   const tools: SdkMcpToolDefinition<any>[] = [
     tool(
-      WRITE_SPEC,
-      'Write the spec to the Linear issue and move the issue to Todo. The spec is Markdown with the sections "## What", "## Scope", "## Done when" and "## Open", and "## Contract" when an interface changes. The session ends after this call.',
-      { spec: z.string() },
-      ({ spec }) =>
-        run(async () => {
-          const problems = checkSpec(spec);
-          if (problems.length) throw new Error(`${problems.join(" ")} Fix the spec, then call write_spec again.`);
-          await linear.setDescription(issue, spec.trim());
-          await linear.setStatus(issue, "Todo");
-          wroteSpec = true;
-          return { status: "spec written, issue in Todo" };
+      SAVE_DRAFT,
+      'Save one spec document of the epic in Watch Tower. ref: an issue key of the epic, or "new-<slug>" for a proposed child. action: "update" for an issue of the epic, "create" for a proposed child, "cancel" for a child that the epic no longer needs (no markdown). blockedBy: refs in the same draft. The markdown has the sections "## What", "## Scope", "## Done when" and "## Open", and "## Contract" when an interface changes. A second save of a ref replaces the document. The session goes on.',
+      SaveDraftDoc.shape,
+      (args) =>
+        call(SaveDraftDoc, args, async (input) => {
+          const draft = await client.drafts.save(root, { ...input, sessionId, turn });
+          const problems = draft.docs.find((d) => d.ref === input.ref)?.problems ?? [];
+          return problems.length
+            ? { ref: input.ref, status: "saved with problems. Fix them and save again.", problems }
+            : { ref: input.ref, status: "saved" };
         }),
+    ),
+    tool(
+      DROP_DRAFT,
+      'Drop the document of a proposed child ("new-<slug>"). To drop an issue of the epic, save it with action "cancel".',
+      { ref: DraftRef },
+      ({ ref }) =>
+        run(async () => {
+          await client.drafts.drop(root, ref, { sessionId });
+          return { ref, status: "dropped" };
+        }),
+    ),
+    tool(GET_DRAFT, "Get the draft of the epic: its members and the documents saved so far.", {}, () =>
+      run(() => client.drafts.get(root)),
     ),
   ];
 
-  return { tools, wroteSpec: () => wroteSpec };
+  return { tools };
 }

@@ -1,10 +1,11 @@
+import { randomUUID } from "node:crypto";
 import {
   createSdkMcpServer,
   type HookCallback,
   type Options,
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { Client, Question, Run, RunKind, Session, SessionKind, Wakeup } from "@watchtower/contract";
+import type { Client, EpicMember, Question, Run, RunKind, Session, SessionKind, Wakeup } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
@@ -13,7 +14,6 @@ import type { LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import { issuePrompt, resumePrompt, systemAppend, watchScopingPrompt, withUserMessage } from "./prompts.ts";
 import { SECRETS, sessionEnv } from "./session-env.ts";
-import { WRITE_SPEC } from "./scoping-tools.ts";
 import { createSync } from "./sync.ts";
 import { ASK_QUESTION, createToolset } from "./tools.ts";
 import type { WorktreePort } from "./worktree.ts";
@@ -53,6 +53,9 @@ export type StartInput = {
   cwd: string;
   // The run that asked for the session. A scoping run has no worktree and no branch.
   run?: SessionRun;
+  // A scoping session on an issue opens the draft of the epic with these members: the issue first,
+  // then its children.
+  epic?: EpicMember[];
 };
 
 // What the runner knows about the run of a session.
@@ -102,12 +105,13 @@ export function createRunner({
   let syncing: Promise<void> | undefined;
   let lastSyncAt = -Infinity;
 
-  async function startSession({ issue, kind, prompt, cwd, run: r }: StartInput): Promise<Outcome> {
+  async function startSession({ issue, kind, prompt, cwd, run: r, epic }: StartInput): Promise<Outcome> {
     const session = await client.sessions.create({ issue, kind, worktree: cwd });
     if (r) {
       await client.runs.update(r.id, { sessionId: session.id, worktree: r.worktree, branch: r.branch });
       sessionRuns.set(session.id, r);
     }
+    if (issue && epic) await client.drafts.open(issue, { sessionId: session.id, members: epic });
     return exclusive(session.id, () => run(session, prompt, cwd));
   }
 
@@ -128,15 +132,20 @@ export function createRunner({
           `${issue.key} has status ${issue.status || "unknown"}. Only Scoping and Todo give a run kind. Choose the kind for the run.`,
         );
       }
-      const { answered, open } =
-        kind === "scoping" ? await questionsWithoutSession(issue.key) : { answered: [], open: [] };
-      const prompt = withUserMessage(issuePrompt(kind, issue, answered, open), r.prompt);
       if (kind === "scoping") {
+        // The epic: the issue and its children, one level. A child is an epic without children.
+        const [children, { answered, open }] = await Promise.all([
+          linear.children(issue.key),
+          questionsWithoutSession(issue.key),
+        ]);
+        const prompt = withUserMessage(issuePrompt(kind, issue, { children, answers: answered, open }), r.prompt);
+        const epic = [issue, ...children].map((i) => ({ key: i.key, updatedAt: i.updatedAt }));
         const cwd = worktrees.root;
         const run = { id: r.id, branch: null, worktree: null };
-        await startSession({ issue: issue.key, kind, prompt, cwd, run });
+        await startSession({ issue: issue.key, kind, prompt, cwd, run, epic });
         return;
       }
+      const prompt = withUserMessage(issuePrompt(kind, issue), r.prompt);
       const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
       if (issue.status !== "In Progress") await linear.setStatus(issue.key, "In Progress");
       const run = { id: r.id, branch: issue.branch, worktree: cwd };
@@ -283,8 +292,8 @@ export function createRunner({
       issue: session.issue,
       linear,
       work: workFor(session, r),
-      // A scoping run in a watch without an issue has no write_spec: it has no issue to write to.
-      ...(scoping && session.issue ? { scoping: { linear } } : {}),
+      // A scoping run in a watch without an issue has no draft. Each query call is a new turn.
+      ...(scoping && session.issue ? { scoping: { turn: randomUUID() } } : {}),
     });
     const abortController = new AbortController();
     controllers.add(abortController);
@@ -292,8 +301,6 @@ export function createRunner({
       tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : {};
     const stopAfterHandBack: HookCallback = async () =>
       tools.handedBack() ? { continue: false, stopReason: "Handed back to Scoping." } : {};
-    const stopAfterSpec: HookCallback = async () =>
-      tools.wroteSpec() ? { continue: false, stopReason: "Spec written. The issue is in Todo." } : {};
 
     // Before the Linear proxy, so that a slow Linear MCP server does not stop the heartbeats.
     const beat = setInterval(() => {
@@ -335,7 +342,7 @@ export function createRunner({
               allowDangerouslySkipPermissions: true,
             }
           : {}),
-        // A scoping session reads the repo and writes only to Linear.
+        // A scoping session reads the repo and writes only to Watch Tower.
         ...(scoping ? { tools: BASE_TOOLS } : {}),
         systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(withLinear, session.issue !== null) },
         hooks: {
@@ -343,7 +350,6 @@ export function createRunner({
           PostToolUse: [
             { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
             { matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] },
-            { matcher: `mcp__${SERVER}__${WRITE_SPEC}`, hooks: [stopAfterSpec] },
           ],
         },
         ...(resumeId ? { resume: resumeId } : {}),
@@ -377,9 +383,15 @@ export function createRunner({
     }
 
     if (tools.asked() && !abortController.signal.aborted) return { outcome: "waiting", error: null };
-    if (error && !tools.handedBack() && !tools.wroteSpec()) {
+    if (error && !tools.handedBack()) {
       await client.sessions.update(session.id, { status: "failed", summary: error });
       return { outcome: "failed", error };
+    }
+    // The issue stays in Scoping. The publish writes the draft to Linear (WT-77).
+    if (scoping && session.issue) {
+      await client.drafts
+        .complete(session.issue, { sessionId: session.id })
+        .catch((err) => log(`complete draft ${session.issue}: ${err}`));
     }
     await client.sessions.update(session.id, { status: "done" });
     return { outcome: "done", error: null };

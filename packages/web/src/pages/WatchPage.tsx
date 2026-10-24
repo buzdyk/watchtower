@@ -5,6 +5,7 @@ import { useClient, type WebClient } from "../client.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling, type Polled } from "../usePolling.ts";
+import { DraftPanel, loadDraft } from "./Draft.tsx";
 import { ExtractionList, unfiledCount } from "./Extractions.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { RunCard } from "./RunsPage.tsx";
@@ -17,8 +18,9 @@ type Entry =
 
 type Chat = { watch: WatchWithRuns; entries: Entry[] };
 
-// One watch in two tabs. Chat: the prompts of its runs, the agent's messages and its questions,
-// oldest first. Extractions: the work without a ticket that its agents recorded.
+// One watch in tabs. Chat: the prompts of its runs, the agent's messages and its questions,
+// oldest first. Extractions: the work without a ticket that its agents recorded. Draft: the spec
+// drafts of the epic of its issue; a watch without an issue has no draft.
 // The key makes a new chat for each watch, so the chat of the last watch does not show.
 export function WatchPage() {
   const watchId = useParams().id ?? "";
@@ -51,7 +53,7 @@ function RunRedirectTo({ runId }: { runId: string }) {
   );
 }
 
-type Tab = "chat" | "extractions";
+type Tab = "chat" | "extractions" | "draft";
 
 function WatchChat({ watchId }: { watchId: string }) {
   const client = useClient();
@@ -103,10 +105,14 @@ function WatchChat({ watchId }: { watchId: string }) {
       ),
     },
   ];
-  // Left and right arrows move between the tabs.
+  const issue = state.data?.watch.issue ?? null;
+  if (issue) tabs.push({ key: "draft", label: "Draft" });
+  // Left and right arrows move between the tabs, and wrap at the ends.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    const next: Tab = tab === "chat" ? "extractions" : "chat";
+    const at = tabs.findIndex((t) => t.key === tab);
+    const step = event.key === "ArrowRight" ? 1 : -1;
+    const next = tabs[(at + step + tabs.length) % tabs.length]!.key;
     setTab(next);
     document.getElementById(`${id}-${next}-tab`)?.focus();
   };
@@ -156,7 +162,24 @@ function WatchChat({ watchId }: { watchId: string }) {
           <ExtractionList extractions={extractions.data} onChange={changed} />
         )}
       </div>
+      {issue && (
+        <div id={`${id}-draft`} role="tabpanel" aria-labelledby={`${id}-draft-tab`} hidden={tab !== "draft"}>
+          <DraftTab issue={issue} />
+        </div>
+      )}
     </section>
+  );
+}
+
+// Mounted once the issue of the watch is known, so the first load already asks for its draft.
+function DraftTab({ issue }: { issue: string }) {
+  const client = useClient();
+  const draft = usePolling(() => loadDraft(client, issue), REFRESH_MS);
+  return (
+    <>
+      <LoadState state={draft} />
+      {draft.data !== undefined && <DraftPanel view={draft.data} />}
+    </>
   );
 }
 

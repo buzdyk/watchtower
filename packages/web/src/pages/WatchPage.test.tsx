@@ -4,7 +4,7 @@ import { MemoryRouter, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
-import { extraction, message, question, run, watch } from "../test/fixtures.ts";
+import { draft, draftDoc, extraction, message, question, run, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
 afterEach(() => {
@@ -254,7 +254,7 @@ describe("watch chat", () => {
 });
 
 describe("watch extractions", () => {
-  const tab = (name: RegExp) => screen.getByRole("tab", { name });
+  const tab = (name: string | RegExp) => screen.getByRole("tab", { name });
 
   function extractions(list: () => Promise<ReturnType<typeof extraction>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
     const client = fakeClient({ getWatch: async () => withRuns(withSession), extractions: list, ...more });
@@ -459,5 +459,111 @@ describe("watch extractions", () => {
     expect(tab(/^Extractions/)).toHaveFocus();
     expect(tab(/^Extractions/)).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("No extractions yet.")).toBeVisible();
+    await user.keyboard("{ArrowRight}");
+    expect(tab("Draft")).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(tab("Chat")).toHaveFocus();
+    await user.keyboard("{ArrowLeft}");
+    expect(tab("Draft")).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+describe("watch draft", () => {
+  const tab = (name: string | RegExp) => screen.getByRole("tab", { name });
+
+  function drafted(more: Parameters<typeof fakeClient>[0] = {}) {
+    const client = fakeClient({ getWatch: async () => withRuns(withSession), ...more });
+    renderApp(client, "/watches/w1");
+    return client;
+  }
+
+  const epic = draft({
+    members: [
+      { key: "WT-12", updatedAt: "2026-10-20T09:00:00.000Z" },
+      { key: "WT-13", updatedAt: "2026-10-20T09:00:00.000Z" },
+    ],
+    docs: [
+      draftDoc({
+        ref: "WT-12",
+        title: "Store the runs",
+        previous: "## What\nStore runs.",
+        markdown: "## What\nStore the runs.",
+      }),
+      draftDoc({
+        ref: "new-retry",
+        action: "create",
+        title: "Retry the sync",
+        markdown: "## What\nRetry.",
+        blockedBy: ["WT-12"],
+        problems: ['The spec has no "## Scope" section.'],
+        linearUpdatedAt: null,
+      }),
+      draftDoc({ ref: "WT-13", action: "cancel", title: "Old child", markdown: "", linearUpdatedAt: null }),
+    ],
+  });
+
+  it("shows the parent, each child with its action, the blockers, the problems and the open questions", async () => {
+    const user = userEvent.setup();
+    const client = drafted({
+      getDraft: async () => epic,
+      ofSession: async () => [question({ question: "Which store holds agent messages?" })],
+    });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const panel = screen.getByRole("tabpanel", { name: "Draft" });
+    await within(panel).findByRole("region", { name: "Parent" });
+    expect(client.drafts.get).toHaveBeenCalledWith("WT-12");
+    expect(client.questions.list).toHaveBeenCalledWith({ sessionId: "s1", status: "open" });
+
+    const parent = within(panel).getByRole("region", { name: "Parent" });
+    expect(within(parent).getByRole("article", { name: "Store the runs" })).toHaveTextContent("update");
+
+    const children = within(within(panel).getByRole("list", { name: "Children" })).getAllByRole("article");
+    expect(children).toHaveLength(2);
+    const [created, canceled] = children as [HTMLElement, HTMLElement];
+    expect(within(created).getByRole("heading", { name: "Retry the sync" })).toBeInTheDocument();
+    expect(within(created).getByText("create")).toBeInTheDocument();
+    expect(within(created).getByText("new-retry")).toBeInTheDocument();
+    expect(within(created).getByText("Blocked by").nextElementSibling).toHaveTextContent("WT-12");
+    expect(within(within(created).getByRole("list", { name: "Problems" })).getByRole("listitem")).toHaveTextContent(
+      'The spec has no "## Scope" section.',
+    );
+    expect(within(canceled).getByText("cancel")).toBeInTheDocument();
+    expect(within(canceled).getByRole("heading", { name: "Old child" })).toBeInTheDocument();
+
+    const questions = within(panel).getByRole("list", { name: "Open questions" });
+    expect(within(questions).getByRole("listitem")).toHaveTextContent("Which store holds agent messages?");
+  });
+
+  it("shows the diff from previous to markdown, and the markdown of a new doc", async () => {
+    const user = userEvent.setup();
+    drafted({ getDraft: async () => epic });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const panel = screen.getByRole("tabpanel", { name: "Draft" });
+    const parent = await within(panel).findByRole("region", { name: "Parent" });
+    const diff = parent.querySelector("pre.diff")!;
+    expect(diff).toHaveAccessibleName("Changes");
+    expect([...diff.querySelectorAll("del")].map((d) => d.textContent)).toEqual(["- Store runs."]);
+    expect([...diff.querySelectorAll("ins")].map((d) => d.textContent)).toEqual(["+ Store the runs."]);
+    expect(diff).toHaveTextContent("## What");
+
+    const created = within(panel).getByRole("article", { name: "Retry the sync" });
+    expect(created.querySelector("pre.diff")).toBeNull();
+    expect(created.querySelector("pre")).toHaveTextContent("## What Retry.");
+  });
+
+  it("says when the issue has no draft yet", async () => {
+    const user = userEvent.setup();
+    drafted();
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    expect(await screen.findByText("No draft yet. A scoping run on the issue writes it.")).toBeVisible();
+  });
+
+  it("has no Draft tab in a watch without an issue", async () => {
+    const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), runs: [withSession] }) });
+    renderApp(client, "/watches/w1");
+    await screen.findByRole("log", { name: "Chat" });
+    expect(tab("Chat")).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Draft" })).not.toBeInTheDocument();
+    expect(client.drafts.get).not.toHaveBeenCalled();
   });
 });

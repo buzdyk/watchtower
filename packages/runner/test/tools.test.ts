@@ -2,7 +2,7 @@ import { ApiRequestError } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { prTitle } from "../src/issue-tools.ts";
 import { createToolset } from "../src/tools.ts";
-import { fakeClient, fakeGitHub, fakeLinear, question } from "./fakes.ts";
+import { draft, fakeClient, fakeGitHub, fakeLinear, question } from "./fakes.ts";
 
 function setup() {
   const { fake, client } = fakeClient();
@@ -356,58 +356,85 @@ const spec = [
 ].join("\n");
 
 function scopingSetup() {
-  const { client } = fakeClient();
-  const linear = fakeLinear();
-  const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12", scoping: { linear } });
+  const { fake, client } = fakeClient();
+  const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12", scoping: { turn: "t1" } });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
-  return { linear, toolset, call, names: toolset.tools.map((t) => t.name) };
+  return { fake, toolset, call, names: toolset.tools.map((t) => t.name) };
 }
 
 describe("scoping tools", () => {
-  it("give no write_spec, ask_question or record_decision to a toolset without an issue", async () => {
+  it("give no draft tools, ask_question or record_decision to a toolset without an issue", async () => {
     const { client } = fakeClient();
     const linear = fakeLinear();
-    const toolset = createToolset({ client, sessionId: "s1", issue: null, linear, scoping: { linear } });
+    const toolset = createToolset({ client, sessionId: "s1", issue: null, linear, scoping: { turn: "t1" } });
     const names = toolset.tools.map((t) => t.name);
     expect(names).toEqual(["record_extraction", "open_review", "post_finding", "get_review", "answer_finding"]);
   });
 
-  it("give write_spec only to a scoping toolset", () => {
-    expect(setup().toolset.tools.map((t) => t.name)).not.toContain("write_spec");
-    expect(scopingSetup().names).toContain("write_spec");
-    expect(scopingSetup().names).not.toContain("open_pr");
+  it("give the draft tools and record_extraction only to a scoping toolset, and no write_spec", () => {
+    expect(setup().toolset.tools.map((t) => t.name)).not.toContain("save_draft");
+    const { names } = scopingSetup();
+    expect(names).toEqual(expect.arrayContaining(["save_draft", "drop_draft", "get_draft", "record_extraction"]));
+    expect(names).not.toContain("write_spec");
+    expect(names).not.toContain("open_pr");
   });
 
-  it("write_spec writes the spec, moves the issue to Todo and ends the session, with no comment", async () => {
-    const { linear, toolset, call } = scopingSetup();
-    expect(toolset.wroteSpec()).toBe(false);
-    const res = await call("write_spec", { spec: `${spec}
-` });
+  it("save_draft saves the doc with the session and the turn, and does not touch Linear", async () => {
+    const { fake, call } = scopingSetup();
+    const res = await call("save_draft", { ref: "WT-12", action: "update", title: "Store the runs", markdown: spec });
     expect(res.isError).toBeUndefined();
-    expect(linear.setDescription).toHaveBeenCalledWith("WT-12", spec);
-    expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "Todo");
-    expect(linear.comment).not.toHaveBeenCalled();
-    expect(toolset.wroteSpec()).toBe(true);
+    expect(fake.drafts.save).toHaveBeenCalledWith("WT-12", {
+      ref: "WT-12",
+      action: "update",
+      title: "Store the runs",
+      markdown: spec,
+      blockedBy: [],
+      sessionId: "s1",
+      turn: "t1",
+    });
+    expect(JSON.parse(text(res))).toEqual({ ref: "WT-12", status: "saved" });
   });
 
-  it("write_spec rejects a spec without a section and changes nothing", async () => {
-    const { linear, toolset, call } = scopingSetup();
-    const res = await call("write_spec", { spec: spec.replace("## Open\nNone.", "") });
-    expect(res.isError).toBe(true);
-    expect(text(res)).toContain('The spec has no "## Open" section.');
-    expect(linear.setDescription).not.toHaveBeenCalled();
-    expect(toolset.wroteSpec()).toBe(false);
+  it("save_draft returns the problems of the spec to the agent", async () => {
+    const { fake, call } = scopingSetup();
+    fake.drafts.save.mockResolvedValueOnce(
+      draft({
+        docs: [
+          {
+            ref: "WT-12",
+            action: "update",
+            title: "T",
+            markdown: "## What",
+            blockedBy: [],
+            problems: ['The "## What" section is empty.'],
+            linearKey: null,
+            publishedAt: null,
+            previous: null,
+            linearUpdatedAt: null,
+          },
+        ],
+      }),
+    );
+    const res = await call("save_draft", { ref: "WT-12", action: "update", title: "T", markdown: "## What" });
+    expect(res.isError).toBeUndefined();
+    expect(JSON.parse(text(res))).toMatchObject({ problems: ['The "## What" section is empty.'] });
   });
 
-  it("write_spec returns the error when Linear fails", async () => {
-    const { linear, toolset, call } = scopingSetup();
-    linear.setDescription.mockRejectedValueOnce(new Error("Linear did not change the description of WT-12."));
-    const res = await call("write_spec", { spec });
+  it("save_draft rejects a create with an issue key before the API", async () => {
+    const { fake, call } = scopingSetup();
+    const res = await call("save_draft", { ref: "WT-13", action: "create", title: "T", markdown: spec });
     expect(res.isError).toBe(true);
-    expect(text(res)).toBe("Linear did not change the description of WT-12.");
-    expect(linear.setStatus).not.toHaveBeenCalled();
-    expect(toolset.wroteSpec()).toBe(false);
+    expect(fake.drafts.save).not.toHaveBeenCalled();
+  });
+
+  it("drop_draft and get_draft go to the draft of the issue", async () => {
+    const { fake, call } = scopingSetup();
+    await call("drop_draft", { ref: "new-retry" });
+    expect(fake.drafts.drop).toHaveBeenCalledWith("WT-12", "new-retry", { sessionId: "s1" });
+    const got = await call("get_draft", {});
+    expect(fake.drafts.get).toHaveBeenCalledWith("WT-12");
+    expect(JSON.parse(text(got))).toMatchObject({ root: "WT-12" });
   });
 });
 

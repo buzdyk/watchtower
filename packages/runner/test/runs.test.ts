@@ -414,7 +414,7 @@ describe("scoping sessions", () => {
     ]);
   });
 
-  it("get only the read-only tools and write_spec, with the default permissions and no secrets in the env", async () => {
+  it("get only the read-only tools and the draft tools, with the default permissions and no secrets in the env", async () => {
     const { runner, calls } = setup({
       found: issue({ status: "Scoping" }),
       queue: [run()],
@@ -426,8 +426,23 @@ describe("scoping sessions", () => {
     expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
     expect(options.permissionMode).toBeUndefined();
     expect(options.allowDangerouslySkipPermissions).toBeUndefined();
-    expect(options.allowedTools).toEqual(expect.arrayContaining(["Read", "mcp__watchtower__write_spec"]));
-    for (const name of ["Edit", "Write", "Bash", "mcp__watchtower__open_pr", "mcp__watchtower__hand_back"]) {
+    expect(options.allowedTools).toEqual(
+      expect.arrayContaining([
+        "Read",
+        "mcp__watchtower__save_draft",
+        "mcp__watchtower__drop_draft",
+        "mcp__watchtower__get_draft",
+        "mcp__watchtower__record_extraction",
+      ]),
+    );
+    for (const name of [
+      "Edit",
+      "Write",
+      "Bash",
+      "mcp__watchtower__open_pr",
+      "mcp__watchtower__hand_back",
+      "mcp__watchtower__write_spec",
+    ]) {
       expect(options.allowedTools).not.toContain(name);
     }
     expect(options.env).toEqual({ PATH: "/bin" });
@@ -442,9 +457,13 @@ describe("scoping sessions", () => {
     expect(prompt).toContain("AGENTS.md");
     expect(prompt).toContain("docs/adrs/");
     expect(prompt).toContain("call ask_question");
+    expect(prompt).toContain("Call save_draft for each document");
+    expect(prompt).toContain("A save does not end the session.");
     expect(prompt).toContain(
-      "5. If no open question above stops the spec, call write_spec with the spec. The session ends after this call.",
+      'New work inside the epic is a proposed child: call save_draft with action "create" and a ref "new-<slug>".',
     );
+    expect(prompt).toContain("Work outside the epic is an extraction: call record_extraction.");
+    expect(prompt).not.toContain("write_spec");
     expect(prompt).toContain("Call record_decision for a choice that you took without asking only when it departs from the spec");
     for (const heading of ["## What", "## Contract", "## Scope", "## Done when", "## Open"]) expect(prompt).toContain(heading);
   });
@@ -516,7 +535,7 @@ describe("scoping sessions", () => {
       "If an open question is a narrow pick that does not change what gets built, put it under Open in the spec.",
     );
     expect(prompt).toContain(
-      "If an open question changes what gets built, do not call write_spec. End the session, and name the open questions that stop the spec.",
+      "If an open question changes what gets built, do not decide it in the draft. End the session, and name the open questions that stop the spec.",
     );
     expect(prompt).toContain(["- Question: Which port?", "  Option a: SQLite", "  Option b: Postgres"].join("\n"));
     expect(prompt).not.toContain("Asked by a session?");
@@ -544,51 +563,134 @@ describe("scoping sessions", () => {
     );
   });
 
-  it("end done after write_spec, with the spec in Linear, the issue in Todo and the run done", async () => {
-    let hookOutput: unknown;
-    const { fake, runner, linear, runUpdates } = setup({
-      found: issue({ status: "Scoping" }),
-      queue: [run()],
-      script: async function* ({ options, call }) {
-        yield init("sdk-1");
-        await call("write_spec", { spec });
-        const matcher = options.hooks!.PostToolUse!.find((m) => m.matcher === "mcp__watchtower__write_spec")!;
-        hookOutput = await matcher.hooks[0]!({} as never, "t1", { signal: new AbortController().signal });
-        yield result({ subtype: "error_during_execution" });
-      },
+  it("open the draft with the parent and every child, and put each child in the prompt", async () => {
+    const { fake, runner, calls, linear } = setup({ found: issue({ status: "Scoping" }) });
+    linear.children.mockResolvedValueOnce([
+      issue({ key: "WT-13", title: "Store the steps", description: "One row for each step.", updatedAt: "2026-10-22T09:13:00.000Z" }),
+      issue({ key: "WT-14", title: "Show the runs", description: "", status: "Backlog", updatedAt: "2026-10-22T09:14:00.000Z" }),
+    ]);
+    await runner.claim();
+    await runner.idle();
+    expect(linear.children).toHaveBeenCalledWith("WT-12");
+    expect(fake.drafts.open).toHaveBeenCalledWith("WT-12", {
+      sessionId: "s1",
+      members: [
+        { key: "WT-12", updatedAt: "2026-10-22T09:00:00.000Z" },
+        { key: "WT-13", updatedAt: "2026-10-22T09:13:00.000Z" },
+        { key: "WT-14", updatedAt: "2026-10-22T09:14:00.000Z" },
+      ],
+    });
+    const prompt = calls[0]!.prompt;
+    expect(prompt).toContain("Scope them as one. Put the shared contracts in the parent spec, and let the children point to them.");
+    expect(prompt).toContain("Parent:\n\nIssue: WT-12 Store the runs");
+    expect(prompt).toContain("Child:\n\nIssue: WT-13 Store the steps\nStatus: Todo\n\nOne row for each step.");
+    expect(prompt).toContain("Child:\n\nIssue: WT-14 Show the runs\nStatus: Backlog\n\nThe issue has no description.");
+  });
+
+  it("give a run on a child only that child", async () => {
+    const { fake, runner, calls, linear } = setup({
+      found: issue({ key: "WT-13", title: "Store the steps", status: "Scoping" }),
+      queue: [run({ issue: "WT-13" })],
     });
     await runner.claim();
     await runner.idle();
-    expect(hookOutput).toMatchObject({ continue: false });
-    expect(linear.comment).not.toHaveBeenCalled();
-    expect(linear.setDescription).toHaveBeenCalledWith("WT-12", spec);
-    expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "Todo");
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(linear.children).toHaveBeenCalledWith("WT-13");
+    expect(fake.drafts.open).toHaveBeenCalledWith("WT-13", {
+      sessionId: "s1",
+      members: [{ key: "WT-13", updatedAt: "2026-10-22T09:00:00.000Z" }],
+    });
+    const prompt = calls[0]!.prompt;
+    expect(prompt).toContain("The issue has no sub-issues. It is an epic without children.");
+    expect(prompt).toContain("Issue: WT-13 Store the steps");
+    expect(prompt).not.toContain("Child:");
   });
 
-  it("go on after a write_spec that fails the check", async () => {
-    let hookOutput: unknown;
-    const { runner, linear } = setup({
+  it("fail the run when the draft does not open", async () => {
+    const { fake, runner, calls, runUpdates } = setup({ found: issue({ status: "Scoping" }) });
+    fake.drafts.open.mockRejectedValueOnce(new Error("HTTP 500"));
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "HTTP 500" }]);
+  });
+
+  it("go on after save_draft, keep the issue in Scoping, and complete the draft when the session ends done", async () => {
+    const { fake, runner, linear, runUpdates } = setup({
       found: issue({ status: "Scoping" }),
-      queue: [run()],
       script: async function* ({ options, call }) {
         yield init("sdk-1");
-        const res = await call("write_spec", { spec: "## What\nStore runs." });
-        expect(res).toMatchObject({ isError: true });
-        const matcher = options.hooks!.PostToolUse!.find((m) => m.matcher === "mcp__watchtower__write_spec")!;
-        hookOutput = await matcher.hooks[0]!({} as never, "t1", { signal: new AbortController().signal });
+        const res = await call("save_draft", { ref: "WT-12", action: "update", title: "Store the runs", markdown: spec });
+        expect(res).not.toMatchObject({ isError: true });
+        expect(options.hooks!.PostToolUse!.map((m) => m.matcher)).not.toContain("mcp__watchtower__save_draft");
+        expect(fake.drafts.complete).not.toHaveBeenCalled();
         yield result();
       },
     });
     await runner.claim();
     await runner.idle();
-    expect(hookOutput).toEqual({});
+    expect(fake.drafts.save).toHaveBeenCalledWith("WT-12", expect.objectContaining({ ref: "WT-12", sessionId: "s1" }));
+    expect(fake.drafts.complete).toHaveBeenCalledWith("WT-12", { sessionId: "s1" });
     expect(linear.setDescription).not.toHaveBeenCalled();
+    expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
-  it("get write_spec again after a restart, in the repo root", async () => {
-    const { fake, runner, calls } = setup({ queue: [] });
+  it("do not complete the draft when the session fails or waits for an answer", async () => {
+    const failed = setup({
+      found: issue({ status: "Scoping" }),
+      script: async function* () {
+        yield init("sdk-1");
+        yield result({ subtype: "error_during_execution" });
+      },
+    });
+    await failed.runner.claim();
+    await failed.runner.idle();
+    expect(failed.fake.drafts.complete).not.toHaveBeenCalled();
+
+    const waiting = setup({
+      found: issue({ status: "Scoping" }),
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("ask_question", {
+          question: "Which store?",
+          options: [
+            { key: "a", label: "SQLite" },
+            { key: "b", label: "Postgres" },
+          ],
+          recommendation: "a",
+        });
+        yield result();
+      },
+    });
+    await waiting.runner.claim();
+    await waiting.runner.idle();
+    expect(waiting.fake.drafts.complete).not.toHaveBeenCalled();
+  });
+
+  it("end the session done when the draft does not complete, and log it", async () => {
+    const logs: string[] = [];
+    const { fake, runner, runUpdates } = setup({ found: issue({ status: "Scoping" }), log: (m) => logs.push(m) });
+    fake.drafts.complete.mockRejectedValueOnce(new Error("the draft belongs to another session"));
+    await runner.claim();
+    await runner.idle();
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(logs).toEqual(["complete draft WT-12: Error: the draft belongs to another session"]);
+  });
+
+  it("get the draft tools again after a restart, in the repo root, with a new turn for each query call", async () => {
+    const { fake, runner, calls } = setup({
+      queue: [run({ kind: "scoping" })],
+      found: issue({ status: "Scoping" }),
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_draft", { ref: "WT-12", action: "update", title: "Store the runs", markdown: spec });
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
     fake.sessions.get.mockResolvedValueOnce(
       session({ kind: "scoping", status: "waiting", sdkSessionId: "sdk-1", worktree: "/repo" }),
     );
@@ -596,10 +698,15 @@ describe("scoping sessions", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
     await runner.idle();
-    expect(calls[0]!.options.cwd).toBe("/repo");
-    expect(calls[0]!.options.allowedTools).toEqual(
-      expect.arrayContaining(["mcp__watchtower__write_spec", "mcp__watchtower__ask_question"]),
+    expect(calls[1]!.options.cwd).toBe("/repo");
+    expect(calls[1]!.options.allowedTools).toEqual(
+      expect.arrayContaining(["mcp__watchtower__save_draft", "mcp__watchtower__ask_question"]),
     );
+    const turns = fake.drafts.save.mock.calls.map(([, input]) => input.turn);
+    expect(turns).toHaveLength(2);
+    expect(turns[0]).not.toBe(turns[1]);
+    // The resume opens no second draft.
+    expect(fake.drafts.open).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -618,21 +725,22 @@ describe("watches", () => {
     expect(prompt).toContain("The work has no Linear issue.");
     expect(prompt).toContain("Message from the user:\n\nLook into why the runner logs twice.");
     expect(prompt).toContain("unfiled work");
-    expect(prompt).not.toContain("write_spec");
+    expect(prompt).not.toContain("save_draft");
+    expect(fake.drafts.open).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
       ["run1", { sessionId: "s1", worktree: null, branch: null }],
       ["run1", { status: "done" }],
     ]);
   });
 
-  it("give a scoping run in a watch without an issue no write_spec and no issue tools", async () => {
+  it("give a scoping run in a watch without an issue no draft tools and no issue tools", async () => {
     const { runner, calls } = setup({ queue: [unlinked()] });
     await runner.claim();
     await runner.idle();
     const options = calls[0]!.options;
     expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
     expect(options.allowedTools).toContain("mcp__watchtower__get_review");
-    for (const name of ["write_spec", "ask_question", "record_decision", "open_pr", "hand_back"]) {
+    for (const name of ["save_draft", "drop_draft", "get_draft", "ask_question", "record_decision", "open_pr", "hand_back"]) {
       expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
     }
     expect(append(options)).toContain("This watch has no Linear issue");
@@ -666,7 +774,7 @@ describe("watches", () => {
     await runner.claim();
     await runner.idle();
     expect(calls[0]!.prompt).not.toContain("Message from the user");
-    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__write_spec");
+    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__save_draft");
   });
 });
 
