@@ -11,7 +11,7 @@ import type { GitHubPort } from "./github.ts";
 import { HAND_BACK } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
 import { issuePrompt, resumePrompt, systemAppend } from "./prompts.ts";
-import { sessionEnv } from "./session-env.ts";
+import { SECRETS, sessionEnv } from "./session-env.ts";
 import { WRITE_SPEC } from "./scoping-tools.ts";
 import { ASK_QUESTION, createToolset } from "./tools.ts";
 import type { WorktreePort } from "./worktree.ts";
@@ -293,14 +293,15 @@ export function createRunner({
             await client.sessions.update(session.id, { sdkSessionId });
           }
         } else if (message.type === "assistant") {
-          const text = assistantText(message);
+          const text = masked(assistantText(message), env);
           if (text) {
             await client.sessions
               .addMessage(session.id, { text })
               .catch((err) => log(`message ${session.id}: ${err}`));
           }
         } else if (message.type === "result") {
-          error = resultError(message);
+          const failed = resultError(message);
+          error = failed === null ? null : masked(failed, env);
         }
       }
     } catch (err) {
@@ -362,11 +363,23 @@ function resultError(message: Extract<SDKMessage, { type: "result" }>): string |
 }
 
 // The text blocks of an assistant message, joined. Tool calls and thinking are left out.
+// A message with an error is an API error from the SDK, not agent text. The result of the run reports it.
 function assistantText(message: Extract<SDKMessage, { type: "assistant" }>): string {
+  if (message.error) return "";
   return message.message.content
     .flatMap((block) => (block.type === "text" ? [block.text.trim()] : []))
     .filter((text) => text !== "")
     .join("\n\n");
+}
+
+// The agent can read a secret from a file in the repo. The text it writes leaves the runner without the secret values.
+function masked(text: string, env: NodeJS.ProcessEnv): string {
+  let out = text;
+  for (const key of SECRETS) {
+    const value = env[key];
+    if (value) out = out.replaceAll(value, "[redacted]");
+  }
+  return out;
 }
 
 function message(err: unknown): string {

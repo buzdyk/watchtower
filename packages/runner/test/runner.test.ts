@@ -1,4 +1,4 @@
-import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
+import type { HookCallback, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { createRunner } from "../src/runner.ts";
 import {
@@ -18,7 +18,7 @@ import {
 
 const start = { issue: "WT-12", kind: "scoping" as const, prompt: "Scope it.", cwd: "/repo" };
 
-function setup(script: Script, heartbeatMs = 60_000) {
+function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}) {
   const { fake, client } = fakeClient();
   const q = fakeQuery(script);
   const linear = fakeLinear();
@@ -32,6 +32,7 @@ function setup(script: Script, heartbeatMs = 60_000) {
     worktrees,
     toolset: q.toolset,
     heartbeatMs,
+    env,
     log: () => {},
   });
   return { fake, runner, calls: q.calls, linear, worktrees, github };
@@ -70,6 +71,30 @@ describe("startSession", () => {
     expect(fake.sessions.addMessage).toHaveBeenCalledWith("s1", {
       text: "Reading the spec.\n\nFound the route.",
     });
+  });
+
+  it("does not post an API error from the SDK as an agent message", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      yield { ...assistant([{ type: "text", text: "API Error: rate limit" }]), error: "rate_limit" } as SDKMessage;
+      yield result({ is_error: true, result: "rate limit" });
+    });
+    expect(await runner.startSession(start)).toBe("failed");
+    expect(fake.sessions.addMessage).not.toHaveBeenCalled();
+  });
+
+  it("masks the runner secrets in the agent text", async () => {
+    const env = { LINEAR_TOKEN: "lin_api_secret", HOME: "/home/agent" };
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      yield assistant([{ type: "text", text: "The .env has LINEAR_TOKEN=lin_api_secret in /home/agent." }]);
+      yield result({ is_error: true, result: "Failed with lin_api_secret" });
+    }, 60_000, env);
+    expect(await runner.startSession(start)).toBe("failed");
+    expect(fake.sessions.addMessage).toHaveBeenCalledWith("s1", {
+      text: "The .env has LINEAR_TOKEN=[redacted] in /home/agent.",
+    });
+    expect(fake.sessions.update).toHaveBeenCalledWith("s1", { status: "failed", summary: "Failed with [redacted]" });
   });
 
   it("goes on when a message cannot be posted", async () => {
