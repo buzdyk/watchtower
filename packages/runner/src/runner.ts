@@ -465,15 +465,16 @@ export function createRunner({
     }
 
     if (tools.asked() && !abortController.signal.aborted) return { outcome: "waiting", error: null };
+    // The question of the agent is still open, so the session waits for its answer again, also after a
+    // failed chat turn: the answer resumes it in its run. The draft is not complete. A hand back ends the session.
+    if (keepWaiting && !tools.handedBack()) {
+      if (error) log(`chat turn of session ${session.id}: ${error}. The session waits for its answer again.`);
+      await client.sessions.update(session.id, { status: "waiting" });
+      return { outcome: "waiting", error: null };
+    }
     if (error && !tools.handedBack()) {
       await client.sessions.update(session.id, { status: "failed", summary: error });
       return { outcome: "failed", error };
-    }
-    // The question of the agent is still open, so the session waits for its answer again. The draft is not
-    // complete. A hand back ends the session.
-    if (keepWaiting && !tools.handedBack()) {
-      await client.sessions.update(session.id, { status: "waiting" });
-      return { outcome: "waiting", error: null };
     }
     // The issue stays in Scoping. The publish writes the draft to Linear (WT-77).
     if (scoping && session.issue) {
