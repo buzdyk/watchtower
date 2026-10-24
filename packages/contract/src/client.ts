@@ -125,14 +125,14 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),
     },
     extractions: {
-      // The record_extraction tool: an unfiled extraction on the watch of the run of the session.
+      // An unfiled extraction on the watch of the run of the session.
       record: (input: s.RecordExtraction) => call("POST", "/extractions", s.Extraction, input),
       get: (extractionId: string) => call("GET", `/extractions/${id(extractionId)}`, s.Extraction),
       // Makes a file-extraction wakeup. The runner creates the Linear issue. No run starts.
       file: (extractionId: string, input: s.FileExtraction = {}) =>
         call("POST", `/extractions/${id(extractionId)}/file`, s.Extraction, input),
       drop: (extractionId: string) => call("POST", `/extractions/${id(extractionId)}/drop`, s.Extraction),
-      // The runner links the Linear issue it created. The extraction is then filed.
+      // Links the Linear issue. The extraction is then filed.
       link: (extractionId: string, input: s.LinkExtraction) =>
         call("POST", `/extractions/${id(extractionId)}/link`, s.Extraction, input),
     },

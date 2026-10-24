@@ -376,7 +376,7 @@ export const Extraction = z.object({
   filing: z.boolean(),
 });
 
-// The record_extraction tool sends it. The API finds the run and the watch from the session.
+// The API finds the run and the watch from the session.
 export const RecordExtraction = z.object({
   sessionId: Id,
   title: z.string().trim().min(1),
@@ -393,7 +393,7 @@ export const FileExtraction = z
   })
   .partial();
 
-// The runner sends it after it created the Linear issue.
+// The Linear issue that was created for the extraction.
 export const LinkExtraction = z.object({ issue: IssueKey });
 
 // --- Errors ------------------------------------------------------------------

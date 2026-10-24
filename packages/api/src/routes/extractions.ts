@@ -56,7 +56,7 @@ export function listExtractions(store: Store, watchId: string): Extraction[] {
 
 export function extractionRoutes(db: Db) {
   return new Hono()
-    // The record_extraction tool. The extraction goes on the watch of the run of the session.
+    // The extraction goes on the watch of the run of the session.
     .post("/", async (c) => {
       const { sessionId, ...input } = await readBody(c, RecordExtraction);
       const row = db.transaction((tx) => {
@@ -120,7 +120,7 @@ export function extractionRoutes(db: Db) {
       });
       return c.json(row satisfies Extraction);
     })
-    // The runner created the Linear issue. The extraction is filed.
+    // Links the Linear issue. The extraction is filed.
     .post("/:id/link", async (c) => {
       const { issue } = await readBody(c, LinkExtraction);
       const row = db.transaction((tx) => {
