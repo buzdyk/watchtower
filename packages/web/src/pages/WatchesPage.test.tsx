@@ -159,8 +159,9 @@ describe("in progress list", () => {
         watch({ id: "w1", issue: "WT-1", createdAt: "2026-10-20T10:00:00.000Z" }),
       ],
       runs: async () => [
-        run({ id: "r2", watchId: "w1", issue: "WT-1", status: "running", createdAt: "2026-10-20T10:30:00.000Z" }),
+        // The older run first, so the newest run wins on its createdAt and not on its place in the list.
         run({ id: "r1", watchId: "w1", issue: "WT-1", status: "done", createdAt: "2026-10-20T10:00:00.000Z" }),
+        run({ id: "r2", watchId: "w1", issue: "WT-1", status: "running", createdAt: "2026-10-20T10:30:00.000Z" }),
         run({ id: "r3", watchId: "w2", issue: "WT-2", status: "done" }),
       ],
       getWatch: async () => ({ ...watch({ id: "w1", issue: "WT-1" }), runs: [] }),
@@ -210,6 +211,10 @@ describe("done list", () => {
     issue({ key: "NS-3", team: "NS", status: "Duplicate", closedAt: null, updatedAt: "2026-10-20T11:00:00.000Z" }),
     // It has a watch, so the watch shows and the issue does not.
     issue({ key: "WT-2", status: "Done", closedAt: "2026-10-20T15:00:00.000Z" }),
+    // Its watch w3 is in progress, so neither the watch nor the issue shows.
+    issue({ key: "WT-3", status: "Done", closedAt: "2026-10-20T16:00:00.000Z" }),
+    // Not closed, so it does not show.
+    issue({ key: "WT-52", status: "In Progress", closedAt: null }),
   ];
   const doneClient = () =>
     fakeClient({
@@ -228,6 +233,8 @@ describe("done list", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
     const cards = await screen.findAllByRole("article");
     expect(cardLabels(cards)).toEqual(["WT-50", "WT-2 watch", "NS-3", "No issue watch", "WT-51"]);
+    expect(screen.queryByRole("article", { name: "WT-3" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("article", { name: "WT-3 watch" })).not.toBeInTheDocument();
 
     const [, doneWatch, , noIssue] = cards as HTMLElement[];
     expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
