@@ -1,0 +1,43 @@
+# Watch Tower api and web app. The SQLite store is .data/, shared with an API started from the
+# devcontainer, so run one or the other. The runner runs in the devcontainer.
+#
+#   docker compose up -d --build    api on port 8100, web app on port 4800
+
+services:
+  watchtower-api:
+    build: .
+    restart: unless-stopped
+    command: pnpm --filter @watchtower/api dev
+    environment:
+      WATCHTOWER_TOKEN: ${WATCHTOWER_TOKEN:-}
+      PORT: 8100
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - /app/packages/contract/node_modules
+      - /app/packages/api/node_modules
+    ports:
+      - "${WATCHTOWER_API_PORT:-8100}:8100"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:8100/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  watchtower-web:
+    build: .
+    restart: unless-stopped
+    command: pnpm --filter @watchtower/web dev
+    environment:
+      WATCHTOWER_API_URL: http://watchtower-api:8100
+      WATCHTOWER_TOKEN: ${WATCHTOWER_TOKEN:-}
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - /app/packages/contract/node_modules
+      - /app/packages/web/node_modules
+    ports:
+      - "${WATCHTOWER_WEB_PORT:-4800}:4800"
+    depends_on:
+      watchtower-api:
+        condition: service_healthy
