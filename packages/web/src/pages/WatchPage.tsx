@@ -170,7 +170,7 @@ function WatchChat({ watchId }: { watchId: string }) {
       <div id={`${id}-chat`} role="tabpanel" aria-labelledby={`${id}-chat-tab`} hidden={tab !== "chat"}>
         <LoadState state={state} />
         {state.data && <ChatLog entries={state.data.entries} focusId={focusId} onAnswered={answered} />}
-        {state.data && !state.data.watch.doneAt && <MessageBox watchId={watchId} onSent={sent} />}
+        {state.data && <MessageBox watchId={watchId} done={Boolean(state.data.watch.doneAt)} onSent={sent} />}
       </div>
       <div
         id={`${id}-extractions`}
@@ -495,12 +495,18 @@ function UserMessage({ text, createdAt }: { text: string; createdAt: string }) {
   );
 }
 
+type MessageBoxProps = { watchId: string; done: boolean; onSent: (message: Message) => void };
+
 // The user writes to the agent of the latest run. The agent answers in the chat after its turn.
-function MessageBox({ watchId, onSent }: { watchId: string; onSent: (message: Message) => void }) {
+// A done watch has no box. The text that the user wrote and did not send stays on the page, so that
+// the user can copy it.
+function MessageBox({ watchId, done, onSent }: MessageBoxProps) {
   const client = useClient();
   const id = useId();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  // The field error is about the text. The send error is about the request.
+  const [fieldError, setFieldError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   // The disabled fieldset drops the focus while the message goes out. After the render that enables
@@ -515,9 +521,10 @@ function MessageBox({ watchId, onSent }: { watchId: string; onSent: (message: Me
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
+    setFieldError(null);
     const parsed = CreateMessage.safeParse({ text });
     if (!parsed.success) {
-      setError("Write a message.");
+      setFieldError("Write a message.");
       textRef.current?.focus();
       return;
     }
@@ -534,6 +541,18 @@ function MessageBox({ watchId, onSent }: { watchId: string; onSent: (message: Me
     }
   };
 
+  if (done) {
+    if (!text.trim()) return null;
+    return (
+      <section className="card message-unsent" aria-labelledby={`${id}-unsent`}>
+        <p id={`${id}-unsent`} className="card-meta">
+          The watch is done. This message did not go to the agent:
+        </p>
+        <p className="message-text">{text.trim()}</p>
+      </section>
+    );
+  }
+
   return (
     <form className="card message-form" aria-label="Send a message" onSubmit={submit} noValidate>
       <fieldset className="watch-fields" disabled={sending}>
@@ -547,13 +566,18 @@ function MessageBox({ watchId, onSent }: { watchId: string; onSent: (message: Me
             onChange={(e) => setText(e.target.value)}
             placeholder="Write to the agent"
             rows={3}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? `${id}-error` : undefined}
+            aria-invalid={fieldError ? true : undefined}
+            aria-describedby={fieldError ? `${id}-text-error` : undefined}
           />
+          {fieldError && (
+            <span id={`${id}-text-error`} className="field-error">
+              {fieldError}
+            </span>
+          )}
         </div>
       </fieldset>
       {error && (
-        <p id={`${id}-error`} className="state-error" role="alert">
+        <p className="state-error" role="alert">
           {error}
         </p>
       )}

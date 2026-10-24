@@ -287,7 +287,10 @@ describe("watch chat", () => {
     const client = chat(async () => []);
     await user.type(await screen.findByRole("textbox", { name: "Message" }), "   ");
     await user.click(screen.getByRole("button", { name: "Send" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Write a message.");
+    const box = screen.getByRole("textbox", { name: "Message" });
+    expect(box).toHaveAttribute("aria-invalid", "true");
+    expect(box).toHaveAccessibleDescription("Write a message.");
+    expect(box).toHaveFocus();
     expect(client.watches.addMessage).not.toHaveBeenCalled();
   });
 
@@ -299,6 +302,28 @@ describe("watch chat", () => {
     await user.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not send the message: the watch is done");
     expect(box).toHaveValue("One more thing.");
+    // A send error is not about the text: the field is not invalid.
+    expect(box).not.toHaveAttribute("aria-invalid");
+    expect(box).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("keeps the text on the page when the next poll shows that the watch is done", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let current = withRuns(run({ status: "done", sessionId: "s1" }));
+    chat(async () => [], {
+      getWatch: async () => current,
+      addMessage: () => Promise.reject(new ApiRequestError(409, { error: "the watch is done" })),
+    });
+    await user.type(await screen.findByRole("textbox", { name: "Message" }), "One more thing.");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByRole("alert");
+
+    current = { ...current, doneAt: "2026-10-20T12:00:00.000Z" };
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(screen.queryByRole("form", { name: "Send a message" })).not.toBeInTheDocument();
+    const unsent = screen.getByRole("region", { name: "The watch is done. This message did not go to the agent:" });
+    expect(unsent).toHaveTextContent("One more thing.");
   });
 
   it("shows no message box in a watch that is done", async () => {

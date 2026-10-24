@@ -564,7 +564,8 @@ button.link-button:hover {
   color: var(--danger);
 }
 
-.message-form {
+.message-form,
+.message-unsent {
   margin-top: var(--space-4);
 }
 
