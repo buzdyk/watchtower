@@ -229,7 +229,7 @@ export const sightings = sqliteTable(
 );
 
 // The log of the Jev hints: one for each sighting and updatedAt of its issue. A hint for an older
-// updatedAt stays. The hints go with their sighting.
+// updatedAt stays. A hint is deleted with its sighting.
 export const sightingHints = sqliteTable(
   "sighting_hints",
   {
