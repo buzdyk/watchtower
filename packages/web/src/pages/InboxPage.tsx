@@ -3,8 +3,10 @@ import type { Question, Run } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
+import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
+import { QuestionCard } from "./QuestionCard.tsx";
 
 // One thing that happened in a run. The inbox builds them from the runs and the questions.
 type Event = {
@@ -16,21 +18,31 @@ type Event = {
   open: boolean;
   runId: string | null;
   prUrl: string | null;
+  // An open question without a run has no chat. The user answers it here.
+  question: Question | null;
 };
+
+type Feed = { runs: Run[]; questions: Question[] };
 
 export function InboxPage() {
   const client = useClient();
-  const state = usePolling(async () => {
+  const openQuestions = useOpenQuestions();
+  const state = usePolling(async (): Promise<Feed> => {
     const [runs, questions] = await Promise.all([client.runs.list(), client.questions.list()]);
-    return toEvents(runs, questions);
+    return { runs, questions };
   }, REFRESH_MS);
+  const answered = (q: Question) => {
+    state.update((feed) => ({ ...feed, questions: feed.questions.map((o) => (o.id === q.id ? q : o)) }));
+    openQuestions.update((list) => list.filter((o) => o.id !== q.id));
+  };
+  const events = { ...state, data: state.data && toEvents(state.data.runs, state.data.questions), update: () => {} };
   return (
-    <PageBody title="Inbox" state={state} empty="Nothing happened yet.">
-      {(events) => (
+    <PageBody title="Inbox" state={events} empty="Nothing happened yet.">
+      {(list) => (
         <ul className="stack">
-          {events.map((e) => (
+          {list.map((e) => (
             <li key={e.key}>
-              <EventCard event={e} />
+              <EventCard event={e} onAnswered={answered} />
             </li>
           ))}
         </ul>
@@ -39,7 +51,7 @@ export function InboxPage() {
   );
 }
 
-function EventCard({ event }: { event: Event }) {
+function EventCard({ event, onAnswered }: { event: Event; onAnswered: (answered: Question) => void }) {
   return (
     <article className="card event" aria-label={`${event.issue} ${event.text}`}>
       <p className="card-meta">
@@ -48,6 +60,7 @@ function EventCard({ event }: { event: Event }) {
         {event.open && <span className="badge badge-waiting">needs answer</span>}
       </p>
       <p className="summary">{event.text}</p>
+      {event.question && <QuestionCard question={event.question} onAnswered={onAnswered} />}
       {(event.runId || event.prUrl) && (
         <p className="run-links">
           {event.runId && (
@@ -68,7 +81,7 @@ export function toEvents(runs: Run[], questions: Question[]): Event[] {
   const runFor = new Map(runs.flatMap((r) => (r.sessionId ? [[r.sessionId, r.id] as const] : [])));
   const events: Event[] = [];
   for (const r of runs) {
-    const base = { issue: r.issue, open: false, runId: r.id, prUrl: null };
+    const base = { issue: r.issue, open: false, runId: r.id, prUrl: null, question: null };
     if (r.claimedAt) events.push({ ...base, key: `${r.id}-started`, at: r.claimedAt, text: "Run started." });
     if (r.status === "done") {
       events.push({ ...base, key: `${r.id}-done`, at: r.updatedAt, text: "Run done.", prUrl: r.prUrl });
@@ -80,12 +93,14 @@ export function toEvents(runs: Run[], questions: Question[]): Event[] {
     }
   }
   for (const q of questions) {
-    const base = { issue: q.issue, runId: runFor.get(q.sessionId) ?? null, prUrl: null };
+    const base = { issue: q.issue, runId: runFor.get(q.sessionId) ?? null, prUrl: null, question: null };
     if (q.answer?.answeredBy === "agent") {
       events.push({ ...base, key: `${q.id}-decided`, at: q.answer.answeredAt, open: false, text: `Agent decided: ${q.question}` });
       continue;
     }
-    events.push({ ...base, key: `${q.id}-asked`, at: q.createdAt, open: q.status === "open", text: `Agent asks: ${q.question}` });
+    const open = q.status === "open";
+    const question = open && !base.runId ? q : null;
+    events.push({ ...base, key: `${q.id}-asked`, at: q.createdAt, open, question, text: `Agent asks: ${q.question}` });
     if (q.answer) {
       events.push({ ...base, key: `${q.id}-answered`, at: q.answer.answeredAt, open: false, text: `Answered: ${q.question}` });
     }

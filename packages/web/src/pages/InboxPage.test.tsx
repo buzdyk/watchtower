@@ -49,20 +49,56 @@ describe("inbox", () => {
   });
 
   it("shows a failed run with its error and an agent decision", async () => {
-    const runs = [run({ status: "failed", error: "boom", updatedAt: "2026-10-20T12:00:00.000Z" })];
+    const runs = [run({ status: "failed", sessionId: "s1", error: "boom", updatedAt: "2026-10-20T12:00:00.000Z" })];
     const questions = [question({ status: "answered", answer: answer("agent") })];
     renderApp(fakeClient({ runs: async () => runs, all: async () => questions }));
     expect(await screen.findByRole("article", { name: "WT-12 Run failed: boom" })).toBeInTheDocument();
     const decided = screen.getByRole("article", { name: "WT-12 Agent decided: Which store holds agent messages?" });
-    expect(within(decided).queryByRole("link", { name: "Chat" })).not.toBeInTheDocument();
+    expect(within(decided).queryByText("needs answer")).not.toBeInTheDocument();
+    expect(within(decided).getByRole("link", { name: "Chat" })).toHaveAttribute("href", "/runs/r1");
+  });
+
+  it("shows the pull request of a running run", async () => {
+    const pr = "https://github.com/buzdyk/watchtower/pull/9";
+    const runs = [run({ status: "running", sessionId: "s1", prUrl: pr })];
+    renderApp(fakeClient({ runs: async () => runs }));
+    const opened = await screen.findByRole("article", { name: "WT-12 Pull request opened." });
+    expect(within(opened).getByRole("link", { name: "Pull request" })).toHaveAttribute("href", pr);
+  });
+
+  it("answers an open question without a run in the inbox", async () => {
+    const user = userEvent.setup();
+    const orphan = question({ sessionId: "s-orphan" });
+    const client = fakeClient({
+      open: async () => [orphan],
+      all: async () => [orphan],
+      answer: async () => question({ sessionId: "s-orphan", status: "answered", answer: answer("user") }),
+    });
+    renderApp(client);
+    const asked = await screen.findByRole("article", { name: "WT-12 Agent asks: Which store holds agent messages?" });
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(await within(nav).findByRole("link", { name: /^Inbox\s*1\s*open$/ })).toBeInTheDocument();
+    expect(within(asked).getByText("needs answer")).toBeInTheDocument();
+
+    await user.click(within(asked).getByRole("radio", { name: /SQLite file/ }));
+    await user.click(within(asked).getByRole("button", { name: "Confirm answer" }));
+    expect(client.questions.answer).toHaveBeenCalledWith("q1", { optionKey: "sqlite", text: null });
+    expect(await screen.findByRole("article", { name: "WT-12 Answered: Which store holds agent messages?" })).toBeInTheDocument();
+    expect(screen.queryByText("needs answer")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm answer" })).not.toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: /^Inbox$/ })).toBeInTheDocument();
   });
 
   it("opens the run chat from an event", async () => {
     const user = userEvent.setup();
     const r = run({ status: "running", sessionId: "s1", claimedAt: "2026-10-20T09:00:00.000Z" });
-    renderApp(fakeClient({ runs: async () => [r], getRun: async () => r, all: async () => [question()] }));
-    await user.click(await screen.findByRole("link", { name: "Answer in the chat" }));
+    const client = fakeClient({ runs: async () => [r], getRun: async () => r, all: async () => [question()] });
+    renderApp(client);
+    const link = await screen.findByRole("link", { name: "Answer in the chat" });
+    expect(link).toHaveAttribute("href", "/runs/r1");
+    await user.click(link);
     expect(await screen.findByRole("heading", { name: "WT-12 run" })).toBeInTheDocument();
+    expect(client.runs.get).toHaveBeenCalledWith("r1");
   });
 
   it("shows a loading state, then the empty state", async () => {

@@ -3,7 +3,7 @@ import type { Question } from "@watchtower/contract";
 import { useClient } from "./client.tsx";
 import { REFRESH_MS, usePolling, type Polled } from "./usePolling.ts";
 
-// The inbox and the nav count share one poll of the open questions.
+// The nav count reads one shared poll of the open questions. An answer removes its question from the poll.
 const OpenQuestionsContext = createContext<Polled<Question[]> | null>(null);
 
 export function OpenQuestionsProvider({ children }: { children: ReactNode }) {
