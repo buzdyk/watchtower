@@ -5,9 +5,10 @@ import { IssueLink } from "../components/IssueLink.tsx";
 
 type Choice = { kind: "option"; key: string } | { kind: "text" } | null;
 
-type Props = { question: Question; onAnswered: () => void };
+type Props = { question: Question; onAnswered: () => void; headingLevel?: 2 | 3 };
 
-export function QuestionCard({ question, onAnswered }: Props) {
+export function QuestionCard({ question, onAnswered, headingLevel = 2 }: Props) {
+  const Heading = `h${headingLevel}` as const;
   const client = useClient();
   const id = useId();
   const [choice, setChoice] = useState<Choice>(null);
@@ -36,9 +37,9 @@ export function QuestionCard({ question, onAnswered }: Props) {
       <p className="card-meta">
         <IssueLink issue={question.issue} />
       </p>
-      <h2 id={`${id}-q`} className="card-title">
+      <Heading id={`${id}-q`} className="card-title">
         {question.question}
-      </h2>
+      </Heading>
       {question.context && <p className="context">{question.context}</p>}
       <form onSubmit={submit}>
         <fieldset className="options" disabled={sending}>

@@ -57,10 +57,10 @@ export function IssuePage({ issue }: { issue: string }) {
       {data && (
         <>
           <Part title="Open questions" items={data.open} empty="No open questions on this issue.">
-            {(q) => <QuestionCard question={q} onAnswered={() => remove(q.id)} />}
+            {(q) => <QuestionCard question={q} onAnswered={() => remove(q.id)} headingLevel={3} />}
           </Part>
           <Part title="Answered questions" items={data.answered} empty="No answered questions on this issue.">
-            {(q) => <Decision question={q} />}
+            {(q) => <Decision question={q} headingLevel={3} />}
           </Part>
           <Part title="Sessions" items={data.sessions} empty="No sessions on this issue.">
             {(s) => <Agent session={s} />}

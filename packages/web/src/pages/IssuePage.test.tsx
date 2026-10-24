@@ -79,6 +79,21 @@ describe("issue page", () => {
     expect(screen.getByRole("heading", { name: "Page not found" })).toBeInTheDocument();
   });
 
+  it("puts the question titles one level below the part titles", async () => {
+    renderApp(issueClient(), "/issues/WT-86");
+    await screen.findByRole("region", { name: "Runs" });
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Open questions",
+      "Answered questions",
+      "Sessions",
+      "Runs",
+    ]);
+    expect(
+      within(part("Open questions")).getByRole("heading", { level: 3, name: "Which store holds agent messages?" }),
+    ).toBeInTheDocument();
+    expect(within(part("Answered questions")).getByRole("heading", { level: 3, name: "Which port?" })).toBeInTheDocument();
+  });
+
   it("marks each issue link on the issue page as the current page", async () => {
     renderApp(issueClient(), "/issues/WT-86");
     await screen.findByRole("region", { name: "Runs" });
