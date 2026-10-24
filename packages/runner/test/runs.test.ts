@@ -615,6 +615,18 @@ describe("scoping sessions", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "HTTP 500" }]);
   });
 
+  it("fail the run with the error of the draft when the session update fails too, and log it", async () => {
+    const logs: string[] = [];
+    const { fake, runner, calls, runUpdates } = setup({ found: issue({ status: "Scoping" }), log: (m) => logs.push(m) });
+    fake.drafts.open.mockRejectedValueOnce(new Error("HTTP 500"));
+    fake.sessions.update.mockRejectedValueOnce(new Error("HTTP 503"));
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "HTTP 500" }]);
+    expect(logs).toEqual(["session s1: Error: HTTP 503"]);
+  });
+
   it("go on after save_draft, keep the issue in Scoping, and complete the draft when the session ends done", async () => {
     const { fake, runner, linear, runUpdates } = setup({
       found: issue({ status: "Scoping" }),
