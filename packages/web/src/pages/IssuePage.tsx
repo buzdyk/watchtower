@@ -121,10 +121,17 @@ function StartDevRun({ issue }: { issue: string }) {
   );
 }
 
+// A done watch has a "done" badge.
 function WatchItem({ watch }: { watch: Watch }) {
   return (
     <Link to={`/watches/${encodeURIComponent(watch.id)}`}>
       Watch started <time dateTime={watch.createdAt}>{formatDate(watch.createdAt)}</time>
+      {watch.doneAt && (
+        <>
+          {" "}
+          <span className="badge badge-done">done</span>
+        </>
+      )}
     </Link>
   );
 }

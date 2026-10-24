@@ -61,6 +61,21 @@ describe("issue page", () => {
     expect(client.watches.list).toHaveBeenCalledWith({ issue: "WT-86" });
   });
 
+  it("shows a done badge on a done watch", async () => {
+    renderApp(
+      fakeClient({
+        watches: async () => [
+          watch({ id: "w2", issue: "WT-86", createdAt: "2026-10-21T10:00:00.000Z" }),
+          watch({ issue: "WT-86", doneAt: "2026-10-20T12:00:00.000Z" }),
+        ],
+      }),
+      "/issues/WT-86",
+    );
+    const links = within(await screen.findByRole("region", { name: "Watches" })).getAllByRole("link");
+    expect(links[0]).not.toHaveTextContent(/done/);
+    expect(links[1]).toHaveTextContent(/^Watch started .+ done$/);
+  });
+
   it("starts a dev run in the newest watch of the issue and opens the watch", async () => {
     const user = userEvent.setup();
     const client = issueClient();
