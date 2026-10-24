@@ -83,13 +83,17 @@ describe("startSession", () => {
     expect(fake.sessions.addMessage).not.toHaveBeenCalled();
   });
 
-  it("posts the text of a message cut at the output token limit", async () => {
+  it("posts the text before a cut at the output token limit, not the API error after it", async () => {
     const { fake, runner } = setup(async function* () {
       yield init("sdk-1");
-      yield { ...assistant([{ type: "text", text: "The plan has three" }]), error: "max_output_tokens" } as SDKMessage;
+      yield assistant([{ type: "text", text: "The plan has three" }]);
+      // The SDK sends this message after the text when the response hits the token limit.
+      const cut = "API Error: Claude's response exceeded the 32000 output token maximum.";
+      yield { ...assistant([{ type: "text", text: cut }]), error: "max_output_tokens" } as SDKMessage;
       yield result();
     });
     expect(await runner.startSession(start)).toBe("done");
+    expect(fake.sessions.addMessage).toHaveBeenCalledTimes(1);
     expect(fake.sessions.addMessage).toHaveBeenCalledWith("s1", { text: "The plan has three" });
   });
 

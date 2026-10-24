@@ -364,9 +364,9 @@ function resultError(message: Extract<SDKMessage, { type: "result" }>): string |
 
 // The text blocks of an assistant message, joined. Tool calls and thinking are left out.
 // A message with an error is an API error from the SDK, not agent text. The result of the run reports it.
-// A message cut at max_output_tokens is an exception: it holds the agent text up to the cut.
+// The SDK sends the text before a cut at max_output_tokens as messages without an error.
 function assistantText(message: Extract<SDKMessage, { type: "assistant" }>): string {
-  if (message.error && message.error !== "max_output_tokens") return "";
+  if (message.error) return "";
   return message.message.content
     .flatMap((block) => (block.type === "text" ? [block.text.trim()] : []))
     .filter((text) => text !== "")
