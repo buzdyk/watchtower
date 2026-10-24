@@ -78,7 +78,8 @@ export const Question = z.object({
 
 export const CreateQuestion = z
   .object({
-    sessionId: Id.nullable().default(null),
+    // Required, so a missing or misspelled key does not make a question without a session.
+    sessionId: Id.nullable(),
     issue: IssueKey,
     question: z.string().min(1),
     options: z.array(QuestionOption).min(2),

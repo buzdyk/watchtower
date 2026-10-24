@@ -42,9 +42,14 @@ describe("questions", () => {
     expect(status).toBe(201);
     expect(body).toMatchObject({ sessionId: null, status: "open", answer: null });
     expect((await call("GET", `/sessions/${session.id}`)).body.status).toBe("running");
+  });
 
-    const { sessionId: _, ...withoutSession } = questionInput(session.id);
-    expect((await call("POST", "/questions", withoutSession)).body.sessionId).toBeNull();
+  it("rejects a question without the session field", async () => {
+    const { call } = setup();
+    const { sessionId: _, ...withoutSession } = questionInput("unused");
+    const { status, body } = await call("POST", "/questions", withoutSession);
+    expect(status).toBe(400);
+    expect(body.issues).toEqual([{ path: "sessionId", message: expect.any(String) }]);
   });
 
   it("answers a question without a session and makes no wakeup", async () => {
