@@ -113,7 +113,7 @@ function openSection(open: Question[]): string[] {
     [`- Question: ${q.question}`, ...q.options.map((o) => `  Option ${o.key}: ${o.label}`)].join("\n"),
   );
   return [
-    "Open questions on this issue. The user has not answered these questions yet. Do not decide them.",
+    "Open questions on this issue. The user has not answered these questions yet. Do not decide them. Do not ask these questions again.",
     "If an open question is a narrow pick that does not change what gets built, put it under Open in the spec.",
     "If an open question changes what gets built, do not call write_spec. End the session, and name the open questions that stop the spec.",
     "",

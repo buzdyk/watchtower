@@ -515,7 +515,9 @@ describe("scoping sessions", () => {
     await runner.idle();
     expect(fake.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-12" });
     const prompt = calls[0]!.prompt;
-    expect(prompt).toContain("The user has not answered these questions yet. Do not decide them.");
+    expect(prompt).toContain(
+      "The user has not answered these questions yet. Do not decide them. Do not ask these questions again.",
+    );
     expect(prompt).toContain(
       "If an open question is a narrow pick that does not change what gets built, put it under Open in the spec.",
     );
