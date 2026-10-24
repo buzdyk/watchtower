@@ -1,7 +1,7 @@
 import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
-import type { Extraction, Question, Run, Session, Sighting } from "@watchtower/contract";
+import type { Extraction, Issue, Question, Run, Session, Sighting } from "@watchtower/contract";
 import { App } from "../App.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
 
@@ -26,6 +26,8 @@ export function fakeClient(overrides: {
   ofSession?: WebClient["questions"]["list"];
   sightings?: () => Promise<Sighting[]>;
   decide?: WebClient["sightings"]["decide"];
+  // The synced issues with a status. The test filters them by the status.
+  issues?: (status: string | undefined) => Promise<Issue[]>;
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -75,6 +77,11 @@ export function fakeClient(overrides: {
       list: vi.fn<WebClient["sightings"]["list"]>(overrides.sightings ?? (() => Promise.resolve([]))),
       decide: vi.fn<WebClient["sightings"]["decide"]>(
         overrides.decide ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
+    },
+    issues: {
+      list: vi.fn<WebClient["issues"]["list"]>((params = {}) =>
+        (overrides.issues ?? (() => Promise.resolve([])))(params.status),
       ),
     },
   } satisfies WebClient;

@@ -8,19 +8,27 @@ const menuButton = () => screen.getByRole("button", { name: "Menu" });
 const popup = () => screen.queryByRole("navigation", { name: "Menu" });
 
 describe("layout", () => {
-  it("shows the app name and the nav links in the side menu", () => {
+  it("shows the app name and the nav links in the side menu, with Watches as a title", () => {
     renderApp(fakeClient());
     const side = screen.getByRole("navigation", { name: "Main" });
     expect(screen.getAllByText("Watch Tower").length).toBeGreaterThan(0);
-    expect(within(side).getAllByRole("link").map((l) => l.textContent)).toEqual(["Inbox", "Runs"]);
+    expect(within(side).getAllByRole("link").map((l) => l.textContent)).toEqual(["Inbox", "In progress", "Done"]);
+    expect(within(side).getByText("Watches").closest("a")).toBeNull();
+    const watches = within(side).getByRole("list", { name: "Watches" });
+    expect(within(watches).getAllByRole("link").map((l) => l.textContent)).toEqual(["In progress", "Done"]);
   });
 
-  it("marks the active link", () => {
-    renderApp(fakeClient(), "/runs");
-    const side = screen.getByRole("navigation", { name: "Main" });
-    expect(within(side).getByRole("link", { name: "Runs" })).toHaveAttribute("aria-current", "page");
-    expect(within(side).getByRole("link", { name: /inbox/i })).not.toHaveAttribute("aria-current");
-  });
+  for (const [path, name] of [
+    ["/watches", "In progress"],
+    ["/watches/done", "Done"],
+  ] as const) {
+    it(`marks ${name} as the active link on ${path}`, async () => {
+      renderApp(fakeClient(), path);
+      const side = screen.getByRole("navigation", { name: "Main" });
+      expect(within(side).getAllByRole("link", { current: "page" }).map((l) => l.textContent)).toEqual([name]);
+      expect(await screen.findByRole("heading", { level: 1, name })).toBeInTheDocument();
+    });
+  }
 
   it("shows the open question count on the inbox link", async () => {
     renderApp(fakeClient({ open: async () => [question(), question({ id: "q2" })] }));
@@ -30,10 +38,12 @@ describe("layout", () => {
 });
 
 describe("old pages", () => {
-  for (const path of ["/decisions", "/agents"]) {
-    it(`sends ${path} to the runs page`, async () => {
+  for (const path of ["/runs", "/decisions", "/agents"]) {
+    it(`sends ${path} to the watches in progress`, async () => {
       renderApp(fakeClient(), path);
-      expect(await screen.findByRole("heading", { level: 1, name: "Runs" })).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { level: 1, name: "In progress" })).toBeInTheDocument();
+      const side = screen.getByRole("navigation", { name: "Main" });
+      expect(within(side).getByRole("link", { name: "In progress" })).toHaveAttribute("aria-current", "page");
     });
   }
 });
@@ -62,13 +72,13 @@ describe("mobile menu", () => {
     const user = userEvent.setup();
     renderApp(fakeClient());
     await user.click(menuButton());
-    await user.click(within(popup()!).getByRole("link", { name: "Runs" }));
+    await user.click(within(popup()!).getByRole("link", { name: "Done" }));
 
     expect(popup()).not.toBeInTheDocument();
     expect(menuButton()).toHaveFocus();
-    expect(screen.getByRole("heading", { level: 1, name: "Runs" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
     await user.click(menuButton());
-    expect(within(popup()!).getByRole("link", { name: "Runs" })).toHaveAttribute("aria-current", "page");
+    expect(within(popup()!).getByRole("link", { name: "Done" })).toHaveAttribute("aria-current", "page");
   });
 
   it("closes on a click outside the popup", async () => {

@@ -229,6 +229,20 @@ a {
   background: var(--bg);
 }
 
+.nav-title {
+  display: block;
+  padding: var(--space-3) var(--space-3) var(--space-1);
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.nav-sub a {
+  padding-left: var(--space-5);
+}
+
 .nav-links a[aria-current="page"] {
   font-weight: 600;
   color: var(--accent);

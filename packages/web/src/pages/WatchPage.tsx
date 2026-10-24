@@ -7,7 +7,7 @@ import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling, type Polled } from "../usePolling.ts";
 import { ExtractionList, unfiledCount } from "./Extractions.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
-import { RunCard } from "./RunsPage.tsx";
+import { RunCard } from "./RunCard.tsx";
 
 // The prompt of a run is the first user message of the run.
 type Entry =

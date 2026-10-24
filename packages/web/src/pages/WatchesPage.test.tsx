@@ -2,14 +2,13 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
-import { question, run, session, watch } from "../test/fixtures.ts";
+import { issue, run, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const promptBox = () => screen.getByRole("textbox", { name: "Prompt" });
 const keyField = () => screen.getByRole("textbox", { name: "Issue key" });
 const advanced = () => screen.getByRole("button", { name: "Advanced ›" });
@@ -27,8 +26,8 @@ function onWatchPage(client: ReturnType<typeof fakeClient>, issue: string | null
 describe("start form", () => {
   it("hides the issue key until the user clicks Advanced, and has no kind select", async () => {
     const user = userEvent.setup();
-    renderApp(fakeClient(), "/runs");
-    await screen.findByText("No runs yet.");
+    renderApp(fakeClient(), "/watches");
+    await screen.findByText("No watches in progress.");
     expect(promptBox()).toBeVisible();
     expect(screen.queryByRole("textbox", { name: "Issue key" })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
@@ -43,7 +42,7 @@ describe("start form", () => {
     const user = userEvent.setup();
     const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
     onWatchPage(client, null);
-    renderApp(client, "/runs");
+    renderApp(client, "/watches");
     await user.type(promptBox(), "Look into the logs");
     await user.click(start());
 
@@ -56,7 +55,7 @@ describe("start form", () => {
     const user = userEvent.setup();
     const client = fakeClient({ createWatch: async () => started("WT-40") });
     onWatchPage(client, "WT-40");
-    renderApp(client, "/runs");
+    renderApp(client, "/watches");
     await user.click(advanced());
     await user.type(keyField(), "  wt-40 ");
     await user.click(start());
@@ -69,7 +68,7 @@ describe("start form", () => {
     const user = userEvent.setup();
     const client = fakeClient({ createWatch: async () => started("WT-40", "Keep it small") });
     onWatchPage(client, "WT-40");
-    renderApp(client, "/runs");
+    renderApp(client, "/watches");
     await user.type(promptBox(), "Keep it small");
     await user.click(advanced());
     await user.type(keyField(), "WT-40");
@@ -80,7 +79,7 @@ describe("start form", () => {
   it("shows an error on the prompt box without a prompt and an issue key, and sends nothing", async () => {
     const user = userEvent.setup();
     const client = fakeClient();
-    renderApp(client, "/runs");
+    renderApp(client, "/watches");
     await user.type(promptBox(), "   ");
     await user.click(start());
 
@@ -96,7 +95,7 @@ describe("start form", () => {
       error: "validation failed",
       issues: [{ path: "prompt", message: "write a prompt, or give an issue key" }],
     });
-    renderApp(fakeClient({ createWatch: () => Promise.reject(error) }), "/runs");
+    renderApp(fakeClient({ createWatch: () => Promise.reject(error) }), "/watches");
     await user.type(promptBox(), "Look into it");
     await user.click(start());
     await waitFor(() => expect(promptBox()).toBeInvalid());
@@ -107,7 +106,7 @@ describe("start form", () => {
   it("shows the message next to an invalid key and sends nothing", async () => {
     const user = userEvent.setup();
     const client = fakeClient();
-    renderApp(client, "/runs");
+    renderApp(client, "/watches");
     await user.click(advanced());
     await user.type(keyField(), "WT 12");
     await user.click(start());
@@ -122,7 +121,7 @@ describe("start form", () => {
     const user = userEvent.setup();
     const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
     onWatchPage(client, null);
-    renderApp(client, "/runs");
+    renderApp(client, "/watches");
     await user.click(advanced());
     await user.type(keyField(), "WT-12");
     await user.click(advanced());
@@ -136,7 +135,7 @@ describe("start form", () => {
     const message = "issue WT-12 already has a queued or running run";
     renderApp(
       fakeClient({ createWatch: () => Promise.reject(new ApiRequestError(409, { error: message })) }),
-      "/runs",
+      "/watches",
     );
     await user.click(advanced());
     await user.type(keyField(), "WT-12");
@@ -148,140 +147,134 @@ describe("start form", () => {
   });
 });
 
-describe("runs list", () => {
-  it("shows each status with its time, links and error, newest first", async () => {
-    const sessionId = "s7";
-    renderApp(
-      fakeClient({
-        runs: async () => [
-          run({ id: "q", issue: "WT-1", createdAt: minutesAgo(2) }),
-          run({
-            id: "r",
-            issue: "WT-2",
-            kind: "implementation",
-            status: "running",
-            sessionId,
-            createdAt: minutesAgo(10),
-            claimedAt: minutesAgo(3),
-          }),
-          run({
-            id: "d",
-            issue: "WT-3",
-            kind: null,
-            status: "done",
-            sessionId: "s8",
-            prUrl: "https://github.com/acme/repo/pull/5",
-            createdAt: "2026-10-20T09:00:00.000Z",
-            claimedAt: "2026-10-20T10:00:00.000Z",
-            updatedAt: "2026-10-20T10:42:00.000Z",
-          }),
-          run({
-            id: "f",
-            issue: "WT-4",
-            status: "failed",
-            error: "worktree already exists",
-            createdAt: "2026-10-19T09:00:00.000Z",
-            claimedAt: "2026-10-19T09:00:00.000Z",
-            updatedAt: "2026-10-19T09:00:30.000Z",
-          }),
-        ],
-      }),
-      "/runs",
-    );
+const cardLabels = (cards: HTMLElement[]) => cards.map((c) => c.getAttribute("aria-label"));
 
-    const cards = await screen.findAllByRole("article");
-    expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual([
-      "WT-1 scoping",
-      "WT-2 implementation",
-      "WT-3 from status",
-      "WT-4 scoping",
-    ]);
-    const [queued, running, done, failed] = cards as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
-
-    expect(within(queued).getByText("queued")).toBeInTheDocument();
-    expect(within(queued).getByText(/^Queued for 2m/)).toBeInTheDocument();
-    expect(within(queued).getByRole("link", { name: "WT-1" })).toHaveAttribute(
-      "href",
-      "/issues/WT-1",
-    );
-
-    expect(within(running).getByText("running")).toBeInTheDocument();
-    expect(within(running).getByText(/^Running for 3m/)).toBeInTheDocument();
-
-    expect(within(done).getByText("done")).toBeInTheDocument();
-    expect(within(done).getByText("Ran for 42m 0s")).toBeInTheDocument();
-    const pr = within(done).getByRole("link", { name: "Pull request" });
-    expect(pr).toHaveAttribute("href", "https://github.com/acme/repo/pull/5");
-    expect(pr).toHaveAttribute("target", "_blank");
-
-    expect(within(failed).getByText("failed")).toBeInTheDocument();
-    expect(within(failed).getByText("Failed after 30s")).toBeInTheDocument();
-    expect(within(failed).getByText("worktree already exists")).toBeInTheDocument();
-  });
-
-  it("shows the session summary, the last heartbeat and the decisions of a run", async () => {
-    const answered = { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T11:00:00.000Z" };
-    renderApp(
-      fakeClient({
-        runs: async () => [
-          run({ status: "running", sessionId: "s1", createdAt: minutesAgo(6), claimedAt: minutesAgo(5) }),
-          run({ id: "r2", issue: "WT-2", createdAt: minutesAgo(10) }),
-        ],
-        sessions: async () => [session({ summary: "Writing the spec.", lastHeartbeatAt: minutesAgo(1) })],
-        answered: async () => [
-          question({ id: "q1", status: "answered", answer: answered }),
-          question({ id: "q2", status: "answered", answer: answered }),
-          question({ id: "q3", sessionId: "other", status: "answered", answer: answered }),
-        ],
-      }),
-      "/runs",
-    );
-    const [withSession, queued] = (await screen.findAllByRole("article")) as [HTMLElement, HTMLElement];
-    expect(within(withSession).getByText("Writing the spec.")).toBeInTheDocument();
-    expect(within(withSession).getByText(/^Running for 5m/)).toHaveTextContent(
-      /^Running for 5m \d+s · last heartbeat 1 minute ago · 2 decisions$/,
-    );
-    expect(within(queued).queryByText(/heartbeat|decision/)).not.toBeInTheDocument();
-  });
-
-  it("shows no heartbeat once the run is done", async () => {
-    renderApp(
-      fakeClient({
-        runs: async () => [run({ status: "done", sessionId: "s1", claimedAt: minutesAgo(5), updatedAt: minutesAgo(1) })],
-        sessions: async () => [session()],
-      }),
-      "/runs",
-    );
-    const card = await screen.findByRole("article");
-    expect(within(card).getByText(/^Ran for/)).toHaveTextContent(/^Ran for 4m 0s$/);
-  });
-
-  it("opens the chat on the page of the watch", async () => {
+describe("in progress list", () => {
+  it("shows the watches that are not done, with the issue and the status of the latest run", async () => {
     const user = userEvent.setup();
-    const r = run();
-    const client = fakeClient({ runs: async () => [r], getWatch: async () => ({ ...watch(), runs: [r] }) });
-    renderApp(client, "/runs");
-    const link = await screen.findByRole("link", { name: "Open chat" });
+    const client = fakeClient({
+      watches: async () => [
+        watch({ id: "w3", issue: null, createdAt: "2026-10-20T12:00:00.000Z" }),
+        watch({ id: "w2", issue: "WT-2", createdAt: "2026-10-20T11:00:00.000Z", doneAt: "2026-10-20T11:30:00.000Z" }),
+        watch({ id: "w1", issue: "WT-1", createdAt: "2026-10-20T10:00:00.000Z" }),
+      ],
+      runs: async () => [
+        run({ id: "r2", watchId: "w1", issue: "WT-1", status: "running", createdAt: "2026-10-20T10:30:00.000Z" }),
+        run({ id: "r1", watchId: "w1", issue: "WT-1", status: "done", createdAt: "2026-10-20T10:00:00.000Z" }),
+        run({ id: "r3", watchId: "w2", issue: "WT-2", status: "done" }),
+      ],
+      getWatch: async () => ({ ...watch({ id: "w1", issue: "WT-1" }), runs: [] }),
+    });
+    renderApp(client, "/watches");
+    expect(screen.getByRole("heading", { level: 1, name: "In progress" })).toBeInTheDocument();
+    const cards = await screen.findAllByRole("article");
+    expect(cardLabels(cards)).toEqual(["No issue watch", "WT-1 watch"]);
+    const [noIssue, withIssue] = cards as [HTMLElement, HTMLElement];
+
+    expect(within(noIssue).getByText("No issue")).not.toHaveAttribute("href");
+    expect(within(noIssue).getByText("No runs")).toBeInTheDocument();
+    expect(within(withIssue).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
+    expect(within(withIssue).getByText("running")).toHaveTextContent("Latest run running");
+
+    const link = within(withIssue).getByRole("link", { name: /^Watch started/ });
     expect(link).toHaveAttribute("href", "/watches/w1");
     await user.click(link);
-    expect(await screen.findByRole("heading", { name: "WT-12 watch" })).toBeInTheDocument();
-    expect(client.watches.get).toHaveBeenCalledWith("w1");
-    expect(screen.getByText("No messages yet.")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "WT-1 watch" })).toBeInTheDocument();
   });
 
   it("refreshes every 5 seconds", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const client = fakeClient({ runs: async () => [run()] });
-    renderApp(client, "/runs");
+    const client = fakeClient({ watches: async () => [watch()] });
+    renderApp(client, "/watches");
     await screen.findByRole("article");
-    expect(client.runs.list).toHaveBeenCalledTimes(1);
+    expect(client.watches.list).toHaveBeenCalledTimes(1);
 
     await act(() => vi.advanceTimersByTimeAsync(5000));
-    expect(client.runs.list).toHaveBeenCalledTimes(2);
+    expect(client.watches.list).toHaveBeenCalledTimes(2);
   });
 
   it("shows the error state", async () => {
-    renderApp(fakeClient({ runs: () => Promise.reject(new Error("HTTP 500")) }), "/runs");
+    renderApp(fakeClient({ watches: () => Promise.reject(new Error("HTTP 500")) }), "/watches");
+    expect(await screen.findByText("Could not load: HTTP 500")).toBeInTheDocument();
+  });
+});
+
+describe("done list", () => {
+  const closed = [
+    issue({ key: "WT-50", title: "Sync the issues", status: "Done", closedAt: "2026-10-20T14:00:00.000Z" }),
+    issue({ key: "WT-51", title: "Old idea", status: "Canceled", closedAt: "2026-10-20T09:00:00.000Z" }),
+    // A duplicate with no closedAt sorts by its updatedAt.
+    issue({ key: "NS-3", team: "NS", status: "Duplicate", closedAt: null, updatedAt: "2026-10-20T11:00:00.000Z" }),
+    // It has a watch, so the watch shows and the issue does not.
+    issue({ key: "WT-2", status: "Done", closedAt: "2026-10-20T15:00:00.000Z" }),
+  ];
+  const doneClient = () =>
+    fakeClient({
+      watches: async () => [
+        watch({ id: "w3", issue: "WT-3" }),
+        watch({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z" }),
+        watch({ id: "w1", issue: null, doneAt: "2026-10-20T10:00:00.000Z" }),
+      ],
+      runs: async () => [run({ id: "r2", watchId: "w2", issue: "WT-2", status: "done" })],
+      issues: async (status) => closed.filter((i) => i.status === status),
+    });
+
+  it("shows the done watches and the closed issues with no watch, newest first", async () => {
+    const client = doneClient();
+    renderApp(client, "/watches/done");
+    expect(screen.getByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
+    const cards = await screen.findAllByRole("article");
+    expect(cardLabels(cards)).toEqual(["WT-50", "WT-2 watch", "NS-3", "No issue watch", "WT-51"]);
+    expect(client.issues.list.mock.calls.map(([p]) => p?.status).toSorted()).toEqual(["Canceled", "Done", "Duplicate"]);
+
+    const [, doneWatch, , noIssue] = cards as HTMLElement[];
+    expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
+    expect(within(doneWatch!).getByText("done")).toHaveTextContent("Latest run done");
+    expect(within(doneWatch!).getByRole("link", { name: /^Watch started/ })).toHaveAttribute("href", "/watches/w2");
+    expect(within(noIssue!).getByText("No issue")).toBeInTheDocument();
+  });
+
+  it("shows the key, the title, the Linear status and the PR links of a closed issue", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      issues: async (status) =>
+        status === "Done"
+          ? [
+              issue({
+                key: "WT-50",
+                title: "Sync the issues",
+                prs: [
+                  { url: "https://github.com/acme/repo/pull/14", title: "WT-50: Sync the issues" },
+                  { url: "https://github.com/acme/repo/pull/15", title: "WT-50: Fix the cursor" },
+                ],
+              }),
+            ]
+          : [],
+    });
+    renderApp(client, "/watches/done");
+    const card = await screen.findByRole("article", { name: "WT-50" });
+    expect(within(card).getByText("Sync the issues")).toBeInTheDocument();
+    expect(within(card).getByText("Done")).toBeInTheDocument();
+    const prs = within(card).getAllByRole("link", { name: /^WT-50: / });
+    expect(prs.map((a) => a.getAttribute("href"))).toEqual([
+      "https://github.com/acme/repo/pull/14",
+      "https://github.com/acme/repo/pull/15",
+    ]);
+    expect(prs[0]).toHaveAttribute("target", "_blank");
+
+    const key = within(card).getByRole("link", { name: "WT-50" });
+    expect(key).toHaveAttribute("href", "/issues/WT-50");
+    await user.click(key);
+    expect(await screen.findByRole("heading", { level: 1, name: "WT-50" })).toBeInTheDocument();
+  });
+
+  it("says so when nothing is done", async () => {
+    renderApp(fakeClient({ watches: async () => [watch()] }), "/watches/done");
+    expect(await screen.findByText("Nothing is done yet.")).toBeInTheDocument();
+  });
+
+  it("shows the error state", async () => {
+    renderApp(fakeClient({ issues: () => Promise.reject(new Error("HTTP 500")) }), "/watches/done");
     expect(await screen.findByText("Could not load: HTTP 500")).toBeInTheDocument();
   });
 });
