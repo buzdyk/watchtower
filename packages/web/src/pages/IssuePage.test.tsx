@@ -79,11 +79,21 @@ describe("issue page", () => {
     expect(screen.getByRole("heading", { name: "Page not found" })).toBeInTheDocument();
   });
 
+  it("marks each issue link on the issue page as the current page", async () => {
+    renderApp(issueClient(), "/issues/WT-86");
+    await screen.findByRole("region", { name: "Runs" });
+    const links = screen.getAllByRole("link", { name: "WT-86" });
+    expect(links).toHaveLength(4);
+    for (const link of links) expect(link).toHaveAttribute("aria-current", "page");
+  });
+
   it("opens from the issue key of an inbox card", async () => {
     const user = userEvent.setup();
     renderApp(fakeClient({ open: async () => [question({ issue: "WT-86" })] }));
     const card = await screen.findByRole("article", { name: "Which store holds agent messages?" });
-    await user.click(within(card).getByRole("link", { name: "WT-86" }));
+    const link = within(card).getByRole("link", { name: "WT-86" });
+    expect(link).not.toHaveAttribute("aria-current");
+    await user.click(link);
     expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
   });
 });
