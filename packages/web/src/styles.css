@@ -620,6 +620,11 @@ button.link-button:hover {
   margin-bottom: var(--space-4);
 }
 
+/* The reasons sit at the right, next to the button. A reason that wraps keeps its lines at the right too. */
+.watch-blocked {
+  text-align: right;
+}
+
 .watch-confirm {
   display: flex;
   flex-wrap: wrap;
