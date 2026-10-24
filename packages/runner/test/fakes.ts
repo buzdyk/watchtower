@@ -159,6 +159,12 @@ export function fakeClient() {
       get: vi.fn(async () => session({ status: "waiting", sdkSessionId: "sdk-1" })),
       update: vi.fn(async () => session()),
       heartbeat: vi.fn(async () => session()),
+      addMessage: vi.fn(async (_id: string, _input: { text: string }) => ({
+        id: "m1",
+        sessionId: "s1",
+        text: "",
+        createdAt: now,
+      })),
     },
     questions: {
       create: vi.fn(async () => question({ status: "open", answer: null })),
@@ -210,6 +216,10 @@ export function fakeQuery(script: Script) {
 
 export function init(sessionId: string): SDKMessage {
   return { type: "system", subtype: "init", session_id: sessionId } as SDKMessage;
+}
+
+export function assistant(content: unknown[]): SDKMessage {
+  return { type: "assistant", message: { content }, session_id: "sdk-1" } as SDKMessage;
 }
 
 export function result(over: Record<string, unknown> = {}): SDKMessage {

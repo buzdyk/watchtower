@@ -22,4 +22,5 @@ DROP TABLE `questions`;--> statement-breakpoint
 ALTER TABLE `__new_questions` RENAME TO `questions`;--> statement-breakpoint
 PRAGMA foreign_keys=ON;--> statement-breakpoint
 CREATE INDEX `questions_status_idx` ON `questions` (`status`);--> statement-breakpoint
-CREATE INDEX `questions_issue_idx` ON `questions` (`issue`);
+CREATE INDEX `questions_issue_idx` ON `questions` (`issue`);--> statement-breakpoint
+CREATE INDEX `questions_session_idx` ON `questions` (`session_id`);

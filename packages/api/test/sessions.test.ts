@@ -104,4 +104,26 @@ describe("sessions", () => {
       body: { error: "session not found" },
     });
   });
+
+  it("adds messages and lists them oldest first", async () => {
+    const { call } = setup();
+    const session = (await call("POST", "/sessions", sessionInput)).body;
+    const first = await call("POST", `/sessions/${session.id}/messages`, { text: "Reading the spec." });
+    expect(first.status).toBe(201);
+    expect(first.body).toMatchObject({ sessionId: session.id, text: "Reading the spec." });
+    await call("POST", `/sessions/${session.id}/messages`, { text: "Writing tests." });
+
+    const texts = (await call("GET", `/sessions/${session.id}/messages`)).body.map(
+      (m: { text: string }) => m.text,
+    );
+    expect(texts).toEqual(["Reading the spec.", "Writing tests."]);
+  });
+
+  it("rejects an empty message and a message for an unknown session", async () => {
+    const { call } = setup();
+    const session = (await call("POST", "/sessions", sessionInput)).body;
+    expect((await call("POST", `/sessions/${session.id}/messages`, { text: "  " })).status).toBe(400);
+    expect((await call("POST", "/sessions/missing/messages", { text: "x" })).status).toBe(404);
+    expect((await call("GET", "/sessions/missing/messages")).status).toBe(404);
+  });
 });

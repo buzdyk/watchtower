@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { CreateSession, Session, UpdateSession } from "@watchtower/contract";
+import { CreateMessage, CreateSession, Message, Session, UpdateSession } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { sessions } from "../db/schema.ts";
+import { messages, sessions } from "../db/schema.ts";
 import { notFound, now, readBody, validate } from "../http.ts";
 
 const ListQuery = Session.pick({ status: true, issue: true }).partial();
@@ -57,6 +57,28 @@ export function sessionRoutes(db: Db) {
     .post("/:id/heartbeat", (c) => {
       const at = now();
       return c.json(update(db, c.req.param("id"), { lastHeartbeatAt: at, updatedAt: at }));
+    })
+    .get("/:id/messages", (c) => {
+      const sessionId = requireSession(db, c.req.param("id")).id;
+      const rows = db
+        .select()
+        .from(messages)
+        .where(eq(messages.sessionId, sessionId))
+        .orderBy(asc(messages.createdAt), asc(sql`rowid`))
+        .all();
+      return c.json(rows satisfies Message[]);
+    })
+    .post("/:id/messages", async (c) => {
+      const input = await readBody(c, CreateMessage);
+      const row = db.transaction((tx) => {
+        const sessionId = requireSession(tx, c.req.param("id")).id;
+        return tx
+          .insert(messages)
+          .values({ id: randomUUID(), sessionId, ...input, createdAt: now() })
+          .returning()
+          .get();
+      });
+      return c.json(row satisfies Message, 201);
     });
 }
 

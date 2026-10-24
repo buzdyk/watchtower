@@ -6,12 +6,13 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { Client, Question, Run, RunKind, RunMode, Session, SessionKind, Wakeup } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
-import { pushGate } from "./gate.ts";
+import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
 import { HAND_BACK } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
+import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import { issuePrompt, resumePrompt, systemAppend } from "./prompts.ts";
-import { sessionEnv } from "./session-env.ts";
+import { SECRETS, sessionEnv } from "./session-env.ts";
 import { WRITE_SPEC } from "./scoping-tools.ts";
 import { ASK_QUESTION, createToolset } from "./tools.ts";
 import type { WorktreePort } from "./worktree.ts";
@@ -28,6 +29,10 @@ export type RunnerDeps = {
   prBase?: string;
   // The runner env. Sessions get it without the secrets.
   env?: NodeJS.ProcessEnv;
+  // Gives each session the read tools of the Linear MCP server, through a proxy in the runner.
+  // The token stays in the runner process. A session gets neither the token nor the remote server.
+  linearToken?: string;
+  linearMcp?: typeof createLinearMcp;
   // The most runs in progress at a time.
   maxRuns?: number;
   toolset?: typeof createToolset;
@@ -72,6 +77,8 @@ export function createRunner({
   worktrees,
   prBase = "main",
   env = process.env,
+  linearToken,
+  linearMcp = createLinearMcp,
   maxRuns = 2,
   toolset = createToolset,
   heartbeatMs = 30_000,
@@ -84,6 +91,8 @@ export function createRunner({
   const working = new Map<string, Promise<void>>();
   // Session ID to its run, for the runs this process started or looked up.
   const sessionRuns = new Map<string, SessionRun>();
+  // One connection to the Linear MCP server for all the sessions.
+  const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
 
   async function startSession({ issue, kind, prompt, cwd, run: r }: StartInput): Promise<Outcome> {
     const session = await client.sessions.create({ issue, kind, worktree: cwd });
@@ -258,37 +267,7 @@ export function createRunner({
     const stopAfterSpec: HookCallback = async () =>
       tools.wroteSpec() ? { continue: false, stopReason: "Spec written. The issue is in Todo." } : {};
 
-    const implementing = session.kind === "implementation";
-    const options: Options = {
-      cwd,
-      abortController,
-      env: sessionEnv(env),
-      mcpServers: { [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }) },
-      allowedTools: [
-        ...(implementing ? IMPLEMENTATION_TOOLS : BASE_TOOLS),
-        ...tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
-      ],
-      ...(implementing
-        ? {
-            tools: IMPLEMENTATION_TOOLS,
-            permissionMode: "bypassPermissions",
-            allowDangerouslySkipPermissions: true,
-          }
-        : {}),
-      // A scoping session reads the repo and writes only to Linear.
-      ...(scoping ? { tools: BASE_TOOLS } : {}),
-      systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(mode) },
-      hooks: {
-        PreToolUse: [{ hooks: [pushGate(cwd)] }],
-        PostToolUse: [
-          { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
-          { matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] },
-          { matcher: `mcp__${SERVER}__${WRITE_SPEC}`, hooks: [stopAfterSpec] },
-        ],
-      },
-      ...(resumeId ? { resume: resumeId } : {}),
-    };
-
+    // Before the Linear proxy, so that a slow Linear MCP server does not stop the heartbeats.
     const beat = setInterval(() => {
       client.sessions.heartbeat(session.id).catch((err) => log(`heartbeat ${session.id}: ${err}`));
     }, heartbeatMs);
@@ -296,6 +275,52 @@ export function createRunner({
     let sdkSessionId = session.sdkSessionId;
     let error: string | null = null;
     try {
+      const implementing = session.kind === "implementation";
+      // Without the proxy, the session runs without Linear: no server, no allow rule and no prompt lines.
+      const linearServer = linearRemote
+        ? await linearProxy(linearRemote).catch((err) => {
+            log(`Linear MCP for session ${session.id}: ${err}. The session runs without Linear.`);
+            return undefined;
+          })
+        : undefined;
+      const withLinear = linearServer !== undefined;
+      const options: Options = {
+        cwd,
+        abortController,
+        env: sessionEnv(env),
+        mcpServers: {
+          [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }),
+          ...(linearServer ? { [LINEAR_SERVER]: linearServer } : {}),
+        },
+        // Only the servers above. A Linear server from a user or project config would skip the read-only rule.
+        strictMcpConfig: true,
+        // The proxy gives only the Linear read tools. The push gate also denies every Linear tool that does not read.
+        allowedTools: [
+          ...(implementing ? IMPLEMENTATION_TOOLS : BASE_TOOLS),
+          ...tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
+          ...(withLinear ? [`mcp__${LINEAR_SERVER}`] : []),
+        ],
+        ...(implementing
+          ? {
+              tools: IMPLEMENTATION_TOOLS,
+              permissionMode: "bypassPermissions",
+              allowDangerouslySkipPermissions: true,
+            }
+          : {}),
+        // A scoping session reads the repo and writes only to Linear.
+        ...(scoping ? { tools: BASE_TOOLS } : {}),
+        systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(mode, withLinear) },
+        hooks: {
+          PreToolUse: [{ hooks: [pushGate(cwd)] }],
+          PostToolUse: [
+            { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
+            { matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] },
+            { matcher: `mcp__${SERVER}__${WRITE_SPEC}`, hooks: [stopAfterSpec] },
+          ],
+        },
+        ...(resumeId ? { resume: resumeId } : {}),
+      };
+
       const messages = query({ prompt, options });
       await onStart?.();
       for await (const message of messages) {
@@ -304,12 +329,20 @@ export function createRunner({
             sdkSessionId = message.session_id;
             await client.sessions.update(session.id, { sdkSessionId });
           }
+        } else if (message.type === "assistant") {
+          const text = masked(assistantText(message), env);
+          if (text) {
+            await client.sessions
+              .addMessage(session.id, { text })
+              .catch((err) => log(`message ${session.id}: ${err}`));
+          }
         } else if (message.type === "result") {
-          error = resultError(message);
+          const failed = resultError(message);
+          error = failed === null ? null : masked(failed, env);
         }
       }
     } catch (err) {
-      error = abortController.signal.aborted ? "The runner stopped before the run ended." : String(err);
+      error = abortController.signal.aborted ? "The runner stopped before the run ended." : masked(String(err), env);
     } finally {
       clearInterval(beat);
       controllers.delete(abortController);
@@ -364,6 +397,27 @@ export function createRunner({
 function resultError(message: Extract<SDKMessage, { type: "result" }>): string | null {
   if (message.subtype === "success") return message.is_error ? message.result || "error" : null;
   return message.subtype;
+}
+
+// The text blocks of an assistant message, joined. Tool calls and thinking are left out.
+// A message with an error is an API error from the SDK, not agent text. The result of the run reports it.
+// The SDK sends the text before a cut at max_output_tokens as messages without an error.
+function assistantText(message: Extract<SDKMessage, { type: "assistant" }>): string {
+  if (message.error) return "";
+  return message.message.content
+    .flatMap((block) => (block.type === "text" ? [block.text.trim()] : []))
+    .filter((text) => text !== "")
+    .join("\n\n");
+}
+
+// The agent can read a secret from a file in the repo. The text it writes leaves the runner without the secret values.
+function masked(text: string, env: NodeJS.ProcessEnv): string {
+  let out = text;
+  for (const key of SECRETS) {
+    const value = env[key];
+    if (value) out = out.replaceAll(value, "[redacted]");
+  }
+  return out;
 }
 
 function message(err: unknown): string {

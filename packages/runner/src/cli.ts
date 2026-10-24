@@ -62,6 +62,7 @@ async function serve(): Promise<void> {
     client,
     query,
     linear: createLinear(token),
+    linearToken: token,
     github: createGitHub(),
     worktrees,
     prBase: process.env.WATCHTOWER_PR_BASE || "main",

@@ -26,7 +26,7 @@ export function RunsPage() {
   );
 }
 
-export function RunCard({ run }: { run: Run }) {
+export function RunCard({ run, chatLink = true }: { run: Run; chatLink?: boolean }) {
   const kind = run.kind ?? "from status";
   return (
     <article className="card" aria-label={`${run.issue} ${kind}`}>
@@ -38,8 +38,9 @@ export function RunCard({ run }: { run: Run }) {
       </p>
       <p className="run-time">{elapsed(run)}</p>
       {run.error && <p className="run-error">{run.error}</p>}
-      {(run.sessionId || run.prUrl) && (
+      {(chatLink || run.sessionId || run.prUrl) && (
         <p className="run-links">
+          {chatLink && <Link to={`/runs/${encodeURIComponent(run.id)}`}>Chat</Link>}
           {run.sessionId && <Link to={`/agents#${encodeURIComponent(run.sessionId)}`}>Session</Link>}
           {run.prUrl && (
             <a href={run.prUrl} target="_blank" rel="noreferrer">

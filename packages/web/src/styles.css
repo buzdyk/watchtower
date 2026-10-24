@@ -483,7 +483,8 @@ button.primary:disabled {
 
 /* Runs */
 
-.run-form {
+.run-form,
+.run-intro {
   margin-bottom: var(--space-5);
 }
 
@@ -542,4 +543,9 @@ button.primary:disabled {
   gap: var(--space-3);
   margin: var(--space-2) 0 0;
   font-size: 0.875rem;
+}
+
+.message-text {
+  margin: 0;
+  white-space: pre-wrap;
 }

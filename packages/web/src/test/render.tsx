@@ -11,24 +11,34 @@ export function fakeClient(overrides: {
   sessions?: () => Promise<Session[]>;
   answer?: WebClient["questions"]["answer"];
   runs?: () => Promise<Run[]>;
+  getRun?: WebClient["runs"]["get"];
   createRun?: WebClient["runs"]["create"];
+  messages?: WebClient["sessions"]["messages"];
+  // Every question, for a list without a status. Defaults to the open and the answered ones.
+  all?: () => Promise<Question[]>;
+  ofSession?: WebClient["questions"]["list"];
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
   return {
     questions: {
-      list: vi.fn<WebClient["questions"]["list"]>((params = {}) =>
-        params.status === "answered" ? answered() : open(),
-      ),
+      list: vi.fn<WebClient["questions"]["list"]>(async (params = {}) => {
+        if (params.sessionId) return (overrides.ofSession ?? (() => Promise.resolve([])))(params);
+        if (params.status === "answered") return answered();
+        if (params.status === "open") return open();
+        return overrides.all ? overrides.all() : [...(await open()), ...(await answered())];
+      }),
       answer: vi.fn<WebClient["questions"]["answer"]>(
         overrides.answer ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
     },
     sessions: {
       list: vi.fn<WebClient["sessions"]["list"]>(overrides.sessions ?? (() => Promise.resolve([]))),
+      messages: vi.fn<WebClient["sessions"]["messages"]>(overrides.messages ?? (() => Promise.resolve([]))),
     },
     runs: {
       list: vi.fn<WebClient["runs"]["list"]>(overrides.runs ?? (() => Promise.resolve([]))),
+      get: vi.fn<WebClient["runs"]["get"]>(overrides.getRun ?? (() => Promise.reject(new Error("not stubbed")))),
       create: vi.fn<WebClient["runs"]["create"]>(
         overrides.createRun ?? (() => Promise.reject(new Error("not stubbed"))),
       ),

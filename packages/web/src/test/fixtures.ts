@@ -1,4 +1,4 @@
-import { Question, Run, Session } from "@watchtower/contract";
+import { Message, Question, Run, Session } from "@watchtower/contract";
 
 // Each fixture goes through the contract schema, so a test cannot stub a payload the API
 // would never send.
@@ -54,6 +54,16 @@ export function run(overrides: Partial<Run> = {}): Run {
     createdAt: "2026-10-20T10:00:00.000Z",
     updatedAt: "2026-10-20T10:00:00.000Z",
     claimedAt: null,
+    ...overrides,
+  });
+}
+
+export function message(overrides: Partial<Message> = {}): Message {
+  return Message.parse({
+    id: "m1",
+    sessionId: "s1",
+    text: "Reading the API routes.",
+    createdAt: "2026-10-20T09:59:00.000Z",
     ...overrides,
   });
 }

@@ -8,7 +8,7 @@ import { conflict, HttpError, notFound, now, readBody, validate } from "../http.
 import { requireSession } from "./sessions.ts";
 import { addWakeup } from "./wakeups.ts";
 
-const ListQuery = Question.pick({ status: true, issue: true }).partial();
+const ListQuery = Question.pick({ status: true, issue: true, sessionId: true }).partial();
 
 type Row = typeof questions.$inferSelect;
 
@@ -72,7 +72,7 @@ export function questionRoutes(db: Db) {
       return c.json(toQuestion(row), 201);
     })
     .get("/", (c) => {
-      const { status, issue } = validate(ListQuery, c.req.query());
+      const { status, issue, sessionId } = validate(ListQuery, c.req.query());
       const rows = db
         .select()
         .from(questions)
@@ -80,6 +80,7 @@ export function questionRoutes(db: Db) {
           and(
             status ? eq(questions.status, status) : undefined,
             issue ? eq(questions.issue, issue) : undefined,
+            sessionId ? eq(questions.sessionId, sessionId) : undefined,
           ),
         )
         .orderBy(desc(questions.createdAt), desc(sql`rowid`))

@@ -1,0 +1,82 @@
+# Watch Tower stack: the API and the web app in compose, the runner detached in the devcontainer.
+# make up, make down, make logs, make status, make runner.
+
+# -p gives the project name of .env precedence over COMPOSE_PROJECT_NAME in the shell:
+# without it, a worktree takes over the containers of the primary checkout.
+# The test points ENV_FILE at a temp file.
+ENV_FILE ?= .env
+env = $(shell sed -n 's/^$(1)=//p' $(ENV_FILE) 2>/dev/null)
+PROJECT := $(call env,COMPOSE_PROJECT_NAME)
+# The default provenance attestation gives each build a new image id, and a new image recreates
+# the containers. Without it, compose up is a no-op for unchanged images.
+COMPOSE := BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose $(if $(PROJECT),-p $(PROJECT))
+SERVICES := watchtower-api watchtower-web
+RUNNER ?= pnpm --filter @watchtower/runner start serve
+# The test points DATA at a temp dir.
+DATA ?= .data
+PID := $(DATA)/runner.pid
+LOG := $(DATA)/runner.log
+# Seconds to wait after SIGTERM, then SIGKILL.
+STOP_TIMEOUT ?= 10
+
+# The runner reads the API URL and the token from its env. The port of .env wins over the
+# shell, as the project name does. The token of the shell wins, as it does for compose.
+WATCHTOWER_API_PORT := $(or $(call env,WATCHTOWER_API_PORT),8100)
+WATCHTOWER_TOKEN ?= $(call env,WATCHTOWER_TOKEN)
+WATCHTOWER_API_URL ?= http://localhost:$(WATCHTOWER_API_PORT)
+export WATCHTOWER_API_URL WATCHTOWER_TOKEN
+
+.PHONY: up down runner logs status
+
+## Start or restart the stack: compose up (api, web), then restart the runner.
+up:
+	$(COMPOSE) up -d --build $(SERVICES)
+	@$(MAKE) --no-print-directory runner
+
+## Stop the runner, then the compose services.
+down:
+	@$(stop_runner)
+	$(COMPOSE) stop $(SERVICES)
+
+## Restart the runner only.
+runner:
+	@$(stop_runner)
+	@$(start_runner)
+
+## Follow the runner log.
+logs:
+	@mkdir -p $(DATA) && touch $(LOG)
+	tail -f $(LOG)
+
+## The compose services, and the runner pid or "not running".
+status:
+	@$(COMPOSE) ps $(SERVICES)
+	@pid=$$(cat $(PID) 2>/dev/null); \
+	if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then echo "runner: $$pid"; else echo "runner: not running"; fi
+
+# setsid makes the runner the leader of a new session, so a closed terminal does not stop it.
+# The session leader writes its own pid: setsid forks when it is already a process group leader.
+define start_runner
+mkdir -p $(DATA); \
+setsid sh -c 'echo $$$$ > $(PID); exec nohup $(RUNNER)' </dev/null >>$(LOG) 2>&1 & \
+for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(PID) ] && break; sleep 0.1; done; \
+echo "runner: $$(cat $(PID)), log in $(LOG)"
+endef
+
+# SIGTERM the runner, then wait until its whole session exits. pnpm runs the script in a process
+# group of its own, so the wait and the SIGKILL go by session, not by group.
+# Sessions that are running when the runner stops are lost until WT-32 resumes them.
+define stop_runner
+pid=$$(cat $(PID) 2>/dev/null); \
+if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then \
+	running=$$(curl -fsS --max-time 5 $${WATCHTOWER_TOKEN:+-H "Authorization: Bearer $$WATCHTOWER_TOKEN"} \
+		"$$WATCHTOWER_API_URL/sessions?status=running" 2>/dev/null \
+		| jq -r '.[] | "  \(.id) \(.issue) \(.kind)"' 2>/dev/null); \
+	if [ -n "$$running" ]; then echo "runner restart stops these running sessions:"; echo "$$running"; fi; \
+	echo "runner: stopping $$pid"; \
+	kill -TERM "$$pid" 2>/dev/null; \
+	i=0; while pgrep -s "$$pid" >/dev/null && [ $$i -lt $$(($(STOP_TIMEOUT) * 10)) ]; do sleep 0.1; i=$$((i + 1)); done; \
+	if pgrep -s "$$pid" >/dev/null; then echo "runner: no exit after $(STOP_TIMEOUT) s, SIGKILL"; pkill -KILL -s "$$pid"; fi; \
+fi; \
+rm -f $(PID)
+endef
