@@ -25,8 +25,7 @@ export type ListIssuesInput = {
 };
 
 export type CreateIssueInput = {
-  // The id of the issue, a UUID v4. When Linear has an issue with this id, createIssue does not
-  // create a second issue.
+  // The id of the issue, a UUID v4.
   id: string;
   team: Team;
   title: string;
@@ -46,6 +45,7 @@ export type LinearPort = {
   setDescription: (key: string, markdown: string) => Promise<void>;
   // Creates the issue in the workflow state of the team with this name. Returns the key of the issue.
   // When Linear has an issue with the id, returns its key and creates no issue.
+  // When that issue is deleted, throws.
   createIssue: (input: CreateIssueInput) => Promise<string>;
 };
 
@@ -77,7 +77,7 @@ const ISSUES_QUERY = `
 const CREATE_LOOKUP_QUERY = `
   query WatchtowerCreateLookup($issue: IssueFilter!, $team: TeamFilter!, $state: WorkflowStateFilter!) {
     issues(filter: $issue, first: 1, includeArchived: true) {
-      nodes { identifier }
+      nodes { identifier trashed }
     }
     teams(filter: $team, first: 1) {
       nodes { id states(filter: $state, first: 1) { nodes { id } } }
@@ -86,7 +86,8 @@ const CREATE_LOOKUP_QUERY = `
 `;
 
 type CreateLookupData = {
-  issues: { nodes: { identifier: string }[] };
+  // Linear archives a deleted issue and sets trashed.
+  issues: { nodes: { identifier: string; trashed: boolean | null }[] };
   teams: { nodes: { id: string; states: { nodes: { id: string }[] } }[] };
 };
 
@@ -235,6 +236,13 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       );
       if (!found) throw new Error(`Linear sent no answer for the issue "${title}".`);
       const existing = found.issues.nodes[0];
+      // The lookup gets archived issues too, so it can find a deleted one. Then the filing stays
+      // pending: Linear does not create a second issue with the id.
+      if (existing?.trashed) {
+        throw new Error(
+          `Linear could not create the issue "${title}": ${existing.identifier} has this id and is deleted.`,
+        );
+      }
       if (existing) return existing.identifier;
       const team = found.teams.nodes[0];
       if (!team) throw new Error(`Linear has no team ${teamKey}.`);

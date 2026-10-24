@@ -153,10 +153,19 @@ describe("createIssue", () => {
   });
 
   it("returns the key of the issue with the id, and creates no issue", async () => {
-    const requests = stubLinear(lookup([{ identifier: "WT-200" }]));
+    const requests = stubLinear(lookup([{ identifier: "WT-200", trashed: false }]));
     expect(await createLinear("lin_api_test").createIssue(input)).toBe("WT-200");
     expect(requests).toHaveLength(1);
     expect(requests.some((r) => r.query.includes("issueCreate"))).toBe(false);
+  });
+
+  it("throws and creates no issue when the issue with the id is deleted", async () => {
+    const requests = stubLinear(lookup([{ identifier: "WT-200", trashed: true }]));
+    await expect(createLinear("lin_api_test").createIssue(input)).rejects.toThrow(
+      'Linear could not create the issue "Retry the sync": WT-200 has this id and is deleted.',
+    );
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.query).toMatch(/nodes \{ identifier trashed \}/);
   });
 
   it("throws and creates no issue when the lookup fails", async () => {
