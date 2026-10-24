@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ApiRequestError, type Sighting, type SightingAction } from "@watchtower/contract";
+import { ApiRequestError, DEV_CUTOFF, type Sighting, type SightingAction, type SightingHint } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
@@ -20,6 +20,13 @@ const ACTIONS: { action: SightingAction; label: string; busy: string; className:
   { action: "scoping", label: "Start scoping", busy: "Starting…", className: "secondary" },
   { action: "implementation", label: "Start dev run", busy: "Starting…", className: "primary" },
 ];
+
+// For example "dev 0.94". The probability rounds down to two decimals. Rounding to six decimals first
+// removes the float error, so 0.29 shows 0.29 and not 0.28. A scoping answer never shows the cutoff.
+export const hintText = ({ answer, pDev }: SightingHint) => {
+  const shown = Math.floor(Math.round(pDev * 1e6) / 1e4) / 100;
+  return `${answer} ${(answer === "scoping" ? Math.min(shown, DEV_CUTOFF - 0.01) : shown).toFixed(2)}`;
+};
 
 // A new issue that waits for a decision. The message is the first user message of the run, or the
 // reason for a dismiss.
@@ -61,6 +68,13 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
         {sighting.issueTitle && <span className="sighting-title">{sighting.issueTitle}</span>}
         {sighting.issueStatus && <span>{sighting.issueStatus}</span>}
         <time dateTime={sighting.createdAt}>{formatDate(sighting.createdAt)}</time>
+        {sighting.hint && (
+          <span className="badge sighting-hint">
+            <span className="visually-hidden">Jev hint: </span>
+            {hintText(sighting.hint)}
+            <span className="visually-hidden"> (dev only when P(dev) is {DEV_CUTOFF} or more)</span>
+          </span>
+        )}
         <span className="badge badge-waiting">needs decision</span>
       </p>
       <fieldset className="watch-fields" disabled={pending !== null}>

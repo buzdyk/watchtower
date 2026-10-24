@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sightingHints } from "../src/db/schema.ts";
 import { issueInput, setup } from "./helpers.ts";
 
 // The API clock at the first sync of a test, and at the syncs after it.
@@ -48,6 +49,7 @@ describe("sightings", () => {
       decidedAt: null,
       issueTitle: "Sync the issues",
       issueStatus: expect.any(String),
+      hint: null,
     });
   });
 
@@ -288,3 +290,115 @@ describe("sightings", () => {
     expect(invalid.status).toBe(400);
   });
 });
+
+describe("sighting hints", () => {
+  const MODEL = "jev-latest@1.14.0";
+
+  // A store with one open sighting, on WT-2.
+  async function sighted() {
+    const ctx = await synced();
+    await ctx.client.issues.upsert([issueInput({ key: "WT-2", title: "Add hints", description: "Ask Jev.", updatedAt: after(1) })]);
+    const [sighting] = await ctx.client.sightings.list();
+    return { ...ctx, sighting: sighting! };
+  }
+
+  it("lists an open sighting with no hint as pending, with the title, the description and the updatedAt", async () => {
+    const { client, sighting } = await sighted();
+    expect(await client.sightings.pendingHints()).toEqual([
+      { sightingId: sighting.id, issue: "WT-2", title: "Add hints", description: "Ask Jev.", updatedAt: after(1) },
+    ]);
+  });
+
+  it("stores the hint and sends it on the sighting, and the sighting is not pending anymore", async () => {
+    const { client, sighting } = await sighted();
+    const hint = await client.sightings.addHint(sighting.id, { forUpdatedAt: after(1), model: MODEL, pDev: 0.94 });
+
+    expect(hint).toEqual({ sightingId: sighting.id, forUpdatedAt: after(1), model: MODEL, pDev: 0.94, answer: "dev", createdAt: LATER_SYNC });
+    expect((await client.sightings.list())[0]?.hint).toEqual(hint);
+    expect(await client.sightings.pendingHints()).toEqual([]);
+  });
+
+  it("takes a forUpdatedAt with no milliseconds as the same time as the updatedAt of the issue", async () => {
+    const { client, sighting } = await sighted();
+    const noMs = after(1).replace(".000Z", "Z");
+    expect(noMs).not.toBe(after(1));
+    await client.sightings.addHint(sighting.id, { forUpdatedAt: noMs, model: MODEL, pDev: 0.94 });
+
+    expect((await client.sightings.list())[0]?.hint).toMatchObject({ forUpdatedAt: after(1), pDev: 0.94 });
+    expect(await client.sightings.pendingHints()).toEqual([]);
+  });
+
+  it("lists the pending sightings oldest first", async () => {
+    const { client } = await sighted();
+    vi.setSystemTime(new Date(Date.parse(LATER_SYNC) + 60_000));
+    await client.issues.upsert([issueInput({ key: "WT-3", updatedAt: after(2) })]);
+
+    expect((await client.sightings.pendingHints()).map((p) => p.issue)).toEqual(["WT-2", "WT-3"]);
+  });
+
+  it.each([
+    [0.9, "dev"],
+    [0.89, "scoping"],
+    [0.1, "scoping"],
+  ])("answers %s as %s: dev only when pDev is 0.9 or more", async (pDev, answer) => {
+    const { client, sighting } = await sighted();
+    expect((await client.sightings.addHint(sighting.id, { forUpdatedAt: after(1), model: MODEL, pDev })).answer).toBe(answer);
+  });
+
+  it("asks again when the issue changes, and keeps the old hint in the log", async () => {
+    const { client, db, sighting } = await sighted();
+    await client.sightings.addHint(sighting.id, { forUpdatedAt: after(1), model: MODEL, pDev: 0.4 });
+
+    await client.issues.upsert([issueInput({ key: "WT-2", title: "Add hints", description: "Ask Jev. Show dev 0.94.", updatedAt: after(2) })]);
+    expect((await client.sightings.list())[0]?.hint).toBeNull();
+    expect(await client.sightings.pendingHints()).toMatchObject([{ sightingId: sighting.id, description: "Ask Jev. Show dev 0.94.", updatedAt: after(2) }]);
+
+    const fresh = await client.sightings.addHint(sighting.id, { forUpdatedAt: after(2), model: MODEL, pDev: 0.95 });
+    expect((await client.sightings.list())[0]?.hint).toEqual(fresh);
+    expect(db.select().from(sightingHints).all().map((h) => [h.forUpdatedAt, h.pDev, h.answer])).toEqual([
+      [after(1), 0.4, "scoping"],
+      [after(2), 0.95, "dev"],
+    ]);
+  });
+
+  it("keeps the hint of a decided sighting, and lists a decided sighting as not pending", async () => {
+    const { client, db, sighting } = await sighted();
+    await client.sightings.addHint(sighting.id, { forUpdatedAt: after(1), model: MODEL, pDev: 0.94 });
+    const decided = await client.sightings.decide(sighting.id, { action: "dismiss", message: null });
+    expect(decided.hint).toMatchObject({ pDev: 0.94, answer: "dev" });
+
+    await client.issues.upsert([issueInput({ key: "WT-2", title: "Changed", updatedAt: after(2) })]);
+    expect(await client.sightings.pendingHints()).toEqual([]);
+    expect(db.select().from(sightingHints).all()).toHaveLength(1);
+  });
+
+  it("lists no sighting as pending when the store has no row for its issue", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after(1) }), issueInput({ key: "NS-9", team: "NS", updatedAt: after(1) })]);
+    await client.issues.upsert([issueInput({ key: "NS-9", team: "NS", previousKeys: ["WT-2"], updatedAt: after(2) })]);
+
+    expect((await client.sightings.pendingHints()).map((p) => p.issue)).toEqual(["NS-9"]);
+  });
+
+  it("deletes the hints with an open sighting that leaves the inbox", async () => {
+    const { client, db, sighting } = await sighted();
+    await client.sightings.addHint(sighting.id, { forUpdatedAt: after(1), model: MODEL, pDev: 0.3 });
+
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "Done", closedAt: after(2), updatedAt: after(2) })]);
+    expect(await client.sightings.list()).toEqual([]);
+    expect(db.select().from(sightingHints).all()).toEqual([]);
+  });
+
+  it("returns 409 on a second hint for the same updatedAt or on a decided sighting, 404 on an unknown one", async () => {
+    const { client, call, sighting } = await sighted();
+    const input = { forUpdatedAt: after(1), model: MODEL, pDev: 0.5 };
+    await client.sightings.addHint(sighting.id, input);
+    expect((await call("POST", `/sightings/${sighting.id}/hints`, input)).status).toBe(409);
+
+    await client.sightings.decide(sighting.id, { action: "dismiss", message: null });
+    expect((await call("POST", `/sightings/${sighting.id}/hints`, { ...input, forUpdatedAt: after(2) })).status).toBe(409);
+    expect((await call("POST", "/sightings/nope/hints", input)).status).toBe(404);
+    expect((await call("POST", `/sightings/${sighting.id}/hints`, { ...input, pDev: 1.2 })).status).toBe(400);
+  });
+});
+

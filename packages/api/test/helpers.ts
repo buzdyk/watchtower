@@ -5,7 +5,8 @@ import { openDb } from "../src/db/index.ts";
 export const TOKEN = "test-token";
 
 export function setup({ token = TOKEN }: { token?: string } = {}) {
-  const app = createApp({ db: openDb(":memory:"), token });
+  const db = openDb(":memory:");
+  const app = createApp({ db, token });
 
   async function call(method: string, path: string, body?: unknown, token: string | null = TOKEN) {
     const headers: Record<string, string> = {};
@@ -25,7 +26,7 @@ export function setup({ token = TOKEN }: { token?: string } = {}) {
     fetch: (input, init) => Promise.resolve(app.request(input instanceof Request ? input : String(input), init)),
   });
 
-  return { app, call, client };
+  return { app, db, call, client };
 }
 
 export const sessionInput = { issue: "WT-1", kind: "implementation" } as const;

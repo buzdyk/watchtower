@@ -8,6 +8,8 @@ import type { Client, Question, Run, RunKind, Session, SessionKind, Wakeup } fro
 import { answerComment } from "./activity.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
+import { createHints } from "./hints.ts";
+import type { JevPort } from "./jev.ts";
 import { HAND_BACK } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
@@ -42,6 +44,10 @@ export type RunnerDeps = {
   // The least time between two syncs of the Linear issues. A tick of the serve loop starts a sync
   // when this time has passed since the last one started.
   syncMs?: number;
+  // Gives each open sighting a hint: dev or scoping. Without it (no JEV_API_TOKEN), sightings get no hint.
+  jev?: JevPort;
+  // The least time between two rounds of hints.
+  hintMs?: number;
   log?: (message: string) => void;
 };
 
@@ -84,6 +90,8 @@ export function createRunner({
   heartbeatMs = 30_000,
   pollMs = 5_000,
   syncMs = 60_000,
+  jev,
+  hintMs = 30_000,
   log = console.error,
 }: RunnerDeps) {
   const active = new Map<string, Promise<Outcome>>();
@@ -101,6 +109,10 @@ export function createRunner({
   const syncStop = new AbortController();
   let syncing: Promise<void> | undefined;
   let lastSyncAt = -Infinity;
+  const hints = jev ? createHints({ client, jev, log }) : undefined;
+  const hintStop = new AbortController();
+  let hinting: Promise<void> | undefined;
+  let lastHintAt = -Infinity;
 
   async function startSession({ issue, kind, prompt, cwd, run: r }: StartInput): Promise<Outcome> {
     const session = await client.sessions.create({ issue, kind, worktree: cwd });
@@ -421,9 +433,22 @@ export function createRunner({
       .finally(() => (syncing = undefined));
   }
 
+  // Asks Jev about the open sightings in the background, as the sync does. At most one round at a time.
+  function hintSightings(): void {
+    if (!hints || hinting || hintStop.signal.aborted || Date.now() - lastHintAt < hintMs) return;
+    lastHintAt = Date.now();
+    hinting = hints
+      .hint(hintStop.signal)
+      .catch((err) => {
+        if (!hintStop.signal.aborted) log(`hints: ${err}`);
+      })
+      .finally(() => (hinting = undefined));
+  }
+
   async function serve(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       syncIssues();
+      hintSightings();
       await poll().catch((err) => log(`poll: ${err}`));
       if (!signal.aborted) await claim().catch((err) => log(`claim: ${err}`));
       await sleep(pollMs, signal);
@@ -439,7 +464,8 @@ export function createRunner({
   async function stop(): Promise<void> {
     for (const controller of controllers) controller.abort();
     syncStop.abort();
-    await Promise.all([idle(), syncing]);
+    hintStop.abort();
+    await Promise.all([idle(), syncing, hinting]);
   }
 
   return { startSession, poll, claim, serve, idle, stop };
