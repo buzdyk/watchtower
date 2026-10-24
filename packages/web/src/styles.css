@@ -468,7 +468,8 @@ button.primary:disabled {
 
 /* Runs */
 
-.run-form {
+.run-form,
+.run-intro {
   margin-bottom: var(--space-5);
 }
 

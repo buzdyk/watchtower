@@ -42,7 +42,13 @@ function RunChat({ runId }: { runId: string }) {
       title={state.data ? `${state.data.run.issue} run` : "Run"}
       state={chat}
       empty="No messages yet."
-      intro={state.data && <RunCard run={state.data.run} chatLink={false} />}
+      intro={
+        state.data && (
+          <div className="run-intro">
+            <RunCard run={state.data.run} chatLink={false} />
+          </div>
+        )
+      }
     >
       {(one) => <ChatLog entries={one.flat()} focusId={focusId} onAnswered={answered} />}
     </PageBody>
