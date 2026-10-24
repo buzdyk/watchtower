@@ -21,8 +21,8 @@ const ACTIONS: { action: SightingAction; label: string; busy: string; className:
   { action: "implementation", label: "Start dev run", busy: "Starting…", className: "primary" },
 ];
 
-// For example "dev 0.94". The probability rounds down to two decimals. The round to six decimals before
-// it removes the float error, so 0.29 shows 0.29 and not 0.28. A scoping answer never shows the cutoff.
+// For example "dev 0.94". The probability rounds down to two decimals. Rounding to six decimals first
+// removes the float error, so 0.29 shows 0.29 and not 0.28. A scoping answer never shows the cutoff.
 export const hintText = ({ answer, pDev }: SightingHint) => {
   const shown = Math.floor(Math.round(pDev * 1e6) / 1e4) / 100;
   return `${answer} ${(answer === "scoping" ? Math.min(shown, DEV_CUTOFF - 0.01) : shown).toFixed(2)}`;
