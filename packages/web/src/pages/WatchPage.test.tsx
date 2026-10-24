@@ -253,6 +253,19 @@ describe("watch chat", () => {
     expect(client.runs.get).toHaveBeenCalledWith("r1");
     expect(client.watches.get).toHaveBeenCalledWith("w1");
   });
+
+  it("sends the link of a run that is gone to the watches", async () => {
+    const client = fakeClient({ getRun: () => Promise.reject(new ApiRequestError(404, { error: "run not found" })) });
+    renderApp(client, "/runs/r1");
+    expect(await screen.findByRole("heading", { level: 1, name: "In progress" })).toBeInTheDocument();
+  });
+
+  it("shows another error of the run read with a link to the watches", async () => {
+    renderApp(fakeClient({ getRun: () => Promise.reject(new Error("HTTP 500")) }), "/runs/r1");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not load: HTTP 500");
+    expect(within(alert).getByRole("link", { name: "Go to the watches" })).toHaveAttribute("href", "/watches");
+  });
 });
 
 describe("watch extractions", () => {
