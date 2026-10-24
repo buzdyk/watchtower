@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, getTableColumns, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { DecideSighting, Sighting } from "@watchtower/contract";
+import { CreateSightingHint, DecideSighting, hintAnswer, PendingHint, Sighting, SightingHint } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { issues, sightings, watches } from "../db/schema.ts";
+import { issues, sightingHints, sightings, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { startWatch } from "./watches.ts";
 
@@ -12,11 +12,29 @@ const WAITING = ["Backlog", "Scoping", "Todo"];
 
 const ListQuery = Sighting.pick({ status: true }).partial();
 
-// The columns of a sighting, with the title and the status of its issue from the synced issues.
-const withIssue = { ...getTableColumns(sightings), issueTitle: issues.title, issueStatus: issues.status };
+// One format for every stored timestamp, so that SQLite compares them as text.
+const iso = (at: string) => new Date(at).toISOString();
+
+const { id: _hintId, ...hintColumns } = getTableColumns(sightingHints);
+
+// The columns of a sighting, with the title and the status of its issue from the synced issues, and the
+// hint for the current updatedAt of the issue.
+const withIssue = {
+  ...getTableColumns(sightings),
+  issueTitle: issues.title,
+  issueStatus: issues.status,
+  hint: hintColumns,
+};
+
+// The hint that Jev gave for the current updatedAt of the issue.
+const currentHint = and(eq(sightingHints.sightingId, sightings.id), eq(sightingHints.forUpdatedAt, issues.updatedAt));
 
 function selectSightings(store: Store) {
-  return store.select(withIssue).from(sightings).leftJoin(issues, eq(issues.key, sightings.issue));
+  return store
+    .select(withIssue)
+    .from(sightings)
+    .leftJoin(issues, eq(issues.key, sightings.issue))
+    .leftJoin(sightingHints, currentHint);
 }
 
 function requireSighting(store: Store, id: string): Sighting {
@@ -52,6 +70,45 @@ export function sightingRoutes(db: Db) {
         .orderBy(desc(sightings.createdAt), desc(sql`"sightings"."rowid"`))
         .all();
       return c.json(rows satisfies Sighting[]);
+    })
+    // The open sightings that wait for a hint, oldest first. A sighting without a row for its issue has
+    // no text to read.
+    .get("/hints/pending", (c) => {
+      const rows = db
+        .select({
+          sightingId: sightings.id,
+          issue: sightings.issue,
+          title: issues.title,
+          description: issues.description,
+          updatedAt: issues.updatedAt,
+        })
+        .from(sightings)
+        .innerJoin(issues, eq(issues.key, sightings.issue))
+        .leftJoin(sightingHints, currentHint)
+        .where(and(eq(sightings.status, "open"), isNull(sightingHints.id)))
+        .orderBy(asc(sightings.createdAt), asc(sql`"sightings"."rowid"`))
+        .all();
+      return c.json(rows satisfies PendingHint[]);
+    })
+    // Only an open sighting gets a hint. The answer follows from pDev.
+    .post("/:id/hints", async (c) => {
+      const input = await readBody(c, CreateSightingHint);
+      const id = c.req.param("id");
+      const row = db.transaction((tx) => {
+        const sighting = requireSighting(tx, id);
+        if (sighting.status !== "open") throw conflict(`the sighting is ${sighting.status}`);
+        const forUpdatedAt = iso(input.forUpdatedAt);
+        const found = tx
+          .select({ id: sightingHints.id })
+          .from(sightingHints)
+          .where(and(eq(sightingHints.sightingId, id), eq(sightingHints.forUpdatedAt, forUpdatedAt)))
+          .get();
+        if (found) throw conflict("the sighting has a hint for this updatedAt");
+        const hint = { sightingId: id, forUpdatedAt, model: input.model, pDev: input.pDev, answer: hintAnswer(input.pDev), createdAt: now() };
+        tx.insert(sightingHints).values({ id: randomUUID(), ...hint }).run();
+        return hint;
+      });
+      return c.json(row satisfies SightingHint, 201);
     })
     // A dismiss changes only the sighting, not Linear. The other actions start a watch on the issue,
     // with the message as the prompt of its first run.

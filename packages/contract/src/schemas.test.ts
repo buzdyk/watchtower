@@ -3,8 +3,10 @@ import {
   AnswerQuestion,
   CreateFindingAnswer,
   CreateQuestion,
+  CreateSightingHint,
   CreateWatch,
   DecideSighting,
+  hintAnswer,
   OpenDraft,
   SaveDraftDoc,
 } from "./schemas.ts";
@@ -154,5 +156,21 @@ describe("OpenDraft", () => {
   it("rejects no members and duplicate members", () => {
     expect(OpenDraft.safeParse({ sessionId: "s1", members: [] }).success).toBe(false);
     expect(OpenDraft.safeParse({ sessionId: "s1", members: [member, member] }).success).toBe(false);
+  });
+});
+
+describe("hintAnswer", () => {
+  it("answers dev only when pDev is 0.9 or more", () => {
+    expect(hintAnswer(0.94)).toBe("dev");
+    expect(hintAnswer(0.9)).toBe("dev");
+    expect(hintAnswer(0.8999)).toBe("scoping");
+    expect(hintAnswer(0)).toBe("scoping");
+  });
+
+  it("takes a pDev between 0 and 1 only", () => {
+    const hint = { forUpdatedAt: "2026-10-24T10:00:00.000Z", model: "jev-latest@1.14.0" };
+    expect(CreateSightingHint.safeParse({ ...hint, pDev: 0.5 }).success).toBe(true);
+    expect(CreateSightingHint.safeParse({ ...hint, pDev: 1.1 }).success).toBe(false);
+    expect(CreateSightingHint.safeParse({ ...hint, pDev: -0.1 }).success).toBe(false);
   });
 });

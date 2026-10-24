@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type SightingAction } from "@watchtower/contract";
-import { question, run, sighting, watch } from "../test/fixtures.ts";
+import { question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
 afterEach(() => {
@@ -230,6 +230,41 @@ describe("sightings in the inbox", () => {
     expect(within(card).getByRole("button", { name: "Starting…" })).toBeDisabled();
     expect(within(card).getByRole("button", { name: "Dismiss" })).toBeDisabled();
     expect(within(card).getByRole("textbox", { name: "Message" })).toBeDisabled();
+  });
+
+  it.each([
+    [sightingHint(), "dev 0.94"],
+    [sightingHint({ pDev: 0.42, answer: "scoping" }), "scoping 0.42"],
+    // Rounded down, so a scoping answer does not show the 0.9 of a dev answer.
+    [sightingHint({ pDev: 0.899, answer: "scoping" }), "scoping 0.89"],
+    [sightingHint({ pDev: 0.8999999, answer: "scoping" }), "scoping 0.89"],
+    // 0.29 * 100 is 28.999999999999996 in floating point. The hint shows 0.29, not 0.28.
+    [sightingHint({ pDev: 0.29, answer: "scoping" }), "scoping 0.29"],
+    [sightingHint({ pDev: 0.57, answer: "scoping" }), "scoping 0.57"],
+  ])("shows the Jev hint of the sighting with the answer and pDev, %#", async (hint, text) => {
+    renderApp(fakeClient({ sightings: async () => [sighting({ hint })] }));
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    const meta = card.firstElementChild as HTMLElement;
+    expect(meta).toHaveTextContent(`Jev hint: ${text}`);
+  });
+
+  it("tells the cutoff in the text of the hint badge, not in a title tooltip", async () => {
+    renderApp(fakeClient({ sightings: async () => [sighting({ hint: sightingHint() })] }));
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    const badge = card.querySelector(".sighting-hint");
+    expect(badge).toHaveTextContent("Jev hint: dev 0.94 (dev only when P(dev) is 0.9 or more)");
+    expect(badge).not.toHaveAttribute("title");
+    expect(within(badge as HTMLElement).getByText("(dev only when P(dev) is 0.9 or more)", { exact: false })).toHaveClass("visually-hidden");
+  });
+
+  it("shows no Jev hint when the sighting has no hint", async () => {
+    renderApp(fakeClient({ sightings: async () => [sighting({ hint: null })] }));
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    expect(card).not.toHaveTextContent("Jev hint");
+    expect(card.querySelector(".sighting-hint")).toBeNull();
   });
 
   it("shows only the issue key when the sighting has no issue title and status", async () => {

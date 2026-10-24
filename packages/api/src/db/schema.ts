@@ -1,10 +1,11 @@
 import { sql } from "drizzle-orm";
-import { index, integer, primaryKey, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, real, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type {
   DraftAction,
   EpicMember,
   ExtractionStatus,
   Finding,
+  HintAnswer,
   IssuePr,
   QuestionOption,
   QuestionStatus,
@@ -249,6 +250,24 @@ export const sightings = sqliteTable(
     decidedAt: text("decided_at"),
   },
   (t) => [uniqueIndex("sightings_issue_unique").on(t.issue), index("sightings_status_idx").on(t.status)],
+);
+
+// The log of the Jev hints: one for each sighting and updatedAt of its issue. A hint for an older
+// updatedAt stays. A hint is deleted with its sighting.
+export const sightingHints = sqliteTable(
+  "sighting_hints",
+  {
+    id: text("id").primaryKey(),
+    sightingId: text("sighting_id")
+      .notNull()
+      .references(() => sightings.id, { onDelete: "cascade" }),
+    forUpdatedAt: text("for_updated_at").notNull(),
+    model: text("model").notNull(),
+    pDev: real("p_dev").notNull(),
+    answer: text("answer").$type<HintAnswer>().notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("sighting_hints_sighting_updated_at_unique").on(t.sightingId, t.forUpdatedAt)],
 );
 
 // The spec drafts of an epic during scoping (ADR 0008). One draft for each root issue.

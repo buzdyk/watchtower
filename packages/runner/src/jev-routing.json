@@ -1,0 +1,21 @@
+{
+  "decision": "routing",
+  "variant": "v3",
+  "cases": "routing-v3.1.jsonl",
+  "context": "You read Linear issues for Watch Tower, an agent layer over a monorepo. Scoping turns wandering text into a proper specification; a dev agent builds from a specification and asks the user any narrow question it meets on the way. Judge only the text of the issue below: how it reads, not whether its dependencies are done.",
+  "include_adrs": false,
+  "questions": {
+    "next": {
+      "type": "choice",
+      "instructions": "Does this issue read like a specification, or does it wander?",
+      "criteria": {
+        "scoping": "It wanders: an idea, a sketch or a one-liner; it hedges or thinks aloud; it lists options without saying what to build; or an open item would change what gets built.",
+        "dev": "It reads like a specification: it says what to build, what is in scope and how to tell it is done. Any open item is a narrow choice that does not change what gets built."
+      }
+    }
+  },
+  "key": "next",
+  "safe": [
+    "scoping"
+  ]
+}
