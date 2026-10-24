@@ -15,7 +15,7 @@ export function systemAppend(mode: RunMode, linear = false): string {
   const read = linear
     ? [
         "Use the mcp__linear__ tools to read Linear: other issues, projects, milestones, relations and comments.",
-        "Linear is read-only for you. Only the get_, list_ and search_ tools work.",
+        "Linear is read-only for you. The mcp__linear__ tools only read.",
       ]
     : [];
   return ["You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.", ...decide, ...read].join("\n");

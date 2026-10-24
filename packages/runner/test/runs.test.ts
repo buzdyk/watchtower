@@ -2,7 +2,7 @@ import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import type { Run } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import type { LinearIssue } from "../src/linear.ts";
-import { createRunner } from "../src/runner.ts";
+import { createRunner, type RunnerDeps } from "../src/runner.ts";
 import {
   deferred,
   fakeClient,
@@ -32,6 +32,8 @@ function setup({
   maxRuns,
   env,
   linearToken,
+  linearMcp,
+  log = () => {},
 }: {
   script?: Script;
   found?: LinearIssue;
@@ -39,6 +41,8 @@ function setup({
   maxRuns?: number;
   env?: NodeJS.ProcessEnv;
   linearToken?: string;
+  linearMcp?: RunnerDeps["linearMcp"];
+  log?: (message: string) => void;
 } = {}) {
   const { fake, client } = fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
@@ -56,7 +60,8 @@ function setup({
     maxRuns,
     env,
     linearToken,
-    log: () => {},
+    linearMcp,
+    log,
   });
   const runUpdates = () => fake.runs.update.mock.calls;
   return { fake, runner, calls: q.calls, linear, worktrees, github, runUpdates };
@@ -555,36 +560,92 @@ describe("Linear access", () => {
       "t1",
       { signal: new AbortController().signal },
     );
+  const append = (options: Options) => (options.systemPrompt as { append: string }).append;
+  const remoteTools = ["get_issue", "list_comments", "save_issue"].map((name) => ({
+    name,
+    inputSchema: { type: "object" as const },
+  }));
+  // A fake Linear MCP server. It records the tokens that the runner gives it.
+  function fakeLinearMcp(listTools = vi.fn(async () => remoteTools)) {
+    const tokens: string[] = [];
+    const linearMcp = vi.fn((token: string) => {
+      tokens.push(token);
+      return { listTools, callTool: vi.fn(async () => ({ content: [] })) };
+    });
+    return { linearMcp, tokens, listTools };
+  }
 
   it.each([
     ["scoping", { found: issue({ status: "Scoping" }), queue: [run({ mode: "interactive" })] }],
     ["implementation", {}],
-  ])("gives a %s session the Linear server with the token in the headers, not in the env", async (_kind, over) => {
-    const { runner, calls } = setup({ ...over, linearToken: "lin", env: { LINEAR_TOKEN: "lin", PATH: "/bin" } });
+  ])("gives each %s session the Linear proxy in the runner process, without the token", async (_kind, over) => {
+    const { linearMcp, tokens } = fakeLinearMcp();
+    const { runner, calls } = setup({
+      ...over,
+      linearToken: "lin-secret",
+      linearMcp,
+      env: { LINEAR_TOKEN: "lin-secret", PATH: "/bin" },
+    });
     await runner.claim();
     await runner.idle();
+    expect(tokens).toEqual(["lin-secret"]);
     const options = calls[0]!.options;
-    expect(options.mcpServers!.linear).toEqual({
-      type: "http",
-      url: "https://mcp.linear.app/mcp",
-      headers: { Authorization: "Bearer lin" },
-    });
+    expect(options.mcpServers!.linear).toMatchObject({ type: "sdk", name: "linear", instance: expect.anything() });
+    // The Agent SDK sends the servers without an instance to Claude Code as a CLI argument.
+    const { mcpServers, ...rest } = options;
+    const sent = Object.fromEntries(Object.entries(mcpServers!).filter(([, c]) => !("instance" in c)));
+    expect(JSON.stringify({ ...rest, mcpServers: sent })).not.toContain("lin-secret");
     expect(options.allowedTools).toContain("mcp__linear");
     expect(options.env).toEqual({ PATH: "/bin" });
-    expect((options.systemPrompt as { append: string }).append).toContain("Linear is read-only for you.");
+    expect(append(options)).toContain("Linear is read-only for you.");
     expect(await read(options, "mcp__linear__get_issue")).toEqual({});
     expect(await read(options, "mcp__linear__save_issue")).toMatchObject({
       hookSpecificOutput: { permissionDecision: "deny" },
     });
   });
 
-  it("gives no Linear server without a token", async () => {
+  it("connects to Linear once for all the sessions", async () => {
+    const { linearMcp, listTools } = fakeLinearMcp();
+    const { runner } = setup({ linearToken: "lin", linearMcp, queue: [run(), run({ id: "run2", issue: "WT-13" })] });
+    await runner.claim();
+    await runner.idle();
+    expect(linearMcp).toHaveBeenCalledTimes(1);
+    expect(listTools).toHaveBeenCalledTimes(2);
+  });
+
+  it("loads only the MCP servers of the runner", async () => {
     const { runner, calls } = setup();
     await runner.claim();
     await runner.idle();
+    expect(calls[0]!.options.strictMcpConfig).toBe(true);
+  });
+
+  it.each([
+    ["without a token", undefined],
+    ["with an empty token", ""],
+  ])("gives no Linear server %s", async (_case, linearToken) => {
+    const { linearMcp } = fakeLinearMcp();
+    const { runner, calls } = setup({ linearToken, linearMcp });
+    await runner.claim();
+    await runner.idle();
+    expect(linearMcp).not.toHaveBeenCalled();
     const options = calls[0]!.options;
     expect(options.mcpServers).not.toHaveProperty("linear");
     expect(options.allowedTools).not.toContain("mcp__linear");
-    expect((options.systemPrompt as { append: string }).append).not.toContain("mcp__linear__");
+    expect(append(options)).not.toContain("mcp__linear__");
+  });
+
+  it("runs the session without Linear when the Linear MCP server fails, and logs it", async () => {
+    const { linearMcp } = fakeLinearMcp(vi.fn(async () => Promise.reject(new Error("connect ECONNREFUSED"))));
+    const log = vi.fn();
+    const { runner, calls, runUpdates } = setup({ linearToken: "lin", linearMcp, log });
+    await runner.claim();
+    await runner.idle();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("connect ECONNREFUSED"));
+    const options = calls[0]!.options;
+    expect(options.mcpServers).not.toHaveProperty("linear");
+    expect(options.allowedTools).not.toContain("mcp__linear");
+    expect(append(options)).not.toContain("mcp__linear__");
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 });
