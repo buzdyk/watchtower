@@ -398,6 +398,44 @@ export const FileExtraction = z
 // The Linear issue that was created for the extraction.
 export const LinkExtraction = z.object({ issue: IssueKey });
 
+// --- Sighting hints ----------------------------------------------------------
+
+// Jev reads an open sighting and answers one question: does the issue read like a specification (dev),
+// or does it wander (scoping)? The hint is advice for the user. Nothing acts on it. Each hint stays, so
+// the hints and the decisions are the data to calibrate the routing gate (WT-28).
+export const HintAnswer = z.enum(["dev", "scoping"]);
+
+// The answer is dev only when Jev gives P(dev) of 0.9 or more (WT-22).
+export const DEV_CUTOFF = 0.9;
+export const hintAnswer = (pDev: number): HintAnswer => (pDev >= DEV_CUTOFF ? "dev" : "scoping");
+
+export const SightingHint = z.object({
+  sightingId: Id,
+  // The updatedAt of the issue that Jev read.
+  forUpdatedAt: Timestamp,
+  // The Jev version, for example "jev-latest@1.14.0".
+  model: z.string(),
+  pDev: z.number(),
+  answer: HintAnswer,
+  createdAt: Timestamp,
+});
+
+// The API sets the answer from pDev.
+export const CreateSightingHint = z.object({
+  forUpdatedAt: Timestamp,
+  model: z.string().min(1),
+  pDev: z.number().min(0).max(1),
+});
+
+// An open sighting with no hint for the updatedAt of its issue, with the text that Jev reads.
+export const PendingHint = z.object({
+  sightingId: Id,
+  issue: IssueKey,
+  title: z.string(),
+  description: z.string(),
+  updatedAt: Timestamp,
+});
+
 // --- Sightings ----------------------------------------------------------------
 
 // A sighting is a new issue in the inbox that waits for a decision of the user. It is not yet work in
@@ -418,6 +456,8 @@ export const Sighting = z.object({
   // sends the sighting, so they follow each sync. They are null when the store has no row for the issue.
   issueTitle: z.string().nullable(),
   issueStatus: z.string().nullable(),
+  // The hint for the current updatedAt of the issue. Null until Jev answers, and after the issue changes.
+  hint: SightingHint.nullable(),
 });
 
 // "scoping" and "implementation" start a watch with a run of that kind.
@@ -487,5 +527,9 @@ export type LinkExtraction = z.input<typeof LinkExtraction>;
 export type SightingStatus = z.infer<typeof SightingStatus>;
 export type Sighting = z.infer<typeof Sighting>;
 export type SightingAction = z.infer<typeof SightingAction>;
+export type HintAnswer = z.infer<typeof HintAnswer>;
+export type SightingHint = z.infer<typeof SightingHint>;
+export type CreateSightingHint = z.input<typeof CreateSightingHint>;
+export type PendingHint = z.infer<typeof PendingHint>;
 export type DecideSighting = z.input<typeof DecideSighting>;
 export type ApiError = z.infer<typeof ApiError>;

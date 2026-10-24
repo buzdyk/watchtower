@@ -199,7 +199,7 @@ describe("migrations", () => {
 
   it("keep the old watches open", () => {
     const client = new Database(":memory:");
-    const before = migrationsUpTo("0009_extractions");
+    const before = migrationsUpTo("0010_sighting_hints");
     dirs.push(before);
     migrate(drizzle({ client }), { migrationsFolder: before });
     client

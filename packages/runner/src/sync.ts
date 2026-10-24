@@ -1,4 +1,5 @@
 import type { Client, Team, UpsertIssue } from "@watchtower/contract";
+import { abortable } from "./abort.ts";
 import type { IssuePage, LinearPort } from "./linear.ts";
 
 export const TEAMS: readonly Team[] = ["NS", "WT"];
@@ -42,14 +43,3 @@ export function createSync({ client, linear, teams = TEAMS }: SyncDeps) {
 }
 
 const time = (at: string) => new Date(at).getTime();
-
-// Rejects when the signal aborts, also when the promise does not settle.
-function abortable<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  if (!signal) return promise;
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    if (signal.aborted) return abort();
-    signal.addEventListener("abort", abort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
-  });
-}
