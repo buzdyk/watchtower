@@ -554,6 +554,23 @@ describe("wakeups", () => {
     expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is." });
   });
 
+  it("posts a masked agent message to the chat when the chat turn of a waiting session fails", async () => {
+    const env = { LINEAR_TOKEN: "lin_api_secret" };
+    const { fake, runner } = setup(async function* () {
+      throw new Error("overloaded lin_api_secret");
+    }, 60_000, env);
+    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
+      text: "The agent could not reply: Error: overloaded [redacted]. It still waits for your answer.",
+    });
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "waiting" });
+  });
+
   it("acks a chat reply and resumes no session when the watch is done", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();

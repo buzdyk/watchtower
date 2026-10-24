@@ -468,7 +468,14 @@ export function createRunner({
     // The question of the agent is still open, so the session waits for its answer again, also after a
     // failed chat turn: the answer resumes it in its run. The draft is not complete. A hand back ends the session.
     if (keepWaiting && !tools.handedBack()) {
-      if (error) log(`chat turn of session ${session.id}: ${error}. The session waits for its answer again.`);
+      if (error) {
+        log(`chat turn of session ${session.id}: ${error}. The session waits for its answer again.`);
+        // The user sees in the chat that the agent did not reply.
+        if (r) {
+          const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}. It still waits for your answer.`, env);
+          await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${session.id}: ${err}`));
+        }
+      }
       await client.sessions.update(session.id, { status: "waiting" });
       return { outcome: "waiting", error: null };
     }
