@@ -1,7 +1,7 @@
 import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
-import { ApiRequestError, type Extraction, type Question, type Run, type Session, type Sighting } from "@watchtower/contract";
+import { ApiRequestError, type Extraction, type Issue, type Question, type Run, type Session, type Sighting } from "@watchtower/contract";
 import { App } from "../App.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
 
@@ -28,6 +28,8 @@ export function fakeClient(overrides: {
   ofIssue?: WebClient["questions"]["list"];
   sightings?: () => Promise<Sighting[]>;
   decide?: WebClient["sightings"]["decide"];
+  // The synced issues. It gets the status of the read, if the read has one.
+  issues?: (status: string | undefined) => Promise<Issue[]>;
   // Defaults to a 404: the issue has no draft.
   getDraft?: WebClient["drafts"]["get"];
 } = {}) {
@@ -80,6 +82,11 @@ export function fakeClient(overrides: {
       list: vi.fn<WebClient["sightings"]["list"]>(overrides.sightings ?? (() => Promise.resolve([]))),
       decide: vi.fn<WebClient["sightings"]["decide"]>(
         overrides.decide ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
+    },
+    issues: {
+      list: vi.fn<WebClient["issues"]["list"]>((params = {}) =>
+        (overrides.issues ?? (() => Promise.resolve([])))(params.status),
       ),
     },
     drafts: {

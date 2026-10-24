@@ -10,7 +10,7 @@ import { Agent } from "./Agent.tsx";
 import { Decision, newestFirst } from "./Decision.tsx";
 import { NotFoundPage } from "./NotFoundPage.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
-import { RunCard } from "./RunsPage.tsx";
+import { RunCard } from "./RunCard.tsx";
 
 // The key resets the page state, so a move to another issue does not show the data of the last one.
 export function IssueRoute() {
