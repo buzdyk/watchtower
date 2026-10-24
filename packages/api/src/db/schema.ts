@@ -31,6 +31,19 @@ export const sessions = sqliteTable(
   (t) => [index("sessions_status_idx").on(t.status)],
 );
 
+export const messages = sqliteTable(
+  "messages",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => sessions.id),
+    text: text("text").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("messages_session_idx").on(t.sessionId)],
+);
+
 export const questions = sqliteTable(
   "questions",
   {
@@ -51,7 +64,11 @@ export const questions = sqliteTable(
     adr: text("adr"),
     createdAt: text("created_at").notNull(),
   },
-  (t) => [index("questions_status_idx").on(t.status), index("questions_issue_idx").on(t.issue)],
+  (t) => [
+    index("questions_status_idx").on(t.status),
+    index("questions_issue_idx").on(t.issue),
+    index("questions_session_idx").on(t.sessionId),
+  ],
 );
 
 export const reviews = sqliteTable(

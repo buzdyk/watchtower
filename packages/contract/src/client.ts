@@ -85,12 +85,17 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("PATCH", `/sessions/${id(sessionId)}`, s.Session, input),
       heartbeat: (sessionId: string) =>
         call("POST", `/sessions/${id(sessionId)}/heartbeat`, s.Session),
+      // Oldest first.
+      messages: (sessionId: string) =>
+        call("GET", `/sessions/${id(sessionId)}/messages`, z.array(s.Message)),
+      addMessage: (sessionId: string, input: s.CreateMessage) =>
+        call("POST", `/sessions/${id(sessionId)}/messages`, s.Message, input),
     },
     questions: {
       create: (input: s.CreateQuestion) => call("POST", "/questions", s.Question, input),
       // A decision the agent took without asking: an answered question, with no wakeup.
       record: (input: s.RecordDecision) => call("POST", "/questions/decisions", s.Question, input),
-      list: (params: { status?: s.QuestionStatus; issue?: string } = {}) =>
+      list: (params: { status?: s.QuestionStatus; issue?: string; sessionId?: string } = {}) =>
         call("GET", `/questions${query(params)}`, z.array(s.Question)),
       get: (questionId: string) => call("GET", `/questions/${id(questionId)}`, s.Question),
       answer: (questionId: string, input: s.AnswerQuestion) =>

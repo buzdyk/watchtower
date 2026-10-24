@@ -60,6 +60,16 @@ describe("questions", () => {
     expect(await ids("?status=answered&issue=WT-2")).toEqual([]);
   });
 
+  it("filters by session", async () => {
+    const { call, session } = await withSession();
+    const other = (await call("POST", "/sessions", sessionInput)).body;
+    const q1 = (await call("POST", "/questions", questionInput(session.id))).body;
+    await call("POST", "/questions", questionInput(other.id));
+
+    const ids = (await call("GET", `/questions?sessionId=${session.id}`)).body.map((q: { id: string }) => q.id);
+    expect(ids).toEqual([q1.id]);
+  });
+
   it("answers once, records the user and creates a wakeup", async () => {
     const { call, session } = await withSession();
     const question = (await call("POST", "/questions", questionInput(session.id))).body;
