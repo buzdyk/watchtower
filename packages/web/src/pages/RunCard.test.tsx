@@ -1,0 +1,70 @@
+import { render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { describe, expect, it } from "vitest";
+import type { Run } from "@watchtower/contract";
+import { run } from "../test/fixtures.ts";
+import { RunCard } from "./RunCard.tsx";
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+function card(r: Run, chatLink?: boolean) {
+  render(
+    <MemoryRouter>
+      <RunCard run={r} chatLink={chatLink} />
+    </MemoryRouter>,
+  );
+  return screen.getByRole("article");
+}
+
+describe("run card", () => {
+  it("shows a queued run with its time and the links", () => {
+    const queued = card(run({ id: "q", issue: "WT-1", createdAt: minutesAgo(2) }));
+    expect(queued).toHaveAttribute("aria-label", "WT-1 scoping");
+    expect(within(queued).getByText("queued")).toBeInTheDocument();
+    expect(within(queued).getByText(/^Queued for 2m/)).toBeInTheDocument();
+    expect(within(queued).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
+    expect(within(queued).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
+  });
+
+  it("shows a running run from its claim", () => {
+    const running = card(
+      run({ kind: "implementation", status: "running", createdAt: minutesAgo(10), claimedAt: minutesAgo(3) }),
+    );
+    expect(running).toHaveAttribute("aria-label", "WT-12 implementation");
+    expect(within(running).getByText("running")).toBeInTheDocument();
+    expect(within(running).getByText(/^Running for 3m/)).toBeInTheDocument();
+  });
+
+  it("shows a done run with its pull request and no chat link on the watch page", () => {
+    const done = card(
+      run({
+        kind: null,
+        status: "done",
+        prUrl: "https://github.com/acme/repo/pull/5",
+        claimedAt: "2026-10-20T10:00:00.000Z",
+        updatedAt: "2026-10-20T10:42:00.000Z",
+      }),
+      false,
+    );
+    expect(done).toHaveAttribute("aria-label", "WT-12 from status");
+    expect(within(done).getByText("Ran for 42m 0s")).toBeInTheDocument();
+    const pr = within(done).getByRole("link", { name: "Pull request" });
+    expect(pr).toHaveAttribute("href", "https://github.com/acme/repo/pull/5");
+    expect(pr).toHaveAttribute("target", "_blank");
+    expect(within(done).queryByRole("link", { name: "Open chat" })).not.toBeInTheDocument();
+  });
+
+  it("shows a failed run with its error", () => {
+    const failed = card(
+      run({
+        status: "failed",
+        error: "worktree already exists",
+        claimedAt: "2026-10-19T09:00:00.000Z",
+        updatedAt: "2026-10-19T09:00:30.000Z",
+      }),
+    );
+    expect(within(failed).getByText("failed")).toBeInTheDocument();
+    expect(within(failed).getByText("Failed after 30s")).toBeInTheDocument();
+    expect(within(failed).getByText("worktree already exists")).toBeInTheDocument();
+  });
+});

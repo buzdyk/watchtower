@@ -1,6 +1,15 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Navigate, useParams } from "react-router";
-import { CreateMessage, type Extraction, type Message, type Question, type Run, type Watch, type WatchWithRuns } from "@watchtower/contract";
+import { Link, Navigate, useParams } from "react-router";
+import {
+  ApiRequestError,
+  CreateMessage,
+  type Extraction,
+  type Message,
+  type Question,
+  type Run,
+  type Watch,
+  type WatchWithRuns,
+} from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
@@ -8,7 +17,7 @@ import { REFRESH_MS, usePolling, type Polled } from "../usePolling.ts";
 import { DraftPanel, loadDraft } from "./Draft.tsx";
 import { ExtractionList, unfiledCount } from "./Extractions.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
-import { RunCard } from "./RunsPage.tsx";
+import { RunCard } from "./RunCard.tsx";
 
 // The prompt of a run is the first user message of the run.
 type Entry =
@@ -37,12 +46,14 @@ function RunRedirectTo({ runId }: { runId: string }) {
   const client = useClient();
   const { data, error } = usePolling(() => client.runs.get(runId));
   if (data) return <Navigate to={`/watches/${encodeURIComponent(data.watchId)}`} replace />;
+  // A run that is gone has no watch to go to: the watches list is the next best page.
+  if (error instanceof ApiRequestError && error.status === 404) return <Navigate to="/watches" replace />;
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title">Run</h1>
       {error ? (
         <p className="state state-error" role="alert">
-          Could not load: {error.message}
+          Could not load: {error.message}. <Link to="/watches">Go to the watches</Link>
         </p>
       ) : (
         <p className="state" role="status">
