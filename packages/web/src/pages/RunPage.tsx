@@ -34,33 +34,44 @@ function RunChat({ runId }: { runId: string }) {
     openQuestions.update((list) => list.filter((o) => o.id !== q.id));
     setFocusId(q.id);
   };
-  // PageBody lists the entries. The run card goes above them once the chat loads.
-  const entries = { ...state, data: state.data?.entries, update: () => {} };
+  // PageBody gets the chat as one item, so the log is there before the first message.
+  // A screen reader announces a message only when it goes into a log that is already there.
+  const chat = { ...state, data: state.data && [state.data.entries], update: () => {} };
   return (
     <PageBody
       title={state.data ? `${state.data.run.issue} run` : "Run"}
-      state={entries}
+      state={chat}
       empty="No messages yet."
       intro={state.data && <RunCard run={state.data.run} chatLink={false} />}
     >
-      {(list) => (
-        <div role="log" aria-label="Chat">
-          <ol className="stack chat">
-            {list.map((e) => (
-              <li key={e.kind === "message" ? e.message.id : e.question.id}>
-                {e.kind === "message" ? (
-                  <AgentMessage message={e.message} />
-                ) : e.question.status === "open" ? (
-                  <QuestionCard question={e.question} onAnswered={answered} />
-                ) : (
-                  <AnsweredQuestion question={e.question} focus={e.question.id === focusId} />
-                )}
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
+      {(one) => <ChatLog entries={one.flat()} focusId={focusId} onAnswered={answered} />}
     </PageBody>
+  );
+}
+
+type ChatLogProps = { entries: Entry[]; focusId: string | null; onAnswered: (q: Question) => void };
+
+function ChatLog({ entries, focusId, onAnswered }: ChatLogProps) {
+  return (
+    <div role="log" aria-label="Chat">
+      {entries.length === 0 ? (
+        <p className="state">No messages yet.</p>
+      ) : (
+        <ol className="stack chat">
+          {entries.map((e) => (
+            <li key={e.kind === "message" ? e.message.id : e.question.id}>
+              {e.kind === "message" ? (
+                <AgentMessage message={e.message} />
+              ) : e.question.status === "open" ? (
+                <QuestionCard question={e.question} onAnswered={onAnswered} />
+              ) : (
+                <AnsweredQuestion question={e.question} focus={e.question.id === focusId} />
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
   );
 }
 

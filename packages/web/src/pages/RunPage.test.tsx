@@ -1,11 +1,15 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useNavigate } from "react-router";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
 import { message, question, run } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const card = () => screen.getByRole("article", { name: "Which store holds agent messages?" });
 
@@ -191,6 +195,19 @@ describe("run chat", () => {
     await user.click(screen.getByRole("button", { name: "Go to r2" }));
     expect(screen.queryByText("Chat of r1.")).not.toBeInTheDocument();
     expect(client.runs.get).toHaveBeenCalledWith("r2");
+  });
+
+  it("keeps the same log from the empty chat to the first message", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let messages: ReturnType<typeof message>[] = [];
+    chat(async () => [], { messages: async () => messages });
+    const log = await screen.findByRole("log", { name: "Chat" });
+    expect(log).toHaveTextContent("No messages yet.");
+
+    messages = [message({ text: "Reading the API routes." })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(within(log).getByRole("article", { name: "Agent message" })).toHaveTextContent("Reading the API routes.");
+    expect(screen.getByRole("log", { name: "Chat" })).toBe(log);
   });
 
   it("shows the error state", async () => {
