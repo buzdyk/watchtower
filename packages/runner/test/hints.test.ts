@@ -182,6 +182,26 @@ describe("hints", () => {
     expect(fake.sightings.addHint.mock.calls.map(([id]) => id)).toEqual(["si1", "si2"]);
   });
 
+  it("logs the 429 once while Jev throttles, and again after an answer", async () => {
+    const { fake, client } = fakeClient();
+    fake.sightings.pendingHints.mockResolvedValue([pending()]);
+    const fetch = fakeFetch(() => json(jevResponse(0.94)));
+    fetch.mockResolvedValueOnce(json({ error: "slow down" }, 429)).mockResolvedValueOnce(json({ error: "slow down" }, 429));
+    const logs: string[] = [];
+    const hints = createHints({ client, jev: createJev("t", { fetch }), log: (m) => logs.push(m) });
+
+    await hints.hint();
+    await hints.hint();
+    expect(logs).toEqual(["hints: JevError: Jev: HTTP 429. The round stops."]);
+
+    // An answer resets the flag, so the next 429 logs again.
+    await hints.hint();
+    expect(fake.sightings.addHint.mock.calls.map(([id]) => id)).toEqual(["si1"]);
+    fetch.mockResolvedValueOnce(json({ error: "slow down" }, 429));
+    await hints.hint();
+    expect(logs).toEqual(["hints: JevError: Jev: HTTP 429. The round stops.", "hints: JevError: Jev: HTTP 429. The round stops."]);
+  });
+
   it("does not ask Jev again about a sighting it refused with a 4xx until the issue changes", async () => {
     const { fake, client } = fakeClient();
     fake.sightings.pendingHints.mockResolvedValue([pending(), pending({ sightingId: "si2", issue: "WT-31", title: "Refused" })]);

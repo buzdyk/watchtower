@@ -15,6 +15,8 @@ export function createHints({ client, jev, log = console.error }: HintDeps) {
   const refused = new Set<string>();
   // True after Jev refused the token, until Jev gives an answer. It keeps the log to one line.
   let authRefused = false;
+  // True after Jev throttled a round, until Jev gives an answer. It keeps the log to one line.
+  let throttled = false;
 
   async function hint(signal?: AbortSignal): Promise<void> {
     const all = await client.sightings.pendingHints();
@@ -28,6 +30,7 @@ export function createHints({ client, jev, log = console.error }: HintDeps) {
       try {
         const { model, pDev } = await abortable(jev.routing(pending, signal), signal);
         authRefused = false;
+        throttled = false;
         await client.sightings.addHint(pending.sightingId, { forUpdatedAt: pending.updatedAt, model, pDev });
       } catch (err) {
         if (signal?.aborted) throw err;
@@ -39,7 +42,8 @@ export function createHints({ client, jev, log = console.error }: HintDeps) {
         }
         if (err instanceof JevError && err.failure === "throttled") {
           // A call for the next sighting gets a 429 too. The next round tries again.
-          log(`hints: ${err}. The round stops.`);
+          if (!throttled) log(`hints: ${err}. The round stops.`);
+          throttled = true;
           return;
         }
         if (err instanceof JevError && err.failure === "rejected") refused.add(key(pending));
