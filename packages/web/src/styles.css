@@ -528,3 +528,8 @@ button.primary:disabled {
   margin: var(--space-2) 0 0;
   font-size: 0.875rem;
 }
+
+.message-text {
+  margin: 0;
+  white-space: pre-wrap;
+}

@@ -4,8 +4,8 @@ import type { Client } from "@watchtower/contract";
 // The part of the contract client the web app uses. Tests pass a fake with the same shape.
 export type WebClient = {
   questions: Pick<Client["questions"], "list" | "answer">;
-  sessions: Pick<Client["sessions"], "list">;
-  runs: Pick<Client["runs"], "create" | "list">;
+  sessions: Pick<Client["sessions"], "list" | "messages">;
+  runs: Pick<Client["runs"], "create" | "list" | "get">;
 };
 
 const ClientContext = createContext<WebClient | null>(null);

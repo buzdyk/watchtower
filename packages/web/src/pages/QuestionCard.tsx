@@ -5,7 +5,7 @@ import { IssueLink } from "../components/IssueLink.tsx";
 
 type Choice = { kind: "option"; key: string } | { kind: "text" } | null;
 
-type Props = { question: Question; onAnswered: () => void };
+type Props = { question: Question; onAnswered: (answered: Question) => void };
 
 export function QuestionCard({ question, onAnswered }: Props) {
   const client = useClient();
@@ -23,8 +23,7 @@ export function QuestionCard({ question, onAnswered }: Props) {
     setSending(true);
     setError(null);
     try {
-      await client.questions.answer(question.id, answer);
-      onAnswered();
+      onAnswered(await client.questions.answer(question.id, answer));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setSending(false);

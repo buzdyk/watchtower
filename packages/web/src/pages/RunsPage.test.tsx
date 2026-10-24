@@ -171,6 +171,15 @@ describe("runs list", () => {
     expect(await screen.findByRole("article", { name: "WT-12 scoping" })).toHaveAttribute("id", "s1");
   });
 
+  it("opens the run chat", async () => {
+    const user = userEvent.setup();
+    const r = run();
+    renderApp(fakeClient({ runs: async () => [r], getRun: async () => r }), "/runs");
+    await user.click(await screen.findByRole("link", { name: "Chat" }));
+    expect(await screen.findByRole("heading", { name: "WT-12 run" })).toBeInTheDocument();
+    expect(screen.getByText("No messages yet.")).toBeInTheDocument();
+  });
+
   it("refreshes every 5 seconds", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const client = fakeClient({ runs: async () => [run()] });
