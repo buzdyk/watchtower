@@ -64,6 +64,13 @@
       "when": 1792851623241,
       "tag": "0008_sightings",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1792854572662,
+      "tag": "0009_sighting_hints",
+      "breakpoints": true
     }
   ]
 }

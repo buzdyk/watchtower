@@ -1,5 +1,18 @@
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { Client, Issue, IssueCursor, Question, Review, Run, Session, UpsertIssue, Wakeup } from "@watchtower/contract";
+import type {
+  Client,
+  CreateSightingHint,
+  Issue,
+  IssueCursor,
+  PendingHint,
+  Question,
+  Review,
+  Run,
+  Session,
+  SightingHint,
+  UpsertIssue,
+  Wakeup,
+} from "@watchtower/contract";
 import { vi } from "vitest";
 import type { IssuePage, LinearIssue, ListIssuesInput } from "../src/linear.ts";
 import type { QueryFn } from "../src/runner.ts";
@@ -190,6 +203,17 @@ export function fakeClient() {
     issues: {
       upsert: vi.fn(async (issues: UpsertIssue[]): Promise<Issue[]> => issues.map((i) => ({ ...i, syncedAt: now }))),
       cursor: vi.fn(async (): Promise<IssueCursor> => ({ at: null, keys: [] })),
+    },
+    sightings: {
+      pendingHints: vi.fn(async (): Promise<PendingHint[]> => []),
+      addHint: vi.fn(async (sightingId: string, input: CreateSightingHint): Promise<SightingHint> => ({
+        sightingId,
+        forUpdatedAt: input.forUpdatedAt,
+        model: input.model,
+        pDev: input.pDev,
+        answer: input.pDev >= 0.9 ? "dev" : "scoping",
+        createdAt: now,
+      })),
     },
     wakeups: {
       pending: vi.fn(async (): Promise<Wakeup[]> => []),

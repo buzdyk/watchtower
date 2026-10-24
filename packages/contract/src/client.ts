@@ -144,6 +144,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Dismisses the sighting, or starts a watch on its issue.
       decide: (sightingId: string, input: s.DecideSighting) =>
         call("POST", `/sightings/${id(sightingId)}/decision`, s.Sighting, input),
+      // The open sightings with no hint for the updatedAt of their issue.
+      pendingHints: () => call("GET", "/sightings/hints/pending", z.array(s.PendingHint)),
+      addHint: (sightingId: string, input: s.CreateSightingHint) =>
+        call("POST", `/sightings/${id(sightingId)}/hints`, s.SightingHint, input),
     },
     wakeups: {
       pending: () => call("GET", "/wakeups", z.array(s.Wakeup)),

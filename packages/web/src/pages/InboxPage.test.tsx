@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type SightingAction } from "@watchtower/contract";
-import { question, run, sighting, watch } from "../test/fixtures.ts";
+import { question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
 afterEach(() => {
@@ -230,6 +230,19 @@ describe("sightings in the inbox", () => {
     expect(within(card).getByRole("button", { name: "Starting…" })).toBeDisabled();
     expect(within(card).getByRole("button", { name: "Dismiss" })).toBeDisabled();
     expect(within(card).getByRole("textbox", { name: "Message" })).toBeDisabled();
+  });
+
+  it.each([
+    [sightingHint(), "dev 0.94"],
+    [sightingHint({ pDev: 0.42, answer: "scoping" }), "scoping 0.42"],
+    // Rounded down, so a scoping answer does not show the 0.9 of a dev answer.
+    [sightingHint({ pDev: 0.899, answer: "scoping" }), "scoping 0.89"],
+  ])("shows the Jev hint of the sighting with the answer and pDev, %#", async (hint, text) => {
+    renderApp(fakeClient({ sightings: async () => [sighting({ hint })] }));
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    const meta = card.firstElementChild as HTMLElement;
+    expect(meta).toHaveTextContent(`Jev hint: ${text}`);
   });
 
   it("shows only the issue key when the sighting has no issue title and status", async () => {
