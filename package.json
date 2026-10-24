@@ -5,7 +5,7 @@
   "scripts": {
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test",
+    "test": "pnpm -r test && bash test/make.sh",
     "dev:api": "pnpm --filter @watchtower/api dev",
     "dev:web": "pnpm --filter @watchtower/web dev",
     "dev:runner": "pnpm --filter @watchtower/runner dev"
