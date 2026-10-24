@@ -329,6 +329,8 @@ describe("watch extractions", () => {
     const card = await screen.findByRole("article", { name: "Retry the sync" });
     expect(within(card).getByText("filing")).toBeInTheDocument();
     expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(card).getByRole("heading", { name: "Retry the sync" })).toHaveFocus();
+    expect(within(card).getByRole("status")).toHaveTextContent("The extraction is filing.");
   });
 
   it("shows filed with the issue when the next poll has the link, and filing no more", async () => {
@@ -381,6 +383,8 @@ describe("watch extractions", () => {
     await waitFor(() => expect(tab(/^Extractions/)).toHaveAccessibleName(/^Extractions\s*1\s*unfiled$/));
     expect(within(card).getByText("dropped")).toBeInTheDocument();
     expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus();
+    expect(within(card).getByRole("status")).toHaveTextContent("The extraction is dropped.");
   });
 
   it("shows the error when a drop fails and keeps the buttons", async () => {
@@ -390,6 +394,7 @@ describe("watch extractions", () => {
     await user.click(screen.getByRole("button", { name: "Drop" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("extraction is already filed");
     expect(screen.getByRole("button", { name: "Drop" })).toBeEnabled();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
   it("moves between the tabs with the arrow keys", async () => {

@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { Team, type Extraction } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -37,13 +37,20 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
   const [editing, setEditing] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The new state after File or Drop. The status element announces it.
+  const [announcement, setAnnouncement] = useState("");
+  // After File or Drop, the button goes away. The heading gets the focus.
+  const heading = useRef<HTMLHeadingElement>(null);
 
   const send = async (action: () => Promise<Extraction>) => {
     setSending(true);
     setError(null);
     try {
-      onChange(await action());
+      const changed = await action();
+      onChange(changed);
       setEditing(false);
+      setAnnouncement(`The extraction is ${changed.filing ? "filing" : changed.status}.`);
+      heading.current?.focus();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -60,9 +67,12 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
         {e.issue && <IssueLink issue={e.issue} />}
         <time dateTime={e.createdAt}>{formatDate(e.createdAt)}</time>
       </p>
-      <h2 id={`${id}-title`} className="card-title">
+      <h2 id={`${id}-title`} ref={heading} className="card-title" tabIndex={-1}>
         {e.title}
       </h2>
+      <p className="visually-hidden" role="status">
+        {announcement}
+      </p>
       {editing ? (
         <FileForm
           extraction={e}
