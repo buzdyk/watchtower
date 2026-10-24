@@ -201,6 +201,26 @@ describe("mark a watch done", () => {
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
   });
 
+  it("opens a done watch again when one of its sessions asks a question", async () => {
+    const { client, watch, run, session } = await withSession();
+    await client.runs.update(run.id, { status: "done" });
+    expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
+
+    // A decision that the agent records is answered, so the watch stays done.
+    const { recommendation: _, ...decision } = questionInput(session.id);
+    await client.questions.record({ ...decision, pick: "a", reason: "Small" });
+    expect((await client.watches.get(watch.id)).doneAt).not.toBeNull();
+    // A question without a session is in no watch.
+    await client.questions.create({ ...questionInput(session.id), sessionId: null });
+    expect((await client.watches.get(watch.id)).doneAt).not.toBeNull();
+
+    const question = await client.questions.create(questionInput(session.id));
+    expect(question.status).toBe("open");
+    expect((await client.watches.get(watch.id)).doneAt).toBeNull();
+    expect((await client.watches.list()).map((w) => w.doneAt)).toEqual([null]);
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({ status: 409 });
+  });
+
   it("keeps doneAt null when a run ends", async () => {
     const { client, watch, run } = await withSession();
     expect((await client.runs.update(run.id, { status: "done" })).status).toBe("done");

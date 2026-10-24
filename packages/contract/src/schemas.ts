@@ -251,6 +251,7 @@ export const Watch = z.object({
   issue: IssueKey.nullable(),
   createdAt: Timestamp,
   // When the user marked the watch done. Null while the watch is open. The run statuses do not set it.
+  // A new question of a session of the watch sets it back to null.
   doneAt: Timestamp.nullable(),
 });
 

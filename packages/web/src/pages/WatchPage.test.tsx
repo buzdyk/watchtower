@@ -681,6 +681,25 @@ describe("mark a watch done", () => {
     expect(markDone()).toBeDisabled();
   });
 
+  it("shows Mark done and the question again when a poll shows that a question opened the done watch again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let current = { ...watch({ doneAt }), runs: [run({ status: "done", sessionId: "s1" })] };
+    let questions: ReturnType<typeof question>[] = [];
+    page({ getWatch: async () => current, ofSession: async () => questions });
+    await findDoneLine();
+    expect(screen.queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
+
+    current = { ...current, doneAt: null };
+    questions = [question()];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(markDone()).toBeDisabled();
+    expect(markDone()).toHaveAccessibleDescription(
+      "An open question waits for an answer. Answer it before you mark the watch done.",
+    );
+    expect(card()).toBeInTheDocument();
+    expect(screen.queryByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""))).toBeNull();
+  });
+
   it("shows no Mark done button on a done watch", async () => {
     page({ getWatch: async () => ({ ...watch({ doneAt }), runs: [run({ status: "done" })] }) });
     expect(await findDoneLine()).toHaveTextContent(`Watch done ${formatDate(doneAt)}`);

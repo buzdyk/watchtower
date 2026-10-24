@@ -191,8 +191,8 @@ const plural = (count: number, one: string, more: string) => `${count} ${count =
 
 // The user ends the watch. The button is disabled while a run of the watch is queued or running, while
 // a question is open, while an extraction is unfiled, and until the extractions load. The page tells why.
-// Mark done asks the user to confirm, because a done watch cannot be reopened. A done watch shows when it
-// was done, and no button.
+// Mark done asks the user to confirm, because the user cannot reopen a done watch. A done watch shows when
+// it was done, and no button.
 function MarkDone({
   watch,
   openQuestion,

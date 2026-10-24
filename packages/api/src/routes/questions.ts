@@ -7,6 +7,7 @@ import { questions, sessions } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { requireSession } from "./sessions.ts";
 import { addWakeup } from "./wakeups.ts";
+import { reopenForSession } from "./watches.ts";
 
 const ListQuery = Question.pick({ status: true, issue: true, sessionId: true }).partial();
 
@@ -38,6 +39,7 @@ export function questionRoutes(db: Db) {
             .set({ status: "waiting", updatedAt: at })
             .where(eq(sessions.id, input.sessionId))
             .run();
+          reopenForSession(tx, input.sessionId);
         }
         return tx
           .insert(questions)

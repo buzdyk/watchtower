@@ -40,6 +40,16 @@ export function startWatch(
   return { watch, run };
 }
 
+// A session of a done watch asked a question, so the watch is open again: the session waits for the
+// answer, and the page shows the question and Mark done. A session with no run is in no watch.
+export function reopenForSession(store: Store, sessionId: string) {
+  store
+    .update(watches)
+    .set({ doneAt: null })
+    .where(inArray(watches.id, store.select({ id: runs.watchId }).from(runs).where(eq(runs.sessionId, sessionId))))
+    .run();
+}
+
 // The user ends the watch. A queued run would start after the end, so it blocks the same as a running
 // run. An open question blocks, because its answer resumes the session. An extraction that the runner
 // files is still unfiled. A done watch stays as it is.
