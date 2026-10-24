@@ -148,6 +148,19 @@ describe("claim", () => {
     ]);
   });
 
+  it("fails the session and the run when the session ID does not go on the run", async () => {
+    const { fake, runner, calls, runUpdates } = setup();
+    fake.runs.update.mockRejectedValueOnce(new Error("HTTP 500"));
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.sessions.update).toHaveBeenCalledWith("s1", { status: "failed", summary: "HTTP 500" });
+    expect(runUpdates()).toEqual([
+      ["run1", { sessionId: "s1", worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }],
+      ["run1", { status: "failed", error: "HTTP 500" }],
+    ]);
+  });
+
   it("fails the run with the error of a failed session", async () => {
     const { runner, runUpdates } = setup({
       script: async function* () {
