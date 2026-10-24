@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gte, isNull, notExists, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, notExists, sql } from "drizzle-orm";
 import type { Message } from "@watchtower/contract";
 import type { Store } from "../db/index.ts";
 import { messages, runs, sessions, wakeups } from "../db/schema.ts";
@@ -40,8 +40,8 @@ function latestRun(store: Store, watchId: string) {
 }
 
 // A user message resumes the session of the latest run through a chat-reply wakeup: a running
-// session, or one with an Agent SDK session ID. A latest run with no session gets a wakeup when its
-// session attaches.
+// session, or one with an Agent SDK session ID. Otherwise the next session that attaches to the
+// latest run gets the wakeup.
 export function addUserMessage(store: Store, watchId: string, text: string): Message {
   const message = insertMessage(store, { watchId, author: "user", runId: null, text });
   const latest = latestRun(store, watchId);
@@ -51,11 +51,10 @@ export function addUserMessage(store: Store, watchId: string, text: string): Mes
   return message;
 }
 
-// A session attaches to a run. Each user message of the watch from the time of the run that has no
-// wakeup gets a chat-reply wakeup for the session: the user sent it while the run was queued or
-// started. The runner gives it to the agent after the first turn. Only the latest run gets the
-// messages: the messages after a later run go to that run.
-export function wakeForEarlyMessages(store: Store, run: { id: string; watchId: string; createdAt: string }, sessionId: string) {
+// A session attaches to a run. Each user message of the watch that has no chat-reply wakeup gets one
+// for the session: the user sent it while the run was queued or started, or while the latest run
+// had no agent. Only the latest run gets the messages: the messages after a later run go to that run.
+export function wakeForEarlyMessages(store: Store, run: { id: string; watchId: string }, sessionId: string) {
   if (latestRun(store, run.watchId)?.id !== run.id) return;
   const early = store
     .select({ id: messages.id })
@@ -64,7 +63,6 @@ export function wakeForEarlyMessages(store: Store, run: { id: string; watchId: s
       and(
         eq(messages.watchId, run.watchId),
         eq(messages.author, "user"),
-        gte(messages.createdAt, run.createdAt),
         notExists(
           store
             .select({ id: wakeups.id })

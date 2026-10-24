@@ -119,6 +119,21 @@ describe("watch messages", () => {
     ]);
   });
 
+  it("gives a message to a run that failed before its attach to the next run that attaches", async () => {
+    const { client } = setup();
+    const { watch, run } = await client.watches.create({ prompt: "Look into the logs", issue: null });
+    const message = await client.watches.addMessage(watch.id, { text: "And the API." });
+    await client.runs.update(run.id, { status: "failed", error: "no worktree" });
+    expect(await client.wakeups.pending()).toEqual([]);
+
+    const next = await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Again." });
+    const session = await client.sessions.create(sessionInput);
+    await client.runs.update(next.id, { sessionId: session.id });
+    expect(await client.wakeups.pending()).toEqual([
+      expect.objectContaining({ reason: "chat-reply", sessionId: session.id, refId: message.id }),
+    ]);
+  });
+
   it("makes no wakeup when a session attaches to a run that is not the latest", async () => {
     const { client } = setup();
     const { watch, run } = await client.watches.create({ prompt: "Look into the logs", issue: null });
