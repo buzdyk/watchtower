@@ -1,17 +1,16 @@
-import type { Client, Finding, Question, Review, RunKind, RunMode, Wakeup } from "@watchtower/contract";
+import type { Client, Finding, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
 import type { LinearIssue } from "./linear.ts";
 
-export function systemAppend(mode: RunMode, linear = false): string {
-  const decide =
-    mode === "autonomous"
-      ? [
-          "This run is autonomous. Do not stop to ask.",
-          "When you meet a decision you would ask the user about, call record_decision with the options and your pick. Then go on.",
-        ]
-      : [
-          "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
-          "The run pauses after ask_question. It resumes with the answer in a new message.",
-        ];
+// record_decision does not stop the run. It logs a choice that the agent took without asking.
+const RECORD_BAR =
+  "Call record_decision for a choice that you took without asking only when it departs from the spec, or when the user will probably want to know it. Do not record small choices.";
+
+export function systemAppend(linear = false): string {
+  const decide = [
+    "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
+    "The run pauses after ask_question. It resumes with the answer in a new message.",
+    RECORD_BAR,
+  ];
   const read = linear
     ? [
         "Use the mcp__linear__ tools to read Linear: other issues, projects, milestones, relations and comments.",
@@ -21,19 +20,10 @@ export function systemAppend(mode: RunMode, linear = false): string {
   return ["You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.", ...decide, ...read].join("\n");
 }
 
-const RECORD_STEP =
-  "If you meet a decision that you would ask the user about, do not stop to ask. Call record_decision with the options and your pick, then go on.";
-
 // `answers` and `open` are the answered and open questions of the issue that have no session.
 // Only the scoping prompt uses them.
-export function issuePrompt(
-  kind: RunKind,
-  issue: LinearIssue,
-  mode: RunMode = "autonomous",
-  answers: Question[] = [],
-  open: Question[] = [],
-): string {
-  return kind === "implementation" ? implementationPrompt(issue, mode) : scopingPrompt(issue, mode, answers, open);
+export function issuePrompt(kind: RunKind, issue: LinearIssue, answers: Question[] = [], open: Question[] = []): string {
+  return kind === "implementation" ? implementationPrompt(issue) : scopingPrompt(issue, answers, open);
 }
 
 // The spec template. write_spec checks for the four sections other than Contract.
@@ -55,11 +45,7 @@ const SPEC_TEMPLATE = [
   'Narrow picks that do not change what gets built. Write "None." when there are none.',
 ];
 
-function scopingPrompt(issue: LinearIssue, mode: RunMode, answers: Question[], open: Question[]): string {
-  const decide =
-    mode === "autonomous"
-      ? `3. ${RECORD_STEP}`
-      : "3. For each decision that the issue, the ADRs and the code do not settle, call ask_question with options and your recommendation.";
+function scopingPrompt(issue: LinearIssue, answers: Question[], open: Question[]): string {
   return [
     "Scope this issue and write its spec. Do not change the code.",
     "",
@@ -70,8 +56,8 @@ function scopingPrompt(issue: LinearIssue, mode: RunMode, answers: Question[], o
     "Steps:",
     "1. Read the issue, AGENTS.md, the ADRs in docs/adrs/ and the code that the issue touches.",
     "2. Draft the spec in the sections of the template below. Keep it short: a reader sees the whole change in a minute.",
-    decide,
-    "4. Put in Open only narrow picks that do not change what gets built.",
+    "3. For each decision that the issue, the ADRs and the code do not settle, call ask_question with options and your recommendation.",
+    `4. Put in Open only narrow picks that do not change what gets built. ${RECORD_BAR}`,
     "5. If no open question above stops the spec, call write_spec with the spec. The session ends after this call.",
     "",
     "Template:",
@@ -80,11 +66,7 @@ function scopingPrompt(issue: LinearIssue, mode: RunMode, answers: Question[], o
   ].join("\n");
 }
 
-function implementationPrompt(issue: LinearIssue, mode: RunMode): string {
-  const decide =
-    mode === "interactive"
-      ? "2. If the plan needs a decision that the spec does not cover, call hand_back. Do not guess."
-      : `2. ${RECORD_STEP}`;
+function implementationPrompt(issue: LinearIssue): string {
   return [
     "Implement this issue in this worktree. Keep to the spec.",
     "",
@@ -92,7 +74,9 @@ function implementationPrompt(issue: LinearIssue, mode: RunMode): string {
     "",
     "Steps:",
     "1. Read the spec. Write a short plan.",
-    decide,
+    "2. Call ask_question only when a decision stops you: it changes what you build, and the spec, the code and the conventions do not settle it. For other choices, take the conventional option and go on.",
+    `   ${RECORD_BAR}`,
+    "   If the spec does not cover the work at all, call hand_back. Say what is missing.",
     "3. Install the dependencies if they are missing. For Watch Tower work, run `pnpm install` in `watchtower/`.",
     "4. Make the change. Add tests for it.",
     "5. Run the tests. Fix what fails.",

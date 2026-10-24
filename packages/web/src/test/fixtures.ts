@@ -44,7 +44,6 @@ export function run(overrides: Partial<Run> = {}): Run {
     id: "r1",
     issue: "WT-12",
     kind: "scoping",
-    mode: "autonomous",
     status: "queued",
     sessionId: null,
     worktree: null,

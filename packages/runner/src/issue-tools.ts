@@ -1,5 +1,5 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import type { Client, Question, RunMode } from "@watchtower/contract";
+import type { Client, Question } from "@watchtower/contract";
 import { z } from "zod";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
@@ -9,7 +9,6 @@ export type RunContext = {
   id: string;
   branch: string;
   worktree: string;
-  mode: RunMode;
 };
 
 export type IssueToolContext = {
@@ -91,22 +90,20 @@ export function createIssueTools(ctx: IssueToolContext, run: Run) {
     ),
   ];
 
-  if (r.mode === "interactive") {
-    tools.push(
-      tool(
-        HAND_BACK,
-        "Hand the issue back to Scoping when the spec does not cover a decision. Say what is missing. The session ends after this call.",
-        { gap: z.string().min(1) },
-        ({ gap }) =>
-          run(async () => {
-            await linear.comment(issue, `${HAND_BACK_PREFIX}${gap}`);
-            await linear.setStatus(issue, "Scoping");
-            handedBack = true;
-            return { status: "handed back to Scoping" };
-          }),
-      ),
-    );
-  }
+  tools.push(
+    tool(
+      HAND_BACK,
+      "Hand the issue back to Scoping when the spec does not cover the work. Say what is missing. The session ends after this call.",
+      { gap: z.string().min(1) },
+      ({ gap }) =>
+        run(async () => {
+          await linear.comment(issue, `${HAND_BACK_PREFIX}${gap}`);
+          await linear.setStatus(issue, "Scoping");
+          handedBack = true;
+          return { status: "handed back to Scoping" };
+        }),
+    ),
+  );
 
   return { tools, handedBack: () => handedBack };
 }

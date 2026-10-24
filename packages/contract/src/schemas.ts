@@ -109,7 +109,7 @@ export const CreateQuestion = z
     path: ["options"],
   });
 
-// A decision the agent took in autonomous mode without asking. Stored as an answered question.
+// A decision the agent took without asking. Stored as an answered question.
 export const RecordDecision = z
   .object({
     sessionId: Id,
@@ -244,7 +244,6 @@ export const Wakeup = z.object({
 // A run is one request to work on a Linear issue. The web app creates it. The runner claims it,
 // starts a session and reports back on the run.
 export const RunKind = z.enum(["scoping", "implementation"]);
-export const RunMode = z.enum(["interactive", "autonomous"]);
 export const RunStatus = z.enum(["queued", "running", "done", "failed"]);
 
 export const Run = z.object({
@@ -252,8 +251,6 @@ export const Run = z.object({
   issue: IssueKey,
   // Null: the runner picks the kind from the Linear status of the issue.
   kind: RunKind.nullable(),
-  // Null: the runner picks the mode from the kind. Scoping is interactive, implementation autonomous.
-  mode: RunMode.nullable(),
   status: RunStatus,
   sessionId: Id.nullable(),
   worktree: z.string().nullable(),
@@ -269,13 +266,11 @@ export const Run = z.object({
 export const CreateRun = z.object({
   issue: IssueKey,
   kind: RunKind.nullable().default(null),
-  mode: RunMode.nullable().default(null),
 });
 
 export const UpdateRun = z
   .object({
     status: RunStatus,
-    mode: RunMode,
     sessionId: Id.nullable(),
     worktree: z.string().nullable(),
     branch: z.string().nullable(),
@@ -318,7 +313,6 @@ export type Wakeup = z.infer<typeof Wakeup>;
 export type WakeupReason = z.infer<typeof WakeupReason>;
 export type Run = z.infer<typeof Run>;
 export type RunKind = z.infer<typeof RunKind>;
-export type RunMode = z.infer<typeof RunMode>;
 export type RunStatus = z.infer<typeof RunStatus>;
 export type CreateRun = z.input<typeof CreateRun>;
 export type UpdateRun = z.input<typeof UpdateRun>;

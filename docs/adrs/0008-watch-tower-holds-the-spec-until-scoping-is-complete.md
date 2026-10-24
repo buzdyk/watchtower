@@ -15,9 +15,8 @@ not complete.
 
 - During scoping, Watch Tower holds the spec draft and the chat. Linear becomes the source of
   truth for the spec when the user clicks "Scoping complete".
-- Interactive scoping: the agent saves the draft in Watch Tower. The runner writes the draft to
-  Linear on "Scoping complete". This publish makes no model call.
-- Autonomous scoping: the runner writes the draft to Linear when the agent saves it.
+- The agent saves the draft in Watch Tower. The runner writes the draft to Linear on "Scoping
+  complete". This publish makes no model call.
 - The chat and `ask_question` both stay. Every question and answer of a scoping session is a
   question in Watch Tower, with a status: open, answered or dropped.
 - A decision that the chat settles is recorded as an answered question. Thus the decision log
@@ -37,8 +36,8 @@ not complete.
 
 - Watch Tower will need a store for spec drafts, per issue of an epic, and a scoping page with a
   "Scoping complete" action.
-- Linear shows no spec draft of an interactive session. An issue in Scoping has the spec of
-  the last publish, or no spec.
+- Linear shows no spec draft of a scoping session. An issue in Scoping has the spec of the
+  last publish, or no spec.
 - A change in Linear to an issue of the epic during a session blocks the publish.
 - Hand scoping needs the standalone MCP server (WT-26).
 - A change to who writes the spec to Linear, or when, needs a new ADR.

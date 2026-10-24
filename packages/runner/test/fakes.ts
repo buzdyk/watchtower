@@ -89,7 +89,6 @@ export function run(over: Partial<Run> = {}): Run {
     id: "run1",
     issue: "WT-12",
     kind: null,
-    mode: "autonomous",
     status: "running",
     sessionId: null,
     worktree: null,

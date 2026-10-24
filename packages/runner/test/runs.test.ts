@@ -173,7 +173,7 @@ describe("claim", () => {
       });
       yield result();
     };
-    const first = setup({ script: asks, queue: [run({ mode: "interactive" })] });
+    const first = setup({ script: asks, queue: [run()] });
     await first.runner.claim();
     await first.runner.idle();
     expect(first.runUpdates()).toHaveLength(1);
@@ -182,7 +182,7 @@ describe("claim", () => {
     const second = setup({ queue: [] });
     second.fake.runs.list.mockResolvedValueOnce([
       run({ id: "other", sessionId: "s9" }),
-      run({ sessionId: "s1", mode: "interactive" }),
+      run({ sessionId: "s1" }),
     ]);
     second.fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await second.runner.poll();
@@ -257,7 +257,6 @@ describe("implementation sessions", () => {
     expect(options.allowedTools).toEqual(
       expect.arrayContaining(["Edit", "Write", "Bash", "mcp__watchtower__open_pr", "mcp__watchtower__comment"]),
     );
-    expect(options.allowedTools).not.toContain("mcp__watchtower__hand_back");
     expect(options.permissionMode).toBe("bypassPermissions");
     expect(options.allowDangerouslySkipPermissions).toBe(true);
     expect(options.env).toEqual({ PATH: "/bin", HOME: "/home/greg" });
@@ -272,46 +271,39 @@ describe("implementation sessions", () => {
   });
 
   it("get the implementation prompt with the steps", async () => {
-    const { runner, calls } = setup({ queue: [run({ mode: "interactive" })] });
+    const { runner, calls } = setup({ queue: [run()] });
     await runner.claim();
     await runner.idle();
     const prompt = calls[0]!.prompt;
     expect(prompt).toContain("Issue: WT-12 Store the runs");
     expect(prompt).toContain("Keep each run in SQLite.");
     expect(prompt).toContain("call hand_back");
+    expect(prompt).toContain("Call ask_question only when a decision stops you");
+    expect(prompt).toContain("take the conventional option and go on");
+    expect(prompt).toContain("Call record_decision for a choice that you took without asking only when it departs from the spec");
+    expect(prompt).toContain("Do not record small choices.");
     expect(prompt).toContain("Do not push.");
     expect(prompt).toContain("Call open_pr");
   });
 
-  it("in an autonomous run, get record_decision in place of ask_question and hand_back", async () => {
+  it("get ask_question, record_decision and hand_back", async () => {
     const { runner, calls } = setup();
     await runner.claim();
     await runner.idle();
-    const { prompt, options } = calls[0]!;
-    expect(prompt).toContain("do not stop to ask. Call record_decision");
-    expect(prompt).not.toContain("hand_back");
-    expect(prompt).not.toContain("ask_question");
-    const append = (options.systemPrompt as { append: string }).append;
-    expect(append).toContain("record_decision");
-    expect(append).not.toContain("ask_question");
-    expect(options.allowedTools).toContain("mcp__watchtower__record_decision");
-    expect(options.allowedTools).not.toContain("mcp__watchtower__ask_question");
-    expect(options.allowedTools).not.toContain("mcp__watchtower__hand_back");
-  });
-
-  it("in an interactive run, keep ask_question and hand_back without record_decision", async () => {
-    const { runner, calls } = setup({ queue: [run({ mode: "interactive" })] });
-    await runner.claim();
-    await runner.idle();
     const { options } = calls[0]!;
-    expect((options.systemPrompt as { append: string }).append).toContain("call ask_question");
+    const append = (options.systemPrompt as { append: string }).append;
+    expect(append).toContain("call ask_question");
+    expect(append).toContain("Call record_decision");
     expect(options.allowedTools).toEqual(
-      expect.arrayContaining(["mcp__watchtower__ask_question", "mcp__watchtower__hand_back"]),
+      expect.arrayContaining([
+        "mcp__watchtower__ask_question",
+        "mcp__watchtower__record_decision",
+        "mcp__watchtower__hand_back",
+      ]),
     );
-    expect(options.allowedTools).not.toContain("mcp__watchtower__record_decision");
   });
 
-  it("record a decision in an autonomous run and put it in the PR body", async () => {
+  it("record a decision and put it in the PR body", async () => {
     const { fake, runner, github, runUpdates } = setup({
       script: async function* ({ call }) {
         yield init("sdk-1");
@@ -354,7 +346,7 @@ describe("implementation sessions", () => {
   it("end done after hand_back, with the run done", async () => {
     let hookOutput: unknown;
     const { fake, runner, linear, runUpdates } = setup({
-      queue: [run({ mode: "interactive" })],
+      queue: [run()],
       script: async function* ({ options, call }) {
         yield init("sdk-1");
         await call("hand_back", { gap: "No store chosen." });
@@ -392,7 +384,7 @@ describe("implementation sessions", () => {
       session({ kind: "implementation", status: "waiting", sdkSessionId: "sdk-1", worktree: "/wt" }),
     );
     fake.runs.list.mockResolvedValueOnce([
-      run({ sessionId: "s1", branch: "greg/wt-12", worktree: "/wt", mode: "interactive" }),
+      run({ sessionId: "s1", branch: "greg/wt-12", worktree: "/wt" }),
     ]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
@@ -402,40 +394,13 @@ describe("implementation sessions", () => {
   });
 });
 
-describe("mode from the kind", () => {
-  it("makes a run without a mode on a Todo issue autonomous and stores the mode", async () => {
-    const { runner, calls, runUpdates } = setup({ queue: [run({ mode: null })] });
-    await runner.claim();
-    await runner.idle();
-    expect(runUpdates()[0]).toEqual(["run1", { mode: "autonomous" }]);
-    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__record_decision");
-  });
-
-  it("makes a run without a mode on a Scoping issue interactive and stores the mode", async () => {
-    const { runner, calls, runUpdates } = setup({ found: issue({ status: "Scoping" }), queue: [run({ mode: null })] });
-    await runner.claim();
-    await runner.idle();
-    expect(runUpdates()[0]).toEqual(["run1", { mode: "interactive" }]);
-    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__ask_question");
-    expect(calls[0]!.prompt).toContain("call ask_question");
-  });
-
-  it("keeps the mode of a run that has one", async () => {
-    const { runner, calls, runUpdates } = setup({ found: issue({ status: "Scoping" }) });
-    await runner.claim();
-    await runner.idle();
-    expect(runUpdates()).not.toContainEqual(["run1", expect.objectContaining({ mode: expect.anything() })]);
-    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__record_decision");
-  });
-});
-
 const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
 
 describe("scoping sessions", () => {
   it("run in the repo root without a worktree or a branch, and keep the status", async () => {
     const { fake, runner, calls, linear, worktrees, runUpdates } = setup({
       found: issue({ status: "Scoping" }),
-      queue: [run({ mode: null })],
+      queue: [run()],
     });
     await runner.claim();
     await runner.idle();
@@ -444,7 +409,6 @@ describe("scoping sessions", () => {
     expect(fake.sessions.create).toHaveBeenCalledWith({ issue: "WT-12", kind: "scoping", worktree: "/repo" });
     expect(calls[0]!.options.cwd).toBe("/repo");
     expect(runUpdates()).toEqual([
-      ["run1", { mode: "interactive" }],
       ["run1", { sessionId: "s1", worktree: null, branch: null }],
       ["run1", { status: "done" }],
     ]);
@@ -453,7 +417,7 @@ describe("scoping sessions", () => {
   it("get only the read-only tools and write_spec, with the default permissions and no secrets in the env", async () => {
     const { runner, calls } = setup({
       found: issue({ status: "Scoping" }),
-      queue: [run({ mode: "interactive" })],
+      queue: [run()],
       env: { LINEAR_TOKEN: "x", PATH: "/bin" },
     });
     await runner.claim();
@@ -470,7 +434,7 @@ describe("scoping sessions", () => {
   });
 
   it("get the scoping prompt with the steps and the template", async () => {
-    const { runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run({ mode: "interactive" })] });
+    const { runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run()] });
     await runner.claim();
     await runner.idle();
     const prompt = calls[0]!.prompt;
@@ -481,12 +445,12 @@ describe("scoping sessions", () => {
     expect(prompt).toContain(
       "5. If no open question above stops the spec, call write_spec with the spec. The session ends after this call.",
     );
-    expect(prompt).not.toContain("record_decision");
+    expect(prompt).toContain("Call record_decision for a choice that you took without asking only when it departs from the spec");
     for (const heading of ["## What", "## Contract", "## Scope", "## Done when", "## Open"]) expect(prompt).toContain(heading);
   });
 
   it("get the answered questions of the issue that have no session in the prompt", async () => {
-    const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run({ mode: "interactive" })] });
+    const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run()] });
     fake.questions.list.mockResolvedValueOnce([
       question({ id: "q3", sessionId: null, question: "Which port?", answer: { ...question().answer!, optionKey: null, text: "Use 8100." } }),
       question({ id: "q2", sessionId: "s9", question: "Asked by a session?" }),
@@ -510,7 +474,7 @@ describe("scoping sessions", () => {
   });
 
   it("get no answers section when the issue has no answered questions without a session", async () => {
-    const { runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run({ mode: "interactive" })] });
+    const { runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run()] });
     await runner.claim();
     await runner.idle();
     expect(calls[0]!.prompt).not.toContain("Answered questions on this issue");
@@ -571,22 +535,20 @@ describe("scoping sessions", () => {
     expect(calls[0]!.prompt).not.toContain("Open questions on this issue");
   });
 
-  it("get record_decision and the no-questions prompt in an autonomous run", async () => {
+  it("get ask_question and record_decision", async () => {
     const { runner, calls } = setup({ found: issue({ status: "Scoping" }) });
     await runner.claim();
     await runner.idle();
-    const { prompt, options } = calls[0]!;
-    expect(prompt).toContain("do not stop to ask. Call record_decision");
-    expect(prompt).not.toContain("ask_question");
-    expect(options.allowedTools).toContain("mcp__watchtower__record_decision");
-    expect(options.allowedTools).not.toContain("mcp__watchtower__ask_question");
+    expect(calls[0]!.options.allowedTools).toEqual(
+      expect.arrayContaining(["mcp__watchtower__ask_question", "mcp__watchtower__record_decision"]),
+    );
   });
 
   it("end done after write_spec, with the spec in Linear, the issue in Todo and the run done", async () => {
     let hookOutput: unknown;
     const { fake, runner, linear, runUpdates } = setup({
       found: issue({ status: "Scoping" }),
-      queue: [run({ mode: null })],
+      queue: [run()],
       script: async function* ({ options, call }) {
         yield init("sdk-1");
         await call("write_spec", { spec });
@@ -609,7 +571,7 @@ describe("scoping sessions", () => {
     let hookOutput: unknown;
     const { runner, linear } = setup({
       found: issue({ status: "Scoping" }),
-      queue: [run({ mode: null })],
+      queue: [run()],
       script: async function* ({ options, call }) {
         yield init("sdk-1");
         const res = await call("write_spec", { spec: "## What\nStore runs." });
@@ -630,7 +592,7 @@ describe("scoping sessions", () => {
     fake.sessions.get.mockResolvedValueOnce(
       session({ kind: "scoping", status: "waiting", sdkSessionId: "sdk-1", worktree: "/repo" }),
     );
-    fake.runs.list.mockResolvedValueOnce([run({ sessionId: "s1", mode: "interactive" })]);
+    fake.runs.list.mockResolvedValueOnce([run({ sessionId: "s1" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
     await runner.idle();
@@ -664,7 +626,7 @@ describe("Linear access", () => {
   }
 
   it.each([
-    ["scoping", { found: issue({ status: "Scoping" }), queue: [run({ mode: "interactive" })] }],
+    ["scoping", { found: issue({ status: "Scoping" }), queue: [run()] }],
     ["implementation", {}],
   ])("gives each %s session the Linear proxy in the runner process, without the token", async (_kind, over) => {
     const { linearMcp, tokens } = fakeLinearMcp();

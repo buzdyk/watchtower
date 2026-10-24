@@ -4,7 +4,7 @@ import {
   type Options,
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { Client, Question, Run, RunKind, RunMode, Session, SessionKind, Wakeup } from "@watchtower/contract";
+import type { Client, Question, Run, RunKind, Session, SessionKind, Wakeup } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
@@ -50,8 +50,8 @@ export type StartInput = {
   run?: SessionRun;
 };
 
-// What the runner knows about the run of a session. The mode is null on a run that the runner did not resolve.
-type SessionRun = { id: string; branch: string | null; worktree: string | null; mode: RunMode | null };
+// What the runner knows about the run of a session.
+type SessionRun = { id: string; branch: string | null; worktree: string | null };
 
 export type Outcome = "done" | "waiting" | "failed";
 
@@ -63,11 +63,6 @@ const KIND_FOR_STATUS: Record<string, RunKind> = {
   Scoping: "scoping",
   Todo: "implementation",
 };
-
-// The mode of a run without a mode.
-export function modeForKind(kind: SessionKind): RunMode {
-  return kind === "scoping" ? "interactive" : "autonomous";
-}
 
 export function createRunner({
   client,
@@ -112,20 +107,18 @@ export function createRunner({
           `${issue.key} has status ${issue.status || "unknown"}. Only Scoping and Todo give a run kind. Choose the kind for the run.`,
         );
       }
-      const mode = r.mode ?? modeForKind(kind);
-      if (!r.mode) await client.runs.update(r.id, { mode });
       const { answered, open } =
         kind === "scoping" ? await questionsWithoutSession(issue.key) : { answered: [], open: [] };
-      const prompt = issuePrompt(kind, issue, mode, answered, open);
+      const prompt = issuePrompt(kind, issue, answered, open);
       if (kind === "scoping") {
         const cwd = worktrees.root;
-        const run = { id: r.id, branch: null, worktree: null, mode };
+        const run = { id: r.id, branch: null, worktree: null };
         await startSession({ issue: issue.key, kind, prompt, cwd, run });
         return;
       }
       const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
       if (issue.status !== "In Progress") await linear.setStatus(issue.key, "In Progress");
-      const run = { id: r.id, branch: issue.branch, worktree: cwd, mode };
+      const run = { id: r.id, branch: issue.branch, worktree: cwd };
       await startSession({ issue: issue.key, kind, prompt, cwd, run });
     } catch (err) {
       await client.runs.update(r.id, { status: "failed", error: message(err) });
@@ -174,21 +167,17 @@ export function createRunner({
     if (known) return known;
     const found = (await client.runs.list()).find((r) => r.sessionId === sessionId && r.status === "running");
     if (!found) return undefined;
-    const r = { id: found.id, branch: found.branch, worktree: found.worktree, mode: found.mode };
+    const r = { id: found.id, branch: found.branch, worktree: found.worktree };
     sessionRuns.set(sessionId, r);
     return r;
   }
 
   // The issue tools need an implementation session with a run, a branch and a worktree.
-  function workFor(
-    session: Session,
-    r: SessionRun | undefined,
-    mode: RunMode,
-  ): Parameters<typeof toolset>[0]["work"] {
+  function workFor(session: Session, r: SessionRun | undefined): Parameters<typeof toolset>[0]["work"] {
     if (session.kind !== "implementation") return undefined;
     if (!r?.branch || !r.worktree) return undefined;
     return {
-      run: { id: r.id, branch: r.branch, worktree: r.worktree, mode },
+      run: { id: r.id, branch: r.branch, worktree: r.worktree },
       linear,
       github,
       base: prBase,
@@ -246,16 +235,13 @@ export function createRunner({
     onStart?: () => Promise<unknown>,
   ): Promise<{ outcome: Outcome; error: string | null }> {
     const r = await runOf(session.id);
-    // A session without a run is interactive.
-    const mode = r ? (r.mode ?? modeForKind(session.kind)) : "interactive";
     const scoping = session.kind === "scoping";
     const tools = toolset({
       client,
       sessionId: session.id,
       issue: session.issue,
       linear,
-      mode,
-      work: workFor(session, r, mode),
+      work: workFor(session, r),
       ...(scoping ? { scoping: { linear } } : {}),
     });
     const abortController = new AbortController();
@@ -309,7 +295,7 @@ export function createRunner({
           : {}),
         // A scoping session reads the repo and writes only to Linear.
         ...(scoping ? { tools: BASE_TOOLS } : {}),
-        systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(mode, withLinear) },
+        systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(withLinear) },
         hooks: {
           PreToolUse: [{ hooks: [pushGate(cwd)] }],
           PostToolUse: [

@@ -66,7 +66,6 @@ export function RunCard({ run, chatLink = true, session, decisions }: RunCardPro
       <p className="card-meta">
         <IssueLink issue={run.issue} />
         <span>{kind}</span>
-        <span>{run.mode ?? "from kind"}</span>
         <span className={`badge badge-${run.status}`}>{run.status}</span>
       </p>
       {session?.summary && <p className="summary">{session.summary}</p>}

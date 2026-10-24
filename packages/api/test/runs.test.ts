@@ -12,7 +12,6 @@ describe("runs", () => {
     expect(body).toMatchObject({
       issue: "WT-1",
       kind: null,
-      mode: null,
       status: "queued",
       sessionId: null,
       worktree: null,
@@ -24,15 +23,23 @@ describe("runs", () => {
     expect(body.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(body.updatedAt).toBe(body.createdAt);
 
-    const run = await client.runs.create({ issue: "WT-2", kind: "scoping", mode: "interactive" });
-    expect(run).toMatchObject({ kind: "scoping", mode: "interactive" });
+    const run = await client.runs.create({ issue: "WT-2", kind: "scoping" });
+    expect(run).toMatchObject({ kind: "scoping" });
+    expect(run).not.toHaveProperty("mode");
+  });
+
+  it("ignores the mode that an older client sends", async () => {
+    const { call } = setup();
+    const { status, body } = await call("POST", "/runs", { issue: "WT-1", mode: "autonomous" });
+    expect(status).toBe(201);
+    expect(body).not.toHaveProperty("mode");
   });
 
   it("returns 400 with issues for an invalid body", async () => {
     const { call } = setup();
-    const { status, body } = await call("POST", "/runs", { issue: "nope", kind: "review", mode: "x" });
+    const { status, body } = await call("POST", "/runs", { issue: "nope", kind: "review" });
     expect(status).toBe(400);
-    expect(body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["issue", "kind", "mode"]);
+    expect(body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["issue", "kind"]);
   });
 
   it("lists newest first, filters by issue and gets one run", async () => {
@@ -129,15 +136,6 @@ describe("runs", () => {
     });
     expect(done).toMatchObject({ status: "done", prUrl: "https://github.com/buzdyk/rental-ledger/pull/9" });
     expect(done.branch).toBe("wt-1-build-it");
-  });
-
-  it("sets the mode that the runner picks", async () => {
-    const { client } = setup();
-    const run = await client.runs.create({ issue: "WT-1" });
-    expect(run.mode).toBeNull();
-    const updated = await client.runs.update(run.id, { mode: "interactive" });
-    expect(updated.mode).toBe("interactive");
-    expect((await client.runs.get(run.id)).mode).toBe("interactive");
   });
 
   it("rejects an unknown session and an invalid update", async () => {

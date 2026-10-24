@@ -4,9 +4,9 @@ import { prTitle } from "../src/issue-tools.ts";
 import { createToolset } from "../src/tools.ts";
 import { fakeClient, fakeGitHub, fakeLinear, question } from "./fakes.ts";
 
-function setup(mode?: "interactive" | "autonomous") {
+function setup() {
   const { fake, client } = fakeClient();
-  const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12", mode });
+  const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12" });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
   return { fake, toolset, call };
@@ -117,16 +117,14 @@ const decision = {
 };
 
 describe("record_decision", () => {
-  it("replaces ask_question in autonomous mode only", () => {
-    const names = (mode?: "interactive" | "autonomous") => setup(mode).toolset.tools.map((t) => t.name);
-    expect(names()).toContain("ask_question");
-    expect(names()).not.toContain("record_decision");
-    expect(names("autonomous")).toContain("record_decision");
-    expect(names("autonomous")).not.toContain("ask_question");
+  it("is in every toolset, next to ask_question", () => {
+    const names = setup().toolset.tools.map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(["ask_question", "record_decision"]));
+    expect(issueSetup().names).toEqual(expect.arrayContaining(["ask_question", "record_decision"]));
   });
 
   it("records with the runner's session ID and issue, and does not end the turn", async () => {
-    const { fake, toolset, call } = setup("autonomous");
+    const { fake, toolset, call } = setup();
     const shape = Object.keys(toolset.tools.find((t) => t.name === "record_decision")!.inputSchema);
     expect(shape).not.toContain("sessionId");
     expect(shape).not.toContain("issue");
@@ -139,7 +137,7 @@ describe("record_decision", () => {
   });
 
   it("rejects a pick that is not an option without an API call", async () => {
-    const { fake, call } = setup("autonomous");
+    const { fake, call } = setup();
     const res = await call("record_decision", { ...decision, pick: "z" });
     expect(res.isError).toBe(true);
     expect(fake.questions.record).not.toHaveBeenCalled();
@@ -148,7 +146,7 @@ describe("record_decision", () => {
   it("logs the decision as a Linear comment on the issue", async () => {
     const { client } = fakeClient();
     const linear = fakeLinear();
-    const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12", mode: "autonomous", linear });
+    const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12", linear });
     const res = await toolset.tools.find((t) => t.name === "record_decision")!.handler(decision, {});
     expect(text(res)).toContain('"recorded"');
     expect(linear.comment).toHaveBeenCalledWith(
@@ -161,7 +159,7 @@ describe("record_decision", () => {
     const { fake, client } = fakeClient();
     const linear = fakeLinear();
     linear.comment.mockRejectedValueOnce(new Error("Linear is down"));
-    const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12", mode: "autonomous", linear });
+    const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12", linear });
     const res = await toolset.tools.find((t) => t.name === "record_decision")!.handler(decision, {});
     expect(res.isError).toBeUndefined();
     expect(text(res)).toContain("recorded, the Linear comment failed");
@@ -169,16 +167,15 @@ describe("record_decision", () => {
   });
 });
 
-function issueSetup(mode: "interactive" | "autonomous" = "interactive") {
+function issueSetup() {
   const { fake, client } = fakeClient();
   const linear = fakeLinear();
   const github = fakeGitHub();
-  const run = { id: "run1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12", mode };
+  const run = { id: "run1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12" };
   const toolset = createToolset({
     client,
     sessionId: "s1",
     issue: "WT-12",
-    mode,
     work: { run, linear, github, base: "main" },
   });
   const call = (name: string, args: Record<string, unknown>) =>
@@ -193,11 +190,6 @@ describe("issue tools", () => {
   it("are only in a toolset with a run", () => {
     expect(setup().toolset.tools.map((t) => t.name)).not.toContain("open_pr");
     expect(issueSetup().names).toEqual(expect.arrayContaining(["open_pr", "comment", "hand_back"]));
-  });
-
-  it("give hand_back only to an interactive run", () => {
-    expect(issueSetup("autonomous").names).not.toContain("hand_back");
-    expect(issueSetup("autonomous").names).toContain("open_pr");
   });
 
   it("take only the model's text, not the run fields", () => {
@@ -227,7 +219,7 @@ describe("issue tools", () => {
   });
 
   it("open_pr lists the decisions this session took without asking, oldest first", async () => {
-    const { fake, github, call } = issueSetup("autonomous");
+    const { fake, github, call } = issueSetup();
     const agent = (id: string, q: string, optionKey: string, sessionId: string | null = "s1") =>
       question({
         id,

@@ -16,41 +16,30 @@ const start = () => screen.getByRole("button", { name: "Start run" });
 describe("runs form", () => {
   it("trims and upper-cases the key, sends the run, clears the key and shows the run at once", async () => {
     const user = userEvent.setup();
-    const created = run({ id: "r9", issue: "WT-40", kind: null, mode: "interactive" });
+    const created = run({ id: "r9", issue: "WT-40", kind: null });
     const client = fakeClient({ createRun: async () => created });
     renderApp(client, "/runs");
     await screen.findByText("No runs yet.");
 
     await user.type(keyField(), "  wt-40 ");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Mode" }), "Interactive");
     expect(screen.getByRole("combobox", { name: "Kind" })).toHaveDisplayValue("From status");
     await user.click(start());
 
-    expect(client.runs.create).toHaveBeenCalledWith({ issue: "WT-40", kind: null, mode: "interactive" });
+    expect(client.runs.create).toHaveBeenCalledWith({ issue: "WT-40", kind: null });
     expect(await screen.findByRole("article", { name: "WT-40 from status" })).toBeInTheDocument();
     expect(keyField()).toHaveValue("");
     expect(client.runs.list).toHaveBeenCalledTimes(1);
   });
 
-  it("sends the autonomous mode when chosen", async () => {
+  it("sends the chosen kind, with no mode to choose", async () => {
     const user = userEvent.setup();
     const client = fakeClient({ createRun: async () => run() });
     renderApp(client, "/runs");
     await user.type(keyField(), "WT-12");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Mode" }), "Autonomous");
-    await user.click(start());
-    expect(client.runs.create).toHaveBeenCalledWith({ issue: "WT-12", kind: null, mode: "autonomous" });
-  });
-
-  it("sends the chosen kind with the mode from the kind by default", async () => {
-    const user = userEvent.setup();
-    const client = fakeClient({ createRun: async () => run() });
-    renderApp(client, "/runs");
-    await user.type(keyField(), "WT-12");
-    expect(screen.getByRole("combobox", { name: "Mode" })).toHaveDisplayValue("From kind");
+    expect(screen.queryByRole("combobox", { name: "Mode" })).not.toBeInTheDocument();
     await user.selectOptions(screen.getByRole("combobox", { name: "Kind" }), "Implementation");
     await user.click(start());
-    expect(client.runs.create).toHaveBeenCalledWith({ issue: "WT-12", kind: "implementation", mode: null });
+    expect(client.runs.create).toHaveBeenCalledWith({ issue: "WT-12", kind: "implementation" });
   });
 
   it("shows the message next to an invalid key and sends nothing", async () => {
@@ -87,7 +76,7 @@ describe("runs list", () => {
     renderApp(
       fakeClient({
         runs: async () => [
-          run({ id: "q", issue: "WT-1", mode: null, createdAt: minutesAgo(2) }),
+          run({ id: "q", issue: "WT-1", createdAt: minutesAgo(2) }),
           run({
             id: "r",
             issue: "WT-2",
@@ -101,7 +90,6 @@ describe("runs list", () => {
             id: "d",
             issue: "WT-3",
             kind: null,
-            mode: "interactive",
             status: "done",
             sessionId: "s8",
             prUrl: "https://github.com/acme/repo/pull/5",
@@ -133,8 +121,6 @@ describe("runs list", () => {
     const [queued, running, done, failed] = cards as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
 
     expect(within(queued).getByText("queued")).toBeInTheDocument();
-    expect(within(queued).getByText("from kind")).toBeInTheDocument();
-    expect(within(running).getByText("autonomous")).toBeInTheDocument();
     expect(within(queued).getByText(/^Queued for 2m/)).toBeInTheDocument();
     expect(within(queued).getByRole("link", { name: "WT-1" })).toHaveAttribute(
       "href",
@@ -145,7 +131,6 @@ describe("runs list", () => {
     expect(within(running).getByText(/^Running for 3m/)).toBeInTheDocument();
 
     expect(within(done).getByText("done")).toBeInTheDocument();
-    expect(within(done).getByText("interactive")).toBeInTheDocument();
     expect(within(done).getByText("Ran for 42m 0s")).toBeInTheDocument();
     const pr = within(done).getByRole("link", { name: "Pull request" });
     expect(pr).toHaveAttribute("href", "https://github.com/acme/repo/pull/5");

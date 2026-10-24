@@ -8,7 +8,6 @@ import {
   Id,
   RecordDecision,
   type Client,
-  type RunMode,
 } from "@watchtower/contract";
 import type { z } from "zod";
 import { decisionComment } from "./activity.ts";
@@ -22,8 +21,6 @@ export type ToolContext = {
   issue: string;
   // Gets a comment for each recorded decision.
   linear?: LinearPort;
-  // Autonomous: record_decision in place of ask_question. Interactive is the default.
-  mode?: RunMode;
   // Only an implementation session with a run gets the issue tools.
   work?: Omit<IssueToolContext, "client" | "issue" | "sessionId">;
   // Only a scoping session gets write_spec.
@@ -56,7 +53,6 @@ export function createToolset({
   sessionId,
   issue,
   linear,
-  mode = "interactive",
   work,
   scoping,
 }: ToolContext): Toolset {
@@ -91,7 +87,8 @@ export function createToolset({
   );
 
   const tools: SdkMcpToolDefinition<any>[] = [
-    mode === "autonomous" ? recordDecision : askQuestion,
+    askQuestion,
+    recordDecision,
     tool(
       "open_review",
       "Open a review round on a PR at a pinned head sha. You are the reviewer.",

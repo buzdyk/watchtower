@@ -36,6 +36,13 @@
       "when": 1792824136693,
       "tag": "0004_question_session_nullable",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1792833391510,
+      "tag": "0005_drop_run_mode",
+      "breakpoints": true
     }
   ]
 }

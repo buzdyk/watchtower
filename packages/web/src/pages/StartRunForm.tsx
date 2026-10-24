@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from "react";
-import { IssueKey, type Run, type RunKind, type RunMode } from "@watchtower/contract";
+import { IssueKey, type Run, type RunKind } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 
 type Props = { onStarted: (run: Run) => void };
@@ -9,7 +9,6 @@ export function StartRunForm({ onStarted }: Props) {
   const id = useId();
   const [key, setKey] = useState("");
   const [kind, setKind] = useState<RunKind | "">("");
-  const [mode, setMode] = useState<RunMode | "">("");
   const [keyError, setKeyError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -26,7 +25,7 @@ export function StartRunForm({ onStarted }: Props) {
     setKeyError(null);
     setSending(true);
     try {
-      const run = await client.runs.create({ issue, kind: kind || null, mode: mode || null });
+      const run = await client.runs.create({ issue, kind: kind || null });
       setKey("");
       onStarted(run);
     } catch (err) {
@@ -64,14 +63,6 @@ export function StartRunForm({ onStarted }: Props) {
             <option value="">From status</option>
             <option value="scoping">Scoping</option>
             <option value="implementation">Implementation</option>
-          </select>
-        </label>
-        <label className="field">
-          <span>Mode</span>
-          <select value={mode} onChange={(e) => setMode(e.target.value as RunMode | "")}>
-            <option value="">From kind</option>
-            <option value="autonomous">Autonomous</option>
-            <option value="interactive">Interactive</option>
           </select>
         </label>
       </fieldset>
