@@ -285,6 +285,12 @@ describe("watch extractions", () => {
     expect(tab(/^Extractions/)).toHaveAccessibleName(/^Extractions\s*2\s*unfiled$/);
   });
 
+  it("marks the tab when the extractions could not load", async () => {
+    extractions(() => Promise.reject(new Error("the API is down")));
+    expect(await screen.findByRole("tab", { name: /^Extractions\s*could not load$/ })).toBeInTheDocument();
+    expect(tab(/^Extractions/)).toHaveTextContent(/^Extractions\s*!could not load$/);
+  });
+
   it("lists the extractions with their status and the issue of a filed one", async () => {
     const user = userEvent.setup();
     extractions(async () => [

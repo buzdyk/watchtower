@@ -89,6 +89,16 @@ function WatchChat({ watchId }: { watchId: string }) {
               </span>
             </>
           )}
+          {/* With no count, the tab looks the same as a watch with no unfiled extractions. */}
+          {!extractions.data && extractions.error && (
+            <>
+              {" "}
+              <span className="count count-error">
+                <span aria-hidden="true">!</span>
+                <span className="visually-hidden">could not load</span>
+              </span>
+            </>
+          )}
         </>
       ),
     },

@@ -247,6 +247,11 @@ a {
   border-radius: 999px;
 }
 
+.count-error {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
 /* Pages */
 
 .page h1 {
