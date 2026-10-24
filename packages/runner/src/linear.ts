@@ -25,6 +25,9 @@ export type ListIssuesInput = {
 };
 
 export type CreateIssueInput = {
+  // The id of the issue, a UUID v4. When Linear has an issue with this id, createIssue does not
+  // create a second issue.
+  id: string;
   team: Team;
   title: string;
   description: string;
@@ -42,6 +45,7 @@ export type LinearPort = {
   // Replaces the description of the issue with this Markdown.
   setDescription: (key: string, markdown: string) => Promise<void>;
   // Creates the issue in the workflow state of the team with this name. Returns the key of the issue.
+  // When Linear has an issue with the id, returns its key and creates no issue.
   createIssue: (input: CreateIssueInput) => Promise<string>;
 };
 
@@ -68,6 +72,35 @@ const ISSUES_QUERY = `
     }
   }
 `;
+
+// The issue with the id, and the workflow state of the team with the name.
+const CREATE_LOOKUP_QUERY = `
+  query WatchtowerCreateLookup($issue: IssueFilter!, $team: TeamFilter!, $state: WorkflowStateFilter!) {
+    issues(filter: $issue, first: 1, includeArchived: true) {
+      nodes { identifier }
+    }
+    teams(filter: $team, first: 1) {
+      nodes { id states(filter: $state, first: 1) { nodes { id } } }
+    }
+  }
+`;
+
+type CreateLookupData = {
+  issues: { nodes: { identifier: string }[] };
+  teams: { nodes: { id: string; states: { nodes: { id: string }[] } }[] };
+};
+
+// One request. The SDK createIssue gets the created issue with a second, lazy request.
+const ISSUE_CREATE_MUTATION = `
+  mutation WatchtowerIssueCreate($input: IssueCreateInput!) {
+    issueCreate(input: $input) {
+      success
+      issue { identifier }
+    }
+  }
+`;
+
+type IssueCreateData = { issueCreate: { success: boolean; issue: { identifier: string } | null } };
 
 type IssueNode = {
   identifier: string;
@@ -115,7 +148,7 @@ export function toIssue(node: IssueNode): UpsertIssue {
   };
 }
 
-// timeout: the most milliseconds for one page of listIssues.
+// timeout: the most milliseconds for one page of listIssues, and for one request of createIssue.
 export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: number } = {}): LinearPort {
   const sdk = new LinearClient({ apiKey });
 
@@ -127,26 +160,31 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
     }
   }
 
+  // One GraphQL request that stops after the timeout or when the signal aborts. what: the words
+  // for the error, for example "list the issues".
+  async function request<T>(query: string, variables: Record<string, unknown>, what: string, signal?: AbortSignal) {
+    const timeoutSignal = AbortSignal.timeout(timeout);
+    // The SDK has no signal for one request. A client for each request gets the signal.
+    const client = new LinearGraphQLClient(sdk.options.apiUrl, {
+      headers: sdk.options.headers,
+      signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
+    });
+    try {
+      return (await client.rawRequest<T, Record<string, unknown>>(query, variables)).data;
+    } catch (err) {
+      throw new Error(`Linear could not ${what}: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
   return {
     async listIssues({ teams, updatedSince, after, signal }) {
       const filter = {
         team: { key: { in: teams } },
         ...(updatedSince ? { updatedAt: { gte: updatedSince } } : {}),
       };
-      const timeoutSignal = AbortSignal.timeout(timeout);
-      // The SDK has no signal for one request. A client for each request gets the signal.
-      const client = new LinearGraphQLClient(sdk.options.apiUrl, {
-        headers: sdk.options.headers,
-        signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
-      });
-      let res;
-      try {
-        res = await client.rawRequest<IssuesData, Record<string, unknown>>(ISSUES_QUERY, { filter, after });
-      } catch (err) {
-        throw new Error(`Linear could not list the issues: ${err instanceof Error ? err.message : err}`);
-      }
-      if (!res.data) throw new Error("Linear sent no issues.");
-      const { nodes, pageInfo } = res.data.issues;
+      const data = await request<IssuesData>(ISSUES_QUERY, { filter, after }, "list the issues", signal);
+      if (!data) throw new Error("Linear sent no issues.");
+      const { nodes, pageInfo } = data.issues;
       const kept = nodes.filter((n) => !n.trashed);
       return { issues: kept.map(toIssue), next: pageInfo.hasNextPage ? pageInfo.endCursor : null };
     },
@@ -187,15 +225,24 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       if (!res.success) throw new Error(`Linear did not change the description of ${key}.`);
     },
 
-    async createIssue({ team: teamKey, title, description, status }) {
-      const teams = await sdk.teams({ filter: { key: { eq: teamKey } } });
-      const team = teams.nodes[0];
+    async createIssue({ id, team: teamKey, title, description, status }) {
+      // A retry after Linear created the issue finds it here. A failed lookup throws, so that no
+      // second issue is created.
+      const found = await request<CreateLookupData>(
+        CREATE_LOOKUP_QUERY,
+        { issue: { id: { eq: id } }, team: { key: { eq: teamKey } }, state: { name: { eq: status } } },
+        `look up the issue "${title}"`,
+      );
+      if (!found) throw new Error(`Linear sent no answer for the issue "${title}".`);
+      const existing = found.issues.nodes[0];
+      if (existing) return existing.identifier;
+      const team = found.teams.nodes[0];
       if (!team) throw new Error(`Linear has no team ${teamKey}.`);
-      const states = await team.states({ filter: { name: { eq: status } } });
-      const state = states.nodes[0];
+      const state = team.states.nodes[0];
       if (!state) throw new Error(`Linear team ${teamKey} has no status "${status}".`);
-      const res = await sdk.createIssue({ teamId: team.id, title, description, stateId: state.id });
-      const created = res.success ? await res.issue : undefined;
+      const input = { id, teamId: team.id, title, description, stateId: state.id };
+      const res = await request<IssueCreateData>(ISSUE_CREATE_MUTATION, { input }, `create the issue "${title}"`);
+      const created = res?.issueCreate.success ? res.issueCreate.issue : null;
       if (!created) throw new Error(`Linear did not create the issue "${title}" in ${teamKey}.`);
       return created.identifier;
     },

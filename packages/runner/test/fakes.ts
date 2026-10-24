@@ -117,13 +117,19 @@ export function issue(over: Partial<LinearIssue> = {}): LinearIssue {
 }
 
 export function fakeLinear(found: LinearIssue = issue()) {
+  // The issues that createIssue made, by id. Like Linear, a second call with the id makes no issue.
+  const created = new Map<string, string>();
   return {
+    created,
     listIssues: vi.fn(async (_input: ListIssuesInput): Promise<IssuePage> => ({ issues: [], next: null })),
     getIssue: vi.fn(async (_key: string) => found),
     setStatus: vi.fn(async (_key: string, _state: string) => {}),
     comment: vi.fn(async (_key: string, _body: string) => {}),
     setDescription: vi.fn(async (_key: string, _markdown: string) => {}),
-    createIssue: vi.fn(async (_input: CreateIssueInput) => "WT-200"),
+    createIssue: vi.fn(async (input: CreateIssueInput) => {
+      if (!created.has(input.id)) created.set(input.id, `WT-${200 + created.size}`);
+      return created.get(input.id)!;
+    }),
   };
 }
 

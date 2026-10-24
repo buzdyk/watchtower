@@ -377,6 +377,7 @@ describe("wakeups", () => {
     expect(fake.sessions.update).not.toHaveBeenCalled();
     expect(fake.runs.update).not.toHaveBeenCalled();
     expect(linear.createIssue).toHaveBeenCalledWith({
+      id: "e1",
       team: "NS",
       title: "Retry the sync",
       description: "It stops after one error.",
@@ -429,6 +430,27 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(linear.createIssue).toHaveBeenCalledTimes(2);
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("wk1");
+  });
+
+  it("makes one Linear issue when the link fails after Linear created the issue", async () => {
+    const { fake, runner, linear } = setup(async function* () {
+      yield result();
+    });
+    fake.extractions.link.mockRejectedValueOnce(new Error("the API is down"));
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    await runner.poll();
+    await runner.idle();
+    expect(linear.createIssue).toHaveBeenCalledTimes(2);
+    expect(linear.createIssue.mock.calls.map(([input]) => input.id)).toEqual(["e1", "e1"]);
+    expect([...linear.created.values()]).toEqual(["WT-200"]);
+    expect(fake.extractions.link.mock.calls).toEqual([
+      ["e1", { issue: "WT-200" }],
+      ["e1", { issue: "WT-200" }],
+    ]);
     expect(fake.wakeups.ack).toHaveBeenCalledWith("wk1");
   });
 

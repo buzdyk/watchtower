@@ -101,3 +101,102 @@ describe("listIssues", () => {
     await expect(createLinear("lin_api_test", { timeout: 10 }).listIssues(input)).rejects.toThrow(/timeout|timed out/i);
   });
 });
+
+describe("createIssue", () => {
+  const input = {
+    id: "0b6c2d7e-9a1f-4c3b-8e5d-2f4a6b8c0d1e",
+    team: "WT" as const,
+    title: "Retry the sync",
+    description: "It stops after one error.",
+    status: "Backlog",
+  };
+  const lookup = (issues: unknown[], states: unknown[] = [{ id: "state-backlog" }]) => ({
+    data: { issues: { nodes: issues }, teams: { nodes: [{ id: "team-wt", states: { nodes: states } }] } },
+  });
+
+  // A stand-in for Linear that sends the lookup body first, then the issueCreate body.
+  function stubLinear(...bodies: unknown[]) {
+    const requests: { query: string; variables: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(init.body as string));
+        return new Response(JSON.stringify(bodies[requests.length - 1]), {
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+    return requests;
+  }
+
+  it("creates the issue with the id in the state of the team, and returns its key", async () => {
+    const requests = stubLinear(lookup([]), {
+      data: { issueCreate: { success: true, issue: { identifier: "WT-200" } } },
+    });
+    expect(await createLinear("lin_api_test").createIssue(input)).toBe("WT-200");
+    expect(requests).toHaveLength(2);
+    expect(requests[0]!.variables).toEqual({
+      issue: { id: { eq: input.id } },
+      team: { key: { eq: "WT" } },
+      state: { name: { eq: "Backlog" } },
+    });
+    expect(requests[1]!.query).toContain("issueCreate");
+    expect(requests[1]!.variables).toEqual({
+      input: {
+        id: input.id,
+        teamId: "team-wt",
+        title: "Retry the sync",
+        description: "It stops after one error.",
+        stateId: "state-backlog",
+      },
+    });
+  });
+
+  it("returns the key of the issue with the id, and creates no issue", async () => {
+    const requests = stubLinear(lookup([{ identifier: "WT-200" }]));
+    expect(await createLinear("lin_api_test").createIssue(input)).toBe("WT-200");
+    expect(requests).toHaveLength(1);
+    expect(requests.some((r) => r.query.includes("issueCreate"))).toBe(false);
+  });
+
+  it("throws and creates no issue when the lookup fails", async () => {
+    const requests = stubLinear({ errors: [{ message: "Rate limited" }] });
+    await expect(createLinear("lin_api_test").createIssue(input)).rejects.toThrow("Linear could not look up the issue");
+    expect(requests).toHaveLength(1);
+  });
+
+  it("throws when the team has no Backlog state", async () => {
+    const requests = stubLinear(lookup([], []));
+    await expect(createLinear("lin_api_test").createIssue(input)).rejects.toThrow(
+      'Linear team WT has no status "Backlog".',
+    );
+    expect(requests).toHaveLength(1);
+  });
+
+  it("throws when Linear does not create the issue", async () => {
+    stubLinear(lookup([]), { data: { issueCreate: { success: false, issue: null } } });
+    await expect(createLinear("lin_api_test").createIssue(input)).rejects.toThrow("Linear did not create the issue");
+  });
+
+  it.each([
+    ["the lookup", 0],
+    ["the issueCreate", 1],
+  ])("stops %s request when the timeout passes", async (_name, hung) => {
+    let sent = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: RequestInit) => {
+        if (sent++ < hung) {
+          return Promise.resolve(new Response(JSON.stringify(lookup([])), { headers: { "Content-Type": "application/json" } }));
+        }
+        return new Promise<Response>((_, reject) =>
+          init.signal!.addEventListener("abort", () => reject(init.signal!.reason)),
+        );
+      }),
+    );
+    await expect(createLinear("lin_api_test", { timeout: 10 }).createIssue(input)).rejects.toThrow(
+      /timeout|timed out/i,
+    );
+    expect(sent).toBe(hung + 1);
+  });
+});

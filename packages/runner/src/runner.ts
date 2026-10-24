@@ -211,7 +211,10 @@ export function createRunner({
     const extraction = await client.extractions.get(wakeup.refId);
     // A filed extraction: the runner stopped after the link and before the ack.
     if (extraction.status === "unfiled") {
+      // The issue gets the id of the extraction. A retry after Linear created the issue gets the
+      // same issue, not a second one.
       const key = await linear.createIssue({
+        id: extraction.id,
         team: extraction.team,
         title: extraction.title,
         description: extraction.body,
