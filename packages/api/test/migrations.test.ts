@@ -6,6 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { createClient } from "@watchtower/contract";
+import { createApp } from "../src/app.ts";
+import * as schema from "../src/db/schema.ts";
+import { issueInput, TOKEN } from "./helpers.ts";
 
 const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
 
@@ -126,5 +130,58 @@ describe("migrations", () => {
         .prepare(`INSERT INTO runs (id, watch_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`)
         .run("run3", "missing", "queued", at, at),
     ).toThrow(/FOREIGN KEY/);
+  });
+
+  it("count a store with issues as synced, so its issues do not become sightings", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const migrateStore = (withIssue: boolean) => {
+      const client = new Database(":memory:");
+      const db = drizzle({ client });
+      const before = migrationsUpTo("0007_watches");
+      dirs.push(before);
+      migrate(db, { migrationsFolder: before });
+      if (withIssue) {
+        client
+          .prepare(
+            `INSERT INTO issues (key, team, title, status, labels, description, prs, updated_at, synced_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run("WT-1", "WT", "Old", "Todo", "[]", "", "[]", at, at);
+      }
+      migrate(db, { migrationsFolder });
+      return client;
+    };
+
+    const synced = migrateStore(true);
+    expect(synced.prepare("SELECT id, first_sync_at FROM issue_sync").all()).toEqual([{ id: 1, first_sync_at: at }]);
+    expect(synced.prepare("SELECT key, sightable FROM issues").all()).toEqual([{ key: "WT-1", sightable: 0 }]);
+    expect(migrateStore(false).prepare("SELECT * FROM issue_sync").all()).toEqual([]);
+  });
+
+  it("use the sync cursor as the first sync of a store with issues, so a later issue becomes a sighting", async () => {
+    const client = new Database(":memory:");
+    const before = migrationsUpTo("0007_watches");
+    dirs.push(before);
+    migrate(drizzle({ client }), { migrationsFolder: before });
+    const insert = client.prepare(
+      `INSERT INTO issues (key, team, title, status, labels, description, prs, updated_at, synced_at)
+       VALUES (?, 'WT', 'Old', 'Todo', '[]', '', '[]', ?, ?)`,
+    );
+    insert.run("WT-1", "2026-01-01T00:00:00.000Z", "2026-01-03T00:00:00.000Z");
+    insert.run("WT-2", "2026-01-02T00:00:00.000Z", "2026-01-03T00:00:00.000Z");
+    migrate(drizzle({ client }), { migrationsFolder });
+    expect(client.prepare("SELECT first_sync_at FROM issue_sync").all()).toEqual([
+      { first_sync_at: "2026-01-02T00:00:00.000Z" },
+    ]);
+
+    // Linear created WT-3 after the last sync and before the migration.
+    const app = createApp({ db: drizzle({ client, schema }), token: TOKEN });
+    const api = createClient({
+      baseUrl: "http://watchtower.test",
+      token: TOKEN,
+      fetch: (input, init) => Promise.resolve(app.request(input instanceof Request ? input : String(input), init)),
+    });
+    await api.issues.upsert([issueInput({ key: "WT-3", updatedAt: "2026-01-02T12:00:00.000Z" })]);
+    expect((await api.sightings.list({ status: "open" })).map((s) => s.issue)).toEqual(["WT-3"]);
   });
 });

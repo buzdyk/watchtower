@@ -1,7 +1,7 @@
 import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
-import type { Question, Run, Session } from "@watchtower/contract";
+import type { Question, Run, Session, Sighting } from "@watchtower/contract";
 import { App } from "../App.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
 
@@ -20,6 +20,8 @@ export function fakeClient(overrides: {
   // Every question, for a list without a status. Defaults to the open and the answered ones.
   all?: () => Promise<Question[]>;
   ofSession?: WebClient["questions"]["list"];
+  sightings?: () => Promise<Sighting[]>;
+  decide?: WebClient["sightings"]["decide"];
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -51,6 +53,12 @@ export function fakeClient(overrides: {
       get: vi.fn<WebClient["watches"]["get"]>(overrides.getWatch ?? (() => Promise.reject(new Error("not stubbed")))),
       create: vi.fn<WebClient["watches"]["create"]>(
         overrides.createWatch ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
+    },
+    sightings: {
+      list: vi.fn<WebClient["sightings"]["list"]>(overrides.sightings ?? (() => Promise.resolve([]))),
+      decide: vi.fn<WebClient["sightings"]["decide"]>(
+        overrides.decide ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
     },
   } satisfies WebClient;

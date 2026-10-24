@@ -1,10 +1,12 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import type { Question, Run } from "@watchtower/contract";
+import type { Question, Run, Sighting } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
+import { type Focus, SightingCard } from "./SightingCard.tsx";
 
 // One thing that happened in a run. The inbox builds them from the runs and the questions.
 type Event = {
@@ -19,28 +21,79 @@ type Event = {
   prUrl: string | null;
 };
 
-type Feed = { runs: Run[]; questions: Question[] };
+type Feed = { sightings: Sighting[]; runs: Run[]; questions: Question[] };
+
+// The open sightings wait for a decision of the user. They go before the events.
+type Item = { kind: "sighting"; sighting: Sighting } | { kind: "event"; event: Event };
 
 export function InboxPage() {
   const client = useClient();
   const state = usePolling(async (): Promise<Feed> => {
-    const [runs, questions] = await Promise.all([client.runs.list(), client.questions.list()]);
-    return { runs, questions };
+    const [sightings, runs, questions] = await Promise.all([
+      client.sightings.list({ status: "open" }),
+      client.runs.list(),
+      client.questions.list(),
+    ]);
+    return { sightings, runs, questions };
   }, REFRESH_MS);
-  const events = { ...state, data: state.data && toEvents(state.data.runs, state.data.questions), update: () => {} };
+  const items = { ...state, data: state.data && toItems(state.data), update: () => {} };
+  // The sighting that gets the focus after a decision, or "title" for the page title. Each decision
+  // makes a new object, so the focus moves also when the target is the same as before.
+  const [focus, setFocus] = useState<Focus | null>(null);
+  useEffect(() => {
+    if (focus?.target === "title") document.getElementById("page-title")?.focus();
+  }, [focus]);
+  // A load can change the list while a decision is in flight. The next sighting comes from the latest list.
+  const latest = useRef(state.data);
+  useLayoutEffect(() => {
+    latest.current = state.data;
+  }, [state.data]);
+  // A decided sighting leaves the inbox at once. A watch it started shows on the next load. The
+  // focus goes to the next sighting, or to the page title when no sighting is left. The focus moves
+  // only when it is in the decided card or on the page body: the user can be in another card while
+  // the decision is in flight. When a load took the card out before the decision ended, the focus
+  // does not move.
+  const decided = (sighting: Sighting, card: HTMLElement | null) => {
+    const open = latest.current?.sightings ?? [];
+    const at = open.findIndex((s) => s.id === sighting.id);
+    const active = document.activeElement;
+    const inCard = active === null || active === document.body || (card?.contains(active) ?? false);
+    if (at !== -1 && inCard) {
+      const next = open[at + 1] ?? open[at - 1];
+      setFocus({ target: next ? next.id : "title" });
+    }
+    state.update((feed) => ({ ...feed, sightings: feed.sightings.filter((s) => s.id !== sighting.id) }));
+  };
   return (
-    <PageBody title="Inbox" state={events} empty="Nothing happened yet.">
+    <PageBody title="Inbox" state={items} empty="Nothing happened yet.">
       {(list) => (
         <ul className="stack">
-          {list.map((e) => (
-            <li key={e.key}>
-              <EventCard event={e} />
-            </li>
-          ))}
+          {list.map((item) =>
+            item.kind === "sighting" ? (
+              <li key={item.sighting.id}>
+                <SightingCard
+                  sighting={item.sighting}
+                  focus={focus?.target === item.sighting.id ? focus : null}
+                  onDecided={decided}
+                />
+              </li>
+            ) : (
+              <li key={item.event.key}>
+                <EventCard event={item.event} />
+              </li>
+            ),
+          )}
         </ul>
       )}
     </PageBody>
   );
+}
+
+function toItems(feed: Feed): Item[] {
+  return [
+    ...feed.sightings.map((sighting) => ({ kind: "sighting" as const, sighting })),
+    ...toEvents(feed.runs, feed.questions).map((event) => ({ kind: "event" as const, event })),
+  ];
 }
 
 function EventCard({ event }: { event: Event }) {

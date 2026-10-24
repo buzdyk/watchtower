@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { CreateWatch, Watch, type StartedWatch, type WatchWithRuns } from "@watchtower/contract";
+import { CreateWatch, Watch, type RunKind, type StartedWatch, type WatchWithRuns } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { runs, watches } from "../db/schema.ts";
+import { runs, sightings, watches } from "../db/schema.ts";
 import { notFound, now, readBody, validate } from "../http.ts";
 import { insertRun } from "./runs.ts";
 
@@ -15,20 +15,31 @@ export function requireWatch(store: Store, id: string): Watch {
   return row;
 }
 
+// Starts the watch and its first run. An open sighting of the issue becomes watched, with the
+// prompt as its message.
+export function startWatch(
+  store: Store,
+  input: { issue: string | null; kind: RunKind; prompt: string },
+): StartedWatch {
+  const at = now();
+  const watch = store.insert(watches).values({ id: randomUUID(), issue: input.issue, createdAt: at }).returning().get();
+  const run = insertRun(store, watch, input.kind, input.prompt);
+  if (input.issue) {
+    store
+      .update(sightings)
+      .set({ status: "watched", message: input.prompt.trim() ? input.prompt : null, watchId: watch.id, decidedAt: at })
+      .where(and(eq(sightings.issue, input.issue), eq(sightings.status, "open")))
+      .run();
+  }
+  return { watch, run };
+}
+
 export function watchRoutes(db: Db) {
   return new Hono()
     // Starts the watch and its first run in one transaction.
     .post("/", async (c) => {
       const input = await readBody(c, CreateWatch);
-      const started = db.transaction((tx) => {
-        const watch = tx
-          .insert(watches)
-          .values({ id: randomUUID(), issue: input.issue, createdAt: now() })
-          .returning()
-          .get();
-        const run = insertRun(tx, watch, input.kind, input.prompt);
-        return { watch, run };
-      });
+      const started = db.transaction((tx) => startWatch(tx, input));
       return c.json(started satisfies StartedWatch, 201);
     })
     .get("/", (c) => {

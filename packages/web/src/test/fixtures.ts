@@ -1,4 +1,4 @@
-import { Message, Question, Run, Session, Watch } from "@watchtower/contract";
+import { Message, Question, Run, Session, Sighting, Watch } from "@watchtower/contract";
 
 // Each fixture goes through the contract schema, so a test cannot stub a payload the API
 // would never send.
@@ -74,6 +74,21 @@ export function watch(overrides: Partial<Watch> = {}): Watch {
     id: "w1",
     issue: "WT-12",
     createdAt: "2026-10-20T10:00:00.000Z",
+    ...overrides,
+  });
+}
+
+export function sighting(overrides: Partial<Sighting> = {}): Sighting {
+  return Sighting.parse({
+    id: "si1",
+    issue: "WT-30",
+    status: "open",
+    message: null,
+    watchId: null,
+    createdAt: "2026-10-20T09:30:00.000Z",
+    decidedAt: null,
+    issueTitle: "Show the new issues in the inbox",
+    issueStatus: "Todo",
     ...overrides,
   });
 }

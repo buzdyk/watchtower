@@ -1,30 +1,59 @@
-import { asc, desc, eq, inArray, max, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, max, notInArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { Issue, IssueCursor, UpsertIssues } from "@watchtower/contract";
-import type { Db } from "../db/index.ts";
-import { issues } from "../db/schema.ts";
+import type { Db, Store } from "../db/index.ts";
+import { issues, issueSync, questions, runs, sessions, sightings, watches } from "../db/schema.ts";
 import { now, readBody, validate } from "../http.ts";
+import { active } from "./runs.ts";
+import { sight } from "./sightings.ts";
 
 const ListQuery = Issue.pick({ status: true }).partial();
 
 // One format for every stored timestamp, so that SQLite compares them as text in time order.
 const iso = (at: string) => new Date(at).toISOString();
 
+// The columns of the contract Issue.
+const { sightable: _sightable, ...issueColumns } = getTableColumns(issues);
+
+// When the API stored the first issues. The first call sets it.
+function firstSync(store: Store, at: string): string {
+  const row = store.select().from(issueSync).get();
+  if (row) return row.firstSyncAt;
+  store.insert(issueSync).values({ id: 1, firstSyncAt: at }).run();
+  return at;
+}
+
 export function issueRoutes(db: Db) {
   return new Hono()
     // Writes an issue only when it is new or its updatedAt is newer than the stored one.
     // An issue that moved to another team gets a new key. The rows of its previous keys go, and
-    // their children point to the new key.
+    // their children, watches, runs, sessions and questions point to the new key.
     .put("/", async (c) => {
       const input = await readBody(c, UpsertIssues);
       const at = now();
-      const written = db.transaction((tx) =>
-        input.flatMap(({ previousKeys, ...issue }) => {
+      const written = db.transaction((tx) => {
+        const firstSyncAt = firstSync(tx, at);
+        return input.flatMap(({ previousKeys, ...issue }) => {
           // An issue that moved back has its key in previousKeys too.
           const gone = previousKeys.filter((k) => k !== issue.key);
+          const goneRows = gone.length
+            ? tx.select({ sightable: issues.sightable }).from(issues).where(inArray(issues.key, gone)).all()
+            : [];
           if (gone.length) {
             tx.delete(issues).where(inArray(issues.key, gone)).run();
             tx.update(issues).set({ parent: issue.key }).where(inArray(issues.parent, gone)).run();
+            // The sighting goes with the issue, so a decided issue does not come back with its new key.
+            const sighted = tx.select({ id: sightings.id }).from(sightings).where(eq(sightings.issue, issue.key)).get();
+            const moved = tx.select({ id: sightings.id }).from(sightings).where(inArray(sightings.issue, gone)).get();
+            if (!sighted && moved) tx.update(sightings).set({ issue: issue.key }).where(eq(sightings.id, moved.id)).run();
+            for (const table of [watches, sessions, questions]) {
+              tx.update(table).set({ issue: issue.key }).where(inArray(table.issue, gone)).run();
+            }
+            // An issue has one queued or running run at most, so only one such run moves to the new key.
+            tx.update(runs).set({ issue: issue.key }).where(and(inArray(runs.issue, gone), notInArray(runs.status, active))).run();
+            const busy = tx.select({ id: runs.id }).from(runs).where(and(eq(runs.issue, issue.key), inArray(runs.status, active))).get();
+            const running = tx.select({ id: runs.id }).from(runs).where(and(inArray(runs.issue, gone), inArray(runs.status, active))).get();
+            if (!busy && running) tx.update(runs).set({ issue: issue.key }).where(eq(runs.id, running.id)).run();
           }
           const row = {
             ...issue,
@@ -33,9 +62,12 @@ export function issueRoutes(db: Db) {
             syncedAt: at,
           };
           const { key: _key, ...changes } = row;
-          return tx
+          // A moved issue keeps the flag of its previous rows. Any other issue is sightable when
+          // Linear changed it after the first sync.
+          const sightable = goneRows.length ? goneRows.some((r) => r.sightable) : row.updatedAt > firstSyncAt;
+          const stored = tx
             .insert(issues)
-            .values(row)
+            .values({ ...row, sightable })
             .onConflictDoUpdate({
               target: issues.key,
               set: changes,
@@ -43,8 +75,12 @@ export function issueRoutes(db: Db) {
             })
             .returning()
             .all();
-        }),
-      );
+          return stored.map(({ sightable, ...rest }) => {
+            sight(tx, { ...rest, sightable });
+            return rest;
+          });
+        });
+      });
       return c.json(written satisfies Issue[]);
     })
     // The stored updatedAt values have one format, so the text order is the time order.
@@ -64,7 +100,7 @@ export function issueRoutes(db: Db) {
     .get("/", (c) => {
       const { status } = validate(ListQuery, c.req.query());
       const rows = db
-        .select()
+        .select(issueColumns)
         .from(issues)
         .where(status ? eq(issues.status, status) : undefined)
         .orderBy(desc(issues.updatedAt), desc(issues.key))
