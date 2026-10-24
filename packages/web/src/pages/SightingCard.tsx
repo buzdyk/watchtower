@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ApiRequestError, type Sighting, type SightingAction, type SightingHint } from "@watchtower/contract";
+import { ApiRequestError, DEV_CUTOFF, type Sighting, type SightingAction, type SightingHint } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
@@ -22,10 +22,10 @@ const ACTIONS: { action: SightingAction; label: string; busy: string; className:
 ];
 
 // For example "dev 0.94". The probability rounds down to two decimals. The round to six decimals before
-// it removes the float error, so 0.29 shows 0.29 and not 0.28. A scoping answer never shows 0.90.
+// it removes the float error, so 0.29 shows 0.29 and not 0.28. A scoping answer never shows the cutoff.
 export const hintText = ({ answer, pDev }: SightingHint) => {
   const shown = Math.floor(Math.round(pDev * 1e6) / 1e4) / 100;
-  return `${answer} ${(answer === "scoping" ? Math.min(shown, 0.89) : shown).toFixed(2)}`;
+  return `${answer} ${(answer === "scoping" ? Math.min(shown, DEV_CUTOFF - 0.01) : shown).toFixed(2)}`;
 };
 
 // A new issue that waits for a decision. The message is the first user message of the run, or the
@@ -72,7 +72,7 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
           <span className="badge sighting-hint">
             <span className="visually-hidden">Jev hint: </span>
             {hintText(sighting.hint)}
-            <span className="visually-hidden"> (dev only when P(dev) is 0.9 or more)</span>
+            <span className="visually-hidden"> (dev only when P(dev) is {DEV_CUTOFF} or more)</span>
           </span>
         )}
         <span className="badge badge-waiting">needs decision</span>
