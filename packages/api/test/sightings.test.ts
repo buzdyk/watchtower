@@ -318,6 +318,24 @@ describe("sighting hints", () => {
     expect(await client.sightings.pendingHints()).toEqual([]);
   });
 
+  it("takes a forUpdatedAt with no milliseconds as the same time as the updatedAt of the issue", async () => {
+    const { client, sighting } = await sighted();
+    const noMs = after(1).replace(".000Z", "Z");
+    expect(noMs).not.toBe(after(1));
+    await client.sightings.addHint(sighting.id, { forUpdatedAt: noMs, model: MODEL, pDev: 0.94 });
+
+    expect((await client.sightings.list())[0]?.hint).toMatchObject({ forUpdatedAt: after(1), pDev: 0.94 });
+    expect(await client.sightings.pendingHints()).toEqual([]);
+  });
+
+  it("lists the pending sightings oldest first", async () => {
+    const { client } = await sighted();
+    vi.setSystemTime(new Date(Date.parse(LATER_SYNC) + 60_000));
+    await client.issues.upsert([issueInput({ key: "WT-3", updatedAt: after(2) })]);
+
+    expect((await client.sightings.pendingHints()).map((p) => p.issue)).toEqual(["WT-2", "WT-3"]);
+  });
+
   it.each([
     [0.9, "dev"],
     [0.89, "scoping"],
