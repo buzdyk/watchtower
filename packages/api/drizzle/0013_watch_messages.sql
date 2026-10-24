@@ -10,7 +10,7 @@ CREATE TABLE `__new_messages` (
 );
 --> statement-breakpoint
 -- Each old message is agent text and moves to the run of its session, and to the watch of that run.
--- A message of a session with no run is in no watch, so it does not move.
+-- A message of a session with no run is in no watch. The migration deletes it.
 INSERT INTO `__new_messages`("id", "watch_id", "author", "run_id", "text", "created_at")
 SELECT m."id", r."watch_id", 'agent', r."id", m."text", m."created_at"
 FROM `messages` m

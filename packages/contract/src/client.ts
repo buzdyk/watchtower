@@ -120,7 +120,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
       // The chat of the watch: the messages of the user and of all its runs. Oldest first.
       messages: (watchId: string) => call("GET", `/watches/${id(watchId)}/messages`, z.array(s.Message)),
-      // A user message. It resumes the session of the latest run of the watch. 409 when the watch is done.
+      // A user message. It resumes the session of the latest run, now or when its session attaches.
+      // 409 when the watch is done.
       addMessage: (watchId: string, input: s.CreateMessage) =>
         call("POST", `/watches/${id(watchId)}/messages`, s.Message, input),
       // Oldest first.

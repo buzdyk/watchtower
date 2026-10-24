@@ -18,10 +18,10 @@ type Entry =
 
 type Chat = { watch: WatchWithRuns; entries: Entry[] };
 
-// One watch in tabs. Chat: the prompts of its runs, the messages of the user and of the agent, and its
-// questions, oldest first. A message from the user resumes the latest run; a done watch has no message box. Extractions: the work without a ticket that its agents recorded. Draft: the spec
-// drafts of the epic of its issue; a watch without an issue has no draft.
-// The key makes a new chat for each watch, so the chat of the last watch does not show.
+// One watch in tabs. Chat: the prompts of its runs, the messages of the user and of the agent,
+// and its questions, oldest first. A done watch has no message box. Extractions: the work
+// without a ticket that its agents recorded. Draft: the spec drafts of the epic of its issue;
+// a watch without an issue has no draft. The key makes a new chat for each watch.
 export function WatchPage() {
   const watchId = useParams().id ?? "";
   return <WatchChat key={watchId} watchId={watchId} />;
