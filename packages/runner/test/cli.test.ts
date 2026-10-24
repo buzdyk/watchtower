@@ -17,7 +17,7 @@ async function cli(args: string[]): Promise<unknown[]> {
     req.on("data", (chunk) => (data += chunk));
     req.on("end", () => {
       bodies.push(JSON.parse(data || "null"));
-      const watch = { id: "w1", issue: "WT-1", createdAt: "2026-01-01T00:00:00.000Z" };
+      const watch = { id: "w1", issue: "WT-1", createdAt: "2026-01-01T00:00:00.000Z", doneAt: null };
       res.writeHead(201, { "content-type": "application/json" });
       res.end(JSON.stringify({ watch, run: run({ watchId: "w1", issue: "WT-1", kind: "scoping", status: "queued" }) }));
     });

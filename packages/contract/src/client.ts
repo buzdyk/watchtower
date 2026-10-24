@@ -120,6 +120,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Newest first.
       list: (params: { issue?: string } = {}) => call("GET", `/watches${query(params)}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
+      // The user ends the watch. 409 while a run of the watch is queued or running, or an extraction is unfiled.
+      done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
       // Oldest first.
       extractions: (watchId: string) =>
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),

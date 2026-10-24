@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { CreateWatch, Watch, type Extraction, type RunKind, type StartedWatch, type WatchWithRuns } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { runs, sightings, watches } from "../db/schema.ts";
-import { notFound, now, readBody, validate } from "../http.ts";
+import { extractions, runs, sightings, watches } from "../db/schema.ts";
+import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { listExtractions } from "./extractions.ts";
-import { insertRun } from "./runs.ts";
+import { active, insertRun } from "./runs.ts";
 
 const ListQuery = Watch.pick({ issue: true }).partial();
 
@@ -33,6 +33,27 @@ export function startWatch(
       .run();
   }
   return { watch, run };
+}
+
+// The user ends the watch. A queued run would start after the end, so it blocks the same as a running
+// run. An extraction that the runner files is still unfiled. A done watch stays as it is.
+function markDone(store: Store, id: string): Watch {
+  const watch = requireWatch(store, id);
+  if (watch.doneAt) return watch;
+  const run = store
+    .select({ id: runs.id })
+    .from(runs)
+    .where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)))
+    .get();
+  if (run) throw conflict("the watch has a queued or running run");
+  const unfiled = store
+    .select({ count: sql<number>`count(*)` })
+    .from(extractions)
+    .where(and(eq(extractions.watchId, watch.id), eq(extractions.status, "unfiled")))
+    .get();
+  const count = unfiled?.count ?? 0;
+  if (count) throw conflict(`the watch has ${count} unfiled ${count === 1 ? "extraction" : "extractions"}`);
+  return store.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id)).returning().get();
 }
 
 export function watchRoutes(db: Db) {
@@ -66,5 +87,9 @@ export function watchRoutes(db: Db) {
     .get("/:id/extractions", (c) => {
       const watch = requireWatch(db, c.req.param("id"));
       return c.json(listExtractions(db, watch.id) satisfies Extraction[]);
+    })
+    .post("/:id/done", (c) => {
+      const watch = db.transaction((tx) => markDone(tx, c.req.param("id")));
+      return c.json(watch satisfies Watch);
     });
 }

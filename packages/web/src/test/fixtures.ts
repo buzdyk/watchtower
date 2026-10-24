@@ -74,6 +74,7 @@ export function watch(overrides: Partial<Watch> = {}): Watch {
     id: "w1",
     issue: "WT-12",
     createdAt: "2026-10-20T10:00:00.000Z",
+    doneAt: null,
     ...overrides,
   });
 }

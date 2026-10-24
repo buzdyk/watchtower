@@ -184,4 +184,16 @@ describe("migrations", () => {
     await api.issues.upsert([issueInput({ key: "WT-3", updatedAt: "2026-01-02T12:00:00.000Z" })]);
     expect((await api.sightings.list({ status: "open" })).map((s) => s.issue)).toEqual(["WT-3"]);
   });
+
+  it("keep the old watches open", () => {
+    const client = new Database(":memory:");
+    const before = migrationsUpTo("0009_extractions");
+    dirs.push(before);
+    migrate(drizzle({ client }), { migrationsFolder: before });
+    client
+      .prepare(`INSERT INTO watches (id, issue, created_at) VALUES (?, ?, ?)`)
+      .run("w1", "WT-1", "2026-01-01T00:00:00.000Z");
+    migrate(drizzle({ client }), { migrationsFolder });
+    expect(client.prepare("SELECT id, done_at FROM watches").all()).toEqual([{ id: "w1", done_at: null }]);
+  });
 });

@@ -461,3 +461,85 @@ describe("watch extractions", () => {
     expect(screen.getByText("No extractions yet.")).toBeVisible();
   });
 });
+
+describe("mark a watch done", () => {
+  const markDone = () => screen.getByRole("button", { name: /^Mark done/ });
+
+  function page(more: Parameters<typeof fakeClient>[0] = {}) {
+    const client = fakeClient({ getWatch: async () => withRuns(run({ status: "done", sessionId: "s1" })), ...more });
+    renderApp(client, "/watches/w1");
+    return client;
+  }
+
+  it("marks the watch done: the button goes away and the page shows when it was done", async () => {
+    const user = userEvent.setup();
+    const client = page({
+      extractions: async () => [extraction({ status: "filed", issue: "WT-200" })],
+      doneWatch: async () => watch({ doneAt: "2026-10-21T12:00:00.000Z" }),
+    });
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    await user.click(markDone());
+    expect(client.watches.done).toHaveBeenCalledWith("w1");
+    const done = await screen.findByText("done", { selector: ".watch-done .badge" });
+    expect(screen.queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
+    expect(done.closest("p")).toHaveFocus();
+    expect(done.closest("p")?.querySelector("time")).toHaveAttribute("dateTime", "2026-10-21T12:00:00.000Z");
+    // The run status does not change.
+    expect(within(screen.getByRole("list", { name: "Runs" })).getByText("done", { selector: ".badge" })).toBeInTheDocument();
+  });
+
+  it("shows the error and keeps the button when a run of the watch is running", async () => {
+    const user = userEvent.setup();
+    page({
+      getWatch: async () => withRuns(withSession),
+      doneWatch: () => Promise.reject(new Error("the watch has a queued or running run")),
+    });
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    await user.click(markDone());
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not mark the watch done: the watch has a queued or running run",
+    );
+    expect(markDone()).toBeEnabled();
+  });
+
+  it("disables the button while extractions are unfiled, with the count and a link to the Extractions tab", async () => {
+    const user = userEvent.setup();
+    const client = page({
+      extractions: async () => [extraction({ id: "e1" }), extraction({ id: "e2", filing: true }), extraction({ id: "e3", status: "dropped" })],
+    });
+    const link = await screen.findByRole("link", { name: "Open the Extractions tab" });
+    expect(markDone()).toBeDisabled();
+    expect(markDone()).toHaveAccessibleDescription(
+      "2 unfiled extractions. File or drop them before you mark the watch done. Open the Extractions tab",
+    );
+    await user.click(link);
+    expect(screen.getByRole("tab", { name: /^Extractions/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Extractions/ })).toHaveFocus();
+    expect(client.watches.done).not.toHaveBeenCalled();
+  });
+
+  it("enables the button when a poll shows the last extraction as filed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let list = [extraction({ id: "e1" })];
+    page({ extractions: async () => list });
+    expect(await screen.findByText(/^1 unfiled extraction\. File or drop it/)).toBeInTheDocument();
+    expect(markDone()).toBeDisabled();
+
+    list = [extraction({ id: "e1", status: "filed", issue: "WT-200" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(markDone()).toBeEnabled();
+    expect(screen.queryByRole("link", { name: "Open the Extractions tab" })).not.toBeInTheDocument();
+  });
+
+  it("disables the button until the extractions load", async () => {
+    page({ extractions: () => new Promise(() => {}) });
+    expect(await screen.findByRole("button", { name: /^Mark done/ })).toBeDisabled();
+  });
+
+  it("shows no Mark done button on a done watch", async () => {
+    page({ getWatch: async () => ({ ...watch({ doneAt: "2026-10-21T12:00:00.000Z" }), runs: [run({ status: "done" })] }) });
+    expect(await screen.findByText("done", { selector: ".watch-done .badge" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+});

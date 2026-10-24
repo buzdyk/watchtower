@@ -100,3 +100,95 @@ describe("watches", () => {
     expect(await client.watches.list({ issue: "WT-1" })).toHaveLength(1);
   });
 });
+
+describe("mark a watch done", () => {
+  // A watch with a run that has a session, so that its agent can record extractions.
+  async function withSession() {
+    const t = setup();
+    const { watch, run } = await t.client.watches.create({ issue: "WT-1" });
+    const session = await t.client.sessions.create({ issue: "WT-1", kind: "scoping" });
+    await t.client.runs.update(run.id, { sessionId: session.id, status: "running" });
+    return { ...t, watch, run, session };
+  }
+
+  it("starts a watch with no doneAt", async () => {
+    const { client } = setup();
+    const { watch } = await client.watches.create({ prompt: "Explore" });
+    expect(watch.doneAt).toBeNull();
+    expect((await client.watches.get(watch.id)).doneAt).toBeNull();
+  });
+
+  it("sets doneAt when no run is queued or running and no extraction is unfiled", async () => {
+    const { call, client, watch, run, session } = await withSession();
+    const filed = await client.extractions.record({ sessionId: session.id, title: "Filed", team: "WT" });
+    await client.extractions.link(filed.id, { issue: "WT-200" });
+    const dropped = await client.extractions.record({ sessionId: session.id, title: "Dropped", team: "WT" });
+    await client.extractions.drop(dropped.id);
+    await client.runs.update(run.id, { status: "done" });
+
+    const { status, body } = await call("POST", `/watches/${watch.id}/done`);
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ id: watch.id, issue: "WT-1", createdAt: watch.createdAt });
+    expect(Date.parse(body.doneAt)).not.toBeNaN();
+    const got = await client.watches.get(watch.id);
+    expect(got.doneAt).toBe(body.doneAt);
+    // The run status does not change.
+    expect(got.runs.map((r) => r.status)).toEqual(["done"]);
+    expect((await client.watches.list()).map((w) => w.doneAt)).toEqual([body.doneAt]);
+    // A second call keeps the first doneAt.
+    expect((await client.watches.done(watch.id)).doneAt).toBe(body.doneAt);
+  });
+
+  it("returns 409 while a run of the watch is running or queued", async () => {
+    const { client, watch, run } = await withSession();
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({
+      status: 409,
+      body: { error: "the watch has a queued or running run" },
+    });
+    await client.runs.update(run.id, { status: "failed" });
+    await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" });
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({ status: 409 });
+    expect((await client.watches.get(watch.id)).doneAt).toBeNull();
+  });
+
+  it("returns 409 while the watch has unfiled extractions, also one that the runner files", async () => {
+    const { client, watch, run, session } = await withSession();
+    const first = await client.extractions.record({ sessionId: session.id, title: "First", team: "WT" });
+    const second = await client.extractions.record({ sessionId: session.id, title: "Second", team: "NS" });
+    await client.runs.update(run.id, { status: "done" });
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({
+      status: 409,
+      body: { error: "the watch has 2 unfiled extractions" },
+    });
+
+    await client.extractions.drop(first.id);
+    await client.extractions.file(second.id);
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({
+      status: 409,
+      body: { error: "the watch has 1 unfiled extraction" },
+    });
+    expect((await client.watches.get(watch.id)).doneAt).toBeNull();
+
+    await client.extractions.link(second.id, { issue: "WT-200" });
+    expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
+  });
+
+  it("keeps doneAt null when a run ends", async () => {
+    const { client, watch, run } = await withSession();
+    expect((await client.runs.update(run.id, { status: "done" })).status).toBe("done");
+    expect((await client.watches.get(watch.id)).doneAt).toBeNull();
+    const next = await client.runs.create({ watchId: watch.id, kind: "implementation" });
+    await client.runs.update(next.id, { status: "failed", error: "It broke." });
+    const got = await client.watches.get(watch.id);
+    expect(got.doneAt).toBeNull();
+    expect(got.runs.map((r) => r.status)).toEqual(["done", "failed"]);
+  });
+
+  it("returns 404 for an unknown watch", async () => {
+    const { client } = setup();
+    expect(await errorOf(client.watches.done("missing"))).toMatchObject({
+      status: 404,
+      body: { error: "watch not found" },
+    });
+  });
+});

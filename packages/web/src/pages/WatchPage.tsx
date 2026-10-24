@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Navigate, useParams } from "react-router";
-import type { Extraction, Message, Question, Run, WatchWithRuns } from "@watchtower/contract";
+import type { Extraction, Message, Question, Run, Watch, WatchWithRuns } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
@@ -103,13 +103,16 @@ function WatchChat({ watchId }: { watchId: string }) {
       ),
     },
   ];
-  // Left and right arrows move between the tabs.
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    const next: Tab = tab === "chat" ? "extractions" : "chat";
+  const selectTab = (next: Tab) => {
     setTab(next);
     document.getElementById(`${id}-${next}-tab`)?.focus();
   };
+  // Left and right arrows move between the tabs.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    selectTab(tab === "chat" ? "extractions" : "chat");
+  };
+  const done = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title">{state.data?.watch.issue ? `${state.data.watch.issue} watch` : "Watch"}</h1>
@@ -121,6 +124,15 @@ function WatchChat({ watchId }: { watchId: string }) {
             </li>
           ))}
         </ul>
+      )}
+      {state.data && (
+        <MarkDone
+          watch={state.data.watch}
+          unfiled={extractions.data ? unfiled : null}
+          extractionsTab={`#${id}-extractions`}
+          onShowExtractions={() => selectTab("extractions")}
+          onDone={done}
+        />
       )}
       <div className="tabs" role="tablist" aria-label="Watch" onKeyDown={onKeyDown}>
         {tabs.map((t) => (
@@ -157,6 +169,92 @@ function WatchChat({ watchId }: { watchId: string }) {
         )}
       </div>
     </section>
+  );
+}
+
+type MarkDoneProps = {
+  watch: Watch;
+  // Null until the extractions load.
+  unfiled: number | null;
+  extractionsTab: string;
+  onShowExtractions: () => void;
+  onDone: (watch: Watch) => void;
+};
+
+// The user ends the watch. The button is disabled while an extraction is unfiled. A done watch shows
+// when it was done, and no button.
+function MarkDone({ watch, unfiled, extractionsTab, onShowExtractions, onDone }: MarkDoneProps) {
+  const client = useClient();
+  const id = useId();
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // After Mark done, the button goes away. The done line gets the focus.
+  const focusDone = useRef(false);
+
+  if (watch.doneAt) {
+    return (
+      <p
+        className="watch-done"
+        tabIndex={-1}
+        ref={(p) => {
+          if (p && focusDone.current) {
+            focusDone.current = false;
+            p.focus();
+          }
+        }}
+      >
+        <span className="badge badge-done">done</span> <time dateTime={watch.doneAt}>{formatDate(watch.doneAt)}</time>
+      </p>
+    );
+  }
+
+  const markDone = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      const changed = await client.watches.done(watch.id);
+      focusDone.current = true;
+      onDone(changed);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const blocked = unfiled !== null && unfiled > 0;
+  return (
+    <div className="watch-end">
+      {blocked && (
+        <p id={`${id}-blocked`} className="watch-blocked">
+          {unfiled} unfiled {unfiled === 1 ? "extraction" : "extractions"}. File or drop{" "}
+          {unfiled === 1 ? "it" : "them"} before you mark the watch done.{" "}
+          <a
+            href={extractionsTab}
+            onClick={(event) => {
+              event.preventDefault();
+              onShowExtractions();
+            }}
+          >
+            Open the Extractions tab
+          </a>
+        </p>
+      )}
+      <button
+        type="button"
+        className="primary"
+        disabled={sending || unfiled === null || blocked}
+        aria-describedby={blocked ? `${id}-blocked` : undefined}
+        onClick={markDone}
+      >
+        {sending ? "Marking done…" : "Mark done"}
+      </button>
+      {error && (
+        <p className="state-error" role="alert">
+          Could not mark the watch done: {error}
+        </p>
+      )}
+    </div>
   );
 }
 
