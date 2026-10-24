@@ -95,6 +95,35 @@ describe("Linear MCP client", () => {
     expect(new Set(auth)).toEqual(new Set(["Bearer lin-secret"]));
   });
 
+  it("keeps the connection for the other calls when the server answers a call with an error", async () => {
+    let initializes = 0;
+    let answerSlow!: () => void;
+    const slow = new Promise<void>((resolve) => (answerSlow = resolve));
+    const fetch = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      if (init?.method !== "POST") return new Response(null, { status: 405 });
+      const msg = JSON.parse(String(init.body)) as { id?: number; method: string; params?: { name?: string } };
+      if (msg.id === undefined) return new Response(null, { status: 202 });
+      if (msg.method === "initialize") {
+        initializes++;
+        const serverInfo = { name: "linear", version: "1" };
+        const result = { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo };
+        return Response.json({ jsonrpc: "2.0", id: msg.id, result });
+      }
+      if (msg.params?.name === "get_bad") {
+        return Response.json({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "bad id" } });
+      }
+      await slow;
+      return Response.json({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "ok" }] } });
+    });
+    const linear = createLinearMcp("lin", { fetch: fetch as unknown as typeof globalThis.fetch });
+    const other = linear.callTool("get_issue", { id: "WT-12" });
+    await expect(linear.callTool("get_bad", {})).rejects.toThrow("bad id");
+    answerSlow();
+    expect((await other).content).toEqual([{ type: "text", text: "ok" }]);
+    await linear.callTool("get_issue", { id: "WT-13" });
+    expect(initializes).toBe(1);
+  });
+
   it("connects again after a failure", async () => {
     const { fetch } = fakeFetch({ fail: 1 });
     const linear = createLinearMcp("lin", { fetch });

@@ -4,7 +4,9 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   CallToolRequestSchema,
+  ErrorCode,
   ListToolsRequestSchema,
+  McpError,
   type CallToolResult,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
@@ -19,7 +21,7 @@ export type LinearMcpPort = {
 const LINEAR_MCP_URL = "https://mcp.linear.app/mcp";
 
 // Connects on the first call and keeps the connection for the next sessions.
-// After a failure, the next call connects again.
+// After a failure of the connection, the next call connects again.
 export function createLinearMcp(
   token: string,
   { url = LINEAR_MCP_URL, fetch }: { url?: string; fetch?: typeof globalThis.fetch } = {},
@@ -39,13 +41,24 @@ export function createLinearMcp(
     return connection;
   }
 
+  function drop(current: Promise<Client>): void {
+    if (connection === current) connection = undefined;
+    current.then((client) => client.close()).catch(() => {});
+  }
+
   async function withClient<T>(task: (client: Client) => Promise<T>): Promise<T> {
     const current = connect();
+    let client: Client;
     try {
-      return await task(await current);
+      client = await current;
     } catch (err) {
-      if (connection === current) connection = undefined;
-      current.then((client) => client.close()).catch(() => {});
+      drop(current);
+      throw err;
+    }
+    try {
+      return await task(client);
+    } catch (err) {
+      if (broken(err)) drop(current);
       throw err;
     }
   }
@@ -90,6 +103,13 @@ export async function linearProxy(remote: LinearMcpPort): Promise<McpSdkServerCo
     }
   });
   return { type: "sdk", name: LINEAR_SERVER, instance };
+}
+
+// All the sessions use the same connection, and closing it fails the calls of the other sessions.
+// A JSON-RPC error from the server, or a check in the client, does not break the connection.
+function broken(err: unknown): boolean {
+  if (!(err instanceof McpError)) return true;
+  return err.code === ErrorCode.ConnectionClosed || err.code === ErrorCode.RequestTimeout;
 }
 
 function refusal(text: string): CallToolResult {
