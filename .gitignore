@@ -14,6 +14,9 @@
 # SQLite store.
 .data/
 
+# Proof files from /proof-pr. They go to Linear, never into git.
+.walkthrough/
+
 # Node and Vite.
 node_modules/
 dist/
