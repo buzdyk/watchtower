@@ -120,6 +120,21 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Newest first.
       list: (params: { issue?: string } = {}) => call("GET", `/watches${query(params)}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
+      // Oldest first.
+      extractions: (watchId: string) =>
+        call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),
+    },
+    extractions: {
+      // An unfiled extraction on the watch of the run of the session.
+      record: (input: s.RecordExtraction) => call("POST", "/extractions", s.Extraction, input),
+      get: (extractionId: string) => call("GET", `/extractions/${id(extractionId)}`, s.Extraction),
+      // Makes a file-extraction wakeup. The runner creates the Linear issue. No run starts.
+      file: (extractionId: string, input: s.FileExtraction = {}) =>
+        call("POST", `/extractions/${id(extractionId)}/file`, s.Extraction, input),
+      drop: (extractionId: string) => call("POST", `/extractions/${id(extractionId)}/drop`, s.Extraction),
+      // Links the Linear issue. The extraction is then filed.
+      link: (extractionId: string, input: s.LinkExtraction) =>
+        call("POST", `/extractions/${id(extractionId)}/link`, s.Extraction, input),
     },
     runs: {
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),

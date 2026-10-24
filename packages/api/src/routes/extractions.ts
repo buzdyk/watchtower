@@ -1,0 +1,159 @@
+import { randomUUID } from "node:crypto";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { Hono } from "hono";
+import { FileExtraction, LinkExtraction, RecordExtraction, type Extraction } from "@watchtower/contract";
+import type { Db, Store } from "../db/index.ts";
+import { extractions, runs, sightings, wakeups } from "../db/schema.ts";
+import { conflict, HttpError, notFound, now, readBody } from "../http.ts";
+import { requireSession } from "./sessions.ts";
+import { addWakeup } from "./wakeups.ts";
+
+type ExtractionRow = typeof extractions.$inferSelect;
+
+// The IDs of the extractions that have a file-extraction wakeup that waits for the runner.
+function pendingFiles(store: Store, ids: string[]): Set<string> {
+  if (ids.length === 0) return new Set();
+  const rows = store
+    .select({ refId: wakeups.refId })
+    .from(wakeups)
+    .where(and(eq(wakeups.reason, "file-extraction"), inArray(wakeups.refId, ids), isNull(wakeups.ackedAt)))
+    .all();
+  return new Set(rows.map((r) => r.refId));
+}
+
+// filing: the user filed the extraction and the runner has not linked the Linear issue yet.
+// A linked extraction is filed, also before the runner acks its wakeup.
+function withFiling(rows: ExtractionRow[], pending: Set<string>): Extraction[] {
+  return rows.map((row) => ({ ...row, filing: row.status === "unfiled" && pending.has(row.id) }));
+}
+
+function toExtraction(store: Store, row: ExtractionRow): Extraction {
+  return withFiling([row], pendingFiles(store, [row.id]))[0]!;
+}
+
+function requireExtraction(store: Store, id: string): Extraction {
+  const row = store.select().from(extractions).where(eq(extractions.id, id)).get();
+  if (!row) throw notFound("extraction");
+  return toExtraction(store, row);
+}
+
+// Throws 409 when the extraction is filed, dropped or waits for the runner to file it.
+function requireUnfiled(extraction: Extraction) {
+  if (extraction.status !== "unfiled") throw conflict(`extraction is already ${extraction.status}`);
+  if (extraction.filing) throw conflict("extraction is already being filed");
+}
+
+// A filed extraction is work of a watch, not a new issue for the inbox. The Linear issue gets a
+// dismissed sighting, so the sync does not open a sighting for it. An open sighting from a sync
+// before the link is dismissed. A decided sighting stays as it is.
+function dismissFiled(store: Store, extraction: Extraction, issue: string) {
+  const at = now();
+  const message = `Filed from an extraction in watch ${extraction.watchId}`;
+  store
+    .update(sightings)
+    .set({ status: "dismissed", message, decidedAt: at })
+    .where(and(eq(sightings.issue, issue), eq(sightings.status, "open")))
+    .run();
+  store
+    .insert(sightings)
+    .values({ id: randomUUID(), issue, status: "dismissed", message, watchId: null, createdAt: at, decidedAt: at })
+    .onConflictDoNothing({ target: sightings.issue })
+    .run();
+}
+
+// The extractions of the watch, oldest first.
+export function listExtractions(store: Store, watchId: string): Extraction[] {
+  const rows = store
+    .select()
+    .from(extractions)
+    .where(eq(extractions.watchId, watchId))
+    .orderBy(asc(extractions.createdAt), asc(sql`rowid`))
+    .all();
+  return withFiling(rows, pendingFiles(store, rows.map((r) => r.id)));
+}
+
+export function extractionRoutes(db: Db) {
+  return new Hono()
+    // The extraction goes on the watch of the run of the session.
+    .post("/", async (c) => {
+      const { sessionId, ...input } = await readBody(c, RecordExtraction);
+      const row = db.transaction((tx) => {
+        requireSession(tx, sessionId);
+        const run = tx
+          .select({ id: runs.id, watchId: runs.watchId })
+          .from(runs)
+          .where(eq(runs.sessionId, sessionId))
+          .get();
+        if (!run) {
+          throw new HttpError(400, {
+            error: "the session has no run",
+            issues: [{ path: "sessionId", message: "the session has no run" }],
+          });
+        }
+        return tx
+          .insert(extractions)
+          .values({
+            id: randomUUID(),
+            watchId: run.watchId,
+            runId: run.id,
+            ...input,
+            status: "unfiled",
+            issue: null,
+            createdAt: now(),
+          })
+          .returning()
+          .get();
+      });
+      return c.json({ ...row, filing: false } satisfies Extraction, 201);
+    })
+    .get("/:id", (c) => c.json(requireExtraction(db, c.req.param("id"))))
+    // Stores the changes of the user and makes a file-extraction wakeup. No run starts:
+    // the runner creates the Linear issue and links it.
+    .post("/:id/file", async (c) => {
+      const input = await readBody(c, FileExtraction);
+      const row = db.transaction((tx) => {
+        const extraction = requireExtraction(tx, c.req.param("id"));
+        requireUnfiled(extraction);
+        const run = tx.select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, extraction.runId)).get();
+        // A run gets its session before its agent can record an extraction.
+        if (!run?.sessionId) throw conflict("the run of the extraction has no session");
+        // An update with no column to set is an error in drizzle.
+        if (Object.keys(input).length) tx.update(extractions).set(input).where(eq(extractions.id, extraction.id)).run();
+        addWakeup(tx, { reason: "file-extraction", sessionId: run.sessionId, refId: extraction.id });
+        return requireExtraction(tx, extraction.id);
+      });
+      return c.json(row satisfies Extraction);
+    })
+    .post("/:id/drop", (c) => {
+      const row = db.transaction((tx) => {
+        const extraction = requireExtraction(tx, c.req.param("id"));
+        requireUnfiled(extraction);
+        const row = tx
+          .update(extractions)
+          .set({ status: "dropped" })
+          .where(eq(extractions.id, extraction.id))
+          .returning()
+          .get();
+        return toExtraction(tx, row);
+      });
+      return c.json(row satisfies Extraction);
+    })
+    // Links the Linear issue. The extraction is filed, and the issue does not become a sighting.
+    .post("/:id/link", async (c) => {
+      const { issue } = await readBody(c, LinkExtraction);
+      const row = db.transaction((tx) => {
+        const extraction = requireExtraction(tx, c.req.param("id"));
+        if (extraction.status === "filed" && extraction.issue === issue) return extraction;
+        if (extraction.status !== "unfiled") throw conflict(`extraction is already ${extraction.status}`);
+        const row = tx
+          .update(extractions)
+          .set({ status: "filed", issue })
+          .where(eq(extractions.id, extraction.id))
+          .returning()
+          .get();
+        dismissFiled(tx, extraction, issue);
+        return toExtraction(tx, row);
+      });
+      return c.json(row satisfies Extraction);
+    });
+}

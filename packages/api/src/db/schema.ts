@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { index, integer, real, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type {
+  ExtractionStatus,
   Finding,
   HintAnswer,
   IssuePr,
@@ -205,6 +206,27 @@ export const issues = sqliteTable(
     sightable: integer("sightable", { mode: "boolean" }).notNull().default(false),
   },
   (t) => [index("issues_status_idx").on(t.status), index("issues_updated_at_idx").on(t.updatedAt)],
+);
+
+// Work without a ticket that an agent recorded in a run.
+export const extractions = sqliteTable(
+  "extractions",
+  {
+    id: text("id").primaryKey(),
+    watchId: text("watch_id")
+      .notNull()
+      .references(() => watches.id),
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    team: text("team").$type<Team>().notNull(),
+    status: text("status").$type<ExtractionStatus>().notNull(),
+    issue: text("issue"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("extractions_watch_idx").on(t.watchId)],
 );
 
 // One row: when the API stored the first issues. Issues that come after it can become sightings.

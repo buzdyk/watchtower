@@ -1,4 +1,4 @@
-import { Message, Question, Run, Session, Sighting, SightingHint, Watch } from "@watchtower/contract";
+import { Extraction, Message, Question, Run, Session, Sighting, SightingHint, Watch } from "@watchtower/contract";
 
 // Each fixture goes through the contract schema, so a test cannot stub a payload the API
 // would never send.
@@ -74,6 +74,22 @@ export function watch(overrides: Partial<Watch> = {}): Watch {
     id: "w1",
     issue: "WT-12",
     createdAt: "2026-10-20T10:00:00.000Z",
+    ...overrides,
+  });
+}
+
+export function extraction(overrides: Partial<Extraction> = {}): Extraction {
+  return Extraction.parse({
+    id: "e1",
+    watchId: "w1",
+    runId: "r1",
+    title: "Retry the Linear sync",
+    body: "It stops after one error.",
+    team: "WT",
+    status: "unfiled",
+    issue: null,
+    createdAt: "2026-10-20T10:02:00.000Z",
+    filing: false,
     ...overrides,
   });
 }

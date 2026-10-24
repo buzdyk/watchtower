@@ -4,6 +4,7 @@ import { createRunner } from "../src/runner.ts";
 import {
   assistant,
   deferred,
+  extraction,
   fakeClient,
   fakeGitHub,
   fakeLinear,
@@ -361,6 +362,113 @@ describe("wakeups", () => {
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     expect(fake.sessions.update).toHaveBeenCalledWith("s1", expect.objectContaining({ status: "failed" }));
+  });
+
+  it("files an extraction to Linear in Backlog with no model call, links it and acks", async () => {
+    const { fake, runner, calls, linear } = setup(async function* () {
+      yield result();
+    });
+    fake.extractions.get.mockResolvedValueOnce(extraction({ title: "Retry the sync", team: "NS" }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.sessions.get).not.toHaveBeenCalled();
+    expect(fake.sessions.update).not.toHaveBeenCalled();
+    expect(fake.runs.update).not.toHaveBeenCalled();
+    expect(linear.createIssue).toHaveBeenCalledWith({
+      id: "e1",
+      team: "NS",
+      title: "Retry the sync",
+      description: "It stops after one error.",
+      status: "Backlog",
+    });
+    expect(fake.extractions.link).toHaveBeenCalledWith("e1", { issue: "WT-200" });
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("wk1");
+    expect(fake.extractions.link.mock.invocationCallOrder[0]).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
+  });
+
+  it("files an extraction while the session that recorded it runs", async () => {
+    const gate = deferred();
+    const { fake, runner, calls, linear } = setup(async function* () {
+      yield init("sdk-1");
+      await gate.promise;
+      yield result();
+    });
+    const run = runner.startSession(start);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await vi.waitFor(() => expect(fake.wakeups.ack).toHaveBeenCalledWith("wk1"));
+    expect(linear.createIssue).toHaveBeenCalledTimes(1);
+    gate.resolve();
+    await run;
+  });
+
+  it("only acks a filed extraction, and does not create a second issue", async () => {
+    const { fake, runner, linear } = setup(async function* () {
+      yield result();
+    });
+    fake.extractions.get.mockResolvedValueOnce(extraction({ status: "filed", issue: "WT-200" }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(linear.createIssue).not.toHaveBeenCalled();
+    expect(fake.extractions.link).not.toHaveBeenCalled();
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("wk1");
+  });
+
+  it("does not ack the wakeup when Linear fails, so the next poll tries again", async () => {
+    const { fake, runner, linear } = setup(async function* () {
+      yield result();
+    });
+    linear.createIssue.mockRejectedValueOnce(new Error("Linear is down"));
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    await runner.poll();
+    await runner.idle();
+    expect(linear.createIssue).toHaveBeenCalledTimes(2);
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("wk1");
+  });
+
+  it("makes one Linear issue when the link fails after Linear created the issue", async () => {
+    const { fake, runner, linear } = setup(async function* () {
+      yield result();
+    });
+    fake.extractions.link.mockRejectedValueOnce(new Error("the API is down"));
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    await runner.poll();
+    await runner.idle();
+    expect(linear.createIssue).toHaveBeenCalledTimes(2);
+    expect(linear.createIssue.mock.calls.map(([input]) => input.id)).toEqual(["e1", "e1"]);
+    expect([...linear.created.values()]).toEqual(["WT-200"]);
+    expect(fake.extractions.link.mock.calls).toEqual([
+      ["e1", { issue: "WT-200" }],
+      ["e1", { issue: "WT-200" }],
+    ]);
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("wk1");
+  });
+
+  it("files one extraction once when two polls see its wakeup", async () => {
+    const gate = deferred();
+    const { fake, runner, linear } = setup(async function* () {
+      yield result();
+    });
+    linear.createIssue.mockImplementationOnce(async () => {
+      await gate.promise;
+      return "WT-200";
+    });
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.poll();
+    gate.resolve();
+    await runner.idle();
+    expect(linear.createIssue).toHaveBeenCalledTimes(1);
   });
 
   it("stop aborts a running query and marks the session failed", async () => {
