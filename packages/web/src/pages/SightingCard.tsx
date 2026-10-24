@@ -21,8 +21,12 @@ const ACTIONS: { action: SightingAction; label: string; busy: string; className:
   { action: "implementation", label: "Start dev run", busy: "Starting…", className: "primary" },
 ];
 
-// For example "dev 0.94". The probability rounds down, so a scoping answer never shows 0.90.
-export const hintText = (hint: SightingHint) => `${hint.answer} ${(Math.floor(hint.pDev * 100) / 100).toFixed(2)}`;
+// For example "dev 0.94". The probability rounds down to two decimals. The round to six decimals before
+// it removes the float error, so 0.29 shows 0.29 and not 0.28. A scoping answer never shows 0.90.
+export const hintText = ({ answer, pDev }: SightingHint) => {
+  const shown = Math.floor(Math.round(pDev * 1e6) / 1e4) / 100;
+  return `${answer} ${(answer === "scoping" ? Math.min(shown, 0.89) : shown).toFixed(2)}`;
+};
 
 // A new issue that waits for a decision. The message is the first user message of the run, or the
 // reason for a dismiss.
@@ -65,9 +69,10 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
         {sighting.issueStatus && <span>{sighting.issueStatus}</span>}
         <time dateTime={sighting.createdAt}>{formatDate(sighting.createdAt)}</time>
         {sighting.hint && (
-          <span className="badge sighting-hint" title="Jev hint: dev only when P(dev) is 0.9 or more">
+          <span className="badge sighting-hint">
             <span className="visually-hidden">Jev hint: </span>
             {hintText(sighting.hint)}
+            <span className="visually-hidden"> (dev only when P(dev) is 0.9 or more)</span>
           </span>
         )}
         <span className="badge badge-waiting">needs decision</span>
