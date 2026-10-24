@@ -611,6 +611,7 @@ describe("scoping sessions", () => {
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
+    expect(fake.sessions.update).toHaveBeenCalledWith("s1", { status: "failed", summary: "HTTP 500" });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "HTTP 500" }]);
   });
 

@@ -107,11 +107,19 @@ export function createRunner({
 
   async function startSession({ issue, kind, prompt, cwd, run: r, epic }: StartInput): Promise<Outcome> {
     const session = await client.sessions.create({ issue, kind, worktree: cwd });
-    if (r) {
-      await client.runs.update(r.id, { sessionId: session.id, worktree: r.worktree, branch: r.branch });
-      sessionRuns.set(session.id, r);
+    try {
+      if (r) {
+        await client.runs.update(r.id, { sessionId: session.id, worktree: r.worktree, branch: r.branch });
+        sessionRuns.set(session.id, r);
+      }
+      if (issue && epic) await client.drafts.open(issue, { sessionId: session.id, members: epic });
+    } catch (err) {
+      // The session does not start. The caller fails the run with the same error.
+      await client.sessions
+        .update(session.id, { status: "failed", summary: message(err) })
+        .catch((e) => log(`session ${session.id}: ${e}`));
+      throw err;
     }
-    if (issue && epic) await client.drafts.open(issue, { sessionId: session.id, members: epic });
     return exclusive(session.id, () => run(session, prompt, cwd));
   }
 
