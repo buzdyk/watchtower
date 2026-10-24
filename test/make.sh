@@ -1,0 +1,78 @@
+#!/bin/bash
+# Checks the runner targets of the Makefile with a stub runner and a fake API.
+# Compose is not used: the test calls the runner and the status targets of the runner only.
+set -u
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+fails=0
+port=$((20000 + RANDOM % 20000))
+
+# The fake API returns one running session.
+node -e '
+require("http").createServer((req, res) => {
+  res.setHeader("content-type", "application/json");
+  res.end(req.url === "/sessions?status=running"
+    ? JSON.stringify([{ id: "s-1", issue: "WT-1", kind: "implementation" }]) : "[]");
+}).listen(process.argv[1]);' "$port" &
+api=$!
+
+cleanup() {
+  pid=$(cat "$tmp/runner.pid" 2>/dev/null) && pkill -KILL -s "$pid" 2>/dev/null
+  kill "$api" 2>/dev/null
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+m() {
+  make --no-print-directory DATA="$tmp" WATCHTOWER_API_URL="http://localhost:$port" \
+    RUNNER="sh test/stub-runner.sh ${STUB:-}" STOP_TIMEOUT=1 "$@"
+}
+check() {
+  if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
+}
+alive() { kill -0 "$1" 2>/dev/null; }
+session_count() { pgrep -s "$1" | wc -l; }
+sleep 0.5
+
+out=$(m runner)
+first=$(cat "$tmp/runner.pid")
+check "runner starts and writes its pid" 'alive "$first" && [[ $out == *"runner: $first"* ]]'
+check "the runner leads a new session" '[ "$(ps -o sid= -p "$first" | tr -d " ")" = "$first" ]'
+check "the runner has no controlling terminal" '[ "$(ps -o tty= -p "$first" | tr -d " ")" = "?" ]'
+
+out=$(m runner)
+second=$(cat "$tmp/runner.pid")
+check "a restart lists the running sessions" '[[ $out == *"s-1 WT-1 implementation"* ]]'
+check "a restart stops the old session, child too" '[ "$(session_count "$first")" -eq 0 ]'
+check "a restart starts one new runner" 'alive "$second" && [ "$second" != "$first" ]'
+check "one runner from this pid file" '[ "$(pgrep -f "^sh test/stub-runner.sh" | wc -l)" -eq 1 ]'
+
+m runner >/dev/null; m runner >/dev/null
+check "repeated restarts leave one runner" '[ "$(pgrep -f "^sh test/stub-runner.sh" | wc -l)" -eq 1 ]'
+
+out=$(m status 2>/dev/null)
+check "status shows the pid" '[[ $out == *"runner: $(cat "$tmp/runner.pid")"* ]]'
+
+pid=$(cat "$tmp/runner.pid"); pkill -KILL -s "$pid"; sleep 0.2
+echo 999999 > "$tmp/runner.pid"
+out=$(m runner 2>&1); rc=$?
+check "a stale pid file is replaced, no error" '[ $rc -eq 0 ] && alive "$(cat "$tmp/runner.pid")" && [[ $out != *stopping* ]]'
+
+STUB=ignore-term m runner >/dev/null
+stubborn=$(cat "$tmp/runner.pid")
+out=$(STUB=ignore-term m runner)
+check "a runner that ignores SIGTERM gets SIGKILL" '[[ $out == *SIGKILL* ]] && [ "$(session_count "$stubborn")" -eq 0 ]'
+
+m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+check "stop removes the pid file and the runner" '[ ! -e "$tmp/runner.pid" ] && [ "$(pgrep -f "^sh test/stub-runner.sh" | wc -l)" -eq 0 ]'
+
+out=$(m status 2>/dev/null)
+check "status without a runner says not running" '[[ $out == *"runner: not running"* ]]'
+
+printf 'COMPOSE_PROJECT_NAME=wt-test\nWATCHTOWER_API_PORT=10100\n' > "$tmp/env"
+out=$(COMPOSE_PROJECT_NAME=primary WATCHTOWER_API_PORT=8100 make -n up ENV_FILE="$tmp/env" 2>/dev/null)
+check "the project name of .env wins over the shell" '[[ $out == *"-p wt-test up -d --build watchtower-api watchtower-web"* ]]'
+out=$(COMPOSE_PROJECT_NAME=primary WATCHTOWER_API_PORT=8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" print <<<'print: ; @echo $$WATCHTOWER_API_PORT $$WATCHTOWER_API_URL')
+check "the port of .env wins over the shell" '[ "$out" = "10100 http://localhost:10100" ]'
+
+[ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
