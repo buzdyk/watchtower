@@ -94,8 +94,7 @@ export function DonePage() {
   );
 }
 
-// An issue in a closed status can have no closedAt, for example a duplicate. Its updatedAt is then the
-// time it closed.
+// An issue in a closed status can have no closedAt. It then sorts by its updatedAt.
 function closedAt(row: WatchRow | IssueRow): string {
   return row.kind === "watch" ? (row.watch.doneAt ?? "") : (row.issue.closedAt ?? row.issue.updatedAt);
 }

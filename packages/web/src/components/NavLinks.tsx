@@ -22,7 +22,6 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           )}
         </NavLink>
       </li>
-      {/* A title, not a link. Its lists are under it. */}
       <li>
         <span className="nav-title" id={`${id}-watches`}>
           Watches

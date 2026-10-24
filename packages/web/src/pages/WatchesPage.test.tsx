@@ -207,7 +207,7 @@ describe("done list", () => {
   const closed = [
     issue({ key: "WT-50", title: "Sync the issues", status: "Done", closedAt: "2026-10-20T14:00:00.000Z" }),
     issue({ key: "WT-51", title: "Old idea", status: "Canceled", closedAt: "2026-10-20T09:00:00.000Z" }),
-    // A duplicate with no closedAt sorts by its updatedAt.
+    // It has no closedAt, so it sorts by its updatedAt.
     issue({ key: "NS-3", team: "NS", status: "Duplicate", closedAt: null, updatedAt: "2026-10-20T11:00:00.000Z" }),
     // It has a watch, so the watch shows and the issue does not.
     issue({ key: "WT-2", status: "Done", closedAt: "2026-10-20T15:00:00.000Z" }),
