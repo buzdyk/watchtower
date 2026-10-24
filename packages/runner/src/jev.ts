@@ -59,7 +59,8 @@ export function createJev(token: string, { fetch: doFetch = fetch, timeoutMs = 1
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) throw new JevError(`Jev: HTTP ${res.status}`, failureOf(res.status));
-      const body = Response.safeParse(await res.json().catch(() => undefined));
+      // A failed read of the body (a timeout or a broken connection) is not caught: a later call can get an answer.
+      const body = Response.safeParse(parseJson(await res.text()));
       if (!body.success) throw new JevError(`Jev: the answer is not valid: ${z.prettifyError(body.error)}`, "rejected");
       const pDev = body.data.answers[routing.key]?.probabilities.dev;
       if (pDev === undefined) throw new JevError(`Jev: no probability for dev in the answer to ${routing.key}`, "rejected");
@@ -67,6 +68,14 @@ export function createJev(token: string, { fetch: doFetch = fetch, timeoutMs = 1
     },
   };
 }
+
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
 
 // The Jev port when the env has JEV_API_TOKEN. Without the token, the sightings get no hint.
 export const jevFromEnv = (env: Record<string, string | undefined>): JevPort | undefined =>

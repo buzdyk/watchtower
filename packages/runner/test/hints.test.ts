@@ -208,6 +208,22 @@ describe("hints", () => {
     expect(titles().filter((t) => t === "Refused")).toHaveLength(2);
   });
 
+  it("asks Jev again on the next round when the body of the answer fails to read", async () => {
+    const { fake, client } = fakeClient();
+    fake.sightings.pendingHints.mockResolvedValue([pending()]);
+    const fetch = fakeFetch(() => json(jevResponse(0.94)));
+    // The headers arrive, then the connection breaks, as when the timeout fires during the body.
+    fetch.mockResolvedValueOnce(new Response(new ReadableStream({ start: (c) => c.error(new Error("connection reset")) }), { status: 200 }));
+    const logs: string[] = [];
+    const hints = createHints({ client, jev: createJev("t", { fetch }), log: (m) => logs.push(m) });
+
+    await hints.hint();
+    expect(logs).toEqual(["hint WT-30: Error: connection reset"]);
+    await hints.hint();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fake.sightings.addHint.mock.calls.map(([id]) => id)).toEqual(["si1"]);
+  });
+
   it("does not ask Jev again about a sighting with an answer that is not valid", async () => {
     const { fake, client } = fakeClient();
     fake.sightings.pendingHints.mockResolvedValue([pending()]);
