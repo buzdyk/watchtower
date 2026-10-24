@@ -2,6 +2,7 @@ import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { createRunner } from "../src/runner.ts";
 import {
+  assistant,
   deferred,
   fakeClient,
   fakeGitHub,
@@ -51,6 +52,34 @@ describe("startSession", () => {
     expect(options.resume).toBeUndefined();
     expect(options.mcpServers).toHaveProperty("watchtower");
     expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
+  });
+
+  it("posts the text of each assistant message and skips messages without text", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      yield assistant([
+        { type: "text", text: "Reading the spec." },
+        { type: "tool_use", id: "t1", name: "Read", input: {} },
+        { type: "text", text: "Found the route." },
+      ]);
+      yield assistant([{ type: "tool_use", id: "t2", name: "Edit", input: {} }]);
+      yield result();
+    });
+    expect(await runner.startSession(start)).toBe("done");
+    expect(fake.sessions.addMessage).toHaveBeenCalledTimes(1);
+    expect(fake.sessions.addMessage).toHaveBeenCalledWith("s1", {
+      text: "Reading the spec.\n\nFound the route.",
+    });
+  });
+
+  it("goes on when a message cannot be posted", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      yield assistant([{ type: "text", text: "Hello." }]);
+      yield result();
+    });
+    fake.sessions.addMessage.mockRejectedValueOnce(new Error("down"));
+    expect(await runner.startSession(start)).toBe("done");
   });
 
   it("ends failed with a summary when the query throws", async () => {

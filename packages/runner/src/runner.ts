@@ -292,6 +292,13 @@ export function createRunner({
             sdkSessionId = message.session_id;
             await client.sessions.update(session.id, { sdkSessionId });
           }
+        } else if (message.type === "assistant") {
+          const text = assistantText(message);
+          if (text) {
+            await client.sessions
+              .addMessage(session.id, { text })
+              .catch((err) => log(`message ${session.id}: ${err}`));
+          }
         } else if (message.type === "result") {
           error = resultError(message);
         }
@@ -352,6 +359,14 @@ export function createRunner({
 function resultError(message: Extract<SDKMessage, { type: "result" }>): string | null {
   if (message.subtype === "success") return message.is_error ? message.result || "error" : null;
   return message.subtype;
+}
+
+// The text blocks of an assistant message, joined. Tool calls and thinking are left out.
+function assistantText(message: Extract<SDKMessage, { type: "assistant" }>): string {
+  return message.message.content
+    .flatMap((block) => (block.type === "text" ? [block.text.trim()] : []))
+    .filter((text) => text !== "")
+    .join("\n\n");
 }
 
 function message(err: unknown): string {
