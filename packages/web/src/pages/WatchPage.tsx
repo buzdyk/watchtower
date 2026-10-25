@@ -29,8 +29,9 @@ type Entry =
   | { kind: "question"; question: Question }
   | { kind: "suggestion"; suggestion: Suggestion };
 
-// facts: for the cards of the suggestions. Null when the watch has no suggestion, or the facts did not load.
-type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null };
+// facts: for the cards of the suggestions. Null when the watch has no suggestion, or no load gave facts.
+// A failed load keeps the last facts. factsFailed: the facts did not load and no earlier load gave facts.
+type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null; factsFailed: boolean };
 
 // One watch in tabs. Chat: the prompts of its runs, the messages of the user and of the agent,
 // its questions and the issue lists of the agent, oldest first. A done watch has no message box. Extractions: the work
@@ -75,7 +76,12 @@ function WatchChat({ watchId }: { watchId: string }) {
   const client = useClient();
   const openQuestions = useOpenQuestions();
   const id = useId();
-  const state = usePolling(() => loadChat(client, watchId), REFRESH_MS);
+  // The facts on the page. A load reads them when it ends, so loads that overlap keep the newest facts.
+  const facts = useRef<PickFacts | null>(null);
+  const state = usePolling(() => loadChat(client, watchId, () => facts.current), REFRESH_MS);
+  useEffect(() => {
+    facts.current = state.data?.facts ?? null;
+  });
   const extractions = usePolling(() => client.watches.extractions(watchId), REFRESH_MS);
   const [tab, setTab] = useState<Tab>("chat");
   // True when the draft could not load and no earlier load gave a draft.
@@ -138,6 +144,12 @@ function WatchChat({ watchId }: { watchId: string }) {
     const step = event.key === "ArrowRight" ? 1 : -1;
     selectTab(tabs[(at + step + tabs.length) % tabs.length]!.key);
   };
+  // A watch started from a card shows on each card of its issue at once, and a load that started before it is dropped.
+  const started = (watch: Watch) =>
+    state.update((chat) => {
+      if (!chat.facts || !watch.issue) return chat;
+      return { ...chat, facts: { ...chat.facts, openWatches: new Map(chat.facts.openWatches).set(watch.issue, watch) } };
+    });
   const done = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
   // The new run shows at once and disables Hand off and Mark done, so the page does not wait for the next poll.
   const handedOff = (r: Run) =>
@@ -199,7 +211,14 @@ function WatchChat({ watchId }: { watchId: string }) {
       <div id={`${id}-chat`} role="tabpanel" aria-labelledby={`${id}-chat-tab`} hidden={tab !== "chat"}>
         <LoadState state={state} />
         {state.data && (
-          <ChatLog entries={state.data.entries} facts={state.data.facts} focusId={focusId} onAnswered={answered} />
+          <ChatLog
+            entries={state.data.entries}
+            facts={state.data.facts}
+            factsFailed={state.data.factsFailed}
+            focusId={focusId}
+            onAnswered={answered}
+            onStarted={started}
+          />
         )}
         {state.data && (
           <MessageBox
@@ -510,11 +529,13 @@ function LoadState({ state: { data, error, loading } }: { state: Pick<Polled<unk
 type ChatLogProps = {
   entries: Entry[];
   facts: PickFacts | null;
+  factsFailed: boolean;
   focusId: string | null;
   onAnswered: (q: Question) => void;
+  onStarted: (watch: Watch) => void;
 };
 
-function ChatLog({ entries, facts, focusId, onAnswered }: ChatLogProps) {
+function ChatLog({ entries, facts, factsFailed, focusId, onAnswered, onStarted }: ChatLogProps) {
   return (
     <div role="log" aria-label="Chat">
       {entries.length === 0 ? (
@@ -526,7 +547,7 @@ function ChatLog({ entries, facts, focusId, onAnswered }: ChatLogProps) {
               {e.kind === "prompt" ? (
                 <UserMessage text={e.run.prompt} createdAt={e.run.createdAt} />
               ) : e.kind === "suggestion" ? (
-                <SuggestionList suggestion={e.suggestion} facts={facts} />
+                <SuggestionList suggestion={e.suggestion} facts={facts} failed={factsFailed} onStarted={onStarted} />
               ) : e.kind === "message" ? (
                 e.message.author === "user" ? (
                   <UserMessage text={e.message.text} createdAt={e.message.createdAt} />
@@ -546,18 +567,21 @@ function ChatLog({ entries, facts, focusId, onAnswered }: ChatLogProps) {
   );
 }
 
-async function loadChat(client: WebClient, watchId: string): Promise<Chat> {
+// last: the facts of the page. A failed load of the facts keeps them.
+async function loadChat(client: WebClient, watchId: string, last: () => PickFacts | null): Promise<Chat> {
   const [watch, messages] = await Promise.all([client.watches.get(watchId), client.watches.messages(watchId)]);
-  const [perRun, facts] = await Promise.all([
+  const [perRun, loaded] = await Promise.all([
     Promise.all(watch.runs.map((run) => runEntries(client, run))),
-    watch.suggestions.length ? loadPickFacts(client) : null,
+    watch.suggestions.length ? loadPickFacts(client).catch(() => undefined) : null,
   ]);
+  const facts = loaded === undefined ? last() : loaded;
+  const factsFailed = !facts && loaded === undefined;
   const entries: Entry[] = [
     ...perRun.flat(),
     ...messages.map((message) => ({ kind: "message" as const, message })),
     ...watch.suggestions.map((suggestion) => ({ kind: "suggestion" as const, suggestion })),
   ];
-  return { watch, entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))), facts };
+  return { watch, entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))), facts, factsFailed };
 }
 
 async function runEntries(client: WebClient, run: Run): Promise<Entry[]> {

@@ -1,9 +1,10 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Suggestion } from "@watchtower/contract";
-import { describe, expect, it } from "vitest";
+import { ApiRequestError, type Suggestion, type Watch } from "@watchtower/contract";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { issue, message, run, suggestion, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
+import { formatDate } from "../time.ts";
 
 const started = run({ issue: null, status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" });
 
@@ -13,6 +14,30 @@ const withSuggestions = (...suggestions: Suggestion[]) => ({
   latestRunUnstarted: false,
   runs: [started],
   suggestions,
+});
+
+// Two lists of the agent, both with WT-20.
+const twoLists = [
+  suggestion(),
+  suggestion({ id: "s2", items: [{ issue: "WT-20", summary: "It is still the next step." }], createdAt: "2026-10-20T10:03:00.000Z" }),
+];
+
+// A create that resolves only when the test calls resolve.
+function heldCreate() {
+  const held = { resolve: () => {} };
+  const createWatch = (input: { issue?: string | null }) =>
+    new Promise<{ watch: Watch; run: ReturnType<typeof run> }>((done) => {
+      held.resolve = () =>
+        done({
+          watch: watch({ id: "w9", issue: input.issue ?? null }),
+          run: run({ id: "r9", watchId: "w9", issue: input.issue ?? null }),
+        });
+    });
+  return { held, createWatch };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 const card = (key: string) => screen.findByRole("article", { name: `${key} suggestion` });
@@ -43,7 +68,7 @@ describe("suggestion cards", () => {
       },
     );
     const log = await screen.findByRole("log", { name: "Chat" });
-    const list = await within(log).findByRole("region", { name: "Suggested issues" });
+    const list = await within(log).findByRole("region", { name: /^Suggested issues/ });
     const entries = within(log).getAllByRole("listitem").filter((li) => li.parentElement?.parentElement === log);
     expect(entries.map((li) => li.textContent)).toEqual([
       expect.stringContaining("Before the list."),
@@ -150,10 +175,114 @@ describe("suggestion cards", () => {
     expect(within(c).queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("names each list with its time", async () => {
+    page(twoLists);
+    const lists = await screen.findAllByRole("region", { name: /^Suggested issues/ });
+    expect(lists.map((l) => l.getAttribute("aria-label"))).toEqual([
+      `Suggested issues, ${formatDate("2026-10-20T10:01:00.000Z")}`,
+      `Suggested issues, ${formatDate("2026-10-20T10:03:00.000Z")}`,
+    ]);
+  });
+
+  it("shows the link on each card of the issue after a start on one card, and starts one watch", async () => {
+    const user = userEvent.setup();
+    const { held, createWatch } = heldCreate();
+    const client = page(twoLists, { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch });
+    const lists = await screen.findAllByRole("region", { name: /^Suggested issues/ });
+    const [first, second] = lists.map((l) => within(l).getByRole("article", { name: "WT-20 suggestion" }));
+    await user.click(await within(first!).findByRole("button", { name: "Start dev" }));
+    expect(within(second!).getByRole("button", { name: "Start dev" })).toBeInTheDocument();
+    held.resolve();
+    expect(await within(second!).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute(
+      "href",
+      "/watches/w9",
+    );
+    expect(within(first!).getByRole("link", { name: "Go to the watch of WT-20" })).toBeInTheDocument();
+    expect(within(second!).queryByRole("button")).not.toBeInTheDocument();
+    expect(client.watches.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the focus to the link of the started watch", async () => {
+    const user = userEvent.setup();
+    const { held, createWatch } = heldCreate();
+    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch });
+    const c = await card("WT-20");
+    within(c).getByRole("button", { name: "Start dev" }).focus();
+    await user.keyboard("{Enter}");
+    held.resolve();
+    expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveFocus();
+  });
+
+  it("shows the error of a start, and Start dev again for a retry", async () => {
+    const user = userEvent.setup();
+    page([suggestion()], {
+      issues: async () => [issue({ key: "WT-20", status: "Todo" })],
+      createWatch: () => Promise.reject(new Error("the store is locked")),
+    });
+    const c = await card("WT-20");
+    await user.click(await within(c).findByRole("button", { name: "Start dev" }));
+    expect(await within(c).findByRole("alert")).toHaveTextContent("Could not start the watch: the store is locked");
+    expect(within(c).getByRole("button", { name: "Start dev" })).toBeEnabled();
+  });
+
+  it("removes the error of a start when a poll finds a watch of the issue", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let open: Watch[] = [];
+    page([suggestion()], {
+      issues: async () => [issue({ key: "WT-20", status: "Todo" })],
+      watches: async () => open,
+      createWatch: () => Promise.reject(new ApiRequestError(409, { error: "the issue has an active run" })),
+    });
+    const c = await card("WT-20");
+    await user.click(await within(c).findByRole("button", { name: "Start dev" }));
+    expect(await within(c).findByRole("alert")).toHaveTextContent("Could not start the watch");
+    open = [watch({ id: "w5", issue: "WT-20" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute(
+      "href",
+      "/watches/w5",
+    );
+    expect(within(c).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the last facts when a poll cannot load them", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = false;
+    const client = page([suggestion()], {
+      issues: async () => {
+        if (fail) throw new Error("down");
+        return [issue({ key: "WT-20", title: "Prove runs", status: "Todo" })];
+      },
+    });
+    const c = await card("WT-20");
+    expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
+    fail = true;
+    const calls = vi.mocked(client.issues.list).mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(vi.mocked(client.issues.list).mock.calls.length).toBeGreaterThan(calls);
+    expect(within(c).getByText("Prove runs")).toBeInTheDocument();
+    expect(within(c).getByRole("button", { name: "Start dev" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["issues", { issues: () => Promise.reject(new Error("down")) }],
+    ["watches", { watches: () => Promise.reject(new Error("down")) }],
+  ] as const)("shows a failed note, the key and the summary, and no button when the %s do not load", async (_, more) => {
+    page([suggestion()], { issues: async () => [issue({ key: "WT-20", title: "Prove runs", status: "Todo" })], ...more });
+    const list = await screen.findByRole("region", { name: /^Suggested issues/ });
+    expect(await within(list).findByRole("alert")).toHaveTextContent("Could not load the issues.");
+    const c = within(list).getByRole("article", { name: "WT-20 suggestion" });
+    expect(within(c).getByText("It unblocks the proofs in runs.")).toBeInTheDocument();
+    expect(within(c).queryByText("Prove runs")).not.toBeInTheDocument();
+    expect(within(c).queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it("does not load the issues for a watch without a suggestion", async () => {
     const client = page([]);
     await screen.findByRole("log", { name: "Chat" });
-    expect(screen.queryByRole("region", { name: "Suggested issues" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /^Suggested issues/ })).not.toBeInTheDocument();
     expect(client.issues.list).not.toHaveBeenCalled();
   });
 });
