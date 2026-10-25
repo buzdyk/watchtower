@@ -139,6 +139,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Links the Linear issue. The extraction is then filed.
       link: (extractionId: string, input: s.LinkExtraction) =>
         call("POST", `/extractions/${id(extractionId)}/link`, s.Extraction, input),
+      // Stores the error and ends the filing of the wakeup. The user can then file the extraction again
+      // or drop it.
+      fail: (extractionId: string, input: s.FailExtraction) =>
+        call("POST", `/extractions/${id(extractionId)}/fail`, s.Extraction, input),
     },
     runs: {
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),

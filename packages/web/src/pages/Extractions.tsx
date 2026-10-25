@@ -12,7 +12,7 @@ type ListProps = {
 };
 
 // The extractions of a watch, oldest first. An unfiled one has "File" and "Drop", but not while
-// the runner files it.
+// the runner files it. When a filing failed for good, the card shows the error with "File" and "Drop".
 export function ExtractionList({ extractions, onChange }: ListProps) {
   if (extractions.length === 0) return <p className="state">No extractions yet.</p>;
   return (
@@ -71,6 +71,12 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
     setAnnouncement(`The extraction is ${status} in another tab.`);
     heading.current?.focus();
   }, [editing, fileable, sending, status]);
+  // A poll can show that the runner stopped the filing. The status element announces the error.
+  const wasFiling = useRef(e.filing);
+  useEffect(() => {
+    if (wasFiling.current && fileable && e.error) setAnnouncement(`The filing failed: ${e.error}`);
+    wasFiling.current = e.filing;
+  }, [e.filing, e.error, fileable]);
   return (
     <article className="card" aria-labelledby={`${id}-title`}>
       <p className="card-meta">
@@ -98,6 +104,7 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
       ) : (
         <>
           {e.body && <p className="message-text">{e.body}</p>}
+          {fileable && e.error && <p className="state-error">The runner could not file it: {e.error}</p>}
           {fileable && (
             <div className="actions">
               <button type="button" className="secondary" disabled={sending} onClick={() => send(() => client.extractions.drop(e.id))}>

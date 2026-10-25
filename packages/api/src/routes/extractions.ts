@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { FileExtraction, LinkExtraction, RecordExtraction, type Extraction } from "@watchtower/contract";
+import { FailExtraction, FileExtraction, LinkExtraction, RecordExtraction, type Extraction } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
 import { extractions, runs, sightings, wakeups } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody } from "../http.ts";
@@ -128,8 +128,8 @@ export function extractionRoutes(db: Db) {
         const run = tx.select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, extraction.runId)).get();
         // A run gets its session before its agent can record an extraction.
         if (!run?.sessionId) throw conflict("the run of the extraction has no session");
-        // An update with no column to set is an error in drizzle.
-        if (Object.keys(input).length) tx.update(extractions).set(input).where(eq(extractions.id, extraction.id)).run();
+        // The new filing clears the error of the last one.
+        tx.update(extractions).set({ ...input, error: null }).where(eq(extractions.id, extraction.id)).run();
         addWakeup(tx, { reason: "file-extraction", sessionId: run.sessionId, refId: extraction.id });
         return requireExtraction(tx, extraction.id);
       });
@@ -141,7 +141,7 @@ export function extractionRoutes(db: Db) {
         requireUnfiled(extraction);
         const row = tx
           .update(extractions)
-          .set({ status: "dropped" })
+          .set({ status: "dropped", error: null })
           .where(eq(extractions.id, extraction.id))
           .returning()
           .get();
@@ -158,11 +158,37 @@ export function extractionRoutes(db: Db) {
         if (extraction.status !== "unfiled") throw conflict(`extraction is already ${extraction.status}`);
         const row = tx
           .update(extractions)
-          .set({ status: "filed", issue })
+          .set({ status: "filed", issue, error: null })
           .where(eq(extractions.id, extraction.id))
           .returning()
           .get();
         dismissFiled(tx, extraction, issue);
+        return toExtraction(tx, row);
+      });
+      return c.json(row satisfies Extraction);
+    })
+    // Acks the file-extraction wakeup of the filing and stores the error: the filing ends, and File and
+    // Drop work again. 409 when that wakeup is acked: the filing ended, or a newer filing has its own wakeup.
+    .post("/:id/fail", async (c) => {
+      const { wakeupId, error } = await readBody(c, FailExtraction);
+      const row = db.transaction((tx) => {
+        const extraction = requireExtraction(tx, c.req.param("id"));
+        if (extraction.status !== "unfiled") throw conflict(`extraction is already ${extraction.status}`);
+        const acked = tx
+          .update(wakeups)
+          .set({ ackedAt: now() })
+          .where(
+            and(
+              eq(wakeups.id, wakeupId),
+              eq(wakeups.reason, "file-extraction"),
+              eq(wakeups.refId, extraction.id),
+              isNull(wakeups.ackedAt),
+            ),
+          )
+          .returning({ id: wakeups.id })
+          .get();
+        if (!acked) throw conflict("the filing of the wakeup already ended");
+        const row = tx.update(extractions).set({ error }).where(eq(extractions.id, extraction.id)).returning().get();
         return toExtraction(tx, row);
       });
       return c.json(row satisfies Extraction);
