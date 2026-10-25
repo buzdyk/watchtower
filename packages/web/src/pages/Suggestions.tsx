@@ -87,6 +87,11 @@ function SuggestionCard({ item, issue, openWatch: watch, onStarted }: CardProps)
     link.current?.focus();
     setFocusLink(false);
   }, [focusLink, watch]);
+  // A watch of the issue makes the error old: a 409 means that another start came first. The error goes, so it
+  // does not come back when that watch is done.
+  useEffect(() => {
+    if (watch) setError(null);
+  }, [watch]);
 
   const onStart = async (kind: StartKind) => {
     setSending(true);
@@ -121,7 +126,6 @@ function SuggestionCard({ item, issue, openWatch: watch, onStarted }: CardProps)
           </button>
         </div>
       )}
-      {/* A watch of the issue makes the error old: a 409 means that another start came first. */}
       {error && !watch && (
         <p className="state-error" role="alert">
           Could not start the watch: {error}

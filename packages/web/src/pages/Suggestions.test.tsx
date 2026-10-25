@@ -225,7 +225,7 @@ describe("suggestion cards", () => {
     expect(within(c).getByRole("button", { name: "Start dev" })).toBeEnabled();
   });
 
-  it("removes the error of a start when a poll finds a watch of the issue", async () => {
+  it("removes the error of a start when a poll finds a watch of the issue, also after that watch is done", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let open: Watch[] = [];
@@ -243,6 +243,10 @@ describe("suggestion cards", () => {
       "href",
       "/watches/w5",
     );
+    expect(within(c).queryByRole("alert")).not.toBeInTheDocument();
+    open = [watch({ id: "w5", issue: "WT-20", doneAt: "2026-10-25T10:00:00.000Z" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
     expect(within(c).queryByRole("alert")).not.toBeInTheDocument();
   });
 
