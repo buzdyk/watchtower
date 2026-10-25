@@ -27,7 +27,8 @@ DEVCONTAINER ?= npx --yes @devcontainers/cli@0.89.0
 # Set WORKTREE=1 or WORKTREE= on the command line to override.
 WORKTREE := $(shell { [ -f .git ] || [ "$$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" != \
 	"$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; } && echo 1)
-# make up in a worktree starts no runner: the agent of a run does make up in its worktree.
+# make up in a worktree starts no runner: a run in a worktree does make up there.
+# A run in the primary checkout of the runner is WT-182.
 # WORKTREE_RUNNER=1 asks for one. make runner always starts one.
 UP_RUNNER := $(if $(WORKTREE),$(filter 1,$(WORKTREE_RUNNER)),1)
 
