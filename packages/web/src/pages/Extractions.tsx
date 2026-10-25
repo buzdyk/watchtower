@@ -82,7 +82,7 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
       <p className="card-meta">
         <span className={`badge badge-${status}`}>{status}</span>
         <span>{e.team}</span>
-        {e.issue && <IssueLink issue={e.issue} />}
+        {e.issue && <IssueLink issue={e.issue} withTitle />}
         <time dateTime={e.createdAt}>{formatDate(e.createdAt)}</time>
       </p>
       <h2 id={`${id}-title`} ref={heading} className="card-title" tabIndex={-1}>

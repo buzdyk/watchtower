@@ -20,7 +20,7 @@ export function RunCard({ run, chatLink = true }: RunCardProps) {
   return (
     <article className="card" aria-label={`${run.issue ?? "No issue"} ${kind}`}>
       <p className="card-meta">
-        <IssueLink issue={run.issue} />
+        <IssueLink issue={run.issue} withTitle />
         <span>{kind}</span>
         <span className={`badge badge-${run.status}`}>{run.status}</span>
         <RunHeartbeat run={run} />

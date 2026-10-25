@@ -375,6 +375,13 @@ a {
   text-decoration: underline;
 }
 
+/* A long title wraps, so a card at phone width does not scroll to the side. */
+.issue-title {
+  min-width: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
 .context,
 .summary {
   margin: 0 0 var(--space-4);
