@@ -201,7 +201,8 @@ export function createRunner({
       if (issue.status !== "In Progress") await linear.setStatus(issue.key, "In Progress");
       await startRun(r, { kind, prompt, cwd, branch: issue.branch, worktree: cwd });
     } catch (err) {
-      await client.runs.update(r.id, { status: "failed", error: message(err) });
+      // The error of gh can hold a secret value, as the other run errors can.
+      await client.runs.update(r.id, { status: "failed", error: masked(message(err), env) });
     }
   }
 
@@ -499,9 +500,12 @@ export function createRunner({
         hooks: {
           // The gate also runs for each tool call of a subagent.
           PreToolUse: [{ hooks: [pushGate(cwd, handoff ? { handoff: { pr: handoff.pr } } : {})] }],
+          // Only a toolset with hand_back gets its hook. A handoff run has no hand_back.
           PostToolUse: [
             { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
-            { matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] },
+            ...(tools.tools.some((t) => t.name === HAND_BACK)
+              ? [{ matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] }]
+              : []),
           ],
         },
         ...(resumeId ? { resume: resumeId } : {}),
@@ -545,11 +549,12 @@ export function createRunner({
       }
       return { outcome: "waiting", error: null, asked: false };
     }
-    // A chat message to a done handoff run whose PR merged or closed. The run stays done, and the chat
-    // tells the user that the agent did not reply.
-    if (chat && notStarted && r.status === "done" && error) {
+    // A chat message to a done or failed handoff run whose PR merged or closed. The run keeps its status,
+    // a failed run keeps its earlier error, and the chat tells the user that the agent did not reply.
+    if (chat && notStarted && (r.status === "done" || failed) && error) {
       const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.`, env);
       await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
+      if (failed) return { outcome: "failed", error: failed.error, asked: false };
       return { outcome: "done", error: null, asked: false };
     }
     // The chat turn did not fix the failed run: it opened no PR and did not hand back. A failed open_pr

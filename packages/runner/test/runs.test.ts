@@ -622,6 +622,19 @@ describe("handoff runs", () => {
     ]);
   });
 
+  it("fail with the error of gh, masked, when gh cannot read the PR at the start", async () => {
+    const { runner, calls, github, runUpdates } = setup({
+      queue: [handoffRun()],
+      found: inReview,
+      env: { GH_TOKEN: "gh-secret-123", PATH: "/bin" },
+    });
+    github.findOpenPr.mockRejectedValueOnce(new Error("gh pr view failed: bad token gh-secret-123"));
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "gh pr view failed: bad token [redacted]" }]]);
+  });
+
   it("fail in a watch without an issue", async () => {
     const { runner, calls, runUpdates } = setup({ queue: [handoffRun({ issue: null, prompt: "Hand it off" })] });
     await runner.claim();
@@ -660,6 +673,18 @@ describe("handoff runs", () => {
     expect(append).toContain("QUESTIONS — PR #9 <step>");
     expect(append).toContain("call record_decision");
     expect(append).toContain("This run has no hand_back");
+  });
+
+  it("get no hand_back hook, while an implementation run keeps it", async () => {
+    const matchers = async (s: ReturnType<typeof setup>) => {
+      await s.runner.claim();
+      await s.runner.idle();
+      return s.calls[0]!.options.hooks!.PostToolUse!.map((m) => m.matcher);
+    };
+    const handoff = await matchers(setup({ queue: [handoffRun()], found: inReview }));
+    expect(handoff).toContain("mcp__watchtower__ask_question");
+    expect(handoff).not.toContain("mcp__watchtower__hand_back");
+    expect(await matchers(setup())).toContain("mcp__watchtower__hand_back");
   });
 
   it("give upload_proof the secrets of the runner env, so it sends no file with a secret", async () => {
@@ -814,6 +839,19 @@ describe("handoff runs", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(1);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
+  });
+
+  it("leave a failed handoff run failed, with its earlier error, after a chat message when its PR merged, and tell the user in the chat", async () => {
+    const { fake, runner, calls, github, runUpdates } = resumeHandoff(
+      { status: "failed", error: "git push failed: rejected" },
+      "chat-reply",
+    );
+    github.findOpenPr.mockResolvedValueOnce(null);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
   });
 
