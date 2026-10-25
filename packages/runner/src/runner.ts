@@ -291,8 +291,30 @@ export function createRunner({
     const tries = (fileFailures.get(wakeup.id) ?? 0) + 1;
     fileFailures.set(wakeup.id, tries);
     if (!(err instanceof LinearLastingError) && tries < fileTries) return;
+    // Linear can create the issue and then lose the response. A lasting error comes before Linear
+    // creates the issue, so only the other errors need the lookup.
+    if (!(err instanceof LinearLastingError) && (await linkFound(wakeup))) return;
     await client.extractions.fail(wakeup.refId, { error: masked(message(err), env) });
     fileFailures.delete(wakeup.id);
+  }
+
+  // Before the filing fails, a last lookup finds the issue that Linear created with the id of the
+  // extraction. The runner links it and acks the wakeup, so no issue stays in Linear without a link.
+  // False when Linear has no such issue. A failed lookup also gives false: the filing then fails, as a
+  // pending filing would try again for as long as Linear is down.
+  async function linkFound(wakeup: Wakeup): Promise<boolean> {
+    let key: string | null;
+    try {
+      key = await linear.findIssue(wakeup.refId);
+    } catch (err) {
+      log(`look up the issue of extraction ${wakeup.refId}: ${err}`);
+      return false;
+    }
+    if (!key) return false;
+    await client.extractions.link(wakeup.refId, { issue: key });
+    await client.wakeups.ack(wakeup.id);
+    fileFailures.delete(wakeup.id);
+    return true;
   }
 
   async function resume(wakeup: Wakeup): Promise<Outcome> {

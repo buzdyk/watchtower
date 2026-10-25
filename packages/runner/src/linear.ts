@@ -69,6 +69,9 @@ export type LinearPort = {
   // When Linear has an issue with the id, returns its key and creates no issue.
   // Throws LinearLastingError when a retry does not fix the error, for example when that issue is deleted.
   createIssue: (input: CreateIssueInput) => Promise<string>;
+  // The key of the issue with the id, also when it is archived. Null when Linear has no issue with the
+  // id, or that issue is deleted.
+  findIssue: (id: string) => Promise<string | null>;
 };
 
 // One query for each page. The lazy fields of the SDK models would make a request for each issue.
@@ -112,6 +115,17 @@ type CreateLookupData = {
   issues: { nodes: { identifier: string; trashed: boolean | null }[] };
   teams: { nodes: { id: string; states: { nodes: { id: string }[] } }[] };
 };
+
+// The issue with the id.
+const FIND_QUERY = `
+  query WatchtowerFind($issue: IssueFilter!) {
+    issues(filter: $issue, first: 1, includeArchived: true) {
+      nodes { identifier trashed }
+    }
+  }
+`;
+
+type FindData = { issues: CreateLookupData["issues"] };
 
 // One request. The SDK createIssue gets the created issue with a second, lazy request.
 const ISSUE_CREATE_MUTATION = `
@@ -322,6 +336,13 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       const created = res?.issueCreate.success ? res.issueCreate.issue : null;
       if (!created) throw new Error(`Linear did not create the issue "${title}" in ${teamKey}.`);
       return created.identifier;
+    },
+
+    async findIssue(id) {
+      const data = await request<FindData>(FIND_QUERY, { issue: { id: { eq: id } } }, `look up the issue ${id}`);
+      if (!data) throw new Error(`Linear sent no answer for the issue ${id}.`);
+      const found = data.issues.nodes[0];
+      return found && !found.trashed ? found.identifier : null;
     },
   };
 }

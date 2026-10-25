@@ -271,6 +271,28 @@ describe("createIssue", () => {
     );
     expect(sent).toBe(hung + 1);
   });
+
+  describe("findIssue", () => {
+    it("finds the issue with the id, also an archived one", async () => {
+      const requests = stubLinear({ data: { issues: { nodes: [{ identifier: "WT-200", trashed: false }] } } });
+      expect(await createLinear("lin_api_test").findIssue(input.id)).toBe("WT-200");
+      expect(requests).toEqual([
+        { query: expect.stringContaining("includeArchived: true"), variables: { issue: { id: { eq: input.id } } } },
+      ]);
+    });
+
+    it("gives null when Linear has no issue with the id, or the issue is deleted", async () => {
+      stubLinear({ data: { issues: { nodes: [] } } }, { data: { issues: { nodes: [{ identifier: "WT-200", trashed: true }] } } });
+      const linear = createLinear("lin_api_test");
+      expect(await linear.findIssue(input.id)).toBeNull();
+      expect(await linear.findIssue(input.id)).toBeNull();
+    });
+
+    it("throws when the lookup fails", async () => {
+      stubLinear({ errors: [{ message: "Rate limited", extensions: { type: "ratelimited" } }] });
+      await expect(createLinear("lin_api_test").findIssue(input.id)).rejects.toThrow("Linear could not look up the issue");
+    });
+  });
 });
 
 describe("children", () => {

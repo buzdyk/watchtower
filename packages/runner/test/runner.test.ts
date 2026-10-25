@@ -779,6 +779,44 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).not.toHaveBeenCalled();
   });
 
+  it("links the issue that Linear created on the last try when the response was lost", async () => {
+    const { fake, runner, linear } = setup(async function* () {
+      yield result();
+    });
+    linear.createIssue.mockRejectedValueOnce(new Error("Linear is down")).mockRejectedValueOnce(new Error("Linear is down"));
+    // Linear creates the issue, and the response does not come back.
+    linear.createIssue.mockImplementationOnce(async (input) => {
+      linear.created.set(input.id, "WT-200");
+      throw new Error("Linear could not create the issue: timeout");
+    });
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    for (let i = 0; i < 3; i++) {
+      await runner.poll();
+      await runner.idle();
+    }
+    expect(linear.createIssue).toHaveBeenCalledTimes(3);
+    expect(linear.findIssue).toHaveBeenCalledWith("e1");
+    expect(fake.extractions.link).toHaveBeenCalledWith("e1", { issue: "WT-200" });
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("wk1");
+    expect(fake.extractions.fail).not.toHaveBeenCalled();
+  });
+
+  it("reports the error after the last try when the last lookup fails", async () => {
+    const { fake, runner, linear, logs } = setup(async function* () {
+      yield result();
+    });
+    linear.createIssue.mockRejectedValue(new Error("Linear is down"));
+    linear.findIssue.mockRejectedValue(new Error("Linear could not look up the issue e1: timeout"));
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    for (let i = 0; i < 3; i++) {
+      await runner.poll();
+      await runner.idle();
+    }
+    expect(logs).toContainEqual(expect.stringContaining("look up the issue of extraction e1"));
+    expect(fake.extractions.fail).toHaveBeenCalledWith("e1", { error: "Linear is down" });
+    expect(fake.extractions.link).not.toHaveBeenCalled();
+  });
+
   it("tries the filing and the report again when the report fails", async () => {
     const { fake, runner, linear, logs } = setup(async function* () {
       yield result();

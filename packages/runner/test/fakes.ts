@@ -162,6 +162,7 @@ export function fakeLinear(found: LinearIssue = issue()) {
       if (!created.has(input.id)) created.set(input.id, `WT-${200 + created.size}`);
       return created.get(input.id)!;
     }),
+    findIssue: vi.fn(async (id: string) => created.get(id) ?? null),
   };
 }
 
