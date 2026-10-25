@@ -303,7 +303,7 @@ describe("done list", () => {
     const button = await screen.findByRole("button", { name: "Show more" });
     fail = true;
     await user.click(button);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load more. Try again.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load more: HTTP 500");
     expect(screen.getAllByRole("article")).toHaveLength(DONE_LIMIT);
     fail = false;
     await user.click(screen.getByRole("button", { name: "Show more" }));

@@ -48,19 +48,22 @@ export function InProgressPage() {
 export function DonePage() {
   const client = useClient();
   const [limit, setLimit] = useState(DONE_LIMIT);
-  const [more, setMore] = useState<"idle" | "loading" | "failed">("idle");
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<string>();
   const state = usePolling((): Promise<DoneRow[]> => client.done.list({ limit }), DONE_REFRESH_MS);
   const showMore = async () => {
     const next = Math.min(limit + DONE_LIMIT, DONE_MAX);
-    setMore("loading");
+    setLoadingMore(true);
+    setMoreError(undefined);
     try {
       const rows = await client.done.list({ limit: next });
       setLimit(next);
       // Also drops a poll with the old limit that is still loading.
       state.update(() => rows);
-      setMore("idle");
-    } catch {
-      setMore("failed");
+    } catch (err) {
+      setMoreError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingMore(false);
     }
   };
   return (
@@ -83,17 +86,18 @@ export function DonePage() {
           {/* Fewer rows than the limit: the list has no more rows. */}
           {rows.length >= limit &&
             (limit < DONE_MAX ? (
-              <p>
-                <button type="button" className="secondary" onClick={showMore} disabled={more === "loading"}>
-                  {more === "loading" ? "Loading…" : "Show more"}
-                </button>
-                {more === "failed" && (
-                  <span className="state" role="alert">
-                    {" "}
-                    Could not load more. Try again.
-                  </span>
+              <>
+                <p>
+                  <button type="button" className="secondary" onClick={showMore} disabled={loadingMore}>
+                    {loadingMore ? "Loading…" : "Show more"}
+                  </button>
+                </p>
+                {moreError && (
+                  <p className="state-error" role="alert">
+                    Could not load more: {moreError}
+                  </p>
                 )}
-              </p>
+              </>
             ) : (
               <p className="state">The {DONE_MAX} newest are shown.</p>
             ))}
