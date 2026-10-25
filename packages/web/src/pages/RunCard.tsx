@@ -60,7 +60,7 @@ function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
 }
 
 // Runs from the claim (or the creation while queued) to now, or to the last update once finished.
-// A waiting run counts from the question that it asked.
+// A waiting run shows no time: no field of the run tells when it started to wait.
 function elapsed(run: Run): string {
   const from = run.claimedAt ?? run.createdAt;
   switch (run.status) {
@@ -69,7 +69,7 @@ function elapsed(run: Run): string {
     case "running":
       return `Running for ${formatDuration(from)}`;
     case "waiting":
-      return `Waiting for an answer for ${formatDuration(run.updatedAt)}`;
+      return "Waiting for an answer";
     case "done":
       return `Ran for ${formatDuration(from, run.updatedAt)}`;
     case "failed":

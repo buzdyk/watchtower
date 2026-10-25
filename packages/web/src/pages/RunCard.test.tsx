@@ -96,7 +96,7 @@ describe("run card heartbeat", () => {
   });
 
   // The agent of a waiting run is not at work, so an old heartbeat is not unhealthy.
-  it("shows the icon for a waiting run with its last heartbeat and no health, and how long it waits", () => {
+  it("shows the icon for a waiting run with its last heartbeat and no health, and no wait time", () => {
     const waiting = card(
       run({ status: "waiting", lastHeartbeatAt: secondsAgo(3 * 60), updatedAt: secondsAgo(5 * 60), claimedAt: secondsAgo(9 * 60) }),
     );
@@ -104,7 +104,8 @@ describe("run card heartbeat", () => {
     expect(icon.getAttribute("title")).toMatch(/^Waiting for an answer, last heartbeat 3 minutes ago \(.+\)$/);
     expect(icon).toHaveClass("heartbeat-waiting");
     expect(within(waiting).getByText("waiting")).toBeInTheDocument();
-    expect(within(waiting).getByText(/^Waiting for an answer for 5m/)).toBeInTheDocument();
+    expect(within(waiting).getByText("Waiting for an answer", { selector: ".run-time" })).toBeInTheDocument();
+    expect(waiting).not.toHaveTextContent(/Waiting for an answer for/);
   });
 
   it("shows no icon for a running run whose agent has not started", () => {
