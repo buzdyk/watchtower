@@ -26,8 +26,9 @@ applies in a subagent.
 - A handoff run will run in the worktree of the issue, on the branch of the PR. Its first
   message will be `/handoff-pr <PR number>`.
 - A handoff run will get the tools of an implementation run, and also `Agent` and `Skill`. The
-  main agent and each subagent load only the skills that `/handoff-pr` uses: `handoff-pr`,
-  `grill-pr`, `grill-pr-review` and `proof-pr`.
+  session lists only the skills that `/handoff-pr` uses: `handoff-pr`, `grill-pr`,
+  `grill-pr-review` and `proof-pr`. The SDK enforces this limit for the main agent. The limit is
+  meant for each subagent too. The first live run checks it.
 - A handoff run has no `open_pr` and no `hand_back`. The issue stays In Review. The agent puts a
   gap in the spec in a question or an extraction. WT-193 tracks a hand-back for a handoff run.
 - Only the main agent asks the user, with `ask_question`. A subagent that needs a decision stops
