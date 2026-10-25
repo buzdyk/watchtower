@@ -5,8 +5,8 @@ Date: 2026-10-25
 
 ## Context
 
-`scripts/worktree` gives each worktree its own compose project and host ports. A session runs
-`make up` in its worktree for a proof, and the stack stays up after the run ends. Nothing in
+`scripts/worktree` gives each worktree its own compose project and host ports. The agent of a run
+runs `make up` in its worktree for a proof, and the stack stays up after the run ends. Nothing in
 Watch Tower shows which stacks exist or which are up. Only `docker compose ls -a` on the host
 shows them.
 

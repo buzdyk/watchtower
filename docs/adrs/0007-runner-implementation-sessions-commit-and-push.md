@@ -1,6 +1,6 @@
-# 0007. Runner implementation sessions commit and push
+# 0007. Runner implementation runs commit and push
 
-[ADR 0009](0009-runner-handoff-sessions.md) adds runner tools that push the PR branch, change the PR and write the proof to Linear, for handoff sessions.
+[ADR 0009](0009-runner-handoff-sessions.md) adds runner tools that push the PR branch, change the PR and write the proof to Linear, for handoff runs.
 
 Status: accepted
 Date: 2026-10-23
