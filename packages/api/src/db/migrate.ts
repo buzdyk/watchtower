@@ -1,12 +1,9 @@
 import type Database from "better-sqlite3";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 
-// Applies each migration of the journal whose hash is not in __drizzle_migrations, in journal order.
-// The migrator of drizzle-orm applies only the migrations with a `when` later than the last one
-// that the store applied, so a migration generated before another but merged after it does not
-// run. This step applies it. It reads the files, and writes the table rows, as drizzle-orm does,
-// so a store that drizzle-orm migrated applies nothing again. As in drizzle-orm, all the pending
-// migrations run in one transaction: a migration that fails applies none of them.
+// Applies each migration whose hash is not in __drizzle_migrations, in journal order, in one
+// transaction. drizzle-orm applies only a `when` later than the last applied one, so it skips a
+// migration that merged late. The files and the rows are the same as in drizzle-orm.
 export function migrate(client: Database.Database, migrationsFolder: string): void {
   const migrations = readMigrationFiles({ migrationsFolder });
   client.exec(

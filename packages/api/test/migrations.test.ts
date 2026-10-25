@@ -110,6 +110,8 @@ describe("migrations", () => {
       expect(hash, `${tag}.sql changed after it was pinned. Add a new migration in its place.`).toBe(pinned[tag]);
     }
     expect(Object.keys(pinned)).toEqual(Object.keys(hashes));
+    // A file with the hash of an applied file reads as applied, and does not run.
+    expect(new Set(Object.values(hashes)).size, "Two migrations have the same SQL.").toBe(journalTags().length);
   });
 
   it("apply a migration that merged after a migration with a later `when`", () => {
