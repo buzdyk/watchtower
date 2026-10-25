@@ -266,6 +266,15 @@ a {
   background: var(--danger-soft);
 }
 
+/* The count and the mark of a nav link stay together at the right edge. */
+.nav-links .count {
+  margin-left: auto;
+}
+
+.nav-links .count + .count {
+  margin-left: var(--space-1);
+}
+
 /* Pages */
 
 .dashboard li {
@@ -276,6 +285,8 @@ a {
 
 .dashboard-count {
   color: var(--muted);
+  /* The error text next to the count wraps, the count does not. */
+  white-space: nowrap;
 }
 
 .page h1 {
