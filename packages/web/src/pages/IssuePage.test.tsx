@@ -241,12 +241,12 @@ describe("issue page", () => {
   it("takes the answered question out of the Questions count", async () => {
     const user = userEvent.setup();
     renderApp(issueClient(), "/issues/WT-86");
-    const inbox = screen.getByRole("link", { name: /^Questions/ });
-    await waitFor(() => expect(inbox).toHaveTextContent("1 open"));
+    const questions = screen.getByRole("link", { name: /^Questions/ });
+    await waitFor(() => expect(questions).toHaveTextContent("1 open"));
     const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
     await user.click(within(open).getByRole("radio", { name: "Linear agent sessions" }));
     await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
-    await waitFor(() => expect(inbox).not.toHaveTextContent("open"));
+    await waitFor(() => expect(questions).not.toHaveTextContent("open"));
   });
 
   it("shows the empty state of each part", async () => {
