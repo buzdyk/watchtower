@@ -132,7 +132,7 @@ describe("start form", () => {
 
   it("shows the API message on a 409 and keeps the key", async () => {
     const user = userEvent.setup();
-    const message = "issue WT-12 already has a queued or running run";
+    const message = "issue WT-12 already has a queued, running or waiting run";
     renderApp(
       fakeClient({ createWatch: () => Promise.reject(new ApiRequestError(409, { error: message })) }),
       "/watches",
