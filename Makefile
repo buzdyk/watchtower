@@ -29,10 +29,10 @@ WORKTREE := $(shell { grep -qs '^gitdir: .*/worktrees/[^/]*$$' .git || \
 	[ "$$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" != \
 	"$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; } && echo 1)
 # make up in a worktree starts no runner: the agent of a run does make up in its worktree.
-# WORKTREE_RUNNER=1 asks for one. make runner always starts one.
+# WORKTREE_RUNNER=1 asks for one. make runner starts one.
 # The runner sets WATCHTOWER_RUN in the env of each run. A chat runs in the primary checkout of the
-# runner, not in a worktree, so the worktree check does not find it. With the marker, make up starts
-# no runner, also with WORKTREE_RUNNER=1, and make runner refuses to start one.
+# runner, where the worktree check finds nothing. With the marker, make up starts no runner, also
+# with WORKTREE_RUNNER=1, and make runner fails.
 UP_RUNNER := $(if $(WATCHTOWER_RUN),,$(if $(WORKTREE),$(filter 1,$(WORKTREE_RUNNER)),1))
 
 # The runner reads the API URL and the token from its env. The port of .env wins over the

@@ -132,6 +132,7 @@ describe("startRun", () => {
       MFLAGS: "-s",
       MAKELEVEL: "1",
       HOME: "/home/agent",
+      WATCHTOWER_RUN: "",
     };
     const { runner, calls } = setup(async function* () {
       yield init("sdk-1");

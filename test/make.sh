@@ -167,8 +167,10 @@ m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
 out=$(WATCHTOWER_RUN=1 m COMPOSE="sh $tmp/compose" up 2>&1); rc=$?
 check "up with the run marker runs compose and starts no runner" '[ $rc -eq 0 ] && [ "$(cat "$tmp/calls")" = "compose without runner" ] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ]'
 check "up with the run marker says why no runner started" '[[ $out == *"runner: not started, WATCHTOWER_RUN is set"* ]]'
-out=$(WATCHTOWER_RUN=1 m COMPOSE="sh $tmp/compose" up WORKTREE_RUNNER=1 2>&1)
-check "up WORKTREE_RUNNER=1 with the run marker starts no runner" '[ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ]'
+out=$(WATCHTOWER_RUN=1 m COMPOSE="sh $tmp/compose" up WORKTREE_RUNNER=1 2>&1); rc=$?
+check "up WORKTREE_RUNNER=1 with the run marker starts no runner and says why" '[ $rc -eq 0 ] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [[ $out == *"runner: not started, WATCHTOWER_RUN is set"* ]]'
+out=$(WATCHTOWER_RUN=1 w up WORKTREE_RUNNER=1 2>&1); rc=$?
+check "up WORKTREE_RUNNER=1 with the run marker in a worktree with a port starts no runner" '[ $rc -eq 0 ] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [[ $out == *"runner: not started, WATCHTOWER_RUN is set"* ]]'
 out=$(WATCHTOWER_RUN=1 m runner 2>&1); rc=$?
 check "runner with the run marker fails, says why and writes no pid file" '[ $rc -ne 0 ] && [[ $out == *"WATCHTOWER_RUN is set"* ]] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [ ! -s "$tmp/runner.log" ]'
 m runner >/dev/null
