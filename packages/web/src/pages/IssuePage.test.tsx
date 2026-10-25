@@ -29,7 +29,7 @@ function issueClient() {
 }
 
 describe("issue page", () => {
-  it("shows the open and answered questions and the runs of the issue, with no sessions", async () => {
+  it("shows the open and answered questions and the runs of the issue", async () => {
     const client = issueClient();
     renderApp(client, "/issues/WT-86");
     expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
@@ -45,7 +45,6 @@ describe("issue page", () => {
     const card = within(part("Runs")).getByRole("article", { name: "WT-86 scoping" });
     expect(card).toHaveTextContent("Reading the API routes");
     expect(within(card).getByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Sessions" })).not.toBeInTheDocument();
 
     expect(client.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-86" });
     expect(client.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-86" });

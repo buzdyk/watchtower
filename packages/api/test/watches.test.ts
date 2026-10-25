@@ -109,6 +109,12 @@ describe("watches", () => {
       status: 409,
       body: { error: "the watch already has a queued, running or waiting run" },
     });
+    for (const status of ["running", "waiting"] as const) {
+      await client.runs.update(run.id, { status });
+      expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" }))).toMatchObject({
+        status: 409,
+      });
+    }
     await client.runs.update(run.id, { status: "done" });
     expect((await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" })).status).toBe("queued");
     // A second watch on the same issue does not start a second active run for the issue.
@@ -159,8 +165,16 @@ describe("mark a watch done", () => {
     expect((await client.watches.get(watch.id)).doneAt).toBe("2026-10-21T12:00:00.000Z");
   });
 
-  it("returns 409 while a run of the watch is running or queued", async () => {
+  it("returns 409 while a run of the watch is queued, running or waiting", async () => {
     const { client, watch, run } = await withRun();
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({
+      status: 409,
+      body: { error: "the watch has a queued, running or waiting run" },
+    });
+    // The question is answered, so no open question blocks. The run waits for its resume.
+    const question = await client.questions.create(questionInput(run.id));
+    await client.questions.answer(question.id, { optionKey: "a", text: null });
+    expect((await client.runs.get(run.id)).status).toBe("waiting");
     expect(await errorOf(client.watches.done(watch.id))).toMatchObject({
       status: 409,
       body: { error: "the watch has a queued, running or waiting run" },
