@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "react-router";
-import type { Issue, Run, Watch } from "@watchtower/contract";
+import type { Issue, Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
@@ -7,8 +7,7 @@ import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
 import { StartWatchForm } from "./StartWatchForm.tsx";
 
-// A watch with its newest run. latest is null only when the watches read sees a watch that the runs read did not.
-type WatchRow = { kind: "watch"; watch: Watch; latest: Run | null };
+type WatchRow = { kind: "watch"; watch: Watch };
 
 // A closed synced issue with no watch.
 type IssueRow = { kind: "issue"; issue: Issue };
@@ -25,11 +24,8 @@ function isClosed(issue: Issue): boolean {
 export function InProgressPage() {
   const client = useClient();
   const state = usePolling(async (): Promise<WatchRow[]> => {
-    const [watches, runs] = await Promise.all([client.watches.list(), client.runs.list()]);
-    return toWatchRows(
-      watches.filter((w) => !w.doneAt),
-      runs,
-    );
+    const watches = await client.watches.list();
+    return toWatchRows(watches.filter((w) => !w.doneAt));
   }, REFRESH_MS);
   const navigate = useNavigate();
   // The chat of the new watch is on its page.
@@ -60,22 +56,12 @@ export function DonePage() {
   const client = useClient();
   const state = usePolling(async (): Promise<(WatchRow | IssueRow)[]> => {
     // One read of the issues: a read per status can see an issue twice when its status changes between them.
-    const [watches, runs, synced] = await Promise.all([
-      client.watches.list(),
-      client.runs.list(),
-      client.issues.list(),
-    ]);
+    const [watches, synced] = await Promise.all([client.watches.list(), client.issues.list()]);
     const watched = new Set(watches.map((w) => w.issue));
     const issues: IssueRow[] = synced
       .filter((i) => isClosed(i) && !watched.has(i.key))
       .map((issue) => ({ kind: "issue", issue }));
-    const rows = [
-      ...toWatchRows(
-        watches.filter((w) => w.doneAt),
-        runs,
-      ),
-      ...issues,
-    ];
+    const rows = [...toWatchRows(watches.filter((w) => w.doneAt)), ...issues];
     return rows.toSorted((a, b) => closedAt(b).localeCompare(closedAt(a)));
   }, REFRESH_MS);
   return (
@@ -104,26 +90,15 @@ function closedAt(row: WatchRow | IssueRow): string {
   return row.kind === "watch" ? (row.watch.doneAt ?? "") : (row.issue.closedAt ?? row.issue.updatedAt);
 }
 
-function toWatchRows(watches: Watch[], runs: Run[]): WatchRow[] {
-  const latest = new Map<string, Run>();
-  for (const run of runs) {
-    const last = latest.get(run.watchId);
-    if (!last || run.createdAt > last.createdAt) latest.set(run.watchId, run);
-  }
-  return watches.map((watch) => ({ kind: "watch", watch, latest: latest.get(watch.id) ?? null }));
+function toWatchRows(watches: Watch[]): WatchRow[] {
+  return watches.map((watch) => ({ kind: "watch", watch }));
 }
 
-function WatchCard({ row: { watch, latest } }: { row: WatchRow }) {
+function WatchCard({ row: { watch } }: { row: WatchRow }) {
   return (
     <article className="card" aria-label={`${watch.issue ?? "No issue"} watch`}>
       <p className="card-meta">
         <IssueLink issue={watch.issue} />
-        {latest && (
-          <span className={`badge badge-${latest.status}`}>
-            <span className="visually-hidden">Latest run </span>
-            {latest.status}
-          </span>
-        )}
       </p>
       <p className="run-links">
         <Link to={`/watches/${encodeURIComponent(watch.id)}`}>
