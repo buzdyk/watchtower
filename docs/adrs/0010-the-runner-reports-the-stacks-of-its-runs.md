@@ -15,37 +15,21 @@ every compose project there. The api runs in a container with no Docker access.
 
 ## Decision
 
-Nothing in Watch Tower starts, stops or removes a stack.
+Nothing in Watch Tower starts, stops or removes a stack. Watch Tower only shows the stacks of
+its runs.
 
-### Runner
+The runner is the only part that calls Docker, and it only reads. For each of its runs, it finds
+the compose project in the `.env` of the run's worktree, reads the stack with
+`docker compose ps`, and sends the report to the api. It does not list all projects. It does
+not report a run with no worktree, a worktree outside `.worktrees/` of the target repo, the
+project of the main checkout, or its own stack.
 
-- Only the runner calls Docker.
-- It only reads a stack, with `docker compose ps`.
-- It reports the stack of each of its runs to the api.
-- It finds the project from the run: `COMPOSE_PROJECT_NAME` in the `.env` of the run's
-  worktree.
-- It does not list all projects.
-- It does not report:
-  - a run with no worktree;
-  - a worktree that is not in `.worktrees/` of the target repo;
-  - the project of the main checkout of the target repo;
-  - the project of its own stack.
+The api has no Docker access. It stores the last report of each run and serves it with the run.
+The route for a report takes a run id, and no route takes a project name. So no route can reach
+the stack of the main checkout, a stack that a person started, or the stack of another run.
 
-### API
-
-- The api has no Docker access.
-- It stores the last report of each run, and serves it with the run.
-- The route for a report takes a run id. No route takes a project name.
-- So no route can reach:
-  - the stack of the main checkout;
-  - a stack that a person started;
-  - the stack of another run.
-
-### Web app
-
-- The web app has no Docker access.
-- It only shows a report. It has no action on a stack.
-- It shows a report that is too old as unknown, not as down.
+The web app has no Docker access either. It shows the report and has no action on a stack. When
+a report is too old, the web app shows the stack as unknown, not as down.
 
 Rejected: routes that start or stop a stack. A wrong project name would stop the stack that
 serves the api, or a stack that another run needs.
