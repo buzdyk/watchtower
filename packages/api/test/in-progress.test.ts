@@ -22,27 +22,27 @@ describe("in progress", () => {
     expect(rows[0]).toMatchObject({ issue: "WT-3", issueTitle: null, issueStatus: null });
   });
 
-  it("counts the runs, and gives the newest run with its summary and heartbeat, and the newest pull request", async () => {
+  it("counts the runs, and gives the newest run with its heartbeat, and the newest pull request", async () => {
     const { client } = setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(run.id, { status: "done", prUrl: "https://github.com/buzdyk/watchtower/pull/1" });
     const dev = await client.runs.create({ watchId: watch.id, kind: "implementation" });
-    await client.runs.update(dev.id, { status: "running", summary: "Writing the tests" });
+    await client.runs.update(dev.id, { status: "running" });
     const beat = await client.runs.heartbeat(dev.id);
 
     const [row] = await client.inProgress.list();
     expect(row).toMatchObject({
       runCount: 2,
       prUrl: "https://github.com/buzdyk/watchtower/pull/1",
-      latestRun: { id: dev.id, status: "running", summary: "Writing the tests", lastHeartbeatAt: beat.lastHeartbeatAt },
+      latestRun: { id: dev.id, status: "running", lastHeartbeatAt: beat.lastHeartbeatAt },
     });
   });
 
-  it("gives a run that did not start no summary and no heartbeat", async () => {
+  it("gives a run that did not start no heartbeat", async () => {
     const { client } = setup();
     await client.watches.create({ issue: "WT-1" });
     const [row] = await client.inProgress.list();
-    expect(row).toMatchObject({ runCount: 1, prUrl: null, latestRun: { status: "queued", summary: null, lastHeartbeatAt: null } });
+    expect(row).toMatchObject({ runCount: 1, prUrl: null, latestRun: { status: "queued", lastHeartbeatAt: null } });
   });
 
   it("counts the open questions and the unfiled extractions, and tells when a message waits", async () => {

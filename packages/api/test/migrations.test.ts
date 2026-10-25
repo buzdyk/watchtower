@@ -576,7 +576,7 @@ describe("migrations", () => {
       ["k1", "run1"],
     ]);
     const run = await api.runs.get("run1");
-    expect(run).toMatchObject({ status: "waiting", sdkSessionId: "sdk-1", lastHeartbeatAt: later, summary: "Asking" });
+    expect(run).toMatchObject({ status: "waiting", sdkSessionId: "sdk-1", lastHeartbeatAt: later });
     expect((await api.watches.messages("w1")).map((m) => m.id)).toEqual(["m1", "m2"]);
   });
 });

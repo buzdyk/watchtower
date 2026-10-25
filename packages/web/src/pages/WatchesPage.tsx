@@ -144,7 +144,6 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
           <span className="visually-hidden">{name}:</span> {titleOf(watch)}
         </Link>
       </h2>
-      {run?.summary && <p className="summary">{run.summary}</p>}
       <p className="card-meta">
         <span>{plural(watch.runCount, "run", "runs")}</span>
         <span>

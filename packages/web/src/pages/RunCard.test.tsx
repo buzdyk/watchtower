@@ -117,9 +117,4 @@ describe("run card heartbeat", () => {
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
     expect(c).not.toHaveTextContent(/heartbeat/i);
   });
-
-  it("shows the summary of the run", () => {
-    card(run({ status: "running", summary: "Reading the API routes" }));
-    expect(screen.getByText("Reading the API routes")).toBeInTheDocument();
-  });
 });

@@ -254,8 +254,6 @@ export const Run = z.object({
   branch: z.string().nullable(),
   prUrl: z.string().url().nullable(),
   error: z.string().nullable(),
-  // What the agent is doing now, in one line.
-  summary: z.string().nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
   sdkSessionId: z.string().nullable(),
   // Null until the runner starts the agent.
@@ -304,7 +302,6 @@ export const UpdateRun = z
     branch: z.string().nullable(),
     prUrl: z.string().url().nullable(),
     error: z.string().nullable(),
-    summary: z.string().nullable(),
     sdkSessionId: z.string().nullable(),
   })
   .partial();

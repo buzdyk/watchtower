@@ -23,7 +23,6 @@ describe("runs", () => {
       branch: null,
       prUrl: null,
       error: null,
-      summary: null,
       sdkSessionId: null,
       lastHeartbeatAt: null,
       claimedAt: null,
@@ -175,7 +174,17 @@ describe("runs", () => {
     expect((await client.runs.list()).every((r) => r.status === "running")).toBe(true);
   });
 
-  it("updates the worktree, branch, summary, SDK session ID, PR URL and status", async () => {
+  // The API keeps no summary of a run. An update strips the key, as it strips each key that it does not know.
+  it("drops a summary in an update and gives no summary", async () => {
+    const { call, client } = setup();
+    const run = await startRun(client, "WT-1");
+    const { status, body } = await call("PATCH", `/runs/${run.id}`, { summary: "Writing tests" });
+    expect(status).toBe(200);
+    expect(body.summary ?? null).toBeNull();
+    expect(await client.runs.get(run.id)).not.toHaveProperty("summary");
+  });
+
+  it("updates the worktree, branch, SDK session ID, PR URL and status", async () => {
     const { client } = setup();
     const run = await startRun(client, "WT-1");
     await client.runs.claim();
@@ -183,14 +192,12 @@ describe("runs", () => {
     const updated = await client.runs.update(run.id, {
       worktree: ".worktrees/wt-1",
       branch: "wt-1-build-it",
-      summary: "Writing tests",
       sdkSessionId: "sdk-1",
     });
     expect(updated).toMatchObject({
       status: "running",
       worktree: ".worktrees/wt-1",
       branch: "wt-1-build-it",
-      summary: "Writing tests",
       sdkSessionId: "sdk-1",
     });
     expect(updated.updatedAt >= run.updatedAt).toBe(true);

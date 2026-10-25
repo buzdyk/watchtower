@@ -21,7 +21,7 @@ function issueClient() {
     open: async () => [question({ issue: "WT-86", runId: null })],
     answered: async () => [answered],
     runs: async () => [
-      run({ issue: "WT-86", status: "running", summary: "Reading the API routes", lastHeartbeatAt: new Date().toISOString() }),
+      run({ issue: "WT-86", status: "running", lastHeartbeatAt: new Date().toISOString() }),
     ],
     watches: async () => [watch({ id: "w2", issue: "WT-86", createdAt: "2026-10-21T10:00:00.000Z" }), watch({ issue: "WT-86" })],
     answer: async () => question({ issue: "WT-86", status: "answered" }),
@@ -43,7 +43,7 @@ describe("issue page", () => {
       "Use 8100.",
     );
     const card = within(part("Runs")).getByRole("article", { name: "WT-86 scoping" });
-    expect(card).toHaveTextContent("Reading the API routes");
+    expect(card).toHaveTextContent("running");
     expect(within(card).getByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
 
     expect(client.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-86" });

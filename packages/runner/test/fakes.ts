@@ -98,7 +98,6 @@ export function run(over: Partial<Run> = {}): Run {
     branch: null,
     prUrl: null,
     error: null,
-    summary: null,
     sdkSessionId: null,
     lastHeartbeatAt: null,
     createdAt: now,

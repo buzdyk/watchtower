@@ -26,7 +26,6 @@ export function RunCard({ run, chatLink = true }: RunCardProps) {
         <RunHeartbeat run={run} />
       </p>
       <p className="run-time">{elapsed(run)}</p>
-      {run.summary && <p className="summary">{run.summary}</p>}
       {run.error && <p className="run-error">{run.error}</p>}
       {(chatLink || run.prUrl) && (
         <p className="run-links">

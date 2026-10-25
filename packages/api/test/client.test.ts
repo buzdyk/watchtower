@@ -8,9 +8,7 @@ describe("contract client", () => {
     const { client } = setup();
 
     const run = await agentRun(client, "WT-16");
-    await client.runs.update(run.id, { summary: "Building the API" });
     await client.runs.heartbeat(run.id);
-    expect((await client.runs.get(run.id)).summary).toBe("Building the API");
 
     const question = await client.questions.create({
       runId: run.id,
