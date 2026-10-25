@@ -836,7 +836,7 @@ describe("scoping runs", () => {
     });
     await runner.claim();
     await runner.idle();
-    fake.runs.get.mockResolvedValueOnce(stored({ kind: "scoping", worktree: "/repo" }));
+    fake.runs.get.mockResolvedValueOnce(stored({ kind: "scoping", worktree: null }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
     await runner.idle();
@@ -898,6 +898,19 @@ describe("watches", () => {
     expect(runUpdates()).toEqual([
       ["run1", { status: "failed", error: "An implementation run needs a watch with an issue." }],
     ]);
+  });
+
+  it("resume a scoping run in a watch without an issue in the repo root", async () => {
+    const { fake, runner, calls, stored } = setup({ queue: [unlinked()] });
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.options.cwd).toBe("/repo");
+    fake.runs.get.mockResolvedValueOnce(stored({ issue: null, kind: "scoping", status: "done", worktree: null }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Look again." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls[1]!.options.cwd).toBe("/repo");
   });
 
   it.each([

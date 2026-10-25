@@ -326,7 +326,7 @@ export function createRunner({
         return "done";
       }
     }
-    const cwd = r.worktree ?? process.cwd();
+    const cwd = r.worktree ?? worktrees.root;
     const onStart = async () => {
       await client.wakeups.ack(wakeup.id);
       // After the ack, so that a resume that runs again does not log the answer again.
