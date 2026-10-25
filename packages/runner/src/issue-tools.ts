@@ -47,14 +47,17 @@ export function prTitle(key: string, title: string): string {
 export function createIssueTools(ctx: IssueToolContext, run: Run) {
   const { client, sessionId, issue, run: r, linear, github, base } = ctx;
   let handedBack = false;
+  // The result of the last open_pr call of this turn: the PR URL, or the error of the tool.
+  let pr: { url: string } | { error: string } | null = null;
 
   const tools: SdkMcpToolDefinition<any>[] = [
     tool(
       "open_pr",
       "Push the branch of this worktree and open a draft PR for the issue. Commit all changes first. The issue moves to In Review.",
       { title: z.string().min(1), body: z.string() },
-      ({ title, body }) =>
-        run(async () => {
+      async ({ title, body }) => {
+        let opened: string | undefined;
+        const result = await run(async () => {
           const dirty = await github.uncommitted({ cwd: r.worktree });
           if (dirty.length) {
             throw new Error(
@@ -78,9 +81,14 @@ export function createIssueTools(ctx: IssueToolContext, run: Run) {
               .join("\n\n"),
           });
           await client.runs.update(r.id, { prUrl });
+          opened = prUrl;
           await linear.setStatus(issue, "In Review");
           return { prUrl };
-        }),
+        });
+        // A PR that opened counts, also when the status change after it failed.
+        pr = opened ? { url: opened } : { error: errorText(result) };
+        return result;
+      },
     ),
     tool("comment", "Add a comment to the Linear issue.", { body: z.string().min(1) }, ({ body }) =>
       run(async () => {
@@ -105,7 +113,11 @@ export function createIssueTools(ctx: IssueToolContext, run: Run) {
     ),
   );
 
-  return { tools, handedBack: () => handedBack };
+  return { tools, handedBack: () => handedBack, pr: () => pr };
+}
+
+function errorText(result: CallToolResult): string {
+  return result.content.map((c) => (c.type === "text" ? c.text : "")).join(" ").trim();
 }
 
 // The decisions this session took without asking, oldest first. The store keeps them across a resume.

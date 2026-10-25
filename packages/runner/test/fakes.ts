@@ -245,6 +245,7 @@ export function fakeClient() {
     },
     runs: {
       list: vi.fn(async (): Promise<Run[]> => []),
+      get: vi.fn(async (_id: string) => run()),
       claim: vi.fn(async (): Promise<Run | null> => null),
       update: vi.fn(async (_id: string, _input: unknown) => run()),
       addMessage: vi.fn(async (runId: string, input: { text: string }) =>

@@ -12,6 +12,7 @@ import {
   fakeWorktrees,
   init,
   issue,
+  message,
   question,
   result,
   run,
@@ -20,8 +21,10 @@ import {
   type Script,
 } from "./fakes.ts";
 
-const done: Script = async function* () {
+// An implementation session ends done only with a PR, so it opens one. A scoping session has no open_pr.
+const done: Script = async function* ({ tools, call }) {
   yield init("sdk-1");
+  if (tools.tools.some((t) => t.name === "open_pr")) await call("open_pr", { title: "Store the runs", body: "Adds a table." });
   yield result();
 };
 
@@ -88,6 +91,7 @@ describe("claim", () => {
     expect(calls[0]!.prompt).toContain("Keep each run in SQLite.");
     expect(runUpdates()).toEqual([
       ["run1", { sessionId: "s1", worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }],
+      ["run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" }],
       ["run1", { status: "done" }],
     ]);
   });
@@ -108,7 +112,7 @@ describe("claim", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ kind: "implementation" }));
-    expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Progress");
   });
 
   it.each(["In Progress", "In Review", "Done", "Backlog"])(
@@ -389,6 +393,138 @@ describe("implementation sessions", () => {
     await runner.idle();
     expect(github.push).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
     expect(runUpdates()).toContainEqual(["run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" }]);
+  });
+
+  it("fail the session and the run when the session ends without a PR, and keep the issue in In Progress", async () => {
+    const { fake, runner, linear, runUpdates } = setup({
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.get).toHaveBeenCalledWith("run1");
+    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", {
+      status: "failed",
+      summary: "The session ended without a PR.",
+    });
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The session ended without a PR." }]);
+    expect(linear.setStatus.mock.calls).toEqual([["WT-12", "In Progress"]]);
+  });
+
+  it("fail the run with the error of the last open_pr call", async () => {
+    const { runner, github, linear, runUpdates } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
+    expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Review");
+  });
+
+  it("end done when open_pr fails and a later open_pr call opens the PR", async () => {
+    const { runner, github, runUpdates } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("end done when the PR opens and the move to In Review fails", async () => {
+    const { runner, linear, runUpdates } = setup();
+    linear.setStatus.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Linear 500"));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("end done after a resume when an earlier turn opened the PR", async () => {
+    const { fake, runner, runUpdates } = setup({
+      queue: [],
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    fake.sessions.get.mockResolvedValueOnce(
+      session({ kind: "implementation", status: "waiting", sdkSessionId: "sdk-1", worktree: "/wt" }),
+    );
+    fake.runs.list.mockResolvedValueOnce([run({ sessionId: "s1", branch: "greg/wt-12", worktree: "/wt" })]);
+    fake.runs.get.mockResolvedValueOnce(run({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("fail the run with the read error when the run cannot be read at the end", async () => {
+    const { fake, runner, runUpdates } = setup({
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    fake.runs.get.mockRejectedValueOnce(new Error("HTTP 503"));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual([
+      "run1",
+      { status: "failed", error: "The session ended, and the runner could not read the PR of the run: HTTP 503" },
+    ]);
+  });
+
+  it("end done on a chat turn that does not call open_pr, so a session that handed back stays done", async () => {
+    const { fake, runner, runUpdates } = setup({
+      queue: [],
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    fake.sessions.get.mockResolvedValue(
+      session({ kind: "implementation", status: "done", sdkSessionId: "sdk-1", worktree: "/wt" }),
+    );
+    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "done", branch: "greg/wt-12", worktree: "/wt" })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did you hand it back?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.get).not.toHaveBeenCalled();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("fail the run on a chat turn whose open_pr fails", async () => {
+    const { fake, runner, github, runUpdates } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
+    fake.sessions.get.mockResolvedValue(
+      session({ kind: "implementation", status: "failed", sdkSessionId: "sdk-1", worktree: "/wt" }),
+    );
+    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "failed", branch: "greg/wt-12", worktree: "/wt" })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Open the PR." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
   });
 
   it("get the issue tools again after a restart, from the run of the session", async () => {

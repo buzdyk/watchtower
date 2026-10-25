@@ -34,7 +34,7 @@ import {
 } from "./prompts.ts";
 import { masked, sessionEnv } from "./session-env.ts";
 import { createSync } from "./sync.ts";
-import { ASK_QUESTION, createToolset } from "./tools.ts";
+import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
 import type { WorktreePort } from "./worktree.ts";
 
 export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
@@ -311,7 +311,7 @@ export function createRunner({
       // After the ack, so that a resume that runs again does not log the answer again.
       if (wakeup.reason === "question-answered") await logAnswer(wakeup.refId);
     };
-    return run(session, prompt, cwd, session.sdkSessionId, onStart, keepWaiting);
+    return run(session, prompt, cwd, session.sdkSessionId, onStart, keepWaiting, wakeup.reason === "chat-reply");
   }
 
   // The prompt for a user message in the chat of the watch. The run of the session can be done or failed:
@@ -352,8 +352,9 @@ export function createRunner({
     resumeId?: string,
     onStart?: () => Promise<unknown>,
     keepWaiting = false,
+    chat = false,
   ): Promise<Outcome> {
-    const outcome = await turn(session, prompt, cwd, resumeId, onStart, keepWaiting);
+    const outcome = await turn(session, prompt, cwd, resumeId, onStart, keepWaiting, chat);
     await endRun(session.id, outcome.outcome, outcome.error).catch((err) =>
       log(`end run of session ${session.id}: ${err}`),
     );
@@ -368,6 +369,8 @@ export function createRunner({
     onStart?: () => Promise<unknown>,
     // True for a chat turn of a session that waits for an answer. The turn leaves the session waiting, also when it fails.
     keepWaiting = false,
+    // True for a turn on a chat message. A chat turn on a session that handed back must not need a PR.
+    chat = false,
   ): Promise<{ outcome: Outcome; error: string | null }> {
     const r = await runOf(session.id);
     const scoping = session.kind === "scoping";
@@ -484,6 +487,8 @@ export function createRunner({
       await client.sessions.update(session.id, { status: "waiting" });
       return { outcome: "waiting", error: null };
     }
+    // An implementation session ends with a PR or a hand back. An earlier turn can have opened the PR.
+    if (!error && session.kind === "implementation" && r && !tools.handedBack()) error = await missingPr(r, tools, chat);
     if (error && !tools.handedBack()) {
       await client.sessions.update(session.id, { status: "failed", summary: error });
       return { outcome: "failed", error };
@@ -496,6 +501,22 @@ export function createRunner({
     }
     await client.sessions.update(session.id, { status: "done" });
     return { outcome: "done", error: null };
+  }
+
+  // Null when the run has a PR. Else the error of the last open_pr call, or that the session ended without a PR.
+  // A chat turn that did not call open_pr needs no PR: the session can have handed back in an earlier turn.
+  async function missingPr(r: SessionRun, tools: Toolset, chat: boolean): Promise<string | null> {
+    const pr = tools.pr();
+    if (pr && "url" in pr) return null;
+    if (!pr && chat) return null;
+    let prUrl: string | null;
+    try {
+      prUrl = (await client.runs.get(r.id)).prUrl;
+    } catch (err) {
+      return masked(`The session ended, and the runner could not read the PR of the run: ${message(err)}`, env);
+    }
+    if (prUrl) return null;
+    return pr ? masked(pr.error, env) : "The session ended without a PR.";
   }
 
   function exclusive(sessionId: string, task: () => Promise<Outcome>): Promise<Outcome> {
