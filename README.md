@@ -80,7 +80,7 @@ When `main` gets a new migration before your PR merges, the snapshots of the two
 
 ## Decisions
 
-The ADRs are in `docs/adrs/`. They keep the numbers that they had in buzdyk/nestscout, so a number names one ADR in both repos. The numbers that are not here are ADRs of buzdyk/nestscout. [ADR 0001](https://github.com/buzdyk/nestscout/blob/main/docs/adrs/0001-linear-is-the-work-tracker.md) (Linear is the work tracker) is in buzdyk/nestscout and applies here too.
+The ADRs are in `docs/adrs/`.
 
 ## Check
 
