@@ -1,4 +1,4 @@
-// The mark on a tab or a nav link whose data could not load.
+// The mark next to a label whose data could not load.
 export function FailedMark() {
   return (
     <>
