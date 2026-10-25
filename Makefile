@@ -33,6 +33,7 @@ export WATCHTOWER_API_URL WATCHTOWER_TOKEN
 
 ## Start or restart the stack: stop the runner, compose up (api, web), then start the runner.
 ## The runner stops first: an old runner must not claim a run from a new api that it cannot read.
+## If compose fails, no runner runs until the next make up or make runner.
 ## --renew-anon-volumes gives each container the node_modules of the new image. Without it, a
 ## recreated container keeps the old anonymous node_modules volumes and misses a new package.
 up:
