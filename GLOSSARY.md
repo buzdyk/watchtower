@@ -8,9 +8,10 @@ The names of Watch Tower. A change that adds or changes a name updates this tabl
 | Dashboard | The start page of the web app. It shows the number of open sightings and open questions, and links to each inbox page. |
 | Inbox | Three pages in the nav. Routing: the open sightings that wait for a decision. Questions: the open agent questions. Events: the feed of runs and questions. |
 | Hint | Jev's answer on an open sighting: dev or scoping, with P(dev). Dev only when P(dev) is 0.9 or more. Advice only: the user decides. |
-| Watch | All the work on one topic or ticket: chat, runs, extractions, an optional linked issue. The user marks it done. |
-| Run | One agent conversation inside a watch, from the claim to its end and each resume after it. A watch can have several, for example a scoping run and then a dev run. Kind: scoping, implementation or review. Status: queued, running, waiting (for an answer), done or failed. It holds the summary of the agent, the Agent SDK session ID and the last heartbeat. Questions, wakeups, drafts and reviews point to it. |
-| Chat | The messages of a watch, from the user and from its runs. The first tab of the watch page. |
+| Watch | All the work on one topic or ticket: messages, runs, extractions, an optional linked issue. The user marks it done. |
+| Run | One agent conversation inside a watch, from the claim to its end and each resume after it. A watch can have several, for example a scoping run and then a dev run. Kind: scoping, implementation or review. Status: queued, running, waiting (for an answer), done or failed. It holds the Agent SDK session ID and the last heartbeat. Questions, wakeups, drafts and reviews point to it. |
+| Messages | The messages of a watch, from the user and from its runs. The first tab of the watch page. ADRs before 0011 call them the chat. |
+| Chat | A watch without an issue, with write access to the primary checkout of the runner. A person leads it and marks it done. One chat at a time is open (ADR 0011). |
 | Extraction | Unfiled work that an agent found in a watch. The second tab. The user files it to Linear or drops it. |
 | Epic | A parent issue and its sub-issues, one level. A single issue is an epic without children. One scoping run scopes the whole epic. |
 | Draft | The spec documents of an epic that Watch Tower holds during scoping (ADR 0008). One document for each issue or proposed child. The third tab of the watch page, only in a watch with an issue. |
