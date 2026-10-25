@@ -28,6 +28,8 @@ export type ToolContext = {
   work?: Omit<IssueToolContext, "client" | "issue" | "sessionId">;
   // Only a scoping session on an issue gets the draft tools. The issue is the root of the draft.
   scoping?: Omit<ScopingToolContext, "client" | "sessionId" | "root">;
+  // Applied to each string of each tool input before the tool runs. The runner takes the secret values out with it.
+  mask?: (text: string) => string;
 };
 
 export type Toolset = {
@@ -58,6 +60,7 @@ export function createToolset({
   linear,
   work,
   scoping,
+  mask,
 }: ToolContext): Toolset {
   let asked = false;
 
@@ -148,10 +151,24 @@ export function createToolset({
   if (scoping && issue) tools.push(...createScopingTools({ ...scoping, client, sessionId, root: issue }, call, run).tools);
 
   return {
-    tools,
+    tools: mask ? tools.map((t) => masking(t, mask)) : tools,
     asked: () => asked,
     handedBack: () => issueTools?.handedBack() ?? false,
   };
+}
+
+// The text that an agent writes through a tool goes to the store, Linear or GitHub. It goes out masked.
+function masking(t: SdkMcpToolDefinition<any>, mask: (text: string) => string): SdkMcpToolDefinition<any> {
+  return { ...t, handler: (args, extra) => t.handler(maskStrings(args, mask), extra) };
+}
+
+function maskStrings(value: unknown, mask: (text: string) => string): any {
+  if (typeof value === "string") return mask(value);
+  if (Array.isArray(value)) return value.map((v) => maskStrings(v, mask));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskStrings(v, mask)]));
+  }
+  return value;
 }
 
 async function call<S extends z.ZodType>(
