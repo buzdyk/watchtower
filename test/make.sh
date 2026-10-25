@@ -157,7 +157,7 @@ out=$(WPORT= w runner 2>&1); rc=$?
 check "runner in a worktree without a port fails and says why" '[ $rc -ne 0 ] && [[ $out == *"has no WATCHTOWER_API_PORT"* ]]'
 check "runner in a worktree without a port starts no runner" '[ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [ ! -s "$tmp/runner.log" ]'
 : > "$tmp/calls"
-out=$(WPORT= w up WORKTREE_RUNNER=1 2>&1)
-check "up WORKTREE_RUNNER=1 in a worktree without a port runs compose, starts no runner" '[ "$(cat "$tmp/calls")" = "compose without runner" ] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [[ $out == *"has no WATCHTOWER_API_PORT"* ]]'
+out=$(WPORT= w up WORKTREE_RUNNER=1 2>&1); rc=$?
+check "up WORKTREE_RUNNER=1 in a worktree without a port runs compose, starts no runner" '[ $rc -ne 0 ] && [ "$(cat "$tmp/calls")" = "compose without runner" ] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [[ $out == *"has no WATCHTOWER_API_PORT"* ]]'
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
