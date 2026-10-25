@@ -1,0 +1,47 @@
+# 0010. The runner reports the stacks of its runs
+
+Status: accepted
+Date: 2026-10-25
+
+## Context
+
+`scripts/worktree` gives each worktree its own compose project and host ports. A session runs
+`make up` in its worktree for a proof, and the stack stays up after the run ends. Nothing in
+Watch Tower shows which stacks exist or which are up. Only `docker compose ls -a` on the host
+shows them.
+
+The runner is a process in the devcontainer, which runs Docker in Docker. The runner can reach
+every compose project there. The api runs in a container with no Docker access.
+
+## Decision
+
+Nothing in Watch Tower starts, stops or removes a stack. Watch Tower only shows the stacks of
+its runs.
+
+The runner is the only part that calls Docker, and it only reads. For each of its runs, it finds
+the compose project in the `.env` of the run's worktree, reads the stack with
+`docker compose ps`, and sends the report to the api. It does not list all projects. It does
+not report a run with no worktree, a worktree outside `.worktrees/` of the target repo, the
+project of the main checkout, or its own stack.
+
+The api has no Docker access. It stores the last report of each run and serves it with the run.
+The route for a report takes a run id, and no route takes a project name. So no route can reach
+the stack of the main checkout, a stack that a person started, or the stack of another run.
+
+The web app has no Docker access either. It shows the report and has no action on a stack. When
+a report is too old, the web app shows the stack as unknown, not as down.
+
+Rejected: routes that start or stop a stack. A wrong project name would stop the stack that
+serves the api, or a stack that another run needs.
+
+## Consequences
+
+- A stack that a person starts by hand does not show in Watch Tower.
+- The report can be old. The web app shows its age.
+- A change that lets Watch Tower act on a stack needs a new ADR.
+- The cleanup of worktrees and their stacks stays in WT-82.
+
+## Related
+
+- ADRs: [0004](0004-watch-tower-owns-the-agent-message-store-and-api.md).
+- Issues: WT-156 (epic), WT-157 (api), WT-158 (runner), WT-159 (web), WT-82, WT-115.
