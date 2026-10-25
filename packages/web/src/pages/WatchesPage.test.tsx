@@ -152,7 +152,7 @@ const cardLabels = (cards: HTMLElement[]) => cards.map((c) => c.getAttribute("ar
 const noIssueText = (card: HTMLElement) => within(card).getByText("No issue", { ignore: ".visually-hidden" });
 
 describe("in progress list", () => {
-  it("shows the watches that are not done, with the issue and the status of the latest run", async () => {
+  it("shows the watches that are not done, with the issue and no run status", async () => {
     const user = userEvent.setup();
     const client = fakeClient({
       watches: async () => [
@@ -160,12 +160,7 @@ describe("in progress list", () => {
         watch({ id: "w2", issue: "WT-2", createdAt: "2026-10-20T11:00:00.000Z", doneAt: "2026-10-20T11:30:00.000Z" }),
         watch({ id: "w1", issue: "WT-1", createdAt: "2026-10-20T10:00:00.000Z" }),
       ],
-      runs: async () => [
-        // The older run first, so the newest run wins on its createdAt and not on its place in the list.
-        run({ id: "r1", watchId: "w1", issue: "WT-1", status: "done", createdAt: "2026-10-20T10:00:00.000Z" }),
-        run({ id: "r2", watchId: "w1", issue: "WT-1", status: "running", createdAt: "2026-10-20T10:30:00.000Z" }),
-        run({ id: "r3", watchId: "w2", issue: "WT-2", status: "done" }),
-      ],
+      runs: async () => [run({ id: "r1", watchId: "w1", issue: "WT-1", status: "done" })],
       getWatch: async () => ({ ...watch({ id: "w1", issue: "WT-1" }), messageWaits: false, latestRunUnstarted: false, runs: [] }),
     });
     renderApp(client, "/watches");
@@ -175,11 +170,10 @@ describe("in progress list", () => {
     const [noIssue, withIssue] = cards as [HTMLElement, HTMLElement];
 
     expect(noIssueText(noIssue).closest("a")).toBeNull();
-    // The runs read did not see a run of the watch: no badge.
-    expect(within(noIssue).queryByText(/Latest run/)).not.toBeInTheDocument();
-    expect(within(noIssue).queryByText("No runs")).not.toBeInTheDocument();
     expect(within(withIssue).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
-    expect(within(withIssue).getByText("running")).toHaveTextContent("Latest run running");
+    // A done run does not read as a done watch: the card shows no run status.
+    expect(within(withIssue).queryByText("done")).not.toBeInTheDocument();
+    expect(client.runs.list).not.toHaveBeenCalled();
 
     expect(within(noIssue).getByRole("link", { name: /^No issue watch started/i })).toHaveAttribute("href", "/watches/w3");
     const link = within(withIssue).getByRole("link", { name: /^WT-1 watch started/i });
@@ -227,7 +221,6 @@ describe("done list", () => {
         watch({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z" }),
         watch({ id: "w1", issue: null, doneAt: "2026-10-20T10:00:00.000Z" }),
       ],
-      runs: async () => [run({ id: "r2", watchId: "w2", issue: "WT-2", status: "done" })],
       issues: async () => closed,
     });
 
@@ -243,7 +236,6 @@ describe("done list", () => {
 
     const [, , doneWatch, , noIssue] = cards as HTMLElement[];
     expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
-    expect(within(doneWatch!).getByText("done")).toHaveTextContent("Latest run done");
     expect(within(doneWatch!).getByRole("link", { name: /^WT-2 watch started/i })).toHaveAttribute("href", "/watches/w2");
     expect(noIssueText(noIssue!).closest("a")).toBeNull();
   });
