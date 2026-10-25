@@ -12,8 +12,10 @@ const EXTRACTION_LINE = [
 ].join("\n");
 
 // Only a watch without an issue has suggest_issues. The cards replace the list in prose.
-const SUGGEST_LINE =
-  "When the user asks which issues to pick up, read Linear, then call suggest_issues with the issues that fit. Do not also list the same issues in prose.";
+const SUGGEST_LINE = [
+  "When the user asks which issues to pick up, read Linear, then call suggest_issues with the issues that fit. Do not also list the same issues in prose.",
+  "If suggest_issues fails, list the issues in your reply.",
+].join("\n");
 
 const OPEN_FINDING_LINE =
   "A finding of a grill or a review that you do not fix is an extraction: call record_extraction for it. Do not put it only in the PR body.";

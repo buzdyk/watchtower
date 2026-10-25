@@ -49,6 +49,10 @@ describe("suggest_issues in the prompts", () => {
     expect(systemAppend(false, false)).toMatch(line);
     expect(systemAppend(true, true)).not.toContain("suggest_issues");
   });
+
+  it("tells the agent to list the issues in its reply when suggest_issues fails", () => {
+    expect(systemAppend(true, false)).toMatch(/^If suggest_issues fails, list the issues in your reply\.$/m);
+  });
 });
 
 describe("handoff prompts", () => {

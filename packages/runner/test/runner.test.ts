@@ -176,6 +176,19 @@ describe("startRun", () => {
     expect(fake.extractions.record).toHaveBeenCalledWith(expect.objectContaining({ title: "Rotate [redacted]" }));
   });
 
+  it("gives the tools of a watch without an issue the watch of the run, so suggest_issues stores the list there", async () => {
+    const items = [{ issue: "WT-20", summary: "It unblocks the proofs in runs." }];
+    const { fake, runner, calls } = setup(async function* ({ call }) {
+      yield init("sdk-1");
+      await call("suggest_issues", { items });
+      yield result();
+    });
+    const loose = run({ id: "run7", watchId: "w7", issue: null });
+    expect(await runner.startRun(loose, { ...start, prompt: "Which issues next?" })).toBe("done");
+    expect(fake.watches.suggest).toHaveBeenCalledWith("w7", expect.objectContaining({ runId: "run7", items }));
+    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__suggest_issues");
+  });
+
   it("goes on when a message cannot be posted", async () => {
     const { fake, runner } = setup(async function* () {
       yield init("sdk-1");
