@@ -138,9 +138,9 @@ export function createRunner({
   let hinting: Promise<void> | undefined;
   let lastHintAt = -Infinity;
 
-  // Starts the agent of a claimed run. The first heartbeat tells the API that the agent starts: it then
-  // makes a chat-reply wakeup for each message that the user sent while the run started, and a poll
-  // gives it to the agent only after the first turn, since the run is active.
+  // Starts the agent of a claimed run. When the agent gets its Agent SDK session, the API makes a
+  // chat-reply wakeup for each message that the user sent while the run started, and a poll gives it
+  // to the agent only after the first turn, since the run is active.
   async function startRun(claimed: Run, { kind, prompt, cwd, branch, worktree, epic }: StartInput): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
       await client.runs.update(claimed.id, { worktree, branch });
@@ -296,9 +296,13 @@ export function createRunner({
     // A run from before the kind was stored: an implementation run has a branch.
     const r = { ...found, kind: found.kind ?? (found.branch ? "implementation" : "scoping") } satisfies Run;
     if (!r.sdkSessionId) {
+      // The run has no Agent SDK session ID. A chat message does not change its status or its error, and
+      // the runner gives it back: it waits for a run with a session.
+      if (wakeup.reason === "chat-reply") {
+        await client.wakeups.ack(wakeup.id, { delivered: false });
+        return "failed";
+      }
       await client.wakeups.ack(wakeup.id);
-      // The run has no Agent SDK session ID. A chat message does not change its status or its error.
-      if (wakeup.reason === "chat-reply") return "failed";
       await client.runs.update(r.id, { status: "failed", error: "No Agent SDK session to resume." });
       return "failed";
     }
@@ -323,11 +327,12 @@ export function createRunner({
         await client.runs.update(r.id, { status: "running", error: null });
       } catch (err) {
         if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
-        // The runner drops a chat message. A done watch never lets the run run again, so the runner
-        // drops an answer too.
-        if (wakeup.reason === "chat-reply" || (await client.watches.get(r.watchId)).doneAt !== null) {
+        // The runner gives a chat message back: it waits for a run that can run. A done watch never lets
+        // the run run again, so the runner drops an answer.
+        const chat = wakeup.reason === "chat-reply";
+        if (chat || (await client.watches.get(r.watchId)).doneAt !== null) {
           log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} does not resume.`);
-          await client.wakeups.ack(wakeup.id);
+          await (chat ? client.wakeups.ack(wakeup.id, { delivered: false }) : client.wakeups.ack(wakeup.id));
           blocked.delete(wakeup.id);
           return "done";
         }

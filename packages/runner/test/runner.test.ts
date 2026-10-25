@@ -422,7 +422,7 @@ describe("wakeups", () => {
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "No Agent SDK session to resume." });
   });
 
-  it("only acks a chat reply to a run that has no SDK session ID, and keeps its error", async () => {
+  it("gives back a chat reply to a run that has no SDK session ID, and keeps its error", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();
     });
@@ -432,7 +432,7 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
     expect(fake.runs.update).not.toHaveBeenCalled();
   });
 
@@ -647,7 +647,7 @@ describe("wakeups", () => {
     expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is." });
   });
 
-  it("acks a chat reply and resumes no run when the watch is done", async () => {
+  it("gives back a chat reply and resumes no run when the watch is done", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();
     });
@@ -658,7 +658,7 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
     expect(fake.runs.update).toHaveBeenCalledTimes(1);
   });
 
