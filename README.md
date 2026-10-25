@@ -64,7 +64,7 @@ CI (`.github/workflows/ci.yml`) runs on every PR and on every push to `main`. Th
 
 ## Migrations
 
-The schema is in `packages/api/src/db/schema.ts`. To change it, edit the schema, then run `pnpm --filter @watchtower/api db:generate`. drizzle-kit writes a migration with the time as its prefix, for example `20261025012231_watch_flags.sql`, and a snapshot. The files from `0000` to `0013` keep their numbers.
+The schema is in `packages/api/src/db/schema.ts`. To change it, edit the schema, then run `pnpm --filter @watchtower/api db:generate`. drizzle-kit writes a migration with the time as its prefix, for example `20261025012231_watch_flags.sql`, and a snapshot. The files from `0000` to `0014` keep their numbers.
 
 The API applies each migration whose hash is not in the `__drizzle_migrations` table of the store, in the order of the journal. A migration that merges after a migration with a later time also applies. All the pending migrations apply in one transaction.
 
