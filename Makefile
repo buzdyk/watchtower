@@ -88,13 +88,14 @@ endef
 
 # SIGTERM the runner, then wait until its whole session exits. pnpm runs the script in a process
 # group of its own, so the wait and the SIGKILL go by session, not by group.
-# Runs that are running when the runner stops are lost until WT-32 resumes them.
+# Runs that are running when the runner stops are lost until WT-32 resumes them. An api from before
+# the status filter lists every run, so jq keeps only the running ones.
 define stop_runner
 pid=$$(cat $(PID) 2>/dev/null); \
 if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then \
 	running=$$(curl -fsS --max-time 5 $${WATCHTOWER_TOKEN:+-H "Authorization: Bearer $$WATCHTOWER_TOKEN"} \
 		"$$WATCHTOWER_API_URL/runs?status=running" 2>/dev/null \
-		| jq -r '.[] | "  \(.id) \(.issue // "no issue") \(.kind // "from status")"' 2>/dev/null); \
+		| jq -r '.[] | select(.status == "running") | "  \(.id) \(.issue // "no issue") \(.kind // "from status")"' 2>/dev/null); \
 	if [ -n "$$running" ]; then echo "runner restart stops these running runs:"; echo "$$running"; fi; \
 	echo "runner: stopping $$pid"; \
 	kill -TERM "$$pid" 2>/dev/null; \
