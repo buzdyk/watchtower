@@ -159,9 +159,12 @@ describe("createIssue", () => {
     expect(requests.some((r) => r.query.includes("issueCreate"))).toBe(false);
   });
 
-  it("throws and creates no issue when the issue with the id is deleted", async () => {
+  it("throws a lasting error and creates no issue when the issue with the id is deleted", async () => {
     const requests = stubLinear(lookup([{ identifier: "WT-200", trashed: true }]));
-    await expect(createLinear("lin_api_test").createIssue(input)).rejects.toThrow(
+    const err = await createLinear("lin_api_test").createIssue(input).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LinearLastingError);
+    expect(err).toHaveProperty(
+      "message",
       'Linear could not create the issue "Retry the sync": WT-200 has this id and is deleted.',
     );
     expect(requests).toHaveLength(1);

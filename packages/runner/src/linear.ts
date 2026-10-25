@@ -7,8 +7,8 @@ import {
 } from "@linear/sdk";
 import { Team, type UpsertIssue } from "@watchtower/contract";
 
-// An error that a retry does not fix: the token has no access, or Linear rejects the input or has no
-// team or status for it.
+// An error that a retry does not fix: the token has no access, Linear rejects the input or has no
+// team or status for it, or the issue with the id is deleted.
 export class LinearLastingError extends Error {}
 
 // The SDK gives AuthenticationLinearError to each 4xx without a GraphQL error, other than 403 and 429.
@@ -67,7 +67,7 @@ export type LinearPort = {
   setDescription: (key: string, markdown: string) => Promise<void>;
   // Creates the issue in the workflow state of the team with this name. Returns the key of the issue.
   // When Linear has an issue with the id, returns its key and creates no issue.
-  // When that issue is deleted, throws. Throws LinearLastingError when a retry does not fix the error.
+  // Throws LinearLastingError when a retry does not fix the error, for example when that issue is deleted.
   createIssue: (input: CreateIssueInput) => Promise<string>;
 };
 
@@ -305,10 +305,10 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       );
       if (!found) throw new Error(`Linear sent no answer for the issue "${title}".`);
       const existing = found.issues.nodes[0];
-      // The lookup gets archived issues too, so it can find a deleted one. Then the filing stays
-      // pending: Linear does not create a second issue with the id.
+      // The lookup gets archived issues too, so it can find a deleted one. Linear does not create a
+      // second issue with the id. The filing then fails: the user can drop the extraction.
       if (existing?.trashed) {
-        throw new Error(
+        throw new LinearLastingError(
           `Linear could not create the issue "${title}": ${existing.identifier} has this id and is deleted.`,
         );
       }
