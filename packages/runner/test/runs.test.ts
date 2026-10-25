@@ -760,6 +760,29 @@ describe("handoff runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "gh pr view failed: HTTP 401: Bad credentials" }]);
   });
 
+  it("leave a done handoff run done after a chat message when its PR merged, and tell the user in the chat", async () => {
+    const { fake, runner, calls, github, runUpdates } = resumeHandoff({ status: "done" }, "chat-reply");
+    github.findOpenPr.mockResolvedValueOnce(null);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack).toHaveBeenCalled();
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." });
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("keep a waiting handoff run waiting after a chat message when its PR merged", async () => {
+    const { fake, runner, calls, github, runUpdates } = resumeHandoff({ status: "waiting" }, "chat-reply");
+    github.findOpenPr.mockResolvedValueOnce(null);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
+      text: "The agent could not reply: greg/wt-12 has no open PR. It still waits for your answer.",
+    });
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
+  });
+
   it("leave a failed handoff run failed, with its earlier error, after a chat turn", async () => {
     const { runner, calls, runUpdates } = resumeHandoff(
       { status: "failed", error: "git push failed: rejected" },

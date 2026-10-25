@@ -451,6 +451,8 @@ export function createRunner({
 
     let sdkSessionId = r.sdkSessionId;
     let error: string | null = null;
+    // True when the agent did not start: the handoff run has no open PR.
+    let notStarted = false;
     try {
       if (r.kind === "handoff") {
         const missing = await handoffPrMissing(r, cwd, Boolean(resumeId));
@@ -534,6 +536,7 @@ export function createRunner({
     } catch (err) {
       if (abortController.signal.aborted) error = "The runner stopped before the run ended.";
       else error = masked(err instanceof TurnError ? err.message : String(err), env);
+      notStarted = err instanceof TurnError;
     } finally {
       clearInterval(beat);
       controllers.delete(abortController);
@@ -550,6 +553,13 @@ export function createRunner({
         await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
       }
       return { outcome: "waiting", error: null, asked: false };
+    }
+    // A chat message to a done handoff run whose PR merged or closed. The run stays done, and the chat
+    // tells the user that the agent did not reply.
+    if (chat && notStarted && r.status === "done" && error) {
+      const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.`, env);
+      await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
+      return { outcome: "done", error: null, asked: false };
     }
     // The chat turn did not fix the failed run: it opened no PR and did not hand back. A failed open_pr
     // call gives its own error below. A chat turn does not fix a failed handoff run.
