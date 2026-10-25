@@ -183,8 +183,43 @@ describe("watch messages", () => {
     const { watch, run } = await watchWithRun(client, { status: "running", sdkSessionId: "sdk-1" });
     const { status, body } = await call("POST", `/runs/${run.id}/messages`, { text: "Reading the spec." });
     expect(status).toBe(201);
-    expect(body).toMatchObject({ watchId: watch.id, author: "agent", runId: run.id, text: "Reading the spec." });
+    expect(body).toMatchObject({ watchId: watch.id, author: "agent", runId: run.id, text: "Reading the spec.", subagent: null });
     expect(await client.wakeups.pending()).toEqual([]);
+  });
+
+  it("stores the subagent of an agent message, and the list returns it", async () => {
+    const { call, client } = setup();
+    const { watch, run } = await watchWithRun(client, { status: "running", sdkSessionId: "sdk-1" });
+    const subagent = { id: "toolu_1", label: "Grill: State" };
+    const { status, body } = await call("POST", `/runs/${run.id}/messages`, { text: "Reading the diff.", subagent });
+    expect(status).toBe(201);
+    expect(body).toMatchObject({ author: "agent", text: "Reading the diff.", subagent });
+    const main = await client.runs.addMessage(run.id, { text: "The grills are done." });
+    expect(main.subagent).toBeNull();
+    const user = await client.watches.addMessage(watch.id, { text: "Thanks." });
+    expect(user.subagent).toBeNull();
+
+    expect((await client.watches.messages(watch.id)).map((m) => [m.text, m.subagent])).toEqual([
+      ["Reading the diff.", subagent],
+      ["The grills are done.", null],
+      ["Thanks.", null],
+    ]);
+  });
+
+  it("rejects a subagent without an ID or a label", async () => {
+    const { call, client } = setup();
+    const { run } = await watchWithRun(client, { status: "running", sdkSessionId: "sdk-1" });
+    const post = (subagent: unknown) => call("POST", `/runs/${run.id}/messages`, { text: "x", subagent });
+    expect((await post({ id: "", label: "Grill" })).status).toBe(400);
+    expect((await post({ id: "toolu_1", label: "" })).status).toBe(400);
+  });
+
+  it("does not take a subagent on a user message", async () => {
+    const { call, client } = setup();
+    const { watch } = await watchWithRun(client, { status: "running", sdkSessionId: "sdk-1" });
+    const subagent = { id: "toolu_1", label: "Grill" };
+    const { body } = await call("POST", `/watches/${watch.id}/messages`, { text: "Hi.", subagent });
+    expect(body.subagent).toBeNull();
   });
 
   it("rejects an empty message, and a message for an unknown watch or run", async () => {

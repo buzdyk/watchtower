@@ -274,6 +274,69 @@ describe("watch chat", () => {
     ]);
   });
 
+  it("shows the messages of each subagent in one collapsed group, at the place of its first message", async () => {
+    const state = { id: "a1", label: "Grill: State" };
+    const naming = { id: "a2", label: "Grill: Naming" };
+    const at = (minute: number) => `2026-10-20T10:${String(minute).padStart(2, "0")}:00.000Z`;
+    chat(async () => [], {
+      messages: async () => [
+        message({ id: "m1", text: "I start the grills.", createdAt: at(1) }),
+        message({ id: "m2", text: "State 1.", subagent: state, createdAt: at(2) }),
+        message({ id: "m3", text: "Naming 1.", subagent: naming, createdAt: at(3) }),
+        message({ id: "m4", text: "State 2.", subagent: state, createdAt: at(4) }),
+        message({ id: "m5", text: "The grills are done.", createdAt: at(5) }),
+        message({ id: "m6", author: "user", runId: null, text: "Thanks.", createdAt: at(6) }),
+      ],
+    });
+    const log = await screen.findByRole("log", { name: "Chat" });
+    await within(log).findByText("Thanks.");
+
+    const items = within(log).getAllByRole("listitem").filter((li) => li.parentElement?.classList.contains("chat"));
+    const text = (li: HTMLElement) => li.querySelector("summary")?.textContent ?? li.querySelector(".message-text")?.textContent;
+    expect(items.map(text)).toEqual([
+      "I start the grills.",
+      "Grill: State · 2 messages",
+      "Grill: Naming · 1 message",
+      "The grills are done.",
+      "Thanks.",
+    ]);
+    const group = within(log).getByText("Grill: State · 2 messages").closest("details")!;
+    expect(group).not.toHaveAttribute("open");
+    expect([...group.querySelectorAll(".message-text")].map((p) => p.textContent)).toEqual(["State 1.", "State 2."]);
+    expect(within(group).getAllByRole("article", { hidden: true, name: "Subagent message" })).toHaveLength(2);
+    expect(within(log).getByText("The grills are done.").closest("details")).toBeNull();
+    expect(within(log).getByText("The grills are done.").closest("article")).toHaveAccessibleName("Agent message");
+  });
+
+  it("keeps a subagent group in its place and its open or closed state when a poll adds a message", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const state = { id: "a1", label: "Grill: State" };
+    const naming = { id: "a2", label: "Grill: Naming" };
+    const at = (minute: number) => `2026-10-20T10:${String(minute).padStart(2, "0")}:00.000Z`;
+    let messages = [
+      message({ id: "m1", text: "State 1.", subagent: state, createdAt: at(1) }),
+      message({ id: "m2", text: "Naming 1.", subagent: naming, createdAt: at(2) }),
+    ];
+    chat(async () => [], { messages: async () => messages });
+    const log = await screen.findByRole("log", { name: "Chat" });
+    await user.click(await within(log).findByText("Grill: State · 1 message"));
+    const opened = within(log).getByText("Grill: State · 1 message").closest("details")!;
+    expect(opened).toHaveAttribute("open");
+
+    messages = [
+      ...messages,
+      message({ id: "m3", text: "Naming 2.", subagent: naming, createdAt: at(3) }),
+      message({ id: "m4", text: "State 2.", subagent: state, createdAt: at(4) }),
+    ];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    const summaries = [...log.querySelectorAll("summary")].map((s) => s.textContent);
+    expect(summaries).toEqual(["Grill: State · 2 messages", "Grill: Naming · 2 messages"]);
+    expect(within(log).getByText("Grill: State · 2 messages").closest("details")).toBe(opened);
+    expect(opened).toHaveAttribute("open");
+    expect(within(log).getByText("Grill: Naming · 2 messages").closest("details")).not.toHaveAttribute("open");
+  });
+
   it("sends a message and shows it in the chat", async () => {
     const user = userEvent.setup();
     const sent = message({ id: "m9", author: "user", runId: null, text: "Use SQLite.", createdAt: "2026-10-20T10:30:00.000Z" });

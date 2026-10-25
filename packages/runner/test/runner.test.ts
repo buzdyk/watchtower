@@ -96,6 +96,7 @@ describe("startRun", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "Reading the spec.\n\nFound the route.",
+      subagent: null,
     });
   });
 
@@ -120,7 +121,7 @@ describe("startRun", () => {
     });
     expect(await runner.startRun(claimed, start)).toBe("done");
     expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The plan has three" });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The plan has three", subagent: null });
   });
 
   it("masks the runner secrets in the error when the query throws", async () => {
@@ -143,6 +144,7 @@ describe("startRun", () => {
     expect(await runner.startRun(claimed, start)).toBe("failed");
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The .env has LINEAR_TOKEN=[redacted] in /home/agent.",
+      subagent: null,
     });
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "Failed with [redacted]" });
   });
@@ -156,6 +158,48 @@ describe("startRun", () => {
     }, 60_000, env);
     expect(await runner.startRun(claimed, start)).toBe("done");
     expect(fake.extractions.record).toHaveBeenCalledWith(expect.objectContaining({ title: "Rotate [redacted]" }));
+  });
+
+  it("tags the text of a subagent with the ID and the label of its Agent call", async () => {
+    const env = { LINEAR_TOKEN: "lin_api_secret" };
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      yield assistant([
+        { type: "text", text: "I start the grills." },
+        { type: "tool_use", id: "a1", name: "Agent", input: { description: "Grill: State", prompt: "x" } },
+      ]);
+      // A call per message, as the SDK streams one block per message.
+      yield assistant([
+        { type: "tool_use", id: "a2", name: "Agent", input: { description: " ", subagent_type: "reviewer", prompt: "x" } },
+      ]);
+      yield assistant([{ type: "tool_use", id: "a3", name: "Agent", input: { prompt: "x" } }]);
+      yield assistant([{ type: "tool_use", id: "a4", name: "Agent", input: { description: "Grill lin_api_secret" } }]);
+      // The parallel subagents interleave.
+      yield assistant([{ type: "text", text: "State 1." }], "a1");
+      yield assistant([{ type: "text", text: "Review 1." }], "a2");
+      yield assistant([{ type: "text", text: "State 2." }], "a1");
+      yield assistant([{ type: "text", text: "Plain." }], "a3");
+      yield assistant([{ type: "text", text: "Masked." }], "a4");
+      // A subagent whose Agent call the runner did not see, for example after a resume.
+      yield assistant([{ type: "text", text: "Unknown." }], "a9");
+      // An Agent call of a subagent does not label anything.
+      yield assistant([{ type: "tool_use", id: "a5", name: "Agent", input: { description: "Nested" } }], "a1");
+      yield assistant([{ type: "text", text: "Nested 1." }], "a5");
+      yield assistant([{ type: "text", text: "All grills are done." }]);
+      yield result();
+    }, 60_000, env);
+    expect(await runner.startRun(claimed, start)).toBe("done");
+    expect(fake.runs.addMessage.mock.calls).toEqual([
+      ["run1", { text: "I start the grills.", subagent: null }],
+      ["run1", { text: "State 1.", subagent: { id: "a1", label: "Grill: State" } }],
+      ["run1", { text: "Review 1.", subagent: { id: "a2", label: "reviewer" } }],
+      ["run1", { text: "State 2.", subagent: { id: "a1", label: "Grill: State" } }],
+      ["run1", { text: "Plain.", subagent: { id: "a3", label: "Subagent" } }],
+      ["run1", { text: "Masked.", subagent: { id: "a4", label: "Grill [redacted]" } }],
+      ["run1", { text: "Unknown.", subagent: { id: "a9", label: "Subagent" } }],
+      ["run1", { text: "Nested 1.", subagent: { id: "a5", label: "Subagent" } }],
+      ["run1", { text: "All grills are done.", subagent: null }],
+    ]);
   });
 
   it("goes on when a message cannot be posted", async () => {
@@ -452,7 +496,7 @@ describe("wakeups", () => {
     expect(calls[0]!.options.resume).toBe("sdk-1");
     expect(calls[0]!.prompt).toContain("Message from the user:\n\nUse SQLite.");
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "SQLite it is." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "SQLite it is.", subagent: null });
     // The run was running: it does not start again, and the turn ends it.
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running" }));
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
@@ -470,7 +514,7 @@ describe("wakeups", () => {
     await runner.idle();
     expect(calls).toHaveLength(1);
     expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", { status: "running", error: null });
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "Retried." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "Retried.", subagent: null });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
     expect(fake.runs.update).toHaveBeenCalledTimes(2);
   });
@@ -551,7 +595,7 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(calls[0]!.prompt).toContain("Your question to the user is still open.");
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "I wait for your answer." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "I wait for your answer.", subagent: null });
     expect(fake.runs.update.mock.calls).toEqual([
       ["run1", { status: "running", error: null }],
       ["run1", { status: "waiting" }],
@@ -563,7 +607,7 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(2);
-    expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is." });
+    expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is.", subagent: null });
   });
 
   it("leaves a waiting run waiting when the turn of a chat reply fails", async () => {
@@ -588,7 +632,7 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(2);
-    expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is." });
+    expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is.", subagent: null });
   });
 
   it("posts a masked agent message to the chat when the chat turn of a waiting run fails", async () => {
@@ -644,7 +688,7 @@ describe("wakeups", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w2" })]);
     await runner.poll();
     await runner.idle();
-    expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is." });
+    expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is.", subagent: null });
   });
 
   it("acks a chat reply and resumes no run when the watch is done", async () => {

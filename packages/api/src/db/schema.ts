@@ -177,6 +177,10 @@ export const messages = sqliteTable(
     // Null for a user message.
     runId: text("run_id").references(() => runs.id),
     text: text("text").notNull(),
+    // The subagent of an agent message: the ID of the Agent tool call and its label. Null for a user
+    // message and for the main agent.
+    subagentId: text("subagent_id"),
+    subagentLabel: text("subagent_label"),
     createdAt: text("created_at").notNull(),
   },
   (t) => [index("messages_watch_idx").on(t.watchId)],

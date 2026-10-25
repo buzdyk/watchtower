@@ -12,6 +12,14 @@ export const IssueKey = z.string().regex(/^[A-Z]+-\d+$/, "Linear issue key, for 
 // The chat of a watch: the messages of the user and the text the agent writes in each run of the watch.
 export const MessageAuthor = z.enum(["agent", "user"]);
 
+// The subagent of an agent message: the session started it with the `Agent` tool.
+export const MessageSubagent = z.object({
+  // The ID of the Agent tool call that started the subagent (parent_tool_use_id).
+  id: z.string().min(1),
+  // The description of the Agent tool call, else its subagent_type, else "Subagent".
+  label: z.string().min(1),
+});
+
 export const Message = z.object({
   id: Id,
   watchId: Id,
@@ -19,11 +27,18 @@ export const Message = z.object({
   // The run of an agent message. Null for a user message.
   runId: Id.nullable(),
   text: z.string(),
+  // Null for a user message and for the main agent.
+  subagent: MessageSubagent.nullable(),
   createdAt: Timestamp,
 });
 
 export const CreateMessage = z.object({
   text: z.string().trim().min(1),
+});
+
+// The text of the agent in a run. A subagent message has its subagent.
+export const CreateAgentMessage = CreateMessage.extend({
+  subagent: MessageSubagent.nullable().default(null),
 });
 
 // --- Questions ---------------------------------------------------------------
@@ -602,8 +617,10 @@ export const ApiError = z.object({
 });
 
 export type MessageAuthor = z.infer<typeof MessageAuthor>;
+export type MessageSubagent = z.infer<typeof MessageSubagent>;
 export type Message = z.infer<typeof Message>;
 export type CreateMessage = z.input<typeof CreateMessage>;
+export type CreateAgentMessage = z.input<typeof CreateAgentMessage>;
 export type QuestionOption = z.infer<typeof QuestionOption>;
 export type Answer = z.infer<typeof Answer>;
 export type Question = z.infer<typeof Question>;

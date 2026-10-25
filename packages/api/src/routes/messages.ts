@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, isNull, notExists, sql } from "drizzle-orm";
-import type { Message } from "@watchtower/contract";
+import type { Message, MessageSubagent } from "@watchtower/contract";
 import type { Store } from "../db/index.ts";
 import { messages, runs, wakeups } from "../db/schema.ts";
 import { now } from "../http.ts";
@@ -13,18 +13,39 @@ export function listMessages(store: Store, watchId: string): Message[] {
     .from(messages)
     .where(eq(messages.watchId, watchId))
     .orderBy(asc(messages.createdAt), asc(sql`rowid`))
-    .all();
+    .all()
+    .map(toMessage);
 }
 
 export function insertMessage(
   store: Store,
-  message: { watchId: string; author: Message["author"]; runId: string | null; text: string },
+  message: {
+    watchId: string;
+    author: Message["author"];
+    runId: string | null;
+    text: string;
+    subagent?: MessageSubagent | null;
+  },
 ): Message {
-  return store
+  const { subagent, ...rest } = message;
+  const row = store
     .insert(messages)
-    .values({ id: randomUUID(), ...message, createdAt: now() })
+    .values({
+      id: randomUUID(),
+      ...rest,
+      subagentId: subagent?.id ?? null,
+      subagentLabel: subagent?.label ?? null,
+      createdAt: now(),
+    })
     .returning()
     .get();
+  return toMessage(row);
+}
+
+// A row without a subagent ID, for example from before the subagent columns, has no subagent.
+function toMessage(row: typeof messages.$inferSelect): Message {
+  const { subagentId, subagentLabel, ...rest } = row;
+  return { ...rest, subagent: subagentId ? { id: subagentId, label: subagentLabel || "Subagent" } : null };
 }
 
 // The latest run of the watch.

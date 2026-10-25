@@ -63,6 +63,7 @@ export function message(overrides: Partial<Message> = {}): Message {
     author: "agent",
     runId: "r1",
     text: "Reading the API routes.",
+    subagent: null,
     createdAt: "2026-10-20T09:59:00.000Z",
     ...overrides,
   });

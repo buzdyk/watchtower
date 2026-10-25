@@ -9,6 +9,7 @@ import {
   ApiRequestError,
   type Client,
   type EpicMember,
+  type MessageSubagent,
   type Question,
   type Run,
   type RunKind,
@@ -469,6 +470,8 @@ export function createRunner({
 
       const messages = query({ prompt, options });
       await onStart?.();
+      // The label of each subagent that the main agent started in this query, by the ID of its Agent call.
+      const subagents = new Map<string, string>();
       for await (const message of messages) {
         if (message.type === "system" && message.subtype === "init") {
           if (message.session_id !== sdkSessionId) {
@@ -476,9 +479,11 @@ export function createRunner({
             await client.runs.update(r.id, { sdkSessionId });
           }
         } else if (message.type === "assistant") {
+          if (message.parent_tool_use_id === null) addSubagents(subagents, message, (text) => masked(text, env));
           const text = masked(assistantText(message), env);
+          const subagent = subagentOf(subagents, message);
           // The chat is the chat of the watch of the run.
-          if (text) await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
+          if (text) await client.runs.addMessage(r.id, { text, subagent }).catch((err) => log(`message ${r.id}: ${err}`));
         } else if (message.type === "result") {
           const failed = resultError(message);
           error = failed === null ? null : masked(failed, env);
@@ -630,6 +635,36 @@ function assistantText(message: Extract<SDKMessage, { type: "assistant" }>): str
     .flatMap((block) => (block.type === "text" ? [block.text.trim()] : []))
     .filter((text) => text !== "")
     .join("\n\n");
+}
+
+const AGENT_TOOL = "Agent";
+const SUBAGENT = "Subagent";
+
+// Keeps the label of each Agent call of a main-thread message: its description, else its
+// subagent_type, else "Subagent". The label goes into the chat, so it is masked as the text is.
+function addSubagents(
+  subagents: Map<string, string>,
+  message: Extract<SDKMessage, { type: "assistant" }>,
+  mask: (text: string) => string,
+) {
+  for (const block of message.message.content) {
+    if (block.type !== "tool_use" || block.name !== AGENT_TOOL) continue;
+    const input = (block.input ?? {}) as { description?: unknown; subagent_type?: unknown };
+    const label = [input.description, input.subagent_type]
+      .map((value) => (typeof value === "string" ? mask(value).trim() : ""))
+      .find((value) => value !== "");
+    subagents.set(block.id, label ?? SUBAGENT);
+  }
+}
+
+// The subagent of a message, or null for the main agent. The runner does not see the Agent call of a
+// subagent that started before a resume, so that subagent gets the label "Subagent".
+function subagentOf(
+  subagents: Map<string, string>,
+  message: Extract<SDKMessage, { type: "assistant" }>,
+): MessageSubagent | null {
+  const id = message.parent_tool_use_id;
+  return id ? { id, label: subagents.get(id) ?? SUBAGENT } : null;
 }
 
 function message(err: unknown): string {
