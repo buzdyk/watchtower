@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "@watchtower/contract";
 import { session } from "../test/fixtures.ts";
 import { Agent } from "./Agent.tsx";
@@ -17,15 +17,27 @@ function card(s: Session) {
 }
 
 describe("session card", () => {
+  // A fixed clock, so that the age of a heartbeat does not move while the test runs.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-25T12:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
   it("shows a healthy icon for a running session with a recent heartbeat", () => {
     card(session({ status: "running", lastHeartbeatAt: secondsAgo(40) }));
     const icon = screen.getByRole("img", { name: "Healthy, last heartbeat 40 seconds ago" });
     expect(icon.getAttribute("title")).toMatch(/^Healthy, last heartbeat 40 seconds ago \(.+\)$/);
   });
 
-  it("shows a healthy icon just under the limit of 2 min", () => {
-    card(session({ status: "running", lastHeartbeatAt: secondsAgo(119) }));
+  it("shows a healthy icon at the limit of 2 min", () => {
+    card(session({ status: "running", lastHeartbeatAt: secondsAgo(120) }));
     expect(screen.getByRole("img", { name: "Healthy, last heartbeat 2 minutes ago" })).toBeInTheDocument();
+  });
+
+  it("shows an unhealthy icon just over the limit of 2 min", () => {
+    card(session({ status: "running", lastHeartbeatAt: secondsAgo(121) }));
+    expect(screen.getByRole("img", { name: "Unhealthy, last heartbeat 2 minutes ago" })).toBeInTheDocument();
   });
 
   it("shows an unhealthy icon for a running session with an old heartbeat", () => {
