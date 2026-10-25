@@ -868,6 +868,23 @@ describe("wakeups", () => {
     expect(error).toHaveLength(500);
   });
 
+  it.each([
+    [
+      "\n  Linear could not create the issue: Bad Gateway\n<html><body>Bad Gateway</body></html>",
+      "Linear could not create the issue: Bad Gateway",
+    ],
+    [" \n", "The filing failed with no error text."],
+  ])("reports the first line that is not blank of the error %j", async (text, reported) => {
+    const { fake, runner, linear } = setup(async function* () {
+      yield result();
+    });
+    linear.createIssue.mockRejectedValue(new LinearLastingError(text));
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.extractions.fail).toHaveBeenCalledWith("e1", { wakeupId: "wk1", error: reported });
+  });
+
   it("tries the filing and the report again when the report fails", async () => {
     const { fake, runner, linear, logs } = setup(async function* () {
       yield result();
