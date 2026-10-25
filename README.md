@@ -7,7 +7,7 @@ The stack is TypeScript ([ADR 0005](docs/adrs/0005-watch-tower-is-full-typescrip
 |---|---|---|
 | `packages/contract` | zod schemas and the typed API client. The other packages use it. | |
 | `packages/api` | HTTP API (Hono) and the SQLite store (drizzle) | 8100 |
-| `packages/web` | Web app (React, Vite): inbox, issue page, watches (in progress and done) with their chat | 4800 |
+| `packages/web` | Web app (React, Vite): dashboard, inbox (routing, questions, events), issue page, watches (in progress and done) with their chat | 4800 |
 | `packages/runner` | Starts and resumes Agent SDK sessions with the `watchtower` tools and the read-only Linear tools | |
 
 ## Run

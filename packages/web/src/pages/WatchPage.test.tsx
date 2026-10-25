@@ -83,12 +83,12 @@ describe("watch chat", () => {
         }),
     });
     const nav = screen.getByRole("navigation", { name: "Main" });
-    expect(await within(nav).findByRole("link", { name: /^Inbox\s*1\s*open$/ })).toBeInTheDocument();
+    expect(await within(nav).findByRole("link", { name: /^Questions\s*1\s*open$/ })).toBeInTheDocument();
     await screen.findByRole("log", { name: "Chat" });
     await user.click(screen.getByRole("radio", { name: /SQLite file/ }));
     await user.click(screen.getByRole("button", { name: "Confirm answer" }));
     await waitFor(() => expect(within(card()).queryByRole("radio")).not.toBeInTheDocument());
-    expect(within(nav).getByRole("link", { name: /^Inbox$/ })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: /^Questions$/ })).toBeInTheDocument();
   });
 
   it("does not move the focus to an answered question on load", async () => {
