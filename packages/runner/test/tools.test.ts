@@ -472,3 +472,57 @@ describe("prTitle", () => {
     expect(prTitle("WT-12", title)).toBe(expected);
   });
 });
+
+describe("secret masking", () => {
+  const SECRET = "lin_api_s3cret";
+  const has = `The .env has ${SECRET} in it.`;
+  const out = "The .env has [redacted] in it.";
+
+  function maskSetup() {
+    const { fake, client } = fakeClient();
+    const linear = fakeLinear();
+    const github = fakeGitHub();
+    const run = { id: "run1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12" };
+    const toolset = createToolset({
+      client,
+      sessionId: "s1",
+      issue: "WT-12",
+      linear,
+      work: { run, linear, github, base: "main" },
+      scoping: { turn: "t1" },
+      mask: (t) => t.replaceAll(SECRET, "[redacted]"),
+    });
+    const call = (name: string, args: Record<string, unknown>) =>
+      toolset.tools.find((t) => t.name === name)!.handler(args, {});
+    // Every argument of every call that leaves the runner, as one string.
+    const sent = () =>
+      JSON.stringify([
+        Object.values(fake).flatMap((group) =>
+          Object.values(group as Record<string, { mock?: { calls: unknown[] } }>).map((f) => f.mock?.calls),
+        ),
+        linear.comment.mock.calls,
+        github.openDraftPr.mock.calls,
+      ]);
+    return { call, sent };
+  }
+
+  const cases: [string, Record<string, unknown>][] = [
+    ["ask_question", { ...ask, context: has }],
+    ["record_decision", { ...ask, pick: "a", reason: has }],
+    ["record_extraction", { title: "Retry", body: has, team: "WT" }],
+    ["post_finding", { reviewId: "r1", label: "B1", severity: "blocking", path: "src/a.ts", line: 3, scenario: has, fix: has }],
+    ["answer_finding", { findingId: "f1", triage: "answer", body: has }],
+    ["open_pr", { title: "Store the runs", body: has }],
+    ["comment", { body: has }],
+    ["hand_back", { gap: has }],
+    ["save_draft", { ref: "WT-12", action: "update", title: "Store the runs", markdown: `${spec}\n${has}` }],
+  ];
+
+  it.each(cases)("%s sends the text with the secret value masked", async (name, args) => {
+    const { call, sent } = maskSetup();
+    const res = await call(name, args);
+    expect(res.isError).toBeUndefined();
+    expect(sent()).not.toContain(SECRET);
+    expect(sent()).toContain(out);
+  });
+});

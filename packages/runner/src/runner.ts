@@ -32,7 +32,7 @@ import {
   watchScopingPrompt,
   withUserMessage,
 } from "./prompts.ts";
-import { SECRETS, sessionEnv } from "./session-env.ts";
+import { masked, sessionEnv } from "./session-env.ts";
 import { createSync } from "./sync.ts";
 import { ASK_QUESTION, createToolset } from "./tools.ts";
 import type { WorktreePort } from "./worktree.ts";
@@ -377,6 +377,7 @@ export function createRunner({
       issue: session.issue,
       linear,
       work: workFor(session, r),
+      mask: (text) => masked(text, env),
       // A scoping run in a watch without an issue has no draft. Each query call is a new turn.
       ...(scoping && session.issue ? { scoping: { turn: randomUUID() } } : {}),
     });
@@ -585,16 +586,6 @@ function assistantText(message: Extract<SDKMessage, { type: "assistant" }>): str
     .flatMap((block) => (block.type === "text" ? [block.text.trim()] : []))
     .filter((text) => text !== "")
     .join("\n\n");
-}
-
-// The agent can read a secret from a file in the repo. The text it writes leaves the runner without the secret values.
-function masked(text: string, env: NodeJS.ProcessEnv): string {
-  let out = text;
-  for (const key of SECRETS) {
-    const value = env[key];
-    if (value) out = out.replaceAll(value, "[redacted]");
-  }
-  return out;
 }
 
 function message(err: unknown): string {
