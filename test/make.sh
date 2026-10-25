@@ -160,4 +160,20 @@ check "runner in a worktree without a port starts no runner" '[ ! -e "$tmp/runne
 out=$(WPORT= w up WORKTREE_RUNNER=1 2>&1); rc=$?
 check "up WORKTREE_RUNNER=1 in a worktree without a port runs compose, starts no runner" '[ $rc -ne 0 ] && [ "$(cat "$tmp/calls")" = "compose without runner" ] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [[ $out == *"has no WATCHTOWER_API_PORT"* ]]'
 
+# A run of the runner has WATCHTOWER_RUN in its env. A chat runs in the primary checkout of the
+# runner, which is not a worktree: with the marker, no runner starts there.
+m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+: > "$tmp/calls"; : > "$tmp/runner.log"
+out=$(WATCHTOWER_RUN=1 m COMPOSE="sh $tmp/compose" up 2>&1); rc=$?
+check "up with the run marker runs compose and starts no runner" '[ $rc -eq 0 ] && [ "$(cat "$tmp/calls")" = "compose without runner" ] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ]'
+check "up with the run marker says why no runner started" '[[ $out == *"runner: not started, WATCHTOWER_RUN is set"* ]]'
+out=$(WATCHTOWER_RUN=1 m COMPOSE="sh $tmp/compose" up WORKTREE_RUNNER=1 2>&1)
+check "up WORKTREE_RUNNER=1 with the run marker starts no runner" '[ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ]'
+out=$(WATCHTOWER_RUN=1 m runner 2>&1); rc=$?
+check "runner with the run marker fails, says why and writes no pid file" '[ $rc -ne 0 ] && [[ $out == *"WATCHTOWER_RUN is set"* ]] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [ ! -s "$tmp/runner.log" ]'
+m runner >/dev/null
+old=$(cat "$tmp/runner.pid")
+out=$(WATCHTOWER_RUN=1 m runner 2>&1); rc=$?
+check "runner with the run marker does not stop the runner of the checkout" '[ $rc -ne 0 ] && alive "$old" && [ "$(cat "$tmp/runner.pid")" = "$old" ]'
+
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

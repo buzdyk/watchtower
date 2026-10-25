@@ -29,9 +29,11 @@ WORKTREE := $(shell { grep -qs '^gitdir: .*/worktrees/[^/]*$$' .git || \
 	[ "$$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" != \
 	"$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; } && echo 1)
 # make up in a worktree starts no runner: the agent of a run does make up in its worktree.
-# A chat runs in the primary checkout of the runner, so this does not cover it: WT-182.
 # WORKTREE_RUNNER=1 asks for one. make runner always starts one.
-UP_RUNNER := $(if $(WORKTREE),$(filter 1,$(WORKTREE_RUNNER)),1)
+# The runner sets WATCHTOWER_RUN in the env of each run. A chat runs in the primary checkout of the
+# runner, not in a worktree, so the worktree check does not find it. With the marker, make up starts
+# no runner, also with WORKTREE_RUNNER=1, and make runner refuses to start one.
+UP_RUNNER := $(if $(WATCHTOWER_RUN),,$(if $(WORKTREE),$(filter 1,$(WORKTREE_RUNNER)),1))
 
 # The runner reads the API URL and the token from its env. The port of .env wins over the
 # shell, as the project name does. The token of the shell wins, as it does for compose.
@@ -62,6 +64,8 @@ up:
 	$(COMPOSE) up -d --build --renew-anon-volumes $(SERVICES)
 ifeq ($(UP_RUNNER),1)
 	@$(start_runner)
+else ifneq ($(WATCHTOWER_RUN),)
+	@echo "runner: not started, WATCHTOWER_RUN is set: a run of the runner made this call."
 else
 	@echo "runner: not started, this checkout is a worktree. Use make up WORKTREE_RUNNER=1 or make runner to start one."
 endif
@@ -72,7 +76,9 @@ down:
 	$(COMPOSE) stop $(SERVICES)
 
 ## Restart the runner only. In a worktree too, against the api of the worktree.
+## With WATCHTOWER_RUN, it fails and does not stop or start a runner.
 runner:
+	@$(refuse_run)
 	@$(stop_runner)
 	@$(start_runner)
 
@@ -102,6 +108,13 @@ rebuild:
 shell:
 	@$(DEVCONTAINER) up --workspace-folder . >/dev/null
 	$(DEVCONTAINER) exec --workspace-folder . bash
+
+define refuse_run
+if [ -n "$(WATCHTOWER_RUN)" ]; then \
+	echo "runner: not started, WATCHTOWER_RUN is set: a run of the runner never starts a runner." >&2; \
+	exit 1; \
+fi
+endef
 
 # setsid makes the runner the leader of a new session, so a closed terminal does not stop it.
 # The session leader writes its own pid: setsid forks when it is already a process group leader.
