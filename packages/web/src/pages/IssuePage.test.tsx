@@ -20,7 +20,10 @@ function issueClient() {
   return fakeClient({
     open: async () => [question({ issue: "WT-86", sessionId: null })],
     answered: async () => [answered],
-    sessions: async () => [session({ issue: "WT-86" })],
+    sessions: async () => [
+      session({ issue: "WT-86", summary: "Reading the API routes" }),
+      session({ id: "s9", issue: "WT-86", kind: "review", status: "done", summary: "Reviewed PR 7" }),
+    ],
     runs: async () => [run({ issue: "WT-86", status: "running", sessionId: "s1" })],
     watches: async () => [watch({ id: "w2", issue: "WT-86", createdAt: "2026-10-21T10:00:00.000Z" }), watch({ issue: "WT-86" })],
     answer: async () => question({ issue: "WT-86", status: "answered" }),
@@ -28,7 +31,7 @@ function issueClient() {
 }
 
 describe("issue page", () => {
-  it("shows the open and answered questions, sessions and runs of the issue", async () => {
+  it("shows the open and answered questions and the runs of the issue, each run with its session", async () => {
     const client = issueClient();
     renderApp(client, "/issues/WT-86");
     expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
@@ -41,8 +44,13 @@ describe("issue page", () => {
     expect(within(part("Answered questions")).getByRole("article", { name: "Which port?" })).toHaveTextContent(
       "Use 8100.",
     );
-    expect(within(part("Sessions")).getByRole("article", { name: "WT-86 scoping" })).toBeInTheDocument();
-    expect(within(part("Runs")).getByRole("article", { name: "WT-86 scoping" })).toBeInTheDocument();
+    // One card for the run and its session, then the session that has no run.
+    const cards = within(part("Runs")).getAllByRole("article");
+    expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual(["WT-86 scoping", "WT-86 review"]);
+    expect(cards[0]).toHaveTextContent("Reading the API routes");
+    expect(within(cards[0]!).getByRole("img", { name: /^Unhealthy, last heartbeat/ })).toBeInTheDocument();
+    expect(cards[1]).toHaveTextContent("Reviewed PR 7");
+    expect(screen.queryByRole("region", { name: "Sessions" })).not.toBeInTheDocument();
 
     expect(client.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-86" });
     expect(client.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-86" });
@@ -245,7 +253,6 @@ describe("issue page", () => {
     renderApp(fakeClient(), "/issues/WT-86");
     expect(await screen.findByText("No open questions on this issue.")).toBeInTheDocument();
     expect(screen.getByText("No answered questions on this issue.")).toBeInTheDocument();
-    expect(screen.getByText("No sessions on this issue.")).toBeInTheDocument();
     expect(screen.getByText("No runs on this issue.")).toBeInTheDocument();
     expect(screen.getByText("No watches on this issue.")).toBeInTheDocument();
   });
@@ -267,7 +274,6 @@ describe("issue page", () => {
       "Watches",
       "Open questions",
       "Answered questions",
-      "Sessions",
       "Runs",
     ]);
     expect(

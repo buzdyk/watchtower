@@ -34,7 +34,6 @@ Rejected:
 ## Consequences
 
 - A change to a payload shape is one change in the schema package.
-- Nest Scout and Watch Tower can use different languages. They share no code.
 - The runner code for polling, heartbeats, retries and resume will be plain TypeScript until an
   ADR moves it to Effect.
 

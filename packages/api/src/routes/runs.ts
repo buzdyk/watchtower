@@ -9,10 +9,11 @@ import {
   type Message,
   type RunKind,
   type RunStatus,
+  type RunWithSession,
   type Watch,
 } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { runs } from "../db/schema.ts";
+import { runs, sessions } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { insertMessage, wakeForEarlyMessages } from "./messages.ts";
 import { requireSession } from "./sessions.ts";
@@ -26,6 +27,20 @@ function requireRun(store: Store, id: string): Run {
   const row = store.select().from(runs).where(eq(runs.id, id)).get();
   if (!row) throw notFound("run");
   return row;
+}
+
+// Each run with its session. The order of the runs stays.
+export function withSessions(store: Store, list: Run[]): RunWithSession[] {
+  const ids = list.flatMap((r) => (r.sessionId ? [r.sessionId] : []));
+  const found = ids.length
+    ? store
+        .select({ id: sessions.id, status: sessions.status, summary: sessions.summary, lastHeartbeatAt: sessions.lastHeartbeatAt })
+        .from(sessions)
+        .where(inArray(sessions.id, ids))
+        .all()
+    : [];
+  const byId = new Map(found.map((s) => [s.id, s]));
+  return list.map((run) => ({ ...run, session: (run.sessionId && byId.get(run.sessionId)) || null }));
 }
 
 // Throws 409 when another queued or running run exists for the issue or in the watch.

@@ -1,5 +1,7 @@
 # 0007. Runner implementation sessions commit and push
 
+[ADR 0009](0009-runner-handoff-sessions.md) adds runner tools that push the PR branch, change the PR and write the proof to Linear, for handoff sessions.
+
 Status: accepted
 Date: 2026-10-23
 
@@ -40,4 +42,4 @@ commit. Each session works in its own worktree, on the branch of its Linear issu
 
 ## Related
 
-- ADRs: [0003](0003-workflow-statuses.md), [0006 in buzdyk/nestscout](https://github.com/buzdyk/nestscout/blob/main/docs/adrs/0006-watch-tower-will-move-to-its-own-repo.md).
+- ADRs: [0003](0003-workflow-statuses.md).

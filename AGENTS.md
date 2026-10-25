@@ -25,8 +25,6 @@ other agents read the same files via this section. Frontmatter keys beyond
 elsewhere. The flat docs in `docs/agents/` are the bindings skills resolve
 against: repo facts, tool mappings and shared method (e.g. `docs/agents/review-lens.md`).
 
-Nest Scout has the same skills. A later change provisions them from Watch Tower (WT-111).
-
 ### Grill the PR before review
 
 Before requesting review, run the review lens over the PR diff. The lens is

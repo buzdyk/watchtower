@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow } from "@watchtower/contract";
-import { issue, run, watch } from "../test/fixtures.ts";
+import { inProgressWatch, issue, run, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
 afterEach(() => {
@@ -152,49 +152,103 @@ const cardLabels = (cards: HTMLElement[]) => cards.map((c) => c.getAttribute("ar
 const noIssueText = (card: HTMLElement) => within(card).getByText("No issue", { ignore: ".visually-hidden" });
 
 describe("in progress list", () => {
-  it("shows the watches that are not done, with the issue and no run status", async () => {
+  it("shows the rows of the API in its order, each with its title and a link to the watch", async () => {
     const user = userEvent.setup();
     const client = fakeClient({
-      watches: async () => [
-        watch({ id: "w3", issue: null, createdAt: "2026-10-20T12:00:00.000Z" }),
-        watch({ id: "w2", issue: "WT-2", createdAt: "2026-10-20T11:00:00.000Z", doneAt: "2026-10-20T11:30:00.000Z" }),
-        watch({ id: "w1", issue: "WT-1", createdAt: "2026-10-20T10:00:00.000Z" }),
+      inProgress: async () => [
+        inProgressWatch({ id: "w3", issue: null, issueTitle: null, issueStatus: null, prompt: "Look at the logs\nThe runner stops." }),
+        inProgressWatch({ id: "w1", issue: "WT-1" }),
+        inProgressWatch({ id: "w2", issue: "WT-2", issueTitle: null, issueStatus: null }),
       ],
-      runs: async () => [run({ id: "r1", watchId: "w1", issue: "WT-1", status: "done" })],
       getWatch: async () => ({ ...watch({ id: "w1", issue: "WT-1" }), messageWaits: false, latestRunUnstarted: false, runs: [] }),
     });
     renderApp(client, "/watches");
     expect(screen.getByRole("heading", { level: 1, name: "In progress" })).toBeInTheDocument();
     const cards = await screen.findAllByRole("article");
-    expect(cardLabels(cards)).toEqual(["No issue watch", "WT-1 watch"]);
-    const [noIssue, withIssue] = cards as [HTMLElement, HTMLElement];
+    expect(cardLabels(cards)).toEqual(["No issue watch", "WT-1 watch", "WT-2 watch"]);
+    const [noIssue, withIssue, unsynced] = cards as [HTMLElement, HTMLElement, HTMLElement];
+    expect(client.watches.list).not.toHaveBeenCalled();
 
+    // A watch without an issue takes the first line of its prompt as its title.
     expect(noIssueText(noIssue).closest("a")).toBeNull();
-    expect(within(withIssue).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
-    // A done run does not read as a done watch: the card shows no run status.
-    expect(within(withIssue).queryByText("done")).not.toBeInTheDocument();
-    expect(client.runs.list).not.toHaveBeenCalled();
+    expect(within(noIssue).getByRole("link", { name: "No issue: Look at the logs" })).toHaveAttribute("href", "/watches/w3");
+    expect(within(unsynced).getByRole("heading", { level: 2 })).toHaveTextContent("Not synced from Linear yet");
 
-    expect(within(noIssue).getByRole("link", { name: /^No issue watch started/i })).toHaveAttribute("href", "/watches/w3");
-    const link = within(withIssue).getByRole("link", { name: /^WT-1 watch started/i });
+    expect(within(withIssue).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
+    expect(withIssue).toHaveTextContent("Linear status In Progress");
+    const link = within(withIssue).getByRole("link", { name: "WT-1: Sync the issues" });
     expect(link).toHaveAttribute("href", "/watches/w1");
     await user.click(link);
     expect(await screen.findByRole("heading", { name: "WT-1 watch" })).toBeInTheDocument();
   });
 
+  it("shows the newest run with its session, the run count and the pull request", async () => {
+    const latestRun = run({
+      kind: "implementation",
+      status: "running",
+      sessionId: "s1",
+      session: { id: "s1", status: "running", summary: "Writing the tests", lastHeartbeatAt: new Date().toISOString() },
+    });
+    renderApp(
+      fakeClient({
+        inProgress: async () => [
+          inProgressWatch({ runCount: 3, latestRun, prUrl: "https://github.com/buzdyk/watchtower/pull/7" }),
+        ],
+      }),
+      "/watches",
+    );
+    const card = await screen.findByRole("article");
+    expect(card).toHaveTextContent("implementation");
+    expect(card).toHaveTextContent("Latest run running");
+    expect(within(card).getByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
+    expect(card).toHaveTextContent("Writing the tests");
+    expect(card).toHaveTextContent("3 runs");
+    expect(within(card).getByRole("link", { name: "Pull request" })).toHaveAttribute(
+      "href",
+      "https://github.com/buzdyk/watchtower/pull/7",
+    );
+  });
+
+  it("shows the error of a failed newest run", async () => {
+    const latestRun = run({ status: "failed", error: "no worktree" });
+    renderApp(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun })] }), "/watches");
+    const card = await screen.findByRole("article");
+    expect(card).toHaveTextContent("Latest run failed");
+    expect(card).toHaveTextContent("no worktree");
+    expect(within(card).queryByRole("img")).not.toBeInTheDocument();
+  });
+
+  it("shows what the watch waits for: open questions, unfiled extractions and a waiting message", async () => {
+    renderApp(
+      fakeClient({
+        inProgress: async () => [
+          inProgressWatch({ id: "w1", openQuestions: 2, unfiledExtractions: 1, messageWaits: true }),
+          inProgressWatch({ id: "w2", issue: "WT-2" }),
+        ],
+      }),
+      "/watches",
+    );
+    const [waiting, idle] = (await screen.findAllByRole("article")) as [HTMLElement, HTMLElement];
+    expect(waiting).toHaveTextContent("2 open questions");
+    expect(waiting).toHaveTextContent("1 unfiled extraction");
+    expect(waiting).toHaveTextContent("message waits for the agent");
+    expect(idle).not.toHaveTextContent(/open question|unfiled|message waits/);
+    expect(idle).toHaveTextContent("1 run");
+  });
+
   it("refreshes every 5 seconds", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const client = fakeClient({ watches: async () => [watch()] });
+    const client = fakeClient({ inProgress: async () => [inProgressWatch()] });
     renderApp(client, "/watches");
     await screen.findByRole("article");
-    expect(client.watches.list).toHaveBeenCalledTimes(1);
+    expect(client.inProgress.list).toHaveBeenCalledTimes(1);
 
     await act(() => vi.advanceTimersByTimeAsync(5000));
-    expect(client.watches.list).toHaveBeenCalledTimes(2);
+    expect(client.inProgress.list).toHaveBeenCalledTimes(2);
   });
 
   it("shows the error state", async () => {
-    renderApp(fakeClient({ watches: () => Promise.reject(new Error("HTTP 500")) }), "/watches");
+    renderApp(fakeClient({ inProgress: () => Promise.reject(new Error("HTTP 500")) }), "/watches");
     expect(await screen.findByText("Could not load: HTTP 500")).toBeInTheDocument();
   });
 });

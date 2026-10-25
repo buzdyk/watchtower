@@ -16,7 +16,7 @@ import { extractions, questions, runs, sightings, watches } from "../db/schema.t
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
-import { active, insertRun } from "./runs.ts";
+import { active, insertRun, withSessions } from "./runs.ts";
 
 const ListQuery = Watch.pick({ issue: true }).partial();
 
@@ -119,7 +119,7 @@ export function watchRoutes(db: Db) {
         .all();
       return c.json({
         ...watch,
-        runs: list,
+        runs: withSessions(db, list),
         messageWaits: messageWaits(db, watch.id),
         latestRunUnstarted: latestRunUnstarted(db, watch.id),
       } satisfies WatchWithRuns);
