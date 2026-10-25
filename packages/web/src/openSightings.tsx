@@ -3,7 +3,7 @@ import type { Sighting } from "@watchtower/contract";
 import { useClient } from "./client.tsx";
 import { REFRESH_MS, usePolling, type Polled } from "./usePolling.ts";
 
-// One shared poll of the open sightings. The nav counts them and the Routing page shows them.
+// One shared poll of the open sightings, so a decision takes the sighting out of the list and its count at once.
 const OpenSightingsContext = createContext<Polled<Sighting[]> | null>(null);
 
 export function OpenSightingsProvider({ children }: { children: ReactNode }) {

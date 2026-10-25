@@ -9,7 +9,7 @@ import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
 
-// One thing that happened in a run. The Questions and Events pages build them from the runs and the questions.
+// One thing that happened in a run, built from the runs and the questions.
 type Event = {
   key: string;
   at: string;

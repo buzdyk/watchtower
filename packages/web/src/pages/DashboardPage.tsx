@@ -29,7 +29,7 @@ export function DashboardPage() {
   );
 }
 
-// The number of open items, or why it is not shown. The wording is the same as on PageBody.
+// The number of open items, or why it is not shown. The error text is the one of PageBody, with no error message.
 function OpenCount({ state: { data, error } }: { state: Pick<Polled<unknown[]>, "data" | "error"> }) {
   if (data) {
     return (
