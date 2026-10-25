@@ -5,7 +5,7 @@ import { formatDate, formatRelative } from "../time.ts";
 
 // The runner sends a heartbeat each 30 s. After four missed heartbeats, a running session is
 // unhealthy. The heartbeat is for information only: it does not change the status of a session.
-export const HEARTBEAT_LIMIT_MS = 2 * 60_000;
+const HEARTBEAT_LIMIT_MS = 2 * 60_000;
 
 export function Agent({ session }: { session: Session }) {
   return (
