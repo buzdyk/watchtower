@@ -62,6 +62,22 @@ A person can post a question on an issue without a runner session. Send `POST /q
 
 CI (`.github/workflows/ci.yml`) runs on every PR and on every push to `main`. The check `CI / Watch Tower` runs `pnpm install --frozen-lockfile`, `pnpm -r typecheck` and `pnpm test` (Node 22, pnpm 12). A failed test makes the check red.
 
+## Migrations
+
+The schema is in `packages/api/src/db/schema.ts`. To change it, edit the schema, then run `pnpm --filter @watchtower/api db:generate`. drizzle-kit writes a migration with the time as its prefix, for example `20261025012231_watch_flags.sql`, and a snapshot. The files from `0000` to `0013` keep their numbers.
+
+The API applies each migration whose hash is not in the `__drizzle_migrations` table of the store, in the order of the journal. A migration that merges after a migration with a later time also applies. All the pending migrations apply in one transaction.
+
+Do not change a migration after it merges. A store that applied it applies the changed file again. `test/migration-hashes.json` pins the hash of each migration, and a test fails when a file changes. To fix a merged migration, add a new migration.
+
+When `main` gets a new migration before your PR merges, the snapshots of the two branches come from the same snapshot. A test fails with "come from the same snapshot". To fix it:
+
+1. Rebase on `origin/main`.
+2. Remove your migration, its snapshot and its journal entry. Keep the files from `main`.
+3. Run `pnpm --filter @watchtower/api db:generate` again.
+4. Put the new hash in `test/migration-hashes.json`. The failed test gives the line.
+5. Remove `.data/watchtower.db` in your worktree. It applied the old migration, and the new migration can fail on it.
+
 ## Decisions
 
 The ADRs are in `docs/adrs/`. They keep the numbers that they had in buzdyk/nestscout, so a number names one ADR in both repos. The numbers that are not here are ADRs of buzdyk/nestscout. [ADR 0001](https://github.com/buzdyk/nestscout/blob/main/docs/adrs/0001-linear-is-the-work-tracker.md) (Linear is the work tracker) is in buzdyk/nestscout and applies here too.
