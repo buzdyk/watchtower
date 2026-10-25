@@ -14,6 +14,7 @@ writeFileSync(join(root, "secret.txt"), "outside");
 symlinkSync(join(root, "secret.txt"), join(worktree, "escape.txt"));
 writeFileSync(join(worktree, "out.log"), "curl -H 'Authorization: token gh-secret-123' ...");
 writeFileSync(join(worktree, ".env.local"), "PORT=3000");
+symlinkSync(join(worktree, ".env.local"), join(worktree, "proof.txt"));
 
 const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
 
@@ -105,6 +106,7 @@ describe("handoff tools", () => {
     ["a missing file", "nope.png"],
     ["a directory", ".walkthrough", ".walkthrough is not a file."],
     ["an env file", ".env.local", ".env.local is an env file."],
+    ["a link to an env file", "proof.txt", "proof.txt is an env file."],
     ["a file with the value of a secret", "out.log", "out.log contains the value of GH_TOKEN."],
   ])("upload_proof refuses %s", async (_case, path, reason = "") => {
     const { linear, call, text } = setup();

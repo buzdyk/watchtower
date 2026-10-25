@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import type { Run } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
@@ -657,6 +660,27 @@ describe("handoff runs", () => {
     expect(append).toContain("QUESTIONS — PR #9 <step>");
     expect(append).toContain("call record_decision");
     expect(append).toContain("This run has no hand_back");
+  });
+
+  it("give upload_proof the secrets of the runner env, so it sends no file with a secret", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "wt-handoff-"));
+    writeFileSync(join(dir, "out.log"), "token gh-secret-123");
+    let res: unknown;
+    const { runner, linear, worktrees } = setup({
+      queue: [handoffRun()],
+      found: inReview,
+      env: { GH_TOKEN: "gh-secret-123", PATH: "/bin" },
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        res = await call("upload_proof", { path: "out.log" });
+        yield result();
+      },
+    });
+    worktrees.ensureWorktree.mockResolvedValue(dir);
+    await runner.claim();
+    await runner.idle();
+    expect(res).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("contains the value of GH_TOKEN") }] });
+    expect(linear.uploadAttachment).not.toHaveBeenCalled();
   });
 
   it("get a gate whose reasons name the runner tools, for the main agent and each subagent", async () => {
