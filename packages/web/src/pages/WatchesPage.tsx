@@ -9,7 +9,7 @@ import { StartWatchForm } from "./StartWatchForm.tsx";
 
 type WatchRow = { kind: "watch"; watch: Watch };
 
-// A done watch or a closed issue changes the list only once, so the Done page polls less often.
+// The Done list changes seldom, so the Done page polls less often than the other pages.
 const DONE_REFRESH_MS = 30_000;
 
 // The watches that are not done, newest first.
