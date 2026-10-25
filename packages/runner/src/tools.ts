@@ -45,11 +45,18 @@ export const RECORD_EXTRACTION = "record_extraction";
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 
 // The runner supplies these fields. The model never sees them.
-const { sessionId: _s, issue: _i, ...questionShape } = CreateQuestion.shape;
-const { sessionId: _ds, issue: _di, ...decisionShape } = RecordDecision.shape;
+const { sessionId: _s, issue: _i, toolCallId: _qt, ...questionShape } = CreateQuestion.shape;
+const { sessionId: _ds, issue: _di, toolCallId: _dt, ...decisionShape } = RecordDecision.shape;
 const { reviewerSessionId: _r, ...reviewShape } = CreateReview.shape;
 const { authorSessionId: _a, ...answerShape } = CreateFindingAnswer.shape;
-const { sessionId: _es, ...extractionShape } = RecordExtraction.shape;
+const { sessionId: _es, toolCallId: _et, ...extractionShape } = RecordExtraction.shape;
+
+// Claude Code puts the ID of the tool_use block in the meta of each MCP tool call. The API stores
+// one row for each ID, so a call that the agent sends again after a lost response is no new row.
+export function toolCallId(extra: unknown): string | undefined {
+  const id = (extra as { _meta?: Record<string, unknown> } | undefined)?._meta?.["claudecode/toolUseId"];
+  return typeof id === "string" && id !== "" ? id : undefined;
+}
 
 export function createToolset({
   client,
@@ -66,8 +73,8 @@ export function createToolset({
       ASK_QUESTION,
       "Ask the user a decision question with options and your recommendation. The run pauses after this call and resumes with the answer.",
       questionShape,
-      (args) =>
-        call(CreateQuestion, { ...args, sessionId, issue }, async (input) => {
+      (args, extra) =>
+        call(CreateQuestion, { ...args, sessionId, issue, toolCallId: toolCallId(extra) }, async (input) => {
           const question = await client.questions.create(input);
           asked = true;
           return { questionId: question.id, status: "waiting for an answer" };
@@ -78,8 +85,8 @@ export function createToolset({
       RECORD_DECISION,
       "Record a decision you took without asking: the question, the options, your pick and the reason. The run goes on.",
       decisionShape,
-      (args) =>
-        call(RecordDecision, { ...args, sessionId, issue }, async (input) => {
+      (args, extra) =>
+        call(RecordDecision, { ...args, sessionId, issue, toolCallId: toolCallId(extra) }, async (input) => {
           const decision = await client.questions.record(input);
           // The decision is stored. A failed comment must not make the agent record it again.
           const logged = await linear?.comment(issue, decisionComment(input)).then(
@@ -99,8 +106,8 @@ export function createToolset({
       RECORD_EXTRACTION,
       "Record work that has no ticket as an extraction on this watch: a short title, what the work is, and the Linear team (NS or WT). The user files it to Linear or drops it. The run goes on.",
       extractionShape,
-      (args) =>
-        call(RecordExtraction, { ...args, sessionId }, async (input) => {
+      (args, extra) =>
+        call(RecordExtraction, { ...args, sessionId, toolCallId: toolCallId(extra) }, async (input) => {
           const extraction = await client.extractions.record(input);
           return { extractionId: extraction.id, status: "recorded" };
         }),
