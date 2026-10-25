@@ -1,16 +1,28 @@
-import { useId, useState, type FormEvent } from "react";
-import type { AnswerQuestion, Question } from "@watchtower/contract";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { ApiRequestError, type AnswerQuestion, type Question } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
+import { formatDate } from "../time.ts";
 
 type Choice = { kind: "option"; key: string } | { kind: "text" } | null;
 
-type Props = { question: Question; onAnswered: (answered: Question) => void; headingLevel?: 2 | 3 };
+type Props = {
+  question: Question;
+  onAnswered: (answered: Question) => void;
+  headingLevel?: 2 | 3;
+  // Closed, the card shows no context and no option descriptions. A button opens it. Also shows the time.
+  collapsible?: boolean;
+  // A 409 from the answer: the question is not open anymore. Without it, the card shows the error.
+  onGone?: (question: Question) => void;
+  // Links at the bottom of the card.
+  links?: ReactNode;
+};
 
-export function QuestionCard({ question, onAnswered, headingLevel = 2 }: Props) {
+export function QuestionCard({ question, onAnswered, headingLevel = 2, collapsible = false, onGone, links }: Props) {
   const Heading = `h${headingLevel}` as const;
   const client = useClient();
   const id = useId();
+  const [expanded, setExpanded] = useState(!collapsible);
   const [choice, setChoice] = useState<Choice>(null);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -26,6 +38,10 @@ export function QuestionCard({ question, onAnswered, headingLevel = 2 }: Props) 
     try {
       onAnswered(await client.questions.answer(question.id, answer));
     } catch (err) {
+      if (onGone && err instanceof ApiRequestError && err.status === 409) {
+        onGone(question);
+        return;
+      }
       setError(err instanceof Error ? err.message : String(err));
       setSending(false);
     }
@@ -35,11 +51,22 @@ export function QuestionCard({ question, onAnswered, headingLevel = 2 }: Props) 
     <article className="card" aria-labelledby={`${id}-q`}>
       <p className="card-meta">
         <IssueLink issue={question.issue} />
+        {collapsible && <time dateTime={question.createdAt}>{formatDate(question.createdAt)}</time>}
       </p>
       <Heading id={`${id}-q`} className="card-title">
         {question.question}
       </Heading>
-      {question.context && <p className="context">{question.context}</p>}
+      {collapsible && (
+        <button
+          type="button"
+          className="link-button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((open) => !open)}
+        >
+          {expanded ? "Hide details" : "Show details"}
+        </button>
+      )}
+      {expanded && question.context && <p className="context">{question.context}</p>}
       <form onSubmit={submit}>
         <fieldset className="options" disabled={sending}>
           <legend className="visually-hidden">Your answer</legend>
@@ -51,7 +78,7 @@ export function QuestionCard({ question, onAnswered, headingLevel = 2 }: Props) 
                 checked={choice?.kind === "option" && choice.key === option.key}
                 onChange={() => setChoice({ kind: "option", key: option.key })}
                 aria-labelledby={`${id}-${option.key}-label`}
-                aria-describedby={option.description ? `${id}-${option.key}` : undefined}
+                aria-describedby={expanded && option.description ? `${id}-${option.key}` : undefined}
               />
               <span className="option-body">
                 <span id={`${id}-${option.key}-label`} className="option-label">
@@ -63,7 +90,7 @@ export function QuestionCard({ question, onAnswered, headingLevel = 2 }: Props) 
                     </>
                   )}
                 </span>
-                {option.description && (
+                {expanded && option.description && (
                   <span id={`${id}-${option.key}`} className="option-description">
                     {option.description}
                   </span>
@@ -100,6 +127,7 @@ export function QuestionCard({ question, onAnswered, headingLevel = 2 }: Props) 
           </button>
         </div>
       </form>
+      {links && <p className="run-links">{links}</p>}
     </article>
   );
 }

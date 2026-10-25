@@ -2,11 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Question, Run, Sighting } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
+import { QuestionCard } from "./QuestionCard.tsx";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
 
 // One thing that happened in a run, built from the runs and the questions.
@@ -67,18 +69,53 @@ export function RoutingPage() {
   );
 }
 
-// The open questions. The runs give the watch of each question, for the link to its chat.
+// An open question with the watch of its run. The chat of the run is on the watch page.
+type OpenQuestion = { question: Question; watchId: string | null };
+
+// The open questions, newest first. The user answers each one in its card. The runs give the watch
+// of each question, for the link to its chat.
 export function QuestionsPage() {
   const client = useClient();
-  const state = usePolling(async (): Promise<Event[]> => {
+  const shared = useOpenQuestions();
+  const state = usePolling(async (): Promise<OpenQuestion[]> => {
     const [runs, questions] = await Promise.all([client.runs.list(), client.questions.list({ status: "open" })]);
-    return toEvents(runs, questions).filter((e) => e.open);
+    const watchFor = new Map(runs.map((r) => [r.id, r.watchId] as const));
+    return questions
+      .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((question) => ({ question, watchId: (question.runId && watchFor.get(question.runId)) || null }));
   }, REFRESH_MS);
+  // An answered question leaves the page at once, and so does a question that is not open anymore
+  // (a 409: the user answered it in the chat or in another tab).
+  const gone = (question: Question) => {
+    state.update((list) => list.filter((q) => q.question.id !== question.id));
+    shared.update((list) => list.filter((q) => q.id !== question.id));
+  };
   return (
     <PageBody title="Questions" state={state} empty="No open questions.">
-      {(list) => <EventList events={list} />}
+      {(list) => (
+        <ul className="stack">
+          {list.map(({ question, watchId }) => (
+            <li key={question.id}>
+              <QuestionCard
+                question={question}
+                collapsible
+                onAnswered={gone}
+                onGone={gone}
+                links={<QuestionLink question={question} watchId={watchId} />}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
     </PageBody>
   );
+}
+
+// The chat of the watch is a second place to answer. A question without a run has no chat: the
+// link goes to its issue page.
+function QuestionLink({ question, watchId }: OpenQuestion) {
+  if (watchId) return <Link to={`/watches/${encodeURIComponent(watchId)}`}>Open chat</Link>;
+  return <Link to={`/issues/${encodeURIComponent(question.issue)}`}>Open issue page</Link>;
 }
 
 // The feed: the run lines and the question lines. Open questions go first.

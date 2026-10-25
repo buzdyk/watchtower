@@ -138,26 +138,131 @@ describe("events", () => {
 });
 
 describe("questions", () => {
-  it("shows only the open questions, with a link to answer each", async () => {
-    const runs = [run({ id: "r1", status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", updatedAt: "2026-10-20T12:00:00.000Z" })];
+  const runs = [run({ id: "r1", status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })];
+  const card = (name = "Which store holds agent messages?") => screen.findByRole("article", { name });
+
+  it("shows only the open questions, newest first, and asks for open questions only", async () => {
     const client = fakeClient({
       runs: async () => runs,
-      open: async () => [question(), question({ id: "q2", runId: null, issue: "WT-7", question: "Which port?" })],
-      answered: async () => [question({ id: "q3", status: "answered", answer: answer("user") })],
+      open: async () => [question(), question({ id: "q2", issue: "WT-7", question: "Which port?", createdAt: "2026-10-20T10:30:00.000Z" })],
+      answered: async () => [question({ id: "q3", question: "Which shell?", status: "answered", answer: answer("user") })],
       sightings: async () => [sighting()],
     });
     renderApp(client, "/inbox/questions");
 
     expect(await screen.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
     const cards = await screen.findAllByRole("article");
-    expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual([
-      "WT-12 Agent asks: Which store holds agent messages?",
-      "WT-7 Agent asks: Which port?",
-    ]);
-    expect(within(cards[0]!).getByText("needs answer")).toBeInTheDocument();
-    expect(within(cards[0]!).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
-    expect(within(cards[1]!).getByRole("link", { name: "Answer on the issue page" })).toHaveAttribute("href", "/issues/WT-7");
+    expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Which port?", "Which store holds agent messages?"]);
     expect(client.questions.list).toHaveBeenCalledWith({ status: "open" });
+  });
+
+  it("shows a closed card with the issue key, the time, the question and the options, the recommended one marked", async () => {
+    renderApp(fakeClient({ runs: async () => runs, open: async () => [question()] }), "/inbox/questions");
+    const closed = await card();
+    expect(within(closed).getByRole("link", { name: "WT-12" })).toBeInTheDocument();
+    expect(closed.querySelector("time")).toHaveAttribute("dateTime", "2026-10-20T10:00:00.000Z");
+    expect(within(closed).getByRole("heading", { name: "Which store holds agent messages?" })).toBeInTheDocument();
+    expect(within(closed).getByRole("radio", { name: "SQLite file Recommended" })).toBeInTheDocument();
+    expect(within(closed).getByRole("radio", { name: "Linear agent sessions" })).toBeInTheDocument();
+    expect(within(closed).getAllByText("Recommended")).toHaveLength(1);
+    expect(within(closed).getByRole("button", { name: "Show details" })).toHaveAttribute("aria-expanded", "false");
+    expect(within(closed).queryByText("The runner needs to resume sessions after a restart.")).not.toBeInTheDocument();
+    expect(within(closed).queryByText("One file next to the API.")).not.toBeInTheDocument();
+  });
+
+  it("shows the context and the description of each option in an open card", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient({ runs: async () => runs, open: async () => [question()] }), "/inbox/questions");
+    const opened = await card();
+    await user.click(within(opened).getByRole("button", { name: "Show details" }));
+    expect(within(opened).getByRole("button", { name: "Hide details" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(opened).getByText("The runner needs to resume sessions after a restart.")).toBeInTheDocument();
+    expect(within(opened).getByRole("radio", { name: "SQLite file Recommended" })).toHaveAccessibleDescription(
+      "One file next to the API.",
+    );
+  });
+
+  it("answers with an option, and the card leaves the page", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      runs: async () => runs,
+      open: async () => [question()],
+      answer: async () => question({ status: "answered", answer: answer("user") }),
+    });
+    renderApp(client, "/inbox/questions");
+    const open = await card();
+    await user.click(within(open).getByRole("radio", { name: "SQLite file Recommended" }));
+    await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
+    expect(client.questions.answer).toHaveBeenCalledWith("q1", { optionKey: "sqlite", text: null });
+    expect(await screen.findByText("No open questions.")).toBeInTheDocument();
+  });
+
+  it("answers with text, and the card leaves the page", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      runs: async () => runs,
+      open: async () => [question()],
+      answer: async () => question({ status: "answered", answer: { ...answer("user"), optionKey: null, text: "Postgres" } }),
+    });
+    renderApp(client, "/inbox/questions");
+    const open = await card();
+    await user.click(within(open).getByRole("radio", { name: "Write my own answer" }));
+    await user.type(within(open).getByRole("textbox", { name: "Free-text answer" }), "  Postgres ");
+    await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
+    expect(client.questions.answer).toHaveBeenCalledWith("q1", { optionKey: null, text: "Postgres" });
+    expect(await screen.findByText("No open questions.")).toBeInTheDocument();
+  });
+
+  it("takes out a card on the next load when the user answered it in the chat first", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let open = [question()];
+    renderApp(fakeClient({ runs: async () => runs, open: async () => open }), "/inbox/questions");
+    expect(await card()).toBeInTheDocument();
+    open = [];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(await screen.findByText("No open questions.")).toBeInTheDocument();
+  });
+
+  it("takes out the card on a 409 from the answer", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      runs: async () => runs,
+      open: async () => [question()],
+      answer: () => Promise.reject(new ApiRequestError(409, { error: "question is not open" })),
+    });
+    renderApp(client, "/inbox/questions");
+    const open = await card();
+    await user.click(within(open).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
+    expect(await screen.findByText("No open questions.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the card and shows the error when the answer fails for another reason", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      runs: async () => runs,
+      open: async () => [question()],
+      answer: () => Promise.reject(new ApiRequestError(500, { error: "boom" })),
+    });
+    renderApp(client, "/inbox/questions");
+    const open = await card();
+    await user.click(within(open).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
+    expect(await within(open).findByRole("alert")).toHaveTextContent("Could not send the answer");
+    expect(screen.getByRole("article", { name: "Which store holds agent messages?" })).toBeInTheDocument();
+  });
+
+  it("links a question with a watch to its chat", async () => {
+    renderApp(fakeClient({ runs: async () => runs, open: async () => [question()] }), "/inbox/questions");
+    expect(within(await card()).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
+  });
+
+  it("links a question without a run to its issue page", async () => {
+    renderApp(fakeClient({ runs: async () => runs, open: async () => [question({ runId: null })] }), "/inbox/questions");
+    const orphan = await card();
+    expect(within(orphan).queryByRole("link", { name: /chat/i })).not.toBeInTheDocument();
+    expect(within(orphan).getByRole("link", { name: "Open issue page" })).toHaveAttribute("href", "/issues/WT-12");
   });
 
   it("shows the empty state when no question is open", async () => {
