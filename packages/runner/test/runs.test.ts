@@ -634,9 +634,8 @@ describe("handoff runs", () => {
     const { options } = calls[0]!;
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent", "Skill"]);
     expect(options.skills).toEqual(["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"]);
-    // A subagent loads the same skills, and inherits the tools of the main agent.
-    expect(options.agents?.["general-purpose"]?.skills).toEqual(["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"]);
-    expect(options.agents?.["general-purpose"]?.tools).toBeUndefined();
+    // No agents definition: its skills field would preload the four skills into each subagent.
+    expect(options.agents).toBeUndefined();
     expect(options.permissionMode).toBe("bypassPermissions");
     expect(options.allowedTools).toEqual(
       expect.arrayContaining([

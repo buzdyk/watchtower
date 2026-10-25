@@ -96,17 +96,6 @@ const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 // A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
 const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
-// The subagents of a handoff run load the same skills. A subagent without a type is a general-purpose
-// agent. It gets the tools of the main agent.
-const HANDOFF_AGENTS: Options["agents"] = {
-  "general-purpose": {
-    description: "A subagent of a handoff run. It does one step of /handoff-pr and reports back.",
-    prompt:
-      "You are a subagent of a handoff run in Watch Tower. Do the task that the main agent gives you, and report back to it.",
-    skills: HANDOFF_SKILLS,
-  },
-};
-
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",
   Todo: "implementation",
@@ -496,8 +485,10 @@ export function createRunner({
               allowDangerouslySkipPermissions: true,
             }
           : {}),
-        // The main agent and each subagent load only the skills that /handoff-pr uses.
-        ...(r.kind === "handoff" ? { skills: HANDOFF_SKILLS, agents: HANDOFF_AGENTS } : {}),
+        // The session lists only the skills that /handoff-pr uses. The SDK enforces the limit for the main
+        // agent. It is meant for each subagent too: the first live run checks it (ADR 0009). No agents
+        // option: its skills field preloads the skills into each subagent, and does not limit them.
+        ...(r.kind === "handoff" ? { skills: HANDOFF_SKILLS } : {}),
         // A scoping agent reads the repo and writes only to Watch Tower.
         ...(scoping ? { tools: BASE_TOOLS } : {}),
         systemPrompt: {
