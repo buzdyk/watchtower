@@ -34,7 +34,7 @@ import {
 } from "./prompts.ts";
 import { SECRETS, sessionEnv } from "./session-env.ts";
 import { createSync } from "./sync.ts";
-import { ASK_QUESTION, createToolset } from "./tools.ts";
+import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
 import type { WorktreePort } from "./worktree.ts";
 
 export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
@@ -483,6 +483,8 @@ export function createRunner({
       await client.sessions.update(session.id, { status: "waiting" });
       return { outcome: "waiting", error: null };
     }
+    // An implementation session ends with a PR or a hand back. An earlier turn can have opened the PR.
+    if (!error && session.kind === "implementation" && r && !tools.handedBack()) error = await missingPr(r, tools);
     if (error && !tools.handedBack()) {
       await client.sessions.update(session.id, { status: "failed", summary: error });
       return { outcome: "failed", error };
@@ -495,6 +497,14 @@ export function createRunner({
     }
     await client.sessions.update(session.id, { status: "done" });
     return { outcome: "done", error: null };
+  }
+
+  // Null when the run has a PR. Else the error of the last open_pr call, or that the session ended without a PR.
+  async function missingPr(r: SessionRun, tools: Toolset): Promise<string | null> {
+    const pr = tools.pr();
+    if (pr && "url" in pr) return null;
+    if ((await client.runs.get(r.id)).prUrl) return null;
+    return pr ? masked(pr.error, env) : "The session ended without a PR.";
   }
 
   function exclusive(sessionId: string, task: () => Promise<Outcome>): Promise<Outcome> {
