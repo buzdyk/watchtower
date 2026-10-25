@@ -98,9 +98,13 @@ shell:
 
 # setsid makes the runner the leader of a new session, so a closed terminal does not stop it.
 # The session leader writes its own pid: setsid forks when it is already a process group leader.
+# env -u removes the state of make from the env of the runner. Without it, the runner gives
+# WORKTREE_RUNNER=1, DATA and ENV_FILE to the agent of a run. Then a make up of the agent in its
+# worktree starts a runner, or stops the runner of this checkout.
 define start_runner
 mkdir -p $(DATA); \
-setsid sh -c 'echo $$$$ > $(PID); exec nohup $(RUNNER)' </dev/null >>$(LOG) 2>&1 & \
+env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -u ENV_FILE \
+	setsid sh -c 'echo $$$$ > $(PID); exec nohup $(RUNNER)' </dev/null >>$(LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(PID) ] && break; sleep 0.1; done; \
 echo "runner: $$(cat $(PID)), log in $(LOG)"
 endef

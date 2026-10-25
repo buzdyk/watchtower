@@ -130,6 +130,7 @@ out=$(w up WORKTREE_RUNNER=1)
 logged "^stub runner "
 check "up WORKTREE_RUNNER=1 in a worktree starts a runner" 'alive "$(cat "$tmp/runner.pid")" && [ "$(stubs)" -eq 1 ]'
 check "the runner of a worktree uses the api of the worktree" 'grep -q "api http://localhost:$port$" "$tmp/runner.log"'
+check "the runner gets no state of make in its env" '! grep "^stub env " "$tmp/runner.log"'
 
 old=$(cat "$tmp/runner.pid")
 out=$(w down)

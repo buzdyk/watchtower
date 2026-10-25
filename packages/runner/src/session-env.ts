@@ -1,8 +1,9 @@
 // The runner keeps these for its own tools. The agent of a run never gets them.
 export const SECRETS = ["GH_TOKEN", "GITHUB_TOKEN", "LINEAR_TOKEN", "JEV_API_TOKEN", "WATCHTOWER_TOKEN"];
-// The runner keeps these too, but they are not secret: the text of the agent keeps their values.
-// With the API URL of the runner, a make up of the agent in its worktree starts a runner against that API.
-const RUNNER_ONLY = ["WATCHTOWER_API_URL"];
+// The runner keeps these too. They are not secret, so masked() leaves their values in the text.
+// The agent uses the api of its own stack, never the api of the runner. The state of make is from
+// the make command that started the runner: with it, a make up of the agent starts a runner too.
+const RUNNER_ONLY = ["WATCHTOWER_API_URL", "WORKTREE_RUNNER", "MAKEFLAGS", "MFLAGS", "MAKELEVEL"];
 
 // The env of a Claude Code process. The Agent SDK uses it in place of process.env, not merged.
 // Claude Code keeps its login in ~/.claude, so HOME is enough for it.
