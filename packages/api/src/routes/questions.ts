@@ -13,7 +13,7 @@ const ListQuery = Question.pick({ status: true, issue: true, sessionId: true }).
 
 type Row = typeof questions.$inferSelect;
 
-function toQuestion({ answerOptionKey, answerText, answeredBy, answeredAt, ...row }: Row): Question {
+function toQuestion({ answerOptionKey, answerText, answeredBy, answeredAt, toolCallId: _t, ...row }: Row): Question {
   const answer =
     answeredBy !== null && answeredAt !== null
       ? { optionKey: answerOptionKey, text: answerText, answeredBy, answeredAt }
@@ -27,11 +27,20 @@ function requireQuestion(store: Store, id: string): Row {
   return row;
 }
 
+// The row of an earlier call with the same tool call ID. The agent sends a tool call again when
+// the response was lost, and that call must not make a second row.
+function sentBefore(store: Store, toolCallId: string | undefined): Row | undefined {
+  if (toolCallId === undefined) return undefined;
+  return store.select().from(questions).where(eq(questions.toolCallId, toolCallId)).get();
+}
+
 export function questionRoutes(db: Db) {
   return new Hono()
     .post("/", async (c) => {
       const input = await readBody(c, CreateQuestion);
-      const row = db.transaction((tx) => {
+      const { row, repeat } = db.transaction((tx) => {
+        const before = sentBefore(tx, input.toolCallId);
+        if (before) return { row: before, repeat: true };
         const at = now();
         if (input.sessionId !== null) {
           requireSession(tx, input.sessionId);
@@ -41,21 +50,24 @@ export function questionRoutes(db: Db) {
             .run();
           reopenForSession(tx, input.sessionId);
         }
-        return tx
+        const inserted = tx
           .insert(questions)
           .values({ id: randomUUID(), ...input, status: "open", createdAt: at })
           .returning()
           .get();
+        return { row: inserted, repeat: false };
       });
-      return c.json(toQuestion(row), 201);
+      return c.json(toQuestion(row), repeat ? 200 : 201);
     })
     // The session goes on, so its status stays and no wakeup is made.
     .post("/decisions", async (c) => {
       const { pick, reason, ...input } = await readBody(c, RecordDecision);
-      const row = db.transaction((tx) => {
+      const { row, repeat } = db.transaction((tx) => {
+        const before = sentBefore(tx, input.toolCallId);
+        if (before) return { row: before, repeat: true };
         requireSession(tx, input.sessionId);
         const at = now();
-        return tx
+        const inserted = tx
           .insert(questions)
           .values({
             id: randomUUID(),
@@ -70,8 +82,9 @@ export function questionRoutes(db: Db) {
           })
           .returning()
           .get();
+        return { row: inserted, repeat: false };
       });
-      return c.json(toQuestion(row), 201);
+      return c.json(toQuestion(row), repeat ? 200 : 201);
     })
     .get("/", (c) => {
       const { status, issue, sessionId } = validate(ListQuery, c.req.query());

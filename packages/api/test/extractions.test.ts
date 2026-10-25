@@ -33,6 +33,21 @@ describe("extractions", () => {
     expect(unfiled(list)).toBe(2);
   });
 
+  it("returns the stored extraction for a tool call ID it has, and makes no second row", async () => {
+    const { client, call, run, session } = await running();
+    const input = { sessionId: session.id, ...extraction, toolCallId: "toolu_1" };
+    const first = await call("POST", "/extractions", input);
+    expect(first.status).toBe(201);
+    expect(first.body).not.toHaveProperty("toolCallId");
+    const again = await call("POST", "/extractions", { ...input, title: "Other" });
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual(first.body);
+    await call("POST", "/extractions", { ...input, toolCallId: "toolu_2" });
+    await client.extractions.record({ sessionId: session.id, ...extraction });
+    await client.extractions.record({ sessionId: session.id, ...extraction });
+    expect(await client.watches.extractions(run.watchId)).toHaveLength(4);
+  });
+
   it("returns 400 for a session without a run, and 404 for an unknown session", async () => {
     const { call, client } = setup();
     const session = await client.sessions.create({ issue: "WT-1", kind: "scoping" });

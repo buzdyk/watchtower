@@ -56,9 +56,12 @@ export const questions = sqliteTable(
     answeredBy: text("answered_by"),
     answeredAt: text("answered_at"),
     adr: text("adr"),
+    // The agent tool call that made the row. Null for a question from the web or the API.
+    toolCallId: text("tool_call_id"),
     createdAt: text("created_at").notNull(),
   },
   (t) => [
+    uniqueIndex("questions_tool_call_idx").on(t.toolCallId),
     index("questions_status_idx").on(t.status),
     index("questions_issue_idx").on(t.issue),
     index("questions_session_idx").on(t.sessionId),
@@ -233,9 +236,11 @@ export const extractions = sqliteTable(
     team: text("team").$type<Team>().notNull(),
     status: text("status").$type<ExtractionStatus>().notNull(),
     issue: text("issue"),
+    // The agent tool call that made the row.
+    toolCallId: text("tool_call_id"),
     createdAt: text("created_at").notNull(),
   },
-  (t) => [index("extractions_watch_idx").on(t.watchId)],
+  (t) => [index("extractions_watch_idx").on(t.watchId), uniqueIndex("extractions_tool_call_idx").on(t.toolCallId)],
 );
 
 // One row: when the API stored the first issues. Issues that come after it can become sightings.

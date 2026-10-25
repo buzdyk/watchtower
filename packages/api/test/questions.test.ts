@@ -28,6 +28,20 @@ describe("questions", () => {
     expect((await call("GET", `/questions/${body.id}`)).body).toEqual(body);
   });
 
+  it("returns the stored question for a tool call ID it has, and makes no second row", async () => {
+    const { call, session } = await withSession();
+    const input = { ...questionInput(session.id), toolCallId: "toolu_1" };
+    const first = await call("POST", "/questions", input);
+    expect(first.status).toBe(201);
+    expect(first.body).not.toHaveProperty("toolCallId");
+    const again = await call("POST", "/questions", { ...input, question: "Other?" });
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual(first.body);
+    await call("POST", "/questions", questionInput(session.id));
+    await call("POST", "/questions", questionInput(session.id));
+    expect((await call("GET", `/questions?sessionId=${session.id}`)).body).toHaveLength(3);
+  });
+
   it("returns 404 when the session does not exist", async () => {
     const { call } = setup();
     expect(await call("POST", "/questions", questionInput("missing"))).toEqual({
@@ -181,6 +195,18 @@ describe("recorded decisions", () => {
     expect((await client.sessions.get(session.id)).status).toBe("running");
     expect(await client.wakeups.pending()).toEqual([]);
     expect(await client.questions.list({ status: "answered" })).toEqual([recorded]);
+  });
+
+  it("returns the stored decision for a tool call ID it has, and makes no second row", async () => {
+    const { client, call } = setup();
+    const session = await client.sessions.create(sessionInput);
+    const input = { ...decision(session.id), toolCallId: "toolu_1" };
+    const first = await call("POST", "/questions/decisions", input);
+    expect(first.status).toBe(201);
+    const again = await call("POST", "/questions/decisions", { ...input, reason: "Other." });
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual(first.body);
+    expect(await client.questions.list({ sessionId: session.id })).toHaveLength(1);
   });
 
   it("rejects a pick that is not an option", async () => {
