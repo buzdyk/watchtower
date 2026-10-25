@@ -34,8 +34,11 @@ UP_RUNNER := $(if $(WORKTREE),$(filter 1,$(WORKTREE_RUNNER)),1)
 # The runner reads the API URL and the token from its env. The port of .env wins over the
 # shell, as the project name does. The token of the shell wins, as it does for compose.
 # In a worktree, the API URL of the worktree also wins over the shell: a runner of a worktree
-# never claims work from the primary api.
-WATCHTOWER_API_PORT := $(or $(call env,WATCHTOWER_API_PORT),8100)
+# never claims work from the primary api. 8100 is the port of the primary api, so a worktree
+# without WATCHTOWER_API_PORT in its .env starts no runner.
+ENV_PORT := $(call env,WATCHTOWER_API_PORT)
+WATCHTOWER_API_PORT := $(or $(ENV_PORT),8100)
+NO_RUNNER_PORT := $(if $(WORKTREE),$(if $(ENV_PORT),,1))
 WATCHTOWER_TOKEN ?= $(call env,WATCHTOWER_TOKEN)
 ifeq ($(WORKTREE),1)
 WATCHTOWER_API_URL := http://localhost:$(WATCHTOWER_API_PORT)
@@ -104,6 +107,10 @@ shell:
 # WORKTREE_RUNNER=1, DATA and ENV_FILE to the agent of a run. Then a make up of the agent in its
 # worktree starts a runner, or stops the runner of this checkout.
 define start_runner
+if [ -n "$(NO_RUNNER_PORT)" ]; then \
+	echo "runner: not started, $(ENV_FILE) has no WATCHTOWER_API_PORT. A worktree runner needs the port of the worktree api." >&2; \
+	exit 1; \
+fi; \
 mkdir -p $(DATA); \
 env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -u ENV_FILE \
 	setsid sh -c 'echo $$$$ > $(PID); exec nohup $(RUNNER)' </dev/null >>$(LOG) 2>&1 & \

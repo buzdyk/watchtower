@@ -113,8 +113,9 @@ check "a worktree with a broken .git link is a worktree" '[ "$(detect "$tmp/repo
 
 # In a worktree, the URL comes from the port of the worktree .env, never from the shell.
 # The .env port is the port of the fake API, and the shell has the URL of a primary api.
+# WPORT= gives the worktree a .env without WATCHTOWER_API_PORT.
 w() {
-  printf 'WATCHTOWER_API_PORT=%s\n' "$port" > "$tmp/wt-env"
+  if [ -n "${WPORT-$port}" ]; then printf 'WATCHTOWER_API_PORT=%s\n' "$port" > "$tmp/wt-env"; else : > "$tmp/wt-env"; fi
   WATCHTOWER_API_URL=http://localhost:8100 make --no-print-directory DATA="$tmp" ENV_FILE="$tmp/wt-env" \
     WORKTREE=1 COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh $tmp" STOP_TIMEOUT=1 "$@"
 }
@@ -144,5 +145,14 @@ w runner >/dev/null
 logged "^stub runner "
 check "runner in a worktree starts a runner" 'alive "$(cat "$tmp/runner.pid")"'
 check "runner in a worktree uses the api of the worktree" 'grep -q "api http://localhost:$port$" "$tmp/runner.log"'
+
+# A worktree .env without WATCHTOWER_API_PORT gives the port 8100 of the primary api: no runner starts.
+: > "$tmp/runner.log"
+out=$(WPORT= w runner 2>&1); rc=$?
+check "runner in a worktree without a port fails and says why" '[ $rc -ne 0 ] && [[ $out == *"has no WATCHTOWER_API_PORT"* ]]'
+check "runner in a worktree without a port starts no runner" '[ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [ ! -s "$tmp/runner.log" ]'
+: > "$tmp/calls"
+out=$(WPORT= w up WORKTREE_RUNNER=1 2>&1)
+check "up WORKTREE_RUNNER=1 in a worktree without a port runs compose, starts no runner" '[ "$(cat "$tmp/calls")" = "compose without runner" ] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [[ $out == *"has no WATCHTOWER_API_PORT"* ]]'
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
