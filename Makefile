@@ -22,9 +22,11 @@ STOP_TIMEOUT ?= 10
 # The devcontainer CLI. Set DEVCONTAINER=devcontainer to use an installed binary in place of npx.
 DEVCONTAINER ?= npx --yes @devcontainers/cli@0.89.0
 
-# A checkout is a worktree when its git dir is not the common git dir. The test sets WORKTREE.
-WORKTREE := $(shell [ "$$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" != \
-	"$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ] && echo 1)
+# A checkout is a worktree when its .git is a file or its git dir is not the common git dir.
+# The .git file check fails closed: a worktree with a broken .git link is still a worktree.
+# Set WORKTREE=1 or WORKTREE= on the command line to override.
+WORKTREE := $(shell { [ -f .git ] || [ "$$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" != \
+	"$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; } && echo 1)
 # make up in a worktree starts no runner: the agent of a run does make up in its worktree.
 # WORKTREE_RUNNER=1 asks for one. make runner always starts one.
 UP_RUNNER := $(if $(WORKTREE),$(filter 1,$(WORKTREE_RUNNER)),1)

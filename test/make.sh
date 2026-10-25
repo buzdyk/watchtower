@@ -107,6 +107,9 @@ git -C "$tmp/repo" worktree add -q "$tmp/repo-wt" 2>/dev/null
 detect() { make -s -C "$1" -f "$PWD/Makefile" -f - print <<<'print: ; @echo "[$(WORKTREE)]"'; }
 check "the primary checkout is not a worktree" '[ "$(detect "$tmp/repo")" = "[]" ]'
 check "a git worktree is a worktree" '[ "$(detect "$tmp/repo-wt")" = "[1]" ]'
+git -C "$tmp/repo" worktree add -q "$tmp/repo-broken" 2>/dev/null
+echo "gitdir: $tmp/no-such-dir" > "$tmp/repo-broken/.git"
+check "a worktree with a broken .git link is a worktree" '[ "$(detect "$tmp/repo-broken")" = "[1]" ]'
 
 # In a worktree, the URL comes from the port of the worktree .env, never from the shell.
 # The .env port is the port of the fake API, and the shell has the URL of a primary api.
