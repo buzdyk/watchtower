@@ -17,7 +17,7 @@ const card = () => screen.getByRole("article", { name: "Which store holds agent 
 
 const withSession = run({ status: "running", sessionId: "s1", claimedAt: "2026-10-20T09:58:00.000Z" });
 
-const withRuns = (...runs: ReturnType<typeof run>[]) => ({ ...watch(), runs });
+const withRuns = (...runs: ReturnType<typeof run>[]) => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, runs });
 
 // The chat of watch w1 with the run r1, with these questions in its session.
 function chat(questions: () => Promise<ReturnType<typeof question>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
@@ -150,7 +150,7 @@ describe("watch chat", () => {
       "Agent message",
     ]);
     expect(items[0]).toHaveTextContent("Reading the API routes.");
-    expect(client.sessions.messages).toHaveBeenCalledWith("s1");
+    expect(client.watches.messages).toHaveBeenCalledWith("w1");
     expect(client.questions.list).toHaveBeenCalledWith({ sessionId: "s1" });
     expect(screen.queryByRole("link", { name: "Chat" })).not.toBeInTheDocument();
   });
@@ -173,15 +173,15 @@ describe("watch chat", () => {
     renderApp(client, "/watches/w1");
     expect(await screen.findByText("No messages yet.")).toBeInTheDocument();
     expect(screen.getByRole("article", { name: "WT-12 scoping" })).toHaveTextContent("queued");
-    expect(client.sessions.messages).not.toHaveBeenCalled();
+    expect(client.questions.list).not.toHaveBeenCalledWith(expect.objectContaining({ sessionId: expect.anything() }));
   });
 
   it("does not show the chat of the last watch after a move to another watch", async () => {
     const user = userEvent.setup();
-    const second = { ...watch({ id: "w2", issue: "WT-13" }), runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", sessionId: "s2" })] };
+    const second = { ...watch({ id: "w2", issue: "WT-13" }), messageWaits: false, latestRunUnstarted: false, runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", sessionId: "s2" })] };
     const client = fakeClient({
       getWatch: async (id) => (id === "w1" ? withRuns(withSession) : second),
-      messages: async (sessionId) => (sessionId === "s1" ? [message({ text: "Chat of r1." })] : new Promise(() => {})),
+      messages: async (watchId) => (watchId === "w1" ? [message({ text: "Chat of r1." })] : new Promise(() => {})),
     });
     function GoToW2() {
       const navigate = useNavigate();
@@ -229,7 +229,7 @@ describe("watch chat", () => {
     });
     const next = run({ id: "r2", issue: null, status: "queued", createdAt: "2026-10-20T11:00:00.000Z" });
     const client = fakeClient({
-      getWatch: async () => ({ ...watch({ issue: null }), runs: [scoping, next] }),
+      getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, runs: [scoping, next] }),
       messages: async () => [message({ text: "The runner logs each line twice." })],
     });
     renderApp(client, "/watches/w1");
@@ -243,7 +243,109 @@ describe("watch chat", () => {
     expect(cards.map((a) => a.getAttribute("aria-label"))).toEqual(["No issue scoping", "No issue scoping"]);
     // Both runs have the same label: the status tells them apart, oldest first.
     expect(cards.map((a) => within(a).getByText(/^(done|queued)$/).textContent)).toEqual(["done", "queued"]);
-    expect(client.sessions.messages).toHaveBeenCalledTimes(1);
+    expect(client.watches.messages).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the messages of the user and of all runs in one timeline, in createdAt order", async () => {
+    const first = run({ status: "done", sessionId: "s1" });
+    const second = run({ id: "r2", status: "running", sessionId: "s2", createdAt: "2026-10-20T10:10:00.000Z" });
+    const client = fakeClient({
+      getWatch: async () => withRuns(first, second),
+      messages: async () => [
+        message({ id: "m3", runId: "r2", text: "Second run.", createdAt: "2026-10-20T10:11:00.000Z" }),
+        message({ id: "m1", text: "First run.", createdAt: "2026-10-20T10:01:00.000Z" }),
+        message({ id: "m2", author: "user", runId: null, text: "Go on.", createdAt: "2026-10-20T10:05:00.000Z" }),
+      ],
+    });
+    renderApp(client, "/watches/w1");
+    const log = await screen.findByRole("log", { name: "Chat" });
+    await within(log).findByText("Second run.");
+    const items = within(log).getAllByRole("article");
+    expect(items.map((a) => [a.getAttribute("aria-label"), a.querySelector(".message-text")?.textContent])).toEqual([
+      ["Agent message", "First run."],
+      ["Your message", "Go on."],
+      ["Agent message", "Second run."],
+    ]);
+  });
+
+  it("sends a message and shows it in the chat", async () => {
+    const user = userEvent.setup();
+    const sent = message({ id: "m9", author: "user", runId: null, text: "Use SQLite.", createdAt: "2026-10-20T10:30:00.000Z" });
+    const client = chat(async () => [], { addMessage: async () => sent });
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    await user.type(box, "Use SQLite.");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(client.watches.addMessage).toHaveBeenCalledWith("w1", { text: "Use SQLite." });
+    const log = screen.getByRole("log", { name: "Chat" });
+    expect(await within(log).findByRole("article", { name: "Your message" })).toHaveTextContent("Use SQLite.");
+    expect(box).toHaveValue("");
+    await waitFor(() => expect(box).toHaveFocus());
+  });
+
+  it("does not send an empty message", async () => {
+    const user = userEvent.setup();
+    const client = chat(async () => []);
+    await user.type(await screen.findByRole("textbox", { name: "Message" }), "   ");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    const box = screen.getByRole("textbox", { name: "Message" });
+    expect(box).toHaveAttribute("aria-invalid", "true");
+    expect(box).toHaveAccessibleDescription("Write a message.");
+    expect(box).toHaveFocus();
+    expect(client.watches.addMessage).not.toHaveBeenCalled();
+  });
+
+  it("keeps the text and shows the error when the message cannot be sent", async () => {
+    const user = userEvent.setup();
+    chat(async () => [], { addMessage: () => Promise.reject(new ApiRequestError(409, { error: "the watch is done" })) });
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    await user.type(box, "One more thing.");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not send the message: the watch is done");
+    expect(box).toHaveValue("One more thing.");
+    // A send error is not about the text: the field is not invalid.
+    expect(box).not.toHaveAttribute("aria-invalid");
+    expect(box).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("keeps the text on the page when the next poll shows that the watch is done", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let current = withRuns(run({ status: "done", sessionId: "s1" }));
+    chat(async () => [], {
+      getWatch: async () => current,
+      addMessage: () => Promise.reject(new ApiRequestError(409, { error: "the watch is done" })),
+    });
+    await user.type(await screen.findByRole("textbox", { name: "Message" }), "One more thing.");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByRole("alert");
+
+    current = { ...current, doneAt: "2026-10-20T12:00:00.000Z" };
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(screen.queryByRole("form", { name: "Send a message" })).not.toBeInTheDocument();
+    const unsent = screen.getByRole("region", { name: "The watch is done. This message did not go to the agent:" });
+    expect(unsent).toHaveTextContent("One more thing.");
+  });
+
+  it("tells the user that no agent reads the message when the latest run did not start", async () => {
+    const note = "The latest run did not start, so no agent reads this message now. A new run reads it when it starts.";
+    chat(async () => [], { getWatch: async () => ({ ...withRuns(run({ status: "failed" })), latestRunUnstarted: true }) });
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    expect(box).toHaveAccessibleDescription(note);
+    cleanup();
+    chat(async () => [], { getWatch: async () => withRuns(run({ status: "failed", sessionId: "s1" })) });
+    expect(await screen.findByRole("textbox", { name: "Message" })).not.toHaveAccessibleDescription(note);
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+  });
+
+  it("shows no message box in a watch that is done", async () => {
+    const client = fakeClient({
+      getWatch: async () => ({ ...watch({ doneAt: "2026-10-20T12:00:00.000Z" }), messageWaits: false, latestRunUnstarted: false, runs: [run({ status: "done", sessionId: "s1" })] }),
+      messages: async () => [message()],
+    });
+    renderApp(client, "/watches/w1");
+    expect(await screen.findByText("Reading the API routes.")).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Send a message" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
   });
 
   it("sends an old run link to the page of its watch", async () => {
@@ -670,7 +772,7 @@ describe("watch draft", () => {
   });
 
   it("has no Draft tab in a watch without an issue", async () => {
-    const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), runs: [withSession] }) });
+    const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, runs: [withSession] }) });
     renderApp(client, "/watches/w1");
     await screen.findByRole("log", { name: "Chat" });
     expect(tab("Chat")).toBeInTheDocument();
@@ -680,7 +782,7 @@ describe("watch draft", () => {
 
   it("moves between Chat and Extractions with the arrow keys in a watch without an issue", async () => {
     const user = userEvent.setup();
-    renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), runs: [withSession] }) }), "/watches/w1");
+    renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, runs: [withSession] }) }), "/watches/w1");
     await screen.findByRole("log", { name: "Chat" });
     await user.click(tab("Chat"));
     await user.keyboard("{ArrowRight}");
@@ -864,6 +966,52 @@ describe("mark a watch done", () => {
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
+  it("disables the button while a message waits for the agent, tells why, and enables it after the reply", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let waits = true;
+    const client = page({ getWatch: async () => ({ ...withRuns(run({ status: "done", sessionId: "s1" })), messageWaits: waits }) });
+    const reason = "A message waits for the agent. Mark done waits for the reply.";
+    await waitFor(() => expect(markDone()).toHaveAccessibleDescription(reason));
+    expect(markDone()).toBeDisabled();
+
+    waits = false;
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(markDone()).toBeEnabled();
+    expect(screen.queryByText(reason)).not.toBeInTheDocument();
+    expect(client.watches.done).not.toHaveBeenCalled();
+  });
+
+  it("disables the button while a message waits for a new run because the latest run did not start", async () => {
+    const client = page({
+      getWatch: async () => ({ ...withRuns(run({ status: "failed" })), messageWaits: true, latestRunUnstarted: true }),
+    });
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription("A message waits for a new run. Mark done waits for a run to read it."),
+    );
+    expect(markDone()).toBeDisabled();
+    expect(client.watches.done).not.toHaveBeenCalled();
+  });
+
+  it("disables the button when a sent message waits for the agent, before the next poll", async () => {
+    const user = userEvent.setup();
+    let waits = false;
+    const sent = message({ id: "m9", author: "user", runId: null, text: "Use SQLite.", createdAt: "2026-10-20T10:30:00.000Z" });
+    page({
+      getWatch: async () => ({ ...withRuns(run({ status: "done", sessionId: "s1" })), messageWaits: waits }),
+      addMessage: async () => {
+        waits = true;
+        return sent;
+      },
+    });
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Use SQLite.");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription("A message waits for the agent. Mark done waits for the reply."),
+    );
+    expect(markDone()).toBeDisabled();
+  });
+
   it("disables the button while extractions are unfiled, with the count and a link to the Extractions tab", async () => {
     const user = userEvent.setup();
     const client = page({
@@ -926,7 +1074,7 @@ describe("mark a watch done", () => {
 
   it("shows Mark done and the question again when a poll shows that a question opened the done watch again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let current = { ...watch({ doneAt }), runs: [run({ status: "done", sessionId: "s1" })] };
+    let current = { ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, runs: [run({ status: "done", sessionId: "s1" })] };
     let questions: ReturnType<typeof question>[] = [];
     page({ getWatch: async () => current, ofSession: async () => questions });
     await findDoneLine();
@@ -944,7 +1092,7 @@ describe("mark a watch done", () => {
   });
 
   it("shows no Mark done button on a done watch", async () => {
-    page({ getWatch: async () => ({ ...watch({ doneAt }), runs: [run({ status: "done" })] }) });
+    page({ getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, runs: [run({ status: "done" })] }) });
     expect(await findDoneLine()).toHaveTextContent(`Watch done ${formatDate(doneAt)}`);
     expect(screen.queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();

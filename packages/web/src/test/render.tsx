@@ -17,7 +17,8 @@ export function fakeClient(overrides: {
   getWatch?: WebClient["watches"]["get"];
   createWatch?: WebClient["watches"]["create"];
   doneWatch?: WebClient["watches"]["done"];
-  messages?: WebClient["sessions"]["messages"];
+  messages?: WebClient["watches"]["messages"];
+  addMessage?: WebClient["watches"]["addMessage"];
   extractions?: () => Promise<Extraction[]>;
   fileExtraction?: WebClient["extractions"]["file"];
   dropExtraction?: WebClient["extractions"]["drop"];
@@ -50,7 +51,6 @@ export function fakeClient(overrides: {
     },
     sessions: {
       list: vi.fn<WebClient["sessions"]["list"]>(overrides.sessions ?? (() => Promise.resolve([]))),
-      messages: vi.fn<WebClient["sessions"]["messages"]>(overrides.messages ?? (() => Promise.resolve([]))),
     },
     runs: {
       list: vi.fn<WebClient["runs"]["list"]>(overrides.runs ?? (() => Promise.resolve([]))),
@@ -68,6 +68,10 @@ export function fakeClient(overrides: {
       extractions: vi.fn<WebClient["watches"]["extractions"]>(overrides.extractions ?? (() => Promise.resolve([]))),
       done: vi.fn<WebClient["watches"]["done"]>(
         overrides.doneWatch ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
+      messages: vi.fn<WebClient["watches"]["messages"]>(overrides.messages ?? (() => Promise.resolve([]))),
+      addMessage: vi.fn<WebClient["watches"]["addMessage"]>(
+        overrides.addMessage ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
     },
     extractions: {

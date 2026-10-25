@@ -185,11 +185,27 @@ function issueHeader(issue: LinearIssue): string[] {
   ];
 }
 
+// A question-answered or review-answered wakeup. The runner builds the chat-reply prompt from the message.
 export async function resumePrompt(client: Client, wakeup: Wakeup): Promise<string> {
   if (wakeup.reason === "question-answered") {
     return questionPrompt(await client.questions.get(wakeup.refId));
   }
   return reviewPrompt(await client.reviews.get(wakeup.refId));
+}
+
+// The user wrote in the chat of the watch. The agent answers in one turn, and the session waits again.
+// questionOpen: the session waits for the answer to a question of the agent.
+export function chatReplyPrompt(text: string, questionOpen = false): string {
+  return [
+    "The user wrote in the chat of the watch. Answer the message. Then stop and wait for the next message.",
+    ...(questionOpen
+      ? ["Your question to the user is still open. Do not ask it again. Its answer comes in a later turn."]
+      : []),
+    "",
+    "Message from the user:",
+    "",
+    text.trim(),
+  ].join("\n");
 }
 
 function questionPrompt(q: Question): string {

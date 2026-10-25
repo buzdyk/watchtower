@@ -201,6 +201,68 @@ describe("mark a watch done", () => {
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
   });
 
+  it("tells when the latest run ended with no Agent SDK session", async () => {
+    const { client, watch, run, session } = await withSession();
+    // Queued, then running: the agent starts or works.
+    expect((await client.watches.get(watch.id)).latestRunUnstarted).toBe(false);
+    await client.sessions.update(session.id, { status: "failed", summary: "no worktree" });
+    await client.runs.update(run.id, { status: "failed", error: "no worktree" });
+    expect((await client.watches.get(watch.id)).latestRunUnstarted).toBe(true);
+    // A run with an Agent SDK session resumes on a message.
+    await client.sessions.update(session.id, { sdkSessionId: "sdk-1" });
+    expect((await client.watches.get(watch.id)).latestRunUnstarted).toBe(false);
+    // A failed run with no session at all.
+    const other = await client.watches.create({ issue: "WT-2" });
+    expect((await client.watches.get(other.watch.id)).latestRunUnstarted).toBe(false);
+    await client.runs.update(other.run.id, { status: "failed", error: "claim failed" });
+    expect((await client.watches.get(other.watch.id)).latestRunUnstarted).toBe(true);
+  });
+
+  it("returns 409 while a message waits for a new run because the latest run did not start", async () => {
+    const { client } = setup();
+    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    await client.runs.update(run.id, { status: "failed", error: "no worktree" });
+    await client.watches.addMessage(watch.id, { text: "Use SQLite." });
+    expect(await client.wakeups.pending()).toEqual([]);
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({
+      status: 409,
+      body: { error: "a message waits for the agent" },
+    });
+
+    // A new run reads the message: its session gets the wakeup, and the runner acks it.
+    const next = await client.runs.create({ watchId: watch.id, kind: "scoping" });
+    const session = await client.sessions.create({ issue: "WT-1", kind: "scoping" });
+    await client.runs.update(next.id, { sessionId: session.id });
+    const [wakeup] = await client.wakeups.pending();
+    await client.wakeups.ack(wakeup!.id);
+    await client.runs.update(next.id, { status: "done" });
+    expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
+  });
+
+  it("returns 409 while a message waits for the agent, and 200 once the runner acks its wakeup", async () => {
+    const { client, watch, run, session } = await withSession();
+    await client.sessions.update(session.id, { status: "done", sdkSessionId: "sdk-1" });
+    await client.runs.update(run.id, { status: "done" });
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(false);
+    await client.watches.addMessage(watch.id, { text: "One more thing." });
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({
+      status: 409,
+      body: { error: "a message waits for the agent" },
+    });
+
+    // A message that waits in another watch does not block.
+    const other = await client.watches.create({ issue: "WT-2" });
+    const otherSession = await client.sessions.create({ issue: "WT-2", kind: "scoping" });
+    await client.runs.update(other.run.id, { sessionId: otherSession.id });
+    await client.watches.addMessage(other.watch.id, { text: "Wait." });
+    const [mine] = (await client.wakeups.pending()).filter((w) => w.sessionId === session.id);
+    await client.wakeups.ack(mine!.id);
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(false);
+    expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
+  });
+
   it("opens a done watch again when one of its sessions asks a question", async () => {
     const { client, watch, run, session } = await withSession();
     await client.runs.update(run.id, { status: "done" });

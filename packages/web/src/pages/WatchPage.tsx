@@ -1,7 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Link, Navigate, useParams } from "react-router";
 import {
   ApiRequestError,
+  CreateMessage,
   type Extraction,
   type Message,
   type Question,
@@ -26,10 +27,10 @@ type Entry =
 
 type Chat = { watch: WatchWithRuns; entries: Entry[] };
 
-// One watch in tabs. Chat: the prompts of its runs, the agent's messages and its questions,
-// oldest first. Extractions: the work without a ticket that its agents recorded. Draft: the spec
-// drafts of the epic of its issue; a watch without an issue has no draft.
-// The key makes a new chat for each watch, so the chat of the last watch does not show.
+// One watch in tabs. Chat: the prompts of its runs, the messages of the user and of the agent,
+// and its questions, oldest first. A done watch has no message box. Extractions: the work
+// without a ticket that its agents recorded. Draft: the spec drafts of the epic of its issue;
+// a watch without an issue has no draft. The key makes a new chat for each watch.
 export function WatchPage() {
   const watchId = useParams().id ?? "";
   return <WatchChat key={watchId} watchId={watchId} />;
@@ -133,6 +134,15 @@ function WatchChat({ watchId }: { watchId: string }) {
     selectTab(tabs[(at + step + tabs.length) % tabs.length]!.key);
   };
   const done = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
+  // A sent message can make Mark done wait for the agent. The watch tells if it does, so the page
+  // does not wait for the next poll. A failed load keeps the last watch until that poll.
+  const sent = (message: Message) => {
+    state.update((chat) => ({ ...chat, entries: [...chat.entries, { kind: "message", message }] }));
+    client.watches.get(watchId).then(
+      (watch) => state.update((chat) => ({ ...chat, watch })),
+      () => {},
+    );
+  };
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title">{state.data?.watch.issue ? `${state.data.watch.issue} watch` : "Watch"}</h1>
@@ -178,6 +188,14 @@ function WatchChat({ watchId }: { watchId: string }) {
       <div id={`${id}-chat`} role="tabpanel" aria-labelledby={`${id}-chat-tab`} hidden={tab !== "chat"}>
         <LoadState state={state} />
         {state.data && <ChatLog entries={state.data.entries} focusId={focusId} onAnswered={answered} />}
+        {state.data && (
+          <MessageBox
+            watchId={watchId}
+            done={Boolean(state.data.watch.doneAt)}
+            unstarted={state.data.watch.latestRunUnstarted}
+            onSent={sent}
+          />
+        )}
       </div>
       <div
         id={`${id}-extractions`}
@@ -243,7 +261,8 @@ type MarkDoneProps = {
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
 
 // The user ends the watch. The button is disabled while a run of the watch is queued or running, while
-// a question is open, while an extraction is unfiled, and until the extractions load. The page tells why.
+// a question is open, while a message waits for the agent, while an extraction is unfiled, and until the
+// extractions load. The page tells why.
 // Mark done asks the user to confirm, because the user cannot reopen a done watch. A done watch shows when
 // it was done, and no button.
 function MarkDone({
@@ -276,6 +295,7 @@ function MarkDone({
   const reasons = [
     running && "run",
     openQuestion && "question",
+    watch.messageWaits && "message",
     loadFailed && "load",
     (toFile > 0 || filing > 0) && "extractions",
   ].filter((r): r is string => Boolean(r));
@@ -357,6 +377,13 @@ function MarkDone({
       {openQuestion && (
         <p id={`${id}-question`} className="watch-blocked" tabIndex={-1}>
           An open question waits for an answer. Answer it before you mark the watch done.
+        </p>
+      )}
+      {watch.messageWaits && (
+        <p id={`${id}-message`} className="watch-blocked" tabIndex={-1}>
+          {watch.latestRunUnstarted
+            ? "A message waits for a new run. Mark done waits for a run to read it."
+            : "A message waits for the agent. Mark done waits for the reply."}
         </p>
       )}
       {loadFailed && (
@@ -442,9 +469,13 @@ function ChatLog({ entries, focusId, onAnswered }: ChatLogProps) {
           {entries.map((e) => (
             <li key={entryKey(e)}>
               {e.kind === "prompt" ? (
-                <UserMessage run={e.run} />
+                <UserMessage text={e.run.prompt} createdAt={e.run.createdAt} />
               ) : e.kind === "message" ? (
-                <AgentMessage message={e.message} />
+                e.message.author === "user" ? (
+                  <UserMessage text={e.message.text} createdAt={e.message.createdAt} />
+                ) : (
+                  <AgentMessage message={e.message} />
+                )
               ) : e.question.status === "open" ? (
                 <QuestionCard question={e.question} onAnswered={onAnswered} />
               ) : (
@@ -459,23 +490,17 @@ function ChatLog({ entries, focusId, onAnswered }: ChatLogProps) {
 }
 
 async function loadChat(client: WebClient, watchId: string): Promise<Chat> {
-  const watch = await client.watches.get(watchId);
+  const [watch, messages] = await Promise.all([client.watches.get(watchId), client.watches.messages(watchId)]);
   const perRun = await Promise.all(watch.runs.map((run) => runEntries(client, run)));
-  return { watch, entries: perRun.flat().toSorted((a, b) => at(a).localeCompare(at(b))) };
+  const entries: Entry[] = [...perRun.flat(), ...messages.map((message) => ({ kind: "message" as const, message }))];
+  return { watch, entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))) };
 }
 
 async function runEntries(client: WebClient, run: Run): Promise<Entry[]> {
   const prompt: Entry[] = run.prompt.trim() ? [{ kind: "prompt", run }] : [];
   if (!run.sessionId) return prompt;
-  const [messages, questions] = await Promise.all([
-    client.sessions.messages(run.sessionId),
-    client.questions.list({ sessionId: run.sessionId }),
-  ]);
-  return [
-    ...prompt,
-    ...messages.map((message) => ({ kind: "message" as const, message })),
-    ...questions.map((question) => ({ kind: "question" as const, question })),
-  ];
+  const questions = await client.questions.list({ sessionId: run.sessionId });
+  return [...prompt, ...questions.map((question) => ({ kind: "question" as const, question }))];
 }
 
 function at(e: Entry): string {
@@ -488,15 +513,119 @@ function entryKey(e: Entry): string {
   return e.kind === "message" ? e.message.id : e.question.id;
 }
 
-function UserMessage({ run }: { run: Run }) {
+function UserMessage({ text, createdAt }: { text: string; createdAt: string }) {
   return (
     <article className="card message message-user" aria-label="Your message">
       <p className="card-meta">
         <span>You</span>
-        <time dateTime={run.createdAt}>{formatDate(run.createdAt)}</time>
+        <time dateTime={createdAt}>{formatDate(createdAt)}</time>
       </p>
-      <p className="message-text">{run.prompt.trim()}</p>
+      <p className="message-text">{text.trim()}</p>
     </article>
+  );
+}
+
+type MessageBoxProps = { watchId: string; done: boolean; unstarted: boolean; onSent: (message: Message) => void };
+
+// The user writes to the agent of the latest run. The agent answers in the chat after its turn.
+// A done watch has no box. The text that the user wrote and did not send stays on the page, so that
+// the user can copy it. When the latest run did not start, the box tells the user that no agent
+// reads the message now.
+function MessageBox({ watchId, done, unstarted, onSent }: MessageBoxProps) {
+  const client = useClient();
+  const id = useId();
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  // The field error is about the text. The send error is about the request.
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  // The disabled fieldset drops the focus while the message goes out. After the render that enables
+  // the box again, the focus goes back to it for the next message.
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!refocus.current || sending) return;
+    refocus.current = false;
+    textRef.current?.focus();
+  });
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    setFieldError(null);
+    const parsed = CreateMessage.safeParse({ text });
+    if (!parsed.success) {
+      setFieldError("Write a message.");
+      textRef.current?.focus();
+      return;
+    }
+    setSending(true);
+    try {
+      const message = await client.watches.addMessage(watchId, { text });
+      setText("");
+      onSent(message);
+    } catch (err) {
+      setError(`Could not send the message: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setSending(false);
+      refocus.current = true;
+    }
+  };
+
+  if (done) {
+    if (!text.trim()) return null;
+    return (
+      <section className="card message-unsent" aria-labelledby={`${id}-unsent`}>
+        <p id={`${id}-unsent`} className="card-meta">
+          The watch is done. This message did not go to the agent:
+        </p>
+        <p className="message-text">{text.trim()}</p>
+      </section>
+    );
+  }
+
+  return (
+    <form className="card message-form" aria-label="Send a message" onSubmit={submit} noValidate>
+      <fieldset className="watch-fields" disabled={sending}>
+        <legend className="visually-hidden">Send a message</legend>
+        <div className="field">
+          <label htmlFor={`${id}-text`}>Message</label>
+          <textarea
+            ref={textRef}
+            id={`${id}-text`}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Write to the agent"
+            rows={3}
+            aria-invalid={fieldError ? true : undefined}
+            aria-describedby={
+              [unstarted ? `${id}-unstarted` : null, fieldError ? `${id}-text-error` : null].filter(Boolean).join(" ") ||
+              undefined
+            }
+          />
+          {unstarted && (
+            <span id={`${id}-unstarted`} className="card-meta">
+              The latest run did not start, so no agent reads this message now. A new run reads it when it starts.
+            </span>
+          )}
+          {fieldError && (
+            <span id={`${id}-text-error`} className="field-error">
+              {fieldError}
+            </span>
+          )}
+        </div>
+      </fieldset>
+      {error && (
+        <p className="state-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="actions">
+        <button type="submit" className="primary" disabled={sending}>
+          {sending ? "Sending…" : "Send"}
+        </button>
+      </div>
+    </form>
   );
 }
 

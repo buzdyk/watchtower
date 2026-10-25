@@ -85,11 +85,6 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("PATCH", `/sessions/${id(sessionId)}`, s.Session, input),
       heartbeat: (sessionId: string) =>
         call("POST", `/sessions/${id(sessionId)}/heartbeat`, s.Session),
-      // Oldest first.
-      messages: (sessionId: string) =>
-        call("GET", `/sessions/${id(sessionId)}/messages`, z.array(s.Message)),
-      addMessage: (sessionId: string, input: s.CreateMessage) =>
-        call("POST", `/sessions/${id(sessionId)}/messages`, s.Message, input),
     },
     questions: {
       create: (input: s.CreateQuestion) => call("POST", "/questions", s.Question, input),
@@ -121,8 +116,14 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       list: (params: { issue?: string } = {}) => call("GET", `/watches${query(params)}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
       // The user ends the watch. 409 while a run of the watch is queued or running, a question of one of its
-      // sessions is open, or an extraction is unfiled.
+      // sessions is open, a message waits for the agent, or an extraction is unfiled.
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
+      // The chat of the watch: the messages of the user and of all its runs. Oldest first.
+      messages: (watchId: string) => call("GET", `/watches/${id(watchId)}/messages`, z.array(s.Message)),
+      // A user message. It resumes the session of the latest run, now or when its session attaches.
+      // 409 when the watch is done.
+      addMessage: (watchId: string, input: s.CreateMessage) =>
+        call("POST", `/watches/${id(watchId)}/messages`, s.Message, input),
       // Oldest first.
       extractions: (watchId: string) =>
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),
@@ -147,6 +148,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       claim: () => callOrNull("POST", "/runs/claim", s.Run),
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
+      // The text the agent writes in the run. It goes into the chat of the watch of the run.
+      addMessage: (runId: string, input: s.CreateMessage) =>
+        call("POST", `/runs/${id(runId)}/messages`, s.Message, input),
     },
     issues: {
       // Writes the issues that are new or have a newer updatedAt, and returns the rows it wrote.

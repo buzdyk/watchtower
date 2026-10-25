@@ -7,6 +7,7 @@ import type {
   Finding,
   HintAnswer,
   IssuePr,
+  MessageAuthor,
   QuestionOption,
   QuestionStatus,
   RunKind,
@@ -36,19 +37,6 @@ export const sessions = sqliteTable(
     lastHeartbeatAt: text("last_heartbeat_at").notNull(),
   },
   (t) => [index("sessions_status_idx").on(t.status)],
-);
-
-export const messages = sqliteTable(
-  "messages",
-  {
-    id: text("id").primaryKey(),
-    sessionId: text("session_id")
-      .notNull()
-      .references(() => sessions.id),
-    text: text("text").notNull(),
-    createdAt: text("created_at").notNull(),
-  },
-  (t) => [index("messages_session_idx").on(t.sessionId)],
 );
 
 export const questions = sqliteTable(
@@ -189,6 +177,23 @@ export const runs = sqliteTable(
       .on(t.issue)
       .where(sql`${t.status} in ('queued', 'running')`),
   ],
+);
+
+// The chat of a watch: the messages of the user and the text of the agent in each run of the watch.
+export const messages = sqliteTable(
+  "messages",
+  {
+    id: text("id").primaryKey(),
+    watchId: text("watch_id")
+      .notNull()
+      .references(() => watches.id),
+    author: text("author").$type<MessageAuthor>().notNull(),
+    // Null for a user message.
+    runId: text("run_id").references(() => runs.id),
+    text: text("text").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("messages_watch_idx").on(t.watchId)],
 );
 
 // A copy of each Linear issue of the teams.

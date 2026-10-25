@@ -1,11 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { CreateWatch, Watch, type Extraction, type RunKind, type StartedWatch, type WatchWithRuns } from "@watchtower/contract";
+import {
+  CreateMessage,
+  CreateWatch,
+  Watch,
+  type Extraction,
+  type Message,
+  type RunKind,
+  type StartedWatch,
+  type WatchWithRuns,
+} from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
 import { extractions, questions, runs, sightings, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { listExtractions } from "./extractions.ts";
+import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { active, insertRun } from "./runs.ts";
 
 const ListQuery = Watch.pick({ issue: true }).partial();
@@ -51,8 +61,9 @@ export function reopenForSession(store: Store, sessionId: string) {
 }
 
 // The user ends the watch. A queued run would start after the end, so it blocks the same as a running
-// run. An open question blocks, because its answer resumes the session. An extraction that the runner
-// files is still unfiled. A done watch stays as it is.
+// run. An open question blocks, because its answer resumes the session. A message that waits for the
+// agent blocks, because it resumes the session. An extraction that the runner files is still unfiled.
+// A done watch stays as it is.
 function markDone(store: Store, id: string): Watch {
   const watch = requireWatch(store, id);
   if (watch.doneAt) return watch;
@@ -69,6 +80,7 @@ function markDone(store: Store, id: string): Watch {
     .where(and(eq(runs.watchId, watch.id), eq(questions.status, "open")))
     .get();
   if (question) throw conflict("a session of the watch has an open question");
+  if (messageWaits(store, watch.id)) throw conflict("a message waits for the agent");
   const unfiled = store
     .select({ count: sql<number>`count(*)` })
     .from(extractions)
@@ -105,7 +117,26 @@ export function watchRoutes(db: Db) {
         .where(eq(runs.watchId, watch.id))
         .orderBy(asc(runs.createdAt), asc(sql`rowid`))
         .all();
-      return c.json({ ...watch, runs: list } satisfies WatchWithRuns);
+      return c.json({
+        ...watch,
+        runs: list,
+        messageWaits: messageWaits(db, watch.id),
+        latestRunUnstarted: latestRunUnstarted(db, watch.id),
+      } satisfies WatchWithRuns);
+    })
+    .get("/:id/messages", (c) => {
+      const watch = requireWatch(db, c.req.param("id"));
+      return c.json(listMessages(db, watch.id) satisfies Message[]);
+    })
+    // A done watch gets no message: no session resumes in it.
+    .post("/:id/messages", async (c) => {
+      const input = await readBody(c, CreateMessage);
+      const row = db.transaction((tx) => {
+        const watch = requireWatch(tx, c.req.param("id"));
+        requireNotDone(watch);
+        return addUserMessage(tx, watch.id, input.text);
+      });
+      return c.json(row satisfies Message, 201);
     })
     .get("/:id/extractions", (c) => {
       const watch = requireWatch(db, c.req.param("id"));

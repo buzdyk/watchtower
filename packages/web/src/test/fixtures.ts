@@ -74,7 +74,9 @@ export function run(overrides: Partial<Run> = {}): Run {
 export function message(overrides: Partial<Message> = {}): Message {
   return Message.parse({
     id: "m1",
-    sessionId: "s1",
+    watchId: "w1",
+    author: "agent",
+    runId: "r1",
     text: "Reading the API routes.",
     createdAt: "2026-10-20T09:59:00.000Z",
     ...overrides,

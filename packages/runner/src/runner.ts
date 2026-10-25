@@ -5,7 +5,17 @@ import {
   type Options,
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { Client, EpicMember, Question, Run, RunKind, Session, SessionKind, Wakeup } from "@watchtower/contract";
+import {
+  ApiRequestError,
+  type Client,
+  type EpicMember,
+  type Question,
+  type Run,
+  type RunKind,
+  type Session,
+  type SessionKind,
+  type Wakeup,
+} from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
@@ -14,7 +24,14 @@ import type { JevPort } from "./jev.ts";
 import { HAND_BACK } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
-import { issuePrompt, resumePrompt, systemAppend, watchScopingPrompt, withUserMessage } from "./prompts.ts";
+import {
+  chatReplyPrompt,
+  issuePrompt,
+  resumePrompt,
+  systemAppend,
+  watchScopingPrompt,
+  withUserMessage,
+} from "./prompts.ts";
 import { SECRETS, sessionEnv } from "./session-env.ts";
 import { createSync } from "./sync.ts";
 import { ASK_QUESTION, createToolset } from "./tools.ts";
@@ -119,20 +136,25 @@ export function createRunner({
 
   async function startSession({ issue, kind, prompt, cwd, run: r, epic }: StartInput): Promise<Outcome> {
     const session = await client.sessions.create({ issue, kind, worktree: cwd });
-    try {
-      if (r) {
-        await client.runs.update(r.id, { sessionId: session.id, worktree: r.worktree, branch: r.branch });
-        sessionRuns.set(session.id, r);
+    // The session is active before the run gets it. The API then makes a chat-reply wakeup for each
+    // message that the user sent while the run started, and a poll gives it to the agent only after the
+    // first turn.
+    return exclusive(session.id, async () => {
+      try {
+        if (r) {
+          await client.runs.update(r.id, { sessionId: session.id, worktree: r.worktree, branch: r.branch });
+          sessionRuns.set(session.id, r);
+        }
+        if (issue && epic) await client.drafts.open(issue, { sessionId: session.id, members: epic });
+      } catch (err) {
+        // The session does not start.
+        await client.sessions
+          .update(session.id, { status: "failed", summary: message(err) })
+          .catch((e) => log(`session ${session.id}: ${e}`));
+        throw err;
       }
-      if (issue && epic) await client.drafts.open(issue, { sessionId: session.id, members: epic });
-    } catch (err) {
-      // The session does not start.
-      await client.sessions
-        .update(session.id, { status: "failed", summary: message(err) })
-        .catch((e) => log(`session ${session.id}: ${e}`));
-      throw err;
-    }
-    return exclusive(session.id, () => run(session, prompt, cwd));
+      return run(session, prompt, cwd);
+    });
   }
 
   async function work(r: Run): Promise<void> {
@@ -258,20 +280,60 @@ export function createRunner({
     const session = await client.sessions.get(wakeup.sessionId);
     if (!session.sdkSessionId) {
       await client.wakeups.ack(wakeup.id);
+      // The session has no Agent SDK session ID. A chat message does not change its status or its summary.
+      if (wakeup.reason === "chat-reply") return "failed";
       await client.sessions.update(session.id, {
         status: "failed",
         summary: "No Agent SDK session to resume.",
       });
       return "failed";
     }
-    const prompt = await resumePrompt(client, wakeup);
+    // A chat message to a session that waits for an answer: after the turn, the session waits for the
+    // answer again, and its run keeps running. A waiting session can have an answer whose wakeup is not
+    // done yet. A running session can have an open question: the runner can stop after the status update
+    // and before the ack.
+    const keepWaiting =
+      wakeup.reason === "chat-reply" &&
+      (session.status === "waiting" ||
+        (await client.questions.list({ sessionId: session.id, status: "open" })).length > 0);
+    let prompt: string;
+    if (wakeup.reason === "chat-reply") {
+      const reply = await chatReply(session.id, wakeup, keepWaiting);
+      if (!reply) return "done";
+      prompt = reply;
+    } else {
+      prompt = await resumePrompt(client, wakeup);
+    }
     await client.sessions.update(session.id, { status: "running" });
     const cwd = session.worktree ?? process.cwd();
-    return run(session, prompt, cwd, session.sdkSessionId, async () => {
+    const onStart = async () => {
       await client.wakeups.ack(wakeup.id);
       // After the ack, so that a resume that runs again does not log the answer again.
       if (wakeup.reason === "question-answered") await logAnswer(wakeup.refId);
-    });
+    };
+    return run(session, prompt, cwd, session.sdkSessionId, onStart, keepWaiting);
+  }
+
+  // The prompt for a user message in the chat of the watch. The run of the session can be done or failed:
+  // it runs again for the turn, so the page shows the agent at work. Null when the watch is done or
+  // another run of it is active: the API then keeps the run as it is, and no session resumes.
+  async function chatReply(sessionId: string, wakeup: Wakeup, questionOpen: boolean): Promise<string | null> {
+    const found = (await client.runs.list()).find((r) => r.sessionId === sessionId);
+    if (!found) throw new Error(`No run for session ${sessionId}.`);
+    const text = (await client.watches.messages(found.watchId)).find((m) => m.id === wakeup.refId)?.text;
+    if (text === undefined) throw new Error(`No message ${wakeup.refId} in watch ${found.watchId}.`);
+    if (found.status !== "running") {
+      try {
+        await client.runs.update(found.id, { status: "running", error: null });
+      } catch (err) {
+        if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
+        log(`chat reply ${wakeup.refId}: ${err.message}. No session resumes.`);
+        await client.wakeups.ack(wakeup.id);
+        return null;
+      }
+    }
+    sessionRuns.set(sessionId, { id: found.id, branch: found.branch, worktree: found.worktree });
+    return chatReplyPrompt(text, questionOpen);
   }
 
   async function logAnswer(questionId: string): Promise<void> {
@@ -289,8 +351,9 @@ export function createRunner({
     cwd: string,
     resumeId?: string,
     onStart?: () => Promise<unknown>,
+    keepWaiting = false,
   ): Promise<Outcome> {
-    const outcome = await turn(session, prompt, cwd, resumeId, onStart);
+    const outcome = await turn(session, prompt, cwd, resumeId, onStart, keepWaiting);
     await endRun(session.id, outcome.outcome, outcome.error).catch((err) =>
       log(`end run of session ${session.id}: ${err}`),
     );
@@ -303,6 +366,8 @@ export function createRunner({
     cwd: string,
     resumeId?: string,
     onStart?: () => Promise<unknown>,
+    // True for a chat turn of a session that waits for an answer. The turn leaves the session waiting, also when it fails.
+    keepWaiting = false,
   ): Promise<{ outcome: Outcome; error: string | null }> {
     const r = await runOf(session.id);
     const scoping = session.kind === "scoping";
@@ -385,9 +450,10 @@ export function createRunner({
           }
         } else if (message.type === "assistant") {
           const text = masked(assistantText(message), env);
-          if (text) {
-            await client.sessions
-              .addMessage(session.id, { text })
+          // The chat is the chat of the watch of the run. A session without a run has no chat.
+          if (text && r) {
+            await client.runs
+              .addMessage(r.id, { text })
               .catch((err) => log(`message ${session.id}: ${err}`));
           }
         } else if (message.type === "result") {
@@ -403,6 +469,20 @@ export function createRunner({
     }
 
     if (tools.asked() && !abortController.signal.aborted) return { outcome: "waiting", error: null };
+    // The question of the agent is still open, so the session waits for its answer again, also after a
+    // failed chat turn: the answer resumes it in its run. The draft is not complete. A hand back ends the session.
+    if (keepWaiting && !tools.handedBack()) {
+      if (error) {
+        log(`chat turn of session ${session.id}: ${error}. The session waits for its answer again.`);
+        // The user sees in the chat that the agent did not reply.
+        if (r) {
+          const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}. It still waits for your answer.`, env);
+          await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${session.id}: ${err}`));
+        }
+      }
+      await client.sessions.update(session.id, { status: "waiting" });
+      return { outcome: "waiting", error: null };
+    }
     if (error && !tools.handedBack()) {
       await client.sessions.update(session.id, { status: "failed", summary: error });
       return { outcome: "failed", error };
