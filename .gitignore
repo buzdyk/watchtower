@@ -30,3 +30,6 @@ dist/
 .idea/
 .vscode/*
 *.swp
+
+# Local notes, such as agent handoffs.
+.sandbox/
