@@ -1,11 +1,12 @@
 import { Link } from "react-router";
+import type { Polled } from "../usePolling.ts";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 
 // A basic start page: one line for each inbox page.
 export function DashboardPage() {
-  const sightings = useOpenSightings().data;
-  const questions = useOpenQuestions().data;
+  const sightings = useOpenSightings();
+  const questions = useOpenQuestions();
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title" tabIndex={-1}>
@@ -14,11 +15,11 @@ export function DashboardPage() {
       <ul className="stack dashboard">
         <li>
           <Link to="/inbox/routing">Routing</Link>
-          {sightings && <span className="dashboard-count"> {sightings.length} open</span>}
+          <OpenCount state={sightings} />
         </li>
         <li>
           <Link to="/inbox/questions">Questions</Link>
-          {questions && <span className="dashboard-count"> {questions.length} open</span>}
+          <OpenCount state={questions} />
         </li>
         <li>
           <Link to="/inbox/events">Events</Link>
@@ -26,4 +27,18 @@ export function DashboardPage() {
       </ul>
     </section>
   );
+}
+
+// The number of open items, or why it is not shown. The wording is the same as on PageBody.
+function OpenCount({ state: { data, error } }: { state: Pick<Polled<unknown[]>, "data" | "error"> }) {
+  if (data) {
+    return (
+      <>
+        <span className="dashboard-count"> {data.length} open</span>
+        {error && <span className="state-error"> Could not refresh. Showing the last data.</span>}
+      </>
+    );
+  }
+  if (error) return <span className="dashboard-count state-error"> Could not load.</span>;
+  return null;
 }

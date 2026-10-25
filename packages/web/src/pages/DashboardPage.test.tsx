@@ -1,7 +1,15 @@
-import { screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { question, sighting } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const down = async (): Promise<never> => {
+  throw new Error("down");
+};
 
 describe("dashboard", () => {
   it("shows a title and one line for each inbox page, with its count and a link", async () => {
@@ -30,5 +38,28 @@ describe("dashboard", () => {
     const lines = screen.getAllByRole("listitem").filter((l) => l.closest("main"));
     expect(await within(lines[0]!).findByText("0 open")).toBeInTheDocument();
     expect(within(lines[1]!).getByText("0 open")).toBeInTheDocument();
+  });
+
+  it("shows could not load, and no count, when a list fails to load", async () => {
+    renderApp(fakeClient({ sightings: down, open: down }));
+    const lines = screen.getAllByRole("listitem").filter((l) => l.closest("main"));
+    expect(await within(lines[0]!).findByText(/could not load/i)).toBeInTheDocument();
+    expect(await within(lines[1]!).findByText(/could not load/i)).toBeInTheDocument();
+    expect(lines[0]).not.toHaveTextContent("open");
+    expect(lines[1]).not.toHaveTextContent("open");
+  });
+
+  it("marks the last count as old when a refresh fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let sightings = async () => [sighting()];
+    renderApp(fakeClient({ sightings: () => sightings() }));
+    const line = screen.getAllByRole("listitem").filter((l) => l.closest("main"))[0]!;
+    expect(await within(line).findByText("1 open")).toBeInTheDocument();
+    expect(line).not.toHaveTextContent("Could not refresh");
+
+    sightings = down;
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(line).toHaveTextContent("1 open");
+    expect(line).toHaveTextContent("Could not refresh. Showing the last data.");
   });
 });

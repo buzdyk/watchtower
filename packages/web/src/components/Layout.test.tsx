@@ -66,6 +66,32 @@ describe("layout", () => {
     expect(within(side).getByRole("link", { name: "Questions" })).toBeInTheDocument();
   });
 
+  it("marks Routing when the open sightings could not load", async () => {
+    renderApp(
+      fakeClient({
+        sightings: async () => {
+          throw new Error("down");
+        },
+      }),
+    );
+    const side = screen.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("link", { name: /^Routing\s*could not load$/ })).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: "Questions" })).toBeInTheDocument();
+  });
+
+  it("marks Questions when the open questions could not load", async () => {
+    renderApp(
+      fakeClient({
+        open: async () => {
+          throw new Error("down");
+        },
+      }),
+    );
+    const side = screen.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("link", { name: /^Questions\s*could not load$/ })).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: "Routing" })).toBeInTheDocument();
+  });
+
   it("takes a decided sighting out of the Routing count at once", async () => {
     const user = userEvent.setup();
     renderApp(

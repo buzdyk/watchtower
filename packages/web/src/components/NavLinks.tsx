@@ -3,10 +3,11 @@ import { NavLink } from "react-router";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { Count } from "./Count.tsx";
+import { FailedMark } from "./FailedMark.tsx";
 
 export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
-  const sightings = useOpenSightings().data?.length ?? 0;
-  const questions = useOpenQuestions().data?.length ?? 0;
+  const sightings = useOpenSightings();
+  const questions = useOpenQuestions();
   // The side menu and the mobile menu both have the nav, so the id of the title is unique to each.
   const id = useId();
   return (
@@ -24,13 +25,16 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           <li>
             <NavLink to="/inbox/routing" onClick={onNavigate}>
               Routing
-              <Count value={sightings} />
+              <Count value={sightings.data?.length ?? 0} />
+              {/* With no count, the link looks the same as when nothing is open. */}
+              {!sightings.data && sightings.error && <FailedMark />}
             </NavLink>
           </li>
           <li>
             <NavLink to="/inbox/questions" onClick={onNavigate}>
               Questions
-              <Count value={questions} />
+              <Count value={questions.data?.length ?? 0} />
+              {!questions.data && questions.error && <FailedMark />}
             </NavLink>
           </li>
           <li>

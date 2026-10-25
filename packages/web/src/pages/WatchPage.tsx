@@ -11,6 +11,7 @@ import {
   type WatchWithRuns,
 } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
+import { FailedMark } from "../components/FailedMark.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling, type Polled } from "../usePolling.ts";
@@ -214,19 +215,6 @@ function WatchChat({ watchId }: { watchId: string }) {
         </div>
       )}
     </section>
-  );
-}
-
-// The mark on a tab whose data could not load.
-function FailedMark() {
-  return (
-    <>
-      {" "}
-      <span className="count count-error">
-        <span aria-hidden="true">!</span>
-        <span className="visually-hidden">could not load</span>
-      </span>
-    </>
   );
 }
 
