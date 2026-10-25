@@ -173,7 +173,13 @@ describe("watch chat", () => {
     renderApp(client, "/watches/w1");
     expect(await screen.findByText("No messages yet.")).toBeInTheDocument();
     expect(screen.getByRole("article", { name: "WT-12 scoping" })).toHaveTextContent("queued");
-    expect(client.questions.list).not.toHaveBeenCalledWith(expect.objectContaining({ runId: expect.anything() }));
+  });
+
+  it("shows an open question of a run whose agent has not started", async () => {
+    const client = fakeClient({ getWatch: async () => withRuns(run()), ofRun: async () => [question()] });
+    renderApp(client, "/watches/w1");
+    expect(await screen.findByRole("article", { name: "Which store holds agent messages?" })).toBeInTheDocument();
+    expect(client.questions.list).toHaveBeenCalledWith({ runId: "r1" });
   });
 
   it("does not show the chat of the last watch after a move to another watch", async () => {

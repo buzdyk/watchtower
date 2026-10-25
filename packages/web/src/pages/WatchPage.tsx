@@ -487,8 +487,7 @@ async function loadChat(client: WebClient, watchId: string): Promise<Chat> {
 
 async function runEntries(client: WebClient, run: Run): Promise<Entry[]> {
   const prompt: Entry[] = run.prompt.trim() ? [{ kind: "prompt", run }] : [];
-  // A run asks questions only after its agent started.
-  if (!run.lastHeartbeatAt) return prompt;
+  // The API takes a question for a run in any status, so a run that did not start also gets the read.
   const questions = await client.questions.list({ runId: run.id });
   return [...prompt, ...questions.map((question) => ({ kind: "question" as const, question }))];
 }
