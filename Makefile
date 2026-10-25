@@ -22,13 +22,14 @@ STOP_TIMEOUT ?= 10
 # The devcontainer CLI. Set DEVCONTAINER=devcontainer to use an installed binary in place of npx.
 DEVCONTAINER ?= npx --yes @devcontainers/cli@0.89.0
 
-# A checkout is a worktree when its .git is a file or its git dir is not the common git dir.
-# The .git file check fails closed: a worktree with a broken .git link is still a worktree.
-# Set WORKTREE=1 or WORKTREE= on the command line to override.
-WORKTREE := $(shell { [ -f .git ] || [ "$$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" != \
+# A checkout is a worktree when its .git file points into a worktrees/ dir, or its git dir is not
+# the common git dir. The .git file check also finds a worktree with a broken .git link. A submodule
+# has a .git file too, but it points into modules/. Set WORKTREE=1 or WORKTREE= to override.
+WORKTREE := $(shell { grep -qs '^gitdir: .*/worktrees/[^/]*$$' .git || \
+	[ "$$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" != \
 	"$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; } && echo 1)
-# make up in a worktree starts no runner: a run in a worktree does make up there.
-# A run in the primary checkout of the runner is WT-182.
+# make up in a worktree starts no runner: the agent of a run does make up in its worktree.
+# A chat runs in the primary checkout of the runner, so this does not cover it: WT-182.
 # WORKTREE_RUNNER=1 asks for one. make runner always starts one.
 UP_RUNNER := $(if $(WORKTREE),$(filter 1,$(WORKTREE_RUNNER)),1)
 
