@@ -858,7 +858,7 @@ describe("mark a watch done", () => {
     await waitFor(() => expect(markDone()).toBeEnabled());
     await user.click(markDone());
     expect(client.watches.done).not.toHaveBeenCalled();
-    expect(screen.getByRole("group", { name: "Mark this watch done? You can't reopen it." })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Mark this watch done? Resume opens it again." })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Confirm" }));
     expect(client.watches.done).toHaveBeenCalledWith("w1");
 
@@ -1131,6 +1131,42 @@ describe("mark a watch done", () => {
     );
     expect(card()).toBeInTheDocument();
     expect(screen.queryByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""))).toBeNull();
+  });
+
+  it("opens a done watch again with Resume: Mark done, Hand off and the message box come back", async () => {
+    const user = userEvent.setup();
+    const done = { ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, runs: [run({ status: "done" })] };
+    let current = done;
+    const client = page({
+      getWatch: async () => current,
+      reopenWatch: async () => {
+        current = { ...done, doneAt: null };
+        return watch({ doneAt: null });
+      },
+    });
+    await findDoneLine();
+    expect(screen.queryByRole("button", { name: /^Hand off/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Resume" }));
+    expect(client.watches.reopen).toHaveBeenCalledWith("w1");
+
+    await waitFor(() => expect(markDone()).toHaveFocus());
+    expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Hand off/ })).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+    expect(screen.queryByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""))).toBeNull();
+  });
+
+  it("shows the error of a failed Resume and keeps the watch done", async () => {
+    const user = userEvent.setup();
+    page({
+      getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, runs: [run({ status: "done" })] }),
+      reopenWatch: async () => Promise.reject(new Error("offline")),
+    });
+    await findDoneLine();
+    await user.click(screen.getByRole("button", { name: "Resume" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not resume the watch: offline");
+    expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
   });
 
   it("shows no Mark done button on a done watch", async () => {
