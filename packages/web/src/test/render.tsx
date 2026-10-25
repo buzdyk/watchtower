@@ -1,7 +1,7 @@
 import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
-import { ApiRequestError, type Extraction, type Issue, type Question, type Run, type Session, type Sighting } from "@watchtower/contract";
+import { ApiRequestError, type Extraction, type Question, type Run, type Session, type Sighting } from "@watchtower/contract";
 import { App } from "../App.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
 
@@ -29,8 +29,8 @@ export function fakeClient(overrides: {
   ofIssue?: WebClient["questions"]["list"];
   sightings?: () => Promise<Sighting[]>;
   decide?: WebClient["sightings"]["decide"];
-  // The synced issues. It gets the status of the read, if the read has one.
-  issues?: (status: string | undefined) => Promise<Issue[]>;
+  // The rows of the Done page.
+  done?: WebClient["done"]["list"];
   // Defaults to a 404: the issue has no draft.
   getDraft?: WebClient["drafts"]["get"];
 } = {}) {
@@ -88,10 +88,8 @@ export function fakeClient(overrides: {
         overrides.decide ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
     },
-    issues: {
-      list: vi.fn<WebClient["issues"]["list"]>((params = {}) =>
-        (overrides.issues ?? (() => Promise.resolve([])))(params.status),
-      ),
+    done: {
+      list: vi.fn<WebClient["done"]["list"]>(overrides.done ?? (() => Promise.resolve([]))),
     },
     drafts: {
       get: vi.fn<WebClient["drafts"]["get"]>(

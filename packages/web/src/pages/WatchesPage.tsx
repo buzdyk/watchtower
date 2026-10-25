@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { Link, useNavigate } from "react-router";
-import type { Issue, Watch } from "@watchtower/contract";
+import { DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
@@ -9,16 +10,8 @@ import { StartWatchForm } from "./StartWatchForm.tsx";
 
 type WatchRow = { kind: "watch"; watch: Watch };
 
-// A closed synced issue with no watch.
-type IssueRow = { kind: "issue"; issue: Issue };
-
-// The Linear statuses of a closed issue. An issue in another status is closed when it has a closedAt: a team can
-// name its own completed status, for example "Released".
-const CLOSED = ["Done", "Canceled", "Duplicate"];
-
-function isClosed(issue: Issue): boolean {
-  return issue.closedAt !== null || CLOSED.includes(issue.status);
-}
+// The Done list changes seldom, so the Done page polls less often than the other pages.
+const DONE_REFRESH_MS = 30_000;
 
 // The watches that are not done, newest first.
 export function InProgressPage() {
@@ -50,44 +43,68 @@ export function InProgressPage() {
   );
 }
 
-// The done watches, and the closed issues that have no watch. Newest first: a watch by its doneAt, an issue
-// by its closedAt.
+// The done watches, and the closed issues that have no watch, newest first. The API picks the rows and
+// their order, and sends the limit newest. Show more adds DONE_LIMIT to the limit, and the poll keeps it.
 export function DonePage() {
   const client = useClient();
-  const state = usePolling(async (): Promise<(WatchRow | IssueRow)[]> => {
-    // One read of the issues: a read per status can see an issue twice when its status changes between them.
-    const [watches, synced] = await Promise.all([client.watches.list(), client.issues.list()]);
-    const watched = new Set(watches.map((w) => w.issue));
-    const issues: IssueRow[] = synced
-      .filter((i) => isClosed(i) && !watched.has(i.key))
-      .map((issue) => ({ kind: "issue", issue }));
-    const rows = [...toWatchRows(watches.filter((w) => w.doneAt)), ...issues];
-    return rows.toSorted((a, b) => closedAt(b).localeCompare(closedAt(a)));
-  }, REFRESH_MS);
+  const [limit, setLimit] = useState(DONE_LIMIT);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<string>();
+  const state = usePolling((): Promise<DoneRow[]> => client.done.list({ limit }), DONE_REFRESH_MS);
+  const showMore = async () => {
+    const next = Math.min(limit + DONE_LIMIT, DONE_MAX);
+    setLoadingMore(true);
+    setMoreError(undefined);
+    try {
+      const rows = await client.done.list({ limit: next });
+      setLimit(next);
+      // Also drops a poll with the old limit that is still loading.
+      state.update(() => rows);
+    } catch (err) {
+      setMoreError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
   return (
     <PageBody title="Done" state={state} empty="Nothing is done yet.">
       {(rows) => (
-        <ul className="stack">
-          {rows.map((r) =>
-            r.kind === "watch" ? (
-              <li key={`watch-${r.watch.id}`}>
-                <WatchCard row={r} />
-              </li>
+        <>
+          <ul className="stack">
+            {rows.map((r) =>
+              r.kind === "watch" ? (
+                <li key={`watch-${r.watch.id}`}>
+                  <WatchCard row={r} />
+                </li>
+              ) : (
+                <li key={`issue-${r.issue.key}`}>
+                  <IssueCard issue={r.issue} />
+                </li>
+              ),
+            )}
+          </ul>
+          {/* Fewer rows than the limit: the list has no more rows. */}
+          {rows.length >= limit &&
+            (limit < DONE_MAX ? (
+              <>
+                <p>
+                  <button type="button" className="secondary" onClick={showMore} disabled={loadingMore}>
+                    {loadingMore ? "Loading…" : "Show more"}
+                  </button>
+                </p>
+                {moreError && (
+                  <p className="state-error" role="alert">
+                    Could not load more: {moreError}
+                  </p>
+                )}
+              </>
             ) : (
-              <li key={`issue-${r.issue.key}`}>
-                <IssueCard issue={r.issue} />
-              </li>
-            ),
-          )}
-        </ul>
+              <p className="state">The {DONE_MAX} newest are shown.</p>
+            ))}
+        </>
       )}
     </PageBody>
   );
-}
-
-// An issue in a closed status can have no closedAt. It then sorts by its updatedAt.
-function closedAt(row: WatchRow | IssueRow): string {
-  return row.kind === "watch" ? (row.watch.doneAt ?? "") : (row.issue.closedAt ?? row.issue.updatedAt);
 }
 
 function toWatchRows(watches: Watch[]): WatchRow[] {
@@ -110,7 +127,7 @@ function WatchCard({ row: { watch } }: { row: WatchRow }) {
   );
 }
 
-function IssueCard({ issue }: { issue: Issue }) {
+function IssueCard({ issue }: { issue: DoneIssue }) {
   return (
     <article className="card" aria-label={issue.key}>
       <p className="card-meta">

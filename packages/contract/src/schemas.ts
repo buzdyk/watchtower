@@ -375,6 +375,24 @@ export const UpsertIssues = z.array(UpsertIssue);
 // updatedAt. Null and no keys when no issue is stored.
 export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(IssueKey) });
 
+// --- Done --------------------------------------------------------------------
+
+// A row of the Done list: a done watch, or a closed issue that has no watch. An issue row has only
+// the fields that the list shows, not the description.
+export const DoneIssue = Issue.pick({ key: true, title: true, status: true, prs: true, closedAt: true, updatedAt: true });
+
+export const DoneRow = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("watch"), watch: Watch }),
+  z.object({ kind: z.literal("issue"), issue: DoneIssue }),
+]);
+
+// The default limit of a read of the Done list.
+export const DONE_LIMIT = 50;
+// The highest limit of a read of the Done list.
+export const DONE_MAX = 1000;
+
+export const DoneQuery = z.object({ limit: z.coerce.number().int().min(1).max(DONE_MAX).default(DONE_LIMIT) });
+
 // --- Extractions ----------------------------------------------------------
 
 // Work without a ticket that an agent found during a run. The user files it to Linear or drops it.
@@ -622,6 +640,8 @@ export type IssuePr = z.infer<typeof IssuePr>;
 export type Issue = z.infer<typeof Issue>;
 export type UpsertIssue = z.input<typeof UpsertIssue>;
 export type IssueCursor = z.infer<typeof IssueCursor>;
+export type DoneIssue = z.infer<typeof DoneIssue>;
+export type DoneRow = z.infer<typeof DoneRow>;
 export type Extraction = z.infer<typeof Extraction>;
 export type ExtractionStatus = z.infer<typeof ExtractionStatus>;
 export type RecordExtraction = z.input<typeof RecordExtraction>;
