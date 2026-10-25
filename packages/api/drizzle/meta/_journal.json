@@ -99,6 +99,13 @@
       "when": 1792861405054,
       "tag": "0013_watch_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1792891235063,
+      "tag": "0014_tool_call_ids",
+      "breakpoints": true
     }
   ]
 }

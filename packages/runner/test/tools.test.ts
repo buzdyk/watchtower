@@ -68,6 +68,27 @@ describe("watchtower tools", () => {
     expect(toolset.tools.map((t) => t.name)).toContain("record_extraction");
   });
 
+  it("sends the tool call ID from the call meta, and does not expose it to the model", async () => {
+    const { fake, toolset } = setup();
+    const send = (name: string, args: Record<string, unknown>, id: string) =>
+      toolset.tools.find((t) => t.name === name)!.handler(args, { _meta: { "claudecode/toolUseId": id } });
+    for (const name of ["ask_question", "record_decision", "record_extraction"]) {
+      expect(Object.keys(toolset.tools.find((t) => t.name === name)!.inputSchema)).not.toContain("toolCallId");
+    }
+    await send("ask_question", { ...ask, toolCallId: "evil" }, "toolu_1");
+    await send("record_decision", decision, "toolu_2");
+    await send("record_extraction", { title: "X", body: "", team: "WT" }, "toolu_3");
+    expect(fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ toolCallId: "toolu_1" }));
+    expect(fake.questions.record).toHaveBeenCalledWith(expect.objectContaining({ toolCallId: "toolu_2" }));
+    expect(fake.extractions.record).toHaveBeenCalledWith(expect.objectContaining({ toolCallId: "toolu_3" }));
+  });
+
+  it("sends no tool call ID when the call meta has none", async () => {
+    const { fake, call } = setup();
+    await call("record_extraction", { title: "X", body: "", team: "WT" });
+    expect((fake.extractions.record.mock.calls[0]![0] as { toolCallId?: string }).toolCallId).toBeUndefined();
+  });
+
   it("ask_question uses the runner's session ID and issue, not the model's", async () => {
     const { fake, toolset, call } = setup();
     const res = await call("ask_question", { ...ask, sessionId: "evil", issue: "XX-1" });
