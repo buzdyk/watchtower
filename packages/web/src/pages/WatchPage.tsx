@@ -135,6 +135,14 @@ function WatchChat({ watchId }: { watchId: string }) {
     selectTab(tabs[(at + step + tabs.length) % tabs.length]!.key);
   };
   const done = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
+  // The new run shows at once. The watch then tells what waits, as after a sent message.
+  const started = (run: Run) => {
+    state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, run], latestRunUnstarted: false } }));
+    client.watches.get(watchId).then(
+      (watch) => state.update((chat) => ({ ...chat, watch })),
+      () => {},
+    );
+  };
   // A sent message can make Mark done wait for the agent. The watch tells if it does, so the page
   // does not wait for the next poll. A failed load keeps the last watch until that poll.
   const sent = (message: Message) => {
@@ -165,6 +173,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           extractionsTab={`#${id}-extractions`}
           onShowExtractions={() => selectTab("extractions")}
           onDone={done}
+          onStarted={started}
         />
       )}
       <div className="tabs" role="tablist" aria-label="Watch" onKeyDown={onKeyDown}>
@@ -244,6 +253,7 @@ type MarkDoneProps = {
   extractionsTab: string;
   onShowExtractions: () => void;
   onDone: (watch: Watch) => void;
+  onStarted: (run: Run) => void;
 };
 
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
@@ -261,6 +271,7 @@ function MarkDone({
   extractionsTab,
   onShowExtractions,
   onDone,
+  onStarted,
 }: MarkDoneProps) {
   const client = useClient();
   const id = useId();
@@ -375,6 +386,7 @@ function MarkDone({
             : "A message waits for the agent. Mark done waits for the reply."}
         </p>
       )}
+      {watch.messageWaits && watch.latestRunUnstarted && !running && <RunAgain watch={watch} onStarted={onStarted} />}
       {loadFailed && (
         <p id={`${id}-load`} className="watch-blocked" tabIndex={-1}>
           Could not load the extractions. Mark done waits for them.
@@ -433,6 +445,43 @@ function MarkDone({
         </p>
       )}
     </div>
+  );
+}
+
+// The latest run ended before its agent started, so no agent reads the message that waits. A new run of
+// the same kind, with the same prompt, reads it when its agent starts. A watch with no issue has no other
+// page that starts a run.
+function RunAgain({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: Run) => void }) {
+  const client = useClient();
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const latest = watch.runs.at(-1);
+  if (!latest) return null;
+
+  const start = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      const kind = latest.kind === "implementation" ? "implementation" : "scoping";
+      onStarted(await client.runs.create({ watchId: watch.id, kind, prompt: latest.prompt }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <>
+      <button type="button" className="secondary" disabled={sending} onClick={start}>
+        {sending ? "Starting…" : "Run again"}
+      </button>
+      {error && (
+        <p className="state-error" role="alert">
+          Could not start the run: {error}
+        </p>
+      )}
+    </>
   );
 }
 

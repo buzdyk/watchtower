@@ -1034,6 +1034,57 @@ describe("mark a watch done", () => {
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
+  it("starts the run again with its kind and prompt when a message waits for a new run", async () => {
+    const user = userEvent.setup();
+    const failed = run({ issue: null, kind: "scoping", prompt: "Look into the logs", status: "failed" });
+    const next = run({ id: "r2", issue: null, kind: "scoping", prompt: "Look into the logs", createdAt: "2026-10-20T10:10:00.000Z" });
+    let current = { ...watch({ issue: null }), messageWaits: true, latestRunUnstarted: true, runs: [failed] };
+    const client = page({
+      getWatch: async () => current,
+      createRun: async () => {
+        current = { ...current, latestRunUnstarted: false, runs: [failed, next] };
+        return next;
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Run again" }));
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "scoping", prompt: "Look into the logs" });
+    // The new run is queued, so Mark done waits for it, and the button goes away.
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument());
+    expect(markDone()).toHaveAccessibleDescription(
+      "A run of the watch is queued, running or waiting. Mark done waits for the run to end. A message waits for the agent. Mark done waits for the reply.",
+    );
+  });
+
+  it("starts an implementation run again as an implementation run", async () => {
+    const user = userEvent.setup();
+    const failed = run({ kind: "implementation", status: "failed" });
+    const client = page({
+      getWatch: async () => ({ ...withRuns(failed), messageWaits: true, latestRunUnstarted: true }),
+      createRun: async () => run({ id: "r2", kind: "implementation" }),
+    });
+    await user.click(await screen.findByRole("button", { name: "Run again" }));
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "implementation", prompt: "" });
+  });
+
+  it("tells why the run did not start again", async () => {
+    const user = userEvent.setup();
+    page({
+      getWatch: async () => ({ ...withRuns(run({ status: "failed" })), messageWaits: true, latestRunUnstarted: true }),
+      createRun: async () => {
+        throw new ApiRequestError(409, { error: "the watch is done" });
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Run again" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not start the run: the watch is done");
+    expect(screen.getByRole("button", { name: "Run again" })).toBeEnabled();
+  });
+
+  it("shows no Run again button while a message waits for the agent of the latest run", async () => {
+    page({ getWatch: async () => ({ ...withRuns(run({ status: "done", sdkSessionId: "sdk-1" })), messageWaits: true }) });
+    await waitFor(() => expect(markDone()).toHaveAccessibleDescription("A message waits for the agent. Mark done waits for the reply."));
+    expect(screen.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
+  });
+
   it("disables the button when a sent message waits for the agent, before the next poll", async () => {
     const user = userEvent.setup();
     let waits = false;
