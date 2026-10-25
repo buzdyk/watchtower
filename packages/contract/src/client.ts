@@ -159,6 +159,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Only the cursor of the sync, so that the runner does not get every row on each sync.
       cursor: () => call("GET", "/issues/cursor", s.IssueCursor),
     },
+    done: {
+      // The done watches and the closed issues without a watch, newest first. At most limit rows.
+      list: (params: { limit?: number } = {}) => call("GET", `/done${query(params)}`, z.array(s.DoneRow)),
+    },
     sightings: {
       // Newest first.
       list: (params: { status?: s.SightingStatus } = {}) =>

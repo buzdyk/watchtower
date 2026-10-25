@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+import { watches } from "../src/db/schema.ts";
+import { issueInput, setup } from "./helpers.ts";
+
+const watch = (id: string, issue: string | null, doneAt: string | null) => ({
+  id,
+  issue,
+  createdAt: "2026-10-01T00:00:00.000Z",
+  doneAt,
+});
+
+describe("done", () => {
+  it("lists the done watches and the closed issues without a watch, newest first", async () => {
+    const { client, db } = setup();
+    await client.issues.upsert([
+      issueInput({ key: "WT-1", status: "Todo" }),
+      issueInput({ key: "WT-2", status: "Done", closedAt: "2026-10-03T00:00:00.000Z" }),
+      // A closed status with no closedAt sorts by its updatedAt.
+      issueInput({ key: "WT-3", status: "Canceled", updatedAt: "2026-10-05T00:00:00.000Z" }),
+      // A team's own completed status: closed by its closedAt.
+      issueInput({ key: "WT-4", status: "Released", closedAt: "2026-10-02T00:00:00.000Z" }),
+      // Closed, but it has a watch: the watch row stands for it.
+      issueInput({ key: "WT-5", status: "Done", closedAt: "2026-10-06T00:00:00.000Z" }),
+    ]);
+    db.insert(watches)
+      .values([
+        watch("00000000-0000-4000-8000-000000000001", "WT-5", "2026-10-04T00:00:00.000Z"),
+        watch("00000000-0000-4000-8000-000000000002", null, "2026-10-07T00:00:00.000Z"),
+        watch("00000000-0000-4000-8000-000000000003", "WT-1", null),
+      ])
+      .run();
+
+    const rows = await client.done.list();
+    expect(rows.map((r) => (r.kind === "watch" ? r.watch.id : r.issue.key))).toEqual([
+      "00000000-0000-4000-8000-000000000002",
+      "WT-3",
+      "00000000-0000-4000-8000-000000000001",
+      "WT-2",
+      "WT-4",
+    ]);
+  });
+
+  it("gives an issue row only the fields that the list shows", async () => {
+    const { call, client } = setup();
+    await client.issues.upsert([
+      issueInput({ key: "WT-2", status: "Done", closedAt: "2026-10-03T00:00:00.000Z", description: "Long text." }),
+    ]);
+    const { status, body } = await call("GET", "/done");
+    expect(status).toBe(200);
+    expect(body).toEqual([
+      {
+        kind: "issue",
+        issue: {
+          key: "WT-2",
+          title: "Sync the issues",
+          status: "Done",
+          prs: [],
+          closedAt: "2026-10-03T00:00:00.000Z",
+          updatedAt: "2026-10-01T00:00:00.000Z",
+        },
+      },
+    ]);
+  });
+
+  it("returns limit rows at most, the newest", async () => {
+    const { client, db } = setup();
+    await client.issues.upsert(
+      [1, 2, 3].map((n) => issueInput({ key: `WT-${n}`, status: "Done", closedAt: `2026-10-0${n}T00:00:00.000Z` })),
+    );
+    db.insert(watches).values([watch("00000000-0000-4000-8000-000000000001", null, "2026-10-02T12:00:00.000Z")]).run();
+    const rows = await client.done.list({ limit: 2 });
+    expect(rows.map((r) => (r.kind === "watch" ? "watch" : r.issue.key))).toEqual(["WT-3", "watch"]);
+  });
+
+  it("returns 400 on a limit that is not a number from 1 to 200", async () => {
+    const { call } = setup();
+    for (const limit of ["0", "201", "x"]) {
+      expect((await call("GET", `/done?limit=${limit}`)).status).toBe(400);
+    }
+  });
+});
