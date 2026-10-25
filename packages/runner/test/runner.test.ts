@@ -136,6 +136,17 @@ describe("startSession", () => {
     expect(fake.sessions.update).toHaveBeenCalledWith("s1", { status: "failed", summary: "Failed with [redacted]" });
   });
 
+  it("masks the runner secrets in the text of a watchtower tool call", async () => {
+    const env = { LINEAR_TOKEN: "lin_api_secret" };
+    const { fake, runner } = setup(async function* ({ call }) {
+      yield init("sdk-1");
+      await call("record_extraction", { title: "Rotate lin_api_secret", body: "", team: "WT" });
+      yield result();
+    }, 60_000, env);
+    expect(await runner.startSession(inRun)).toBe("done");
+    expect(fake.extractions.record).toHaveBeenCalledWith(expect.objectContaining({ title: "Rotate [redacted]" }));
+  });
+
   it("goes on when a message cannot be posted", async () => {
     const { fake, runner } = setup(async function* () {
       yield init("sdk-1");

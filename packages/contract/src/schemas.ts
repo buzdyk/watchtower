@@ -105,6 +105,9 @@ export const CreateQuestion = z
     options: z.array(QuestionOption).min(2),
     recommendation: z.string().min(1),
     context: z.string().default(""),
+    // The ID of the agent tool call that sent this. A second call with the same ID returns the
+    // stored row, so a call that the agent sends again after a lost response makes no second row.
+    toolCallId: z.string().min(1).optional(),
   })
   .refine((q) => q.options.some((o) => o.key === q.recommendation), {
     message: "recommendation must be the key of one of the options",
@@ -126,6 +129,8 @@ export const RecordDecision = z
     pick: z.string().min(1),
     reason: z.string().min(1),
     context: z.string().default(""),
+    // As in CreateQuestion.
+    toolCallId: z.string().min(1).optional(),
   })
   .refine((d) => d.options.some((o) => o.key === d.pick), {
     message: "pick must be the key of one of the options",
@@ -397,6 +402,8 @@ export const RecordExtraction = z.object({
   title: z.string().trim().min(1),
   body: z.string().default(""),
   team: Team,
+  // As in CreateQuestion.
+  toolCallId: z.string().min(1).optional(),
 });
 
 // The user can change the title, the body and the team before the runner files the extraction.

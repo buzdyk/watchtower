@@ -25,7 +25,7 @@ function pendingFiles(store: Store, ids: string[]): Set<string> {
 // filing: the user filed the extraction and the runner has not linked the Linear issue yet.
 // A linked extraction is filed, also before the runner acks its wakeup.
 function withFiling(rows: ExtractionRow[], pending: Set<string>): Extraction[] {
-  return rows.map((row) => ({ ...row, filing: row.status === "unfiled" && pending.has(row.id) }));
+  return rows.map(({ toolCallId: _t, ...row }) => ({ ...row, filing: row.status === "unfiled" && pending.has(row.id) }));
 }
 
 function toExtraction(store: Store, row: ExtractionRow): Extraction {
@@ -78,7 +78,13 @@ export function extractionRoutes(db: Db) {
     // The extraction goes on the watch of the run of the session.
     .post("/", async (c) => {
       const { sessionId, ...input } = await readBody(c, RecordExtraction);
-      const row = db.transaction((tx) => {
+      const { row, repeat } = db.transaction((tx) => {
+        // The agent sends a tool call again when the response was lost. That call gets the stored
+        // row, also when the watch is done now.
+        if (input.toolCallId !== undefined) {
+          const before = tx.select().from(extractions).where(eq(extractions.toolCallId, input.toolCallId)).get();
+          if (before) return { row: toExtraction(tx, before), repeat: true };
+        }
         requireSession(tx, sessionId);
         const run = tx
           .select({ id: runs.id, watchId: runs.watchId })
@@ -94,7 +100,7 @@ export function extractionRoutes(db: Db) {
         // A session can resume after its run ended, for example on an answer to its question. A new
         // extraction would be unfiled, and a done watch has no unfiled extraction.
         requireNotDone(requireWatch(tx, run.watchId));
-        return tx
+        const inserted = tx
           .insert(extractions)
           .values({
             id: randomUUID(),
@@ -107,8 +113,9 @@ export function extractionRoutes(db: Db) {
           })
           .returning()
           .get();
+        return { row: toExtraction(tx, inserted), repeat: false };
       });
-      return c.json({ ...row, filing: false } satisfies Extraction, 201);
+      return c.json(row, repeat ? 200 : 201);
     })
     .get("/:id", (c) => c.json(requireExtraction(db, c.req.param("id"))))
     // Stores the changes of the user and makes a file-extraction wakeup. No run starts:

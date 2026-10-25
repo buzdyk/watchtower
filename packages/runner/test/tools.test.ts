@@ -68,6 +68,27 @@ describe("watchtower tools", () => {
     expect(toolset.tools.map((t) => t.name)).toContain("record_extraction");
   });
 
+  it("sends the tool call ID from the call meta, and does not expose it to the model", async () => {
+    const { fake, toolset } = setup();
+    const send = (name: string, args: Record<string, unknown>, id: string) =>
+      toolset.tools.find((t) => t.name === name)!.handler(args, { _meta: { "claudecode/toolUseId": id } });
+    for (const name of ["ask_question", "record_decision", "record_extraction"]) {
+      expect(Object.keys(toolset.tools.find((t) => t.name === name)!.inputSchema)).not.toContain("toolCallId");
+    }
+    await send("ask_question", { ...ask, toolCallId: "evil" }, "toolu_1");
+    await send("record_decision", decision, "toolu_2");
+    await send("record_extraction", { title: "X", body: "", team: "WT" }, "toolu_3");
+    expect(fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ toolCallId: "toolu_1" }));
+    expect(fake.questions.record).toHaveBeenCalledWith(expect.objectContaining({ toolCallId: "toolu_2" }));
+    expect(fake.extractions.record).toHaveBeenCalledWith(expect.objectContaining({ toolCallId: "toolu_3" }));
+  });
+
+  it("sends no tool call ID when the call meta has none", async () => {
+    const { fake, call } = setup();
+    await call("record_extraction", { title: "X", body: "", team: "WT" });
+    expect((fake.extractions.record.mock.calls[0]![0] as { toolCallId?: string }).toolCallId).toBeUndefined();
+  });
+
   it("ask_question uses the runner's session ID and issue, not the model's", async () => {
     const { fake, toolset, call } = setup();
     const res = await call("ask_question", { ...ask, sessionId: "evil", issue: "XX-1" });
@@ -449,5 +470,59 @@ describe("prTitle", () => {
     ["WT-123: other issue", "WT-12: WT-123: other issue"],
   ])("%s -> %s", (title, expected) => {
     expect(prTitle("WT-12", title)).toBe(expected);
+  });
+});
+
+describe("secret masking", () => {
+  const SECRET = "lin_api_s3cret";
+  const has = `The .env has ${SECRET} in it.`;
+  const out = "The .env has [redacted] in it.";
+
+  function maskSetup() {
+    const { fake, client } = fakeClient();
+    const linear = fakeLinear();
+    const github = fakeGitHub();
+    const run = { id: "run1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12" };
+    const toolset = createToolset({
+      client,
+      sessionId: "s1",
+      issue: "WT-12",
+      linear,
+      work: { run, linear, github, base: "main" },
+      scoping: { turn: "t1" },
+      mask: (t) => t.replaceAll(SECRET, "[redacted]"),
+    });
+    const call = (name: string, args: Record<string, unknown>) =>
+      toolset.tools.find((t) => t.name === name)!.handler(args, {});
+    // Every argument of every call that leaves the runner, as one string.
+    const sent = () =>
+      JSON.stringify([
+        Object.values(fake).flatMap((group) =>
+          Object.values(group as Record<string, { mock?: { calls: unknown[] } }>).map((f) => f.mock?.calls),
+        ),
+        linear.comment.mock.calls,
+        github.openDraftPr.mock.calls,
+      ]);
+    return { call, sent };
+  }
+
+  const cases: [string, Record<string, unknown>][] = [
+    ["ask_question", { ...ask, context: has }],
+    ["record_decision", { ...ask, pick: "a", reason: has }],
+    ["record_extraction", { title: "Retry", body: has, team: "WT" }],
+    ["post_finding", { reviewId: "r1", label: "B1", severity: "blocking", path: "src/a.ts", line: 3, scenario: has, fix: has }],
+    ["answer_finding", { findingId: "f1", triage: "answer", body: has }],
+    ["open_pr", { title: "Store the runs", body: has }],
+    ["comment", { body: has }],
+    ["hand_back", { gap: has }],
+    ["save_draft", { ref: "WT-12", action: "update", title: "Store the runs", markdown: `${spec}\n${has}` }],
+  ];
+
+  it.each(cases)("%s sends the text with the secret value masked", async (name, args) => {
+    const { call, sent } = maskSetup();
+    const res = await call(name, args);
+    expect(res.isError).toBeUndefined();
+    expect(sent()).not.toContain(SECRET);
+    expect(sent()).toContain(out);
   });
 });
