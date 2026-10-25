@@ -6,6 +6,7 @@ import { doneRoutes } from "./routes/done.ts";
 import { draftRoutes } from "./routes/drafts.ts";
 import { extractionRoutes } from "./routes/extractions.ts";
 import { findingRoutes } from "./routes/findings.ts";
+import { inProgressRoutes } from "./routes/in-progress.ts";
 import { issueRoutes } from "./routes/issues.ts";
 import { questionRoutes } from "./routes/questions.ts";
 import { reviewRoutes } from "./routes/reviews.ts";
@@ -35,6 +36,7 @@ export function createApp({ db, token }: AppOptions) {
   app.route("/extractions", extractionRoutes(db));
   app.route("/sightings", sightingRoutes(db));
   app.route("/drafts", draftRoutes(db));
+  app.route("/in-progress", inProgressRoutes(db));
   app.route("/done", doneRoutes(db));
 
   app.notFound((c) => c.json({ error: "not found" }, 404));

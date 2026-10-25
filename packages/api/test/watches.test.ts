@@ -57,6 +57,19 @@ describe("watches", () => {
     expect(await client.watches.list()).toHaveLength(1);
   });
 
+  it("gives each run of a watch its session, or null before the runner starts one", async () => {
+    const { client } = setup();
+    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    await client.runs.update(run.id, { status: "done" });
+    const dev = await client.runs.create({ watchId: watch.id, kind: "implementation" });
+    const session = await client.sessions.create({ issue: "WT-1", kind: "implementation", summary: "Writing the tests" });
+    await client.runs.update(dev.id, { status: "running", sessionId: session.id });
+    expect((await client.watches.get(watch.id)).runs.map((r) => r.session)).toEqual([
+      null,
+      { id: session.id, status: "running", summary: "Writing the tests", lastHeartbeatAt: session.lastHeartbeatAt },
+    ]);
+  });
+
   it("gets a watch with its runs, oldest first, and lists watches by issue, newest first", async () => {
     const { client } = setup();
     const first = await client.watches.create({ issue: "WT-1" });

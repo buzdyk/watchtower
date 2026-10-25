@@ -312,9 +312,15 @@ export const CreateWatch = z
     path: ["prompt"],
   });
 
+// The session of a run, as the web app shows it on the card of the run.
+export const RunSession = Session.pick({ id: true, status: true, summary: true, lastHeartbeatAt: true });
+
+// A run and its session. Null: the runner did not start a session for the run yet, or never did.
+export const RunWithSession = Run.extend({ session: RunSession.nullable() });
+
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
-  runs: z.array(Run),
+  runs: z.array(RunWithSession),
   // True while a user message waits for the agent, also for a new run when the latest run did not start.
   // Mark done waits for the reply.
   messageWaits: z.boolean(),
@@ -374,6 +380,29 @@ export const UpsertIssues = z.array(UpsertIssue);
 // Where the sync continues: the highest stored updatedAt, and the keys of the issues with that
 // updatedAt. Null and no keys when no issue is stored.
 export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(IssueKey) });
+
+// --- In progress -------------------------------------------------------------
+
+// A row of the In progress list: a watch that is not done, and the facts that tell the user what it is
+// and what it waits for.
+export const InProgressWatch = Watch.extend({
+  // The title and the Linear status of the issue, from the synced issues. Null for a watch without an
+  // issue, or when the store has no row for the issue.
+  issueTitle: z.string().nullable(),
+  issueStatus: z.string().nullable(),
+  // The prompt of the first run. A watch without an issue has no other title.
+  prompt: z.string(),
+  runCount: z.number().int().nonnegative(),
+  // The newest run and its session. Null for a watch with no run.
+  latestRun: RunWithSession.nullable(),
+  // The pull request of the newest run that has one.
+  prUrl: z.string().url().nullable(),
+  // The open questions of the sessions of the runs of the watch.
+  openQuestions: z.number().int().nonnegative(),
+  unfiledExtractions: z.number().int().nonnegative(),
+  // True while a user message waits for the agent.
+  messageWaits: z.boolean(),
+});
 
 // --- Done --------------------------------------------------------------------
 
@@ -629,6 +658,9 @@ export type WakeupReason = z.infer<typeof WakeupReason>;
 export type Watch = z.infer<typeof Watch>;
 export type CreateWatch = z.input<typeof CreateWatch>;
 export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
+export type RunSession = z.infer<typeof RunSession>;
+export type RunWithSession = z.infer<typeof RunWithSession>;
+export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type StartedWatch = z.infer<typeof StartedWatch>;
 export type Run = z.infer<typeof Run>;
 export type RunKind = z.infer<typeof RunKind>;
