@@ -12,8 +12,6 @@ import {
   type Question,
   type Run,
   type RunKind,
-  type Session,
-  type SessionKind,
   type Wakeup,
 } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
@@ -47,10 +45,10 @@ export type RunnerDeps = {
   worktrees: WorktreePort;
   // The branch that implementation PRs go into.
   prBase?: string;
-  // The runner env. Sessions get it without the secrets.
+  // The runner env. Agents get it without the secrets.
   env?: NodeJS.ProcessEnv;
-  // Gives each session the read tools of the Linear MCP server, through a proxy in the runner.
-  // The token stays in the runner process. A session gets neither the token nor the remote server.
+  // Gives each agent the read tools of the Linear MCP server, through a proxy in the runner.
+  // The token stays in the runner process. An agent gets neither the token nor the remote server.
   linearToken?: string;
   linearMcp?: typeof createLinearMcp;
   // The most runs in progress at a time.
@@ -74,20 +72,17 @@ export type RunnerDeps = {
 };
 
 export type StartInput = {
-  // Null: a session in a watch without an issue.
-  issue: string | null;
-  kind: SessionKind;
+  // The kind of the run. A run without a kind gets it from the Linear status of its issue.
+  kind: RunKind;
   prompt: string;
   cwd: string;
-  // The run that asked for the session. A scoping run has no worktree and no branch.
-  run?: SessionRun;
-  // A scoping session on an issue opens the draft of the epic with these members: the issue first,
+  // A scoping run has no worktree and no branch.
+  branch: string | null;
+  worktree: string | null;
+  // A scoping run on an issue opens the draft of the epic with these members: the issue first,
   // then its children.
   epic?: EpicMember[];
 };
-
-// What the runner knows about the run of a session.
-type SessionRun = { id: string; branch: string | null; worktree: string | null };
 
 export type Outcome = "done" | "waiting" | "failed";
 
@@ -95,7 +90,7 @@ const SERVER = "watchtower";
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
 const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 
-const KIND_FOR_STATUS: Record<string, RunKind> = {
+const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",
   Todo: "implementation",
 };
@@ -125,13 +120,13 @@ export function createRunner({
   const controllers = new Set<AbortController>();
   // Issue key (or watch ID, in a watch without an issue) to the work on its run. One run for each at a time.
   const working = new Map<string, Promise<void>>();
-  // Session ID to its run, for the runs this process started or looked up.
-  const sessionRuns = new Map<string, SessionRun>();
   // Wakeup ID to the filing of its extraction. One filing for each wakeup at a time.
   const filing = new Map<string, Promise<void>>();
   // Wakeup ID to the time of the first failed try to file its extraction.
   const fileFailures = new Map<string, number>();
-  // One connection to the Linear MCP server for all the sessions.
+  // IDs of the answer wakeups whose run cannot run now: another run is active. The runner logged them.
+  const blocked = new Set<string>();
+  // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
   const issueSync = createSync({ client, linear });
   // stop() aborts it, so that the sync does not wait for Linear.
@@ -143,37 +138,27 @@ export function createRunner({
   let hinting: Promise<void> | undefined;
   let lastHintAt = -Infinity;
 
-  async function startSession({ issue, kind, prompt, cwd, run: r, epic }: StartInput): Promise<Outcome> {
-    const session = await client.sessions.create({ issue, kind, worktree: cwd });
-    // The session is active before the run gets it. The API then makes a chat-reply wakeup for each
-    // message that the user sent while the run started, and a poll gives it to the agent only after the
-    // first turn.
-    return exclusive(session.id, async () => {
-      try {
-        if (r) {
-          await client.runs.update(r.id, { sessionId: session.id, worktree: r.worktree, branch: r.branch });
-          sessionRuns.set(session.id, r);
-        }
-        if (issue && epic) await client.drafts.open(issue, { sessionId: session.id, members: epic });
-      } catch (err) {
-        // The session does not start.
-        await client.sessions
-          .update(session.id, { status: "failed", summary: message(err) })
-          .catch((e) => log(`session ${session.id}: ${e}`));
-        throw err;
-      }
-      return run(session, prompt, cwd);
+  // Starts the agent of a claimed run. The first heartbeat tells the API that the agent starts: it then
+  // makes a chat-reply wakeup for each message that the user sent while the run started, and a poll
+  // gives it to the agent only after the first turn, since the run is active.
+  async function startRun(claimed: Run, { kind, prompt, cwd, branch, worktree, epic }: StartInput): Promise<Outcome> {
+    return exclusive(claimed.id, async () => {
+      await client.runs.update(claimed.id, { worktree, branch });
+      await client.runs.heartbeat(claimed.id);
+      const r: Run = { ...claimed, kind, worktree, branch };
+      if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
+      return run(r, prompt, cwd);
     });
   }
 
   async function work(r: Run): Promise<void> {
     try {
+      if (r.kind === "review") throw new Error("The runner does not start a review run.");
       if (!r.issue) {
         // A watch without an issue: a scoping run on the prompt of the user, in the repo root.
         if (r.kind === "implementation") throw new Error("An implementation run needs a watch with an issue.");
-        const run = { id: r.id, branch: null, worktree: null };
         const prompt = watchScopingPrompt(r.prompt);
-        await startSession({ issue: null, kind: "scoping", prompt, cwd: worktrees.root, run });
+        await startRun(r, { kind: "scoping", prompt, cwd: worktrees.root, branch: null, worktree: null });
         return;
       }
       const issue = await linear.getIssue(r.issue);
@@ -187,33 +172,30 @@ export function createRunner({
         // The epic: the issue and its children, one level. A child is an epic without children.
         const [children, { answered, open }] = await Promise.all([
           linear.children(issue.key),
-          questionsWithoutSession(issue.key),
+          questionsWithoutRun(issue.key),
         ]);
         const prompt = withUserMessage(issuePrompt(kind, issue, { children, answers: answered, open }), r.prompt);
         const epic = [issue, ...children].map((i) => ({ key: i.key, updatedAt: i.updatedAt }));
-        const cwd = worktrees.root;
-        const run = { id: r.id, branch: null, worktree: null };
-        await startSession({ issue: issue.key, kind, prompt, cwd, run, epic });
+        await startRun(r, { kind, prompt, cwd: worktrees.root, branch: null, worktree: null, epic });
         return;
       }
       const prompt = withUserMessage(issuePrompt(kind, issue), r.prompt);
       const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
       if (issue.status !== "In Progress") await linear.setStatus(issue.key, "In Progress");
-      const run = { id: r.id, branch: issue.branch, worktree: cwd };
-      await startSession({ issue: issue.key, kind, prompt, cwd, run });
+      await startRun(r, { kind, prompt, cwd, branch: issue.branch, worktree: cwd });
     } catch (err) {
       await client.runs.update(r.id, { status: "failed", error: message(err) });
     }
   }
 
-  // The answered and open questions of the issue that no session asked, oldest first.
-  async function questionsWithoutSession(issue: string): Promise<{ answered: Question[]; open: Question[] }> {
+  // The answered and open questions of the issue that no run asked, oldest first.
+  async function questionsWithoutRun(issue: string): Promise<{ answered: Question[]; open: Question[] }> {
     const [answered, open] = await Promise.all([
       client.questions.list({ status: "answered", issue }),
       client.questions.list({ status: "open", issue }),
     ]);
-    const withoutSession = (list: Question[]) => list.filter((q) => q.sessionId === null).reverse();
-    return { answered: withoutSession(answered), open: withoutSession(open) };
+    const withoutRun = (list: Question[]) => list.filter((q) => q.runId === null).reverse();
+    return { answered: withoutRun(answered), open: withoutRun(open) };
   }
 
   async function claim(): Promise<void> {
@@ -235,29 +217,10 @@ export function createRunner({
     }
   }
 
-  // Sets the run of the session to the outcome. A waiting session keeps its run running.
-  async function endRun(sessionId: string, outcome: Outcome, error: string | null): Promise<void> {
-    if (outcome === "waiting") return;
-    const r = await runOf(sessionId);
-    if (!r) return;
-    await client.runs.update(r.id, outcome === "done" ? { status: "done" } : { status: "failed", error });
-    sessionRuns.delete(sessionId);
-  }
-
-  async function runOf(sessionId: string): Promise<SessionRun | undefined> {
-    const known = sessionRuns.get(sessionId);
-    if (known) return known;
-    const found = (await client.runs.list()).find((r) => r.sessionId === sessionId && r.status === "running");
-    if (!found) return undefined;
-    const r = { id: found.id, branch: found.branch, worktree: found.worktree };
-    sessionRuns.set(sessionId, r);
-    return r;
-  }
-
-  // The issue tools need an implementation session with a run, a branch and a worktree.
-  function workFor(session: Session, r: SessionRun | undefined): Parameters<typeof toolset>[0]["work"] {
-    if (session.kind !== "implementation") return undefined;
-    if (!r?.branch || !r.worktree) return undefined;
+  // The issue tools need an implementation run with a branch and a worktree.
+  function workFor(r: Run): Parameters<typeof toolset>[0]["work"] {
+    if (r.kind !== "implementation") return undefined;
+    if (!r.branch || !r.worktree) return undefined;
     return {
       run: { id: r.id, branch: r.branch, worktree: r.worktree },
       linear,
@@ -266,7 +229,7 @@ export function createRunner({
     };
   }
 
-  // Files the extraction to Linear: a new issue in Backlog, with no model call. No session resumes.
+  // Files the extraction to Linear: a new issue in Backlog, with no model call. No run resumes.
   async function fileExtraction(wakeup: Wakeup): Promise<void> {
     const extraction = await client.extractions.get(wakeup.refId);
     // A filed extraction: the runner stopped after the link and before the ack.
@@ -326,64 +289,68 @@ export function createRunner({
     return true;
   }
 
+  // Resumes the run of the wakeup with its Agent SDK session ID. A done or failed run runs again: the
+  // same run, not a new one.
   async function resume(wakeup: Wakeup): Promise<Outcome> {
-    const session = await client.sessions.get(wakeup.sessionId);
-    if (!session.sdkSessionId) {
+    const found = await client.runs.get(wakeup.runId);
+    // A run from before the kind was stored: an implementation run has a branch.
+    const r = { ...found, kind: found.kind ?? (found.branch ? "implementation" : "scoping") } satisfies Run;
+    if (!r.sdkSessionId) {
       await client.wakeups.ack(wakeup.id);
-      // The session has no Agent SDK session ID. A chat message does not change its status or its summary.
+      // The run has no Agent SDK session ID. A chat message does not change its status or its error.
       if (wakeup.reason === "chat-reply") return "failed";
-      await client.sessions.update(session.id, {
-        status: "failed",
-        summary: "No Agent SDK session to resume.",
-      });
+      await client.runs.update(r.id, { status: "failed", error: "No Agent SDK session to resume." });
       return "failed";
     }
-    // A chat message to a session that waits for an answer: after the turn, the session waits for the
-    // answer again, and its run keeps running. A waiting session can have an answer whose wakeup is not
-    // done yet. A running session can have an open question: the runner can stop after the status update
-    // and before the ack.
+    // A chat message to a run that waits for an answer: after the turn, the run waits for the answer
+    // again. A waiting run can have an answer whose wakeup is not done yet. A running run can have an
+    // open question: the runner can stop after the status update and before the ack.
     const keepWaiting =
       wakeup.reason === "chat-reply" &&
-      (session.status === "waiting" ||
-        (await client.questions.list({ sessionId: session.id, status: "open" })).length > 0);
+      (r.status === "waiting" || (await client.questions.list({ runId: r.id, status: "open" })).length > 0);
     let prompt: string;
     if (wakeup.reason === "chat-reply") {
-      const reply = await chatReply(session.id, wakeup, keepWaiting);
-      if (!reply) return "done";
-      prompt = reply;
+      const text = (await client.watches.messages(r.watchId)).find((m) => m.id === wakeup.refId)?.text;
+      if (text === undefined) throw new Error(`No message ${wakeup.refId} in watch ${r.watchId}.`);
+      prompt = chatReplyPrompt(text, keepWaiting);
     } else {
       prompt = await resumePrompt(client, wakeup);
     }
-    await client.sessions.update(session.id, { status: "running" });
-    const cwd = session.worktree ?? process.cwd();
+    // The run runs again for the turn, so the page shows the agent at work. 409 when the watch is done or
+    // another run of it is active: the run stays as it is, and the agent does not resume.
+    if (r.status !== "running") {
+      try {
+        await client.runs.update(r.id, { status: "running", error: null });
+      } catch (err) {
+        if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
+        // The runner drops a chat message. A done watch never lets the run run again, so the runner
+        // drops an answer too.
+        if (wakeup.reason === "chat-reply" || (await client.watches.get(r.watchId)).doneAt !== null) {
+          log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} does not resume.`);
+          await client.wakeups.ack(wakeup.id);
+          blocked.delete(wakeup.id);
+          return "done";
+        }
+        // The wakeup of an answer stays pending: a later poll resumes the run when the other run ends.
+        // One log line for each wakeup, not one for each poll.
+        if (!blocked.has(wakeup.id)) {
+          blocked.add(wakeup.id);
+          log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} resumes when the other run ends.`);
+        }
+        return "done";
+      }
+    }
+    blocked.delete(wakeup.id);
+    // A chat turn on a failed implementation run that opens no PR and does not hand back leaves the run
+    // failed, with its earlier error.
+    const failed = wakeup.reason === "chat-reply" && r.status === "failed" ? { error: r.error } : undefined;
+    const cwd = r.worktree ?? worktrees.root;
     const onStart = async () => {
       await client.wakeups.ack(wakeup.id);
       // After the ack, so that a resume that runs again does not log the answer again.
       if (wakeup.reason === "question-answered") await logAnswer(wakeup.refId);
     };
-    return run(session, prompt, cwd, session.sdkSessionId, onStart, keepWaiting, wakeup.reason === "chat-reply");
-  }
-
-  // The prompt for a user message in the chat of the watch. The run of the session can be done or failed:
-  // it runs again for the turn, so the page shows the agent at work. Null when the watch is done or
-  // another run of it is active: the API then keeps the run as it is, and no session resumes.
-  async function chatReply(sessionId: string, wakeup: Wakeup, questionOpen: boolean): Promise<string | null> {
-    const found = (await client.runs.list()).find((r) => r.sessionId === sessionId);
-    if (!found) throw new Error(`No run for session ${sessionId}.`);
-    const text = (await client.watches.messages(found.watchId)).find((m) => m.id === wakeup.refId)?.text;
-    if (text === undefined) throw new Error(`No message ${wakeup.refId} in watch ${found.watchId}.`);
-    if (found.status !== "running") {
-      try {
-        await client.runs.update(found.id, { status: "running", error: null });
-      } catch (err) {
-        if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
-        log(`chat reply ${wakeup.refId}: ${err.message}. No session resumes.`);
-        await client.wakeups.ack(wakeup.id);
-        return null;
-      }
-    }
-    sessionRuns.set(sessionId, { id: found.id, branch: found.branch, worktree: found.worktree });
-    return chatReplyPrompt(text, questionOpen);
+    return run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, wakeup.reason === "chat-reply", failed);
   }
 
   async function logAnswer(questionId: string): Promise<void> {
@@ -395,44 +362,49 @@ export function createRunner({
     }
   }
 
+  // A turn of the agent, then the run ends done or failed, or waits. A run that asked a question is
+  // waiting already: the API set it.
   async function run(
-    session: Session,
+    r: Run,
     prompt: string,
     cwd: string,
-    resumeId?: string,
+    resumeId?: string | null,
     onStart?: () => Promise<unknown>,
     keepWaiting = false,
     chat = false,
+    failed?: { error: string | null },
   ): Promise<Outcome> {
-    const outcome = await turn(session, prompt, cwd, resumeId, onStart, keepWaiting, chat);
-    await endRun(session.id, outcome.outcome, outcome.error).catch((err) =>
-      log(`end run of session ${session.id}: ${err}`),
-    );
-    return outcome.outcome;
+    const { outcome, error, asked } = await turn(r, prompt, cwd, resumeId, onStart, keepWaiting, chat, failed);
+    if (!asked) {
+      const update = outcome === "failed" ? { status: outcome, error } : { status: outcome };
+      await client.runs.update(r.id, update).catch((err) => log(`end run ${r.id}: ${err}`));
+    }
+    return outcome;
   }
 
   async function turn(
-    session: Session,
+    r: Run,
     prompt: string,
     cwd: string,
-    resumeId?: string,
+    resumeId?: string | null,
     onStart?: () => Promise<unknown>,
-    // True for a chat turn of a session that waits for an answer. The turn leaves the session waiting, also when it fails.
+    // True for a chat turn of a run that waits for an answer. The turn leaves the run waiting, also when it fails.
     keepWaiting = false,
-    // True for a turn on a chat message. A chat turn on a session that handed back must not need a PR.
+    // True for a turn on a chat message. A chat turn on a run that handed back must not need a PR.
     chat = false,
-  ): Promise<{ outcome: Outcome; error: string | null }> {
-    const r = await runOf(session.id);
-    const scoping = session.kind === "scoping";
+    // The error of the run before a chat turn on a failed run. Undefined when the run was not failed.
+    failed?: { error: string | null },
+  ): Promise<{ outcome: Outcome; error: string | null; asked: boolean }> {
+    const scoping = r.kind === "scoping";
     const tools = toolset({
       client,
-      sessionId: session.id,
-      issue: session.issue,
+      runId: r.id,
+      issue: r.issue,
       linear,
-      work: workFor(session, r),
+      work: workFor(r),
       mask: (text) => masked(text, env),
       // A scoping run in a watch without an issue has no draft. Each query call is a new turn.
-      ...(scoping && session.issue ? { scoping: { turn: randomUUID() } } : {}),
+      ...(scoping && r.issue ? { scoping: { turn: randomUUID() } } : {}),
     });
     const abortController = new AbortController();
     controllers.add(abortController);
@@ -442,18 +414,19 @@ export function createRunner({
       tools.handedBack() ? { continue: false, stopReason: "Handed back to Scoping." } : {};
 
     // Before the Linear proxy, so that a slow Linear MCP server does not stop the heartbeats.
-    const beat = setInterval(() => {
-      client.sessions.heartbeat(session.id).catch((err) => log(`heartbeat ${session.id}: ${err}`));
-    }, heartbeatMs);
+    const heartbeat = () => client.runs.heartbeat(r.id).catch((err) => log(`heartbeat ${r.id}: ${err}`));
+    const beat = setInterval(heartbeat, heartbeatMs);
+    // A resume beats at once, so the page does not show the beat from before the pause.
+    if (resumeId) void heartbeat();
 
-    let sdkSessionId = session.sdkSessionId;
+    let sdkSessionId = r.sdkSessionId;
     let error: string | null = null;
     try {
-      const implementing = session.kind === "implementation";
-      // Without the proxy, the session runs without Linear: no server, no allow rule and no prompt lines.
+      const implementing = r.kind === "implementation";
+      // Without the proxy, the agent runs without Linear: no server, no allow rule and no prompt lines.
       const linearServer = linearRemote
         ? await linearProxy(linearRemote).catch((err) => {
-            log(`Linear MCP for session ${session.id}: ${err}. The session runs without Linear.`);
+            log(`Linear MCP for run ${r.id}: ${err}. The agent runs without Linear.`);
             return undefined;
           })
         : undefined;
@@ -481,9 +454,9 @@ export function createRunner({
               allowDangerouslySkipPermissions: true,
             }
           : {}),
-        // A scoping session reads the repo and writes only to Watch Tower.
+        // A scoping agent reads the repo and writes only to Watch Tower.
         ...(scoping ? { tools: BASE_TOOLS } : {}),
-        systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(withLinear, session.issue !== null) },
+        systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(withLinear, r.issue !== null) },
         hooks: {
           PreToolUse: [{ hooks: [pushGate(cwd)] }],
           PostToolUse: [
@@ -500,16 +473,12 @@ export function createRunner({
         if (message.type === "system" && message.subtype === "init") {
           if (message.session_id !== sdkSessionId) {
             sdkSessionId = message.session_id;
-            await client.sessions.update(session.id, { sdkSessionId });
+            await client.runs.update(r.id, { sdkSessionId });
           }
         } else if (message.type === "assistant") {
           const text = masked(assistantText(message), env);
-          // The chat is the chat of the watch of the run. A session without a run has no chat.
-          if (text && r) {
-            await client.runs
-              .addMessage(r.id, { text })
-              .catch((err) => log(`message ${session.id}: ${err}`));
-          }
+          // The chat is the chat of the watch of the run.
+          if (text) await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
         } else if (message.type === "result") {
           const failed = resultError(message);
           error = failed === null ? null : masked(failed, env);
@@ -522,40 +491,38 @@ export function createRunner({
       controllers.delete(abortController);
     }
 
-    if (tools.asked() && !abortController.signal.aborted) return { outcome: "waiting", error: null };
-    // The question of the agent is still open, so the session waits for its answer again, also after a
-    // failed chat turn: the answer resumes it in its run. The draft is not complete. A hand back ends the session.
+    if (tools.asked() && !abortController.signal.aborted) return { outcome: "waiting", error: null, asked: true };
+    // The question of the agent is still open, so the run waits for its answer again, also after a
+    // failed chat turn: the answer resumes it. The draft is not complete. A hand back ends the run.
     if (keepWaiting && !tools.handedBack()) {
       if (error) {
-        log(`chat turn of session ${session.id}: ${error}. The session waits for its answer again.`);
+        log(`chat turn of run ${r.id}: ${error}. The run waits for its answer again.`);
         // The user sees in the chat that the agent did not reply.
-        if (r) {
-          const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}. It still waits for your answer.`, env);
-          await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${session.id}: ${err}`));
-        }
+        const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}. It still waits for your answer.`, env);
+        await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
       }
-      await client.sessions.update(session.id, { status: "waiting" });
-      return { outcome: "waiting", error: null };
+      return { outcome: "waiting", error: null, asked: false };
     }
-    // An implementation session ends with a PR or a hand back. An earlier turn can have opened the PR.
-    if (!error && session.kind === "implementation" && r && !tools.handedBack()) error = await missingPr(r, tools, chat);
-    if (error && !tools.handedBack()) {
-      await client.sessions.update(session.id, { status: "failed", summary: error });
-      return { outcome: "failed", error };
+    // The chat turn did not fix the failed run: it opened no PR and did not hand back. A failed open_pr
+    // call gives its own error below.
+    if (failed && r.kind === "implementation" && !tools.handedBack() && !tools.pr()) {
+      return { outcome: "failed", error: failed.error, asked: false };
     }
+    // An implementation run ends with a PR or a hand back. An earlier turn can have opened the PR.
+    if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, chat);
+    if (error && !tools.handedBack()) return { outcome: "failed", error, asked: false };
     // The issue stays in Scoping. The publish writes the draft to Linear (WT-77).
-    if (scoping && session.issue) {
+    if (scoping && r.issue) {
       await client.drafts
-        .complete(session.issue, { sessionId: session.id })
-        .catch((err) => log(`complete draft ${session.issue}: ${err}`));
+        .complete(r.issue, { runId: r.id })
+        .catch((err) => log(`complete draft ${r.issue}: ${err}`));
     }
-    await client.sessions.update(session.id, { status: "done" });
-    return { outcome: "done", error: null };
+    return { outcome: "done", error: null, asked: false };
   }
 
-  // Null when the run has a PR. Else the error of the last open_pr call, or that the session ended without a PR.
-  // A chat turn that did not call open_pr needs no PR: the session can have handed back in an earlier turn.
-  async function missingPr(r: SessionRun, tools: Toolset, chat: boolean): Promise<string | null> {
+  // Null when the run has a PR. Else the error of the last open_pr call, or that the agent ended without a PR.
+  // A chat turn that did not call open_pr needs no PR: the agent can have handed back in an earlier turn.
+  async function missingPr(r: Run, tools: Toolset, chat: boolean): Promise<string | null> {
     const pr = tools.pr();
     if (pr && "url" in pr) return null;
     if (!pr && chat) return null;
@@ -563,15 +530,16 @@ export function createRunner({
     try {
       prUrl = (await client.runs.get(r.id)).prUrl;
     } catch (err) {
-      return masked(`The session ended, and the runner could not read the PR of the run: ${message(err)}`, env);
+      return masked(`The agent ended, and the runner could not read the PR of the run: ${message(err)}`, env);
     }
     if (prUrl) return null;
-    return pr ? masked(pr.error, env) : "The session ended without a PR.";
+    return pr ? masked(pr.error, env) : "The agent ended without a PR.";
   }
 
-  function exclusive(sessionId: string, task: () => Promise<Outcome>): Promise<Outcome> {
-    const running = task().finally(() => active.delete(sessionId));
-    active.set(sessionId, running);
+  // One agent for each run at a time.
+  function exclusive(runId: string, task: () => Promise<Outcome>): Promise<Outcome> {
+    const running = task().finally(() => active.delete(runId));
+    active.set(runId, running);
     return running;
   }
 
@@ -581,6 +549,7 @@ export function createRunner({
     // A wakeup that is not pending and has no filing in progress needs no failure time.
     const ids = new Set(pending.map((w) => w.id));
     for (const id of fileFailures.keys()) if (!ids.has(id) && !filing.has(id)) fileFailures.delete(id);
+    for (const id of blocked) if (!ids.has(id)) blocked.delete(id);
     for (const wakeup of pending) {
       if (wakeup.reason === "file-extraction") {
         if (filing.has(wakeup.id)) continue;
@@ -591,10 +560,8 @@ export function createRunner({
         filing.set(wakeup.id, task);
         continue;
       }
-      if (active.has(wakeup.sessionId)) continue;
-      exclusive(wakeup.sessionId, () => resume(wakeup)).catch((err) =>
-        log(`resume ${wakeup.sessionId}: ${err}`),
-      );
+      if (active.has(wakeup.runId)) continue;
+      exclusive(wakeup.runId, () => resume(wakeup)).catch((err) => log(`resume ${wakeup.runId}: ${err}`));
     }
   }
 
@@ -646,7 +613,7 @@ export function createRunner({
     await Promise.all([idle(), syncing, hinting]);
   }
 
-  return { startSession, poll, claim, serve, idle, stop };
+  return { startRun, poll, claim, serve, idle, stop };
 }
 
 function resultError(message: Extract<SDKMessage, { type: "result" }>): string | null {

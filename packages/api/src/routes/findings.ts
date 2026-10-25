@@ -5,7 +5,7 @@ import { CreateFindingAnswer, type Finding, type FindingAnswer } from "@watchtow
 import type { Db, Store } from "../db/index.ts";
 import { findingAnswers, findings, reviews } from "../db/schema.ts";
 import { notFound, now, readBody } from "../http.ts";
-import { requireSession } from "./sessions.ts";
+import { requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
 
 type Row = typeof findings.$inferSelect;
@@ -50,7 +50,7 @@ export function findingRoutes(db: Db) {
       const input = await readBody(c, CreateFindingAnswer);
       const finding = db.transaction((tx) => {
         const before = requireFinding(tx, c.req.param("id"));
-        requireSession(tx, input.authorSessionId);
+        requireRun(tx, input.authorRunId);
         tx.insert(findingAnswers)
           .values({ id: randomUUID(), findingId: before.id, ...input, createdAt: now() })
           .run();
@@ -78,5 +78,5 @@ function wakeIfReviewAnswered(store: Store, reviewId: string) {
   if (open) return;
   const review = store.select().from(reviews).where(eq(reviews.id, reviewId)).get();
   if (!review) throw notFound("review");
-  addWakeup(store, { reason: "review-answered", sessionId: review.reviewerSessionId, refId: review.id });
+  addWakeup(store, { reason: "review-answered", runId: review.reviewerRunId, refId: review.id });
 }

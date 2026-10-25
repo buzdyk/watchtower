@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { questionInput, sessionInput, setup } from "./helpers.ts";
+import { agentRun, questionInput, setup } from "./helpers.ts";
 
 describe("wakeups", () => {
   it("lists pending wakeups oldest first and drops acked ones", async () => {
-    const { call } = setup();
-    const session = (await call("POST", "/sessions", sessionInput)).body;
-    const q1 = (await call("POST", "/questions", questionInput(session.id))).body;
-    const q2 = (await call("POST", "/questions", questionInput(session.id))).body;
+    const { call, client } = setup();
+    const run = await agentRun(client);
+    const q1 = (await call("POST", "/questions", questionInput(run.id))).body;
+    const q2 = (await call("POST", "/questions", questionInput(run.id))).body;
     await call("POST", `/questions/${q1.id}/answer`, { optionKey: "a" });
     await call("POST", `/questions/${q2.id}/answer`, { optionKey: "b" });
 

@@ -3,13 +3,13 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { AnswerQuestion, CreateQuestion, Question, RecordDecision } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { questions, sessions } from "../db/schema.ts";
+import { questions, runs } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
-import { requireSession } from "./sessions.ts";
+import { requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
-import { reopenForSession } from "./watches.ts";
+import { reopenForRun } from "./watches.ts";
 
-const ListQuery = Question.pick({ status: true, issue: true, sessionId: true }).partial();
+const ListQuery = Question.pick({ status: true, issue: true, runId: true }).partial();
 
 type Row = typeof questions.$inferSelect;
 
@@ -42,13 +42,15 @@ export function questionRoutes(db: Db) {
         const before = sentBefore(tx, input.toolCallId);
         if (before) return { row: before, repeat: true };
         const at = now();
-        if (input.sessionId !== null) {
-          requireSession(tx, input.sessionId);
-          tx.update(sessions)
+        if (input.runId !== null) {
+          const run = requireRun(tx, input.runId);
+          // Only a running run waits: the agent asks during a turn. An ended run stays as it is, so that it
+          // does not become active next to another active run of its issue.
+          tx.update(runs)
             .set({ status: "waiting", updatedAt: at })
-            .where(eq(sessions.id, input.sessionId))
+            .where(and(eq(runs.id, run.id), eq(runs.status, "running")))
             .run();
-          reopenForSession(tx, input.sessionId);
+          reopenForRun(tx, run);
         }
         const inserted = tx
           .insert(questions)
@@ -59,13 +61,13 @@ export function questionRoutes(db: Db) {
       });
       return c.json(toQuestion(row), repeat ? 200 : 201);
     })
-    // The session goes on, so its status stays and no wakeup is made.
+    // The run goes on, so its status stays and no wakeup is made.
     .post("/decisions", async (c) => {
       const { pick, reason, ...input } = await readBody(c, RecordDecision);
       const { row, repeat } = db.transaction((tx) => {
         const before = sentBefore(tx, input.toolCallId);
         if (before) return { row: before, repeat: true };
-        requireSession(tx, input.sessionId);
+        requireRun(tx, input.runId);
         const at = now();
         const inserted = tx
           .insert(questions)
@@ -87,7 +89,7 @@ export function questionRoutes(db: Db) {
       return c.json(toQuestion(row), repeat ? 200 : 201);
     })
     .get("/", (c) => {
-      const { status, issue, sessionId } = validate(ListQuery, c.req.query());
+      const { status, issue, runId } = validate(ListQuery, c.req.query());
       const rows = db
         .select()
         .from(questions)
@@ -95,7 +97,7 @@ export function questionRoutes(db: Db) {
           and(
             status ? eq(questions.status, status) : undefined,
             issue ? eq(questions.issue, issue) : undefined,
-            sessionId ? eq(questions.sessionId, sessionId) : undefined,
+            runId ? eq(questions.runId, runId) : undefined,
           ),
         )
         .orderBy(desc(questions.createdAt), desc(sql`rowid`))
@@ -126,9 +128,9 @@ export function questionRoutes(db: Db) {
           .where(eq(questions.id, question.id))
           .returning()
           .get();
-        // A question without a session has no session to resume. The next scoping session reads the answer.
-        if (question.sessionId !== null) {
-          addWakeup(tx, { reason: "question-answered", sessionId: question.sessionId, refId: question.id });
+        // A question without a run has no run to resume. The next scoping run reads the answer.
+        if (question.runId !== null) {
+          addWakeup(tx, { reason: "question-answered", runId: question.runId, refId: question.id });
         }
         return updated;
       });

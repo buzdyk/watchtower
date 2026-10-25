@@ -1,4 +1,4 @@
-import { createClient, type Client, type UpsertIssue } from "@watchtower/contract";
+import { createClient, type Client, type Run, type UpsertIssue } from "@watchtower/contract";
 import { createApp } from "../src/app.ts";
 import { openDb } from "../src/db/index.ts";
 
@@ -29,10 +29,16 @@ export function setup({ token = TOKEN }: { token?: string } = {}) {
   return { app, db, call, client };
 }
 
-export const sessionInput = { issue: "WT-1", kind: "implementation" } as const;
+// A run whose agent started: running, with a heartbeat. An issue has one active run at a time, so two
+// active runs need two issues. Null: a run in a watch without an issue.
+export async function agentRun(client: Client, issue: string | null = "WT-1"): Promise<Run> {
+  const { run } = await client.watches.create(issue ? { issue } : { prompt: "Look into the logs" });
+  await client.runs.update(run.id, { status: "running" });
+  return client.runs.heartbeat(run.id);
+}
 
-export const questionInput = (sessionId: string) => ({
-  sessionId,
+export const questionInput = (runId: string | null) => ({
+  runId,
   issue: "WT-1",
   question: "Which store?",
   options: [
@@ -42,11 +48,11 @@ export const questionInput = (sessionId: string) => ({
   recommendation: "a",
 });
 
-export const reviewInput = (reviewerSessionId: string) => ({
+export const reviewInput = (reviewerRunId: string) => ({
   repo: "buzdyk/rental-ledger",
   pr: 7,
   headSha: "abc1234",
-  reviewerSessionId,
+  reviewerRunId,
 });
 
 export const findingInput = (label: string) => ({
@@ -58,10 +64,10 @@ export const findingInput = (label: string) => ({
   fix: "Fix it.",
 });
 
-export const answerInput = (authorSessionId: string) => ({
+export const answerInput = (authorRunId: string) => ({
   triage: "answer",
   body: "This is intended.",
-  authorSessionId,
+  authorRunId,
 });
 
 // Starts a watch on the issue and returns its first run.

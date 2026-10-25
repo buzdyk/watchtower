@@ -7,7 +7,7 @@ import {
   Watch,
   type Extraction,
   type Message,
-  type RunKind,
+  type StartKind,
   type StartedWatch,
   type WatchWithRuns,
 } from "@watchtower/contract";
@@ -16,7 +16,7 @@ import { extractions, questions, runs, sightings, watches } from "../db/schema.t
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
-import { active, insertRun, withSessions } from "./runs.ts";
+import { active, insertRun } from "./runs.ts";
 
 const ListQuery = Watch.pick({ issue: true }).partial();
 
@@ -35,7 +35,7 @@ export function requireNotDone(watch: Watch) {
 // prompt as its message.
 export function startWatch(
   store: Store,
-  input: { issue: string | null; kind: RunKind; prompt: string },
+  input: { issue: string | null; kind: StartKind; prompt: string },
 ): StartedWatch {
   const at = now();
   const watch = store.insert(watches).values({ id: randomUUID(), issue: input.issue, createdAt: at }).returning().get();
@@ -50,19 +50,15 @@ export function startWatch(
   return { watch, run };
 }
 
-// A session of a done watch asked a question, so the watch is open again: the session waits for the
-// answer, and the page shows the question and Mark done. A session with no run is in no watch.
-export function reopenForSession(store: Store, sessionId: string) {
-  store
-    .update(watches)
-    .set({ doneAt: null })
-    .where(inArray(watches.id, store.select({ id: runs.watchId }).from(runs).where(eq(runs.sessionId, sessionId))))
-    .run();
+// A run of a done watch asked a question, so the watch is open again: the run waits for the answer,
+// and the page shows the question and Mark done.
+export function reopenForRun(store: Store, run: { watchId: string }) {
+  store.update(watches).set({ doneAt: null }).where(eq(watches.id, run.watchId)).run();
 }
 
 // The user ends the watch. A queued run would start after the end, so it blocks the same as a running
-// run. An open question blocks, because its answer resumes the session. A message that waits for the
-// agent blocks, because it resumes the session. An extraction that the runner files is still unfiled.
+// or waiting run. An open question blocks, because its answer resumes the run. A message that waits for
+// the agent blocks, because it resumes the run. An extraction that the runner files is still unfiled.
 // A done watch stays as it is.
 function markDone(store: Store, id: string): Watch {
   const watch = requireWatch(store, id);
@@ -72,14 +68,14 @@ function markDone(store: Store, id: string): Watch {
     .from(runs)
     .where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)))
     .get();
-  if (run) throw conflict("the watch has a queued or running run");
+  if (run) throw conflict("the watch has a queued, running or waiting run");
   const question = store
     .select({ id: questions.id })
     .from(questions)
-    .innerJoin(runs, eq(runs.sessionId, questions.sessionId))
+    .innerJoin(runs, eq(runs.id, questions.runId))
     .where(and(eq(runs.watchId, watch.id), eq(questions.status, "open")))
     .get();
-  if (question) throw conflict("a session of the watch has an open question");
+  if (question) throw conflict("a run of the watch has an open question");
   if (messageWaits(store, watch.id)) throw conflict("a message waits for the agent");
   const unfiled = store
     .select({ count: sql<number>`count(*)` })
@@ -119,7 +115,7 @@ export function watchRoutes(db: Db) {
         .all();
       return c.json({
         ...watch,
-        runs: withSessions(db, list),
+        runs: list,
         messageWaits: messageWaits(db, watch.id),
         latestRunUnstarted: latestRunUnstarted(db, watch.id),
       } satisfies WatchWithRuns);
@@ -128,7 +124,7 @@ export function watchRoutes(db: Db) {
       const watch = requireWatch(db, c.req.param("id"));
       return c.json(listMessages(db, watch.id) satisfies Message[]);
     })
-    // A done watch gets no message: no session resumes in it.
+    // A done watch gets no message: no run resumes in it.
     .post("/:id/messages", async (c) => {
       const input = await readBody(c, CreateMessage);
       const row = db.transaction((tx) => {

@@ -132,7 +132,7 @@ describe("start form", () => {
 
   it("shows the API message on a 409 and keeps the key", async () => {
     const user = userEvent.setup();
-    const message = "issue WT-12 already has a queued or running run";
+    const message = "issue WT-12 already has a queued, running or waiting run";
     renderApp(
       fakeClient({ createWatch: () => Promise.reject(new ApiRequestError(409, { error: message })) }),
       "/watches",
@@ -182,12 +182,11 @@ describe("in progress list", () => {
     expect(await screen.findByRole("heading", { name: "WT-1 watch" })).toBeInTheDocument();
   });
 
-  it("shows the newest run with its session, the run count and the pull request", async () => {
+  it("shows the newest run with its heartbeat, the run count and the pull request", async () => {
     const latestRun = run({
       kind: "implementation",
       status: "running",
-      sessionId: "s1",
-      session: { id: "s1", status: "running", summary: "Writing the tests", lastHeartbeatAt: new Date().toISOString() },
+      lastHeartbeatAt: new Date().toISOString(),
     });
     renderApp(
       fakeClient({
@@ -201,7 +200,6 @@ describe("in progress list", () => {
     expect(card).toHaveTextContent("implementation");
     expect(card).toHaveTextContent("Latest run running");
     expect(within(card).getByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
-    expect(card).toHaveTextContent("Writing the tests");
     expect(card).toHaveTextContent("3 runs");
     expect(within(card).getByRole("link", { name: "Pull request" })).toHaveAttribute(
       "href",

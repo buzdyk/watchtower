@@ -1,4 +1,4 @@
-// The runner keeps these for its own tools. A session never gets them.
+// The runner keeps these for its own tools. The agent of a run never gets them.
 export const SECRETS = ["GH_TOKEN", "GITHUB_TOKEN", "LINEAR_TOKEN", "JEV_API_TOKEN", "WATCHTOWER_TOKEN"];
 
 // The env of a Claude Code process. The Agent SDK uses it in place of process.env, not merged.

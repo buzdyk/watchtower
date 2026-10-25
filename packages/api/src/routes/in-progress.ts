@@ -4,7 +4,6 @@ import type { InProgressWatch } from "@watchtower/contract";
 import type { Db } from "../db/index.ts";
 import { extractions, issues, questions, runs, watches } from "../db/schema.ts";
 import { messageWaits } from "./messages.ts";
-import { withSessions } from "./runs.ts";
 
 export function inProgressRoutes(db: Db) {
   // The watches that are not done, newest first. Each row tells what the watch is: the title of its
@@ -28,7 +27,7 @@ export function inProgressRoutes(db: Db) {
       const asked = db
         .select({ count: sql<number>`count(*)` })
         .from(questions)
-        .innerJoin(runs, eq(runs.sessionId, questions.sessionId))
+        .innerJoin(runs, eq(runs.id, questions.runId))
         .where(and(eq(runs.watchId, watch.id), eq(questions.status, "open")))
         .get();
       const unfiled = db
@@ -42,7 +41,7 @@ export function inProgressRoutes(db: Db) {
         issueStatus,
         prompt: list[0]?.prompt ?? "",
         runCount: list.length,
-        latestRun: latest ? withSessions(db, [latest])[0]! : null,
+        latestRun: latest ?? null,
         prUrl: list.findLast((r) => r.prUrl)?.prUrl ?? null,
         openQuestions: asked?.count ?? 0,
         unfiledExtractions: unfiled?.count ?? 0,

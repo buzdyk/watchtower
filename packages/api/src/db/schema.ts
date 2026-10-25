@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, integer, primaryKey, real, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, type AnySQLiteColumn, primaryKey, real, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type {
   DraftAction,
   EpicMember,
@@ -12,8 +12,6 @@ import type {
   QuestionStatus,
   RunKind,
   RunStatus,
-  SessionKind,
-  SessionStatus,
   Severity,
   SightingStatus,
   Team,
@@ -21,30 +19,12 @@ import type {
   WakeupReason,
 } from "@watchtower/contract";
 
-export const sessions = sqliteTable(
-  "sessions",
-  {
-    id: text("id").primaryKey(),
-    // Null for a session in a watch without an issue.
-    issue: text("issue"),
-    kind: text("kind").$type<SessionKind>().notNull(),
-    status: text("status").$type<SessionStatus>().notNull(),
-    worktree: text("worktree"),
-    summary: text("summary"),
-    sdkSessionId: text("sdk_session_id"),
-    createdAt: text("created_at").notNull(),
-    updatedAt: text("updated_at").notNull(),
-    lastHeartbeatAt: text("last_heartbeat_at").notNull(),
-  },
-  (t) => [index("sessions_status_idx").on(t.status)],
-);
-
 export const questions = sqliteTable(
   "questions",
   {
     id: text("id").primaryKey(),
-    // Null for a question that was posted without a runner session.
-    sessionId: text("session_id").references(() => sessions.id),
+    // Null for a question that was posted without a run.
+    runId: text("run_id").references((): AnySQLiteColumn => runs.id),
     issue: text("issue").notNull(),
     question: text("question").notNull(),
     options: text("options", { mode: "json" }).$type<QuestionOption[]>().notNull(),
@@ -64,7 +44,7 @@ export const questions = sqliteTable(
     uniqueIndex("questions_tool_call_idx").on(t.toolCallId),
     index("questions_status_idx").on(t.status),
     index("questions_issue_idx").on(t.issue),
-    index("questions_session_idx").on(t.sessionId),
+    index("questions_run_idx").on(t.runId),
   ],
 );
 
@@ -75,9 +55,9 @@ export const reviews = sqliteTable(
     repo: text("repo").notNull(),
     pr: integer("pr").notNull(),
     headSha: text("head_sha").notNull(),
-    reviewerSessionId: text("reviewer_session_id")
+    reviewerRunId: text("reviewer_run_id")
       .notNull()
-      .references(() => sessions.id),
+      .references((): AnySQLiteColumn => runs.id),
     createdAt: text("created_at").notNull(),
   },
   (t) => [index("reviews_repo_pr_idx").on(t.repo, t.pr)],
@@ -116,9 +96,9 @@ export const findingAnswers = sqliteTable(
     fixedIn: text("fixed_in"),
     pinningTest: text("pinning_test"),
     linkedIssue: text("linked_issue"),
-    authorSessionId: text("author_session_id")
+    authorRunId: text("author_run_id")
       .notNull()
-      .references(() => sessions.id),
+      .references((): AnySQLiteColumn => runs.id),
     createdAt: text("created_at").notNull(),
   },
   (t) => [index("finding_answers_finding_idx").on(t.findingId)],
@@ -128,9 +108,9 @@ export const wakeups = sqliteTable(
   "wakeups",
   {
     id: text("id").primaryKey(),
-    sessionId: text("session_id")
+    runId: text("run_id")
       .notNull()
-      .references(() => sessions.id),
+      .references((): AnySQLiteColumn => runs.id),
     reason: text("reason").$type<WakeupReason>().notNull(),
     refId: text("ref_id").notNull(),
     createdAt: text("created_at").notNull(),
@@ -163,11 +143,14 @@ export const runs = sqliteTable(
     kind: text("kind").$type<RunKind>(),
     prompt: text("prompt").notNull().default(""),
     status: text("status").$type<RunStatus>().notNull(),
-    sessionId: text("session_id").references(() => sessions.id),
     worktree: text("worktree"),
     branch: text("branch"),
     prUrl: text("pr_url"),
     error: text("error"),
+    summary: text("summary"),
+    sdkSessionId: text("sdk_session_id"),
+    // Null until the runner starts the agent.
+    lastHeartbeatAt: text("last_heartbeat_at"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
     claimedAt: text("claimed_at"),
@@ -175,10 +158,10 @@ export const runs = sqliteTable(
   (t) => [
     index("runs_status_idx").on(t.status),
     index("runs_watch_idx").on(t.watchId),
-    // At most one queued or running run for an issue.
+    // At most one queued, running or waiting run for an issue.
     uniqueIndex("runs_active_issue_unique")
       .on(t.issue)
-      .where(sql`${t.status} in ('queued', 'running')`),
+      .where(sql`${t.status} in ('queued', 'running', 'waiting')`),
   ],
 );
 
@@ -287,10 +270,10 @@ export const sightingHints = sqliteTable(
 // The spec drafts of an epic during scoping (ADR 0008). One draft for each root issue.
 export const drafts = sqliteTable("drafts", {
   root: text("root").primaryKey(),
-  // The session that may change the draft. A later session on the root takes it over.
-  sessionId: text("session_id")
+  // The run that may change the draft. A later run on the root takes it over.
+  runId: text("run_id")
     .notNull()
-    .references(() => sessions.id),
+    .references((): AnySQLiteColumn => runs.id),
   // The root first, then its children.
   members: text("members", { mode: "json" }).$type<EpicMember[]>().notNull(),
   completedAt: text("completed_at"),

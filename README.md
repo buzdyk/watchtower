@@ -8,7 +8,7 @@ The stack is TypeScript ([ADR 0005](docs/adrs/0005-watch-tower-is-full-typescrip
 | `packages/contract` | zod schemas and the typed API client. The other packages use it. | |
 | `packages/api` | HTTP API (Hono) and the SQLite store (drizzle) | 8100 |
 | `packages/web` | Web app (React, Vite): dashboard, inbox (routing, questions, events), issue page, watches (in progress and done) with their chat | 4800 |
-| `packages/runner` | Starts and resumes Agent SDK sessions with the `watchtower` tools and the read-only Linear tools | |
+| `packages/runner` | Claims runs and starts and resumes their agents with the `watchtower` tools and the read-only Linear tools | |
 
 ## Run
 
@@ -31,7 +31,7 @@ make shell    # open a bash shell in the devcontainer, start it when it is down
 
 `make worktree NAME=<name> [BRANCH=<branch>] [BASE=<ref>]` makes `.worktrees/<name>` on its branch, with a copy of the `.env` files, its own compose project and its own API and web ports. `make up` in the worktree then runs beside the primary stack.
 
-The runner runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the sessions that are running. The command prints them. The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN`. The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.
+The runner runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN`. The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.
 
 The API token is optional. Without `WATCHTOWER_TOKEN`, the API accepts every request, and access depends on who can reach port 4800 (the devcontainer and the tailnet). To turn auth on, set `WATCHTOWER_TOKEN` in `.env`. The API, the web app proxy and the runner then use the same token.
 
@@ -54,11 +54,11 @@ Open http://localhost:4800. The SQLite file is `.data/watchtower.db`. Compose an
 The runner runs in the devcontainer, because it needs the repo and the Claude login:
 
 ```sh
-pnpm dev:runner serve                    # claim runs, and resume sessions on answers
+pnpm dev:runner serve                    # claim runs, and resume runs on answers
 pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; the key is optional
 ```
 
-A person can post a question on an issue without a runner session. Send `POST /questions` with `"sessionId": null`. Answer it on `/issues/<key>`. The inbox links there. No session resumes on the answer. The next scoping session on the issue reads it. Agents use the `watchtower` tools, not the API ([ADR 0004](docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)).
+A person can post a question on an issue without a run. Send `POST /questions` with `"runId": null`. Answer it on `/issues/<key>`. The inbox links there. No run resumes on the answer. The next scoping run on the issue reads it. Agents use the `watchtower` tools, not the API ([ADR 0004](docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)).
 
 CI (`.github/workflows/ci.yml`) runs on every PR and on every push to `main`. The check `CI / Watch Tower` runs `pnpm install --frozen-lockfile`, `pnpm -r typecheck` and `pnpm test` (Node 22, pnpm 12). A failed test makes the check red.
 

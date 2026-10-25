@@ -2,7 +2,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   checkSpec,
-  DraftSession,
+  DraftRun,
   IssueKey,
   NewRef,
   OpenDraft,
@@ -13,7 +13,7 @@ import {
 import type { Db, Store } from "../db/index.ts";
 import { draftDocs, drafts } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
-import { requireSession } from "./sessions.ts";
+import { requireRun } from "./runs.ts";
 
 type DraftRow = typeof drafts.$inferSelect;
 type DocRow = typeof draftDocs.$inferSelect;
@@ -37,11 +37,11 @@ function findDraft(store: Store, root: string): DraftRow | undefined {
   return store.select().from(drafts).where(eq(drafts.root, root)).get();
 }
 
-// Throws 404 when the root has no draft, and 409 when another session holds the draft.
-function requireOwnDraft(store: Store, root: string, sessionId: string): DraftRow {
+// Throws 404 when the root has no draft, and 409 when another run holds the draft.
+function requireOwnDraft(store: Store, root: string, runId: string): DraftRow {
   const draft = findDraft(store, root);
   if (!draft) throw notFound("draft");
-  if (draft.sessionId !== sessionId) throw conflict("the draft belongs to another session");
+  if (draft.runId !== runId) throw conflict("the draft belongs to another run");
   return draft;
 }
 
@@ -94,18 +94,18 @@ function pruneLeftMembers(store: Store, root: string, members: string[]) {
 
 export function draftRoutes(db: Db) {
   return new Hono()
-    // Opens the draft of a scoping session. A draft from an earlier session keeps its docs.
+    // Opens the draft of a scoping run. A draft from an earlier run keeps its docs.
     .post("/:root", async (c) => {
       const root = rootParam(c.req.param("root"));
-      const { sessionId, members } = await readBody(c, OpenDraft);
+      const { runId, members } = await readBody(c, OpenDraft);
       if (members[0]!.key !== root) throw invalid("members", "the first member must be the root");
       const draft = db.transaction((tx) => {
-        requireSession(tx, sessionId);
+        requireRun(tx, runId);
         const at = now();
         const row = tx
           .insert(drafts)
-          .values({ root, sessionId, members, completedAt: null, updatedAt: at })
-          .onConflictDoUpdate({ target: drafts.root, set: { sessionId, members, completedAt: null, updatedAt: at } })
+          .values({ root, runId, members, completedAt: null, updatedAt: at })
+          .onConflictDoUpdate({ target: drafts.root, set: { runId, members, completedAt: null, updatedAt: at } })
           .returning()
           .get();
         pruneLeftMembers(tx, root, members.map((m) => m.key));
@@ -121,10 +121,10 @@ export function draftRoutes(db: Db) {
     })
     .put("/:root/docs/:ref", async (c) => {
       const root = rootParam(c.req.param("root"));
-      const { sessionId, turn, ...input } = await readBody(c, SaveDraftDocRequest);
+      const { runId, turn, ...input } = await readBody(c, SaveDraftDocRequest);
       if (input.ref !== c.req.param("ref")) throw invalid("ref", "the ref of the body must be the ref of the path");
       const draft = db.transaction((tx) => {
-        const draft = requireOwnDraft(tx, root, sessionId);
+        const draft = requireOwnDraft(tx, root, runId);
         const member = draft.members.find((m) => m.key === input.ref);
         if (input.action !== "create" && !member) throw invalid("ref", `${input.ref} is not in the epic`);
         if (input.action === "cancel" && input.ref === root) throw invalid("ref", "the root cannot be canceled");
@@ -165,9 +165,9 @@ export function draftRoutes(db: Db) {
     .delete("/:root/docs/:ref", async (c) => {
       const root = rootParam(c.req.param("root"));
       const ref = c.req.param("ref");
-      const { sessionId } = await readBody(c, DraftSession);
+      const { runId } = await readBody(c, DraftRun);
       const draft = db.transaction((tx) => {
-        requireOwnDraft(tx, root, sessionId);
+        requireOwnDraft(tx, root, runId);
         if (!NewRef.safeParse(ref).success) throw invalid("ref", 'only a "new-" ref can be dropped; cancel an issue');
         const docs = docRows(tx, root);
         if (!docs.some((d) => d.ref === ref)) throw notFound("draft doc");
@@ -181,9 +181,9 @@ export function draftRoutes(db: Db) {
     })
     .post("/:root/complete", async (c) => {
       const root = rootParam(c.req.param("root"));
-      const { sessionId } = await readBody(c, DraftSession);
+      const { runId } = await readBody(c, DraftRun);
       const draft = db.transaction((tx) => {
-        requireOwnDraft(tx, root, sessionId);
+        requireOwnDraft(tx, root, runId);
         const at = now();
         const row = tx.update(drafts).set({ completedAt: at, updatedAt: at }).where(eq(drafts.root, root)).returning().get();
         return toDraft(tx, row);

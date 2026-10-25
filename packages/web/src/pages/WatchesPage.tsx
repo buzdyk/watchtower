@@ -6,7 +6,7 @@ import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
-import { Heartbeat } from "./Agent.tsx";
+import { RunHeartbeat } from "./RunCard.tsx";
 import { StartWatchForm } from "./StartWatchForm.tsx";
 
 type WatchRow = { kind: "watch"; watch: Watch };
@@ -117,7 +117,6 @@ function titleOf(watch: InProgressWatch): string {
 // What the watch is, what its newest run does, and what it waits for from the user.
 function InProgressCard({ watch }: { watch: InProgressWatch }) {
   const run = watch.latestRun;
-  const session = run?.session ?? null;
   const name = watch.issue ?? "No issue";
   return (
     <article className="card" aria-label={`${name} watch`}>
@@ -138,14 +137,13 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
             </span>
           </>
         )}
-        {session?.status === "running" && <Heartbeat at={session.lastHeartbeatAt} />}
+        {run && <RunHeartbeat run={run} />}
       </p>
       <h2 className="card-title">
         <Link to={`/watches/${encodeURIComponent(watch.id)}`}>
           <span className="visually-hidden">{name}:</span> {titleOf(watch)}
         </Link>
       </h2>
-      {session?.summary && <p className="summary">{session.summary}</p>}
       <p className="card-meta">
         <span>{plural(watch.runCount, "run", "runs")}</span>
         <span>

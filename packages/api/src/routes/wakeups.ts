@@ -8,13 +8,13 @@ import { notFound, now } from "../http.ts";
 
 const columns = {
   id: wakeups.id,
-  sessionId: wakeups.sessionId,
+  runId: wakeups.runId,
   reason: wakeups.reason,
   refId: wakeups.refId,
   createdAt: wakeups.createdAt,
 };
 
-export function addWakeup(store: Store, wakeup: { reason: WakeupReason; sessionId: string; refId: string }) {
+export function addWakeup(store: Store, wakeup: { reason: WakeupReason; runId: string; refId: string }) {
   store
     .insert(wakeups)
     .values({ id: randomUUID(), ...wakeup, createdAt: now() })

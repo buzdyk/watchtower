@@ -7,14 +7,17 @@ tmp=$(mktemp -d)
 fails=0
 port=$((20000 + RANDOM % 20000))
 
-# The fake API returns two running sessions, one of them without an issue.
+# The fake API returns three running runs: one without an issue, and one without a kind. It also
+# returns a done run, as an api without the status filter does.
 node -e '
 require("http").createServer((req, res) => {
   res.setHeader("content-type", "application/json");
-  res.end(req.url === "/sessions?status=running"
+  res.end(req.url === "/runs?status=running"
     ? JSON.stringify([
-        { id: "s-1", issue: "WT-1", kind: "implementation" },
-        { id: "s-2", issue: null, kind: "scoping" },
+        { id: "r-1", issue: "WT-1", kind: "implementation", status: "running" },
+        { id: "r-2", issue: null, kind: "scoping", status: "running" },
+        { id: "r-3", issue: "WT-3", kind: null, status: "running" },
+        { id: "r-4", issue: "WT-4", kind: "scoping", status: "done" },
       ])
     : "[]");
 }).listen(process.argv[1]);' "$port" &
@@ -46,8 +49,10 @@ check "the runner has no controlling terminal" '[ "$(ps -o tty= -p "$first" | tr
 
 out=$(m runner)
 second=$(cat "$tmp/runner.pid")
-check "a restart lists the running sessions" '[[ $out == *"s-1 WT-1 implementation"* ]]'
-check "a session without an issue shows no issue, not null" '[[ $out == *"s-2 no issue scoping"* && $out != *null* ]]'
+check "a restart lists the running runs" '[[ $out == *"r-1 WT-1 implementation"* ]]'
+check "a run without an issue shows no issue, not null" '[[ $out == *"r-2 no issue scoping"* && $out != *null* ]]'
+check "a run without a kind shows from status" '[[ $out == *"r-3 WT-3 from status"* ]]'
+check "a restart lists no run that is not running" '[[ $out != *"r-4"* ]]'
 check "a restart stops the old session, child too" '[ "$(session_count "$first")" -eq 0 ]'
 check "a restart starts one new runner" 'alive "$second" && [ "$second" != "$first" ]'
 check "one runner from this pid file" '[ "$(pgrep -f "^sh test/stub-runner.sh" | wc -l)" -eq 1 ]'
@@ -73,6 +78,14 @@ check "stop removes the pid file and the runner" '[ ! -e "$tmp/runner.pid" ] && 
 
 out=$(m status 2>/dev/null)
 check "status without a runner says not running" '[[ $out == *"runner: not running"* ]]'
+
+# The fake compose records whether the runner still runs when compose starts.
+printf '#!/bin/sh\nif [ -e "%s/runner.pid" ]; then echo "compose with runner"; else echo "compose without runner"; fi >> "%s/calls"\n' "$tmp" "$tmp" > "$tmp/compose"
+m runner >/dev/null
+old=$(cat "$tmp/runner.pid")
+m COMPOSE="sh $tmp/compose" up >/dev/null
+check "up stops the runner before compose starts" '[ "$(cat "$tmp/calls")" = "compose without runner" ]'
+check "up starts one new runner after compose" '! alive "$old" && alive "$(cat "$tmp/runner.pid")" && [ "$(pgrep -f "^sh test/stub-runner.sh" | wc -l)" -eq 1 ]'
 
 printf 'COMPOSE_PROJECT_NAME=wt-test\nWATCHTOWER_API_PORT=10100\n' > "$tmp/env"
 out=$(COMPOSE_PROJECT_NAME=primary WATCHTOWER_API_PORT=8100 make -n up ENV_FILE="$tmp/env" 2>/dev/null)

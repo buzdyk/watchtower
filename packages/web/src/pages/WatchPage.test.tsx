@@ -15,13 +15,13 @@ afterEach(() => {
 
 const card = () => screen.getByRole("article", { name: "Which store holds agent messages?" });
 
-const withSession = run({ status: "running", sessionId: "s1", claimedAt: "2026-10-20T09:58:00.000Z" });
+const started = run({ status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:58:00.000Z" });
 
 const withRuns = (...runs: ReturnType<typeof run>[]) => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, runs });
 
-// The chat of watch w1 with the run r1, with these questions in its session.
+// The chat of watch w1 with the run r1, with these questions.
 function chat(questions: () => Promise<ReturnType<typeof question>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
-  const client = fakeClient({ getWatch: async () => withRuns(withSession), ofSession: questions, ...more });
+  const client = fakeClient({ getWatch: async () => withRuns(started), ofRun: questions, ...more });
   renderApp(client, "/watches/w1");
   return client;
 }
@@ -151,7 +151,7 @@ describe("watch chat", () => {
     ]);
     expect(items[0]).toHaveTextContent("Reading the API routes.");
     expect(client.watches.messages).toHaveBeenCalledWith("w1");
-    expect(client.questions.list).toHaveBeenCalledWith({ sessionId: "s1" });
+    expect(client.questions.list).toHaveBeenCalledWith({ runId: "r1" });
     expect(screen.queryByRole("link", { name: "Chat" })).not.toBeInTheDocument();
   });
 
@@ -168,19 +168,25 @@ describe("watch chat", () => {
     expect(within(card()).getByText("Keep it local.")).toBeInTheDocument();
   });
 
-  it("shows the run and the empty state when the run has no session", async () => {
+  it("shows the run and the empty state when the agent of the run has not started", async () => {
     const client = fakeClient({ getWatch: async () => withRuns(run()) });
     renderApp(client, "/watches/w1");
     expect(await screen.findByText("No messages yet.")).toBeInTheDocument();
     expect(screen.getByRole("article", { name: "WT-12 scoping" })).toHaveTextContent("queued");
-    expect(client.questions.list).not.toHaveBeenCalledWith(expect.objectContaining({ sessionId: expect.anything() }));
+  });
+
+  it("shows an open question of a run whose agent has not started", async () => {
+    const client = fakeClient({ getWatch: async () => withRuns(run()), ofRun: async () => [question()] });
+    renderApp(client, "/watches/w1");
+    expect(await screen.findByRole("article", { name: "Which store holds agent messages?" })).toBeInTheDocument();
+    expect(client.questions.list).toHaveBeenCalledWith({ runId: "r1" });
   });
 
   it("does not show the chat of the last watch after a move to another watch", async () => {
     const user = userEvent.setup();
-    const second = { ...watch({ id: "w2", issue: "WT-13" }), messageWaits: false, latestRunUnstarted: false, runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", sessionId: "s2" })] };
+    const second = { ...watch({ id: "w2", issue: "WT-13" }), messageWaits: false, latestRunUnstarted: false, runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
     const client = fakeClient({
-      getWatch: async (id) => (id === "w1" ? withRuns(withSession) : second),
+      getWatch: async (id) => (id === "w1" ? withRuns(started) : second),
       messages: async (watchId) => (watchId === "w1" ? [message({ text: "Chat of r1." })] : new Promise(() => {})),
     });
     function GoToW2() {
@@ -223,7 +229,7 @@ describe("watch chat", () => {
     const scoping = run({
       issue: null,
       status: "done",
-      sessionId: "s1",
+      lastHeartbeatAt: "2026-10-20T09:58:00.000Z",
       prompt: "Look into the runner logs.",
       createdAt: "2026-10-20T09:00:00.000Z",
     });
@@ -247,8 +253,8 @@ describe("watch chat", () => {
   });
 
   it("shows the messages of the user and of all runs in one timeline, in createdAt order", async () => {
-    const first = run({ status: "done", sessionId: "s1" });
-    const second = run({ id: "r2", status: "running", sessionId: "s2", createdAt: "2026-10-20T10:10:00.000Z" });
+    const first = run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" });
+    const second = run({ id: "r2", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", createdAt: "2026-10-20T10:10:00.000Z" });
     const client = fakeClient({
       getWatch: async () => withRuns(first, second),
       messages: async () => [
@@ -310,7 +316,7 @@ describe("watch chat", () => {
   it("keeps the text on the page when the next poll shows that the watch is done", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    let current = withRuns(run({ status: "done", sessionId: "s1" }));
+    let current = withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }));
     chat(async () => [], {
       getWatch: async () => current,
       addMessage: () => Promise.reject(new ApiRequestError(409, { error: "the watch is done" })),
@@ -332,14 +338,14 @@ describe("watch chat", () => {
     const box = await screen.findByRole("textbox", { name: "Message" });
     expect(box).toHaveAccessibleDescription(note);
     cleanup();
-    chat(async () => [], { getWatch: async () => withRuns(run({ status: "failed", sessionId: "s1" })) });
+    chat(async () => [], { getWatch: async () => withRuns(run({ status: "failed", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })) });
     expect(await screen.findByRole("textbox", { name: "Message" })).not.toHaveAccessibleDescription(note);
     expect(screen.queryByText(note)).not.toBeInTheDocument();
   });
 
   it("shows no message box in a watch that is done", async () => {
     const client = fakeClient({
-      getWatch: async () => ({ ...watch({ doneAt: "2026-10-20T12:00:00.000Z" }), messageWaits: false, latestRunUnstarted: false, runs: [run({ status: "done", sessionId: "s1" })] }),
+      getWatch: async () => ({ ...watch({ doneAt: "2026-10-20T12:00:00.000Z" }), messageWaits: false, latestRunUnstarted: false, runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] }),
       messages: async () => [message()],
     });
     renderApp(client, "/watches/w1");
@@ -349,7 +355,7 @@ describe("watch chat", () => {
   });
 
   it("sends an old run link to the page of its watch", async () => {
-    const client = fakeClient({ getRun: async () => withSession, getWatch: async () => withRuns(withSession) });
+    const client = fakeClient({ getRun: async () => started, getWatch: async () => withRuns(started) });
     renderApp(client, "/runs/r1");
     expect(await screen.findByRole("heading", { name: "WT-12 watch" })).toBeInTheDocument();
     expect(client.runs.get).toHaveBeenCalledWith("r1");
@@ -374,7 +380,7 @@ describe("watch extractions", () => {
   const tab = (name: string | RegExp) => screen.getByRole("tab", { name });
 
   function extractions(list: () => Promise<ReturnType<typeof extraction>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
-    const client = fakeClient({ getWatch: async () => withRuns(withSession), extractions: list, ...more });
+    const client = fakeClient({ getWatch: async () => withRuns(started), extractions: list, ...more });
     renderApp(client, "/watches/w1");
     return client;
   }
@@ -625,7 +631,7 @@ describe("watch draft", () => {
   const tab = (name: string | RegExp) => screen.getByRole("tab", { name });
 
   function drafted(more: Parameters<typeof fakeClient>[0] = {}) {
-    const client = fakeClient({ getWatch: async () => withRuns(withSession), ...more });
+    const client = fakeClient({ getWatch: async () => withRuns(started), ...more });
     renderApp(client, "/watches/w1");
     return client;
   }
@@ -661,7 +667,7 @@ describe("watch draft", () => {
       getDraft: async () => epic,
       ofIssue: async () => [
         question({ question: "Which store holds agent messages?" }),
-        question({ id: "q2", sessionId: null, question: "Who owns the sync?", createdAt: "2026-10-20T08:00:00.000Z" }),
+        question({ id: "q2", runId: null, question: "Who owns the sync?", createdAt: "2026-10-20T08:00:00.000Z" }),
       ],
     });
     await user.click(await screen.findByRole("tab", { name: "Draft" }));
@@ -699,11 +705,11 @@ describe("watch draft", () => {
     const client = drafted({ getDraft: async () => epic, ofIssue: async () => [] });
     await user.click(await screen.findByRole("tab", { name: "Draft" }));
     await within(screen.getByRole("tabpanel", { name: "Draft" })).findByRole("region", { name: "Parent" });
-    // The lists of the draft. The chat lists its session with no status, and the app lists all open questions.
+    // The lists of the draft. The chat lists its run with no status, and the app lists all open questions.
     const ofDraft = () =>
       client.questions.list.mock.calls
         .map(([params]) => params ?? {})
-        .filter((params) => params.status === "open" && (params.issue !== undefined || params.sessionId !== undefined));
+        .filter((params) => params.status === "open" && (params.issue !== undefined || params.runId !== undefined));
     const before = ofDraft().length;
     expect(before).toBeGreaterThan(0);
     expect(client.drafts.get.mock.calls.length).toBe(before);
@@ -711,14 +717,14 @@ describe("watch draft", () => {
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(client.drafts.get.mock.calls.length).toBe(before + 1);
     expect(ofDraft()).toHaveLength(before + 1);
-    expect(ofDraft().every((params) => params.issue === "WT-12" && params.sessionId === undefined)).toBe(true);
+    expect(ofDraft().every((params) => params.issue === "WT-12" && params.runId === undefined)).toBe(true);
   });
 
-  it("shows an open question of the issue from an earlier session", async () => {
+  it("shows an open question of the issue from an earlier run", async () => {
     const user = userEvent.setup();
     drafted({
       getDraft: async () => epic,
-      ofIssue: async () => [question({ id: "q0", sessionId: "s0", question: "Which queue holds the retries?" })],
+      ofIssue: async () => [question({ id: "q0", runId: "r0", question: "Which queue holds the retries?" })],
     });
     await user.click(await screen.findByRole("tab", { name: "Draft" }));
     const panel = screen.getByRole("tabpanel", { name: "Draft" });
@@ -739,12 +745,12 @@ describe("watch draft", () => {
     }
   });
 
-  it("says session done when the draft is complete", async () => {
+  it("says scoping done when the draft is complete", async () => {
     const user = userEvent.setup();
     drafted({ getDraft: async () => draft({ completedAt: "2026-10-20T11:00:00.000Z" }) });
     await user.click(await screen.findByRole("tab", { name: "Draft" }));
     const panel = screen.getByRole("tabpanel", { name: "Draft" });
-    expect(await within(panel).findByText("session done")).toBeVisible();
+    expect(await within(panel).findByText("scoping done")).toBeVisible();
     expect(within(panel).queryByText("complete")).toBeNull();
   });
 
@@ -808,7 +814,7 @@ describe("watch draft", () => {
   });
 
   it("has no Draft tab in a watch without an issue", async () => {
-    const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, runs: [withSession] }) });
+    const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, runs: [started] }) });
     renderApp(client, "/watches/w1");
     await screen.findByRole("log", { name: "Chat" });
     expect(tab("Chat")).toBeInTheDocument();
@@ -818,7 +824,7 @@ describe("watch draft", () => {
 
   it("moves between Chat and Extractions with the arrow keys in a watch without an issue", async () => {
     const user = userEvent.setup();
-    renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, runs: [withSession] }) }), "/watches/w1");
+    renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, runs: [started] }) }), "/watches/w1");
     await screen.findByRole("log", { name: "Chat" });
     await user.click(tab("Chat"));
     await user.keyboard("{ArrowRight}");
@@ -838,7 +844,7 @@ describe("mark a watch done", () => {
     screen.findByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""));
 
   function page(more: Parameters<typeof fakeClient>[0] = {}) {
-    const client = fakeClient({ getWatch: async () => withRuns(run({ status: "done", sessionId: "s1" })), ...more });
+    const client = fakeClient({ getWatch: async () => withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })), ...more });
     renderApp(client, "/watches/w1");
     return client;
   }
@@ -882,47 +888,47 @@ describe("mark a watch done", () => {
   it("closes the confirm group when a poll shows a queued run, and moves the focus to the reason", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    let runs = [run({ status: "done", sessionId: "s1" })];
+    let runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })];
     const client = page({ getWatch: async () => withRuns(...runs) });
     await waitFor(() => expect(markDone()).toBeEnabled());
     await user.click(markDone());
     expect(screen.getByRole("button", { name: "Confirm" })).toHaveFocus();
 
-    runs = [run({ status: "done", sessionId: "s1" }), run({ id: "r2", status: "queued" })];
+    runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }), run({ id: "r2", status: "queued" })];
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
     expect(markDone()).toBeDisabled();
     expect(
-      screen.getByText("A run of the watch is queued or running. Mark done waits for the run to end."),
+      screen.getByText("A run of the watch is queued, running or waiting. Mark done waits for the run to end."),
     ).toHaveFocus();
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
   it("moves the focus to the reason when a poll disables Mark done while it has the focus", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let runs = [run({ status: "done", sessionId: "s1" })];
+    let runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })];
     const client = page({ getWatch: async () => withRuns(...runs) });
     await waitFor(() => expect(markDone()).toBeEnabled());
     act(() => markDone().focus());
     expect(markDone()).toHaveFocus();
 
-    runs = [run({ status: "done", sessionId: "s1" }), run({ id: "r2", status: "queued" })];
+    runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }), run({ id: "r2", status: "queued" })];
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(markDone()).toBeDisabled();
     expect(
-      screen.getByText("A run of the watch is queued or running. Mark done waits for the run to end."),
+      screen.getByText("A run of the watch is queued, running or waiting. Mark done waits for the run to end."),
     ).toHaveFocus();
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
   it("shows the error of a failed Mark done and keeps the button enabled", async () => {
     const user = userEvent.setup();
-    page({ doneWatch: () => Promise.reject(new Error("the watch has a queued or running run")) });
+    page({ doneWatch: () => Promise.reject(new Error("the watch has a queued, running or waiting run")) });
     await waitFor(() => expect(markDone()).toBeEnabled());
     await user.click(markDone());
     await user.click(screen.getByRole("button", { name: "Confirm" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not mark the watch done: the watch has a queued or running run",
+      "Could not mark the watch done: the watch has a queued, running or waiting run",
     );
     expect(markDone()).toBeEnabled();
     expect(markDone()).toHaveFocus();
@@ -932,33 +938,33 @@ describe("mark a watch done", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     // The API has a queued run that the page did not load yet.
-    let runs = [run({ status: "done", sessionId: "s1" })];
+    let runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })];
     page({
       getWatch: async () => withRuns(...runs),
-      doneWatch: () => Promise.reject(new Error("the watch has a queued or running run")),
+      doneWatch: () => Promise.reject(new Error("the watch has a queued, running or waiting run")),
     });
     await waitFor(() => expect(markDone()).toBeEnabled());
     await user.click(markDone());
     await user.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("the watch has a queued or running run");
+    expect(await screen.findByRole("alert")).toHaveTextContent("the watch has a queued, running or waiting run");
 
-    runs = [run({ status: "done", sessionId: "s1" }), run({ id: "r2", status: "queued" })];
+    runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }), run({ id: "r2", status: "queued" })];
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(screen.queryByText(/^Could not mark the watch done/)).not.toBeInTheDocument();
     expect(markDone()).toBeDisabled();
 
-    runs = [run({ status: "done", sessionId: "s1" }), run({ id: "r2", status: "done" })];
+    runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }), run({ id: "r2", status: "done" })];
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(markDone()).toBeEnabled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("disables the button while a run of the watch is queued or running, and tells why", async () => {
-    for (const status of ["queued", "running"] as const) {
-      const client = page({ getWatch: async () => withRuns(run({ status, sessionId: "s1" })) });
+  it("disables the button while a run of the watch is queued, running or waiting, and tells why", async () => {
+    for (const status of ["queued", "running", "waiting"] as const) {
+      const client = page({ getWatch: async () => withRuns(run({ status, lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })) });
       await waitFor(() =>
         expect(markDone()).toHaveAccessibleDescription(
-          "A run of the watch is queued or running. Mark done waits for the run to end.",
+          "A run of the watch is queued, running or waiting. Mark done waits for the run to end.",
         ),
       );
       expect(markDone()).toBeDisabled();
@@ -971,7 +977,7 @@ describe("mark a watch done", () => {
     const user = userEvent.setup();
     const client = page({
       getDraft: async () => draft(),
-      ofIssue: async () => [question({ id: "q0", sessionId: "s0", question: "Which queue holds the retries?" })],
+      ofIssue: async () => [question({ id: "q0", runId: "r0", question: "Which queue holds the retries?" })],
     });
     await user.click(await screen.findByRole("tab", { name: "Draft" }));
     const panel = screen.getByRole("tabpanel", { name: "Draft" });
@@ -984,7 +990,7 @@ describe("mark a watch done", () => {
   it("disables the button while a question is open, tells why, and enables it when the user answers", async () => {
     const user = userEvent.setup();
     const client = page({
-      ofSession: async () => [question()],
+      ofRun: async () => [question()],
       answer: async () =>
         question({
           status: "answered",
@@ -1005,7 +1011,7 @@ describe("mark a watch done", () => {
   it("disables the button while a message waits for the agent, tells why, and enables it after the reply", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let waits = true;
-    const client = page({ getWatch: async () => ({ ...withRuns(run({ status: "done", sessionId: "s1" })), messageWaits: waits }) });
+    const client = page({ getWatch: async () => ({ ...withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })), messageWaits: waits }) });
     const reason = "A message waits for the agent. Mark done waits for the reply.";
     await waitFor(() => expect(markDone()).toHaveAccessibleDescription(reason));
     expect(markDone()).toBeDisabled();
@@ -1033,7 +1039,7 @@ describe("mark a watch done", () => {
     let waits = false;
     const sent = message({ id: "m9", author: "user", runId: null, text: "Use SQLite.", createdAt: "2026-10-20T10:30:00.000Z" });
     page({
-      getWatch: async () => ({ ...withRuns(run({ status: "done", sessionId: "s1" })), messageWaits: waits }),
+      getWatch: async () => ({ ...withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })), messageWaits: waits }),
       addMessage: async () => {
         waits = true;
         return sent;
@@ -1110,9 +1116,9 @@ describe("mark a watch done", () => {
 
   it("shows Mark done and the question again when a poll shows that a question opened the done watch again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let current = { ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, runs: [run({ status: "done", sessionId: "s1" })] };
+    let current = { ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
     let questions: ReturnType<typeof question>[] = [];
-    page({ getWatch: async () => current, ofSession: async () => questions });
+    page({ getWatch: async () => current, ofRun: async () => questions });
     await findDoneLine();
     expect(screen.queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
 

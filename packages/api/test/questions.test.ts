@@ -1,20 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
-import { questionInput, sessionInput, setup } from "./helpers.ts";
+import { agentRun, questionInput, setup } from "./helpers.ts";
 
-async function withSession() {
+async function withRun() {
   const ctx = setup();
-  const session = (await ctx.call("POST", "/sessions", sessionInput)).body;
-  return { ...ctx, session };
+  const run = await agentRun(ctx.client);
+  return { ...ctx, run };
 }
 
 describe("questions", () => {
-  it("creates an open question and sets the session to waiting", async () => {
-    const { call, session } = await withSession();
-    const { status, body } = await call("POST", "/questions", questionInput(session.id));
+  it("creates an open question with the run ID and sets the run to waiting", async () => {
+    const { call, run } = await withRun();
+    const { status, body } = await call("POST", "/questions", questionInput(run.id));
     expect(status).toBe(201);
     expect(body).toMatchObject({
-      sessionId: session.id,
+      runId: run.id,
       status: "open",
       answer: null,
       adr: null,
@@ -24,70 +24,79 @@ describe("questions", () => {
         { key: "b", label: "Postgres", description: null },
       ],
     });
-    expect((await call("GET", `/sessions/${session.id}`)).body.status).toBe("waiting");
+    expect((await call("GET", `/runs/${run.id}`)).body.status).toBe("waiting");
     expect((await call("GET", `/questions/${body.id}`)).body).toEqual(body);
   });
 
   it("returns the stored question for a tool call ID it has, and makes no second row", async () => {
-    const { call, session } = await withSession();
-    const input = { ...questionInput(session.id), toolCallId: "toolu_1" };
+    const { call, run } = await withRun();
+    const input = { ...questionInput(run.id), toolCallId: "toolu_1" };
     const first = await call("POST", "/questions", input);
     expect(first.status).toBe(201);
     expect(first.body).not.toHaveProperty("toolCallId");
     const again = await call("POST", "/questions", { ...input, question: "Other?" });
     expect(again.status).toBe(200);
     expect(again.body).toEqual(first.body);
-    await call("POST", "/questions", questionInput(session.id));
-    await call("POST", "/questions", questionInput(session.id));
-    expect((await call("GET", `/questions?sessionId=${session.id}`)).body).toHaveLength(3);
+    await call("POST", "/questions", questionInput(run.id));
+    await call("POST", "/questions", questionInput(run.id));
+    expect((await call("GET", `/questions?runId=${run.id}`)).body).toHaveLength(3);
   });
 
-  it("returns 404 when the session does not exist", async () => {
+  it("stores a question of an ended run and leaves the run as it is", async () => {
+    const { client, run } = await withRun();
+    await client.runs.update(run.id, { status: "done" });
+    await agentRun(client, "WT-1");
+    const question = await client.questions.create(questionInput(run.id));
+    expect(question).toMatchObject({ runId: run.id, status: "open" });
+    expect((await client.runs.get(run.id)).status).toBe("done");
+  });
+
+  it("returns 404 when the run does not exist", async () => {
     const { call } = setup();
     expect(await call("POST", "/questions", questionInput("missing"))).toEqual({
       status: 404,
-      body: { error: "session not found" },
+      body: { error: "run not found" },
     });
   });
 
-  it("creates a question without a session and changes no session", async () => {
-    const { call, session } = await withSession();
-    const { status, body } = await call("POST", "/questions", { ...questionInput(session.id), sessionId: null });
+  it("creates a question without a run and changes no run", async () => {
+    const { call, run } = await withRun();
+    const { status, body } = await call("POST", "/questions", { ...questionInput(run.id), runId: null });
     expect(status).toBe(201);
-    expect(body).toMatchObject({ sessionId: null, status: "open", answer: null });
-    expect((await call("GET", `/sessions/${session.id}`)).body.status).toBe("running");
+    expect(body).toMatchObject({ runId: null, status: "open", answer: null });
+    expect((await call("GET", `/runs/${run.id}`)).body.status).toBe("running");
   });
 
-  it("rejects a question without the session field", async () => {
+  it("rejects a question without the run field", async () => {
     const { call } = setup();
-    const { sessionId: _, ...withoutSession } = questionInput("unused");
-    const { status, body } = await call("POST", "/questions", withoutSession);
+    const { runId: _, ...withoutRun } = questionInput("unused");
+    const { status, body } = await call("POST", "/questions", withoutRun);
     expect(status).toBe(400);
-    expect(body.issues).toEqual([{ path: "sessionId", message: expect.any(String) }]);
+    expect(body.issues).toEqual([{ path: "runId", message: expect.any(String) }]);
   });
 
-  it("answers a question without a session and makes no wakeup", async () => {
+  it("answers a question without a run and makes no wakeup", async () => {
     const { call } = setup();
-    const question = (await call("POST", "/questions", { ...questionInput("unused"), sessionId: null })).body;
+    const question = (await call("POST", "/questions", { ...questionInput("unused"), runId: null })).body;
     const { status, body } = await call("POST", `/questions/${question.id}/answer`, { optionKey: "b", text: "Scale" });
     expect(status).toBe(200);
-    expect(body).toMatchObject({ sessionId: null, status: "answered", answer: { optionKey: "b", text: "Scale" } });
+    expect(body).toMatchObject({ runId: null, status: "answered", answer: { optionKey: "b", text: "Scale" } });
     expect((await call("GET", "/wakeups")).body).toEqual([]);
   });
 
-  it("lists the questions of an issue with and without a session", async () => {
+  it("lists the questions of an issue with and without a run", async () => {
     const { client } = setup();
-    const session = await client.sessions.create({ ...sessionInput, issue: "WT-86" });
-    const withSession = await client.questions.create({ ...questionInput(session.id), issue: "WT-86" });
-    const without = await client.questions.create({ ...questionInput(session.id), issue: "WT-86", sessionId: null });
-    await client.questions.create({ ...questionInput(session.id), issue: "WT-1", sessionId: null });
-    expect((await client.questions.list({ issue: "WT-86" })).map((q) => q.id)).toEqual([without.id, withSession.id]);
+    const run = await agentRun(client, "WT-86");
+    const withRun = await client.questions.create({ ...questionInput(run.id), issue: "WT-86" });
+    const without = await client.questions.create({ ...questionInput(run.id), issue: "WT-86", runId: null });
+    await client.questions.create({ ...questionInput(run.id), issue: "WT-1", runId: null });
+    expect((await client.questions.list({ issue: "WT-86" })).map((q) => q.id)).toEqual([without.id, withRun.id]);
   });
 
   it("rejects a recommendation that is not an option", async () => {
-    const { call, session } = await withSession();
+    const { call, run } = await withRun();
     const { status, body } = await call("POST", "/questions", {
-      ...questionInput(session.id),
+      ...questionInput(run.id),
       recommendation: "z",
     });
     expect(status).toBe(400);
@@ -95,9 +104,9 @@ describe("questions", () => {
   });
 
   it("lists newest first and filters by status and issue", async () => {
-    const { call, session } = await withSession();
-    const q1 = (await call("POST", "/questions", questionInput(session.id))).body;
-    const q2 = (await call("POST", "/questions", { ...questionInput(session.id), issue: "WT-2" })).body;
+    const { call, run } = await withRun();
+    const q1 = (await call("POST", "/questions", questionInput(run.id))).body;
+    const q2 = (await call("POST", "/questions", { ...questionInput(run.id), issue: "WT-2" })).body;
     await call("POST", `/questions/${q1.id}/answer`, { optionKey: "a" });
 
     const ids = async (query: string) =>
@@ -108,19 +117,19 @@ describe("questions", () => {
     expect(await ids("?status=answered&issue=WT-2")).toEqual([]);
   });
 
-  it("filters by session", async () => {
-    const { call, session } = await withSession();
-    const other = (await call("POST", "/sessions", sessionInput)).body;
-    const q1 = (await call("POST", "/questions", questionInput(session.id))).body;
+  it("filters by run", async () => {
+    const { call, client, run } = await withRun();
+    const other = await agentRun(client, "WT-2");
+    const q1 = (await call("POST", "/questions", questionInput(run.id))).body;
     await call("POST", "/questions", questionInput(other.id));
 
-    const ids = (await call("GET", `/questions?sessionId=${session.id}`)).body.map((q: { id: string }) => q.id);
+    const ids = (await call("GET", `/questions?runId=${run.id}`)).body.map((q: { id: string }) => q.id);
     expect(ids).toEqual([q1.id]);
   });
 
-  it("answers once, records the user and creates a wakeup", async () => {
-    const { call, session } = await withSession();
-    const question = (await call("POST", "/questions", questionInput(session.id))).body;
+  it("answers once, records the user and creates a wakeup with the run ID", async () => {
+    const { call, run } = await withRun();
+    const question = (await call("POST", "/questions", questionInput(run.id))).body;
 
     const { status, body } = await call("POST", `/questions/${question.id}/answer`, {
       text: "Go with SQLite",
@@ -138,7 +147,7 @@ describe("questions", () => {
     expect(wakeups).toEqual([
       {
         id: expect.any(String),
-        sessionId: session.id,
+        runId: run.id,
         reason: "question-answered",
         refId: question.id,
         createdAt: expect.any(String),
@@ -150,8 +159,8 @@ describe("questions", () => {
   });
 
   it("validates the answer", async () => {
-    const { call, session } = await withSession();
-    const question = (await call("POST", "/questions", questionInput(session.id))).body;
+    const { call, run } = await withRun();
+    const question = (await call("POST", "/questions", questionInput(run.id))).body;
     expect((await call("POST", `/questions/${question.id}/answer`, { text: " " })).status).toBe(400);
     const unknownOption = await call("POST", `/questions/${question.id}/answer`, { optionKey: "z" });
     expect(unknownOption.status).toBe(400);
@@ -167,8 +176,8 @@ describe("questions", () => {
 });
 
 describe("recorded decisions", () => {
-  const decision = (sessionId: string) => ({
-    sessionId,
+  const decision = (runId: string) => ({
+    runId,
     issue: "WT-1",
     question: "Which store?",
     options: [
@@ -179,59 +188,68 @@ describe("recorded decisions", () => {
     reason: "The store is small.",
   });
 
-  it("stores an answered question by the agent, without a wakeup or a session change", async () => {
+  it("stores an answered question by the agent, without a wakeup or a run change", async () => {
     const { client } = setup();
-    const session = await client.sessions.create(sessionInput);
+    const run = await agentRun(client);
 
-    const recorded = await client.questions.record(decision(session.id));
+    const recorded = await client.questions.record(decision(run.id));
     expect(recorded).toMatchObject({
-      sessionId: session.id,
+      runId: run.id,
       status: "answered",
       recommendation: "a",
       context: "",
       answer: { optionKey: "a", text: "The store is small.", answeredBy: "agent", answeredAt: expect.any(String) },
     });
 
-    expect((await client.sessions.get(session.id)).status).toBe("running");
+    expect((await client.runs.get(run.id)).status).toBe("running");
     expect(await client.wakeups.pending()).toEqual([]);
     expect(await client.questions.list({ status: "answered" })).toEqual([recorded]);
   });
 
   it("returns the stored decision for a tool call ID it has, and makes no second row", async () => {
     const { client, call } = setup();
-    const session = await client.sessions.create(sessionInput);
-    const input = { ...decision(session.id), toolCallId: "toolu_1" };
+    const run = await agentRun(client);
+    const input = { ...decision(run.id), toolCallId: "toolu_1" };
     const first = await call("POST", "/questions/decisions", input);
     expect(first.status).toBe(201);
     const again = await call("POST", "/questions/decisions", { ...input, reason: "Other." });
     expect(again.status).toBe(200);
     expect(again.body).toEqual(first.body);
-    expect(await client.questions.list({ sessionId: session.id })).toHaveLength(1);
+    expect(await client.questions.list({ runId: run.id })).toHaveLength(1);
   });
 
   it("rejects a pick that is not an option", async () => {
     const { client } = setup();
-    const session = await client.sessions.create(sessionInput);
-    const err = await client.questions.record({ ...decision(session.id), pick: "z" }).catch((e) => e);
+    const run = await agentRun(client);
+    const err = await client.questions.record({ ...decision(run.id), pick: "z" }).catch((e) => e);
     expect(err).toBeInstanceOf(ApiRequestError);
     expect(err.status).toBe(400);
     expect(err.body.issues).toEqual([{ path: "pick", message: expect.any(String) }]);
     expect(await client.questions.list()).toEqual([]);
   });
 
-  it("returns 404 when the session does not exist", async () => {
-    const { client } = setup();
-    const err = await client.questions.record(decision("missing")).catch((e) => e);
-    expect(err).toMatchObject({ status: 404, message: "session not found" });
+  it("records a decision of an ended run and leaves the run as it is", async () => {
+    const { client, run } = await withRun();
+    await client.runs.update(run.id, { status: "done" });
+    await agentRun(client, "WT-1");
+    const recorded = await client.questions.record(decision(run.id));
+    expect(recorded).toMatchObject({ runId: run.id, status: "answered" });
+    expect((await client.runs.get(run.id)).status).toBe("done");
   });
 
-  it("still needs a session", async () => {
+  it("returns 404 when the run does not exist", async () => {
+    const { client } = setup();
+    const err = await client.questions.record(decision("missing")).catch((e) => e);
+    expect(err).toMatchObject({ status: 404, message: "run not found" });
+  });
+
+  it("still needs a run", async () => {
     const { call } = setup();
-    const { sessionId: _, ...withoutSession } = decision("unused");
-    for (const body of [withoutSession, { ...withoutSession, sessionId: null }]) {
+    const { runId: _, ...withoutRun } = decision("unused");
+    for (const body of [withoutRun, { ...withoutRun, runId: null }]) {
       const { status, body: error } = await call("POST", "/questions/decisions", body);
       expect(status).toBe(400);
-      expect(error.issues).toEqual([{ path: "sessionId", message: expect.any(String) }]);
+      expect(error.issues).toEqual([{ path: "runId", message: expect.any(String) }]);
     }
   });
 });

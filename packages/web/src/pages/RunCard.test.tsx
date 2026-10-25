@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Run } from "@watchtower/contract";
 import { run } from "../test/fixtures.ts";
 import { RunCard } from "./RunCard.tsx";
@@ -66,5 +66,56 @@ describe("run card", () => {
     expect(within(failed).getByText("failed")).toBeInTheDocument();
     expect(within(failed).getByText("Failed after 30s")).toBeInTheDocument();
     expect(within(failed).getByText("worktree already exists")).toBeInTheDocument();
+  });
+});
+
+describe("run card heartbeat", () => {
+  const secondsAgo = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
+
+  // A fixed clock, so that the age of a heartbeat does not move while the test runs.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-25T12:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("shows a healthy icon for a running run with a recent heartbeat", () => {
+    card(run({ status: "running", lastHeartbeatAt: secondsAgo(40) }));
+    const icon = screen.getByRole("img", { name: "Healthy, last heartbeat 40 seconds ago" });
+    expect(icon.getAttribute("title")).toMatch(/^Healthy, last heartbeat 40 seconds ago \(.+\)$/);
+  });
+
+  it("shows a healthy icon at the limit of 2 min", () => {
+    card(run({ status: "running", lastHeartbeatAt: secondsAgo(120) }));
+    expect(screen.getByRole("img", { name: "Healthy, last heartbeat 2 minutes ago" })).toBeInTheDocument();
+  });
+
+  it("shows an unhealthy icon just over the limit of 2 min", () => {
+    card(run({ status: "running", lastHeartbeatAt: secondsAgo(121) }));
+    expect(screen.getByRole("img", { name: "Unhealthy, last heartbeat 2 minutes ago" })).toBeInTheDocument();
+  });
+
+  // The agent of a waiting run is not at work, so an old heartbeat is not unhealthy.
+  it("shows the icon for a waiting run with its last heartbeat and no health, and no wait time", () => {
+    const waiting = card(
+      run({ status: "waiting", lastHeartbeatAt: secondsAgo(3 * 60), updatedAt: secondsAgo(5 * 60), claimedAt: secondsAgo(9 * 60) }),
+    );
+    const icon = screen.getByRole("img", { name: "Waiting for an answer, last heartbeat 3 minutes ago" });
+    expect(icon.getAttribute("title")).toMatch(/^Waiting for an answer, last heartbeat 3 minutes ago \(.+\)$/);
+    expect(icon).toHaveClass("heartbeat-waiting");
+    expect(within(waiting).getByText("waiting")).toBeInTheDocument();
+    expect(within(waiting).getByText("Waiting for an answer", { selector: ".run-time" })).toBeInTheDocument();
+    expect(waiting).not.toHaveTextContent(/Waiting for an answer for/);
+  });
+
+  it("shows no icon for a running run whose agent has not started", () => {
+    card(run({ status: "running", lastHeartbeatAt: null }));
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  });
+
+  it.each(["queued", "done", "failed"] as const)("shows no icon for a %s run", (status) => {
+    const c = card(run({ status, lastHeartbeatAt: secondsAgo(3 * 60) }));
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(c).not.toHaveTextContent(/heartbeat/i);
   });
 });

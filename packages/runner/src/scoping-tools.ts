@@ -4,7 +4,7 @@ import type { z } from "zod";
 
 export type ScopingToolContext = {
   client: Client;
-  sessionId: string;
+  runId: string;
   // The root issue of the epic: the key of the draft.
   root: string;
   // One turn ID for each query call. The first save of a ref in a turn keeps the markdown before it.
@@ -23,17 +23,17 @@ export const SAVE_DRAFT = "save_draft";
 export const DROP_DRAFT = "drop_draft";
 export const GET_DRAFT = "get_draft";
 
-// The tools of a scoping session on an issue. Watch Tower holds the spec drafts of the epic until
-// the publish (ADR 0008). A save does not end the session.
-export function createScopingTools({ client, sessionId, root, turn }: ScopingToolContext, call: Call, run: Run) {
+// The tools of a scoping run on an issue. Watch Tower holds the spec drafts of the epic until
+// the publish (ADR 0008). A save does not end the run.
+export function createScopingTools({ client, runId, root, turn }: ScopingToolContext, call: Call, run: Run) {
   const tools: SdkMcpToolDefinition<any>[] = [
     tool(
       SAVE_DRAFT,
-      'Save one spec document of the epic in Watch Tower. ref: an issue key of the epic, or "new-<slug>" for a proposed child. action: "update" for an issue of the epic, "create" for a proposed child, "cancel" for a child that the epic no longer needs (no markdown). blockedBy: refs in the same draft. The markdown has the sections "## What", "## Scope", "## Done when" and "## Open", and "## Contract" when an interface changes. A second save of a ref replaces the document. The session goes on.',
+      'Save one spec document of the epic in Watch Tower. ref: an issue key of the epic, or "new-<slug>" for a proposed child. action: "update" for an issue of the epic, "create" for a proposed child, "cancel" for a child that the epic no longer needs (no markdown). blockedBy: refs in the same draft. The markdown has the sections "## What", "## Scope", "## Done when" and "## Open", and "## Contract" when an interface changes. A second save of a ref replaces the document. The run goes on.',
       SaveDraftDoc.shape,
       (args) =>
         call(SaveDraftDoc, args, async (input) => {
-          const draft = await client.drafts.save(root, { ...input, sessionId, turn });
+          const draft = await client.drafts.save(root, { ...input, runId, turn });
           const problems = draft.docs.find((d) => d.ref === input.ref)?.problems ?? [];
           return problems.length
             ? { ref: input.ref, status: "saved with problems. Fix them and save again.", problems }
@@ -46,7 +46,7 @@ export function createScopingTools({ client, sessionId, root, turn }: ScopingToo
       { ref: DraftRef },
       ({ ref }) =>
         run(async () => {
-          await client.drafts.drop(root, ref, { sessionId });
+          await client.drafts.drop(root, ref, { runId });
           return { ref, status: "dropped" };
         }),
     ),

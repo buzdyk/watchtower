@@ -24,8 +24,8 @@ the asking agent back to work.
   sighting. The user can start a watch from its issue page.
 - The issues that exist at the first sync do not become sightings.
 - Every decision the agent cannot settle on its own becomes a question with options and a
-  recommendation, shown in the Watch Tower web app. The user answers there and the same agent
-  session resumes.
+  recommendation, shown in the Watch Tower web app. The user answers there and the same run
+  resumes.
 - Each run has a chat page. The page shows the agent's messages and its questions in one
   timeline. The user answers a question in the chat, and the answered question stays in the
   timeline.
@@ -46,4 +46,4 @@ the asking agent back to work.
 - Watch Tower needs its own web app; a Linear-only setup is ruled out.
 - The user's attention goes to the inbox, the run chats and the decision log. The user decides
   once on each new issue, as a sighting, and does not read the full queue.
-- Scoping agents need repo access and the ability to pause and resume across sessions.
+- Scoping agents need repo access. A run pauses for an answer and resumes after it, as the same run.

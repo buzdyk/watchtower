@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
-import { sessionInput, setup, startRun } from "./helpers.ts";
+import { questionInput, setup, startRun } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -19,11 +19,12 @@ describe("runs", () => {
       kind: "implementation",
       prompt: "",
       status: "queued",
-      sessionId: null,
       worktree: null,
       branch: null,
       prUrl: null,
       error: null,
+      sdkSessionId: null,
+      lastHeartbeatAt: null,
       claimedAt: null,
     });
     expect(body.id).toMatch(/^[0-9a-f-]{36}$/);
@@ -78,7 +79,23 @@ describe("runs", () => {
     });
     const { status, body } = await call("POST", "/runs", { issue: "WT-1", kind: "review" });
     expect(status).toBe(400);
+    expect(body.error).toBe("validation failed");
     expect(body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["kind", "watchId"]);
+  });
+
+  it("returns 400 for a body that is not JSON", async () => {
+    const { call } = setup();
+    expect(await call("POST", "/runs", "{not json")).toEqual({ status: 400, body: { error: "invalid JSON" } });
+  });
+
+  it("returns 400 for an invalid status or issue filter", async () => {
+    const { call } = setup();
+    for (const [query, path] of [["status=bogus", "status"], ["issue=wt2", "issue"]]) {
+      const { status, body } = await call("GET", `/runs?${query}`);
+      expect(status).toBe(400);
+      expect(body.error).toBe("validation failed");
+      expect(body.issues.map((i: { path: string }) => i.path)).toEqual([path]);
+    }
   });
 
   it("lists newest first, filters by issue and gets one run", async () => {
@@ -87,7 +104,10 @@ describe("runs", () => {
     const second = await startRun(client, "WT-2");
     expect((await client.runs.list()).map((r) => r.id)).toEqual([second.id, first.id]);
     expect((await client.runs.list({ issue: "WT-2" })).map((r) => r.id)).toEqual([second.id]);
-    expect(await client.runs.get(first.id)).toEqual(first);
+    await client.runs.update(first.id, { status: "running" });
+    expect((await client.runs.list({ status: "running" })).map((r) => r.id)).toEqual([first.id]);
+    expect((await client.runs.list({ issue: "WT-2", status: "running" })).map((r) => r.id)).toEqual([]);
+    expect(await client.runs.get(second.id)).toEqual(second);
   });
 
   it("returns 404 for an unknown run", async () => {
@@ -101,7 +121,7 @@ describe("runs", () => {
     });
   });
 
-  it("allows one queued or running run per issue", async () => {
+  it("allows one queued, running or waiting run per issue", async () => {
     const { client } = setup();
     const run = await startRun(client, "WT-1");
 
@@ -109,10 +129,14 @@ describe("runs", () => {
     expect(queued).toBeInstanceOf(ApiRequestError);
     expect(queued).toMatchObject({
       status: 409,
-      body: { error: "issue WT-1 already has a queued or running run" },
+      body: { error: "issue WT-1 already has a queued, running or waiting run" },
     });
 
     await client.runs.claim();
+    expect(await errorOf(startRun(client, "WT-1"))).toMatchObject({ status: 409 });
+    // A run that waits for an answer is still active.
+    await client.questions.create(questionInput(run.id));
+    expect((await client.runs.get(run.id)).status).toBe("waiting");
     expect(await errorOf(startRun(client, "WT-1"))).toMatchObject({ status: 409 });
     expect((await startRun(client, "WT-2")).status).toBe("queued");
 
@@ -150,22 +174,31 @@ describe("runs", () => {
     expect((await client.runs.list()).every((r) => r.status === "running")).toBe(true);
   });
 
-  it("updates the session, worktree, branch, PR URL and status", async () => {
+  // The API keeps no summary of a run. An update strips the key, as it strips each key that it does not know.
+  it("drops a summary in an update and gives no summary", async () => {
+    const { call, client } = setup();
+    const run = await startRun(client, "WT-1");
+    const { status, body } = await call("PATCH", `/runs/${run.id}`, { summary: "Writing tests" });
+    expect(status).toBe(200);
+    expect(body.summary ?? null).toBeNull();
+    expect(await client.runs.get(run.id)).not.toHaveProperty("summary");
+  });
+
+  it("updates the worktree, branch, SDK session ID, PR URL and status", async () => {
     const { client } = setup();
     const run = await startRun(client, "WT-1");
     await client.runs.claim();
-    const session = await client.sessions.create(sessionInput);
 
     const updated = await client.runs.update(run.id, {
-      sessionId: session.id,
       worktree: ".worktrees/wt-1",
       branch: "wt-1-build-it",
+      sdkSessionId: "sdk-1",
     });
     expect(updated).toMatchObject({
       status: "running",
-      sessionId: session.id,
       worktree: ".worktrees/wt-1",
       branch: "wt-1-build-it",
+      sdkSessionId: "sdk-1",
     });
     expect(updated.updatedAt >= run.updatedAt).toBe(true);
 
@@ -177,15 +210,38 @@ describe("runs", () => {
     expect(done.branch).toBe("wt-1-build-it");
   });
 
-  it("rejects an unknown session and an invalid update", async () => {
+  it("rejects an invalid update", async () => {
     const { call, client } = setup();
     const run = await startRun(client, "WT-1");
-    expect(await errorOf(client.runs.update(run.id, { sessionId: "missing" }))).toMatchObject({
-      status: 404,
-      body: { error: "session not found" },
-    });
     const invalid = await call("PATCH", `/runs/${run.id}`, { status: "paused", prUrl: "not a url" });
     expect(invalid.status).toBe(400);
     expect(invalid.body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["prUrl", "status"]);
+  });
+
+  // The runner claims the run, then starts the agent with a first heartbeat. No other record is made.
+  it("sets lastHeartbeatAt on a heartbeat, and only then", async () => {
+    const { call, client } = setup();
+    const run = await startRun(client, "WT-1");
+    const claimed = (await client.runs.claim())!;
+    expect(claimed).toMatchObject({ id: run.id, status: "running", lastHeartbeatAt: null });
+    const beat = await client.runs.heartbeat(run.id);
+    expect(beat.lastHeartbeatAt).not.toBeNull();
+    expect(beat.lastHeartbeatAt! >= claimed.claimedAt!).toBe(true);
+    const sdk = await client.runs.update(run.id, { sdkSessionId: "sdk-1" });
+    expect(sdk).toMatchObject({ status: "running", sdkSessionId: "sdk-1", lastHeartbeatAt: beat.lastHeartbeatAt });
+    expect(await call("POST", "/runs/missing/heartbeat")).toEqual({ status: 404, body: { error: "run not found" } });
+    expect((await call("GET", "/sessions")).status).toBe(404);
+  });
+
+  // A chat message or an answer resumes an ended run: the same run runs again, and no run is made.
+  it("sets a done or failed run running again, and makes no new run", async () => {
+    const { client } = setup();
+    const run = await startRun(client, "WT-1");
+    await client.runs.claim();
+    await client.runs.update(run.id, { status: "failed", error: "Linear is down" });
+    const again = await client.runs.update(run.id, { status: "running", error: null });
+    expect(again).toMatchObject({ id: run.id, status: "running", error: null });
+    await client.runs.update(run.id, { status: "done" });
+    expect((await client.runs.list()).map((r) => [r.id, r.status])).toEqual([[run.id, "done"]]);
   });
 });

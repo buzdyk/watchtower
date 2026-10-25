@@ -5,9 +5,8 @@ import {
   Issue,
   Message,
   Question,
-  RunWithSession,
+  Run,
   ScopingDraft,
-  Session,
   Sighting,
   SightingHint,
   Watch,
@@ -19,7 +18,7 @@ import {
 export function question(overrides: Partial<Question> = {}): Question {
   return Question.parse({
     id: "q1",
-    sessionId: "s1",
+    runId: "r1",
     issue: "WT-12",
     question: "Which store holds agent messages?",
     options: [
@@ -36,40 +35,23 @@ export function question(overrides: Partial<Question> = {}): Question {
   });
 }
 
-export function session(overrides: Partial<Session> = {}): Session {
-  return Session.parse({
-    id: "s1",
-    issue: "WT-12",
-    kind: "scoping",
-    status: "running",
-    worktree: null,
-    summary: "Reading the API routes",
-    sdkSessionId: null,
-    createdAt: "2026-10-20T10:00:00.000Z",
-    updatedAt: "2026-10-20T10:00:00.000Z",
-    lastHeartbeatAt: new Date(Date.now() - 3 * 60_000).toISOString(),
-    ...overrides,
-  });
-}
-
-// A run with its session, as the watch page gets it. The run without a session also fits a Run.
-export function run(overrides: Partial<RunWithSession> = {}): RunWithSession {
-  return RunWithSession.parse({
+export function run(overrides: Partial<Run> = {}): Run {
+  return Run.parse({
     id: "r1",
     watchId: "w1",
     issue: "WT-12",
     kind: "scoping",
     prompt: "",
     status: "queued",
-    sessionId: null,
     worktree: null,
     branch: null,
     prUrl: null,
     error: null,
+    sdkSessionId: null,
+    lastHeartbeatAt: null,
     createdAt: "2026-10-20T10:00:00.000Z",
     updatedAt: "2026-10-20T10:00:00.000Z",
     claimedAt: null,
-    session: null,
     ...overrides,
   });
 }
@@ -177,7 +159,7 @@ export function draftDoc(overrides: Partial<DraftDoc> = {}): DraftDoc {
 export function draft(overrides: Partial<ScopingDraft> = {}): ScopingDraft {
   return ScopingDraft.parse({
     root: "WT-12",
-    sessionId: "s1",
+    runId: "r1",
     members: [{ key: "WT-12", updatedAt: "2026-10-20T09:00:00.000Z" }],
     docs: [],
     completedAt: null,

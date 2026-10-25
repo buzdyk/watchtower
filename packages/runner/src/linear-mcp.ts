@@ -12,7 +12,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { isLinearRead, LINEAR_SERVER } from "./gate.ts";
 
-// The Linear MCP server, as the runner sees it. The runner holds the token, and a session never gets it.
+// The Linear MCP server, as the runner sees it. The runner holds the token, and the agent of a run never gets it.
 export type LinearMcpPort = {
   listTools: () => Promise<Tool[]>;
   // The notes of the server for the model. Undefined when the server gives none.
@@ -23,7 +23,7 @@ export type LinearMcpPort = {
 
 const LINEAR_MCP_URL = "https://mcp.linear.app/mcp";
 
-// Connects on the first call and keeps the connection for the next sessions.
+// Connects on the first call and keeps the connection for the next runs.
 // After a failure of the connection, the next call connects again.
 export function createLinearMcp(
   token: string,
@@ -94,7 +94,7 @@ export function createLinearMcp(
   };
 }
 
-// An in-process MCP server for one session. It forwards the Linear read tools to the remote server.
+// An in-process MCP server for one run. It forwards the Linear read tools to the remote server.
 // An http server config goes to Claude Code as a CLI argument, so its token would show in the process list.
 // The remote tools have JSON schemas, so the proxy sets the list and call handlers on the low-level server.
 // Throws when the remote server cannot list its tools or lists no read tools.
@@ -102,7 +102,7 @@ export async function linearProxy(remote: LinearMcpPort): Promise<McpSdkServerCo
   const reads = (await remote.listTools()).filter((t) => isLinearRead(t.name));
   if (!reads.length) throw new Error("The Linear MCP server lists no read tools.");
   const names = new Set(reads.map((t) => t.name));
-  // The session gets the notes of Linear for its tools.
+  // The agent of the run gets the notes of Linear for its tools.
   const instructions = await remote.instructions();
   const instance = new McpServer(
     { name: LINEAR_SERVER, version: "1.0.0" },
@@ -111,7 +111,7 @@ export async function linearProxy(remote: LinearMcpPort): Promise<McpSdkServerCo
   instance.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: reads }));
   instance.server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
     if (!names.has(params.name)) {
-      return refusal(`Linear ${params.name} is blocked: Linear is read-only in a session.`);
+      return refusal(`Linear ${params.name} is blocked: Linear is read-only in a run.`);
     }
     try {
       return await remote.callTool(params.name, params.arguments, extra.signal);
@@ -122,7 +122,7 @@ export async function linearProxy(remote: LinearMcpPort): Promise<McpSdkServerCo
   return { type: "sdk", name: LINEAR_SERVER, instance };
 }
 
-// All the sessions use the same connection, and closing it fails the calls of the other sessions.
+// All the runs use the same connection, and closing it fails the calls of the other runs.
 // A JSON-RPC error from the server, or a check in the client, does not break the connection.
 // A timeout or an abort of one call (RequestTimeout) also does not break it.
 function broken(err: unknown): boolean {

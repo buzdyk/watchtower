@@ -14,7 +14,7 @@ const EXTRACTION_LINE = [
 const OPEN_FINDING_LINE =
   "A finding of a grill or a review that you do not fix is an extraction: call record_extraction for it. Do not put it only in the PR body.";
 
-// `issue` is false in a watch without an issue. That session has no ask_question and no record_decision.
+// `issue` is false in a watch without an issue. That run has no ask_question and no record_decision.
 export function systemAppend(linear = false, issue = true): string {
   const decide = issue
     ? [
@@ -65,7 +65,7 @@ export function watchScopingPrompt(message: string): string {
 
 // What a scoping prompt on an issue gets besides the issue. `children` are the sub-issues of the
 // issue, one level. `answers` and `open` are the answered and open questions of the issue that have
-// no session.
+// no run.
 export type ScopingContext = { children?: LinearIssue[]; answers?: Question[]; open?: Question[] };
 
 export function issuePrompt(kind: RunKind, issue: LinearIssue, context: ScopingContext = {}): string {
@@ -91,7 +91,7 @@ const SPEC_TEMPLATE = [
   'Narrow picks that do not change what gets built. Write "None." when there are none.',
 ];
 
-// One session scopes the whole epic (ADR 0008). Watch Tower holds the drafts until the publish.
+// One run scopes the whole epic (ADR 0008). Watch Tower holds the drafts until the publish.
 function scopingPrompt(issue: LinearIssue, { children = [], answers = [], open = [] }: ScopingContext): string {
   const epic = children.length
     ? [
@@ -115,10 +115,10 @@ function scopingPrompt(issue: LinearIssue, { children = [], answers = [], open =
     "2. Draft each spec in the sections of the template below. Keep each spec short: a reader sees the whole change in a minute.",
     "3. For each decision that the issues, the ADRs and the code do not settle, call ask_question with options and your recommendation.",
     `4. Put in Open only narrow picks that do not change what gets built. ${RECORD_BAR}`,
-    `5. Call save_draft for each document: action "update" for the parent and for each child that changes, and action "cancel" for a child that the epic does not need. A save does not end the session. Save a document again to change it. Call get_draft to read the draft.`,
+    `5. Call save_draft for each document: action "update" for the parent and for each child that changes, and action "cancel" for a child that the epic does not need. A save does not end the run. Save a document again to change it. Call get_draft to read the draft.`,
     `6. New work inside the epic is a proposed child: call save_draft with action "create" and a ref "new-<slug>". Use blockedBy for the order of the children. Call drop_draft to drop a proposed child. Work outside the epic is an extraction: call record_extraction.`,
     "7. When save_draft returns problems, fix the spec and save it again.",
-    "8. End the session with a short summary of the draft.",
+    "8. End the run with a short summary of the draft.",
     "",
     "Template:",
     "",
@@ -146,7 +146,7 @@ function implementationPrompt(issue: LinearIssue): string {
   ].join("\n");
 }
 
-// The user answered these questions in Watch Tower. No session asked them, so no session got the answers.
+// The user answered these questions in Watch Tower. No run asked them, so no run got the answers.
 function answersSection(answers: Question[]): string[] {
   if (!answers.length) return [];
   const items = answers.map((q) => {
@@ -166,7 +166,7 @@ function openSection(open: Question[]): string[] {
   return [
     "Open questions on this issue. The user has not answered these questions yet. Do not decide them. Do not ask these questions again.",
     "If an open question is a narrow pick that does not change what gets built, put it under Open in the spec.",
-    "If an open question changes what gets built, do not decide it in the draft. End the session, and name the open questions that stop the spec.",
+    "If an open question changes what gets built, do not decide it in the draft. End the run, and name the open questions that stop the spec.",
     "",
     ...items,
     "",
@@ -200,8 +200,8 @@ export async function resumePrompt(client: Client, wakeup: Wakeup): Promise<stri
   return reviewPrompt(await client.reviews.get(wakeup.refId));
 }
 
-// The user wrote in the chat of the watch. The agent answers in one turn, and the session waits again.
-// questionOpen: the session waits for the answer to a question of the agent.
+// The user wrote in the chat of the watch. The agent answers in one turn, and the run waits again.
+// questionOpen: the run waits for the answer to a question of the agent.
 export function chatReplyPrompt(text: string, questionOpen = false): string {
   return [
     "The user wrote in the chat of the watch. Answer the message. Then stop and wait for the next message.",

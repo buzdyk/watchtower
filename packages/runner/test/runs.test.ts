@@ -16,12 +16,11 @@ import {
   question,
   result,
   run,
-  session,
   wakeup,
   type Script,
 } from "./fakes.ts";
 
-// An implementation session ends done only with a PR, so it opens one. A scoping session has no open_pr.
+// An implementation run ends done only with a PR, so it opens one. A scoping run has no open_pr.
 const done: Script = async function* ({ tools, call }) {
   yield init("sdk-1");
   if (tools.tools.some((t) => t.name === "open_pr")) await call("open_pr", { title: "Store the runs", body: "Adds a table." });
@@ -67,7 +66,10 @@ function setup({
     log,
   });
   const runUpdates = () => fake.runs.update.mock.calls;
-  return { fake, runner, calls: q.calls, linear, worktrees, github, runUpdates };
+  // A stored run that the runner resumes, as the API gives it back.
+  const stored = (over: Partial<Run> = {}) => run({ status: "waiting", sdkSessionId: "sdk-1", lastHeartbeatAt: run().createdAt, ...over });
+  return {
+    stored, fake, runner, calls: q.calls, linear, worktrees, github, runUpdates };
 }
 
 describe("claim", () => {
@@ -81,37 +83,35 @@ describe("claim", () => {
       branch: "greg/wt-12-store-the-runs",
     });
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "In Progress");
-    expect(fake.sessions.create).toHaveBeenCalledWith({
-      issue: "WT-12",
-      kind: "implementation",
-      worktree: "/repo/.worktrees/wt-12",
-    });
+    expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
+    expect(calls[0]!.options.tools).toContain("Edit");
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     expect(calls[0]!.prompt).toContain("WT-12 Store the runs");
     expect(calls[0]!.prompt).toContain("Keep each run in SQLite.");
     expect(runUpdates()).toEqual([
-      ["run1", { sessionId: "s1", worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }],
+      ["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }],
+      ["run1", { sdkSessionId: "sdk-1" }],
       ["run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" }],
       ["run1", { status: "done" }],
     ]);
   });
 
   it("works a Scoping issue as a scoping run and keeps its status", async () => {
-    const { fake, runner, linear } = setup({ found: issue({ status: "Scoping" }) });
+    const { runner, linear, calls } = setup({ found: issue({ status: "Scoping" }) });
     await runner.claim();
     await runner.idle();
-    expect(fake.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ kind: "scoping" }));
+    expect(calls[0]!.options.tools).toEqual(["Read", "Glob", "Grep"]);
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
   it("uses the kind of the run before the status", async () => {
-    const { fake, runner, linear } = setup({
+    const { runner, linear, calls } = setup({
       queue: [run({ kind: "implementation" })],
       found: issue({ status: "In Progress" }),
     });
     await runner.claim();
     await runner.idle();
-    expect(fake.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ kind: "implementation" }));
+    expect(calls[0]!.options.tools).toContain("Edit");
     expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Progress");
   });
 
@@ -122,7 +122,7 @@ describe("claim", () => {
       await runner.claim();
       await runner.idle();
       expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
-      expect(fake.sessions.create).not.toHaveBeenCalled();
+      expect(fake.runs.heartbeat).not.toHaveBeenCalled();
       expect(runUpdates()).toEqual([
         ["run1", { status: "failed", error: expect.stringContaining(`WT-12 has status ${status}`) }],
       ]);
@@ -134,7 +134,7 @@ describe("claim", () => {
     linear.getIssue.mockRejectedValueOnce(new Error("Linear could not get WT-12: Entity not found"));
     await runner.claim();
     await runner.idle();
-    expect(fake.sessions.create).not.toHaveBeenCalled();
+    expect(fake.runs.heartbeat).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
       ["run1", { status: "failed", error: "Linear could not get WT-12: Entity not found" }],
     ]);
@@ -145,27 +145,35 @@ describe("claim", () => {
     worktrees.ensureWorktree.mockRejectedValueOnce(new Error("make worktree NAME=wt-12 failed: no slot"));
     await runner.claim();
     await runner.idle();
-    expect(fake.sessions.create).not.toHaveBeenCalled();
+    expect(fake.runs.heartbeat).not.toHaveBeenCalled();
     expect(linear.setStatus).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
       ["run1", { status: "failed", error: "make worktree NAME=wt-12 failed: no slot" }],
     ]);
   });
 
-  it("fails the session and the run when the session ID does not go on the run", async () => {
+  it("fails the run when its first heartbeat fails, and starts no agent", async () => {
     const { fake, runner, calls, runUpdates } = setup();
-    fake.runs.update.mockRejectedValueOnce(new Error("HTTP 500"));
+    fake.runs.heartbeat.mockRejectedValueOnce(new Error("HTTP 500"));
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(fake.sessions.update).toHaveBeenCalledWith("s1", { status: "failed", summary: "HTTP 500" });
     expect(runUpdates()).toEqual([
-      ["run1", { sessionId: "s1", worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }],
+      ["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }],
       ["run1", { status: "failed", error: "HTTP 500" }],
     ]);
   });
 
-  it("fails the run with the error of a failed session", async () => {
+  it("fails a review run: the runner does not start one", async () => {
+    const { runner, calls, linear, runUpdates } = setup({ queue: [run({ kind: "review" })] });
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(linear.getIssue).not.toHaveBeenCalled();
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "The runner does not start a review run." }]]);
+  });
+
+  it("fails the run with the error of a failed agent", async () => {
     const { runner, runUpdates } = setup({
       script: async function* () {
         yield init("sdk-1");
@@ -177,7 +185,7 @@ describe("claim", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "error_max_turns" }]);
   });
 
-  it("keeps the run running while the session waits, and ends it after a restart", async () => {
+  it("leaves the run waiting after a question, and resumes the same run after a restart", async () => {
     const asks: Script = async function* ({ call }) {
       yield init("sdk-1");
       await call("ask_question", {
@@ -193,18 +201,23 @@ describe("claim", () => {
     const first = setup({ script: asks, queue: [run()] });
     await first.runner.claim();
     await first.runner.idle();
-    expect(first.runUpdates()).toHaveLength(1);
-    expect(first.runUpdates()[0]![1]).toMatchObject({ sessionId: "s1" });
-
-    const second = setup({ queue: [] });
-    second.fake.runs.list.mockResolvedValueOnce([
-      run({ id: "other", sessionId: "s9" }),
-      run({ sessionId: "s1" }),
+    // The API set the run waiting when it stored the question.
+    expect(first.fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1" }));
+    expect(first.runUpdates().map(([, update]) => update)).toEqual([
+      { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" },
+      { sdkSessionId: "sdk-1" },
     ]);
+
+    const second = setup({ queue: [], script: async function* () { yield result(); } });
+    second.fake.runs.get.mockResolvedValue(second.stored({ kind: "scoping" }));
     second.fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await second.runner.poll();
     await second.runner.idle();
-    expect(second.runUpdates()).toEqual([["run1", { status: "done" }]]);
+    expect(second.calls[0]!.options.resume).toBe("sdk-1");
+    expect(second.runUpdates()).toEqual([
+      ["run1", { status: "running", error: null }],
+      ["run1", { status: "done" }],
+    ]);
   });
 
   it("works at most maxRuns runs at a time", async () => {
@@ -243,7 +256,7 @@ describe("claim", () => {
     });
     gate.resolve();
     await runner.idle();
-    expect(fake.sessions.create).toHaveBeenCalledTimes(1);
+    expect(fake.runs.heartbeat.mock.calls.map(([id]) => id)).not.toContain("r2");
   });
 
   it("serve claims runs until it stops", async () => {
@@ -256,7 +269,7 @@ describe("claim", () => {
   });
 });
 
-describe("implementation sessions", () => {
+describe("implementation runs", () => {
   const secrets = {
     GH_TOKEN: "gh",
     GITHUB_TOKEN: "gh2",
@@ -332,7 +345,7 @@ describe("implementation sessions", () => {
           ],
           pick: "a",
           reason: "Keep it local.",
-          sessionId: "evil",
+          runId: "evil",
         });
         expect(recorded).not.toHaveProperty("isError");
         await call("open_pr", { title: "Store the runs", body: "Adds a table." });
@@ -346,7 +359,7 @@ describe("implementation sessions", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.questions.record).toHaveBeenCalledWith(
-      expect.objectContaining({ sessionId: "s1", issue: "WT-12", pick: "a", reason: "Keep it local." }),
+      expect.objectContaining({ runId: "run1", issue: "WT-12", pick: "a", reason: "Keep it local." }),
     );
     expect(fake.questions.create).not.toHaveBeenCalled();
     expect(fake.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-12" });
@@ -362,7 +375,7 @@ describe("implementation sessions", () => {
 
   it("end done after hand_back, with the run done", async () => {
     let hookOutput: unknown;
-    const { fake, runner, linear, runUpdates } = setup({
+    const { runner, linear, runUpdates } = setup({
       queue: [run()],
       script: async function* ({ options, call }) {
         yield init("sdk-1");
@@ -377,11 +390,10 @@ describe("implementation sessions", () => {
     await runner.idle();
     expect(hookOutput).toMatchObject({ continue: false });
     expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
-  it("open_pr sets the PR URL on the run of the session", async () => {
+  it("open_pr sets the PR URL on the run", async () => {
     const { runner, github, runUpdates } = setup({
       script: async function* ({ call }) {
         yield init("sdk-1");
@@ -395,7 +407,7 @@ describe("implementation sessions", () => {
     expect(runUpdates()).toContainEqual(["run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" }]);
   });
 
-  it("fail the session and the run when the session ends without a PR, and keep the issue in In Progress", async () => {
+  it("fail the run when the agent ends without a PR, and keep the issue in In Progress", async () => {
     const { fake, runner, linear, runUpdates } = setup({
       script: async function* () {
         yield init("sdk-1");
@@ -405,11 +417,7 @@ describe("implementation sessions", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.runs.get).toHaveBeenCalledWith("run1");
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", {
-      status: "failed",
-      summary: "The session ended without a PR.",
-    });
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The session ended without a PR." }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
     expect(linear.setStatus.mock.calls).toEqual([["WT-12", "In Progress"]]);
   });
 
@@ -452,18 +460,16 @@ describe("implementation sessions", () => {
   });
 
   it("end done after a resume when an earlier turn opened the PR", async () => {
-    const { fake, runner, runUpdates } = setup({
+    const { fake, runner, runUpdates, stored } = setup({
       queue: [],
       script: async function* () {
         yield init("sdk-1");
         yield result();
       },
     });
-    fake.sessions.get.mockResolvedValueOnce(
-      session({ kind: "implementation", status: "waiting", sdkSessionId: "sdk-1", worktree: "/wt" }),
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", branch: "greg/wt-12", worktree: "/wt", prUrl: "https://github.com/buzdyk/watchtower/pull/9" }),
     );
-    fake.runs.list.mockResolvedValueOnce([run({ sessionId: "s1", branch: "greg/wt-12", worktree: "/wt" })]);
-    fake.runs.get.mockResolvedValueOnce(run({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
     await runner.idle();
@@ -482,32 +488,68 @@ describe("implementation sessions", () => {
     await runner.idle();
     expect(runUpdates().at(-1)).toEqual([
       "run1",
-      { status: "failed", error: "The session ended, and the runner could not read the PR of the run: HTTP 503" },
+      { status: "failed", error: "The agent ended, and the runner could not read the PR of the run: HTTP 503" },
     ]);
   });
 
-  it("end done on a chat turn that does not call open_pr, so a session that handed back stays done", async () => {
-    const { fake, runner, runUpdates } = setup({
+  it("end done on a chat turn that does not call open_pr, so a run that handed back stays done", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
       queue: [],
       script: async function* () {
         yield init("sdk-1");
         yield result();
       },
     });
-    fake.sessions.get.mockResolvedValue(
-      session({ kind: "implementation", status: "done", sdkSessionId: "sdk-1", worktree: "/wt" }),
-    );
-    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "done", branch: "greg/wt-12", worktree: "/wt" })]);
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did you hand it back?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(fake.runs.get).not.toHaveBeenCalled();
+    // Only the read of the run to resume. No read of its PR.
+    expect(fake.runs.get).toHaveBeenCalledTimes(1);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("leave a failed run failed, with its earlier error, after a chat turn that opens no PR", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates()[0]).toEqual(["run1", { status: "running", error: null }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
+  });
+
+  it("end a failed run done after a chat turn that opens the PR", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Open the PR." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
   it("fail the run on a chat turn whose open_pr fails", async () => {
-    const { fake, runner, github, runUpdates } = setup({
+    const { fake, runner, github, runUpdates, stored } = setup({
       queue: [],
       script: async function* ({ call }) {
         yield init("sdk-1");
@@ -516,10 +558,7 @@ describe("implementation sessions", () => {
       },
     });
     github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
-    fake.sessions.get.mockResolvedValue(
-      session({ kind: "implementation", status: "failed", sdkSessionId: "sdk-1", worktree: "/wt" }),
-    );
-    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "failed", branch: "greg/wt-12", worktree: "/wt" })]);
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "failed", branch: "greg/wt-12", worktree: "/wt" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Open the PR." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -527,25 +566,21 @@ describe("implementation sessions", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
   });
 
-  it("get the issue tools again after a restart, from the run of the session", async () => {
-    const { fake, runner, calls } = setup({ queue: [] });
-    fake.sessions.get.mockResolvedValueOnce(
-      session({ kind: "implementation", status: "waiting", sdkSessionId: "sdk-1", worktree: "/wt" }),
-    );
-    fake.runs.list.mockResolvedValueOnce([
-      run({ sessionId: "s1", branch: "greg/wt-12", worktree: "/wt" }),
-    ]);
+  it("get the issue tools again after a restart, from the run", async () => {
+    const { fake, runner, calls, stored } = setup({ queue: [] });
+    fake.runs.get.mockResolvedValueOnce(stored({ kind: "implementation", branch: "greg/wt-12", worktree: "/wt" }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
     await runner.idle();
     expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__hand_back");
-    expect(fake.runs.list).toHaveBeenCalledTimes(1);
+    expect(calls[0]!.options.cwd).toBe("/wt");
+    expect(fake.runs.list).not.toHaveBeenCalled();
   });
 });
 
 const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
 
-describe("scoping sessions", () => {
+describe("scoping runs", () => {
   it("run in the repo root without a worktree or a branch, and keep the status", async () => {
     const { fake, runner, calls, linear, worktrees, runUpdates } = setup({
       found: issue({ status: "Scoping" }),
@@ -555,10 +590,11 @@ describe("scoping sessions", () => {
     await runner.idle();
     expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
     expect(linear.setStatus).not.toHaveBeenCalled();
-    expect(fake.sessions.create).toHaveBeenCalledWith({ issue: "WT-12", kind: "scoping", worktree: "/repo" });
+    expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
     expect(calls[0]!.options.cwd).toBe("/repo");
     expect(runUpdates()).toEqual([
-      ["run1", { sessionId: "s1", worktree: null, branch: null }],
+      ["run1", { worktree: null, branch: null }],
+      ["run1", { sdkSessionId: "sdk-1" }],
       ["run1", { status: "done" }],
     ]);
   });
@@ -607,7 +643,7 @@ describe("scoping sessions", () => {
     expect(prompt).toContain("docs/adrs/");
     expect(prompt).toContain("call ask_question");
     expect(prompt).toContain("Call save_draft for each document");
-    expect(prompt).toContain("A save does not end the session.");
+    expect(prompt).toContain("A save does not end the run.");
     expect(prompt).toContain(
       'New work inside the epic is a proposed child: call save_draft with action "create" and a ref "new-<slug>".',
     );
@@ -617,12 +653,12 @@ describe("scoping sessions", () => {
     for (const heading of ["## What", "## Contract", "## Scope", "## Done when", "## Open"]) expect(prompt).toContain(heading);
   });
 
-  it("get the answered questions of the issue that have no session in the prompt", async () => {
+  it("get the answered questions of the issue that have no run in the prompt", async () => {
     const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run()] });
     fake.questions.list.mockResolvedValueOnce([
-      question({ id: "q3", sessionId: null, question: "Which port?", answer: { ...question().answer!, optionKey: null, text: "Use 8100." } }),
-      question({ id: "q2", sessionId: "s9", question: "Asked by a session?" }),
-      question({ id: "q1", sessionId: null }),
+      question({ id: "q3", runId: null, question: "Which port?", answer: { ...question().answer!, optionKey: null, text: "Use 8100." } }),
+      question({ id: "q2", runId: "run9", question: "Asked by a run?" }),
+      question({ id: "q1", runId: null }),
     ]);
     await runner.claim();
     await runner.idle();
@@ -638,25 +674,25 @@ describe("scoping sessions", () => {
         "  Answer text: Use 8100.",
       ].join("\n"),
     );
-    expect(prompt).not.toContain("Asked by a session?");
+    expect(prompt).not.toContain("Asked by a run?");
   });
 
-  it("get no answers section when the issue has no answered questions without a session", async () => {
+  it("get no answers section when the issue has no answered questions without a run", async () => {
     const { runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run()] });
     await runner.claim();
     await runner.idle();
     expect(calls[0]!.prompt).not.toContain("Answered questions on this issue");
   });
 
-  it("get the open questions of the issue that have no session in the prompt, not to decide", async () => {
+  it("get the open questions of the issue that have no run in the prompt, not to decide", async () => {
     const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }) });
     fake.questions.list.mockImplementation(async (params) =>
       params?.status === "open"
         ? [
-            question({ id: "q5", sessionId: "s9", status: "open", answer: null, question: "Asked by a session?" }),
+            question({ id: "q5", runId: "run9", status: "open", answer: null, question: "Asked by a run?" }),
             question({
               id: "q4",
-              sessionId: null,
+              runId: null,
               status: "open",
               answer: null,
               question: "Which port?",
@@ -664,7 +700,7 @@ describe("scoping sessions", () => {
             }),
             question({
               id: "q3",
-              sessionId: null,
+              runId: null,
               status: "open",
               answer: null,
               question: "Which host?",
@@ -684,19 +720,19 @@ describe("scoping sessions", () => {
       "If an open question is a narrow pick that does not change what gets built, put it under Open in the spec.",
     );
     expect(prompt).toContain(
-      "If an open question changes what gets built, do not decide it in the draft. End the session, and name the open questions that stop the spec.",
+      "If an open question changes what gets built, do not decide it in the draft. End the run, and name the open questions that stop the spec.",
     );
     expect(prompt).toContain(["- Question: Which port?", "  Option a: SQLite", "  Option b: Postgres"].join("\n"));
-    expect(prompt).not.toContain("Asked by a session?");
+    expect(prompt).not.toContain("Asked by a run?");
     // The API lists the newest first. The prompt lists the oldest first.
     expect(prompt.indexOf("- Question: Which host?")).toBeGreaterThan(-1);
     expect(prompt.indexOf("- Question: Which host?")).toBeLessThan(prompt.indexOf("- Question: Which port?"));
   });
 
-  it("get no open questions section when the issue has no open questions without a session", async () => {
+  it("get no open questions section when the issue has no open questions without a run", async () => {
     const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }) });
     fake.questions.list.mockImplementation(async (params) =>
-      params?.status === "open" ? [question({ sessionId: "s9", status: "open", answer: null })] : [],
+      params?.status === "open" ? [question({ runId: "run9", status: "open", answer: null })] : [],
     );
     await runner.claim();
     await runner.idle();
@@ -722,7 +758,7 @@ describe("scoping sessions", () => {
     await runner.idle();
     expect(linear.children).toHaveBeenCalledWith("WT-12");
     expect(fake.drafts.open).toHaveBeenCalledWith("WT-12", {
-      sessionId: "s1",
+      runId: "run1",
       members: [
         { key: "WT-12", updatedAt: "2026-10-22T09:00:00.000Z" },
         { key: "WT-13", updatedAt: "2026-10-22T09:13:00.000Z" },
@@ -745,7 +781,7 @@ describe("scoping sessions", () => {
     await runner.idle();
     expect(linear.children).toHaveBeenCalledWith("WT-13");
     expect(fake.drafts.open).toHaveBeenCalledWith("WT-13", {
-      sessionId: "s1",
+      runId: "run1",
       members: [{ key: "WT-13", updatedAt: "2026-10-22T09:00:00.000Z" }],
     });
     const prompt = calls[0]!.prompt;
@@ -760,23 +796,10 @@ describe("scoping sessions", () => {
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(fake.sessions.update).toHaveBeenCalledWith("s1", { status: "failed", summary: "HTTP 500" });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "HTTP 500" }]);
   });
 
-  it("fail the run with the error of the draft when the session update fails too, and log it", async () => {
-    const logs: string[] = [];
-    const { fake, runner, calls, runUpdates } = setup({ found: issue({ status: "Scoping" }), log: (m) => logs.push(m) });
-    fake.drafts.open.mockRejectedValueOnce(new Error("HTTP 500"));
-    fake.sessions.update.mockRejectedValueOnce(new Error("HTTP 503"));
-    await runner.claim();
-    await runner.idle();
-    expect(calls).toHaveLength(0);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "HTTP 500" }]);
-    expect(logs).toEqual(["session s1: Error: HTTP 503"]);
-  });
-
-  it("go on after save_draft, keep the issue in Scoping, and complete the draft when the session ends done", async () => {
+  it("go on after save_draft, keep the issue in Scoping, and complete the draft when the run ends done", async () => {
     const { fake, runner, linear, runUpdates } = setup({
       found: issue({ status: "Scoping" }),
       script: async function* ({ options, call }) {
@@ -790,15 +813,14 @@ describe("scoping sessions", () => {
     });
     await runner.claim();
     await runner.idle();
-    expect(fake.drafts.save).toHaveBeenCalledWith("WT-12", expect.objectContaining({ ref: "WT-12", sessionId: "s1" }));
-    expect(fake.drafts.complete).toHaveBeenCalledWith("WT-12", { sessionId: "s1" });
+    expect(fake.drafts.save).toHaveBeenCalledWith("WT-12", expect.objectContaining({ ref: "WT-12", runId: "run1" }));
+    expect(fake.drafts.complete).toHaveBeenCalledWith("WT-12", { runId: "run1" });
     expect(linear.setDescription).not.toHaveBeenCalled();
     expect(linear.setStatus).not.toHaveBeenCalled();
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
-  it("do not complete the draft when the session fails or waits for an answer", async () => {
+  it("do not complete the draft when the run fails or waits for an answer", async () => {
     const failed = setup({
       found: issue({ status: "Scoping" }),
       script: async function* () {
@@ -830,19 +852,18 @@ describe("scoping sessions", () => {
     expect(waiting.fake.drafts.complete).not.toHaveBeenCalled();
   });
 
-  it("end the session done when the draft does not complete, and log it", async () => {
+  it("end the run done when the draft does not complete, and log it", async () => {
     const logs: string[] = [];
     const { fake, runner, runUpdates } = setup({ found: issue({ status: "Scoping" }), log: (m) => logs.push(m) });
-    fake.drafts.complete.mockRejectedValueOnce(new Error("the draft belongs to another session"));
+    fake.drafts.complete.mockRejectedValueOnce(new Error("the draft belongs to another run"));
     await runner.claim();
     await runner.idle();
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
-    expect(logs).toEqual(["complete draft WT-12: Error: the draft belongs to another session"]);
+    expect(logs).toEqual(["complete draft WT-12: Error: the draft belongs to another run"]);
   });
 
   it("get the draft tools again after a restart, in the repo root, with a new turn for each query call", async () => {
-    const { fake, runner, calls } = setup({
+    const { fake, runner, calls, stored } = setup({
       queue: [run({ kind: "scoping" })],
       found: issue({ status: "Scoping" }),
       script: async function* ({ call }) {
@@ -853,10 +874,7 @@ describe("scoping sessions", () => {
     });
     await runner.claim();
     await runner.idle();
-    fake.sessions.get.mockResolvedValueOnce(
-      session({ kind: "scoping", status: "waiting", sdkSessionId: "sdk-1", worktree: "/repo" }),
-    );
-    fake.runs.list.mockResolvedValueOnce([run({ sessionId: "s1" })]);
+    fake.runs.get.mockResolvedValueOnce(stored({ kind: "scoping", worktree: null }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
     await runner.idle();
@@ -882,7 +900,7 @@ describe("watches", () => {
     await runner.idle();
     expect(linear.getIssue).not.toHaveBeenCalled();
     expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
-    expect(fake.sessions.create).toHaveBeenCalledWith({ issue: null, kind: "scoping", worktree: "/repo" });
+    expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
     const prompt = calls[0]!.prompt;
     expect(prompt).toContain("The work has no Linear issue.");
     expect(prompt).toContain("Message from the user:\n\nLook into why the runner logs twice.");
@@ -890,7 +908,8 @@ describe("watches", () => {
     expect(prompt).not.toContain("save_draft");
     expect(fake.drafts.open).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
-      ["run1", { sessionId: "s1", worktree: null, branch: null }],
+      ["run1", { worktree: null, branch: null }],
+      ["run1", { sdkSessionId: "sdk-1" }],
       ["run1", { status: "done" }],
     ]);
   });
@@ -913,10 +932,23 @@ describe("watches", () => {
     const { fake, runner, runUpdates } = setup({ queue: [run({ issue: null, kind: "implementation" })] });
     await runner.claim();
     await runner.idle();
-    expect(fake.sessions.create).not.toHaveBeenCalled();
+    expect(fake.runs.heartbeat).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
       ["run1", { status: "failed", error: "An implementation run needs a watch with an issue." }],
     ]);
+  });
+
+  it("resume a scoping run in a watch without an issue in the repo root", async () => {
+    const { fake, runner, calls, stored } = setup({ queue: [unlinked()] });
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.options.cwd).toBe("/repo");
+    fake.runs.get.mockResolvedValueOnce(stored({ issue: null, kind: "scoping", status: "done", worktree: null }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Look again." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls[1]!.options.cwd).toBe("/repo");
   });
 
   it.each([
@@ -965,7 +997,7 @@ describe("Linear access", () => {
   it.each([
     ["scoping", { found: issue({ status: "Scoping" }), queue: [run()] }],
     ["implementation", {}],
-  ])("gives each %s session the Linear proxy in the runner process, without the token", async (_kind, over) => {
+  ])("gives each %s run the Linear proxy in the runner process, without the token", async (_kind, over) => {
     const { linearMcp, tokens } = fakeLinearMcp();
     const { runner, calls } = setup({
       ...over,
@@ -991,7 +1023,7 @@ describe("Linear access", () => {
     });
   });
 
-  it("connects to Linear once for all the sessions", async () => {
+  it("connects to Linear once for all the runs", async () => {
     const { linearMcp, listTools } = fakeLinearMcp();
     const { runner } = setup({ linearToken: "lin", linearMcp, queue: [run(), run({ id: "run2", issue: "WT-13" })] });
     await runner.claim();
@@ -1022,7 +1054,7 @@ describe("Linear access", () => {
     expect(append(options)).not.toContain("mcp__linear__");
   });
 
-  it("runs the session without Linear when the Linear MCP server fails, and logs it", async () => {
+  it("runs the agent without Linear when the Linear MCP server fails, and logs it", async () => {
     const { linearMcp } = fakeLinearMcp(vi.fn(async () => Promise.reject(new Error("connect ECONNREFUSED"))));
     const log = vi.fn();
     const { runner, calls, runUpdates } = setup({ linearToken: "lin", linearMcp, log });

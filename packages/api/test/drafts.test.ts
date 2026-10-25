@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { setup } from "./helpers.ts";
+import { agentRun, setup } from "./helpers.ts";
 
 const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
 const members = [
@@ -8,40 +8,45 @@ const members = [
   { key: "WT-3", updatedAt: "2026-10-22T10:00:00.000Z" },
 ];
 
-// A scoping session on WT-1 with an open draft of the epic WT-1, WT-2 and WT-3.
+// A scoping run on WT-1 with an open draft of the epic WT-1, WT-2 and WT-3.
 async function opened() {
   const t = setup();
-  const session = await t.client.sessions.create({ issue: "WT-1", kind: "scoping" });
-  const draft = await t.client.drafts.open("WT-1", { sessionId: session.id, members });
-  const save = (doc: Record<string, unknown>, turn = "t1", sessionId = session.id) =>
-    t.call("PUT", `/drafts/WT-1/docs/${doc.ref}`, { sessionId, turn, title: "A title", markdown: spec, ...doc });
-  return { ...t, session, draft, save };
+  const run = await agentRun(t.client, "WT-1");
+  const draft = await t.client.drafts.open("WT-1", { runId: run.id, members });
+  const save = (doc: Record<string, unknown>, turn = "t1", runId = run.id) =>
+    t.call("PUT", `/drafts/WT-1/docs/${doc.ref}`, { runId, turn, title: "A title", markdown: spec, ...doc });
+  // A later scoping run on WT-1, after the first one ended.
+  const later = async () => {
+    await t.client.runs.update(run.id, { status: "done" });
+    return agentRun(t.client, "WT-1");
+  };
+  return { ...t, run, draft, save, later };
 }
 
 describe("drafts", () => {
   it("opens a draft with the members and no docs", async () => {
-    const { draft, session, call } = await opened();
-    expect(draft).toMatchObject({ root: "WT-1", sessionId: session.id, members, docs: [], completedAt: null });
+    const { draft, run, call } = await opened();
+    expect(draft).toMatchObject({ root: "WT-1", runId: run.id, members, docs: [], completedAt: null });
     expect(await call("GET", "/drafts/WT-1")).toEqual({ status: 200, body: draft });
   });
 
-  it("reopens a draft of an earlier session: new session and members, docs kept, completedAt cleared", async () => {
-    const { client, session, save } = await opened();
+  it("reopens a draft of an earlier run: new run and members, docs kept, completedAt cleared", async () => {
+    const { client, run, save, later } = await opened();
     await save({ ref: "WT-2", action: "update" });
-    await client.drafts.complete("WT-1", { sessionId: session.id });
-    const next = await client.sessions.create({ issue: "WT-1", kind: "scoping" });
-    const reopened = await client.drafts.open("WT-1", { sessionId: next.id, members: members.slice(0, 2) });
-    expect(reopened).toMatchObject({ sessionId: next.id, members: members.slice(0, 2), completedAt: null });
+    await client.drafts.complete("WT-1", { runId: run.id });
+    const next = await later();
+    const reopened = await client.drafts.open("WT-1", { runId: next.id, members: members.slice(0, 2) });
+    expect(reopened).toMatchObject({ runId: next.id, members: members.slice(0, 2), completedAt: null });
     expect(reopened.docs.map((d) => d.ref)).toEqual(["WT-2"]);
   });
 
   it("reopens without a member: deletes its doc and removes it from the blockedBy of the other docs", async () => {
-    const { client, save } = await opened();
+    const { client, save, later } = await opened();
     await save({ ref: "WT-3", action: "update" });
     await save({ ref: "WT-2", action: "update", blockedBy: ["WT-3"] });
     await save({ ref: "new-a", action: "create", blockedBy: ["WT-3", "WT-2"] });
-    const next = await client.sessions.create({ issue: "WT-1", kind: "scoping" });
-    const reopened = await client.drafts.open("WT-1", { sessionId: next.id, members: members.slice(0, 2) });
+    const next = await later();
+    const reopened = await client.drafts.open("WT-1", { runId: next.id, members: members.slice(0, 2) });
     expect(reopened.docs.map((d) => [d.ref, d.blockedBy])).toEqual([
       ["WT-2", []],
       ["new-a", ["WT-2"]],
@@ -51,24 +56,24 @@ describe("drafts", () => {
   });
 
   it("reopens without a member: deletes its cancel doc", async () => {
-    const { client, save } = await opened();
+    const { client, save, later } = await opened();
     await save({ ref: "WT-3", action: "cancel", markdown: "" });
-    const next = await client.sessions.create({ issue: "WT-1", kind: "scoping" });
-    const reopened = await client.drafts.open("WT-1", { sessionId: next.id, members: members.slice(0, 2) });
+    const next = await later();
+    const reopened = await client.drafts.open("WT-1", { runId: next.id, members: members.slice(0, 2) });
     expect(reopened.docs).toEqual([]);
   });
 
   it("rejects an open whose first member is not the root", async () => {
-    const { call, session } = await opened();
-    const res = await call("POST", "/drafts/WT-1", { sessionId: session.id, members: members.slice(1) });
+    const { call, run } = await opened();
+    const res = await call("POST", "/drafts/WT-1", { runId: run.id, members: members.slice(1) });
     expect(res.status).toBe(400);
   });
 
   it("returns 404 for GET, PUT and DELETE on a root without a draft", async () => {
-    const { call, session } = await opened();
+    const { call, run } = await opened();
     expect((await call("GET", "/drafts/WT-9")).status).toBe(404);
     const put = await call("PUT", "/drafts/WT-9/docs/WT-9", {
-      sessionId: session.id,
+      runId: run.id,
       turn: "t1",
       ref: "WT-9",
       action: "update",
@@ -76,22 +81,22 @@ describe("drafts", () => {
       markdown: spec,
     });
     expect(put.status).toBe(404);
-    expect((await call("DELETE", "/drafts/WT-9/docs/new-a", { sessionId: session.id })).status).toBe(404);
+    expect((await call("DELETE", "/drafts/WT-9/docs/new-a", { runId: run.id })).status).toBe(404);
   });
 
-  it("returns 409 for PUT, DELETE and complete with a sessionId that is not the draft's", async () => {
+  it("returns 409 for PUT, DELETE and complete with a runId that is not the draft's", async () => {
     const { call, save } = await opened();
     expect((await save({ ref: "WT-2", action: "update" }, "t1", "other")).status).toBe(409);
-    expect((await call("DELETE", "/drafts/WT-1/docs/new-a", { sessionId: "other" })).status).toBe(409);
-    expect((await call("POST", "/drafts/WT-1/complete", { sessionId: "other" })).status).toBe(409);
+    expect((await call("DELETE", "/drafts/WT-1/docs/new-a", { runId: "other" })).status).toBe(409);
+    expect((await call("POST", "/drafts/WT-1/complete", { runId: "other" })).status).toBe(409);
   });
 
-  it("returns 409 for the session that a reopen took the draft from", async () => {
-    const { call, client, save, session } = await opened();
-    const next = await client.sessions.create({ issue: "WT-1", kind: "scoping" });
-    await client.drafts.open("WT-1", { sessionId: next.id, members });
-    expect((await save({ ref: "WT-2", action: "update" }, "t1", session.id)).status).toBe(409);
-    expect((await call("POST", "/drafts/WT-1/complete", { sessionId: session.id })).status).toBe(409);
+  it("returns 409 for the run that a reopen took the draft from", async () => {
+    const { call, client, save, run, later } = await opened();
+    const next = await later();
+    await client.drafts.open("WT-1", { runId: next.id, members });
+    expect((await save({ ref: "WT-2", action: "update" }, "t1", run.id)).status).toBe(409);
+    expect((await call("POST", "/drafts/WT-1/complete", { runId: run.id })).status).toBe(409);
     expect((await save({ ref: "WT-2", action: "update" }, "t1", next.id)).status).toBe(200);
   });
 
@@ -186,36 +191,36 @@ describe("drafts", () => {
   });
 
   it("drops a proposed child", async () => {
-    const { save, client, session } = await opened();
+    const { save, client, run } = await opened();
     await save({ ref: "new-a", action: "create" });
-    const draft = await client.drafts.drop("WT-1", "new-a", { sessionId: session.id });
+    const draft = await client.drafts.drop("WT-1", "new-a", { runId: run.id });
     expect(draft.docs).toEqual([]);
   });
 
   it("returns 400 for a DELETE of an issue key", async () => {
-    const { save, call, session } = await opened();
+    const { save, call, run } = await opened();
     await save({ ref: "WT-2", action: "update" });
-    expect((await call("DELETE", "/drafts/WT-1/docs/WT-2", { sessionId: session.id })).status).toBe(400);
+    expect((await call("DELETE", "/drafts/WT-1/docs/WT-2", { runId: run.id })).status).toBe(400);
   });
 
   it("returns 400 for a DELETE of a new- ref that another doc is blocked by", async () => {
-    const { save, call, session } = await opened();
+    const { save, call, run } = await opened();
     await save({ ref: "new-a", action: "create" });
     await save({ ref: "WT-2", action: "update", blockedBy: ["new-a"] });
-    const res = await call("DELETE", "/drafts/WT-1/docs/new-a", { sessionId: session.id });
+    const res = await call("DELETE", "/drafts/WT-1/docs/new-a", { runId: run.id });
     expect(res.status).toBe(400);
     expect(res.body.issues[0].message).toBe("new-a blocks WT-2");
   });
 
   it("completes the draft", async () => {
-    const { client, session } = await opened();
-    const draft = await client.drafts.complete("WT-1", { sessionId: session.id });
+    const { client, run } = await opened();
+    const draft = await client.drafts.complete("WT-1", { runId: run.id });
     expect(draft.completedAt).not.toBeNull();
   });
 
-  it("returns 404 for an open with an unknown session", async () => {
+  it("returns 404 for an open with an unknown run", async () => {
     const { call } = setup();
-    const res = await call("POST", "/drafts/WT-1", { sessionId: "missing", members });
-    expect(res).toEqual({ status: 404, body: { error: "session not found" } });
+    const res = await call("POST", "/drafts/WT-1", { runId: "missing", members });
+    expect(res).toEqual({ status: 404, body: { error: "run not found" } });
   });
 });

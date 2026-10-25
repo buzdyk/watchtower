@@ -1,10 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { answerInput, findingInput, reviewInput, sessionInput, setup } from "./helpers.ts";
+import { randomUUID } from "node:crypto";
+import { runs } from "../src/db/schema.ts";
+import { agentRun, answerInput, findingInput, reviewInput, setup } from "./helpers.ts";
 
+// The author opened the PR in its run and ended. The reviewer is a run of kind review in the same watch.
+// No route starts a review run yet, so the test writes it to the store.
 async function withReview() {
   const ctx = setup();
-  const reviewer = (await ctx.call("POST", "/sessions", { ...sessionInput, kind: "review" })).body;
-  const author = (await ctx.call("POST", "/sessions", sessionInput)).body;
+  const author = await ctx.client.runs.update((await agentRun(ctx.client)).id, {
+    status: "done",
+    prUrl: "https://github.com/buzdyk/rental-ledger/pull/7",
+  });
+  const at = new Date().toISOString();
+  const reviewer = ctx.db
+    .insert(runs)
+    .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "review", status: "running", createdAt: at, updatedAt: at })
+    .returning()
+    .get();
   const review = (await ctx.call("POST", "/reviews", reviewInput(reviewer.id))).body;
   return { ...ctx, reviewer, author, review };
 }
@@ -30,7 +42,7 @@ describe("reviews", () => {
     expect(got.findings).toEqual([finding.body]);
   });
 
-  it("returns 404 for an unknown reviewer session or review", async () => {
+  it("returns 404 for an unknown reviewer run or review", async () => {
     const { call } = setup();
     expect((await call("POST", "/reviews", reviewInput("missing"))).status).toBe(404);
     expect((await call("GET", "/reviews/missing")).status).toBe(404);
@@ -74,7 +86,7 @@ describe("findings", () => {
       body: "Fixed.",
       fixedIn: "abc1234",
       pinningTest: "test/app.test.ts",
-      authorSessionId: author.id,
+      authorRunId: author.id,
     });
     expect(answered.status).toBe(201);
     expect(answered.body.status).toBe("answered");
@@ -87,7 +99,7 @@ describe("findings", () => {
         fixedIn: "abc1234",
         pinningTest: "test/app.test.ts",
         linkedIssue: null,
-        authorSessionId: author.id,
+        authorRunId: author.id,
         createdAt: expect.any(String),
       },
     ]);
@@ -100,7 +112,7 @@ describe("findings", () => {
   it("validates answers and checks the finding and the author", async () => {
     const { call, review, author } = await withReview();
     const finding = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
-    const fixWithoutCommit = { triage: "fix", body: "Fixed.", authorSessionId: author.id };
+    const fixWithoutCommit = { triage: "fix", body: "Fixed.", authorRunId: author.id };
     expect((await call("POST", `/findings/${finding.id}/answers`, fixWithoutCommit)).status).toBe(400);
     expect((await call("POST", "/findings/missing/answers", answerInput(author.id))).status).toBe(404);
     expect((await call("POST", `/findings/${finding.id}/answers`, answerInput("missing"))).status).toBe(404);
@@ -120,7 +132,7 @@ describe("findings", () => {
     await call("POST", `/findings/${n1.id}/answers`, answerInput(author.id));
     const wakeups = (await call("GET", "/wakeups")).body;
     expect(wakeups).toEqual([
-      expect.objectContaining({ reason: "review-answered", sessionId: reviewer.id, refId: review.id }),
+      expect.objectContaining({ reason: "review-answered", runId: reviewer.id, refId: review.id }),
     ]);
 
     await call("POST", `/findings/${n1.id}/answers`, answerInput(author.id));

@@ -84,7 +84,7 @@ function realpathOfNearest(path: string): string {
 function checkLinear(name: string): GateDecision {
   if (isLinearRead(name)) return ALLOW;
   return deny(
-    `Linear ${name} is blocked: Linear is read-only in a session. Use the mcp__watchtower__ tools to write to the issue.`,
+    `Linear ${name} is blocked: Linear is read-only in a run. Use the mcp__watchtower__ tools to write to the issue.`,
   );
 }
 
@@ -138,7 +138,7 @@ function checkGit(args: string[]): string | null {
 function checkGh(args: string[]): string | null {
   const [group, action, ...rest] = args;
   if (group === "pr" && action && GH_PR_WRITES.has(action)) {
-    return `gh pr ${action} is blocked. Call open_pr to open the draft PR. Nothing merges from a session.`;
+    return `gh pr ${action} is blocked. Call open_pr to open the draft PR. Nothing merges from a run.`;
   }
   if (group === "api") {
     const method = apiMethod([action ?? "", ...rest]);

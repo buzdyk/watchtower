@@ -7,42 +7,6 @@ export const Id = z.string().min(1);
 export const Timestamp = z.string().datetime();
 export const IssueKey = z.string().regex(/^[A-Z]+-\d+$/, "Linear issue key, for example WT-12");
 
-// --- Sessions ----------------------------------------------------------------
-
-export const SessionKind = z.enum(["scoping", "implementation", "review"]);
-export const SessionStatus = z.enum(["running", "waiting", "done", "failed"]);
-
-export const Session = z.object({
-  id: Id,
-  // Null: a session in a watch without an issue.
-  issue: IssueKey.nullable(),
-  kind: SessionKind,
-  status: SessionStatus,
-  worktree: z.string().nullable(),
-  // What the agent is doing now, in one line. Shown in the agents view.
-  summary: z.string().nullable(),
-  // The Agent SDK session ID. Known after the first message of the run.
-  sdkSessionId: z.string().nullable(),
-  createdAt: Timestamp,
-  updatedAt: Timestamp,
-  lastHeartbeatAt: Timestamp,
-});
-
-export const CreateSession = z.object({
-  issue: IssueKey.nullable(),
-  kind: SessionKind,
-  worktree: z.string().nullable().default(null),
-  summary: z.string().nullable().default(null),
-});
-
-export const UpdateSession = z
-  .object({
-    status: SessionStatus,
-    summary: z.string().nullable(),
-    sdkSessionId: z.string().nullable(),
-  })
-  .partial();
-
 // --- Messages ----------------------------------------------------------------
 
 // The chat of a watch: the messages of the user and the text the agent writes in each run of the watch.
@@ -82,8 +46,8 @@ export const QuestionStatus = z.enum(["open", "answered"]);
 
 export const Question = z.object({
   id: Id,
-  // Null: a person posted the question through the API, without a runner session (ADR 0004).
-  sessionId: Id.nullable(),
+  // Null: a person posted the question through the API, without a run (ADR 0004).
+  runId: Id.nullable(),
   issue: IssueKey,
   question: z.string(),
   options: z.array(QuestionOption),
@@ -98,8 +62,8 @@ export const Question = z.object({
 
 export const CreateQuestion = z
   .object({
-    // Required, so a missing or misspelled key does not make a question without a session.
-    sessionId: Id.nullable(),
+    // Required, so a missing or misspelled key does not make a question without a run.
+    runId: Id.nullable(),
     issue: IssueKey,
     question: z.string().min(1),
     options: z.array(QuestionOption).min(2),
@@ -121,7 +85,7 @@ export const CreateQuestion = z
 // A decision the agent took without asking. Stored as an answered question.
 export const RecordDecision = z
   .object({
-    sessionId: Id,
+    runId: Id,
     issue: IssueKey,
     question: z.string().min(1),
     options: z.array(QuestionOption).min(2),
@@ -166,7 +130,7 @@ export const FindingAnswer = z.object({
   pinningTest: z.string().nullable(),
   // file: the linked issue.
   linkedIssue: IssueKey.nullable(),
-  authorSessionId: Id,
+  authorRunId: Id,
   createdAt: Timestamp,
 });
 
@@ -177,7 +141,7 @@ export const CreateFindingAnswer = z
     fixedIn: z.string().nullable().default(null),
     pinningTest: z.string().nullable().default(null),
     linkedIssue: IssueKey.nullable().default(null),
-    authorSessionId: Id,
+    authorRunId: Id,
   })
   .refine((a) => a.triage !== "fix" || (a.fixedIn !== null && a.pinningTest !== null), {
     message: "a fix needs fixedIn and pinningTest",
@@ -223,7 +187,7 @@ export const Review = z.object({
   repo: z.string().regex(/^[^/\s]+\/[^/\s]+$/, "owner/name"),
   pr: z.number().int().positive(),
   headSha: z.string().regex(/^[0-9a-f]{7,40}$/),
-  reviewerSessionId: Id,
+  reviewerRunId: Id,
   findings: z.array(Finding),
   createdAt: Timestamp,
 });
@@ -232,21 +196,21 @@ export const CreateReview = z.object({
   repo: Review.shape.repo,
   pr: Review.shape.pr,
   headSha: Review.shape.headSha,
-  reviewerSessionId: Id,
+  reviewerRunId: Id,
 });
 
 // --- Wakeups -----------------------------------------------------------------
 
 // The one resume signal (ADR 0004): an answered question, a review round where every
 // finding has an answer, or a user message in the chat of the watch (chat-reply). The runner reads
-// pending wakeups and resumes the session.
-// A file-extraction wakeup resumes no session: the runner files the extraction to Linear.
+// pending wakeups and resumes the run.
+// A file-extraction wakeup resumes no run: the runner files the extraction to Linear.
 export const WakeupReason = z.enum(["question-answered", "review-answered", "file-extraction", "chat-reply"]);
 
 export const Wakeup = z.object({
   id: Id,
-  // file-extraction: the session that recorded the extraction.
-  sessionId: Id,
+  // file-extraction: the run that recorded the extraction.
+  runId: Id,
   reason: WakeupReason,
   // The answered question, the answered review, the extraction to file or the user message.
   refId: Id,
@@ -262,16 +226,19 @@ export const Watch = z.object({
   issue: IssueKey.nullable(),
   createdAt: Timestamp,
   // When the user marked the watch done. Null while the watch is open. The run statuses do not set it.
-  // A new question of a session of the watch sets it back to null.
+  // A new question of a run of the watch sets it back to null.
   doneAt: Timestamp.nullable(),
 });
 
 // --- Runs --------------------------------------------------------------------
 
-// A run is one agent run inside a watch. The web app creates it. The runner claims it,
-// starts a session and reports back on the run.
-export const RunKind = z.enum(["scoping", "implementation"]);
-export const RunStatus = z.enum(["queued", "running", "done", "failed"]);
+// A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
+// The web app creates it. The runner claims it, starts the agent and reports back on the run.
+export const RunKind = z.enum(["scoping", "implementation", "review"]);
+// The kinds that the web app and the CLI start.
+export const StartKind = z.enum(["scoping", "implementation"]);
+// waiting: the agent asked a question and waits for the answer.
+export const RunStatus = z.enum(["queued", "running", "waiting", "done", "failed"]);
 
 export const Run = z.object({
   id: Id,
@@ -283,11 +250,14 @@ export const Run = z.object({
   // The first user message of the run. Empty: the run starts from the issue only.
   prompt: z.string(),
   status: RunStatus,
-  sessionId: Id.nullable(),
   worktree: z.string().nullable(),
   branch: z.string().nullable(),
   prUrl: z.string().url().nullable(),
   error: z.string().nullable(),
+  // The Agent SDK session ID. Known after the first message of the agent.
+  sdkSessionId: z.string().nullable(),
+  // Null until the runner starts the agent.
+  lastHeartbeatAt: Timestamp.nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
   // When the runner claimed the run.
@@ -296,7 +266,7 @@ export const Run = z.object({
 
 export const CreateRun = z.object({
   watchId: Id,
-  kind: RunKind,
+  kind: StartKind,
   prompt: z.string().default(""),
 });
 
@@ -305,26 +275,20 @@ export const CreateWatch = z
   .object({
     prompt: z.string().default(""),
     issue: IssueKey.nullable().default(null),
-    kind: RunKind.default("scoping"),
+    kind: StartKind.default("scoping"),
   })
   .refine((w) => w.issue !== null || w.prompt.trim() !== "", {
     message: "write a prompt, or give an issue key",
     path: ["prompt"],
   });
 
-// The session of a run, as the web app shows it on the card of the run.
-export const RunSession = Session.pick({ id: true, status: true, summary: true, lastHeartbeatAt: true });
-
-// A run and its session. Null: the runner did not start a session for the run yet, or never did.
-export const RunWithSession = Run.extend({ session: RunSession.nullable() });
-
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
-  runs: z.array(RunWithSession),
+  runs: z.array(Run),
   // True while a user message waits for the agent, also for a new run when the latest run did not start.
   // Mark done waits for the reply.
   messageWaits: z.boolean(),
-  // True when the latest run ended before its agent started: it has no Agent SDK session. No agent
+  // True when the latest run ended before its agent started: it has no Agent SDK session ID. No agent
   // reads a new message now. The next run reads it when it starts.
   latestRunUnstarted: z.boolean(),
 });
@@ -334,11 +298,11 @@ export const StartedWatch = z.object({ watch: Watch, run: Run });
 export const UpdateRun = z
   .object({
     status: RunStatus,
-    sessionId: Id.nullable(),
     worktree: z.string().nullable(),
     branch: z.string().nullable(),
     prUrl: z.string().url().nullable(),
     error: z.string().nullable(),
+    sdkSessionId: z.string().nullable(),
   })
   .partial();
 
@@ -393,11 +357,11 @@ export const InProgressWatch = Watch.extend({
   // The prompt of the first run. A watch without an issue has no other title.
   prompt: z.string(),
   runCount: z.number().int().nonnegative(),
-  // The newest run and its session. Null for a watch with no run.
-  latestRun: RunWithSession.nullable(),
+  // The newest run. Null for a watch with no run.
+  latestRun: Run.nullable(),
   // The pull request of the newest run that has one.
   prUrl: z.string().url().nullable(),
-  // The open questions of the sessions of the runs of the watch.
+  // The open questions of the runs of the watch.
   openQuestions: z.number().int().nonnegative(),
   unfiledExtractions: z.number().int().nonnegative(),
   // True while a user message waits for the agent.
@@ -446,9 +410,9 @@ export const Extraction = z.object({
   error: z.string().nullable(),
 });
 
-// The API finds the run and the watch from the session.
+// The API finds the watch from the run.
 export const RecordExtraction = z.object({
-  sessionId: Id,
+  runId: Id,
   title: z.string().trim().min(1),
   body: z.string().default(""),
   team: Team,
@@ -583,7 +547,8 @@ export const DraftDoc = z.object({
 
 export const ScopingDraft = z.object({
   root: IssueKey,
-  sessionId: Id,
+  // The run that may change the draft.
+  runId: Id,
   // The root first, then its children.
   members: z.array(EpicMember),
   // In the order of their first save.
@@ -592,9 +557,9 @@ export const ScopingDraft = z.object({
   updatedAt: Timestamp,
 });
 
-// The runner opens the draft at the start of the session: the root first, then its children.
+// The runner opens the draft at the start of the run: the root first, then its children.
 export const OpenDraft = z
-  .object({ sessionId: Id, members: z.array(EpicMember).min(1) })
+  .object({ runId: Id, members: z.array(EpicMember).min(1) })
   .refine((d) => new Set(d.members.map((m) => m.key)).size === d.members.length, {
     message: "member keys must be unique",
     path: ["members"],
@@ -622,12 +587,12 @@ const refFitsActionMessage = {
 // The input of the save_draft tool and the payload of the API (ADR 0004).
 export const SaveDraftDoc = z.object(draftDocShape).refine(refFitsAction, refFitsActionMessage);
 
-// The runner supplies sessionId and turn: one turn ID for each query call.
+// The runner supplies runId and turn: one turn ID for each query call.
 export const SaveDraftDocRequest = z
-  .object({ ...draftDocShape, sessionId: Id, turn: Id })
+  .object({ ...draftDocShape, runId: Id, turn: Id })
   .refine(refFitsAction, refFitsActionMessage);
 
-export const DraftSession = z.object({ sessionId: Id });
+export const DraftRun = z.object({ runId: Id });
 
 // --- Errors ------------------------------------------------------------------
 
@@ -636,11 +601,6 @@ export const ApiError = z.object({
   issues: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
 });
 
-export type Session = z.infer<typeof Session>;
-export type SessionKind = z.infer<typeof SessionKind>;
-export type SessionStatus = z.infer<typeof SessionStatus>;
-export type CreateSession = z.input<typeof CreateSession>;
-export type UpdateSession = z.input<typeof UpdateSession>;
 export type MessageAuthor = z.infer<typeof MessageAuthor>;
 export type Message = z.infer<typeof Message>;
 export type CreateMessage = z.input<typeof CreateMessage>;
@@ -665,12 +625,11 @@ export type WakeupReason = z.infer<typeof WakeupReason>;
 export type Watch = z.infer<typeof Watch>;
 export type CreateWatch = z.input<typeof CreateWatch>;
 export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
-export type RunSession = z.infer<typeof RunSession>;
-export type RunWithSession = z.infer<typeof RunWithSession>;
 export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type StartedWatch = z.infer<typeof StartedWatch>;
 export type Run = z.infer<typeof Run>;
 export type RunKind = z.infer<typeof RunKind>;
+export type StartKind = z.infer<typeof StartKind>;
 export type RunStatus = z.infer<typeof RunStatus>;
 export type CreateRun = z.input<typeof CreateRun>;
 export type UpdateRun = z.input<typeof UpdateRun>;
@@ -704,5 +663,5 @@ export type ScopingDraft = z.infer<typeof ScopingDraft>;
 export type OpenDraft = z.input<typeof OpenDraft>;
 export type SaveDraftDoc = z.input<typeof SaveDraftDoc>;
 export type SaveDraftDocRequest = z.input<typeof SaveDraftDocRequest>;
-export type DraftSession = z.input<typeof DraftSession>;
+export type DraftRun = z.input<typeof DraftRun>;
 export type ApiError = z.infer<typeof ApiError>;

@@ -22,46 +22,41 @@ describe("in progress", () => {
     expect(rows[0]).toMatchObject({ issue: "WT-3", issueTitle: null, issueStatus: null });
   });
 
-  it("counts the runs, and gives the newest run with its session and the newest pull request", async () => {
+  it("counts the runs, and gives the newest run with its heartbeat, and the newest pull request", async () => {
     const { client } = setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(run.id, { status: "done", prUrl: "https://github.com/buzdyk/watchtower/pull/1" });
     const dev = await client.runs.create({ watchId: watch.id, kind: "implementation" });
-    const session = await client.sessions.create({ issue: "WT-1", kind: "implementation", summary: "Writing the tests" });
-    await client.runs.update(dev.id, { status: "running", sessionId: session.id });
+    await client.runs.update(dev.id, { status: "running" });
+    const beat = await client.runs.heartbeat(dev.id);
 
     const [row] = await client.inProgress.list();
     expect(row).toMatchObject({
       runCount: 2,
       prUrl: "https://github.com/buzdyk/watchtower/pull/1",
-      latestRun: {
-        id: dev.id,
-        status: "running",
-        session: { id: session.id, status: "running", summary: "Writing the tests", lastHeartbeatAt: session.lastHeartbeatAt },
-      },
+      latestRun: { id: dev.id, status: "running", lastHeartbeatAt: beat.lastHeartbeatAt },
     });
   });
 
-  it("gives a run without a session a null session", async () => {
+  it("gives a run that did not start no heartbeat", async () => {
     const { client } = setup();
     await client.watches.create({ issue: "WT-1" });
     const [row] = await client.inProgress.list();
-    expect(row).toMatchObject({ runCount: 1, prUrl: null, latestRun: { status: "queued", session: null } });
+    expect(row).toMatchObject({ runCount: 1, prUrl: null, latestRun: { status: "queued", lastHeartbeatAt: null } });
   });
 
   it("counts the open questions and the unfiled extractions, and tells when a message waits", async () => {
     const { client } = setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1" });
-    const session = await client.sessions.create({ issue: "WT-1", kind: "scoping" });
-    await client.runs.update(run.id, { status: "running", sessionId: session.id });
-    await client.sessions.update(session.id, { status: "running", sdkSessionId: "sdk-1" });
+    await client.runs.update(run.id, { status: "running", sdkSessionId: "sdk-1" });
+    await client.runs.heartbeat(run.id);
     expect((await client.inProgress.list())[0]).toMatchObject({ openQuestions: 0, unfiledExtractions: 0, messageWaits: false });
 
-    const asked = await client.questions.create(questionInput(session.id));
-    await client.questions.create(questionInput(session.id));
+    const asked = await client.questions.create(questionInput(run.id));
+    await client.questions.create(questionInput(run.id));
     await client.questions.answer(asked.id, { optionKey: "a" });
-    const kept = await client.extractions.record({ sessionId: session.id, ...extraction });
-    const dropped = await client.extractions.record({ sessionId: session.id, ...extraction });
+    const kept = await client.extractions.record({ runId: run.id, ...extraction });
+    const dropped = await client.extractions.record({ runId: run.id, ...extraction });
     await client.extractions.drop(dropped.id);
     await client.watches.addMessage(watch.id, { text: "Use SQLite." });
 

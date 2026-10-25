@@ -76,21 +76,11 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
   const id = (value: string) => encodeURIComponent(value);
 
   return {
-    sessions: {
-      create: (input: s.CreateSession) => call("POST", "/sessions", s.Session, input),
-      list: (params: { status?: s.SessionStatus; issue?: string } = {}) =>
-        call("GET", `/sessions${query(params)}`, z.array(s.Session)),
-      get: (sessionId: string) => call("GET", `/sessions/${id(sessionId)}`, s.Session),
-      update: (sessionId: string, input: s.UpdateSession) =>
-        call("PATCH", `/sessions/${id(sessionId)}`, s.Session, input),
-      heartbeat: (sessionId: string) =>
-        call("POST", `/sessions/${id(sessionId)}/heartbeat`, s.Session),
-    },
     questions: {
       create: (input: s.CreateQuestion) => call("POST", "/questions", s.Question, input),
       // A decision the agent took without asking: an answered question, with no wakeup.
       record: (input: s.RecordDecision) => call("POST", "/questions/decisions", s.Question, input),
-      list: (params: { status?: s.QuestionStatus; issue?: string; sessionId?: string } = {}) =>
+      list: (params: { status?: s.QuestionStatus; issue?: string; runId?: string } = {}) =>
         call("GET", `/questions${query(params)}`, z.array(s.Question)),
       get: (questionId: string) => call("GET", `/questions/${id(questionId)}`, s.Question),
       answer: (questionId: string, input: s.AnswerQuestion) =>
@@ -115,12 +105,12 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Newest first.
       list: (params: { issue?: string } = {}) => call("GET", `/watches${query(params)}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
-      // The user ends the watch. 409 while a run of the watch is queued or running, a question of one of its
-      // sessions is open, a message waits for the agent, or an extraction is unfiled.
+      // The user ends the watch. 409 while a run of the watch is queued, running or waiting, a question of
+      // one of its runs is open, a message waits for the agent, or an extraction is unfiled.
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
       // The chat of the watch: the messages of the user and of all its runs. Oldest first.
       messages: (watchId: string) => call("GET", `/watches/${id(watchId)}/messages`, z.array(s.Message)),
-      // A user message. It resumes the session of the latest run, now or when its session attaches.
+      // A user message. It resumes the latest run, now or when its agent starts.
       // 409 when the watch is done.
       addMessage: (watchId: string, input: s.CreateMessage) =>
         call("POST", `/watches/${id(watchId)}/messages`, s.Message, input),
@@ -129,7 +119,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),
     },
     extractions: {
-      // An unfiled extraction on the watch of the run of the session.
+      // An unfiled extraction on the watch of the run.
       record: (input: s.RecordExtraction) => call("POST", "/extractions", s.Extraction, input),
       get: (extractionId: string) => call("GET", `/extractions/${id(extractionId)}`, s.Extraction),
       // Makes a file-extraction wakeup. The runner creates the Linear issue. No run starts.
@@ -146,12 +136,15 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     },
     runs: {
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),
-      list: (params: { issue?: string } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
+      // Newest first.
+      list: (params: { issue?: string; status?: s.RunStatus } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
       get: (runId: string) => call("GET", `/runs/${id(runId)}`, s.Run),
       // The oldest queued run, now running. Null when no run is queued.
       claim: () => callOrNull("POST", "/runs/claim", s.Run),
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
+      // The runner starts the agent of the run, and then beats while the agent works.
+      heartbeat: (runId: string) => call("POST", `/runs/${id(runId)}/heartbeat`, s.Run),
       // The text the agent writes in the run. It goes into the chat of the watch of the run.
       addMessage: (runId: string, input: s.CreateMessage) =>
         call("POST", `/runs/${id(runId)}/messages`, s.Message, input),
@@ -184,16 +177,16 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("POST", `/sightings/${id(sightingId)}/hints`, s.SightingHint, input),
     },
     drafts: {
-      // Opens the draft of a scoping session on an issue.
+      // Opens the draft of a scoping run on an issue.
       open: (root: string, input: s.OpenDraft) => call("POST", `/drafts/${id(root)}`, s.ScopingDraft, input),
       get: (root: string) => call("GET", `/drafts/${id(root)}`, s.ScopingDraft),
       save: (root: string, input: s.SaveDraftDocRequest) =>
         call("PUT", `/drafts/${id(root)}/docs/${id(input.ref)}`, s.ScopingDraft, input),
       // Drops a proposed child.
-      drop: (root: string, ref: string, input: s.DraftSession) =>
+      drop: (root: string, ref: string, input: s.DraftRun) =>
         call("DELETE", `/drafts/${id(root)}/docs/${id(ref)}`, s.ScopingDraft, input),
       // Sets completedAt of the draft.
-      complete: (root: string, input: s.DraftSession) =>
+      complete: (root: string, input: s.DraftRun) =>
         call("POST", `/drafts/${id(root)}/complete`, s.ScopingDraft, input),
     },
     wakeups: {

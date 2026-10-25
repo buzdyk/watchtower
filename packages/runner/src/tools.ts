@@ -18,16 +18,16 @@ import { createScopingTools, type ScopingToolContext } from "./scoping-tools.ts"
 
 export type ToolContext = {
   client: Client;
-  sessionId: string;
+  runId: string;
   // Null in a watch without an issue. Questions and decisions belong to an issue, so that
-  // session gets no ask_question and no record_decision.
+  // run gets no ask_question and no record_decision.
   issue: string | null;
   // Gets a comment for each recorded decision.
   linear?: LinearPort;
-  // Only an implementation session with a run gets the issue tools.
-  work?: Omit<IssueToolContext, "client" | "issue" | "sessionId">;
-  // Only a scoping session on an issue gets the draft tools. The issue is the root of the draft.
-  scoping?: Omit<ScopingToolContext, "client" | "sessionId" | "root">;
+  // Only an implementation run with a branch and a worktree gets the issue tools.
+  work?: Omit<IssueToolContext, "client" | "issue">;
+  // Only a scoping run on an issue gets the draft tools. The issue is the root of the draft.
+  scoping?: Omit<ScopingToolContext, "client" | "runId" | "root">;
   // Applied to each string of each tool input before the tool runs.
   mask?: (text: string) => string;
 };
@@ -36,7 +36,7 @@ export type Toolset = {
   tools: SdkMcpToolDefinition<any>[];
   // True after ask_question stored a question. The turn must then end.
   asked: () => boolean;
-  // True after hand_back moved the issue to Scoping. The session must then end.
+  // True after hand_back moved the issue to Scoping. The run must then end.
   handedBack: () => boolean;
   // The result of the last open_pr call of this turn. Null when the turn did not call it.
   pr: () => { url: string } | { error: string } | null;
@@ -49,11 +49,11 @@ export const RECORD_EXTRACTION = "record_extraction";
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 
 // The runner supplies these fields. The model never sees them.
-const { sessionId: _s, issue: _i, toolCallId: _qt, ...questionShape } = CreateQuestion.shape;
-const { sessionId: _ds, issue: _di, toolCallId: _dt, ...decisionShape } = RecordDecision.shape;
-const { reviewerSessionId: _r, ...reviewShape } = CreateReview.shape;
-const { authorSessionId: _a, ...answerShape } = CreateFindingAnswer.shape;
-const { sessionId: _es, toolCallId: _et, ...extractionShape } = RecordExtraction.shape;
+const { runId: _s, issue: _i, toolCallId: _qt, ...questionShape } = CreateQuestion.shape;
+const { runId: _ds, issue: _di, toolCallId: _dt, ...decisionShape } = RecordDecision.shape;
+const { reviewerRunId: _r, ...reviewShape } = CreateReview.shape;
+const { authorRunId: _a, ...answerShape } = CreateFindingAnswer.shape;
+const { runId: _es, toolCallId: _et, ...extractionShape } = RecordExtraction.shape;
 
 // Claude Code puts the ID of the tool_use block in the meta of each MCP tool call. The API stores
 // one row for each ID, so a call that the agent sends again after a lost response is no new row.
@@ -64,7 +64,7 @@ export function toolCallId(extra: unknown): string | undefined {
 
 export function createToolset({
   client,
-  sessionId,
+  runId,
   issue,
   linear,
   work,
@@ -79,7 +79,7 @@ export function createToolset({
       "Ask the user a decision question with options and your recommendation. The run pauses after this call and resumes with the answer.",
       questionShape,
       (args, extra) =>
-        call(CreateQuestion, { ...args, sessionId, issue, toolCallId: toolCallId(extra) }, async (input) => {
+        call(CreateQuestion, { ...args, runId, issue, toolCallId: toolCallId(extra) }, async (input) => {
           const question = await client.questions.create(input);
           asked = true;
           return { questionId: question.id, status: "waiting for an answer" };
@@ -91,7 +91,7 @@ export function createToolset({
       "Record a decision you took without asking: the question, the options, your pick and the reason. The run goes on.",
       decisionShape,
       (args, extra) =>
-        call(RecordDecision, { ...args, sessionId, issue, toolCallId: toolCallId(extra) }, async (input) => {
+        call(RecordDecision, { ...args, runId, issue, toolCallId: toolCallId(extra) }, async (input) => {
           const decision = await client.questions.record(input);
           // The decision is stored. A failed comment must not make the agent record it again.
           const logged = await linear?.comment(issue, decisionComment(input)).then(
@@ -112,7 +112,7 @@ export function createToolset({
       "Record work that has no ticket as an extraction on this watch: a short title, what the work is, and the Linear team (NS or WT). The user files it to Linear or drops it. The run goes on.",
       extractionShape,
       (args, extra) =>
-        call(RecordExtraction, { ...args, sessionId, toolCallId: toolCallId(extra) }, async (input) => {
+        call(RecordExtraction, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
           const extraction = await client.extractions.record(input);
           return { extractionId: extraction.id, status: "recorded" };
         }),
@@ -122,7 +122,7 @@ export function createToolset({
       "Open a review round on a PR at a pinned head sha. You are the reviewer.",
       reviewShape,
       (args) =>
-        call(CreateReview, { ...args, reviewerSessionId: sessionId }, async (input) => {
+        call(CreateReview, { ...args, reviewerRunId: runId }, async (input) => {
           const review = await client.reviews.create(input);
           return { reviewId: review.id };
         }),
@@ -148,16 +148,16 @@ export function createToolset({
       "Answer a review finding as fix, answer or file.",
       { findingId: Id, ...answerShape },
       ({ findingId, ...args }) =>
-        call(CreateFindingAnswer, { ...args, authorSessionId: sessionId }, async (input) => {
+        call(CreateFindingAnswer, { ...args, authorRunId: runId }, async (input) => {
           const finding = await client.findings.answer(findingId, input);
           return { findingId: finding.id, status: finding.status };
         }),
     ),
   );
 
-  const issueTools = work && issue ? createIssueTools({ ...work, client, sessionId, issue }, run) : null;
+  const issueTools = work && issue ? createIssueTools({ ...work, client, issue }, run) : null;
   if (issueTools) tools.push(...issueTools.tools);
-  if (scoping && issue) tools.push(...createScopingTools({ ...scoping, client, sessionId, root: issue }, call, run).tools);
+  if (scoping && issue) tools.push(...createScopingTools({ ...scoping, client, runId, root: issue }, call, run).tools);
 
   return {
     tools: mask ? tools.map((t) => masking(t, mask)) : tools,

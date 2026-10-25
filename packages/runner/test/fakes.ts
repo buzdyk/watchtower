@@ -12,10 +12,10 @@ import type {
   Run,
   SaveDraftDocRequest,
   ScopingDraft,
-  Session,
   SightingHint,
   UpsertIssue,
   Wakeup,
+  WatchWithRuns,
 } from "@watchtower/contract";
 import { hintAnswer } from "@watchtower/contract";
 import { vi } from "vitest";
@@ -25,26 +25,10 @@ import { createToolset, type Toolset } from "../src/tools.ts";
 
 const now = "2026-10-23T10:00:00.000Z";
 
-export function session(over: Partial<Session> = {}): Session {
-  return {
-    id: "s1",
-    issue: "WT-12",
-    kind: "scoping",
-    status: "running",
-    worktree: "/repo",
-    summary: null,
-    sdkSessionId: null,
-    createdAt: now,
-    updatedAt: now,
-    lastHeartbeatAt: now,
-    ...over,
-  };
-}
-
 export function question(over: Partial<Question> = {}): Question {
   return {
     id: "q1",
-    sessionId: "s1",
+    runId: "run1",
     issue: "WT-12",
     question: "SQLite or Postgres?",
     options: [
@@ -67,7 +51,7 @@ export function review(): Review {
     repo: "buzdyk/watchtower",
     pr: 7,
     headSha: "abc1234",
-    reviewerSessionId: "s2",
+    reviewerRunId: "run2",
     createdAt: now,
     findings: [
       {
@@ -93,7 +77,7 @@ export function review(): Review {
             fixedIn: "def5678",
             pinningTest: "test/a.test.ts",
             linkedIssue: null,
-            authorSessionId: "s1",
+            authorRunId: "run1",
             createdAt: now,
           },
         ],
@@ -110,11 +94,12 @@ export function run(over: Partial<Run> = {}): Run {
     kind: null,
     prompt: "",
     status: "running",
-    sessionId: null,
     worktree: null,
     branch: null,
     prUrl: null,
     error: null,
+    sdkSessionId: null,
+    lastHeartbeatAt: null,
     createdAt: now,
     updatedAt: now,
     claimedAt: now,
@@ -184,7 +169,7 @@ export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
 export function wakeup(over: Partial<Wakeup> = {}): Wakeup {
   return {
     id: "w1",
-    sessionId: "s1",
+    runId: "run1",
     reason: "question-answered",
     refId: "q1",
     createdAt: now,
@@ -212,7 +197,7 @@ export function extraction(over: Partial<Extraction> = {}): Extraction {
 export function draft(over: Partial<ScopingDraft> = {}): ScopingDraft {
   return {
     root: "WT-12",
-    sessionId: "s1",
+    runId: "run1",
     members: [{ key: "WT-12", updatedAt: "2026-10-22T09:00:00.000Z" }],
     docs: [],
     completedAt: null,
@@ -223,18 +208,10 @@ export function draft(over: Partial<ScopingDraft> = {}): ScopingDraft {
 
 export function fakeClient() {
   const fake = {
-    sessions: {
-      create: vi.fn(async (input: { issue: string; kind: Session["kind"]; worktree?: string | null }) =>
-        session({ issue: input.issue, kind: input.kind, worktree: input.worktree ?? null }),
-      ),
-      get: vi.fn(async () => session({ status: "waiting", sdkSessionId: "sdk-1" })),
-      update: vi.fn(async () => session()),
-      heartbeat: vi.fn(async () => session()),
-    },
     questions: {
       create: vi.fn(async () => question({ status: "open", answer: null })),
       record: vi.fn(async () => question({ id: "d1", answer: { ...question().answer!, answeredBy: "agent" } })),
-      list: vi.fn(async (_params?: { status?: string; issue?: string; sessionId?: string }): Promise<Question[]> => []),
+      list: vi.fn(async (_params?: { status?: string; issue?: string; runId?: string }): Promise<Question[]> => []),
       get: vi.fn(async () => question()),
     },
     reviews: {
@@ -247,14 +224,26 @@ export function fakeClient() {
     },
     runs: {
       list: vi.fn(async (): Promise<Run[]> => []),
-      get: vi.fn(async (_id: string) => run()),
+      get: vi.fn(async (id: string) => run({ id })),
       claim: vi.fn(async (): Promise<Run | null> => null),
-      update: vi.fn(async (_id: string, _input: unknown) => run()),
+      update: vi.fn(async (id: string, _input: unknown) => run({ id })),
+      heartbeat: vi.fn(async (id: string) => run({ id, lastHeartbeatAt: now })),
       addMessage: vi.fn(async (runId: string, input: { text: string }) =>
         message({ author: "agent", runId, text: input.text }),
       ),
     },
     watches: {
+      get: vi.fn(
+        async (id: string): Promise<WatchWithRuns> => ({
+          id,
+          issue: "WT-12",
+          createdAt: now,
+          doneAt: null,
+          runs: [],
+          messageWaits: false,
+          latestRunUnstarted: false,
+        }),
+      ),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
     },
     issues: {
@@ -268,7 +257,7 @@ export function fakeClient() {
       fail: vi.fn(async (_id: string, input: { wakeupId: string; error: string }) => extraction({ error: input.error })),
     },
     drafts: {
-      open: vi.fn(async (root: string, input: { sessionId: string; members: ScopingDraft["members"] }) =>
+      open: vi.fn(async (root: string, input: { runId: string; members: ScopingDraft["members"] }) =>
         draft({ root, ...input }),
       ),
       get: vi.fn(async (_root: string) => draft()),
@@ -290,8 +279,8 @@ export function fakeClient() {
           ],
         }),
       ),
-      drop: vi.fn(async (_root: string, _ref: string, _input: { sessionId: string }) => draft()),
-      complete: vi.fn(async (_root: string, _input: { sessionId: string }) => draft({ completedAt: now })),
+      drop: vi.fn(async (_root: string, _ref: string, _input: { runId: string }) => draft()),
+      complete: vi.fn(async (_root: string, _input: { runId: string }) => draft({ completedAt: now })),
     },
     sightings: {
       pendingHints: vi.fn(async (): Promise<PendingHint[]> => []),
@@ -333,8 +322,8 @@ export function fakeQuery(script: Script) {
   return { query, toolset, calls };
 }
 
-export function init(sessionId: string): SDKMessage {
-  return { type: "system", subtype: "init", session_id: sessionId } as SDKMessage;
+export function init(sdkSessionId: string): SDKMessage {
+  return { type: "system", subtype: "init", session_id: sdkSessionId } as SDKMessage;
 }
 
 export function assistant(content: unknown[]): SDKMessage {
