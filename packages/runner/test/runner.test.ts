@@ -17,19 +17,22 @@ import {
   result,
   review,
   run,
-  session,
   wakeup,
   type Script,
 } from "./fakes.ts";
 
-const start = { issue: "WT-12", kind: "scoping" as const, prompt: "Scope it.", cwd: "/repo" };
-// A session of a run: its text goes into the chat of the watch of the run.
-const inRun = { ...start, run: { id: "run1", branch: null, worktree: null } };
+// A claimed scoping run, and how the runner starts its agent.
+const claimed = run({ kind: "scoping" });
+const start = { kind: "scoping" as const, prompt: "Scope it.", cwd: "/repo", branch: null, worktree: null };
 
-// The session s1 has an open question.
+// A run that the API gives back on a resume. By default it waits for the answer to its question.
+const stored = (over: Parameters<typeof run>[0] = {}) =>
+  run({ kind: "scoping", status: "waiting", sdkSessionId: "sdk-1", worktree: "/repo", lastHeartbeatAt: claimed.createdAt, ...over });
+
+// The run run1 has an open question.
 function openQuestion(fake: ReturnType<typeof fakeClient>["fake"]) {
   fake.questions.list.mockImplementation(async (params) =>
-    params?.status === "open" && params.sessionId === "s1" ? [question({ status: "open", answer: null })] : [],
+    params?.status === "open" && params.runId === "run1" ? [question({ status: "open", answer: null })] : [],
   );
 }
 
@@ -50,19 +53,22 @@ function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}
     env,
     log: () => {},
   });
+  fake.runs.get.mockImplementation(async (id: string) => stored({ id }));
   return { fake, runner, calls: q.calls, linear, worktrees, github };
 }
 
-describe("startSession", () => {
-  it("registers the session, stores the SDK session ID and ends done", async () => {
+describe("startRun", () => {
+  // No other record is made: the fake client has no sessions.
+  it("starts the agent with a heartbeat on the run, stores the SDK session ID on the run and ends done", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield init("sdk-1");
       yield result();
     });
-    expect(await runner.startSession(start)).toBe("done");
-    expect(fake.sessions.create).toHaveBeenCalledWith({ issue: "WT-12", kind: "scoping", worktree: "/repo" });
-    expect(fake.sessions.update).toHaveBeenCalledWith("s1", { sdkSessionId: "sdk-1" });
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
+    expect(await runner.startRun(claimed, start)).toBe("done");
+    expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", { worktree: null, branch: null });
+    expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
     const options = calls[0]!.options;
     expect(options.cwd).toBe("/repo");
     expect(options.resume).toBeUndefined();
@@ -81,7 +87,7 @@ describe("startSession", () => {
       yield assistant([{ type: "tool_use", id: "t2", name: "Edit", input: {} }]);
       yield result();
     });
-    expect(await runner.startSession(inRun)).toBe("done");
+    expect(await runner.startRun(claimed, start)).toBe("done");
     expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "Reading the spec.\n\nFound the route.",
@@ -94,7 +100,7 @@ describe("startSession", () => {
       yield { ...assistant([{ type: "text", text: "API Error: rate limit" }]), error: "rate_limit" } as SDKMessage;
       yield result({ is_error: true, result: "rate limit" });
     });
-    expect(await runner.startSession(inRun)).toBe("failed");
+    expect(await runner.startRun(claimed, start)).toBe("failed");
     expect(fake.runs.addMessage).not.toHaveBeenCalled();
   });
 
@@ -107,7 +113,7 @@ describe("startSession", () => {
       yield { ...assistant([{ type: "text", text: cut }]), error: "max_output_tokens" } as SDKMessage;
       yield result();
     });
-    expect(await runner.startSession(inRun)).toBe("done");
+    expect(await runner.startRun(claimed, start)).toBe("done");
     expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The plan has three" });
   });
@@ -118,8 +124,8 @@ describe("startSession", () => {
       yield init("sdk-1");
       throw new Error("x lin_api_secret");
     }, 60_000, env);
-    expect(await runner.startSession(inRun)).toBe("failed");
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "failed", summary: "Error: x [redacted]" });
+    expect(await runner.startRun(claimed, start)).toBe("failed");
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "Error: x [redacted]" });
   });
 
   it("masks the runner secrets in the agent text", async () => {
@@ -129,11 +135,11 @@ describe("startSession", () => {
       yield assistant([{ type: "text", text: "The .env has LINEAR_TOKEN=lin_api_secret in /home/agent." }]);
       yield result({ is_error: true, result: "Failed with lin_api_secret" });
     }, 60_000, env);
-    expect(await runner.startSession(inRun)).toBe("failed");
+    expect(await runner.startRun(claimed, start)).toBe("failed");
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The .env has LINEAR_TOKEN=[redacted] in /home/agent.",
     });
-    expect(fake.sessions.update).toHaveBeenCalledWith("s1", { status: "failed", summary: "Failed with [redacted]" });
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "Failed with [redacted]" });
   });
 
   it("masks the runner secrets in the text of a watchtower tool call", async () => {
@@ -143,7 +149,7 @@ describe("startSession", () => {
       await call("record_extraction", { title: "Rotate lin_api_secret", body: "", team: "WT" });
       yield result();
     }, 60_000, env);
-    expect(await runner.startSession(inRun)).toBe("done");
+    expect(await runner.startRun(claimed, start)).toBe("done");
     expect(fake.extractions.record).toHaveBeenCalledWith(expect.objectContaining({ title: "Rotate [redacted]" }));
   });
 
@@ -154,28 +160,18 @@ describe("startSession", () => {
       yield result();
     });
     fake.runs.addMessage.mockRejectedValueOnce(new Error("down"));
-    expect(await runner.startSession(inRun)).toBe("done");
+    expect(await runner.startRun(claimed, start)).toBe("done");
   });
 
-  it("posts no message for a session without a run, since it has no chat", async () => {
-    const { fake, runner } = setup(async function* () {
-      yield init("sdk-1");
-      yield assistant([{ type: "text", text: "Hello." }]);
-      yield result();
-    });
-    expect(await runner.startSession(start)).toBe("done");
-    expect(fake.runs.addMessage).not.toHaveBeenCalled();
-  });
-
-  it("ends failed with a summary when the query throws", async () => {
+  it("ends failed with an error when the query throws", async () => {
     const { fake, runner } = setup(async function* () {
       yield init("sdk-1");
       throw new Error("boom");
     });
-    expect(await runner.startSession(start)).toBe("failed");
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", {
+    expect(await runner.startRun(claimed, start)).toBe("failed");
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", {
       status: "failed",
-      summary: expect.stringContaining("boom"),
+      error: expect.stringContaining("boom"),
     });
   });
 
@@ -184,14 +180,14 @@ describe("startSession", () => {
       yield init("sdk-1");
       yield result({ subtype: "error_max_turns" });
     });
-    expect(await runner.startSession(start)).toBe("failed");
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", {
+    expect(await runner.startRun(claimed, start)).toBe("failed");
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", {
       status: "failed",
-      summary: "error_max_turns",
+      error: "error_max_turns",
     });
   });
 
-  it("stops the turn after ask_question and leaves the session waiting", async () => {
+  it("stops the turn after ask_question and leaves the run waiting, as the API set it", async () => {
     let hookOutput: unknown;
     const { fake, runner } = setup(async function* ({ options, call }) {
       yield init("sdk-1");
@@ -209,9 +205,10 @@ describe("startSession", () => {
       hookOutput = await hook({} as never, "tu1", { signal: new AbortController().signal });
       yield result();
     });
-    expect(await runner.startSession(start)).toBe("waiting");
+    expect(await runner.startRun(claimed, start)).toBe("waiting");
     expect(hookOutput).toMatchObject({ continue: false });
-    expect(fake.sessions.update).not.toHaveBeenCalledWith("s1", expect.objectContaining({ status: "done" }));
+    expect(fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1" }));
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.anything() }));
   });
 
   it("does not stop the turn when ask_question failed", async () => {
@@ -230,7 +227,7 @@ describe("startSession", () => {
       hookOutput = await hook({} as never, "tu1", { signal: new AbortController().signal });
       yield result();
     });
-    expect(await runner.startSession(start)).toBe("done");
+    expect(await runner.startRun(claimed, start)).toBe("done");
     expect(hookOutput).toEqual({});
   });
 
@@ -241,13 +238,15 @@ describe("startSession", () => {
       await gate.promise;
       yield result();
     }, 5);
-    const run = runner.startSession(start);
-    await vi.waitFor(() => expect(fake.sessions.heartbeat).toHaveBeenCalledWith("s1"));
+    const run = runner.startRun(claimed, start);
+    // The first heartbeat starts the agent. The next ones come while the query runs.
+    await vi.waitFor(() => expect(fake.runs.heartbeat.mock.calls.length).toBeGreaterThan(1));
+    expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
     gate.resolve();
     await run;
-    const beats = fake.sessions.heartbeat.mock.calls.length;
+    const beats = fake.runs.heartbeat.mock.calls.length;
     await new Promise((r) => setTimeout(r, 20));
-    expect(fake.sessions.heartbeat.mock.calls.length).toBe(beats);
+    expect(fake.runs.heartbeat.mock.calls.length).toBe(beats);
   });
 
   it("sends heartbeats while it waits for the Linear MCP server", async () => {
@@ -274,8 +273,8 @@ describe("startSession", () => {
       heartbeatMs: 5,
       log: () => {},
     });
-    const run = runner.startSession(start);
-    await vi.waitFor(() => expect(fake.sessions.heartbeat).toHaveBeenCalledWith("s1"));
+    const run = runner.startRun(claimed, start);
+    await vi.waitFor(() => expect(fake.runs.heartbeat.mock.calls.length).toBeGreaterThan(1));
     expect(calls).toHaveLength(0);
     linearUp.resolve();
     expect(await run).toBe("done");
@@ -284,7 +283,8 @@ describe("startSession", () => {
 });
 
 describe("wakeups", () => {
-  it("resumes with the stored SDK session ID and acks the wakeup", async () => {
+  // The answer resumes the waiting run with its SDK session ID. The run is running for the turn.
+  it("resumes the run with its SDK session ID on an answer, sets it running and acks the wakeup", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield init("sdk-1");
       yield result();
@@ -297,10 +297,12 @@ describe("wakeups", () => {
     expect(calls[0]!.prompt).toContain("SQLite or Postgres?");
     expect(calls[0]!.prompt).toContain("a (SQLite)");
     expect(calls[0]!.prompt).toContain("Keep it local.");
-    expect(fake.sessions.update).toHaveBeenCalledWith("s1", { status: "running" });
+    expect(fake.runs.get).toHaveBeenCalledWith("run1");
+    expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", { status: "running", error: null });
+    expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
-    expect(fake.sessions.update).not.toHaveBeenCalledWith("s1", { sdkSessionId: "sdk-1" });
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
   });
 
   it("logs the answer as a Linear comment on the issue of the question", async () => {
@@ -325,7 +327,23 @@ describe("wakeups", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
     await runner.idle();
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
+  });
+
+  it("runs a failed run again on an answer: the same run, not a new one", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "failed", error: "The runner stopped before the run ended." }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.resume).toBe("sdk-1");
+    expect(fake.runs.update.mock.calls).toEqual([
+      ["run1", { status: "running", error: null }],
+      ["run1", { status: "done" }],
+    ]);
   });
 
   it("does not comment for a review wakeup", async () => {
@@ -352,7 +370,7 @@ describe("wakeups", () => {
     expect(prompt).toContain("Answer (fix): Guarded. [fixed in def5678, pinning test test/a.test.ts]");
   });
 
-  it("never runs one session twice at once", async () => {
+  it("never runs one run twice at once", async () => {
     const gate = deferred();
     const { fake, runner, calls } = setup(async function* () {
       yield init("sdk-1");
@@ -369,14 +387,14 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledTimes(1);
   });
 
-  it("skips a wakeup for a session that startSession runs", async () => {
+  it("skips a wakeup for a run that startRun runs", async () => {
     const gate = deferred();
     const { fake, runner, calls } = setup(async function* () {
       yield init("sdk-1");
       await gate.promise;
       yield result();
     });
-    const run = runner.startSession(start);
+    const run = runner.startRun(claimed, start);
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
@@ -386,43 +404,40 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).not.toHaveBeenCalled();
   });
 
-  it("fails a session that has no SDK session to resume", async () => {
+  it("fails a run that has no SDK session ID to resume", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();
     });
-    fake.sessions.get.mockResolvedValueOnce({ ...(await fake.sessions.get()), sdkSessionId: null });
+    fake.runs.get.mockResolvedValueOnce(stored({ sdkSessionId: null }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
-    expect(fake.sessions.update).toHaveBeenCalledWith("s1", expect.objectContaining({ status: "failed" }));
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "No Agent SDK session to resume." });
   });
 
-  it("only acks a chat reply to a session that has no SDK session, and keeps its summary", async () => {
+  it("only acks a chat reply to a run that has no SDK session ID, and keeps its error", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();
     });
-    fake.sessions.get.mockResolvedValue(session({ status: "failed", summary: "Linear is down", sdkSessionId: null }));
-    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "failed", error: "Linear is down" })]);
+    fake.runs.get.mockResolvedValue(stored({ status: "failed", error: "Linear is down", sdkSessionId: null }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
-    expect(fake.sessions.update).not.toHaveBeenCalled();
     expect(fake.runs.update).not.toHaveBeenCalled();
   });
 
-  it("resumes the session with the user text on a chat-reply wakeup and posts the reply to the run", async () => {
+  it("resumes the run with the user text on a chat-reply wakeup and posts the reply to the run", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield assistant([{ type: "text", text: "SQLite it is." }]);
       yield result();
     });
-    // A session that does not wait for an answer: the turn ends it and its run.
-    fake.sessions.get.mockResolvedValue(session({ status: "done", sdkSessionId: "sdk-1" }));
-    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
+    // A run that does not wait for an answer: the turn ends it.
+    fake.runs.get.mockResolvedValue(stored({ status: "running" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Use SQLite." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -436,7 +451,6 @@ describe("wakeups", () => {
     // The run was running: it does not start again, and the turn ends it.
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running" }));
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "done" });
   });
 
   it("runs a done or failed run again for the turn of a chat reply", async () => {
@@ -444,8 +458,7 @@ describe("wakeups", () => {
       yield assistant([{ type: "text", text: "Retried." }]);
       yield result();
     });
-    fake.sessions.get.mockResolvedValue(session({ status: "failed", sdkSessionId: "sdk-1" }));
-    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "failed", error: "boom" })]);
+    fake.runs.get.mockResolvedValue(stored({ status: "failed", error: "boom" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Try again." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -454,6 +467,7 @@ describe("wakeups", () => {
     expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", { status: "running", error: null });
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "Retried." });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
+    expect(fake.runs.update).toHaveBeenCalledTimes(2);
   });
 
   it("gives a chat message to the agent when the turn ends", async () => {
@@ -467,12 +481,11 @@ describe("wakeups", () => {
       }
       yield result();
     });
-    // The first turn ends the session done.
-    fake.sessions.get.mockResolvedValue(session({ status: "done", sdkSessionId: "sdk-1" }));
-    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
+    // The first turn ends the run done.
+    fake.runs.get.mockResolvedValue(stored({ status: "done" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Also check the logs." })]);
     fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    const first = runner.startSession(inRun);
+    const first = runner.startRun(claimed, start);
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     // The agent works: the wakeup waits.
     await runner.poll();
@@ -495,19 +508,18 @@ describe("wakeups", () => {
       yield init("sdk-1");
       yield result();
     });
-    fake.sessions.get.mockResolvedValue(session({ status: "done", sdkSessionId: "sdk-1" }));
-    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
+    fake.runs.get.mockResolvedValue(stored({ status: "done" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Also check the logs." })]);
-    // The API makes the wakeup when the session attaches to the run.
-    fake.runs.update.mockImplementationOnce(async () => {
+    // The API makes the wakeup on the first heartbeat of the run.
+    fake.runs.heartbeat.mockImplementationOnce(async () => {
       await attached.promise;
-      return run({ sessionId: "s1" });
+      return run({ lastHeartbeatAt: claimed.createdAt });
     });
     fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    const first = runner.startSession(inRun);
-    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledTimes(1));
+    const first = runner.startRun(claimed, start);
+    await vi.waitFor(() => expect(fake.runs.heartbeat).toHaveBeenCalledTimes(1));
     await runner.poll();
-    expect(fake.sessions.get).not.toHaveBeenCalled();
+    expect(fake.runs.get).not.toHaveBeenCalled();
     attached.resolve();
     await first;
     expect(calls).toHaveLength(1);
@@ -520,27 +532,28 @@ describe("wakeups", () => {
     expect(calls[1]!.options.resume).toBe("sdk-1");
   });
 
-  it("leaves a waiting session waiting and its run running after the turn of a chat reply", async () => {
+  it("sets a waiting run running for the turn of a chat reply, and waiting again after it", async () => {
     let turns = 0;
     const { fake, runner, calls } = setup(async function* () {
       turns += 1;
       yield assistant([{ type: "text", text: turns === 1 ? "I wait for your answer." : "SQLite it is." }]);
       yield result();
     });
-    // The default session waits for the answer to a question.
+    // The default run waits for the answer to a question.
     openQuestion(fake);
-    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
     expect(calls[0]!.prompt).toContain("Your question to the user is still open.");
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "I wait for your answer." });
-    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "done" }));
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "waiting" });
+    expect(fake.runs.update.mock.calls).toEqual([
+      ["run1", { status: "running", error: null }],
+      ["run1", { status: "waiting" }],
+    ]);
     expect(fake.drafts.complete).not.toHaveBeenCalled();
 
-    // The answer resumes the session, and its text goes to the same run.
+    // The answer resumes the run, and its text goes to the same run.
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w2" })]);
     await runner.poll();
     await runner.idle();
@@ -548,7 +561,7 @@ describe("wakeups", () => {
     expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is." });
   });
 
-  it("leaves a waiting session waiting and its run running when the turn of a chat reply fails", async () => {
+  it("leaves a waiting run waiting when the turn of a chat reply fails", async () => {
     let turns = 0;
     const { fake, runner, calls } = setup(async function* () {
       turns += 1;
@@ -556,18 +569,16 @@ describe("wakeups", () => {
       yield assistant([{ type: "text", text: "SQLite it is." }]);
       yield result();
     });
-    // The default session waits for the answer to a question.
+    // The default run waits for the answer to a question.
     openQuestion(fake);
-    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(fake.sessions.update).not.toHaveBeenCalledWith("s1", expect.objectContaining({ status: "failed" }));
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "waiting" });
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "failed" }));
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
 
-    // The answer resumes the session in the same run.
+    // The answer resumes the same run.
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w2" })]);
     await runner.poll();
     await runner.idle();
@@ -575,13 +586,12 @@ describe("wakeups", () => {
     expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is." });
   });
 
-  it("posts a masked agent message to the chat when the chat turn of a waiting session fails", async () => {
+  it("posts a masked agent message to the chat when the chat turn of a waiting run fails", async () => {
     const env = { LINEAR_TOKEN: "lin_api_secret" };
     const { fake, runner } = setup(async function* () {
       throw new Error("overloaded lin_api_secret");
     }, 60_000, env);
     openQuestion(fake);
-    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -590,43 +600,40 @@ describe("wakeups", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: Error: overloaded [redacted]. It still waits for your answer.",
     });
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "waiting" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
-  it("keeps a running session with an open question waiting after the turn of a chat reply", async () => {
-    // The runner stopped after the status update of a resume and before its ack: the session is
+  it("keeps a running run with an open question waiting after the turn of a chat reply", async () => {
+    // The runner stopped after the status update of a resume and before its ack: the run is
     // running, and its question is still open.
     const { fake, runner } = setup(async function* () {
       yield assistant([{ type: "text", text: "I still wait for your answer." }]);
       yield result();
     });
     openQuestion(fake);
-    fake.sessions.get.mockResolvedValue(session({ status: "running", sdkSessionId: "sdk-1" }));
-    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
+    fake.runs.get.mockResolvedValue(stored({ status: "running" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(fake.questions.list).toHaveBeenCalledWith({ sessionId: "s1", status: "open" });
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "waiting" });
-    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "done" }));
+    expect(fake.questions.list).toHaveBeenCalledWith({ runId: "run1", status: "open" });
+    expect(fake.runs.update.mock.calls).toEqual([["run1", { status: "waiting" }]]);
   });
 
-  it("keeps a waiting session waiting after a chat turn while the answer to its question waits", async () => {
+  it("keeps a waiting run waiting after a chat turn while the answer to its question waits", async () => {
     // The user answered the question after the message: no question is open, and the answer
-    // resumes the session after the chat turn.
+    // resumes the run after the chat turn.
     let turns = 0;
     const { fake, runner } = setup(async function* () {
       turns += 1;
       yield assistant([{ type: "text", text: turns === 1 ? "Noted." : "SQLite it is." }]);
       yield result();
     });
-    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "running" })]);
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", { status: "waiting" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "done" }));
 
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w2" })]);
@@ -635,11 +642,11 @@ describe("wakeups", () => {
     expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is." });
   });
 
-  it("acks a chat reply and resumes no session when the watch is done", async () => {
+  it("acks a chat reply and resumes no run when the watch is done", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();
     });
-    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "done" })]);
+    fake.runs.get.mockResolvedValue(stored({ status: "done" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
     fake.runs.update.mockRejectedValueOnce(new ApiRequestError(409, { error: "the watch is done" }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -647,15 +654,14 @@ describe("wakeups", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
-    expect(fake.sessions.update).not.toHaveBeenCalled();
+    expect(fake.runs.update).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the chat-reply wakeup when the run cannot run again, so the next poll tries again", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();
     });
-    fake.sessions.get.mockResolvedValue(session({ status: "done", sdkSessionId: "sdk-1" }));
-    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "done" })]);
+    fake.runs.get.mockResolvedValue(stored({ status: "done" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
     fake.runs.update.mockRejectedValueOnce(new ApiRequestError(500, { error: "boom" }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -663,7 +669,7 @@ describe("wakeups", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).not.toHaveBeenCalled();
-    expect(fake.sessions.update).not.toHaveBeenCalled();
+    expect(fake.runs.update).toHaveBeenCalledTimes(1);
   });
 
   it("files an extraction to Linear in Backlog with no model call, links it and acks", async () => {
@@ -675,8 +681,7 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(fake.sessions.get).not.toHaveBeenCalled();
-    expect(fake.sessions.update).not.toHaveBeenCalled();
+    expect(fake.runs.get).not.toHaveBeenCalled();
     expect(fake.runs.update).not.toHaveBeenCalled();
     expect(linear.createIssue).toHaveBeenCalledWith({
       id: "e1",
@@ -690,14 +695,14 @@ describe("wakeups", () => {
     expect(fake.extractions.link.mock.invocationCallOrder[0]).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
   });
 
-  it("files an extraction while the session that recorded it runs", async () => {
+  it("files an extraction while the run that recorded it runs", async () => {
     const gate = deferred();
     const { fake, runner, calls, linear } = setup(async function* () {
       yield init("sdk-1");
       await gate.promise;
       yield result();
     });
-    const run = runner.startSession(start);
+    const run = runner.startRun(claimed, start);
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
     await runner.poll();
@@ -773,20 +778,20 @@ describe("wakeups", () => {
     expect(linear.createIssue).toHaveBeenCalledTimes(1);
   });
 
-  it("stop aborts a running query and marks the session failed", async () => {
+  it("stop aborts a running query and marks the run failed", async () => {
     const { fake, runner } = setup(async function* ({ options }) {
       yield init("sdk-1");
       await new Promise((_, reject) =>
         options.abortController!.signal.addEventListener("abort", () => reject(new Error("aborted"))),
       );
     });
-    const run = runner.startSession(start);
-    await vi.waitFor(() => expect(fake.sessions.update).toHaveBeenCalledWith("s1", { sdkSessionId: "sdk-1" }));
+    const run = runner.startRun(claimed, start);
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" }));
     await runner.stop();
     expect(await run).toBe("failed");
-    expect(fake.sessions.update).toHaveBeenLastCalledWith("s1", {
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", {
       status: "failed",
-      summary: "The runner stopped before the run ended.",
+      error: "The runner stopped before the run ended.",
     });
   });
 });

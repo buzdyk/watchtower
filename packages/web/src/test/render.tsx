@@ -1,14 +1,13 @@
 import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
-import { ApiRequestError, type Extraction, type Question, type Run, type Session, type Sighting } from "@watchtower/contract";
+import { ApiRequestError, type Extraction, type Question, type Run, type Sighting } from "@watchtower/contract";
 import { App } from "../App.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
 
 export function fakeClient(overrides: {
   open?: () => Promise<Question[]>;
   answered?: () => Promise<Question[]>;
-  sessions?: () => Promise<Session[]>;
   answer?: WebClient["questions"]["answer"];
   runs?: () => Promise<Run[]>;
   getRun?: WebClient["runs"]["get"];
@@ -24,7 +23,8 @@ export function fakeClient(overrides: {
   dropExtraction?: WebClient["extractions"]["drop"];
   // Every question, for a list without a status. Defaults to the open and the answered ones.
   all?: () => Promise<Question[]>;
-  ofSession?: WebClient["questions"]["list"];
+  // The questions of a list with a run ID.
+  ofRun?: WebClient["questions"]["list"];
   // The questions of a list with an issue. Without it, such a list gives the open or the answered ones.
   ofIssue?: WebClient["questions"]["list"];
   sightings?: () => Promise<Sighting[]>;
@@ -39,7 +39,7 @@ export function fakeClient(overrides: {
   return {
     questions: {
       list: vi.fn<WebClient["questions"]["list"]>(async (params = {}) => {
-        if (params.sessionId) return (overrides.ofSession ?? (() => Promise.resolve([])))(params);
+        if (params.runId) return (overrides.ofRun ?? (() => Promise.resolve([])))(params);
         if (params.issue && overrides.ofIssue) return overrides.ofIssue(params);
         if (params.status === "answered") return answered();
         if (params.status === "open") return open();
@@ -48,9 +48,6 @@ export function fakeClient(overrides: {
       answer: vi.fn<WebClient["questions"]["answer"]>(
         overrides.answer ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
-    },
-    sessions: {
-      list: vi.fn<WebClient["sessions"]["list"]>(overrides.sessions ?? (() => Promise.resolve([]))),
     },
     runs: {
       list: vi.fn<WebClient["runs"]["list"]>(overrides.runs ?? (() => Promise.resolve([]))),

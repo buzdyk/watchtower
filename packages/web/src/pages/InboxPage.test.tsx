@@ -19,12 +19,12 @@ const answer = (answeredBy: string) => ({
 describe("inbox", () => {
   it("shows open questions first, then the other events newest first", async () => {
     const runs = [
-      run({ id: "r1", status: "running", sessionId: "s1", claimedAt: "2026-10-20T09:00:00.000Z" }),
+      run({ id: "r1", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:00:00.000Z" }),
       run({
         id: "r2",
         issue: "WT-7",
         status: "done",
-        sessionId: "s2",
+        lastHeartbeatAt: "2026-10-20T09:58:00.000Z",
         prUrl: "https://github.com/buzdyk/watchtower/pull/9",
         claimedAt: "2026-10-20T08:00:00.000Z",
         updatedAt: "2026-10-20T12:00:00.000Z",
@@ -32,7 +32,7 @@ describe("inbox", () => {
     ];
     const questions = [
       question({ id: "q1", createdAt: "2026-10-20T10:00:00.000Z" }),
-      question({ id: "q2", sessionId: "s2", issue: "WT-7", question: "Which port?", status: "answered", answer: answer("user") }),
+      question({ id: "q2", runId: "r2", issue: "WT-7", question: "Which port?", status: "answered", answer: answer("user") }),
     ];
     renderApp(fakeClient({ runs: async () => runs, all: async () => questions }));
 
@@ -54,7 +54,7 @@ describe("inbox", () => {
   });
 
   it("shows a failed run with its error and an agent decision", async () => {
-    const runs = [run({ status: "failed", sessionId: "s1", error: "boom", updatedAt: "2026-10-20T12:00:00.000Z" })];
+    const runs = [run({ status: "failed", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", error: "boom", updatedAt: "2026-10-20T12:00:00.000Z" })];
     const questions = [question({ status: "answered", answer: answer("agent") })];
     renderApp(fakeClient({ runs: async () => runs, all: async () => questions }));
     expect(await screen.findByRole("article", { name: "WT-12 Run failed: boom" })).toBeInTheDocument();
@@ -65,7 +65,7 @@ describe("inbox", () => {
 
   it("shows the pull request of a running run", async () => {
     const pr = "https://github.com/buzdyk/watchtower/pull/9";
-    const runs = [run({ status: "running", sessionId: "s1", prUrl: pr })];
+    const runs = [run({ status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", prUrl: pr })];
     renderApp(fakeClient({ runs: async () => runs }));
     const opened = await screen.findByRole("article", { name: "WT-12 Pull request opened." });
     expect(within(opened).getByRole("link", { name: "Pull request" })).toHaveAttribute("href", pr);
@@ -73,7 +73,7 @@ describe("inbox", () => {
 
   it("sends an open question without a run to the issue page, with no form in the inbox", async () => {
     const user = userEvent.setup();
-    const orphan = question({ sessionId: "s-orphan" });
+    const orphan = question({ runId: "r-orphan" });
     renderApp(fakeClient({ open: async () => [orphan], all: async () => [orphan] }));
     const asked = await screen.findByRole("article", { name: "WT-12 Agent asks: Which store holds agent messages?" });
     expect(within(asked).getByText("needs answer")).toBeInTheDocument();
@@ -87,15 +87,15 @@ describe("inbox", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "WT-12" })).toBeInTheDocument();
   });
 
-  it("links an answered question without a session to the issue page", async () => {
-    renderApp(fakeClient({ all: async () => [question({ sessionId: null, status: "answered", answer: answer("user") })] }));
+  it("links an answered question without a run to the issue page", async () => {
+    renderApp(fakeClient({ all: async () => [question({ runId: null, status: "answered", answer: answer("user") })] }));
     const answered = await screen.findByRole("article", { name: "WT-12 Answered: Which store holds agent messages?" });
     expect(within(answered).getByRole("link", { name: "Open issue page" })).toHaveAttribute("href", "/issues/WT-12");
   });
 
   it("puts the links at the bottom of each card", async () => {
     const pr = "https://github.com/buzdyk/watchtower/pull/9";
-    renderApp(fakeClient({ runs: async () => [run({ status: "done", sessionId: "s1", prUrl: pr })] }));
+    renderApp(fakeClient({ runs: async () => [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", prUrl: pr })] }));
     const done = await screen.findByRole("article", { name: "WT-12 Run done." });
     const last = done.lastElementChild!;
     expect(within(last as HTMLElement).getAllByRole("link").map((l) => l.textContent)).toEqual(["Open chat", "Pull request"]);
@@ -103,7 +103,7 @@ describe("inbox", () => {
 
   it("opens the watch chat from an event", async () => {
     const user = userEvent.setup();
-    const r = run({ status: "running", sessionId: "s1", claimedAt: "2026-10-20T09:00:00.000Z" });
+    const r = run({ status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:00:00.000Z" });
     const client = fakeClient({
       runs: async () => [r],
       getWatch: async () => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, runs: [r] }),

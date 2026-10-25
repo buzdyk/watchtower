@@ -1,7 +1,14 @@
+import { Heart, HeartCrack, HeartPulse } from "lucide-react";
 import { Link } from "react-router";
 import type { Run } from "@watchtower/contract";
 import { IssueLink } from "../components/IssueLink.tsx";
-import { formatDuration } from "../time.ts";
+import { formatDate, formatDuration, formatRelative } from "../time.ts";
+
+// The runner sends a heartbeat each 30 s while the agent of a run works. After four missed heartbeats,
+// a running run is unhealthy. A waiting run has no agent at work, so it gets no heartbeats: its icon
+// shows the last one and no health. The heartbeat is for information only: it does not change the
+// status of a run.
+const HEARTBEAT_LIMIT_MS = 2 * 60_000;
 
 type RunCardProps = {
   run: Run;
@@ -10,14 +17,17 @@ type RunCardProps = {
 
 export function RunCard({ run, chatLink = true }: RunCardProps) {
   const kind = run.kind ?? "from status";
+  const beats = (run.status === "running" || run.status === "waiting") && run.lastHeartbeatAt !== null;
   return (
     <article className="card" aria-label={`${run.issue ?? "No issue"} ${kind}`}>
       <p className="card-meta">
         <IssueLink issue={run.issue} />
         <span>{kind}</span>
         <span className={`badge badge-${run.status}`}>{run.status}</span>
+        {beats && <Heartbeat at={run.lastHeartbeatAt!} waiting={run.status === "waiting"} />}
       </p>
       <p className="run-time">{elapsed(run)}</p>
+      {run.summary && <p className="summary">{run.summary}</p>}
       {run.error && <p className="run-error">{run.error}</p>}
       {(chatLink || run.prUrl) && (
         <p className="run-links">
@@ -33,7 +43,20 @@ export function RunCard({ run, chatLink = true }: RunCardProps) {
   );
 }
 
+function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
+  const healthy = Date.now() - new Date(at).getTime() <= HEARTBEAT_LIMIT_MS;
+  const state = waiting ? "waiting" : healthy ? "healthy" : "unhealthy";
+  const label = `${waiting ? "Waiting for an answer" : healthy ? "Healthy" : "Unhealthy"}, last heartbeat ${formatRelative(at)}`;
+  const Icon = waiting ? Heart : healthy ? HeartPulse : HeartCrack;
+  return (
+    <span role="img" aria-label={label} title={`${label} (${formatDate(at)})`} className={`heartbeat heartbeat-${state}`}>
+      <Icon size={16} aria-hidden="true" />
+    </span>
+  );
+}
+
 // Runs from the claim (or the creation while queued) to now, or to the last update once finished.
+// A waiting run counts from the question that it asked.
 function elapsed(run: Run): string {
   const from = run.claimedAt ?? run.createdAt;
   switch (run.status) {
@@ -41,6 +64,8 @@ function elapsed(run: Run): string {
       return `Queued for ${formatDuration(from)}`;
     case "running":
       return `Running for ${formatDuration(from)}`;
+    case "waiting":
+      return `Waiting for an answer for ${formatDuration(run.updatedAt)}`;
     case "done":
       return `Ran for ${formatDuration(from, run.updatedAt)}`;
     case "failed":

@@ -407,4 +407,171 @@ describe("migrations", () => {
     const indexes = client.prepare("SELECT name FROM pragma_index_list('messages')").all() as { name: string }[];
     expect(indexes.map((i) => i.name)).toContain("messages_watch_idx");
   });
+
+  it("merge the sessions into their runs, and point each reference to the run", async () => {
+    const client = new Database(":memory:");
+    client.pragma("foreign_keys = ON");
+    const before = migrationsUpTo("0014_tool_call_ids");
+    dirs.push(before);
+    migrate(client, before);
+
+    const at = "2026-01-01T00:00:00.000Z";
+    const later = "2026-01-02T00:00:00.000Z";
+    const addWatch = client.prepare(`INSERT INTO watches (id, issue, created_at) VALUES (?, ?, ?)`);
+    addWatch.run("w1", "WT-1", at);
+    addWatch.run("w2", "WT-2", at);
+    // The newest watch of WT-1 gets the session that has no run.
+    addWatch.run("w3", "WT-1", later);
+    const addSession = client.prepare(
+      `INSERT INTO sessions (id, issue, kind, status, worktree, summary, sdk_session_id, created_at, updated_at, last_heartbeat_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    addSession.run("s1", "WT-1", "implementation", "waiting", "/wt/1", "Asking", "sdk-1", at, later, later);
+    addSession.run("s2", "WT-2", "scoping", "done", null, "Scoped", "sdk-2", at, at, at);
+    // No run, a watch of its issue: a new run. It was running, so it ends failed.
+    addSession.run("s3", "WT-1", "scoping", "running", null, null, "sdk-3", at, at, at);
+    // No run, no watch: dropped.
+    addSession.run("s4", "WT-9", "review", "done", null, null, null, at, at, at);
+    const addRun = client.prepare(
+      `INSERT INTO runs (id, watch_id, issue, kind, prompt, status, session_id, worktree, branch, created_at, updated_at, claimed_at)
+       VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    addRun.run("run1", "w1", "WT-1", null, "running", "s1", null, "wt-1", at, at, at);
+    addRun.run("run2", "w2", "WT-2", "scoping", "done", "s2", null, null, at, at, at);
+    addRun.run("run3", "w2", "WT-2", "scoping", "queued", null, null, null, later, later, null);
+    const addQuestion = client.prepare(
+      `INSERT INTO questions (id, session_id, issue, question, options, recommendation, context, status, created_at)
+       VALUES (?, ?, ?, 'Which store?', '[{"key":"a","label":"A"},{"key":"b","label":"B"}]', 'a', '', ?, ?)`,
+    );
+    addQuestion.run("q1", "s1", "WT-1", "open", at);
+    addQuestion.run("q2", "s2", "WT-2", "answered", at);
+    addQuestion.run("q3", null, "WT-1", "open", at);
+    addQuestion.run("q4", "s4", "WT-9", "open", at);
+    addQuestion.run("q5", "s3", "WT-1", "answered", at);
+    const addMessage = client.prepare(
+      `INSERT INTO messages (id, watch_id, author, run_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+    addMessage.run("m1", "w1", "agent", "run1", "Reading the code.", at);
+    addMessage.run("m2", "w1", "user", null, "Use SQLite.", later);
+    const addWakeup = client.prepare(
+      `INSERT INTO wakeups (id, session_id, reason, ref_id, created_at, acked_at) VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+    addWakeup.run("k1", "s1", "chat-reply", "m2", later, null);
+    addWakeup.run("k2", "s2", "question-answered", "q2", at, at);
+    addWakeup.run("k3", "s4", "review-answered", "r2", at, null);
+    addWakeup.run("k4", "s3", "question-answered", "q5", at, null);
+    const addReview = client.prepare(
+      `INSERT INTO reviews (id, repo, pr, head_sha, reviewer_session_id, created_at) VALUES (?, 'o/r', 7, 'abc1234', ?, ?)`,
+    );
+    addReview.run("r1", "s2", at);
+    addReview.run("r2", "s4", at);
+    const addFinding = client.prepare(
+      `INSERT INTO findings (id, review_id, label, severity, path, line, side, scenario, fix, created_at)
+       VALUES (?, ?, 'B1', 'blocking', 'a.ts', 1, 'RIGHT', 'It breaks.', 'Fix it.', ?)`,
+    );
+    addFinding.run("f1", "r1", at);
+    addFinding.run("f2", "r2", at);
+    const addAnswer = client.prepare(
+      `INSERT INTO finding_answers (id, finding_id, triage, body, author_session_id, created_at) VALUES (?, ?, 'answer', 'Intended.', ?, ?)`,
+    );
+    addAnswer.run("a1", "f1", "s1", at);
+    addAnswer.run("a2", "f2", "s1", at);
+    const addDraft = client.prepare(
+      `INSERT INTO drafts (root, session_id, members, updated_at) VALUES (?, ?, '[]', ?)`,
+    );
+    addDraft.run("WT-1", "s1", at);
+    addDraft.run("WT-9", "s4", at);
+    const addDoc = client.prepare(
+      `INSERT INTO draft_docs (root, ref, action, title, markdown, blocked_by, problems, turn)
+       VALUES (?, ?, 'update', 'Title', '', '[]', '[]', 't1')`,
+    );
+    addDoc.run("WT-1", "WT-1");
+    addDoc.run("WT-9", "WT-9");
+    client
+      .prepare(
+        `INSERT INTO extractions (id, watch_id, run_id, title, body, team, status, created_at)
+         VALUES ('e1', 'w2', 'run2', 'Retry', '', 'WT', 'unfiled', ?)`,
+      )
+      .run(at);
+    const messagesBefore = client.prepare("SELECT * FROM messages ORDER BY id").all();
+
+    const logged: string[] = [];
+    migrate(client, migrationsFolder, (line) => logged.push(line));
+
+    expect(tables(client)).not.toContain("sessions");
+    expect(tables(client)).not.toContain("__session_runs");
+    expect(tables(client)).not.toContain("__migration_log");
+    expect(
+      client
+        .prepare(
+          `SELECT id, watch_id, issue, kind, status, worktree, branch, error, summary, sdk_session_id, last_heartbeat_at
+           FROM runs ORDER BY id`,
+        )
+        .all(),
+    ).toEqual([
+      // A running run whose session waits is waiting. It takes the kind and the worktree of its session.
+      { id: "run1", watch_id: "w1", issue: "WT-1", kind: "implementation", status: "waiting", worktree: "/wt/1", branch: "wt-1", error: null, summary: "Asking", sdk_session_id: "sdk-1", last_heartbeat_at: later },
+      { id: "run2", watch_id: "w2", issue: "WT-2", kind: "scoping", status: "done", worktree: null, branch: null, error: null, summary: "Scoped", sdk_session_id: "sdk-2", last_heartbeat_at: at },
+      { id: "run3", watch_id: "w2", issue: "WT-2", kind: "scoping", status: "queued", worktree: null, branch: null, error: null, summary: null, sdk_session_id: null, last_heartbeat_at: null },
+      {
+        id: "s3",
+        watch_id: "w3",
+        issue: "WT-1",
+        kind: "scoping",
+        status: "failed",
+        worktree: null,
+        branch: null,
+        error: "The session had no run when sessions merged into runs.",
+        summary: null,
+        sdk_session_id: "sdk-3",
+        last_heartbeat_at: at,
+      },
+    ]);
+    expect(client.prepare("SELECT id, run_id, status FROM questions ORDER BY id").all()).toEqual([
+      { id: "q1", run_id: "run1", status: "open" },
+      { id: "q2", run_id: "run2", status: "answered" },
+      { id: "q3", run_id: null, status: "open" },
+      // The session was dropped. The question stays, without a run.
+      { id: "q4", run_id: null, status: "open" },
+      { id: "q5", run_id: "s3", status: "answered" },
+    ]);
+    expect(client.prepare("SELECT * FROM messages ORDER BY id").all()).toEqual(messagesBefore);
+    expect(client.prepare("SELECT id, run_id, reason, ref_id, acked_at FROM wakeups ORDER BY id").all()).toEqual([
+      { id: "k1", run_id: "run1", reason: "chat-reply", ref_id: "m2", acked_at: null },
+      { id: "k2", run_id: "run2", reason: "question-answered", ref_id: "q2", acked_at: at },
+      { id: "k4", run_id: "s3", reason: "question-answered", ref_id: "q5", acked_at: null },
+    ]);
+    expect(client.prepare("SELECT id, reviewer_run_id FROM reviews").all()).toEqual([{ id: "r1", reviewer_run_id: "run2" }]);
+    expect(client.prepare("SELECT id FROM findings").all()).toEqual([{ id: "f1" }]);
+    expect(client.prepare("SELECT id, author_run_id FROM finding_answers").all()).toEqual([{ id: "a1", author_run_id: "run1" }]);
+    expect(client.prepare("SELECT root, run_id FROM drafts").all()).toEqual([{ root: "WT-1", run_id: "run1" }]);
+    expect(client.prepare("SELECT root, ref FROM draft_docs").all()).toEqual([{ root: "WT-1", ref: "WT-1" }]);
+    expect(client.prepare("SELECT id, run_id FROM extractions").all()).toEqual([{ id: "e1", run_id: "run2" }]);
+    expect(client.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    expect(logged).toEqual([
+      "migration: Session s4 (WT-9, review, done) has no run and no watch. It is dropped, with 1 wakeups, 1 reviews, 0 finding answers and 1 drafts. Its questions stay, without a run.",
+    ]);
+    // An active run blocks a second active run of its issue, and a waiting run is active.
+    expect(() =>
+      client
+        .prepare(`INSERT INTO runs (id, watch_id, issue, status, created_at, updated_at) VALUES ('run4', 'w3', 'WT-1', 'queued', ?, ?)`)
+        .run(at, at),
+    ).toThrow(/UNIQUE/);
+
+    // The API reads the same questions and wakeups under the run IDs.
+    const app = createApp({ db: drizzle({ client, schema }), token: TOKEN });
+    const api = createClient({
+      baseUrl: "http://watchtower.test",
+      token: TOKEN,
+      fetch: (input, init) => Promise.resolve(app.request(input instanceof Request ? input : String(input), init)),
+    });
+    expect((await api.questions.list({ runId: "run1" })).map((q) => q.id)).toEqual(["q1"]);
+    expect((await api.wakeups.pending()).map((w) => [w.id, w.runId])).toEqual([
+      ["k4", "s3"],
+      ["k1", "run1"],
+    ]);
+    const run = await api.runs.get("run1");
+    expect(run).toMatchObject({ status: "waiting", sdkSessionId: "sdk-1", lastHeartbeatAt: later, summary: "Asking" });
+    expect((await api.watches.messages("w1")).map((m) => m.id)).toEqual(["m1", "m2"]);
+  });
 });

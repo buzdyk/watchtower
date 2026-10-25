@@ -3,9 +3,9 @@ import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { FileExtraction, LinkExtraction, RecordExtraction, type Extraction } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { extractions, runs, sightings, wakeups } from "../db/schema.ts";
-import { conflict, HttpError, notFound, now, readBody } from "../http.ts";
-import { requireSession } from "./sessions.ts";
+import { extractions, sightings, wakeups } from "../db/schema.ts";
+import { conflict, notFound, now, readBody } from "../http.ts";
+import { requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
 import { requireNotDone, requireWatch } from "./watches.ts";
 
@@ -75,9 +75,9 @@ export function listExtractions(store: Store, watchId: string): Extraction[] {
 
 export function extractionRoutes(db: Db) {
   return new Hono()
-    // The extraction goes on the watch of the run of the session.
+    // The extraction goes on the watch of the run.
     .post("/", async (c) => {
-      const { sessionId, ...input } = await readBody(c, RecordExtraction);
+      const { runId, ...input } = await readBody(c, RecordExtraction);
       const { row, repeat } = db.transaction((tx) => {
         // The agent sends a tool call again when the response was lost. That call gets the stored
         // row, also when the watch is done now.
@@ -85,20 +85,8 @@ export function extractionRoutes(db: Db) {
           const before = tx.select().from(extractions).where(eq(extractions.toolCallId, input.toolCallId)).get();
           if (before) return { row: toExtraction(tx, before), repeat: true };
         }
-        requireSession(tx, sessionId);
-        const run = tx
-          .select({ id: runs.id, watchId: runs.watchId })
-          .from(runs)
-          .where(eq(runs.sessionId, sessionId))
-          .get();
-        if (!run) {
-          throw new HttpError(400, {
-            error: "the session has no run",
-            issues: [{ path: "sessionId", message: "the session has no run" }],
-          });
-        }
-        // A session can resume after its run ended, for example on an answer to its question. A new
-        // extraction would be unfiled, and a done watch has no unfiled extraction.
+        const run = requireRun(tx, runId);
+        // A new extraction would be unfiled, and a done watch has no unfiled extraction.
         requireNotDone(requireWatch(tx, run.watchId));
         const inserted = tx
           .insert(extractions)
@@ -125,12 +113,9 @@ export function extractionRoutes(db: Db) {
       const row = db.transaction((tx) => {
         const extraction = requireExtraction(tx, c.req.param("id"));
         requireUnfiled(extraction);
-        const run = tx.select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, extraction.runId)).get();
-        // A run gets its session before its agent can record an extraction.
-        if (!run?.sessionId) throw conflict("the run of the extraction has no session");
         // An update with no column to set is an error in drizzle.
         if (Object.keys(input).length) tx.update(extractions).set(input).where(eq(extractions.id, extraction.id)).run();
-        addWakeup(tx, { reason: "file-extraction", sessionId: run.sessionId, refId: extraction.id });
+        addWakeup(tx, { reason: "file-extraction", runId: extraction.runId, refId: extraction.id });
         return requireExtraction(tx, extraction.id);
       });
       return c.json(row satisfies Extraction);

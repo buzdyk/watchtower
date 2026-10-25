@@ -6,7 +6,7 @@ import type { Db, Store } from "../db/index.ts";
 import { findings, reviews } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { loadFindings, toFinding } from "./findings.ts";
-import { requireSession } from "./sessions.ts";
+import { requireRun } from "./runs.ts";
 
 const ListQuery = Review.pick({ repo: true, pr: true }).partial();
 
@@ -28,7 +28,7 @@ export function reviewRoutes(db: Db) {
     .post("/", async (c) => {
       const input = await readBody(c, CreateReview);
       const row = db.transaction((tx) => {
-        requireSession(tx, input.reviewerSessionId);
+        requireRun(tx, input.reviewerRunId);
         return tx
           .insert(reviews)
           .values({ id: randomUUID(), ...input, createdAt: now() })

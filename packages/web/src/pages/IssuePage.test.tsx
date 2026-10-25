@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
-import { question, run, session, watch } from "../test/fixtures.ts";
+import { question, run, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
 const part = (name: string) => screen.getByRole("region", { name });
@@ -10,7 +10,7 @@ const part = (name: string) => screen.getByRole("region", { name });
 const answered = question({
   id: "q2",
   issue: "WT-86",
-  sessionId: null,
+  runId: null,
   question: "Which port?",
   status: "answered",
   answer: { optionKey: null, text: "Use 8100.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z" },
@@ -18,17 +18,18 @@ const answered = question({
 
 function issueClient() {
   return fakeClient({
-    open: async () => [question({ issue: "WT-86", sessionId: null })],
+    open: async () => [question({ issue: "WT-86", runId: null })],
     answered: async () => [answered],
-    sessions: async () => [session({ issue: "WT-86" })],
-    runs: async () => [run({ issue: "WT-86", status: "running", sessionId: "s1" })],
+    runs: async () => [
+      run({ issue: "WT-86", status: "running", summary: "Reading the API routes", lastHeartbeatAt: new Date().toISOString() }),
+    ],
     watches: async () => [watch({ id: "w2", issue: "WT-86", createdAt: "2026-10-21T10:00:00.000Z" }), watch({ issue: "WT-86" })],
     answer: async () => question({ issue: "WT-86", status: "answered" }),
   });
 }
 
 describe("issue page", () => {
-  it("shows the open and answered questions, sessions and runs of the issue", async () => {
+  it("shows the open and answered questions and the runs of the issue, with no sessions", async () => {
     const client = issueClient();
     renderApp(client, "/issues/WT-86");
     expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
@@ -41,12 +42,13 @@ describe("issue page", () => {
     expect(within(part("Answered questions")).getByRole("article", { name: "Which port?" })).toHaveTextContent(
       "Use 8100.",
     );
-    expect(within(part("Sessions")).getByRole("article", { name: "WT-86 scoping" })).toBeInTheDocument();
-    expect(within(part("Runs")).getByRole("article", { name: "WT-86 scoping" })).toBeInTheDocument();
+    const card = within(part("Runs")).getByRole("article", { name: "WT-86 scoping" });
+    expect(card).toHaveTextContent("Reading the API routes");
+    expect(within(card).getByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Sessions" })).not.toBeInTheDocument();
 
     expect(client.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-86" });
     expect(client.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-86" });
-    expect(client.sessions.list).toHaveBeenCalledWith({ issue: "WT-86" });
     expect(client.runs.list).toHaveBeenCalledWith({ issue: "WT-86" });
   });
 
@@ -161,13 +163,13 @@ describe("issue page", () => {
     const user = userEvent.setup();
     const client = issueClient();
     client.runs.create.mockRejectedValue(
-      new ApiRequestError(409, { error: "issue WT-86 already has a queued or running run" }),
+      new ApiRequestError(409, { error: "issue WT-86 already has a queued, running or waiting run" }),
     );
     renderApp(client, "/issues/WT-86");
     await screen.findByRole("region", { name: "Watches" });
     await user.click(screen.getByRole("button", { name: "Start dev run" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not start the dev run: issue WT-86 already has a queued or running run",
+      "Could not start the dev run: issue WT-86 already has a queued, running or waiting run",
     );
     expect(client.watches.create).not.toHaveBeenCalled();
   });
@@ -175,12 +177,12 @@ describe("issue page", () => {
   it("shows the API message when the dev run does not start", async () => {
     const user = userEvent.setup();
     const client = issueClient();
-    client.runs.create.mockRejectedValue(new Error("the watch already has a queued or running run"));
+    client.runs.create.mockRejectedValue(new Error("the watch already has a queued, running or waiting run"));
     renderApp(client, "/issues/WT-86");
     await screen.findByRole("region", { name: "Watches" });
     await user.click(screen.getByRole("button", { name: "Start dev run" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not start the dev run: the watch already has a queued or running run",
+      "Could not start the dev run: the watch already has a queued, running or waiting run",
     );
     expect(screen.getByRole("button", { name: "Start dev run" })).toBeEnabled();
   });
@@ -204,13 +206,13 @@ describe("issue page", () => {
     let sent = false;
     const load = <T,>(value: T) => (sent ? new Promise<T>(() => {}) : Promise.resolve(value));
     const client = fakeClient({
-      open: () => load([question({ issue: "WT-86", sessionId: null })]),
+      open: () => load([question({ issue: "WT-86", runId: null })]),
       answered: () => load([answered]),
       answer: async () => {
         sent = true;
         return question({
           issue: "WT-86",
-          sessionId: null,
+          runId: null,
           status: "answered",
           answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-22T10:00:00.000Z" },
         });
@@ -245,7 +247,6 @@ describe("issue page", () => {
     renderApp(fakeClient(), "/issues/WT-86");
     expect(await screen.findByText("No open questions on this issue.")).toBeInTheDocument();
     expect(screen.getByText("No answered questions on this issue.")).toBeInTheDocument();
-    expect(screen.getByText("No sessions on this issue.")).toBeInTheDocument();
     expect(screen.getByText("No runs on this issue.")).toBeInTheDocument();
     expect(screen.getByText("No watches on this issue.")).toBeInTheDocument();
   });
@@ -267,7 +268,6 @@ describe("issue page", () => {
       "Watches",
       "Open questions",
       "Answered questions",
-      "Sessions",
       "Runs",
     ]);
     expect(
@@ -280,7 +280,7 @@ describe("issue page", () => {
     renderApp(issueClient(), "/issues/WT-86");
     await screen.findByRole("region", { name: "Runs" });
     const links = screen.getAllByRole("link", { name: "WT-86" });
-    expect(links).toHaveLength(4);
+    expect(links).toHaveLength(3);
     for (const link of links) expect(link).toHaveAttribute("aria-current", "page");
   });
 

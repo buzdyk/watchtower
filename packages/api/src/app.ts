@@ -10,7 +10,6 @@ import { issueRoutes } from "./routes/issues.ts";
 import { questionRoutes } from "./routes/questions.ts";
 import { reviewRoutes } from "./routes/reviews.ts";
 import { runRoutes } from "./routes/runs.ts";
-import { sessionRoutes } from "./routes/sessions.ts";
 import { sightingRoutes } from "./routes/sightings.ts";
 import { wakeupRoutes } from "./routes/wakeups.ts";
 import { watchRoutes } from "./routes/watches.ts";
@@ -24,7 +23,6 @@ export function createApp({ db, token }: AppOptions) {
   app.get("/health", (c) => c.json({ ok: true }));
   if (token) app.use("*", bearerAuth(token));
 
-  app.route("/sessions", sessionRoutes(db));
   app.route("/questions", questionRoutes(db));
   app.route("/reviews", reviewRoutes(db));
   app.route("/findings", findingRoutes(db));

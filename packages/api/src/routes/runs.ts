@@ -7,28 +7,28 @@ import {
   Run,
   UpdateRun,
   type Message,
-  type RunKind,
   type RunStatus,
+  type StartKind,
   type Watch,
 } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
 import { runs } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { insertMessage, wakeForEarlyMessages } from "./messages.ts";
-import { requireSession } from "./sessions.ts";
 import { requireNotDone, requireWatch } from "./watches.ts";
 
-export const active: RunStatus[] = ["queued", "running"];
+// A waiting run is active: the answer to its question resumes it.
+export const active: RunStatus[] = ["queued", "running", "waiting"];
 
-const ListQuery = Run.pick({ issue: true }).partial();
+const ListQuery = Run.pick({ issue: true, status: true }).partial();
 
-function requireRun(store: Store, id: string): Run {
+export function requireRun(store: Store, id: string): Run {
   const row = store.select().from(runs).where(eq(runs.id, id)).get();
   if (!row) throw notFound("run");
   return row;
 }
 
-// Throws 409 when another queued or running run exists for the issue or in the watch.
+// Throws 409 when another active run exists for the issue or in the watch.
 function requireNoActiveRun(store: Store, run: { watchId: string; issue: string | null }, exceptId?: string) {
   const taken = (column: typeof runs.issue | typeof runs.watchId, value: string) =>
     store
@@ -37,13 +37,13 @@ function requireNoActiveRun(store: Store, run: { watchId: string; issue: string 
       .where(and(eq(column, value), inArray(runs.status, active), exceptId ? ne(runs.id, exceptId) : undefined))
       .get();
   if (run.issue && taken(runs.issue, run.issue)) {
-    throw conflict(`issue ${run.issue} already has a queued or running run`);
+    throw conflict(`issue ${run.issue} already has a queued, running or waiting run`);
   }
-  if (taken(runs.watchId, run.watchId)) throw conflict("the watch already has a queued or running run");
+  if (taken(runs.watchId, run.watchId)) throw conflict("the watch already has a queued, running or waiting run");
 }
 
 // Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run.
-export function insertRun(store: Store, watch: Watch, kind: RunKind, prompt: string): Run {
+export function insertRun(store: Store, watch: Watch, kind: StartKind, prompt: string): Run {
   requireNotDone(watch);
   // An implementation run builds an issue: it needs its spec, its branch and its worktree.
   if (kind === "implementation" && !watch.issue) {
@@ -77,11 +77,11 @@ export function runRoutes(db: Db) {
       return c.json(row satisfies Run, 201);
     })
     .get("/", (c) => {
-      const { issue } = validate(ListQuery, c.req.query());
+      const { issue, status } = validate(ListQuery, c.req.query());
       const rows = db
         .select()
         .from(runs)
-        .where(issue ? eq(runs.issue, issue) : undefined)
+        .where(and(issue ? eq(runs.issue, issue) : undefined, status ? eq(runs.status, status) : undefined))
         .orderBy(desc(runs.createdAt), desc(sql`rowid`))
         .all();
       return c.json(rows satisfies Run[]);
@@ -109,19 +109,33 @@ export function runRoutes(db: Db) {
       const input = await readBody(c, UpdateRun);
       const row = db.transaction((tx) => {
         const run = requireRun(tx, c.req.param("id"));
-        if (input.sessionId) requireSession(tx, input.sessionId);
         if (input.status && active.includes(input.status)) {
-          // A run that becomes queued or running again is a new run for the watch.
+          // A done or failed run that becomes active again, for example on a chat message or an answer,
+          // is work in the watch again.
           requireNotDone(requireWatch(tx, run.watchId));
           requireNoActiveRun(tx, run, run.id);
         }
-        const row = tx
+        return tx
           .update(runs)
           .set({ ...input, updatedAt: now() })
           .where(eq(runs.id, run.id))
           .returning()
           .get();
-        if (input.sessionId) wakeForEarlyMessages(tx, row, input.sessionId);
+      });
+      return c.json(row satisfies Run);
+    })
+    // The first heartbeat tells that the runner started the agent. Each user message of the watch that
+    // came before it then gets a chat-reply wakeup for the run.
+    .post("/:id/heartbeat", (c) => {
+      const row = db.transaction((tx) => {
+        const run = requireRun(tx, c.req.param("id"));
+        const row = tx
+          .update(runs)
+          .set({ lastHeartbeatAt: now() })
+          .where(eq(runs.id, run.id))
+          .returning()
+          .get();
+        if (run.lastHeartbeatAt === null) wakeForEarlyMessages(tx, row);
         return row;
       });
       return c.json(row satisfies Run);

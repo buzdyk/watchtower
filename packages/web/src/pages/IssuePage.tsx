@@ -1,12 +1,11 @@
 import { useId, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ApiRequestError, IssueKey, type Question, type Run, type Session, type Watch } from "@watchtower/contract";
+import { ApiRequestError, IssueKey, type Question, type Run, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { issueUrl } from "../components/IssueLink.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
-import { Agent } from "./Agent.tsx";
 import { Decision, newestFirst } from "./Decision.tsx";
 import { NotFoundPage } from "./NotFoundPage.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
@@ -19,20 +18,19 @@ export function IssueRoute() {
   return <IssuePage key={key} issue={key} />;
 }
 
-type IssueData = { open: Question[]; answered: Question[]; sessions: Session[]; runs: Run[]; watches: Watch[] };
+type IssueData = { open: Question[]; answered: Question[]; runs: Run[]; watches: Watch[] };
 
 export function IssuePage({ issue }: { issue: string }) {
   const client = useClient();
   const inbox = useOpenQuestions();
   const state = usePolling(async (): Promise<IssueData> => {
-    const [open, answered, sessions, runs, watches] = await Promise.all([
+    const [open, answered, runs, watches] = await Promise.all([
       client.questions.list({ status: "open", issue }),
       client.questions.list({ status: "answered", issue }),
-      client.sessions.list({ issue }),
       client.runs.list({ issue }),
       client.watches.list({ issue }),
     ]);
-    return { open, answered: newestFirst(answered), sessions, runs, watches };
+    return { open, answered: newestFirst(answered), runs, watches };
   }, REFRESH_MS);
   const { data, error, loading } = state;
 
@@ -71,9 +69,6 @@ export function IssuePage({ issue }: { issue: string }) {
           </Part>
           <Part title="Answered questions" items={data.answered} empty="No answered questions on this issue.">
             {(q) => <Decision question={q} headingLevel={3} />}
-          </Part>
-          <Part title="Sessions" items={data.sessions} empty="No sessions on this issue.">
-            {(s) => <Agent session={s} />}
           </Part>
           <Part title="Runs" items={data.runs} empty="No runs on this issue.">
             {(r) => <RunCard run={r} />}

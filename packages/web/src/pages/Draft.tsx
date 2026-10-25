@@ -4,7 +4,7 @@ import type { WebClient } from "../client.tsx";
 import { lineDiff } from "../diff.ts";
 import { formatDate } from "../time.ts";
 
-// The draft of the epic of a watch, and the open questions of its issue from all sessions. Null: the
+// The draft of the epic of a watch, and the open questions of its issue from all runs. Null: the
 // issue has no draft yet.
 export type DraftView = { draft: ScopingDraft; questions: Question[] } | null;
 
@@ -16,7 +16,7 @@ export async function loadDraft(client: WebClient, root: string): Promise<DraftV
     if (err instanceof ApiRequestError && err.status === 404) return null;
     throw err;
   }
-  // The questions of the session carry the issue, so the issue filter also gives them. Oldest first.
+  // The questions of the run carry the issue, so the issue filter also gives them. Oldest first.
   const open = await client.questions.list({ issue: root, status: "open" });
   const questions = [...open].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   return { draft, questions };
@@ -35,7 +35,7 @@ export function DraftPanel({ view }: { view: DraftView }) {
       <p className="card-meta">
         {draft.completedAt ? (
           <>
-            <span className="badge badge-done">session done</span>
+            <span className="badge badge-done">scoping done</span>
             <time dateTime={draft.completedAt}>{formatDate(draft.completedAt)}</time>
           </>
         ) : (

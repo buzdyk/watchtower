@@ -12,7 +12,7 @@ import {
 } from "./schemas.ts";
 
 const question = {
-  sessionId: "s1",
+  runId: "run1",
   issue: "WT-12",
   question: "Which store?",
   options: [
@@ -29,13 +29,13 @@ describe("CreateQuestion", () => {
     expect(parsed.options[0]?.description).toBeNull();
   });
 
-  it("accepts a question with a null session", () => {
-    expect(CreateQuestion.parse({ ...question, sessionId: null }).sessionId).toBeNull();
+  it("accepts a question with a null run", () => {
+    expect(CreateQuestion.parse({ ...question, runId: null }).runId).toBeNull();
   });
 
-  it("rejects a question without the session field", () => {
-    const { sessionId: _, ...withoutSession } = question;
-    expect(CreateQuestion.safeParse(withoutSession).success).toBe(false);
+  it("rejects a question without the run field", () => {
+    const { runId: _, ...withoutRun } = question;
+    expect(CreateQuestion.safeParse(withoutRun).success).toBe(false);
   });
 
   it("rejects a recommendation that is not an option", () => {
@@ -65,7 +65,7 @@ describe("AnswerQuestion", () => {
 });
 
 describe("CreateFindingAnswer", () => {
-  const base = { body: "Done", authorSessionId: "s1" };
+  const base = { body: "Done", authorRunId: "run1" };
 
   it("needs fixedIn and pinningTest for a fix", () => {
     expect(CreateFindingAnswer.safeParse({ ...base, triage: "fix" }).success).toBe(false);
@@ -105,6 +105,11 @@ describe("CreateWatch", () => {
     const result = CreateWatch.safeParse({ prompt: "  ", issue: null });
     expect(result.success).toBe(false);
     expect(result.error?.issues.map((i) => i.path)).toEqual([["prompt"]]);
+  });
+
+  // A review run comes from the review of a PR, not from the web app.
+  it("does not start a review run", () => {
+    expect(CreateWatch.safeParse({ issue: "WT-12", kind: "review" }).success).toBe(false);
   });
 });
 
@@ -154,8 +159,8 @@ describe("OpenDraft", () => {
   const member = { key: "WT-12", updatedAt: "2026-10-20T10:00:00.000Z" };
 
   it("rejects no members and duplicate members", () => {
-    expect(OpenDraft.safeParse({ sessionId: "s1", members: [] }).success).toBe(false);
-    expect(OpenDraft.safeParse({ sessionId: "s1", members: [member, member] }).success).toBe(false);
+    expect(OpenDraft.safeParse({ runId: "run1", members: [] }).success).toBe(false);
+    expect(OpenDraft.safeParse({ runId: "run1", members: [member, member] }).success).toBe(false);
   });
 });
 

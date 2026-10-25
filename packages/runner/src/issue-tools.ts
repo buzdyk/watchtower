@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 
-// The run of the session. The runner supplies it. The model never sees it.
+// The run of the agent. The runner supplies it. The model never sees it.
 export type RunContext = {
   id: string;
   branch: string;
@@ -13,7 +13,6 @@ export type RunContext = {
 
 export type IssueToolContext = {
   client: Client;
-  sessionId: string;
   issue: string;
   run: RunContext;
   linear: LinearPort;
@@ -43,9 +42,9 @@ export function prTitle(key: string, title: string): string {
   return `${key}: ${rest}`;
 }
 
-// The tools of an implementation session: open the draft PR, comment, and hand back.
+// The tools of an implementation run: open the draft PR, comment, and hand back.
 export function createIssueTools(ctx: IssueToolContext, run: Run) {
-  const { client, sessionId, issue, run: r, linear, github, base } = ctx;
+  const { client, issue, run: r, linear, github, base } = ctx;
   let handedBack = false;
   // The result of the last open_pr call of this turn: the PR URL, or the error of the tool.
   let pr: { url: string } | { error: string } | null = null;
@@ -69,7 +68,7 @@ export function createIssueTools(ctx: IssueToolContext, run: Run) {
               `The branch has no commits ahead of origin/${base}. Commit the change, then call open_pr again.`,
             );
           }
-          const decisions = await recordedDecisions(client, sessionId, issue);
+          const decisions = await recordedDecisions(client, r.id, issue);
           await github.push({ cwd: r.worktree, branch: r.branch });
           const prUrl = await github.openDraftPr({
             cwd: r.worktree,
@@ -101,7 +100,7 @@ export function createIssueTools(ctx: IssueToolContext, run: Run) {
   tools.push(
     tool(
       HAND_BACK,
-      "Hand the issue back to Scoping when the spec does not cover the work. Say what is missing. The session ends after this call.",
+      "Hand the issue back to Scoping when the spec does not cover the work. Say what is missing. The run ends after this call.",
       { gap: z.string().min(1) },
       ({ gap }) =>
         run(async () => {
@@ -120,10 +119,10 @@ function errorText(result: CallToolResult): string {
   return result.content.map((c) => (c.type === "text" ? c.text : "")).join(" ").trim();
 }
 
-// The decisions this session took without asking, oldest first. The store keeps them across a resume.
-async function recordedDecisions(client: Client, sessionId: string, issue: string): Promise<Question[]> {
+// The decisions this run took without asking, oldest first. The store keeps them across a resume.
+async function recordedDecisions(client: Client, runId: string, issue: string): Promise<Question[]> {
   const answered = await client.questions.list({ status: "answered", issue });
-  return answered.filter((q) => q.sessionId === sessionId && q.answer?.answeredBy === "agent").reverse();
+  return answered.filter((q) => q.runId === runId && q.answer?.answeredBy === "agent").reverse();
 }
 
 function decisionsSection(decisions: Question[]): string {

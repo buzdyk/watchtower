@@ -71,14 +71,13 @@ describe("issues", () => {
     expect(rows.find((i) => i.key === "WT-6")?.parent).toBe("NS-12");
   });
 
-  it("moves the watches, runs, sessions and questions of a moved issue to its new key", async () => {
+  it("moves the watches, runs and questions of a moved issue to its new key", async () => {
     const { client } = setup();
     await client.issues.upsert([issueInput({ key: "WT-5" })]);
     const done = await startRun(client, "WT-5");
     await client.runs.update(done.id, { status: "done" });
     const queued = await startRun(client, "WT-5");
-    const session = await client.sessions.create({ issue: "WT-5", kind: "implementation" });
-    await client.questions.create({ ...questionInput(session.id), issue: "WT-5" });
+    await client.questions.create({ ...questionInput(null), issue: "WT-5" });
 
     await client.issues.upsert([
       issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
@@ -87,7 +86,6 @@ describe("issues", () => {
       [done.watchId, queued.watchId].sort(),
     );
     expect((await client.runs.list({ issue: "NS-12" })).map((r) => r.id).sort()).toEqual([done.id, queued.id].sort());
-    expect((await client.sessions.list({ issue: "NS-12" })).map((s) => s.id)).toEqual([session.id]);
     expect(await client.questions.list({ issue: "NS-12" })).toHaveLength(1);
     expect(await client.watches.list({ issue: "WT-5" })).toEqual([]);
   });

@@ -6,7 +6,7 @@ import { draft, fakeClient, fakeGitHub, fakeLinear, question } from "./fakes.ts"
 
 function setup() {
   const { fake, client } = fakeClient();
-  const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12" });
+  const toolset = createToolset({ client, runId: "run1", issue: "WT-12" });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
   return { fake, toolset, call };
@@ -26,13 +26,13 @@ describe("watchtower tools", () => {
   it("does not expose the fields the runner supplies", () => {
     const { toolset } = setup();
     const shape = (name: string) => Object.keys(toolset.tools.find((t) => t.name === name)!.inputSchema);
-    expect(shape("ask_question")).not.toContain("sessionId");
+    expect(shape("ask_question")).not.toContain("runId");
     expect(shape("ask_question")).not.toContain("issue");
-    expect(shape("open_review")).not.toContain("reviewerSessionId");
-    expect(shape("answer_finding")).not.toContain("authorSessionId");
+    expect(shape("open_review")).not.toContain("reviewerRunId");
+    expect(shape("answer_finding")).not.toContain("authorRunId");
   });
 
-  it("record_extraction records an unfiled extraction with the runner's session ID", async () => {
+  it("record_extraction records an unfiled extraction with the runner's run ID", async () => {
     const { fake, toolset, call } = setup();
     expect(Object.keys(toolset.tools.find((t) => t.name === "record_extraction")!.inputSchema)).toEqual([
       "title",
@@ -43,11 +43,11 @@ describe("watchtower tools", () => {
       title: "Retry the Linear sync",
       body: "It stops after one error.",
       team: "WT",
-      sessionId: "evil",
+      runId: "evil",
     });
     expect(res.isError).toBeUndefined();
     expect(fake.extractions.record).toHaveBeenCalledWith({
-      sessionId: "s1",
+      runId: "run1",
       title: "Retry the Linear sync",
       body: "It stops after one error.",
       team: "WT",
@@ -62,9 +62,9 @@ describe("watchtower tools", () => {
     expect(fake.extractions.record).not.toHaveBeenCalled();
   });
 
-  it("gives record_extraction to a session in a watch without an issue", () => {
+  it("gives record_extraction to a run in a watch without an issue", () => {
     const { client } = fakeClient();
-    const toolset = createToolset({ client, sessionId: "s1", issue: null });
+    const toolset = createToolset({ client, runId: "run1", issue: null });
     expect(toolset.tools.map((t) => t.name)).toContain("record_extraction");
   });
 
@@ -89,36 +89,36 @@ describe("watchtower tools", () => {
     expect((fake.extractions.record.mock.calls[0]![0] as { toolCallId?: string }).toolCallId).toBeUndefined();
   });
 
-  it("ask_question uses the runner's session ID and issue, not the model's", async () => {
+  it("ask_question uses the runner's run ID and issue, not the model's", async () => {
     const { fake, toolset, call } = setup();
-    const res = await call("ask_question", { ...ask, sessionId: "evil", issue: "XX-1" });
+    const res = await call("ask_question", { ...ask, runId: "evil", issue: "XX-1" });
     expect(res.isError).toBeUndefined();
     expect(fake.questions.create).toHaveBeenCalledWith(
-      expect.objectContaining({ sessionId: "s1", issue: "WT-12", question: ask.question }),
+      expect.objectContaining({ runId: "run1", issue: "WT-12", question: ask.question }),
     );
     expect(toolset.asked()).toBe(true);
   });
 
-  it("open_review and answer_finding use the runner's session ID", async () => {
+  it("open_review and answer_finding use the runner's run ID", async () => {
     const { fake, call } = setup();
     await call("open_review", {
       repo: "buzdyk/watchtower",
       pr: 7,
       headSha: "abc1234",
-      reviewerSessionId: "evil",
+      reviewerRunId: "evil",
     });
     expect(fake.reviews.create).toHaveBeenCalledWith(
-      expect.objectContaining({ reviewerSessionId: "s1" }),
+      expect.objectContaining({ reviewerRunId: "run1" }),
     );
     await call("answer_finding", {
       findingId: "f1",
       triage: "answer",
       body: "Intended.",
-      authorSessionId: "evil",
+      authorRunId: "evil",
     });
     expect(fake.findings.answer).toHaveBeenCalledWith(
       "f1",
-      expect.objectContaining({ authorSessionId: "s1", triage: "answer" }),
+      expect.objectContaining({ authorRunId: "run1", triage: "answer" }),
     );
   });
 
@@ -147,11 +147,11 @@ describe("watchtower tools", () => {
   it("returns API errors as tool errors", async () => {
     const { fake, toolset, call } = setup();
     fake.questions.create.mockRejectedValueOnce(
-      new ApiRequestError(409, { error: "session is not running" }),
+      new ApiRequestError(409, { error: "the watch is done" }),
     );
     const res = await call("ask_question", ask);
     expect(res.isError).toBe(true);
-    expect(res.content[0]).toMatchObject({ text: expect.stringContaining("session is not running") });
+    expect(res.content[0]).toMatchObject({ text: expect.stringContaining("the watch is done") });
     expect(toolset.asked()).toBe(false);
   });
 
@@ -180,15 +180,15 @@ describe("record_decision", () => {
     expect(issueSetup().names).toEqual(expect.arrayContaining(["ask_question", "record_decision"]));
   });
 
-  it("records with the runner's session ID and issue, and does not end the turn", async () => {
+  it("records with the runner's run ID and issue, and does not end the turn", async () => {
     const { fake, toolset, call } = setup();
     const shape = Object.keys(toolset.tools.find((t) => t.name === "record_decision")!.inputSchema);
-    expect(shape).not.toContain("sessionId");
+    expect(shape).not.toContain("runId");
     expect(shape).not.toContain("issue");
-    const res = await call("record_decision", { ...decision, sessionId: "evil", issue: "XX-1" });
+    const res = await call("record_decision", { ...decision, runId: "evil", issue: "XX-1" });
     expect(res.isError).toBeUndefined();
     expect(fake.questions.record).toHaveBeenCalledWith(
-      expect.objectContaining({ pick: "a", reason: decision.reason, context: "", sessionId: "s1", issue: "WT-12" }),
+      expect.objectContaining({ pick: "a", reason: decision.reason, context: "", runId: "run1", issue: "WT-12" }),
     );
     expect(toolset.asked()).toBe(false);
   });
@@ -203,7 +203,7 @@ describe("record_decision", () => {
   it("logs the decision as a Linear comment on the issue", async () => {
     const { client } = fakeClient();
     const linear = fakeLinear();
-    const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12", linear });
+    const toolset = createToolset({ client, runId: "run1", issue: "WT-12", linear });
     const res = await toolset.tools.find((t) => t.name === "record_decision")!.handler(decision, {});
     expect(text(res)).toContain('"recorded"');
     expect(linear.comment).toHaveBeenCalledWith(
@@ -216,7 +216,7 @@ describe("record_decision", () => {
     const { fake, client } = fakeClient();
     const linear = fakeLinear();
     linear.comment.mockRejectedValueOnce(new Error("Linear is down"));
-    const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12", linear });
+    const toolset = createToolset({ client, runId: "run1", issue: "WT-12", linear });
     const res = await toolset.tools.find((t) => t.name === "record_decision")!.handler(decision, {});
     expect(res.isError).toBeUndefined();
     expect(text(res)).toContain("recorded, the Linear comment failed");
@@ -231,7 +231,7 @@ function issueSetup() {
   const run = { id: "run1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12" };
   const toolset = createToolset({
     client,
-    sessionId: "s1",
+    runId: "run1",
     issue: "WT-12",
     work: { run, linear, github, base: "main" },
   });
@@ -275,19 +275,19 @@ describe("issue tools", () => {
     expect(JSON.parse(text(res))).toEqual({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
   });
 
-  it("open_pr lists the decisions this session took without asking, oldest first", async () => {
+  it("open_pr lists the decisions this run took without asking, oldest first", async () => {
     const { fake, github, call } = issueSetup();
-    const agent = (id: string, q: string, optionKey: string, sessionId: string | null = "s1") =>
+    const agent = (id: string, q: string, optionKey: string, runId: string | null = "run1") =>
       question({
         id,
-        sessionId,
+        runId,
         question: q,
         answer: { optionKey, text: `Reason ${id}.`, answeredBy: "agent", answeredAt: "2026-10-23T10:00:00.000Z" },
       });
     fake.questions.list.mockResolvedValueOnce([
       agent("d2", "Which port?", "b"),
-      agent("other", "Other session?", "a", "s2"),
-      agent("none", "No session?", "a", null),
+      agent("other", "Other run?", "a", "run2"),
+      agent("none", "No run?", "a", null),
       question({ id: "user" }),
       agent("d1", "Which store?", "a"),
     ]);
@@ -343,7 +343,7 @@ describe("issue tools", () => {
     expect(linear.comment).toHaveBeenCalledWith("WT-12", "Plan: add a table.");
   });
 
-  it("hand_back comments the gap, moves the issue to Scoping and ends the session", async () => {
+  it("hand_back comments the gap, moves the issue to Scoping and ends the run", async () => {
     const { linear, toolset, call } = issueSetup();
     expect(toolset.handedBack()).toBe(false);
     const res = await call("hand_back", { gap: "The spec does not say which store." });
@@ -356,7 +356,7 @@ describe("issue tools", () => {
     expect(toolset.handedBack()).toBe(true);
   });
 
-  it("hand_back does not end the session when Linear fails", async () => {
+  it("hand_back does not end the run when Linear fails", async () => {
     const { linear, toolset, call } = issueSetup();
     linear.setStatus.mockRejectedValueOnce(new Error("Linear team WT has no status \"Scoping\"."));
     const res = await call("hand_back", { gap: "Gap." });
@@ -378,7 +378,7 @@ const spec = [
 
 function scopingSetup() {
   const { fake, client } = fakeClient();
-  const toolset = createToolset({ client, sessionId: "s1", issue: "WT-12", scoping: { turn: "t1" } });
+  const toolset = createToolset({ client, runId: "run1", issue: "WT-12", scoping: { turn: "t1" } });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
   return { fake, toolset, call, names: toolset.tools.map((t) => t.name) };
@@ -388,7 +388,7 @@ describe("scoping tools", () => {
   it("give no draft tools, ask_question or record_decision to a toolset without an issue", async () => {
     const { client } = fakeClient();
     const linear = fakeLinear();
-    const toolset = createToolset({ client, sessionId: "s1", issue: null, linear, scoping: { turn: "t1" } });
+    const toolset = createToolset({ client, runId: "run1", issue: null, linear, scoping: { turn: "t1" } });
     const names = toolset.tools.map((t) => t.name);
     expect(names).toEqual(["record_extraction", "open_review", "post_finding", "get_review", "answer_finding"]);
   });
@@ -401,7 +401,7 @@ describe("scoping tools", () => {
     expect(names).not.toContain("open_pr");
   });
 
-  it("save_draft saves the doc with the session and the turn, and does not touch Linear", async () => {
+  it("save_draft saves the doc with the run and the turn, and does not touch Linear", async () => {
     const { fake, call } = scopingSetup();
     const res = await call("save_draft", { ref: "WT-12", action: "update", title: "Store the runs", markdown: spec });
     expect(res.isError).toBeUndefined();
@@ -411,7 +411,7 @@ describe("scoping tools", () => {
       title: "Store the runs",
       markdown: spec,
       blockedBy: [],
-      sessionId: "s1",
+      runId: "run1",
       turn: "t1",
     });
     expect(JSON.parse(text(res))).toEqual({ ref: "WT-12", status: "saved" });
@@ -452,7 +452,7 @@ describe("scoping tools", () => {
   it("drop_draft and get_draft go to the draft of the issue", async () => {
     const { fake, call } = scopingSetup();
     await call("drop_draft", { ref: "new-retry" });
-    expect(fake.drafts.drop).toHaveBeenCalledWith("WT-12", "new-retry", { sessionId: "s1" });
+    expect(fake.drafts.drop).toHaveBeenCalledWith("WT-12", "new-retry", { runId: "run1" });
     const got = await call("get_draft", {});
     expect(fake.drafts.get).toHaveBeenCalledWith("WT-12");
     expect(JSON.parse(text(got))).toMatchObject({ root: "WT-12" });
@@ -485,7 +485,7 @@ describe("secret masking", () => {
     const run = { id: "run1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12" };
     const toolset = createToolset({
       client,
-      sessionId: "s1",
+      runId: "run1",
       issue: "WT-12",
       linear,
       work: { run, linear, github, base: "main" },

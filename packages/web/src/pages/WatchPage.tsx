@@ -247,7 +247,7 @@ function DraftTab({ issue, onFailed }: { issue: string; onFailed: (failed: boole
 
 type MarkDoneProps = {
   watch: WatchWithRuns;
-  // True while a session of a run of the watch has an open question.
+  // True while a run of the watch has an open question.
   openQuestion: boolean;
   // Null until the extractions load.
   extractions: Extraction[] | null;
@@ -260,7 +260,7 @@ type MarkDoneProps = {
 
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
 
-// The user ends the watch. The button is disabled while a run of the watch is queued or running, while
+// The user ends the watch. The button is disabled while a run of the watch is queued, running or waiting, while
 // a question is open, while a message waits for the agent, while an extraction is unfiled, and until the
 // extractions load. The page tells why.
 // Mark done asks the user to confirm, because the user cannot reopen a done watch. A done watch shows when
@@ -287,7 +287,8 @@ function MarkDone({
   const markButton = useRef<HTMLButtonElement>(null);
   const doneLine = useRef<HTMLParagraphElement>(null);
 
-  const running = watch.runs.some((r) => r.status === "queued" || r.status === "running");
+  // As in the API: a waiting run is active, because the answer to its question resumes it.
+  const running = watch.runs.some((r) => r.status === "queued" || r.status === "running" || r.status === "waiting");
   const loadFailed = extractions === null && extractionsFailed;
   // An unfiled extraction waits for the user, or for the runner when the user filed it.
   const toFile = extractions?.filter((e) => e.status === "unfiled" && !e.filing).length ?? 0;
@@ -371,7 +372,7 @@ function MarkDone({
     <div className="watch-end">
       {running && (
         <p id={`${id}-run`} className="watch-blocked" tabIndex={-1}>
-          A run of the watch is queued or running. Mark done waits for the run to end.
+          A run of the watch is queued, running or waiting. Mark done waits for the run to end.
         </p>
       )}
       {openQuestion && (
@@ -498,8 +499,9 @@ async function loadChat(client: WebClient, watchId: string): Promise<Chat> {
 
 async function runEntries(client: WebClient, run: Run): Promise<Entry[]> {
   const prompt: Entry[] = run.prompt.trim() ? [{ kind: "prompt", run }] : [];
-  if (!run.sessionId) return prompt;
-  const questions = await client.questions.list({ sessionId: run.sessionId });
+  // A run asks questions only after its agent started.
+  if (!run.lastHeartbeatAt) return prompt;
+  const questions = await client.questions.list({ runId: run.id });
   return [...prompt, ...questions.map((question) => ({ kind: "question" as const, question }))];
 }
 

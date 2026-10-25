@@ -129,7 +129,7 @@ function EventCard({ event }: { event: Event }) {
 }
 
 export function toEvents(runs: Run[], questions: Question[]): Event[] {
-  const watchFor = new Map(runs.flatMap((r) => (r.sessionId ? [[r.sessionId, r.watchId] as const] : [])));
+  const watchFor = new Map(runs.map((r) => [r.id, r.watchId] as const));
   const events: Event[] = [];
   for (const r of runs) {
     const base = { issue: r.issue, open: false, watchId: r.watchId, prUrl: null };
@@ -144,7 +144,7 @@ export function toEvents(runs: Run[], questions: Question[]): Event[] {
     }
   }
   for (const q of questions) {
-    const base = { issue: q.issue, watchId: (q.sessionId && watchFor.get(q.sessionId)) || null, prUrl: null };
+    const base = { issue: q.issue, watchId: (q.runId && watchFor.get(q.runId)) || null, prUrl: null };
     if (q.answer?.answeredBy === "agent") {
       events.push({ ...base, key: `${q.id}-decided`, at: q.answer.answeredAt, open: false, text: `Agent decided: ${q.question}` });
       continue;

@@ -1,19 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
-import { setup } from "./helpers.ts";
+import { agentRun, setup } from "./helpers.ts";
 
 // Drives the API through the contract client, so every body is parsed with the contract schemas.
 describe("contract client", () => {
   it("runs a question and a review round end to end", async () => {
     const { client } = setup();
 
-    const session = await client.sessions.create({ issue: "WT-16", kind: "implementation" });
-    await client.sessions.update(session.id, { summary: "Building the API" });
-    await client.sessions.heartbeat(session.id);
-    expect(await client.sessions.list({ status: "running" })).toHaveLength(1);
+    const run = await agentRun(client, "WT-16");
+    await client.runs.update(run.id, { summary: "Building the API" });
+    await client.runs.heartbeat(run.id);
+    expect((await client.runs.get(run.id)).summary).toBe("Building the API");
 
     const question = await client.questions.create({
-      sessionId: session.id,
+      runId: run.id,
       issue: "WT-16",
       question: "Which store?",
       options: [
@@ -22,17 +22,16 @@ describe("contract client", () => {
       ],
       recommendation: "sqlite",
     });
-    expect((await client.sessions.get(session.id)).status).toBe("waiting");
+    expect((await client.runs.get(run.id)).status).toBe("waiting");
     await client.questions.answer(question.id, { optionKey: "sqlite" });
     expect(await client.questions.list({ status: "answered", issue: "WT-16" })).toHaveLength(1);
     expect((await client.questions.get(question.id)).answer?.optionKey).toBe("sqlite");
 
-    const reviewer = await client.sessions.create({ issue: "WT-16", kind: "review" });
     const review = await client.reviews.create({
       repo: "buzdyk/rental-ledger",
       pr: 12,
       headSha: "0123abc",
-      reviewerSessionId: reviewer.id,
+      reviewerRunId: run.id,
     });
     const finding = await client.reviews.addFinding(review.id, {
       label: "B1",
@@ -49,7 +48,7 @@ describe("contract client", () => {
       triage: "file",
       body: "Out of scope.",
       linkedIssue: "WT-30",
-      authorSessionId: session.id,
+      authorRunId: run.id,
     });
     expect((await client.findings.get(finding.id)).status).toBe("answered");
     expect(await client.reviews.list({ repo: "buzdyk/rental-ledger", pr: 12 })).toHaveLength(1);
@@ -63,8 +62,8 @@ describe("contract client", () => {
 
   it("surfaces API errors in the ApiError shape", async () => {
     const { client } = setup();
-    const error = await client.sessions.get("missing").catch((e: unknown) => e);
+    const error = await client.runs.get("missing").catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiRequestError);
-    expect(error).toMatchObject({ status: 404, body: { error: "session not found" } });
+    expect(error).toMatchObject({ status: 404, body: { error: "run not found" } });
   });
 });

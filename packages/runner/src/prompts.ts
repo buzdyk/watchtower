@@ -14,7 +14,7 @@ const EXTRACTION_LINE = [
 const OPEN_FINDING_LINE =
   "A finding of a grill or a review that you do not fix is an extraction: call record_extraction for it. Do not put it only in the PR body.";
 
-// `issue` is false in a watch without an issue. That session has no ask_question and no record_decision.
+// `issue` is false in a watch without an issue. That run has no ask_question and no record_decision.
 export function systemAppend(linear = false, issue = true): string {
   const decide = issue
     ? [
@@ -65,7 +65,7 @@ export function watchScopingPrompt(message: string): string {
 
 // What a scoping prompt on an issue gets besides the issue. `children` are the sub-issues of the
 // issue, one level. `answers` and `open` are the answered and open questions of the issue that have
-// no session.
+// no run.
 export type ScopingContext = { children?: LinearIssue[]; answers?: Question[]; open?: Question[] };
 
 export function issuePrompt(kind: RunKind, issue: LinearIssue, context: ScopingContext = {}): string {
@@ -146,7 +146,7 @@ function implementationPrompt(issue: LinearIssue): string {
   ].join("\n");
 }
 
-// The user answered these questions in Watch Tower. No session asked them, so no session got the answers.
+// The user answered these questions in Watch Tower. No run asked them, so no run got the answers.
 function answersSection(answers: Question[]): string[] {
   if (!answers.length) return [];
   const items = answers.map((q) => {
@@ -200,8 +200,8 @@ export async function resumePrompt(client: Client, wakeup: Wakeup): Promise<stri
   return reviewPrompt(await client.reviews.get(wakeup.refId));
 }
 
-// The user wrote in the chat of the watch. The agent answers in one turn, and the session waits again.
-// questionOpen: the session waits for the answer to a question of the agent.
+// The user wrote in the chat of the watch. The agent answers in one turn, and the run waits again.
+// questionOpen: the run waits for the answer to a question of the agent.
 export function chatReplyPrompt(text: string, questionOpen = false): string {
   return [
     "The user wrote in the chat of the watch. Answer the message. Then stop and wait for the next message.",

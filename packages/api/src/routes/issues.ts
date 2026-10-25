@@ -2,7 +2,7 @@ import { and, asc, desc, eq, getTableColumns, inArray, max, notInArray, sql } fr
 import { Hono } from "hono";
 import { Issue, IssueCursor, UpsertIssues } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { issues, issueSync, questions, runs, sessions, sightings, watches } from "../db/schema.ts";
+import { issues, issueSync, questions, runs, sightings, watches } from "../db/schema.ts";
 import { now, readBody, validate } from "../http.ts";
 import { active } from "./runs.ts";
 import { sight } from "./sightings.ts";
@@ -27,7 +27,7 @@ export function issueRoutes(db: Db) {
   return new Hono()
     // Writes an issue only when it is new or its updatedAt is newer than the stored one.
     // An issue that moved to another team gets a new key. The rows of its previous keys go, and
-    // their children, watches, runs, sessions and questions point to the new key.
+    // their children, watches, runs and questions point to the new key.
     .put("/", async (c) => {
       const input = await readBody(c, UpsertIssues);
       const at = now();
@@ -46,10 +46,10 @@ export function issueRoutes(db: Db) {
             const sighted = tx.select({ id: sightings.id }).from(sightings).where(eq(sightings.issue, issue.key)).get();
             const moved = tx.select({ id: sightings.id }).from(sightings).where(inArray(sightings.issue, gone)).get();
             if (!sighted && moved) tx.update(sightings).set({ issue: issue.key }).where(eq(sightings.id, moved.id)).run();
-            for (const table of [watches, sessions, questions]) {
+            for (const table of [watches, questions]) {
               tx.update(table).set({ issue: issue.key }).where(inArray(table.issue, gone)).run();
             }
-            // An issue has one queued or running run at most, so only one such run moves to the new key.
+            // An issue has one active run at most, so only one such run moves to the new key.
             tx.update(runs).set({ issue: issue.key }).where(and(inArray(runs.issue, gone), notInArray(runs.status, active))).run();
             const busy = tx.select({ id: runs.id }).from(runs).where(and(eq(runs.issue, issue.key), inArray(runs.status, active))).get();
             const running = tx.select({ id: runs.id }).from(runs).where(and(inArray(runs.issue, gone), inArray(runs.status, active))).get();
