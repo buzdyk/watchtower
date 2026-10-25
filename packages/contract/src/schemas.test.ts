@@ -107,7 +107,6 @@ describe("CreateWatch", () => {
     expect(result.error?.issues.map((i) => i.path)).toEqual([["prompt"]]);
   });
 
-  // A review run comes from the review of a PR, not from the web app.
   it("does not start a review run", () => {
     expect(CreateWatch.safeParse({ issue: "WT-12", kind: "review" }).success).toBe(false);
   });

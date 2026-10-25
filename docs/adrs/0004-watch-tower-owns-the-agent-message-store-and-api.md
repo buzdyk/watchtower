@@ -15,23 +15,24 @@ resume an agent run.
 
 - Watch Tower will have one HTTP API and one store. The web app and all agents will use them.
   The API will cover:
-  - runs: queue, claim, heartbeat, status. A run is the one record of an agent conversation, from
-    the claim to its end and each resume after it. It holds the Agent SDK session ID;
+  - runs: queue, claim, heartbeat, status;
   - questions: create, list, get, answer;
   - review findings: open a round on a PR at a pinned head sha, add findings, get a round;
   - review answers: answer a finding as fix, answer or file, in a thread;
   - chat messages: the user and the agents write in the chat of a watch.
-- Agents will reach the API only through an in-process Agent SDK MCP server (`watchtower`
-  tools). Agents will not call the API through raw HTTP. The runner, not the model, will supply
-  the run ID.
+- A run is the one record of an agent conversation, from the claim to its end and each resume
+  after it. It holds the Agent SDK session ID.
+- Agents reach the API only through an in-process Agent SDK MCP server (`watchtower` tools).
+  Agents do not call the API through raw HTTP. The runner, not the model, supplies the run ID.
 - PR review findings and answers will live in Watch Tower. A round will reach GitHub only when it
   is posted as one review.
-- An answer to a question and a complete set of answers to a review round will resume the waiting
-  run through one resume signal.
-- A chat message from the user will resume the latest run of the watch through the same resume
+- An answer to a question and a complete set of answers to a review round resume the waiting run
+  through one resume signal.
+- A chat message from the user resumes the latest run of the watch through the same resume
   signal. A done or failed run that has an Agent SDK session ID runs again: the same run, not a new
   one. A run that waits for an answer keeps its open question and waits again after the reply.
-- A review round has a reviewer run. A run of kind `review` is a run like the others.
+- The run that opens a review round is its reviewer. The runner does not start a run of kind
+  `review` yet.
 - Linear agent sessions are not used. They do not hold review findings, and the web app is the
   decision surface.
 

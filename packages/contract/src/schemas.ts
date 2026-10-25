@@ -235,7 +235,7 @@ export const Watch = z.object({
 // A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
 export const RunKind = z.enum(["scoping", "implementation", "review"]);
-// The kinds that the web app and the CLI start. A review run comes from the review of a PR.
+// The kinds that the web app and the CLI start.
 export const StartKind = z.enum(["scoping", "implementation"]);
 // waiting: the agent asked a question and waits for the answer.
 export const RunStatus = z.enum(["queued", "running", "waiting", "done", "failed"]);
