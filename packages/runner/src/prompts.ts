@@ -5,8 +5,14 @@ import type { LinearIssue } from "./linear.ts";
 const RECORD_BAR =
   "Call record_decision for a choice that you took without asking only when it departs from the spec, or when the user will probably want to know it. Do not record small choices.";
 
-const EXTRACTION_LINE =
-  "When you find work that has no ticket, call record_extraction for each piece. The user files it to Linear later.";
+const EXTRACTION_LINE = [
+  "When you find work that has no ticket, call record_extraction for each piece. The user files it to Linear later.",
+  'When a skill says "file an issue", call record_extraction. Do not create a Linear issue.',
+  "If record_extraction fails, write the work in your reply.",
+].join("\n");
+
+const OPEN_FINDING_LINE =
+  "A finding of a grill or a review that you do not fix is an extraction: call record_extraction for it. Do not put it only in the PR body.";
 
 // `issue` is false in a watch without an issue. That session has no ask_question and no record_decision.
 export function systemAppend(linear = false, issue = true): string {
@@ -136,6 +142,7 @@ function implementationPrompt(issue: LinearIssue): string {
     "5. Run the tests. Fix what fails.",
     "6. Commit on the current branch with a clear message. Do not push. Do not change the branch.",
     "7. Call open_pr with a title and a short body: what changed, and how you tested it.",
+    `   ${OPEN_FINDING_LINE}`,
   ].join("\n");
 }
 

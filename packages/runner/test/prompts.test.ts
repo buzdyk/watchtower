@@ -15,6 +15,25 @@ describe("record_extraction in the prompts", () => {
     );
   });
 
+  it("tells each session to file the issue of a skill as an extraction, not in Linear", () => {
+    for (const append of [systemAppend(false, true), systemAppend(true, true), systemAppend(false, false)]) {
+      expect(append).toMatch(/^When a skill says "file an issue", call record_extraction\. Do not create a Linear issue\.$/m);
+    }
+  });
+
+  it("tells each session to write the work in its reply when record_extraction fails", () => {
+    for (const append of [systemAppend(false, true), systemAppend(true, true), systemAppend(false, false)]) {
+      expect(append).toMatch(/^If record_extraction fails, write the work in your reply\.$/m);
+    }
+  });
+
+  it("tells the implementation to record each finding that it leaves open, not only in the PR body", () => {
+    const prompt = issuePrompt("implementation", issue());
+    expect(prompt).toMatch(
+      /^7\. Call open_pr .*\n {3}A finding of a grill or a review that you do not fix is an extraction: call record_extraction for it\. Do not put it only in the PR body\.$/m,
+    );
+  });
+
   it("tells a scoping run without an issue to record each piece of unfiled work", () => {
     expect(watchScopingPrompt("Look into the logs.")).toMatch(
       /^3\. Call record_extraction for each piece of unfiled work that you find/m,
