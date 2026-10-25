@@ -31,12 +31,14 @@ export WATCHTOWER_API_URL WATCHTOWER_TOKEN
 
 .PHONY: up down runner logs status worktree rebuild shell
 
-## Start or restart the stack: compose up (api, web), then restart the runner.
+## Start or restart the stack: stop the runner, compose up (api, web), then start the runner.
+## The runner stops first: an old runner must not claim a run from a new api that it cannot read.
 ## --renew-anon-volumes gives each container the node_modules of the new image. Without it, a
 ## recreated container keeps the old anonymous node_modules volumes and misses a new package.
 up:
+	@$(stop_runner)
 	$(COMPOSE) up -d --build --renew-anon-volumes $(SERVICES)
-	@$(MAKE) --no-print-directory runner
+	@$(start_runner)
 
 ## Stop the runner, then the compose services.
 down:

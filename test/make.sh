@@ -76,6 +76,14 @@ check "stop removes the pid file and the runner" '[ ! -e "$tmp/runner.pid" ] && 
 out=$(m status 2>/dev/null)
 check "status without a runner says not running" '[[ $out == *"runner: not running"* ]]'
 
+# The fake compose records whether the runner still runs when compose starts.
+printf '#!/bin/sh\nif [ -e "%s/runner.pid" ]; then echo "compose with runner"; else echo "compose without runner"; fi >> "%s/calls"\n' "$tmp" "$tmp" > "$tmp/compose"
+m runner >/dev/null
+old=$(cat "$tmp/runner.pid")
+m COMPOSE="sh $tmp/compose" up >/dev/null
+check "up stops the runner before compose starts" '[ "$(cat "$tmp/calls")" = "compose without runner" ]'
+check "up starts one new runner after compose" '! alive "$old" && alive "$(cat "$tmp/runner.pid")" && [ "$(pgrep -f "^sh test/stub-runner.sh" | wc -l)" -eq 1 ]'
+
 printf 'COMPOSE_PROJECT_NAME=wt-test\nWATCHTOWER_API_PORT=10100\n' > "$tmp/env"
 out=$(COMPOSE_PROJECT_NAME=primary WATCHTOWER_API_PORT=8100 make -n up ENV_FILE="$tmp/env" 2>/dev/null)
 check "the project name of .env wins over the shell" '[[ $out == *"-p wt-test up -d --build"* ]]'
