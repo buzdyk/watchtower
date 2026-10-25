@@ -242,10 +242,8 @@ function DraftTab({ issue, onFailed }: { issue: string; onFailed: (failed: boole
 // As in the API: a waiting run is active, because the answer to its question resumes it.
 const isActive = (r: Run) => r.status === "queued" || r.status === "running" || r.status === "waiting";
 
-// Starts a handoff run: /handoff-pr on the open PR of the branch of the issue (ADR 0009). Only a watch
-// with an issue that is not done gets the button. It is disabled while a run of the watch is queued,
-// running or waiting, as the API refuses a second run. A branch without an open PR fails the run, and
-// the run card shows why.
+// Starts a handoff run: /handoff-pr on the open PR of the branch of the issue (ADR 0009). A branch
+// without an open PR fails the run, and the run card shows why.
 function HandOff({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: Run) => void }) {
   const client = useClient();
   const id = useId();
