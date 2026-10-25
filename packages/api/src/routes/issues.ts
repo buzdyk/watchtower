@@ -2,7 +2,7 @@ import { and, asc, desc, eq, getTableColumns, inArray, max, notInArray, sql } fr
 import { Hono } from "hono";
 import { Issue, IssueCursor, UpsertIssues } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { issues, issueSync, questions, runs, sightings, watches } from "../db/schema.ts";
+import { issues, issueSync, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
 import { now, readBody, validate } from "../http.ts";
 import { active } from "./runs.ts";
 import { sight } from "./sightings.ts";
@@ -27,7 +27,7 @@ export function issueRoutes(db: Db) {
   return new Hono()
     // Writes an issue only when it is new or its updatedAt is newer than the stored one.
     // An issue that moved to another team gets a new key. The rows of its previous keys go, and
-    // their children, watches, runs and questions point to the new key.
+    // their children, watches, runs, questions and the items of the issue lists point to the new key.
     .put("/", async (c) => {
       const input = await readBody(c, UpsertIssues);
       const at = now();
@@ -48,6 +48,15 @@ export function issueRoutes(db: Db) {
             if (!sighted && moved) tx.update(sightings).set({ issue: issue.key }).where(eq(sightings.id, moved.id)).run();
             for (const table of [watches, questions]) {
               tx.update(table).set({ issue: issue.key }).where(inArray(table.issue, gone)).run();
+            }
+            const listed = tx
+              .select({ id: suggestions.id, items: suggestions.items })
+              .from(suggestions)
+              .where(sql`exists (select 1 from json_each(${suggestions.items}) where json_extract(value, '$.issue') in ${gone})`)
+              .all();
+            for (const { id, items } of listed) {
+              const moved = items.map((item) => (gone.includes(item.issue) ? { ...item, issue: issue.key } : item));
+              tx.update(suggestions).set({ items: moved }).where(eq(suggestions.id, id)).run();
             }
             // An issue has one active run at most, so only one such run moves to the new key.
             tx.update(runs).set({ issue: issue.key }).where(and(inArray(runs.issue, gone), notInArray(runs.status, active))).run();

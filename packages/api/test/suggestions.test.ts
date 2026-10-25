@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { agentRun, setup } from "./helpers.ts";
+import { suggestions } from "../src/db/schema.ts";
+import { agentRun, issueInput, setup } from "./helpers.ts";
 
 const items = [
   { issue: "WT-20", summary: "It unblocks the proofs in runs." },
@@ -58,5 +59,23 @@ describe("suggestions", () => {
     const wrong = await call("POST", `/watches/${run.watchId}/suggestions`, { runId: other.id, items });
     expect(wrong.status).toBe(400);
     expect((await client.watches.get(run.watchId)).suggestions).toEqual([]);
+  });
+
+  it("gives the lists in the order of their time, not in the order of the insert", async () => {
+    const { client, db, run } = await running();
+    const row = (id: string, createdAt: string) => ({ id, watchId: run.watchId, runId: run.id, items, createdAt });
+    db.insert(suggestions).values(row("late", "2026-10-20T10:05:00.000Z")).run();
+    db.insert(suggestions).values(row("early", "2026-10-20T10:01:00.000Z")).run();
+    expect((await client.watches.get(run.watchId)).suggestions.map((s) => s.id)).toEqual(["early", "late"]);
+  });
+
+  it("gives the new key to the items of a moved issue", async () => {
+    const { client, call, run } = await running();
+    await client.watches.suggest(run.watchId, { runId: run.id, items });
+    const moved = await call("PUT", "/issues", [issueInput({ key: "NS-4", team: "NS", previousKeys: ["WT-20"] })]);
+    expect(moved.status).toBe(200);
+    const watch = await client.watches.get(run.watchId);
+    expect(watch.suggestions[0]!.items.map((i) => i.issue)).toEqual(["NS-4", "WT-7"]);
+    expect(watch.suggestions[0]!.items[0]!.summary).toBe("It unblocks the proofs in runs.");
   });
 });
