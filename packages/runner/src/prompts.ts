@@ -91,7 +91,7 @@ const SPEC_TEMPLATE = [
   'Narrow picks that do not change what gets built. Write "None." when there are none.',
 ];
 
-// One session scopes the whole epic (ADR 0008). Watch Tower holds the drafts until the publish.
+// One run scopes the whole epic (ADR 0008). Watch Tower holds the drafts until the publish.
 function scopingPrompt(issue: LinearIssue, { children = [], answers = [], open = [] }: ScopingContext): string {
   const epic = children.length
     ? [

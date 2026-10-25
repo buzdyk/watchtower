@@ -10,7 +10,7 @@ export type ExecFn = (
 ) => Promise<{ stdout: string; stderr: string }>;
 
 export type WorktreePort = {
-  // The main checkout. Scoping sessions run here.
+  // The main checkout. Scoping runs run here.
   root: string;
   // Returns the absolute path of the worktree for the issue. Creates it when it is missing.
   ensureWorktree: (input: { key: string; branch: string }) => Promise<string>;
