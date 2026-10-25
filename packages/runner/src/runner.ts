@@ -294,7 +294,7 @@ export function createRunner({
     // Linear can create the issue and then lose the response. A lasting error comes before Linear
     // creates the issue, so only the other errors need the lookup.
     if (!(err instanceof LinearLastingError) && (await linkFound(wakeup))) return;
-    await client.extractions.fail(wakeup.refId, { error: brief(masked(message(err), env)) });
+    await client.extractions.fail(wakeup.refId, { wakeupId: wakeup.id, error: brief(masked(message(err), env)) });
     fileFailures.delete(wakeup.id);
   }
 

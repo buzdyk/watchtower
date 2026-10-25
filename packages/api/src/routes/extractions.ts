@@ -167,19 +167,27 @@ export function extractionRoutes(db: Db) {
       });
       return c.json(row satisfies Extraction);
     })
-    // Stores the error and acks the file-extraction wakeups of the extraction: the filing ends, and
-    // File and Drop work again. A second call with no filing only changes the error.
+    // Acks the file-extraction wakeup of the filing and stores the error: the filing ends, and File and
+    // Drop work again. 409 when that wakeup is acked: the filing ended, or a newer filing has its own wakeup.
     .post("/:id/fail", async (c) => {
-      const { error } = await readBody(c, FailExtraction);
+      const { wakeupId, error } = await readBody(c, FailExtraction);
       const row = db.transaction((tx) => {
         const extraction = requireExtraction(tx, c.req.param("id"));
         if (extraction.status !== "unfiled") throw conflict(`extraction is already ${extraction.status}`);
-        tx.update(wakeups)
+        const acked = tx
+          .update(wakeups)
           .set({ ackedAt: now() })
           .where(
-            and(eq(wakeups.reason, "file-extraction"), eq(wakeups.refId, extraction.id), isNull(wakeups.ackedAt)),
+            and(
+              eq(wakeups.id, wakeupId),
+              eq(wakeups.reason, "file-extraction"),
+              eq(wakeups.refId, extraction.id),
+              isNull(wakeups.ackedAt),
+            ),
           )
-          .run();
+          .returning({ id: wakeups.id })
+          .get();
+        if (!acked) throw conflict("the filing of the wakeup already ended");
         const row = tx.update(extractions).set({ error }).where(eq(extractions.id, extraction.id)).returning().get();
         return toExtraction(tx, row);
       });

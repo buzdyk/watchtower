@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Client } from "@watchtower/contract";
 import { issueInput, setup, startRun } from "./helpers.ts";
 
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error.", team: "WT" } as const;
@@ -10,6 +11,13 @@ async function running() {
   const session = await t.client.sessions.create({ issue: "WT-1", kind: "implementation" });
   await t.client.runs.update(run.id, { sessionId: session.id });
   return { ...t, run, session };
+}
+
+// Files the extraction and gives the ID of its file-extraction wakeup.
+async function file(client: Client, id: string): Promise<string> {
+  await client.extractions.file(id);
+  const wakeup = (await client.wakeups.pending()).find((w) => w.reason === "file-extraction" && w.refId === id);
+  return wakeup!.id;
 }
 
 const unfiled = (list: { status: string }[]) => list.filter((e) => e.status === "unfiled").length;
@@ -206,9 +214,9 @@ describe("extractions", () => {
     const e = await client.extractions.record({ sessionId: session.id, ...extraction });
     expect(e.error).toBeNull();
     const other = await client.extractions.record({ sessionId: session.id, ...extraction, title: "Other" });
-    await client.extractions.file(e.id);
-    await client.extractions.file(other.id);
-    const failed = await client.extractions.fail(e.id, { error: "Linear team WT has no status \"Backlog\"." });
+    const w1 = await file(client, e.id);
+    await file(client, other.id);
+    const failed = await client.extractions.fail(e.id, { wakeupId: w1, error: 'Linear team WT has no status "Backlog".' });
     expect(failed).toMatchObject({ status: "unfiled", filing: false, error: 'Linear team WT has no status "Backlog".' });
     // The wakeup of the other extraction stays.
     expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ refId: other.id })]);
@@ -216,23 +224,46 @@ describe("extractions", () => {
       expect.objectContaining({ id: e.id, filing: false, error: 'Linear team WT has no status "Backlog".' }),
       expect.objectContaining({ id: other.id, filing: true, error: null }),
     ]);
-    // The runner can report again when the response was lost.
-    expect(await client.extractions.fail(e.id, { error: "Linear is down." })).toMatchObject({ filing: false, error: "Linear is down." });
     // File again: a new filing clears the error.
     expect(await client.extractions.file(e.id, { team: "NS" })).toMatchObject({ team: "NS", filing: true, error: null });
-    await client.extractions.fail(e.id, { error: "Linear is down." });
-    expect(await client.extractions.drop(e.id)).toMatchObject({ status: "dropped", error: "Linear is down." });
-    expect(await call("POST", `/extractions/${e.id}/fail`, { error: "late" })).toEqual({
+    const w2 = (await client.wakeups.pending()).find((w) => w.refId === e.id)!.id;
+    await client.extractions.fail(e.id, { wakeupId: w2, error: "Linear is down." });
+    expect(await client.extractions.drop(e.id)).toMatchObject({ status: "dropped" });
+    expect(await call("POST", `/extractions/${e.id}/fail`, { wakeupId: w2, error: "late" })).toEqual({
       status: 409,
       body: { error: "extraction is already dropped" },
     });
   });
 
+  it("returns 409 for a fail of a filing that ended, and keeps the newer filing", async () => {
+    const { call, client, session } = await running();
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    const w1 = await file(client, e.id);
+    await client.extractions.fail(e.id, { wakeupId: w1, error: "Linear is down." });
+    const w2 = await file(client, e.id);
+    expect(await call("POST", `/extractions/${e.id}/fail`, { wakeupId: w1, error: "late" })).toEqual({
+      status: 409,
+      body: { error: "the filing of the wakeup already ended" },
+    });
+    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ id: w2, refId: e.id })]);
+    expect(await client.extractions.get(e.id)).toMatchObject({ filing: true, error: null });
+  });
+
+  it("returns 409 for a fail with the wakeup of another extraction", async () => {
+    const { call, client, session } = await running();
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    const other = await client.extractions.record({ sessionId: session.id, ...extraction, title: "Other" });
+    await file(client, e.id);
+    const wOther = await file(client, other.id);
+    expect((await call("POST", `/extractions/${e.id}/fail`, { wakeupId: wOther, error: "x" })).status).toBe(409);
+    expect(await client.wakeups.pending()).toHaveLength(2);
+  });
+
   it("clears the error when the runner links the Linear issue", async () => {
     const { client, session } = await running();
     const e = await client.extractions.record({ sessionId: session.id, ...extraction });
-    await client.extractions.file(e.id);
-    await client.extractions.fail(e.id, { error: "Linear is down." });
+    const w1 = await file(client, e.id);
+    await client.extractions.fail(e.id, { wakeupId: w1, error: "Linear is down." });
     await client.extractions.file(e.id);
     expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", error: null });
   });
@@ -242,18 +273,20 @@ describe("extractions", () => {
     await client.runs.update(run.id, { status: "done" });
     await client.sessions.update(session.id, { status: "done" });
     const e = await client.extractions.record({ sessionId: session.id, ...extraction });
-    await client.extractions.file(e.id);
-    await client.extractions.fail(e.id, { error: "Linear is down." });
+    const w1 = await file(client, e.id);
+    await client.extractions.fail(e.id, { wakeupId: w1, error: "Linear is down." });
     expect((await call("POST", `/watches/${run.watchId}/done`)).status).toBe(409);
     await client.extractions.drop(e.id);
     expect(await client.watches.done(run.watchId)).toMatchObject({ id: run.watchId });
   });
 
-  it("returns 400 for a fail without an error", async () => {
+  it("returns 400 for a fail without an error or a wakeup", async () => {
     const { call, client, session } = await running();
     const e = await client.extractions.record({ sessionId: session.id, ...extraction });
-    expect((await call("POST", `/extractions/${e.id}/fail`, { error: " " })).status).toBe(400);
-    expect((await call("POST", "/extractions/missing/fail", { error: "x" })).status).toBe(404);
+    const w1 = await file(client, e.id);
+    expect((await call("POST", `/extractions/${e.id}/fail`, { wakeupId: w1, error: " " })).status).toBe(400);
+    expect((await call("POST", `/extractions/${e.id}/fail`, { error: "x" })).status).toBe(400);
+    expect((await call("POST", "/extractions/missing/fail", { wakeupId: w1, error: "x" })).status).toBe(404);
   });
 
   it("returns 404 for an unknown extraction or watch", async () => {

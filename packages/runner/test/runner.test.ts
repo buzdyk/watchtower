@@ -745,7 +745,10 @@ describe("wakeups", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
     await runner.poll();
     await runner.idle();
-    expect(fake.extractions.fail).toHaveBeenCalledWith("e1", { error: 'Linear team WT has no status "Backlog".' });
+    expect(fake.extractions.fail).toHaveBeenCalledWith("e1", {
+      wakeupId: "wk1",
+      error: 'Linear team WT has no status "Backlog".',
+    });
     // The API acks the wakeup when it ends the filing.
     expect(fake.wakeups.ack).not.toHaveBeenCalled();
     await runner.poll();
@@ -774,7 +777,9 @@ describe("wakeups", () => {
     fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
     await runner.poll();
     await runner.idle();
-    expect(fake.extractions.fail.mock.calls).toEqual([["e1", { error: expect.stringContaining("Linear is down") }]]);
+    expect(fake.extractions.fail.mock.calls).toEqual([
+      ["e1", { wakeupId: "wk1", error: expect.stringContaining("Linear is down") }],
+    ]);
     expect(fake.extractions.fail.mock.calls[0]![1].error).not.toContain("lin_api_secret");
     expect(fake.wakeups.ack).not.toHaveBeenCalled();
   });
@@ -813,7 +818,7 @@ describe("wakeups", () => {
       await runner.idle();
     }
     expect(logs).toContainEqual(expect.stringContaining("look up the issue of extraction e1"));
-    expect(fake.extractions.fail).toHaveBeenCalledWith("e1", { error: "Linear is down" });
+    expect(fake.extractions.fail).toHaveBeenCalledWith("e1", { wakeupId: "wk1", error: "Linear is down" });
     expect(fake.extractions.link).not.toHaveBeenCalled();
   });
 
