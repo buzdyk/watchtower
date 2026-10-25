@@ -47,4 +47,4 @@ serves the api, or a stack that another run needs.
 ## Related
 
 - ADRs: [0004](0004-watch-tower-owns-the-agent-message-store-and-api.md).
-- Issues: WT-156 (epic), WT-157 (api), WT-158 (runner), WT-159 (web), WT-82, WT-115, WT-161.
+- Issues: WT-162 (epic), WT-156 (ADR), WT-157 (api), WT-158 (runner), WT-159 (web), WT-82, WT-115, WT-161.
