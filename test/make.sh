@@ -30,8 +30,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The checkout of the test can be a worktree. m runs as the primary checkout unless WORKTREE=1.
 m() {
-  make --no-print-directory DATA="$tmp" WATCHTOWER_API_URL="http://localhost:$port" \
+  make --no-print-directory DATA="$tmp" WATCHTOWER_API_URL="http://localhost:$port" WORKTREE= \
     RUNNER="sh test/stub-runner.sh ${STUB:-}" STOP_TIMEOUT=1 "$@"
 }
 check() {
@@ -93,5 +94,47 @@ check "the project name of .env wins over the shell" '[[ $out == *"-p wt-test up
 check "up renews the anonymous node_modules volumes" '[[ $out == *"up -d --build --renew-anon-volumes watchtower-api watchtower-web"* ]]'
 out=$(COMPOSE_PROJECT_NAME=primary WATCHTOWER_API_PORT=8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" print <<<'print: ; @echo $$WATCHTOWER_API_PORT $$WATCHTOWER_API_URL')
 check "the port of .env wins over the shell" '[ "$out" = "10100 http://localhost:10100" ]'
+out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE= print <<<'print: ; @echo $$WATCHTOWER_API_URL')
+check "the primary checkout keeps the API URL of the shell" '[ "$out" = "http://localhost:8100" ]'
+
+# The worktree check: a temp repo and a worktree of it, with the Makefile of this checkout.
+git init -q "$tmp/repo" && git -C "$tmp/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$tmp/repo" worktree add -q "$tmp/repo-wt" 2>/dev/null
+detect() { make -s -C "$1" -f "$PWD/Makefile" -f - print <<<'print: ; @echo "[$(WORKTREE)]"'; }
+check "the primary checkout is not a worktree" '[ "$(detect "$tmp/repo")" = "[]" ]'
+check "a git worktree is a worktree" '[ "$(detect "$tmp/repo-wt")" = "[1]" ]'
+
+# In a worktree, the URL comes from the port of the worktree .env, never from the shell.
+# The .env port is the port of the fake API, and the shell has the URL of a primary api.
+w() {
+  printf 'WATCHTOWER_API_PORT=%s\n' "$port" > "$tmp/wt-env"
+  WATCHTOWER_API_URL=http://localhost:8100 make --no-print-directory DATA="$tmp" ENV_FILE="$tmp/wt-env" \
+    WORKTREE=1 COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh" STOP_TIMEOUT=1 "$@"
+}
+out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE=1 print <<<'print: ; @echo $$WATCHTOWER_API_URL')
+check "in a worktree, the URL of the worktree wins over the shell" '[ "$out" = "http://localhost:10100" ]'
+
+m runner >/dev/null
+old=$(cat "$tmp/runner.pid")
+out=$(w up)
+check "up in a worktree stops the runner" '! alive "$old" && [ ! -e "$tmp/runner.pid" ]'
+check "up in a worktree runs compose and starts no runner" '[ "$(tail -n 1 "$tmp/calls")" = "compose without runner" ] && [ "$(pgrep -f "^sh test/stub-runner.sh" | wc -l)" -eq 0 ]'
+check "up in a worktree says no runner started and names the flag" '[[ $out == *"runner: not started"* && $out == *WORKTREE_RUNNER=1* ]]'
+
+: > "$tmp/runner.log"
+out=$(w up WORKTREE_RUNNER=1)
+sleep 0.3
+check "up WORKTREE_RUNNER=1 in a worktree starts a runner" 'alive "$(cat "$tmp/runner.pid")" && [ "$(pgrep -f "^sh test/stub-runner.sh" | wc -l)" -eq 1 ]'
+check "the runner of a worktree uses the api of the worktree" 'grep -q "api http://localhost:$port$" "$tmp/runner.log"'
+
+old=$(cat "$tmp/runner.pid")
+out=$(w down)
+check "down in a worktree stops the runner" '! alive "$old" && [ ! -e "$tmp/runner.pid" ] && [[ $out == *"runner: stopping $old"* ]]'
+
+: > "$tmp/runner.log"
+w runner >/dev/null
+sleep 0.3
+check "runner in a worktree starts a runner" 'alive "$(cat "$tmp/runner.pid")"'
+check "runner in a worktree uses the api of the worktree" 'grep -q "api http://localhost:$port$" "$tmp/runner.log"'
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

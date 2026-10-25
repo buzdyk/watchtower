@@ -22,16 +22,30 @@ STOP_TIMEOUT ?= 10
 # The devcontainer CLI. Set DEVCONTAINER=devcontainer to use an installed binary in place of npx.
 DEVCONTAINER ?= npx --yes @devcontainers/cli@0.89.0
 
+# A checkout is a worktree when its git dir is not the common git dir. The test sets WORKTREE.
+WORKTREE := $(shell [ "$$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" != \
+	"$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ] && echo 1)
+# make up in a worktree starts no runner: the agent of a run does make up in its worktree.
+# WORKTREE_RUNNER=1 asks for one. make runner always starts one.
+UP_RUNNER := $(if $(WORKTREE),$(filter 1,$(WORKTREE_RUNNER)),1)
+
 # The runner reads the API URL and the token from its env. The port of .env wins over the
 # shell, as the project name does. The token of the shell wins, as it does for compose.
+# In a worktree, the API URL of the worktree also wins over the shell: a runner of a worktree
+# never claims work from the primary api.
 WATCHTOWER_API_PORT := $(or $(call env,WATCHTOWER_API_PORT),8100)
 WATCHTOWER_TOKEN ?= $(call env,WATCHTOWER_TOKEN)
+ifeq ($(WORKTREE),1)
+WATCHTOWER_API_URL := http://localhost:$(WATCHTOWER_API_PORT)
+else
 WATCHTOWER_API_URL ?= http://localhost:$(WATCHTOWER_API_PORT)
+endif
 export WATCHTOWER_API_URL WATCHTOWER_TOKEN
 
 .PHONY: up down runner logs status worktree rebuild shell
 
 ## Start or restart the stack: stop the runner, compose up (api, web), then start the runner.
+## In a worktree, no runner starts unless WORKTREE_RUNNER=1.
 ## The runner stops first: an old runner must not claim a run from a new api that it cannot read.
 ## If compose fails, no runner runs until the next make up or make runner.
 ## --renew-anon-volumes gives each container the node_modules of the new image. Without it, a
@@ -39,14 +53,18 @@ export WATCHTOWER_API_URL WATCHTOWER_TOKEN
 up:
 	@$(stop_runner)
 	$(COMPOSE) up -d --build --renew-anon-volumes $(SERVICES)
+ifeq ($(UP_RUNNER),1)
 	@$(start_runner)
+else
+	@echo "runner: not started, this checkout is a worktree. Use make up WORKTREE_RUNNER=1 or make runner to start one."
+endif
 
 ## Stop the runner, then the compose services.
 down:
 	@$(stop_runner)
 	$(COMPOSE) stop $(SERVICES)
 
-## Restart the runner only.
+## Restart the runner only. In a worktree too, against the api of the worktree.
 runner:
 	@$(stop_runner)
 	@$(start_runner)
