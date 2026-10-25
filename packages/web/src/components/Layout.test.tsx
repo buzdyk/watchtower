@@ -1,8 +1,13 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { question, sighting } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
+import { REFRESH_MS } from "../usePolling.ts";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const menuButton = () => screen.getByRole("button", { name: "Menu" });
 const popup = () => screen.queryByRole("navigation", { name: "Menu" });
@@ -91,6 +96,25 @@ describe("layout", () => {
     const side = screen.getByRole("navigation", { name: "Main" });
     expect(await within(side).findByRole("link", { name: /^Questions\s*could not load$/ })).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Routing" })).toBeInTheDocument();
+  });
+
+  it("keeps the last counts and marks Routing and Questions when a refresh fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const down = async (): Promise<never> => {
+      throw new Error("down");
+    };
+    let sightings = async () => [sighting()];
+    let open = async () => [question()];
+    renderApp(fakeClient({ sightings: () => sightings(), open: () => open() }));
+    const side = screen.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ })).toBeInTheDocument();
+    expect(await within(side).findByRole("link", { name: /^Questions\s*1\s*open$/ })).toBeInTheDocument();
+
+    sightings = down;
+    open = down;
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(within(side).getByRole("link", { name: /^Routing\s*1\s*open\s*could not load$/ })).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: /^Questions\s*1\s*open\s*could not load$/ })).toBeInTheDocument();
   });
 
   it("takes a decided sighting out of the Routing count at once", async () => {

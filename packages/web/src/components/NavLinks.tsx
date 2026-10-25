@@ -26,15 +26,15 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             <NavLink to="/inbox/routing" onClick={onNavigate}>
               Routing
               <Count value={sightings.data?.length ?? 0} />
-              {/* With no count, the link looks the same as when nothing is open. */}
-              {!sightings.data && sightings.error && <FailedMark />}
+              {/* A failed load shows the mark, also next to the count of the last load. */}
+              {sightings.error && <FailedMark />}
             </NavLink>
           </li>
           <li>
             <NavLink to="/inbox/questions" onClick={onNavigate}>
               Questions
               <Count value={questions.data?.length ?? 0} />
-              {!questions.data && questions.error && <FailedMark />}
+              {questions.error && <FailedMark />}
             </NavLink>
           </li>
           <li>
