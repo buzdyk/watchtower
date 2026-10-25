@@ -2,6 +2,7 @@ import { act, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { question, sighting } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
+import { REFRESH_MS } from "../usePolling.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -58,7 +59,7 @@ describe("dashboard", () => {
     expect(within(line).queryByRole("status")).not.toBeInTheDocument();
 
     sightings = down;
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
     expect(line).toHaveTextContent("1 open");
     expect(within(line).getByRole("status")).toHaveTextContent("Could not refresh. Showing the last data.");
   });
