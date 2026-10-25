@@ -1,5 +1,7 @@
 # 0009. Runner handoff runs
 
+[ADR 0012](0012-handoff-runs-and-chats-get-the-github-token.md) gives `GH_TOKEN` to the session of a handoff run, which this ADR rejected. The push gate and the runner tools stay.
+
 Status: accepted
 Date: 2026-10-25
 
