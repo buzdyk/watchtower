@@ -65,9 +65,11 @@ export type RunnerDeps = {
   jev?: JevPort;
   // The least time between two rounds of hints.
   hintMs?: number;
-  // The most tries to file an extraction. Then the runner reports the error to the API and stops.
-  // A lasting Linear error stops after the first try.
-  fileTries?: number;
+  // The time after the first failed try to file an extraction. When it has passed, the next failed
+  // try reports the error to the API and stops. A lasting Linear error stops after the first try.
+  fileGiveUpMs?: number;
+  // The time in milliseconds, as Date.now gives it.
+  now?: () => number;
   log?: (message: string) => void;
 };
 
@@ -115,7 +117,8 @@ export function createRunner({
   syncMs = 60_000,
   jev,
   hintMs = 30_000,
-  fileTries = 3,
+  fileGiveUpMs = 10 * 60_000,
+  now = Date.now,
   log = console.error,
 }: RunnerDeps) {
   const active = new Map<string, Promise<Outcome>>();
@@ -126,7 +129,7 @@ export function createRunner({
   const sessionRuns = new Map<string, SessionRun>();
   // Wakeup ID to the filing of its extraction. One filing for each wakeup at a time.
   const filing = new Map<string, Promise<void>>();
-  // Wakeup ID to the failed tries to file its extraction.
+  // Wakeup ID to the time of the first failed try to file its extraction.
   const fileFailures = new Map<string, number>();
   // One connection to the Linear MCP server for all the sessions.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
@@ -283,18 +286,24 @@ export function createRunner({
     fileFailures.delete(wakeup.id);
   }
 
-  // The next poll tries again. After the last try, or on a lasting error, the API gets the error and
-  // ends the filing: the user can then file the extraction again or drop it. When the report fails,
-  // the next poll tries the filing and the report again.
+  // The next poll tries again. When fileGiveUpMs has passed since the first failed try, or on a
+  // lasting error, the API gets the error and ends the filing: the user can then file the extraction
+  // again or drop it. When the report fails, the next poll tries the filing and the report again.
   async function fileFailed(wakeup: Wakeup, err: unknown): Promise<void> {
     log(`file extraction ${wakeup.refId}: ${err}`);
-    const tries = (fileFailures.get(wakeup.id) ?? 0) + 1;
-    fileFailures.set(wakeup.id, tries);
-    if (!(err instanceof LinearLastingError) && tries < fileTries) return;
+    const first = fileFailures.get(wakeup.id) ?? now();
+    fileFailures.set(wakeup.id, first);
+    if (!(err instanceof LinearLastingError) && now() - first < fileGiveUpMs) return;
     // Linear can create the issue and then lose the response. A lasting error comes before Linear
     // creates the issue, so only the other errors need the lookup.
     if (!(err instanceof LinearLastingError) && (await linkFound(wakeup))) return;
-    await client.extractions.fail(wakeup.refId, { wakeupId: wakeup.id, error: brief(masked(message(err), env)) });
+    try {
+      await client.extractions.fail(wakeup.refId, { wakeupId: wakeup.id, error: brief(masked(message(err), env)) });
+    } catch (e) {
+      // 409: the filing of the wakeup ended, and no poll gives the wakeup again.
+      if (e instanceof ApiRequestError && e.status === 409) fileFailures.delete(wakeup.id);
+      throw e;
+    }
     fileFailures.delete(wakeup.id);
   }
 

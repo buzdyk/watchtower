@@ -41,6 +41,8 @@ function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}
   const worktrees = fakeWorktrees();
   const github = fakeGitHub();
   const logs: string[] = [];
+  // The time for the runner. A test moves it.
+  const clock = { now: 0 };
   const runner = createRunner({
     client,
     query: q.query,
@@ -51,8 +53,9 @@ function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}
     heartbeatMs,
     env,
     log: (line) => logs.push(line),
+    now: () => clock.now,
   });
-  return { fake, runner, calls: q.calls, linear, worktrees, github, logs };
+  return { fake, runner, calls: q.calls, linear, worktrees, github, logs, clock };
 }
 
 describe("startSession", () => {
@@ -756,8 +759,8 @@ describe("wakeups", () => {
     expect(linear.findIssue).not.toHaveBeenCalled();
   });
 
-  it("reports the error after the last try, and counts the tries for each wakeup", async () => {
-    const { fake, runner, linear } = setup(
+  it("reports the error when 10 minutes have passed since the first failed try, for each wakeup", async () => {
+    const { fake, runner, linear, clock } = setup(
       async function* () {
         yield result();
       },
@@ -765,18 +768,26 @@ describe("wakeups", () => {
       { LINEAR_TOKEN: "lin_api_secret" },
     );
     linear.createIssue.mockRejectedValue(new Error("Linear is down for lin_api_secret"));
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.idle();
+    // The first try of wk2 is 5 minutes after the first try of wk1.
     fake.wakeups.pending.mockResolvedValue([
       wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" }),
       wakeup({ id: "wk2", reason: "file-extraction", refId: "e2" }),
     ]);
-    for (let i = 0; i < 2; i++) {
+    for (const at of [5, 9, 9.99]) {
+      clock.now = at * 60_000;
       await runner.poll();
       await runner.idle();
     }
+    expect(linear.createIssue).toHaveBeenCalledTimes(7);
     expect(fake.extractions.fail).not.toHaveBeenCalled();
-    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    clock.now = 10 * 60_000;
     await runner.poll();
     await runner.idle();
+    expect(linear.findIssue).toHaveBeenCalledWith("e1");
+    expect(linear.findIssue).not.toHaveBeenCalledWith("e2");
     expect(fake.extractions.fail.mock.calls).toEqual([
       ["e1", { wakeupId: "wk1", error: expect.stringContaining("Linear is down") }],
     ]);
@@ -784,42 +795,63 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).not.toHaveBeenCalled();
   });
 
-  it("links the issue that Linear created on the last try when the response was lost", async () => {
-    const { fake, runner, linear } = setup(async function* () {
+  it("links the issue that Linear created on the last try, after the window, when the response was lost", async () => {
+    const { fake, runner, linear, clock } = setup(async function* () {
       yield result();
     });
-    linear.createIssue.mockRejectedValueOnce(new Error("Linear is down")).mockRejectedValueOnce(new Error("Linear is down"));
+    linear.createIssue.mockRejectedValueOnce(new Error("Linear is down"));
     // Linear creates the issue, and the response does not come back.
     linear.createIssue.mockImplementationOnce(async (input) => {
       linear.created.set(input.id, "WT-200");
       throw new Error("Linear could not create the issue: timeout");
     });
     fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
-    for (let i = 0; i < 3; i++) {
-      await runner.poll();
-      await runner.idle();
-    }
-    expect(linear.createIssue).toHaveBeenCalledTimes(3);
+    await runner.poll();
+    await runner.idle();
+    clock.now = 10 * 60_000;
+    await runner.poll();
+    await runner.idle();
+    expect(linear.createIssue).toHaveBeenCalledTimes(2);
     expect(linear.findIssue).toHaveBeenCalledWith("e1");
     expect(fake.extractions.link).toHaveBeenCalledWith("e1", { issue: "WT-200" });
     expect(fake.wakeups.ack).toHaveBeenCalledWith("wk1");
     expect(fake.extractions.fail).not.toHaveBeenCalled();
   });
 
-  it("reports the error after the last try when the last lookup fails", async () => {
-    const { fake, runner, linear, logs } = setup(async function* () {
+  it("reports the error after the window when the last lookup fails", async () => {
+    const { fake, runner, linear, logs, clock } = setup(async function* () {
       yield result();
     });
     linear.createIssue.mockRejectedValue(new Error("Linear is down"));
     linear.findIssue.mockRejectedValue(new Error("Linear could not look up the issue e1: timeout"));
     fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
-    for (let i = 0; i < 3; i++) {
-      await runner.poll();
-      await runner.idle();
-    }
+    await runner.poll();
+    await runner.idle();
+    clock.now = 10 * 60_000;
+    await runner.poll();
+    await runner.idle();
     expect(logs).toContainEqual(expect.stringContaining("look up the issue of extraction e1"));
     expect(fake.extractions.fail).toHaveBeenCalledWith("e1", { wakeupId: "wk1", error: "Linear is down" });
     expect(fake.extractions.link).not.toHaveBeenCalled();
+  });
+
+  it("measures the time again from the next failure after a report that got 409", async () => {
+    const { fake, runner, linear, clock } = setup(async function* () {
+      yield result();
+    });
+    linear.createIssue.mockRejectedValue(new Error("Linear is down"));
+    fake.extractions.fail.mockRejectedValueOnce(new ApiRequestError(409, { error: "the filing of the wakeup already ended" }));
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.idle();
+    clock.now = 10 * 60_000;
+    await runner.poll();
+    await runner.idle();
+    expect(fake.extractions.fail).toHaveBeenCalledTimes(1);
+    // The runner forgot the first failure, so the next failure starts a new window.
+    await runner.poll();
+    await runner.idle();
+    expect(fake.extractions.fail).toHaveBeenCalledTimes(1);
   });
 
   it("reports only the first line of a long error, with a maximum of 500 characters", async () => {
