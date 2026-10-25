@@ -12,6 +12,7 @@ import {
   fakeWorktrees,
   init,
   issue,
+  message,
   question,
   result,
   run,
@@ -467,6 +468,63 @@ describe("implementation sessions", () => {
     await runner.poll();
     await runner.idle();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("fail the run with the read error when the run cannot be read at the end", async () => {
+    const { fake, runner, runUpdates } = setup({
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    fake.runs.get.mockRejectedValueOnce(new Error("HTTP 503"));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual([
+      "run1",
+      { status: "failed", error: "The session ended, and the runner could not read the PR of the run: HTTP 503" },
+    ]);
+  });
+
+  it("end done on a chat turn that does not call open_pr, so a session that handed back stays done", async () => {
+    const { fake, runner, runUpdates } = setup({
+      queue: [],
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    fake.sessions.get.mockResolvedValue(
+      session({ kind: "implementation", status: "done", sdkSessionId: "sdk-1", worktree: "/wt" }),
+    );
+    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "done", branch: "greg/wt-12", worktree: "/wt" })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did you hand it back?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.get).not.toHaveBeenCalled();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("fail the run on a chat turn whose open_pr fails", async () => {
+    const { fake, runner, github, runUpdates } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
+    fake.sessions.get.mockResolvedValue(
+      session({ kind: "implementation", status: "failed", sdkSessionId: "sdk-1", worktree: "/wt" }),
+    );
+    fake.runs.list.mockResolvedValue([run({ sessionId: "s1", status: "failed", branch: "greg/wt-12", worktree: "/wt" })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Open the PR." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
   });
 
   it("get the issue tools again after a restart, from the run of the session", async () => {
