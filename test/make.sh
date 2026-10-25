@@ -3,6 +3,9 @@
 # Compose is not used: the test calls the runner and the status targets of the runner only.
 set -u
 cd "$(dirname "$0")/.."
+# A run of the runner has WATCHTOWER_RUN in its env, and with it no runner starts. The checks
+# below set it only where they test it. pnpm test runs this file with the marker.
+unset WATCHTOWER_RUN
 tmp=$(mktemp -d)
 fails=0
 port=$((20000 + RANDOM % 20000))
