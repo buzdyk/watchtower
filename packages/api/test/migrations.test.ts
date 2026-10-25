@@ -527,6 +527,11 @@ describe("migrations", () => {
         last_heartbeat_at: at,
       },
     ]);
+    // The run waits since its session waits: it takes the update time of its session.
+    expect(client.prepare("SELECT id, updated_at FROM runs WHERE id IN ('run1', 'run2') ORDER BY id").all()).toEqual([
+      { id: "run1", updated_at: later },
+      { id: "run2", updated_at: at },
+    ]);
     expect(client.prepare("SELECT id, run_id, status FROM questions ORDER BY id").all()).toEqual([
       { id: "q1", run_id: "run1", status: "open" },
       { id: "q2", run_id: "run2", status: "answered" },
@@ -549,7 +554,7 @@ describe("migrations", () => {
     expect(client.prepare("SELECT id, run_id FROM extractions").all()).toEqual([{ id: "e1", run_id: "run2" }]);
     expect(client.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(logged).toEqual([
-      "migration: Session s4 (WT-9, review, done) has no run and no watch. It is dropped, with 1 wakeups, 1 reviews, 0 finding answers and 1 drafts. Its questions stay, without a run.",
+      "migration: Session s4 (WT-9, review, done) has no run and no watch. It is dropped, with 1 wakeups, 1 reviews, 1 findings, 1 finding answers, 1 drafts and 1 draft docs. Its questions stay, without a run.",
     ]);
     // An active run blocks a second active run of its issue, and a waiting run is active.
     expect(() =>

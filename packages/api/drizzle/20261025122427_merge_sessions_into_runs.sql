@@ -21,8 +21,14 @@ SELECT 'Session ' || s."id" || ' (' || COALESCE(s."issue", 'no issue') || ', ' |
   || ') has no run and no watch. It is dropped, with '
   || (SELECT count(*) FROM `wakeups` WHERE "session_id" = s."id") || ' wakeups, '
   || (SELECT count(*) FROM `reviews` WHERE "reviewer_session_id" = s."id") || ' reviews, '
-  || (SELECT count(*) FROM `finding_answers` WHERE "author_session_id" = s."id") || ' finding answers and '
-  || (SELECT count(*) FROM `drafts` WHERE "session_id" = s."id") || ' drafts. Its questions stay, without a run.'
+  || (SELECT count(*) FROM `findings` f JOIN `reviews` v ON v."id" = f."review_id" WHERE v."reviewer_session_id" = s."id")
+  || ' findings, '
+  || (SELECT count(*) FROM `finding_answers` a WHERE a."author_session_id" = s."id" OR a."finding_id" IN (
+       SELECT f."id" FROM `findings` f JOIN `reviews` v ON v."id" = f."review_id" WHERE v."reviewer_session_id" = s."id"
+     )) || ' finding answers, '
+  || (SELECT count(*) FROM `drafts` WHERE "session_id" = s."id") || ' drafts and '
+  || (SELECT count(*) FROM `draft_docs` d WHERE d."root" IN (SELECT "root" FROM `drafts` WHERE "session_id" = s."id"))
+  || ' draft docs. Its questions stay, without a run.'
 FROM `sessions` s JOIN `__session_runs` m ON m."session_id" = s."id" WHERE m."run_id" IS NULL;--> statement-breakpoint
 DELETE FROM `wakeups` WHERE "session_id" IN (SELECT "session_id" FROM `__session_runs` WHERE "run_id" IS NULL);--> statement-breakpoint
 DELETE FROM `finding_answers`
@@ -63,12 +69,15 @@ CREATE TABLE `runs` (
 	FOREIGN KEY (`watch_id`) REFERENCES `watches`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
--- A running run whose session waits for an answer is waiting. A run without a kind takes the kind of its session.
+-- A running run whose session waits for an answer is waiting, and it takes the later of the two update
+-- times. A run without a kind takes the kind of its session.
 INSERT INTO `runs`("id", "watch_id", "issue", "kind", "prompt", "status", "worktree", "branch", "pr_url", "error", "summary", "sdk_session_id", "last_heartbeat_at", "created_at", "updated_at", "claimed_at")
 SELECT r."id", r."watch_id", r."issue", COALESCE(r."kind", s."kind"), r."prompt",
   CASE WHEN r."status" = 'running' AND s."status" = 'waiting' THEN 'waiting' ELSE r."status" END,
   COALESCE(r."worktree", s."worktree"), r."branch", r."pr_url", r."error",
-  s."summary", s."sdk_session_id", s."last_heartbeat_at", r."created_at", r."updated_at", r."claimed_at"
+  s."summary", s."sdk_session_id", s."last_heartbeat_at", r."created_at",
+  CASE WHEN r."status" = 'running' AND s."status" = 'waiting' THEN max(r."updated_at", s."updated_at") ELSE r."updated_at" END,
+  r."claimed_at"
 FROM `__old_runs` r LEFT JOIN `sessions` s ON s."id" = r."session_id";--> statement-breakpoint
 -- A session with no run and a watch: a new run. An active one ends failed, so it does not block the
 -- runs of its issue. An answer or a chat message still resumes it.
