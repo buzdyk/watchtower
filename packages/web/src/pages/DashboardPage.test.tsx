@@ -43,8 +43,8 @@ describe("dashboard", () => {
   it("shows could not load, and no count, when a list fails to load", async () => {
     renderApp(fakeClient({ sightings: down, open: down }));
     const lines = screen.getAllByRole("listitem").filter((l) => l.closest("main"));
-    expect(await within(lines[0]!).findByText(/could not load/i)).toBeInTheDocument();
-    expect(await within(lines[1]!).findByText(/could not load/i)).toBeInTheDocument();
+    expect(await within(lines[0]!).findByRole("status")).toHaveTextContent("Could not load.");
+    expect(await within(lines[1]!).findByRole("status")).toHaveTextContent("Could not load.");
     expect(lines[0]).not.toHaveTextContent("open");
     expect(lines[1]).not.toHaveTextContent("open");
   });
@@ -55,11 +55,11 @@ describe("dashboard", () => {
     renderApp(fakeClient({ sightings: () => sightings() }));
     const line = screen.getAllByRole("listitem").filter((l) => l.closest("main"))[0]!;
     expect(await within(line).findByText("1 open")).toBeInTheDocument();
-    expect(line).not.toHaveTextContent("Could not refresh");
+    expect(within(line).queryByRole("status")).not.toBeInTheDocument();
 
     sightings = down;
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(line).toHaveTextContent("1 open");
-    expect(line).toHaveTextContent("Could not refresh. Showing the last data.");
+    expect(within(line).getByRole("status")).toHaveTextContent("Could not refresh. Showing the last data.");
   });
 });

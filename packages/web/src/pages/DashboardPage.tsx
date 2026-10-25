@@ -35,10 +35,20 @@ function OpenCount({ state: { data, error } }: { state: Pick<Polled<unknown[]>, 
     return (
       <>
         <span className="dashboard-count"> {data.length} open</span>
-        {error && <span className="state-error"> Could not refresh. Showing the last data.</span>}
+        {error && (
+          <span className="state-error" role="status">
+            {" "}Could not refresh. Showing the last data.
+          </span>
+        )}
       </>
     );
   }
-  if (error) return <span className="dashboard-count state-error"> Could not load.</span>;
+  if (error) {
+    return (
+      <span className="dashboard-count state-error" role="status">
+        {" "}Could not load.
+      </span>
+    );
+  }
   return null;
 }
