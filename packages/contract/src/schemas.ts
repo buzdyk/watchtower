@@ -219,8 +219,7 @@ export const Wakeup = z.object({
 
 // --- Suggestions -----------------------------------------------------------
 
-// The input of the watchtower tool suggest_issues. Only the agent of a watch without an issue has it:
-// the user asks which issues to pick up, and the agent answers with a list.
+// The input of the watchtower tool suggest_issues.
 export const SuggestIssues = z.object({
   items: z
     .array(

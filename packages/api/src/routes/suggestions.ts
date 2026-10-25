@@ -21,7 +21,7 @@ export function listSuggestions(store: Store, watchId: string): Suggestion[] {
     .map(toSuggestion);
 }
 
-// Stores the list of the run in its watch. repeat: a tool call ID that the store has, and the stored row.
+// Stores the list of the run in its watch. repeat is true when the store already has the tool call ID; row is then the stored row.
 export function addSuggestion(
   store: Store,
   watchId: string,
