@@ -468,7 +468,7 @@ export const FileExtraction = z
 // The Linear issue that was created for the extraction.
 export const LinkExtraction = z.object({ issue: IssueKey });
 
-// The runner stopped the filing: the error does not go away, or the filing failed too many times.
+// The runner stopped the filing: the error does not go away, or the filing failed for too long.
 // wakeupId: the file-extraction wakeup of the filing that failed.
 export const FailExtraction = z.object({ wakeupId: Id, error: z.string().trim().min(1) });
 
