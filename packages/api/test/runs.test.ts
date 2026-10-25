@@ -80,7 +80,23 @@ describe("runs", () => {
     });
     const { status, body } = await call("POST", "/runs", { issue: "WT-1", kind: "review" });
     expect(status).toBe(400);
+    expect(body.error).toBe("validation failed");
     expect(body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["kind", "watchId"]);
+  });
+
+  it("returns 400 for a body that is not JSON", async () => {
+    const { call } = setup();
+    expect(await call("POST", "/runs", "{not json")).toEqual({ status: 400, body: { error: "invalid JSON" } });
+  });
+
+  it("returns 400 for an invalid status or issue filter", async () => {
+    const { call } = setup();
+    for (const [query, path] of [["status=bogus", "status"], ["issue=wt2", "issue"]]) {
+      const { status, body } = await call("GET", `/runs?${query}`);
+      expect(status).toBe(400);
+      expect(body.error).toBe("validation failed");
+      expect(body.issues.map((i: { path: string }) => i.path)).toEqual([path]);
+    }
   });
 
   it("lists newest first, filters by issue and gets one run", async () => {
