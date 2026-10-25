@@ -26,7 +26,7 @@ const START: Record<string, { kind: StartKind; label: string }> = {
 
 type ListProps = {
   suggestion: Suggestion;
-  // Null when the facts did not load yet. The cards then show the key and the summary only.
+  // Null when no load gave facts. The cards then show the key and the summary only.
   facts: PickFacts | null;
   // True when the facts did not load and no earlier load gave facts.
   failed: boolean;
