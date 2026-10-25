@@ -68,6 +68,18 @@ describe("extractions", () => {
     expect(await client.watches.extractions(run.watchId)).toEqual([]);
   });
 
+  it("returns the stored extraction for a tool call ID it has, also when the watch is done now", async () => {
+    const { call, client, run, session } = await running();
+    const input = { sessionId: session.id, ...extraction, toolCallId: "toolu_1" };
+    const first = await call("POST", "/extractions", input);
+    await client.extractions.drop(first.body.id);
+    await client.runs.update(run.id, { status: "failed" });
+    await client.watches.done(run.watchId);
+    const again = await call("POST", "/extractions", input);
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ id: first.body.id, status: "dropped" });
+  });
+
   it("returns 400 for a team other than NS and WT", async () => {
     const { call, session } = await running();
     const { status } = await call("POST", "/extractions", { sessionId: session.id, ...extraction, team: "AB" });
