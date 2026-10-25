@@ -72,16 +72,28 @@ export function IssuePage({ issue }: { issue: string }) {
           <Part title="Answered questions" items={data.answered} empty="No answered questions on this issue.">
             {(q) => <Decision question={q} headingLevel={3} />}
           </Part>
-          <Part title="Sessions" items={data.sessions} empty="No sessions on this issue.">
-            {(s) => <Agent session={s} />}
-          </Part>
-          <Part title="Runs" items={data.runs} empty="No runs on this issue.">
-            {(r) => <RunCard run={r} />}
+          <Part title="Runs" items={toRunItems(data)} empty="No runs on this issue.">
+            {(item) =>
+              item.kind === "run" ? <RunCard run={item.run} session={item.session} /> : <Agent session={item.session} />
+            }
           </Part>
         </>
       )}
     </section>
   );
+}
+
+// A run with its session, or a session that no run of the issue has, for example a review session.
+type RunItem = { id: string; kind: "run"; run: Run; session: Session | null } | { id: string; kind: "session"; session: Session };
+
+// The runs, newest first, and then the sessions without a run.
+function toRunItems({ runs, sessions }: IssueData): RunItem[] {
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const ofRuns = new Set(runs.flatMap((r) => (r.sessionId ? [r.sessionId] : [])));
+  return [
+    ...runs.map((run) => ({ id: run.id, kind: "run" as const, run, session: (run.sessionId && byId.get(run.sessionId)) || null })),
+    ...sessions.filter((s) => !ofRuns.has(s.id)).map((session) => ({ id: session.id, kind: "session" as const, session })),
+  ];
 }
 
 // Starts an implementation run in the newest watch of the issue that is not done. When every watch
