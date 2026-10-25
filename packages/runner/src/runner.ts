@@ -418,6 +418,7 @@ export function createRunner({
     const tools = toolset({
       client,
       runId: r.id,
+      watchId: r.watchId,
       issue: r.issue,
       linear,
       work: workFor(r),

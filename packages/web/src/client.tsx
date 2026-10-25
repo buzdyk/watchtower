@@ -8,6 +8,7 @@ export type WebClient = {
   watches: Pick<Client["watches"], "create" | "list" | "get" | "extractions" | "done" | "messages" | "addMessage">;
   extractions: Pick<Client["extractions"], "file" | "drop">;
   sightings: Pick<Client["sightings"], "list" | "decide">;
+  issues: Pick<Client["issues"], "list">;
   inProgress: Pick<Client["inProgress"], "list">;
   done: Pick<Client["done"], "list">;
   drafts: Pick<Client["drafts"], "get">;

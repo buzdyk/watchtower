@@ -7,6 +7,7 @@ import {
   type Message,
   type Question,
   type Run,
+  type Suggestion,
   type Watch,
   type WatchWithRuns,
 } from "@watchtower/contract";
@@ -19,17 +20,20 @@ import { DraftPanel, loadDraft } from "./Draft.tsx";
 import { ExtractionList, unfiledCount } from "./Extractions.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { RunCard } from "./RunCard.tsx";
+import { loadPickFacts, SuggestionList, type PickFacts } from "./Suggestions.tsx";
 
 // The prompt of a run is the first user message of the run.
 type Entry =
   | { kind: "prompt"; run: Run }
   | { kind: "message"; message: Message }
-  | { kind: "question"; question: Question };
+  | { kind: "question"; question: Question }
+  | { kind: "suggestion"; suggestion: Suggestion };
 
-type Chat = { watch: WatchWithRuns; entries: Entry[] };
+// facts: for the cards of the suggestions. Null when the watch has no suggestion, or the facts did not load.
+type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null };
 
 // One watch in tabs. Chat: the prompts of its runs, the messages of the user and of the agent,
-// and its questions, oldest first. A done watch has no message box. Extractions: the work
+// its questions and the issue lists of the agent, oldest first. A done watch has no message box. Extractions: the work
 // without a ticket that its agents recorded. Draft: the spec drafts of the epic of its issue;
 // a watch without an issue has no draft. The key makes a new chat for each watch.
 export function WatchPage() {
@@ -194,7 +198,9 @@ function WatchChat({ watchId }: { watchId: string }) {
           A screen reader announces a message only when it goes into a log that is already there. */}
       <div id={`${id}-chat`} role="tabpanel" aria-labelledby={`${id}-chat-tab`} hidden={tab !== "chat"}>
         <LoadState state={state} />
-        {state.data && <ChatLog entries={state.data.entries} focusId={focusId} onAnswered={answered} />}
+        {state.data && (
+          <ChatLog entries={state.data.entries} facts={state.data.facts} focusId={focusId} onAnswered={answered} />
+        )}
         {state.data && (
           <MessageBox
             watchId={watchId}
@@ -501,9 +507,14 @@ function LoadState({ state: { data, error, loading } }: { state: Pick<Polled<unk
   );
 }
 
-type ChatLogProps = { entries: Entry[]; focusId: string | null; onAnswered: (q: Question) => void };
+type ChatLogProps = {
+  entries: Entry[];
+  facts: PickFacts | null;
+  focusId: string | null;
+  onAnswered: (q: Question) => void;
+};
 
-function ChatLog({ entries, focusId, onAnswered }: ChatLogProps) {
+function ChatLog({ entries, facts, focusId, onAnswered }: ChatLogProps) {
   return (
     <div role="log" aria-label="Chat">
       {entries.length === 0 ? (
@@ -514,6 +525,8 @@ function ChatLog({ entries, focusId, onAnswered }: ChatLogProps) {
             <li key={entryKey(e)}>
               {e.kind === "prompt" ? (
                 <UserMessage text={e.run.prompt} createdAt={e.run.createdAt} />
+              ) : e.kind === "suggestion" ? (
+                <SuggestionList suggestion={e.suggestion} facts={facts} />
               ) : e.kind === "message" ? (
                 e.message.author === "user" ? (
                   <UserMessage text={e.message.text} createdAt={e.message.createdAt} />
@@ -535,9 +548,16 @@ function ChatLog({ entries, focusId, onAnswered }: ChatLogProps) {
 
 async function loadChat(client: WebClient, watchId: string): Promise<Chat> {
   const [watch, messages] = await Promise.all([client.watches.get(watchId), client.watches.messages(watchId)]);
-  const perRun = await Promise.all(watch.runs.map((run) => runEntries(client, run)));
-  const entries: Entry[] = [...perRun.flat(), ...messages.map((message) => ({ kind: "message" as const, message }))];
-  return { watch, entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))) };
+  const [perRun, facts] = await Promise.all([
+    Promise.all(watch.runs.map((run) => runEntries(client, run))),
+    watch.suggestions.length ? loadPickFacts(client) : null,
+  ]);
+  const entries: Entry[] = [
+    ...perRun.flat(),
+    ...messages.map((message) => ({ kind: "message" as const, message })),
+    ...watch.suggestions.map((suggestion) => ({ kind: "suggestion" as const, suggestion })),
+  ];
+  return { watch, entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))), facts };
 }
 
 async function runEntries(client: WebClient, run: Run): Promise<Entry[]> {
@@ -549,11 +569,13 @@ async function runEntries(client: WebClient, run: Run): Promise<Entry[]> {
 
 function at(e: Entry): string {
   if (e.kind === "prompt") return e.run.createdAt;
+  if (e.kind === "suggestion") return e.suggestion.createdAt;
   return e.kind === "message" ? e.message.createdAt : e.question.createdAt;
 }
 
 function entryKey(e: Entry): string {
   if (e.kind === "prompt") return `prompt-${e.run.id}`;
+  if (e.kind === "suggestion") return `suggestion-${e.suggestion.id}`;
   return e.kind === "message" ? e.message.id : e.question.id;
 }
 

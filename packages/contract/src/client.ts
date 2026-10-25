@@ -114,6 +114,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // 409 when the watch is done.
       addMessage: (watchId: string, input: s.CreateMessage) =>
         call("POST", `/watches/${id(watchId)}/messages`, s.Message, input),
+      // An issue list of the agent of the run, in the timeline of the watch.
+      suggest: (watchId: string, input: s.CreateSuggestion) =>
+        call("POST", `/watches/${id(watchId)}/suggestions`, s.Suggestion, input),
       // Oldest first.
       extractions: (watchId: string) =>
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),

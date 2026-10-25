@@ -3,12 +3,14 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   CreateMessage,
+  CreateSuggestion,
   CreateWatch,
   Watch,
   type Extraction,
   type Message,
   type StartKind,
   type StartedWatch,
+  type Suggestion,
   type WatchWithRuns,
 } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
@@ -17,6 +19,7 @@ import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { active, insertRun } from "./runs.ts";
+import { addSuggestion, listSuggestions } from "./suggestions.ts";
 
 const ListQuery = Watch.pick({ issue: true }).partial();
 
@@ -116,6 +119,7 @@ export function watchRoutes(db: Db) {
       return c.json({
         ...watch,
         runs: list,
+        suggestions: listSuggestions(db, watch.id),
         messageWaits: messageWaits(db, watch.id),
         latestRunUnstarted: latestRunUnstarted(db, watch.id),
       } satisfies WatchWithRuns);
@@ -133,6 +137,12 @@ export function watchRoutes(db: Db) {
         return addUserMessage(tx, watch.id, input.text);
       });
       return c.json(row satisfies Message, 201);
+    })
+    // An issue list of the agent of a run of the watch. A done watch also takes it: it starts no run.
+    .post("/:id/suggestions", async (c) => {
+      const input = await readBody(c, CreateSuggestion);
+      const { row, repeat } = db.transaction((tx) => addSuggestion(tx, requireWatch(tx, c.req.param("id")).id, input));
+      return c.json(row satisfies Suggestion, repeat ? 200 : 201);
     })
     .get("/:id/extractions", (c) => {
       const watch = requireWatch(db, c.req.param("id"));

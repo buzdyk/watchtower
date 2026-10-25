@@ -9,6 +9,7 @@ import {
   ScopingDraft,
   Sighting,
   SightingHint,
+  Suggestion,
   Watch,
 } from "@watchtower/contract";
 
@@ -180,6 +181,17 @@ export function inProgressWatch(overrides: Partial<InProgressWatch> = {}): InPro
     openQuestions: 0,
     unfiledExtractions: 0,
     messageWaits: false,
+    ...overrides,
+  });
+}
+
+export function suggestion(overrides: Partial<Suggestion> = {}): Suggestion {
+  return Suggestion.parse({
+    id: "s1",
+    watchId: "w1",
+    runId: "r1",
+    items: [{ issue: "WT-20", summary: "It unblocks the proofs in runs." }],
+    createdAt: "2026-10-20T10:01:00.000Z",
     ...overrides,
   });
 }

@@ -29,6 +29,8 @@ export function fakeClient(overrides: {
   ofIssue?: WebClient["questions"]["list"];
   sightings?: () => Promise<Sighting[]>;
   decide?: WebClient["sightings"]["decide"];
+  // The synced issues.
+  issues?: WebClient["issues"]["list"];
   // The rows of the In progress page.
   inProgress?: WebClient["inProgress"]["list"];
   // The rows of the Done page.
@@ -86,6 +88,9 @@ export function fakeClient(overrides: {
       decide: vi.fn<WebClient["sightings"]["decide"]>(
         overrides.decide ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
+    },
+    issues: {
+      list: vi.fn<WebClient["issues"]["list"]>(overrides.issues ?? (() => Promise.resolve([]))),
     },
     inProgress: {
       list: vi.fn<WebClient["inProgress"]["list"]>(overrides.inProgress ?? (() => Promise.resolve([]))),

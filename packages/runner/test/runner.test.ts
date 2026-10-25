@@ -727,6 +727,7 @@ describe("wakeups", () => {
       createdAt: "2026-10-23T10:00:00.000Z",
       doneAt: "2026-10-23T11:00:00.000Z",
       runs: [],
+      suggestions: [],
       messageWaits: false,
       latestRunUnstarted: false,
     }));

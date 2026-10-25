@@ -41,6 +41,16 @@ describe("record_extraction in the prompts", () => {
   });
 });
 
+describe("suggest_issues in the prompts", () => {
+  it("tells only a run in a watch without an issue to send the issues with suggest_issues, and not in prose", () => {
+    const line =
+      /^When the user asks which issues to pick up, read Linear, then call suggest_issues with the issues that fit\. Do not also list the same issues in prose\.$/m;
+    expect(systemAppend(true, false)).toMatch(line);
+    expect(systemAppend(false, false)).toMatch(line);
+    expect(systemAppend(true, true)).not.toContain("suggest_issues");
+  });
+});
+
 describe("handoff prompts", () => {
   it("start the run with /handoff-pr and the PR number", () => {
     expect(handoffPrompt(prNumber("https://github.com/buzdyk/watchtower/pull/42"))).toBe("/handoff-pr 42");
