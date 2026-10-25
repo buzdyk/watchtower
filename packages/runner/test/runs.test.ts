@@ -510,6 +510,44 @@ describe("implementation runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
+  it("leave a failed run failed, with its earlier error, after a chat turn that opens no PR", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates()[0]).toEqual(["run1", { status: "running", error: null }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
+  });
+
+  it("end a failed run done after a chat turn that opens the PR", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Open the PR." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
   it("fail the run on a chat turn whose open_pr fails", async () => {
     const { fake, runner, github, runUpdates, stored } = setup({
       queue: [],

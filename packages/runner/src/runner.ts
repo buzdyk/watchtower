@@ -341,13 +341,16 @@ export function createRunner({
       }
     }
     blocked.delete(wakeup.id);
+    // A chat turn on a failed implementation run that opens no PR and does not hand back leaves the run
+    // failed, with its earlier error.
+    const failed = wakeup.reason === "chat-reply" && r.status === "failed" ? { error: r.error } : undefined;
     const cwd = r.worktree ?? worktrees.root;
     const onStart = async () => {
       await client.wakeups.ack(wakeup.id);
       // After the ack, so that a resume that runs again does not log the answer again.
       if (wakeup.reason === "question-answered") await logAnswer(wakeup.refId);
     };
-    return run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, wakeup.reason === "chat-reply");
+    return run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, wakeup.reason === "chat-reply", failed);
   }
 
   async function logAnswer(questionId: string): Promise<void> {
@@ -369,8 +372,9 @@ export function createRunner({
     onStart?: () => Promise<unknown>,
     keepWaiting = false,
     chat = false,
+    failed?: { error: string | null },
   ): Promise<Outcome> {
-    const { outcome, error, asked } = await turn(r, prompt, cwd, resumeId, onStart, keepWaiting, chat);
+    const { outcome, error, asked } = await turn(r, prompt, cwd, resumeId, onStart, keepWaiting, chat, failed);
     if (!asked) {
       const update = outcome === "failed" ? { status: outcome, error } : { status: outcome };
       await client.runs.update(r.id, update).catch((err) => log(`end run ${r.id}: ${err}`));
@@ -388,6 +392,8 @@ export function createRunner({
     keepWaiting = false,
     // True for a turn on a chat message. A chat turn on a run that handed back must not need a PR.
     chat = false,
+    // The error of the run before a chat turn on a failed run. Undefined when the run was not failed.
+    failed?: { error: string | null },
   ): Promise<{ outcome: Outcome; error: string | null; asked: boolean }> {
     const scoping = r.kind === "scoping";
     const tools = toolset({
@@ -496,6 +502,11 @@ export function createRunner({
         await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
       }
       return { outcome: "waiting", error: null, asked: false };
+    }
+    // The chat turn did not fix the failed run: it opened no PR and did not hand back. A failed open_pr
+    // call gives its own error below.
+    if (failed && r.kind === "implementation" && !tools.handedBack() && !tools.pr()) {
+      return { outcome: "failed", error: failed.error, asked: false };
     }
     // An implementation run ends with a PR or a hand back. An earlier turn can have opened the PR.
     if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, chat);
