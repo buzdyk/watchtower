@@ -141,7 +141,7 @@ export function extractionRoutes(db: Db) {
         requireUnfiled(extraction);
         const row = tx
           .update(extractions)
-          .set({ status: "dropped" })
+          .set({ status: "dropped", error: null })
           .where(eq(extractions.id, extraction.id))
           .returning()
           .get();

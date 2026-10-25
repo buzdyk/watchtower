@@ -228,7 +228,8 @@ describe("extractions", () => {
     expect(await client.extractions.file(e.id, { team: "NS" })).toMatchObject({ team: "NS", filing: true, error: null });
     const w2 = (await client.wakeups.pending()).find((w) => w.refId === e.id)!.id;
     await client.extractions.fail(e.id, { wakeupId: w2, error: "Linear is down." });
-    expect(await client.extractions.drop(e.id)).toMatchObject({ status: "dropped" });
+    // Drop clears the error.
+    expect(await client.extractions.drop(e.id)).toMatchObject({ status: "dropped", error: null });
     expect(await call("POST", `/extractions/${e.id}/fail`, { wakeupId: w2, error: "late" })).toEqual({
       status: 409,
       body: { error: "extraction is already dropped" },

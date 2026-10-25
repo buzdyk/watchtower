@@ -442,7 +442,7 @@ export const Extraction = z.object({
   // The API gets it from the file-extraction wakeups. The status stays "unfiled".
   filing: z.boolean(),
   // Why the last filing failed for good. The extraction is then unfiled and not filing, so the user can
-  // file it again or drop it. Null when no filing failed, or after File or the link.
+  // file it again or drop it. Null when no filing failed, or after File, Drop or the link.
   error: z.string().nullable(),
 });
 
