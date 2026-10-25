@@ -230,10 +230,10 @@ describe("issue page", () => {
     ]);
   });
 
-  it("takes the answered question out of the inbox count", async () => {
+  it("takes the answered question out of the Questions count", async () => {
     const user = userEvent.setup();
     renderApp(issueClient(), "/issues/WT-86");
-    const inbox = screen.getByRole("link", { name: /^Inbox/ });
+    const inbox = screen.getByRole("link", { name: /^Questions/ });
     await waitFor(() => expect(inbox).toHaveTextContent("1 open"));
     const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
     await user.click(within(open).getByRole("radio", { name: "Linear agent sessions" }));
@@ -286,7 +286,7 @@ describe("issue page", () => {
 
   it("opens from the issue key of an inbox card", async () => {
     const user = userEvent.setup();
-    renderApp(fakeClient({ all: async () => [question({ issue: "WT-86" })] }));
+    renderApp(fakeClient({ all: async () => [question({ issue: "WT-86" })] }), "/inbox/events");
     const card = await screen.findByRole("article", { name: "WT-86 Agent asks: Which store holds agent messages?" });
     const link = within(card).getByRole("link", { name: "WT-86" });
     expect(link).not.toHaveAttribute("aria-current");
