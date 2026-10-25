@@ -124,6 +124,8 @@ w() {
 }
 out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE=1 print <<<'print: ; @echo $$WATCHTOWER_API_URL')
 check "in a worktree, the URL of the worktree wins over the shell" '[ "$out" = "http://localhost:10100" ]'
+out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE=yes print <<<'print: ; @echo "$$WATCHTOWER_API_URL [$(UP_RUNNER)]"')
+check "any value of WORKTREE that is not empty gives a worktree" '[ "$out" = "http://localhost:10100 []" ]'
 
 m runner >/dev/null
 old=$(cat "$tmp/runner.pid")
