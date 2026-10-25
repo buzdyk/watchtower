@@ -901,6 +901,57 @@ describe("wakeups", () => {
     expect(fake.extractions.fail).toHaveBeenCalledTimes(2);
   });
 
+  it("measures the time again for a wakeup that was not pending at a poll", async () => {
+    const { fake, runner, linear, clock } = setup(async function* () {
+      yield result();
+    });
+    linear.createIssue.mockRejectedValue(new Error("Linear is down"));
+    // The API ends the filing, and the response does not come back.
+    fake.extractions.fail.mockRejectedValueOnce(new Error("the API is down"));
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.idle();
+    clock.now = 10 * 60_000;
+    await runner.poll();
+    await runner.idle();
+    expect(fake.extractions.fail).toHaveBeenCalledTimes(1);
+    fake.wakeups.pending.mockResolvedValueOnce([]);
+    await runner.poll();
+    await runner.idle();
+    // The wakeup comes back and fails: a new window starts, so no report.
+    clock.now = 19 * 60_000;
+    await runner.poll();
+    await runner.idle();
+    expect(linear.createIssue).toHaveBeenCalledTimes(3);
+    expect(fake.extractions.fail).toHaveBeenCalledTimes(1);
+    clock.now = 29 * 60_000;
+    await runner.poll();
+    await runner.idle();
+    expect(fake.extractions.fail).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the failure time of a filing in progress when its wakeup is not pending at a poll", async () => {
+    const { fake, runner, linear, clock } = setup(async function* () {
+      yield result();
+    });
+    linear.createIssue.mockRejectedValueOnce(new Error("Linear is down"));
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.idle();
+    // The second try is slow. A poll in that time does not give the wakeup.
+    let release!: () => void;
+    linear.createIssue.mockImplementationOnce(
+      () => new Promise((_, reject) => (release = () => reject(new Error("Linear is down")))),
+    );
+    clock.now = 10 * 60_000;
+    await runner.poll();
+    fake.wakeups.pending.mockResolvedValueOnce([]);
+    await runner.poll();
+    release();
+    await runner.idle();
+    expect(fake.extractions.fail).toHaveBeenCalledWith("e1", { wakeupId: "wk1", error: "Linear is down" });
+  });
+
   it("makes one Linear issue when the link fails after Linear created the issue", async () => {
     const { fake, runner, linear } = setup(async function* () {
       yield result();

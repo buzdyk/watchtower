@@ -576,7 +576,12 @@ export function createRunner({
   }
 
   async function poll(): Promise<void> {
-    for (const wakeup of await client.wakeups.pending()) {
+    const pending = await client.wakeups.pending();
+    // The API can end a filing and lose the response, so the runner does not know that it ended.
+    // A wakeup that is not pending and has no filing in progress needs no failure time.
+    const ids = new Set(pending.map((w) => w.id));
+    for (const id of fileFailures.keys()) if (!ids.has(id) && !filing.has(id)) fileFailures.delete(id);
+    for (const wakeup of pending) {
       if (wakeup.reason === "file-extraction") {
         if (filing.has(wakeup.id)) continue;
         const task = fileExtraction(wakeup)
