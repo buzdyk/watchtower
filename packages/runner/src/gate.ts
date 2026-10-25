@@ -1,8 +1,10 @@
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { HAND_BACK } from "./issue-tools.ts";
+import { ASK_QUESTION } from "./tools.ts";
 
-// The push gate. Only the runner's open_pr tool pushes, and nothing merges.
+// The push gate. Only the runner's tools push: open_pr, and push_branch in a handoff run. Nothing merges.
 // The gate also keeps the Linear tools read-only. Writes to Linear go through the watchtower tools.
 // It is a seat belt, not a sandbox: Bash can still write outside the worktree
 // by other means, for example with a script, a redirect or a git alias.
@@ -12,6 +14,10 @@ export type GateDecision = { allow: true } | { allow: false; reason: string };
 export type GateContext = {
   worktree: string;
   realpath?: (path: string) => string;
+  // A handoff run on the PR with this number. Its deny reasons name the runner tools of a handoff run.
+  handoff?: { pr: number };
+  // True for a tool call of a subagent. A subagent does not ask the user and does not hand back.
+  subagent?: boolean;
 };
 
 const ALLOW: GateDecision = { allow: true };
@@ -28,6 +34,8 @@ const GH_PR_WRITES = new Set(["create", "merge", "close", "edit", "ready", "reop
 const GH_API_FIELDS = new Set(["-f", "-F", "--field", "--raw-field", "--input"]);
 export const LINEAR_SERVER = "linear";
 const LINEAR_PREFIX = `mcp__${LINEAR_SERVER}__`;
+export const WATCHTOWER_SERVER = "watchtower";
+const MAIN_AGENT_TOOLS = new Set([ASK_QUESTION, HAND_BACK].map((name) => `mcp__${WATCHTOWER_SERVER}__${name}`));
 // A prefix rule and not a list, so a write tool that Linear adds later stays blocked.
 const LINEAR_READS = /^(get|list|search)_/;
 
@@ -38,17 +46,20 @@ export function isLinearRead(name: string): boolean {
 
 export function checkToolUse(toolName: string, input: unknown, ctx: GateContext): GateDecision {
   const fields = (input ?? {}) as Record<string, unknown>;
-  if (toolName === "Bash") return checkCommand(String(fields.command ?? ""));
-  if (toolName.startsWith(LINEAR_PREFIX)) return checkLinear(toolName.slice(LINEAR_PREFIX.length));
+  if (ctx.subagent && MAIN_AGENT_TOOLS.has(toolName)) return checkSubagent(toolName, ctx);
+  if (toolName === "Bash") return checkCommand(String(fields.command ?? ""), ctx);
+  if (toolName.startsWith(LINEAR_PREFIX)) return checkLinear(toolName.slice(LINEAR_PREFIX.length), ctx);
   const key = FILE_TOOLS[toolName];
   if (key) return checkPath(toolName, String(fields[key] ?? ""), ctx);
   return ALLOW;
 }
 
-export function pushGate(worktree: string): HookCallback {
+export function pushGate(worktree: string, { handoff }: Pick<GateContext, "handoff"> = {}): HookCallback {
   return async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
-    const decision = checkToolUse(input.tool_name, input.tool_input, { worktree });
+    // The SDK sets agent_id only for the tool calls of a subagent.
+    const subagent = input.agent_id !== undefined;
+    const decision = checkToolUse(input.tool_name, input.tool_input, { worktree, handoff, subagent });
     if (decision.allow) return {};
     return {
       hookSpecificOutput: {
@@ -81,26 +92,40 @@ function realpathOfNearest(path: string): string {
   return join(realpathOfNearest(parent), basename(path));
 }
 
-function checkLinear(name: string): GateDecision {
+// Only the main agent asks the user, so the questions of the run come in one place (ADR 0009).
+function checkSubagent(toolName: string, ctx: GateContext): GateDecision {
+  const name = toolName.slice(`mcp__${WATCHTOWER_SERVER}__`.length);
+  const title = ctx.handoff ? `QUESTIONS — PR #${ctx.handoff.pr} <step>` : "QUESTIONS";
+  return deny(
+    `${name} is blocked in a subagent: only the main agent asks the user. Stop, and report the questions under the title "${title}". The main agent asks them.`,
+  );
+}
+
+function checkLinear(name: string, ctx: GateContext): GateDecision {
   if (isLinearRead(name)) return ALLOW;
+  if (ctx.handoff) {
+    return deny(
+      `Linear ${name} is blocked: Linear is read-only in a run. Call upload_proof to attach a file to the issue, save_proof_document to write the proof document, comment to comment, and record_extraction to file work.`,
+    );
+  }
   return deny(
     `Linear ${name} is blocked: Linear is read-only in a run. Use the mcp__watchtower__ tools to write to the issue.`,
   );
 }
 
-function checkCommand(command: string): GateDecision {
+function checkCommand(command: string, ctx: GateContext): GateDecision {
   for (const inner of substitutions(command)) {
-    const decision = checkCommand(inner);
+    const decision = checkCommand(inner, ctx);
     if (!decision.allow) return decision;
   }
   for (const words of commands(command)) {
-    const reason = checkWords(words);
+    const reason = checkWords(words, ctx);
     if (reason) return deny(reason);
   }
   return ALLOW;
 }
 
-function checkWords(all: string[]): string | null {
+function checkWords(all: string[], ctx: GateContext): string | null {
   let words = all;
   while (words.length) {
     const [first = "", ...rest] = words;
@@ -116,33 +141,43 @@ function checkWords(all: string[]): string | null {
     const flag = args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
     const script = program === "eval" ? args.join(" ") : flag === -1 ? undefined : args[flag + 1];
     if (script === undefined) return null;
-    const decision = checkCommand(script);
+    const decision = checkCommand(script, ctx);
     return decision.allow ? null : decision.reason;
   }
-  if (program === "git") return checkGit(args);
-  if (program === "gh") return checkGh(args);
+  if (program === "git") return checkGit(args, ctx);
+  if (program === "gh") return checkGh(args, ctx);
   return null;
 }
 
-function checkGit(args: string[]): string | null {
+function checkGit(args: string[], ctx: GateContext): string | null {
   let i = 0;
   while (i < args.length && args[i]!.startsWith("-")) {
     i += GIT_OPTIONS_WITH_VALUE.has(args[i]!) ? 2 : 1;
   }
   if (args[i] === "push") {
+    if (ctx.handoff) {
+      return "git push is blocked. Commit on the current branch, then call push_branch. The runner pushes HEAD to the PR branch, with no force.";
+    }
     return "git push is blocked. Commit on the current branch, then call open_pr. The runner pushes the branch.";
   }
   return null;
 }
 
-function checkGh(args: string[]): string | null {
+function checkGh(args: string[], ctx: GateContext): string | null {
   const [group, action, ...rest] = args;
   if (group === "pr" && action && GH_PR_WRITES.has(action)) {
-    return `gh pr ${action} is blocked. Call open_pr to open the draft PR. Nothing merges from a run.`;
+    if (!ctx.handoff) return `gh pr ${action} is blocked. Call open_pr to open the draft PR. Nothing merges from a run.`;
+    if (action === "edit") return "gh pr edit is blocked. Call update_pr with the body to set the PR body.";
+    if (action === "ready") return "gh pr ready is blocked. Call update_pr with ready: true to mark the PR ready for review.";
+    return `gh pr ${action} is blocked. The run works on the open PR #${ctx.handoff.pr}. Nothing merges, closes or opens a PR from a run.`;
   }
   if (group === "api") {
     const method = apiMethod([action ?? "", ...rest]);
-    if (method !== "GET") return `gh api with method ${method} is blocked. Only GET calls are allowed.`;
+    if (method === "GET") return null;
+    if (ctx.handoff) {
+      return `gh api with method ${method} is blocked. Only GET calls are allowed. Call update_pr to set the PR body or to mark the PR ready.`;
+    }
+    return `gh api with method ${method} is blocked. Only GET calls are allowed.`;
   }
   return null;
 }

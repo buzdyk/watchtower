@@ -578,6 +578,158 @@ describe("implementation runs", () => {
   });
 });
 
+describe("handoff runs", () => {
+  const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+  const handoffRun = (over: Partial<Run> = {}) => run({ kind: "handoff", ...over });
+  const inReview = issue({ status: "In Review" });
+  // The hook input of a tool call. A subagent call has an agent_id.
+  const gateInput = (tool_name: string, tool_input: unknown, agent_id?: string) =>
+    ({ hook_event_name: "PreToolUse", tool_name, tool_input, agent_id }) as never;
+  const signal = { signal: new AbortController().signal };
+
+  it("run /handoff-pr on the open PR of the branch in the worktree of the issue, and set prUrl", async () => {
+    const { fake, runner, calls, linear, worktrees, github, runUpdates } = setup({
+      queue: [handoffRun()],
+      found: inReview,
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
+    expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
+    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
+    expect(runUpdates()[0]).toEqual([
+      "run1",
+      { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", prUrl },
+    ]);
+    // The agent ends: the run is done, and the issue stays In Review.
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(fake.runs.get).not.toHaveBeenCalled();
+  });
+
+  it("fail when the branch has no open PR, and start no agent", async () => {
+    const { runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
+    github.findOpenPr.mockResolvedValueOnce(null);
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates()).toEqual([
+      ["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR." }],
+    ]);
+  });
+
+  it("fail in a watch without an issue", async () => {
+    const { runner, calls, runUpdates } = setup({ queue: [handoffRun({ issue: null, prompt: "Hand it off" })] });
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "A handoff run needs a watch with an issue." }]]);
+  });
+
+  it("get Agent, Skill, only the skills of /handoff-pr, the runner tools and no open_pr", async () => {
+    const { runner, calls } = setup({ queue: [handoffRun()], found: inReview });
+    await runner.claim();
+    await runner.idle();
+    const { options } = calls[0]!;
+    expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent", "Skill"]);
+    expect(options.skills).toEqual(["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"]);
+    expect(options.permissionMode).toBe("bypassPermissions");
+    expect(options.allowedTools).toEqual(
+      expect.arrayContaining([
+        "Agent",
+        "Skill",
+        "mcp__watchtower__push_branch",
+        "mcp__watchtower__update_pr",
+        "mcp__watchtower__upload_proof",
+        "mcp__watchtower__save_proof_document",
+        "mcp__watchtower__ask_question",
+        "mcp__watchtower__record_decision",
+        "mcp__watchtower__hand_back",
+      ]),
+    );
+    expect(options.allowedTools).not.toContain("mcp__watchtower__open_pr");
+    const append = (options.systemPrompt as { append: string }).append;
+    expect(append).toContain("handoff run on PR #9");
+    expect(append).toContain("docs/agents/runner-tools.md");
+    expect(append).toContain("QUESTIONS — PR #9 <step>");
+    expect(append).toContain("call record_decision");
+  });
+
+  it("get a gate whose reasons name the runner tools, for the main agent and each subagent", async () => {
+    const { runner, calls } = setup({ queue: [handoffRun()], found: inReview });
+    await runner.claim();
+    await runner.idle();
+    const gate = calls[0]!.options.hooks!.PreToolUse![0]!.hooks[0]!;
+    const reason = async (input: never) =>
+      ((await gate(input, "t1", signal)) as { hookSpecificOutput?: { permissionDecisionReason?: string } })
+        .hookSpecificOutput?.permissionDecisionReason;
+    expect(await reason(gateInput("Bash", { command: "git push" }))).toContain("push_branch");
+    expect(await reason(gateInput("Bash", { command: "gh pr ready 9" }, "sub-1"))).toContain("update_pr");
+    expect(await reason(gateInput("Bash", { command: "gh api -X PATCH repos/o/r/pulls/9" }))).toContain("update_pr");
+    expect(await reason(gateInput("mcp__linear__save_document", {}, "sub-1"))).toContain("save_proof_document");
+    expect(await reason(gateInput("mcp__watchtower__ask_question", {}, "sub-1"))).toContain("QUESTIONS — PR #9");
+    expect(await reason(gateInput("mcp__watchtower__hand_back", {}, "sub-1"))).toContain("QUESTIONS — PR #9");
+    expect(await reason(gateInput("mcp__watchtower__ask_question", {}))).toBeUndefined();
+  });
+
+  it("wait after a question of the main agent, and resume with the PR tools on the answer", async () => {
+    const asks: Script = async function* ({ call }) {
+      yield init("sdk-1");
+      await call("ask_question", {
+        question: "Fix SB1 here?",
+        options: [
+          { key: "a", label: "Fix here" },
+          { key: "b", label: "File" },
+        ],
+        recommendation: "a",
+      });
+      yield result();
+    };
+    const first = setup({ script: asks, queue: [handoffRun()], found: inReview });
+    await first.runner.claim();
+    await first.runner.idle();
+    expect(first.runUpdates().map(([, update]) => update)).not.toContainEqual({ status: "done" });
+
+    const second = setup({ queue: [], script: async function* () { yield result(); } });
+    second.fake.runs.get.mockResolvedValue(
+      second.stored({ kind: "handoff", branch: "greg/wt-12", worktree: "/wt", prUrl }),
+    );
+    second.fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await second.runner.poll();
+    await second.runner.idle();
+    const { options } = second.calls[0]!;
+    expect(options.resume).toBe("sdk-1");
+    expect(options.cwd).toBe("/wt");
+    expect(options.allowedTools).toContain("mcp__watchtower__update_pr");
+    expect(second.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("record a decision for an item that takes its recommendation, and go on", async () => {
+    const { fake, runner, runUpdates } = setup({
+      queue: [handoffRun()],
+      found: inReview,
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("record_decision", {
+          question: "Fix TP2 here?",
+          options: [
+            { key: "a", label: "Fix here" },
+            { key: "b", label: "File" },
+          ],
+          pick: "b",
+          reason: "Past medium effort.",
+        });
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.questions.record).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1", issue: "WT-12", pick: "b" }));
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+});
+
 const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
 
 describe("scoping runs", () => {

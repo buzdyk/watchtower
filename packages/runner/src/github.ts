@@ -10,6 +10,14 @@ export type GitHubPort = {
   push: (input: { cwd: string; branch: string }) => Promise<void>;
   // Returns the URL of the PR. Returns the open PR of the branch when there is one.
   openDraftPr: (input: { cwd: string; branch: string; base: string; title: string; body: string }) => Promise<string>;
+  // The URL of the open PR of the branch. Null when the branch has no open PR.
+  findOpenPr: (input: { cwd: string; branch: string }) => Promise<string | null>;
+  // Pushes HEAD to the branch on origin, with no force. Git rejects a push that is not a fast-forward.
+  pushHead: (input: { cwd: string; branch: string }) => Promise<void>;
+  // Sets the body of the PR.
+  setPrBody: (input: { cwd: string; url: string; body: string }) => Promise<void>;
+  // Marks a draft PR ready for review.
+  markPrReady: (input: { cwd: string; url: string }) => Promise<void>;
 };
 
 const execFileAsync: ExecFn = promisify(execFile);
@@ -51,6 +59,22 @@ export function createGitHub({
 
     async push({ cwd, branch }) {
       await run("git", ["push", "-u", "origin", branch], cwd);
+    },
+
+    findOpenPr({ cwd, branch }) {
+      return openPr(cwd, branch);
+    },
+
+    async pushHead({ cwd, branch }) {
+      await run("git", ["push", "origin", `HEAD:refs/heads/${branch}`], cwd);
+    },
+
+    async setPrBody({ cwd, url, body }) {
+      await run("gh", ["pr", "edit", url, "--body", body], cwd);
+    },
+
+    async markPrReady({ cwd, url }) {
+      await run("gh", ["pr", "ready", url], cwd);
     },
 
     async openDraftPr({ cwd, branch, base, title, body }) {

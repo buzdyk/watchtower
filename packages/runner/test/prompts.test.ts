@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { issuePrompt, systemAppend, watchScopingPrompt } from "../src/prompts.ts";
+import { handoffPrompt, issuePrompt, prNumber, systemAppend, watchScopingPrompt } from "../src/prompts.ts";
 import { issue } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -38,5 +38,18 @@ describe("record_extraction in the prompts", () => {
     expect(watchScopingPrompt("Look into the logs.")).toMatch(
       /^3\. Call record_extraction for each piece of unfiled work that you find/m,
     );
+  });
+});
+
+describe("handoff prompts", () => {
+  it("start the run with /handoff-pr and the PR number", () => {
+    expect(handoffPrompt(prNumber("https://github.com/buzdyk/watchtower/pull/42"))).toBe("/handoff-pr 42");
+    expect(() => prNumber("https://github.com/buzdyk/watchtower")).toThrow("is not the URL of a GitHub PR");
+  });
+
+  it("add the handoff lines only to a handoff run", () => {
+    expect(systemAppend(true, true, { pr: 42 })).toContain("push_branch, update_pr, upload_proof and save_proof_document");
+    expect(systemAppend(true, true, { pr: 42 })).toContain("QUESTIONS — PR #42 <step>");
+    expect(systemAppend(true, true)).not.toContain("push_branch");
   });
 });

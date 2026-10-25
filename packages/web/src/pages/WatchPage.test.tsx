@@ -1140,3 +1140,54 @@ describe("mark a watch done", () => {
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 });
+
+describe("hand off", () => {
+  const handOff = () => screen.getByRole("button", { name: /^Hand off/ });
+  const ended = run({ kind: "implementation", status: "done", prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
+
+  it("starts a handoff run in the watch, and disables the button while the run is queued", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      getWatch: async () => withRuns(ended),
+      createRun: async () => run({ id: "r2", kind: "handoff", status: "queued" }),
+    });
+    renderApp(client, "/watches/w1");
+    await waitFor(() => expect(handOff()).toBeEnabled());
+    await user.click(handOff());
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "handoff" });
+    await waitFor(() => expect(handOff()).toBeDisabled());
+    expect(within(screen.getByRole("list", { name: "Runs" })).getByRole("article", { name: "WT-12 handoff" })).toBeInTheDocument();
+  });
+
+  it.each(["queued", "running", "waiting"] as const)("is disabled while a run of the watch is %s", async (status) => {
+    renderApp(fakeClient({ getWatch: async () => withRuns(run({ status })) }), "/watches/w1");
+    await waitFor(() => expect(handOff()).toBeDisabled());
+    expect(handOff()).toHaveAccessibleDescription("A run of the watch is queued, running or waiting.");
+  });
+
+  it("shows the error when the API refuses the run", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      getWatch: async () => withRuns(ended),
+      createRun: async () => {
+        throw new ApiRequestError(409, { error: "the watch already has a queued, running or waiting run" });
+      },
+    });
+    renderApp(client, "/watches/w1");
+    await waitFor(() => expect(handOff()).toBeEnabled());
+    await user.click(handOff());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not start the handoff");
+    expect(handOff()).toBeEnabled();
+  });
+
+  it("is not on a watch without an issue, or a done watch", async () => {
+    const noIssue = fakeClient({ getWatch: async () => ({ ...withRuns(ended), issue: null }) });
+    const { unmount } = renderApp(noIssue, "/watches/w1");
+    await screen.findByRole("list", { name: "Runs" });
+    expect(screen.queryByRole("button", { name: /^Hand off/ })).not.toBeInTheDocument();
+    unmount();
+    renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(ended), doneAt: "2026-10-21T12:00:00.000Z" }) }), "/watches/w1");
+    await screen.findByRole("list", { name: "Runs" });
+    expect(screen.queryByRole("button", { name: /^Hand off/ })).not.toBeInTheDocument();
+  });
+});
