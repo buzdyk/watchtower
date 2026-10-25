@@ -54,7 +54,7 @@ export WATCHTOWER_API_URL WATCHTOWER_TOKEN
 .PHONY: up down runner logs status worktree rebuild shell
 
 ## Start or restart the stack: stop the runner, compose up (api, web), then start the runner.
-## In a worktree, no runner starts unless WORKTREE_RUNNER=1.
+## In a worktree, no runner starts unless WORKTREE_RUNNER=1. With WATCHTOWER_RUN, no runner starts.
 ## The runner stops first: an old runner must not claim a run from a new api that it cannot read.
 ## If compose fails, no runner runs until the next make up or make runner.
 ## --renew-anon-volumes gives each container the node_modules of the new image. Without it, a
