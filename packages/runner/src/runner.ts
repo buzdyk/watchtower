@@ -124,6 +124,8 @@ export function createRunner({
   const filing = new Map<string, Promise<void>>();
   // Wakeup ID to the time of the first failed try to file its extraction.
   const fileFailures = new Map<string, number>();
+  // IDs of the answer wakeups whose run cannot run now: another run is active. The runner logged them.
+  const blocked = new Set<string>();
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
   const issueSync = createSync({ client, linear });
@@ -321,11 +323,24 @@ export function createRunner({
         await client.runs.update(r.id, { status: "running", error: null });
       } catch (err) {
         if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
-        log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} does not resume.`);
-        await client.wakeups.ack(wakeup.id);
+        // The runner drops a chat message. A done watch never lets the run run again, so the runner
+        // drops an answer too.
+        if (wakeup.reason === "chat-reply" || (await client.watches.get(r.watchId)).doneAt !== null) {
+          log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} does not resume.`);
+          await client.wakeups.ack(wakeup.id);
+          blocked.delete(wakeup.id);
+          return "done";
+        }
+        // The wakeup of an answer stays pending: a later poll resumes the run when the other run ends.
+        // One log line for each wakeup, not one for each poll.
+        if (!blocked.has(wakeup.id)) {
+          blocked.add(wakeup.id);
+          log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} resumes when the other run ends.`);
+        }
         return "done";
       }
     }
+    blocked.delete(wakeup.id);
     const cwd = r.worktree ?? worktrees.root;
     const onStart = async () => {
       await client.wakeups.ack(wakeup.id);
@@ -523,6 +538,7 @@ export function createRunner({
     // A wakeup that is not pending and has no filing in progress needs no failure time.
     const ids = new Set(pending.map((w) => w.id));
     for (const id of fileFailures.keys()) if (!ids.has(id) && !filing.has(id)) fileFailures.delete(id);
+    for (const id of blocked) if (!ids.has(id)) blocked.delete(id);
     for (const wakeup of pending) {
       if (wakeup.reason === "file-extraction") {
         if (filing.has(wakeup.id)) continue;

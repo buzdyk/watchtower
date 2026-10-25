@@ -662,6 +662,64 @@ describe("wakeups", () => {
     expect(fake.runs.update).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the wakeup of an answer pending when another run is active, and logs it once", async () => {
+    const { fake, runner, calls, logs } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "waiting" }));
+    const conflict = new ApiRequestError(409, { error: "the watch already has a queued, running or waiting run" });
+    fake.runs.update.mockRejectedValueOnce(conflict).mockRejectedValueOnce(conflict);
+    fake.wakeups.pending.mockResolvedValue([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    expect(logs.filter((l) => l.includes("resumes when the other run ends"))).toHaveLength(1);
+
+    // The other run ended: the next poll resumes the run.
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+  });
+
+  it("keeps the wakeup of a review answer pending when another run is active", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "done" }));
+    fake.runs.update.mockRejectedValueOnce(new ApiRequestError(409, { error: "issue WT-12 already has a queued, running or waiting run" }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "review-answered", refId: "r1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+  });
+
+  it("acks the wakeup of an answer and resumes no run when the watch is done", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "waiting" }));
+    fake.watches.get.mockImplementationOnce(async (id: string) => ({
+      id,
+      issue: "WT-12",
+      createdAt: "2026-10-23T10:00:00.000Z",
+      doneAt: "2026-10-23T11:00:00.000Z",
+      runs: [],
+      messageWaits: false,
+      latestRunUnstarted: false,
+    }));
+    fake.runs.update.mockRejectedValueOnce(new ApiRequestError(409, { error: "the watch is done" }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+  });
+
   it("keeps the chat-reply wakeup when the run cannot run again, so the next poll tries again", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();
