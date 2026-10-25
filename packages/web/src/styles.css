@@ -365,11 +365,22 @@ a {
   color: var(--text);
 }
 
-.heartbeat,
 .run-time {
   margin: 0;
   font-size: 0.875rem;
   color: var(--muted);
+}
+
+.heartbeat {
+  display: inline-flex;
+}
+
+.heartbeat-healthy {
+  color: var(--ok-text);
+}
+
+.heartbeat-unhealthy {
+  color: var(--danger);
 }
 
 .badge {
