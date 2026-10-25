@@ -18,11 +18,12 @@ every compose project there. The api runs in a container with no Docker access.
 Nothing in Watch Tower starts, stops or removes a stack. Watch Tower only shows the stacks of
 its runs.
 
-The runner is the only part that calls Docker, and it only reads. For each of its runs, it finds
-the compose project in the `.env` of the run's worktree, reads the stack with
-`docker compose ps`, and sends the report to the api. It does not list all projects. It does
-not report a run with no worktree, a worktree outside `.worktrees/` of the target repo, the
-project of the main checkout, or its own stack.
+The runner is the only part that calls Docker, and it only reads. For each worktree in
+`.worktrees/` of the target repo, it finds the compose project in the `.env` of the worktree,
+reads the stack with `docker compose ps`, and sends the report to the api. The report goes to
+the newest run of that worktree, whatever the status of the run or of its watch. So a stack
+that stays up after its run ends still shows. The runner does not list all projects. It does
+not report the project of the main checkout or its own stack.
 
 The api has no Docker access. It stores the last report of each run and serves it with the run.
 The route for a report takes a run id, and no route takes a project name. So no route can reach
@@ -39,9 +40,11 @@ serves the api, or a stack that another run needs.
 - A stack that a person starts by hand does not show in Watch Tower.
 - The report can be old. The web app shows its age.
 - A change that lets Watch Tower act on a stack needs a new ADR.
-- The cleanup of worktrees and their stacks stays in WT-82.
+- A stack whose worktree is gone has no run, so it does not show. A cleanup must remove the
+  stack before the worktree.
+- The cleanup of worktrees stays in WT-82. The cleanup of stacks is in WT-161.
 
 ## Related
 
 - ADRs: [0004](0004-watch-tower-owns-the-agent-message-store-and-api.md).
-- Issues: WT-156 (epic), WT-157 (api), WT-158 (runner), WT-159 (web), WT-82, WT-115.
+- Issues: WT-156 (epic), WT-157 (api), WT-158 (runner), WT-159 (web), WT-82, WT-115, WT-161.
