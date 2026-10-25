@@ -152,6 +152,37 @@ describe("migrations", () => {
     expect(client.prepare(`SELECT id FROM watches`).all()).toEqual([{ id: "w1" }]);
   });
 
+  // Two processes that open one store at the same time: the second waits for the write lock of the
+  // first, then reads the hashes that the first applied.
+  it("hold the write lock while they read the applied hashes", () => {
+    const dir = mkdtempSync(join(tmpdir(), "wt-store-"));
+    dirs.push(dir);
+    const path = join(dir, "store.db");
+    const client = new Database(path);
+    client.pragma("journal_mode = WAL");
+    // A store that has its table. On a new store, CREATE TABLE takes the write lock in any mode.
+    migrate(client, migrationsFolder);
+    const other = new Database(path, { timeout: 0 });
+    const prepare = client.prepare.bind(client);
+    let locked: boolean | undefined;
+    client.prepare = ((source: string) => {
+      if (source.startsWith(`SELECT hash`)) {
+        try {
+          other.exec("BEGIN IMMEDIATE");
+          other.exec("ROLLBACK");
+          locked = false;
+        } catch {
+          locked = true;
+        }
+      }
+      return prepare(source);
+    }) as typeof client.prepare;
+    migrate(client, migrationsFolder);
+    other.close();
+    client.close();
+    expect(locked).toBe(true);
+  });
+
   it("apply none of the pending migrations when one of them fails", () => {
     const client = new Database(":memory:");
     const dir = withMigrations([
@@ -267,7 +298,7 @@ describe("migrations", () => {
     const at = "2026-01-01T00:00:00.000Z";
     const migrateStore = (withIssue: boolean) => {
       const client = new Database(":memory:");
-        const before = migrationsUpTo("0007_watches");
+      const before = migrationsUpTo("0007_watches");
       dirs.push(before);
       migrate(client, before);
       if (withIssue) {
