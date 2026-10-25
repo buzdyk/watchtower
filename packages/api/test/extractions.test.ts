@@ -265,7 +265,6 @@ describe("extractions", () => {
     const e = await client.extractions.record({ sessionId: session.id, ...extraction });
     const w1 = await file(client, e.id);
     await client.extractions.fail(e.id, { wakeupId: w1, error: "Linear is down." });
-    await client.extractions.file(e.id);
     expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", error: null });
   });
 

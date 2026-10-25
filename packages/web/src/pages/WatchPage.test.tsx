@@ -494,6 +494,8 @@ describe("watch extractions", () => {
     expect(within(card).getByText("unfiled")).toBeInTheDocument();
     expect(within(card).getByText('The runner could not file it: Linear team WT has no status "Backlog".')).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: "Drop" })).toBeEnabled();
+    // The error was there at the first load, so the status element does not announce it.
+    expect(within(card).getByRole("status")).toBeEmptyDOMElement();
     await user.click(within(card).getByRole("button", { name: "File" }));
     await user.click(screen.getByRole("button", { name: "File to Linear" }));
     expect(client.extractions.file).toHaveBeenCalledWith("e1", expect.anything());

@@ -737,23 +737,23 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledWith("wk1");
   });
 
-  it("reports a lasting Linear error at once and does not try again", async () => {
+  it("reports a lasting Linear error after the first try", async () => {
     const { fake, runner, linear } = setup(async function* () {
       yield result();
     });
     linear.createIssue.mockRejectedValue(new LinearLastingError('Linear team WT has no status "Backlog".'));
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
     await runner.poll();
     await runner.idle();
+    expect(linear.createIssue).toHaveBeenCalledTimes(1);
     expect(fake.extractions.fail).toHaveBeenCalledWith("e1", {
       wakeupId: "wk1",
       error: 'Linear team WT has no status "Backlog".',
     });
     // The API acks the wakeup when it ends the filing.
     expect(fake.wakeups.ack).not.toHaveBeenCalled();
-    await runner.poll();
-    await runner.idle();
-    expect(linear.createIssue).toHaveBeenCalledTimes(1);
+    // A lasting error comes before Linear creates the issue: no last lookup.
+    expect(linear.findIssue).not.toHaveBeenCalled();
   });
 
   it("reports the error after the last try, and counts the tries for each wakeup", async () => {
