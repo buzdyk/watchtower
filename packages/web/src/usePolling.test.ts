@@ -44,6 +44,25 @@ describe("usePolling", () => {
     expect(result.current.error).toBeUndefined();
   });
 
+  it("shows the data of an older load that finishes after a newer load fails", async () => {
+    const b = deferred<string>();
+    const c = deferred<string>();
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce("first")
+      .mockReturnValueOnce(b.promise)
+      .mockReturnValueOnce(c.promise);
+    const { result } = renderHook(() => usePolling(load, 5000));
+
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTime(10000));
+    expect(load).toHaveBeenCalledTimes(3);
+    await act(async () => c.reject(new Error("down")));
+    await act(async () => b.resolve("second"));
+    expect(result.current.data).toBe("second");
+    expect(result.current.error?.message).toBe("down");
+  });
+
   it("shows each result when the loads finish in order", async () => {
     const load = vi.fn().mockResolvedValueOnce("first").mockResolvedValueOnce("second");
     const { result } = renderHook(() => usePolling(load, 5000));
