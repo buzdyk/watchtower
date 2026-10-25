@@ -7,7 +7,7 @@ tmp=$(mktemp -d)
 fails=0
 port=$((20000 + RANDOM % 20000))
 
-# The fake API returns two running runs, one of them without an issue.
+# The fake API returns three running runs: one without an issue, and one without a kind.
 node -e '
 require("http").createServer((req, res) => {
   res.setHeader("content-type", "application/json");
@@ -15,6 +15,7 @@ require("http").createServer((req, res) => {
     ? JSON.stringify([
         { id: "r-1", issue: "WT-1", kind: "implementation" },
         { id: "r-2", issue: null, kind: "scoping" },
+        { id: "r-3", issue: "WT-3", kind: null },
       ])
     : "[]");
 }).listen(process.argv[1]);' "$port" &
@@ -48,6 +49,7 @@ out=$(m runner)
 second=$(cat "$tmp/runner.pid")
 check "a restart lists the running runs" '[[ $out == *"r-1 WT-1 implementation"* ]]'
 check "a run without an issue shows no issue, not null" '[[ $out == *"r-2 no issue scoping"* && $out != *null* ]]'
+check "a run without a kind shows from status" '[[ $out == *"r-3 WT-3 from status"* ]]'
 check "a restart stops the old session, child too" '[ "$(session_count "$first")" -eq 0 ]'
 check "a restart starts one new runner" 'alive "$second" && [ "$second" != "$first" ]'
 check "one runner from this pid file" '[ "$(pgrep -f "^sh test/stub-runner.sh" | wc -l)" -eq 1 ]'
