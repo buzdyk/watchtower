@@ -294,7 +294,7 @@ export function createRunner({
     // Linear can create the issue and then lose the response. A lasting error comes before Linear
     // creates the issue, so only the other errors need the lookup.
     if (!(err instanceof LinearLastingError) && (await linkFound(wakeup))) return;
-    await client.extractions.fail(wakeup.refId, { error: masked(message(err), env) });
+    await client.extractions.fail(wakeup.refId, { error: brief(masked(message(err), env)) });
     fileFailures.delete(wakeup.id);
   }
 
@@ -653,6 +653,17 @@ function assistantText(message: Extract<SDKMessage, { type: "assistant" }>): str
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+const BRIEF_MAX = 500;
+
+// The first line of the text that is not blank, with a maximum of BRIEF_MAX characters. A 5xx page
+// from a proxy can put a long HTML body into the error. The card and the status element show the
+// error, so it stays short.
+function brief(text: string): string {
+  const line = text.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
+  if (line === "") return "The filing failed with no error text.";
+  return line.length > BRIEF_MAX ? `${line.slice(0, BRIEF_MAX - 1)}…` : line;
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

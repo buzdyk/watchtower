@@ -817,6 +817,20 @@ describe("wakeups", () => {
     expect(fake.extractions.link).not.toHaveBeenCalled();
   });
 
+  it("reports only the first line of a long error, with a maximum of 500 characters", async () => {
+    const { fake, runner, linear } = setup(async function* () {
+      yield result();
+    });
+    const page = `<html><head><title>502 Bad Gateway</title>${"x".repeat(1000)}</head>\n${"<p>Bad Gateway</p>\n".repeat(250)}`;
+    linear.createIssue.mockRejectedValue(new LinearLastingError(`Linear could not create the issue: ${page}`));
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.idle();
+    const { error } = fake.extractions.fail.mock.calls[0]![1];
+    expect(error).toMatch(/^Linear could not create the issue: <html><head><title>502 Bad Gateway<\/title>x+…$/);
+    expect(error).toHaveLength(500);
+  });
+
   it("tries the filing and the report again when the report fails", async () => {
     const { fake, runner, linear, logs } = setup(async function* () {
       yield result();
