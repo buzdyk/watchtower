@@ -217,6 +217,10 @@ export const Wakeup = z.object({
   createdAt: Timestamp,
 });
 
+// delivered: false when the runner did not give the chat message to the agent: the run has no Agent SDK
+// session, or it cannot run now. The message then waits for a run again.
+export const AckWakeup = z.object({ delivered: z.boolean().default(true) });
+
 // --- Watches -----------------------------------------------------------------
 
 // A watch holds all the work on one topic or ticket: its chat, its runs and its extractions.
@@ -289,7 +293,7 @@ export const WatchWithRuns = Watch.extend({
   // Mark done waits for the reply.
   messageWaits: z.boolean(),
   // True when the latest run ended before its agent started: it has no Agent SDK session ID. No agent
-  // reads a new message now. The next run reads it when it starts.
+  // reads a new message now. The next run reads it when its agent has a session.
   latestRunUnstarted: z.boolean(),
 });
 
@@ -621,6 +625,7 @@ export type CreateFinding = z.input<typeof CreateFinding>;
 export type Review = z.infer<typeof Review>;
 export type CreateReview = z.input<typeof CreateReview>;
 export type Wakeup = z.infer<typeof Wakeup>;
+export type AckWakeup = z.input<typeof AckWakeup>;
 export type WakeupReason = z.infer<typeof WakeupReason>;
 export type Watch = z.infer<typeof Watch>;
 export type CreateWatch = z.input<typeof CreateWatch>;

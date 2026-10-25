@@ -1,0 +1,1 @@
+ALTER TABLE `wakeups` ADD `delivered` integer DEFAULT true NOT NULL;

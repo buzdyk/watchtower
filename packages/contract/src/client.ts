@@ -191,7 +191,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     },
     wakeups: {
       pending: () => call("GET", "/wakeups", z.array(s.Wakeup)),
-      ack: (wakeupId: string) => call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup),
+      ack: (wakeupId: string, input?: s.AckWakeup) => call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup, input),
     },
   };
 }

@@ -115,6 +115,9 @@ export const wakeups = sqliteTable(
     refId: text("ref_id").notNull(),
     createdAt: text("created_at").notNull(),
     ackedAt: text("acked_at"),
+    // False when the runner acked a chat-reply wakeup and did not give the message to the agent. The
+    // message then waits for a run again.
+    delivered: integer("delivered", { mode: "boolean" }).notNull().default(true),
   },
   (t) => [index("wakeups_acked_idx").on(t.ackedAt)],
 );
