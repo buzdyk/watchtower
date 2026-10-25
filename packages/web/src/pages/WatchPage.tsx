@@ -150,7 +150,7 @@ function WatchChat({ watchId }: { watchId: string }) {
         <ul className="stack run-intro" aria-label="Runs">
           {state.data.watch.runs.map((r) => (
             <li key={r.id}>
-              <RunCard run={r} chatLink={false} />
+              <RunCard run={r} session={r.session} chatLink={false} />
             </li>
           ))}
         </ul>

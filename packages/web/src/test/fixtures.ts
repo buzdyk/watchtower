@@ -1,10 +1,11 @@
 import {
   DraftDoc,
   Extraction,
+  InProgressWatch,
   Issue,
   Message,
   Question,
-  Run,
+  RunWithSession,
   ScopingDraft,
   Session,
   Sighting,
@@ -51,8 +52,9 @@ export function session(overrides: Partial<Session> = {}): Session {
   });
 }
 
-export function run(overrides: Partial<Run> = {}): Run {
-  return Run.parse({
+// A run with its session, as the watch page gets it. The run without a session also fits a Run.
+export function run(overrides: Partial<RunWithSession> = {}): RunWithSession {
+  return RunWithSession.parse({
     id: "r1",
     watchId: "w1",
     issue: "WT-12",
@@ -67,6 +69,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     createdAt: "2026-10-20T10:00:00.000Z",
     updatedAt: "2026-10-20T10:00:00.000Z",
     claimedAt: null,
+    session: null,
     ...overrides,
   });
 }
@@ -179,6 +182,22 @@ export function draft(overrides: Partial<ScopingDraft> = {}): ScopingDraft {
     docs: [],
     completedAt: null,
     updatedAt: "2026-10-20T10:03:00.000Z",
+    ...overrides,
+  });
+}
+
+export function inProgressWatch(overrides: Partial<InProgressWatch> = {}): InProgressWatch {
+  return InProgressWatch.parse({
+    ...watch(),
+    issueTitle: "Sync the issues",
+    issueStatus: "In Progress",
+    prompt: "",
+    runCount: 1,
+    latestRun: run(),
+    prUrl: null,
+    openQuestions: 0,
+    unfiledExtractions: 0,
+    messageWaits: false,
     ...overrides,
   });
 }

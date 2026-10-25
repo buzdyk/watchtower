@@ -29,6 +29,8 @@ export function fakeClient(overrides: {
   ofIssue?: WebClient["questions"]["list"];
   sightings?: () => Promise<Sighting[]>;
   decide?: WebClient["sightings"]["decide"];
+  // The rows of the In progress page.
+  inProgress?: WebClient["inProgress"]["list"];
   // The rows of the Done page.
   done?: WebClient["done"]["list"];
   // Defaults to a 404: the issue has no draft.
@@ -87,6 +89,9 @@ export function fakeClient(overrides: {
       decide: vi.fn<WebClient["sightings"]["decide"]>(
         overrides.decide ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
+    },
+    inProgress: {
+      list: vi.fn<WebClient["inProgress"]["list"]>(overrides.inProgress ?? (() => Promise.resolve([]))),
     },
     done: {
       list: vi.fn<WebClient["done"]["list"]>(overrides.done ?? (() => Promise.resolve([]))),
