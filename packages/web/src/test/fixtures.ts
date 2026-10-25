@@ -1,6 +1,7 @@
 import {
   DraftDoc,
   Extraction,
+  InProgressWatch,
   Issue,
   Message,
   Question,
@@ -90,6 +91,7 @@ export function extraction(overrides: Partial<Extraction> = {}): Extraction {
     issue: null,
     createdAt: "2026-10-20T10:02:00.000Z",
     filing: false,
+    error: null,
     ...overrides,
   });
 }
@@ -163,6 +165,22 @@ export function draft(overrides: Partial<ScopingDraft> = {}): ScopingDraft {
     docs: [],
     completedAt: null,
     updatedAt: "2026-10-20T10:03:00.000Z",
+    ...overrides,
+  });
+}
+
+export function inProgressWatch(overrides: Partial<InProgressWatch> = {}): InProgressWatch {
+  return InProgressWatch.parse({
+    ...watch(),
+    issueTitle: "Sync the issues",
+    issueStatus: "In Progress",
+    prompt: "",
+    runCount: 1,
+    latestRun: run(),
+    prUrl: null,
+    openQuestions: 0,
+    unfiledExtractions: 0,
+    messageWaits: false,
     ...overrides,
   });
 }

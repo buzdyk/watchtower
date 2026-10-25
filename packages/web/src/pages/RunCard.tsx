@@ -17,14 +17,13 @@ type RunCardProps = {
 
 export function RunCard({ run, chatLink = true }: RunCardProps) {
   const kind = run.kind ?? "from status";
-  const beats = (run.status === "running" || run.status === "waiting") && run.lastHeartbeatAt !== null;
   return (
     <article className="card" aria-label={`${run.issue ?? "No issue"} ${kind}`}>
       <p className="card-meta">
         <IssueLink issue={run.issue} />
         <span>{kind}</span>
         <span className={`badge badge-${run.status}`}>{run.status}</span>
-        {beats && <Heartbeat at={run.lastHeartbeatAt!} waiting={run.status === "waiting"} />}
+        <RunHeartbeat run={run} />
       </p>
       <p className="run-time">{elapsed(run)}</p>
       {run.summary && <p className="summary">{run.summary}</p>}
@@ -41,6 +40,12 @@ export function RunCard({ run, chatLink = true }: RunCardProps) {
       )}
     </article>
   );
+}
+
+// The heartbeat icon of a running or waiting run. Null for another status, or before the first heartbeat.
+export function RunHeartbeat({ run }: { run: Run }) {
+  if ((run.status !== "running" && run.status !== "waiting") || run.lastHeartbeatAt === null) return null;
+  return <Heartbeat at={run.lastHeartbeatAt} waiting={run.status === "waiting"} />;
 }
 
 function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {

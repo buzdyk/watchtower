@@ -2,13 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Question, Run, Sighting } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
 
-// One thing that happened in a run. The inbox builds them from the runs and the questions.
+// One thing that happened in a run, built from the runs and the questions.
 type Event = {
   key: string;
   at: string;
@@ -21,22 +22,9 @@ type Event = {
   prUrl: string | null;
 };
 
-type Feed = { sightings: Sighting[]; runs: Run[]; questions: Question[] };
-
-// The open sightings wait for a decision of the user. They go before the events.
-type Item = { kind: "sighting"; sighting: Sighting } | { kind: "event"; event: Event };
-
-export function InboxPage() {
-  const client = useClient();
-  const state = usePolling(async (): Promise<Feed> => {
-    const [sightings, runs, questions] = await Promise.all([
-      client.sightings.list({ status: "open" }),
-      client.runs.list(),
-      client.questions.list(),
-    ]);
-    return { sightings, runs, questions };
-  }, REFRESH_MS);
-  const items = { ...state, data: state.data && toItems(state.data), update: () => {} };
+// The open sightings wait for a decision of the user.
+export function RoutingPage() {
+  const state = useOpenSightings();
   // The sighting that gets the focus after a decision, or "title" for the page title. Each decision
   // makes a new object, so the focus moves also when the target is the same as before.
   const [focus, setFocus] = useState<Focus | null>(null);
@@ -48,13 +36,13 @@ export function InboxPage() {
   useLayoutEffect(() => {
     latest.current = state.data;
   }, [state.data]);
-  // A decided sighting leaves the inbox at once. A watch it started shows on the next load. The
+  // A decided sighting leaves the page at once. A watch it started shows on the next load. The
   // focus goes to the next sighting, or to the page title when no sighting is left. The focus moves
   // only when it is in the decided card or on the page body: the user can be in another card while
   // the decision is in flight. When a load took the card out before the decision ended, the focus
   // does not move.
   const decided = (sighting: Sighting, card: HTMLElement | null) => {
-    const open = latest.current?.sightings ?? [];
+    const open = latest.current ?? [];
     const at = open.findIndex((s) => s.id === sighting.id);
     const active = document.activeElement;
     const inCard = active === null || active === document.body || (card?.contains(active) ?? false);
@@ -62,38 +50,61 @@ export function InboxPage() {
       const next = open[at + 1] ?? open[at - 1];
       setFocus({ target: next ? next.id : "title" });
     }
-    state.update((feed) => ({ ...feed, sightings: feed.sightings.filter((s) => s.id !== sighting.id) }));
+    state.update((sightings) => sightings.filter((s) => s.id !== sighting.id));
   };
   return (
-    <PageBody title="Inbox" state={items} empty="Nothing happened yet.">
+    <PageBody title="Routing" state={state} empty="No open sightings.">
       {(list) => (
         <ul className="stack">
-          {list.map((item) =>
-            item.kind === "sighting" ? (
-              <li key={item.sighting.id}>
-                <SightingCard
-                  sighting={item.sighting}
-                  focus={focus?.target === item.sighting.id ? focus : null}
-                  onDecided={decided}
-                />
-              </li>
-            ) : (
-              <li key={item.event.key}>
-                <EventCard event={item.event} />
-              </li>
-            ),
-          )}
+          {list.map((s) => (
+            <li key={s.id}>
+              <SightingCard sighting={s} focus={focus?.target === s.id ? focus : null} onDecided={decided} />
+            </li>
+          ))}
         </ul>
       )}
     </PageBody>
   );
 }
 
-function toItems(feed: Feed): Item[] {
-  return [
-    ...feed.sightings.map((sighting) => ({ kind: "sighting" as const, sighting })),
-    ...toEvents(feed.runs, feed.questions).map((event) => ({ kind: "event" as const, event })),
-  ];
+// The open questions. The runs give the watch of each question, for the link to its chat.
+export function QuestionsPage() {
+  const client = useClient();
+  const state = usePolling(async (): Promise<Event[]> => {
+    const [runs, questions] = await Promise.all([client.runs.list(), client.questions.list({ status: "open" })]);
+    return toEvents(runs, questions).filter((e) => e.open);
+  }, REFRESH_MS);
+  return (
+    <PageBody title="Questions" state={state} empty="No open questions.">
+      {(list) => <EventList events={list} />}
+    </PageBody>
+  );
+}
+
+// The feed: the run lines and the question lines. Open questions go first.
+export function EventsPage() {
+  const client = useClient();
+  const state = usePolling(async (): Promise<Event[]> => {
+    const [runs, questions] = await Promise.all([client.runs.list(), client.questions.list()]);
+    return toEvents(runs, questions);
+  }, REFRESH_MS);
+  return (
+    <PageBody title="Events" state={state} empty="Nothing happened yet.">
+      {(list) => <EventList events={list} />}
+    </PageBody>
+  );
+}
+
+function EventList({ events }: { events: Event[] }) {
+  return (
+    <ul className="stack">
+      {events.map((event) => (
+        <li key={event.key}>
+          <EventCard event={event} />
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function EventCard({ event }: { event: Event }) {

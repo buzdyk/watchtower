@@ -2,7 +2,7 @@
   "version": "6",
   "dialect": "sqlite",
   "id": "0b5e833f-c480-48d7-be26-1dabc80bd94c",
-  "prevId": "98b5f1c1-33b5-4900-8eb8-1fb8da1e4c7c",
+  "prevId": "a5e9dfe3-20b9-4532-909a-007b847e8cad",
   "tables": {
     "draft_docs": {
       "name": "draft_docs",
@@ -233,6 +233,13 @@
         },
         "issue": {
           "name": "issue",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "error": {
+          "name": "error",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

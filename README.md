@@ -7,7 +7,7 @@ The stack is TypeScript ([ADR 0005](docs/adrs/0005-watch-tower-is-full-typescrip
 |---|---|---|
 | `packages/contract` | zod schemas and the typed API client. The other packages use it. | |
 | `packages/api` | HTTP API (Hono) and the SQLite store (drizzle) | 8100 |
-| `packages/web` | Web app (React, Vite): inbox, issue page, watches (in progress and done) with their chat | 4800 |
+| `packages/web` | Web app (React, Vite): dashboard, inbox (routing, questions, events), issue page, watches (in progress and done) with their chat | 4800 |
 | `packages/runner` | Claims runs and starts and resumes their agents with the `watchtower` tools and the read-only Linear tools | |
 
 ## Run
@@ -80,7 +80,7 @@ When `main` gets a new migration before your PR merges, the snapshots of the two
 
 ## Decisions
 
-The ADRs are in `docs/adrs/`. They keep the numbers that they had in buzdyk/nestscout, so a number names one ADR in both repos. The numbers that are not here are ADRs of buzdyk/nestscout. [ADR 0001](https://github.com/buzdyk/nestscout/blob/main/docs/adrs/0001-linear-is-the-work-tracker.md) (Linear is the work tracker) is in buzdyk/nestscout and applies here too.
+The ADRs are in `docs/adrs/`.
 
 ## Check
 

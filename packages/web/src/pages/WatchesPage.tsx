@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow, type Watch } from "@watchtower/contract";
+import { DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow, type InProgressWatch, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
+import { RunHeartbeat } from "./RunCard.tsx";
 import { StartWatchForm } from "./StartWatchForm.tsx";
 
 type WatchRow = { kind: "watch"; watch: Watch };
@@ -13,13 +14,10 @@ type WatchRow = { kind: "watch"; watch: Watch };
 // The Done list changes seldom, so the Done page polls less often than the other pages.
 const DONE_REFRESH_MS = 30_000;
 
-// The watches that are not done, newest first.
+// The watches that are not done, newest first. The API picks the rows and their order.
 export function InProgressPage() {
   const client = useClient();
-  const state = usePolling(async (): Promise<WatchRow[]> => {
-    const watches = await client.watches.list();
-    return toWatchRows(watches.filter((w) => !w.doneAt));
-  }, REFRESH_MS);
+  const state = usePolling((): Promise<InProgressWatch[]> => client.inProgress.list(), REFRESH_MS);
   const navigate = useNavigate();
   // The chat of the new watch is on its page.
   const open = (watchId: string) => navigate(`/watches/${encodeURIComponent(watchId)}`);
@@ -32,9 +30,9 @@ export function InProgressPage() {
     >
       {(rows) => (
         <ul className="stack">
-          {rows.map((r) => (
-            <li key={r.watch.id}>
-              <WatchCard row={r} />
+          {rows.map((w) => (
+            <li key={w.id}>
+              <InProgressCard watch={w} />
             </li>
           ))}
         </ul>
@@ -107,8 +105,71 @@ export function DonePage() {
   );
 }
 
-function toWatchRows(watches: Watch[]): WatchRow[] {
-  return watches.map((watch) => ({ kind: "watch", watch }));
+const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
+
+// The first line of the prompt is the title of a watch without an issue title.
+function titleOf(watch: InProgressWatch): string {
+  if (watch.issueTitle) return watch.issueTitle;
+  const line = watch.prompt.trim().split("\n")[0];
+  return line || (watch.issue ? "Not synced from Linear yet" : "No prompt");
+}
+
+// What the watch is, what its newest run does, and what it waits for from the user.
+function InProgressCard({ watch }: { watch: InProgressWatch }) {
+  const run = watch.latestRun;
+  const name = watch.issue ?? "No issue";
+  return (
+    <article className="card" aria-label={`${name} watch`}>
+      <p className="card-meta">
+        <IssueLink issue={watch.issue} />
+        {watch.issueStatus && (
+          <span className="badge">
+            <span className="visually-hidden">Linear status </span>
+            {watch.issueStatus}
+          </span>
+        )}
+        {run && (
+          <>
+            <span>{run.kind ?? "from status"}</span>
+            <span className={`badge badge-${run.status}`}>
+              <span className="visually-hidden">Latest run </span>
+              {run.status}
+            </span>
+          </>
+        )}
+        {run && <RunHeartbeat run={run} />}
+      </p>
+      <h2 className="card-title">
+        <Link to={`/watches/${encodeURIComponent(watch.id)}`}>
+          <span className="visually-hidden">{name}:</span> {titleOf(watch)}
+        </Link>
+      </h2>
+      {run?.summary && <p className="summary">{run.summary}</p>}
+      <p className="card-meta">
+        <span>{plural(watch.runCount, "run", "runs")}</span>
+        <span>
+          Started <time dateTime={watch.createdAt}>{formatDate(watch.createdAt)}</time>
+        </span>
+        {watch.openQuestions > 0 && (
+          <span className="badge badge-waiting">{plural(watch.openQuestions, "open question", "open questions")}</span>
+        )}
+        {watch.unfiledExtractions > 0 && (
+          <span className="badge badge-unfiled">
+            {plural(watch.unfiledExtractions, "unfiled extraction", "unfiled extractions")}
+          </span>
+        )}
+        {watch.messageWaits && <span className="badge">message waits for the agent</span>}
+      </p>
+      {run?.status === "failed" && run.error && <p className="run-error">{run.error}</p>}
+      {watch.prUrl && (
+        <p className="run-links">
+          <a href={watch.prUrl} target="_blank" rel="noreferrer">
+            Pull request
+          </a>
+        </p>
+      )}
+    </article>
+  );
 }
 
 function WatchCard({ row: { watch } }: { row: WatchRow }) {

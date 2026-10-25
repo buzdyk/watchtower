@@ -20,7 +20,7 @@ import type { GitHubPort } from "./github.ts";
 import { createHints } from "./hints.ts";
 import type { JevPort } from "./jev.ts";
 import { HAND_BACK } from "./issue-tools.ts";
-import type { LinearPort } from "./linear.ts";
+import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import {
   chatReplyPrompt,
@@ -63,6 +63,11 @@ export type RunnerDeps = {
   jev?: JevPort;
   // The least time between two rounds of hints.
   hintMs?: number;
+  // The time after the first failed try to file an extraction. When it has passed, the next failed
+  // try reports the error to the API and stops. A lasting Linear error stops after the first try.
+  fileGiveUpMs?: number;
+  // The time in milliseconds, as Date.now gives it.
+  now?: () => number;
   log?: (message: string) => void;
 };
 
@@ -107,6 +112,8 @@ export function createRunner({
   syncMs = 60_000,
   jev,
   hintMs = 30_000,
+  fileGiveUpMs = 10 * 60_000,
+  now = Date.now,
   log = console.error,
 }: RunnerDeps) {
   const active = new Map<string, Promise<Outcome>>();
@@ -115,6 +122,8 @@ export function createRunner({
   const working = new Map<string, Promise<void>>();
   // Wakeup ID to the filing of its extraction. One filing for each wakeup at a time.
   const filing = new Map<string, Promise<void>>();
+  // Wakeup ID to the time of the first failed try to file its extraction.
+  const fileFailures = new Map<string, number>();
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
   const issueSync = createSync({ client, linear });
@@ -235,6 +244,47 @@ export function createRunner({
       await client.extractions.link(extraction.id, { issue: key });
     }
     await client.wakeups.ack(wakeup.id);
+    fileFailures.delete(wakeup.id);
+  }
+
+  // The next poll tries again. When fileGiveUpMs has passed since the first failed try, or on a
+  // lasting error, the API gets the error and ends the filing: the user can then file the extraction
+  // again or drop it. When the report fails, the next poll tries the filing and the report again.
+  async function fileFailed(wakeup: Wakeup, err: unknown): Promise<void> {
+    log(`file extraction ${wakeup.refId}: ${err}`);
+    const first = fileFailures.get(wakeup.id) ?? now();
+    fileFailures.set(wakeup.id, first);
+    if (!(err instanceof LinearLastingError) && now() - first < fileGiveUpMs) return;
+    // Linear can create the issue and then lose the response. A lasting error comes before Linear
+    // creates the issue, so only the other errors need the lookup.
+    if (!(err instanceof LinearLastingError) && (await linkFound(wakeup))) return;
+    try {
+      await client.extractions.fail(wakeup.refId, { wakeupId: wakeup.id, error: brief(masked(message(err), env)) });
+    } catch (e) {
+      // 409: the filing of the wakeup ended, and no poll gives the wakeup again.
+      if (e instanceof ApiRequestError && e.status === 409) fileFailures.delete(wakeup.id);
+      throw e;
+    }
+    fileFailures.delete(wakeup.id);
+  }
+
+  // Before the filing fails, a last lookup finds the issue that Linear created with the id of the
+  // extraction. The runner links it and acks the wakeup, so no issue stays in Linear without a link.
+  // False when Linear has no such issue. A failed lookup also gives false: the filing then fails, as a
+  // pending filing would try again for as long as Linear is down.
+  async function linkFound(wakeup: Wakeup): Promise<boolean> {
+    let key: string | null;
+    try {
+      key = await linear.findIssue(wakeup.refId);
+    } catch (err) {
+      log(`look up the issue of extraction ${wakeup.refId}: ${err}`);
+      return false;
+    }
+    if (!key) return false;
+    await client.extractions.link(wakeup.refId, { issue: key });
+    await client.wakeups.ack(wakeup.id);
+    fileFailures.delete(wakeup.id);
+    return true;
   }
 
   // Resumes the run of the wakeup with its Agent SDK session ID. A done or failed run runs again: the
@@ -468,11 +518,17 @@ export function createRunner({
   }
 
   async function poll(): Promise<void> {
-    for (const wakeup of await client.wakeups.pending()) {
+    const pending = await client.wakeups.pending();
+    // The API can end a filing and lose the response, so the runner does not know that it ended.
+    // A wakeup that is not pending and has no filing in progress needs no failure time.
+    const ids = new Set(pending.map((w) => w.id));
+    for (const id of fileFailures.keys()) if (!ids.has(id) && !filing.has(id)) fileFailures.delete(id);
+    for (const wakeup of pending) {
       if (wakeup.reason === "file-extraction") {
         if (filing.has(wakeup.id)) continue;
         const task = fileExtraction(wakeup)
-          .catch((err) => log(`file extraction ${wakeup.refId}: ${err}`))
+          .catch((err) => fileFailed(wakeup, err))
+          .catch((err) => log(`report the failed filing of extraction ${wakeup.refId}: ${err}`))
           .finally(() => filing.delete(wakeup.id));
         filing.set(wakeup.id, task);
         continue;
@@ -551,6 +607,17 @@ function assistantText(message: Extract<SDKMessage, { type: "assistant" }>): str
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+const BRIEF_MAX = 500;
+
+// The first line of the text that is not blank, with a maximum of BRIEF_MAX characters. A 5xx page
+// from a proxy can put a long HTML body into the error. The card and the status element show the
+// error, so it stays short.
+function brief(text: string): string {
+  const line = text.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
+  if (line === "") return "The filing failed with no error text.";
+  return line.length > BRIEF_MAX ? `${line.slice(0, BRIEF_MAX - 1)}…` : line;
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

@@ -16,7 +16,7 @@ const answer = (answeredBy: string) => ({
   answeredAt: "2026-10-20T11:00:00.000Z",
 });
 
-describe("inbox", () => {
+describe("events", () => {
   it("shows open questions first, then the other events newest first", async () => {
     const runs = [
       run({ id: "r1", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:00:00.000Z" }),
@@ -34,7 +34,7 @@ describe("inbox", () => {
       question({ id: "q1", createdAt: "2026-10-20T10:00:00.000Z" }),
       question({ id: "q2", runId: "r2", issue: "WT-7", question: "Which port?", status: "answered", answer: answer("user") }),
     ];
-    renderApp(fakeClient({ runs: async () => runs, all: async () => questions }));
+    renderApp(fakeClient({ runs: async () => runs, all: async () => questions }), "/inbox/events");
 
     const cards = await screen.findAllByRole("article");
     expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual([
@@ -56,7 +56,7 @@ describe("inbox", () => {
   it("shows a failed run with its error and an agent decision", async () => {
     const runs = [run({ status: "failed", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", error: "boom", updatedAt: "2026-10-20T12:00:00.000Z" })];
     const questions = [question({ status: "answered", answer: answer("agent") })];
-    renderApp(fakeClient({ runs: async () => runs, all: async () => questions }));
+    renderApp(fakeClient({ runs: async () => runs, all: async () => questions }), "/inbox/events");
     expect(await screen.findByRole("article", { name: "WT-12 Run failed: boom" })).toBeInTheDocument();
     const decided = screen.getByRole("article", { name: "WT-12 Agent decided: Which store holds agent messages?" });
     expect(within(decided).queryByText("needs answer")).not.toBeInTheDocument();
@@ -66,7 +66,7 @@ describe("inbox", () => {
   it("shows the pull request of a running run", async () => {
     const pr = "https://github.com/buzdyk/watchtower/pull/9";
     const runs = [run({ status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", prUrl: pr })];
-    renderApp(fakeClient({ runs: async () => runs }));
+    renderApp(fakeClient({ runs: async () => runs }), "/inbox/events");
     const opened = await screen.findByRole("article", { name: "WT-12 Pull request opened." });
     expect(within(opened).getByRole("link", { name: "Pull request" })).toHaveAttribute("href", pr);
   });
@@ -74,7 +74,7 @@ describe("inbox", () => {
   it("sends an open question without a run to the issue page, with no form in the inbox", async () => {
     const user = userEvent.setup();
     const orphan = question({ runId: "r-orphan" });
-    renderApp(fakeClient({ open: async () => [orphan], all: async () => [orphan] }));
+    renderApp(fakeClient({ open: async () => [orphan], all: async () => [orphan] }), "/inbox/events");
     const asked = await screen.findByRole("article", { name: "WT-12 Agent asks: Which store holds agent messages?" });
     expect(within(asked).getByText("needs answer")).toBeInTheDocument();
     expect(within(asked).queryByRole("button")).not.toBeInTheDocument();
@@ -88,14 +88,14 @@ describe("inbox", () => {
   });
 
   it("links an answered question without a run to the issue page", async () => {
-    renderApp(fakeClient({ all: async () => [question({ runId: null, status: "answered", answer: answer("user") })] }));
+    renderApp(fakeClient({ all: async () => [question({ runId: null, status: "answered", answer: answer("user") })] }), "/inbox/events");
     const answered = await screen.findByRole("article", { name: "WT-12 Answered: Which store holds agent messages?" });
     expect(within(answered).getByRole("link", { name: "Open issue page" })).toHaveAttribute("href", "/issues/WT-12");
   });
 
   it("puts the links at the bottom of each card", async () => {
     const pr = "https://github.com/buzdyk/watchtower/pull/9";
-    renderApp(fakeClient({ runs: async () => [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", prUrl: pr })] }));
+    renderApp(fakeClient({ runs: async () => [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", prUrl: pr })] }), "/inbox/events");
     const done = await screen.findByRole("article", { name: "WT-12 Run done." });
     const last = done.lastElementChild!;
     expect(within(last as HTMLElement).getAllByRole("link").map((l) => l.textContent)).toEqual(["Open chat", "Pull request"]);
@@ -109,7 +109,7 @@ describe("inbox", () => {
       getWatch: async () => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, runs: [r] }),
       all: async () => [question()],
     });
-    renderApp(client);
+    renderApp(client, "/inbox/events");
     const link = await screen.findByRole("link", { name: "Answer in the chat" });
     expect(link).toHaveAttribute("href", "/watches/w1");
     await user.click(link);
@@ -119,32 +119,61 @@ describe("inbox", () => {
 
   it("shows a run in a watch without an issue, with a link to its chat", async () => {
     const runs = [run({ issue: null, status: "done", updatedAt: "2026-10-20T12:00:00.000Z" })];
-    renderApp(fakeClient({ runs: async () => runs }));
+    renderApp(fakeClient({ runs: async () => runs }), "/inbox/events");
     const card = await screen.findByRole("article", { name: "No issue Run done." });
     expect(within(card).getByText("No issue")).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
   });
 
   it("shows a loading state, then the empty state", async () => {
-    renderApp(fakeClient());
+    renderApp(fakeClient(), "/inbox/events");
     expect(screen.getByRole("status")).toHaveTextContent("Loading");
     expect(await screen.findByText("Nothing happened yet.")).toBeInTheDocument();
   });
 
   it("shows the error state", async () => {
-    renderApp(fakeClient({ runs: () => Promise.reject(new Error("HTTP 500")) }));
+    renderApp(fakeClient({ runs: () => Promise.reject(new Error("HTTP 500")) }), "/inbox/events");
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: HTTP 500");
   });
 });
 
-describe("sightings in the inbox", () => {
-  it("shows the open sightings first, with the message box, the three actions and no hint", async () => {
+describe("questions", () => {
+  it("shows only the open questions, with a link to answer each", async () => {
+    const runs = [run({ id: "r1", status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", updatedAt: "2026-10-20T12:00:00.000Z" })];
+    const client = fakeClient({
+      runs: async () => runs,
+      open: async () => [question(), question({ id: "q2", runId: null, issue: "WT-7", question: "Which port?" })],
+      answered: async () => [question({ id: "q3", status: "answered", answer: answer("user") })],
+      sightings: async () => [sighting()],
+    });
+    renderApp(client, "/inbox/questions");
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
+    const cards = await screen.findAllByRole("article");
+    expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual([
+      "WT-12 Agent asks: Which store holds agent messages?",
+      "WT-7 Agent asks: Which port?",
+    ]);
+    expect(within(cards[0]!).getByText("needs answer")).toBeInTheDocument();
+    expect(within(cards[0]!).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(cards[1]!).getByRole("link", { name: "Answer on the issue page" })).toHaveAttribute("href", "/issues/WT-7");
+    expect(client.questions.list).toHaveBeenCalledWith({ status: "open" });
+  });
+
+  it("shows the empty state when no question is open", async () => {
+    renderApp(fakeClient({ answered: async () => [question({ status: "answered", answer: answer("user") })] }), "/inbox/questions");
+    expect(await screen.findByText("No open questions.")).toBeInTheDocument();
+  });
+});
+
+describe("routing", () => {
+  it("shows only the open sightings, with the message box, the three actions and no hint", async () => {
     const runs = [run({ status: "done", updatedAt: "2026-10-20T12:00:00.000Z" })];
-    const client = fakeClient({ sightings: async () => [sighting()], runs: async () => runs });
-    renderApp(client);
+    const client = fakeClient({ sightings: async () => [sighting()], runs: async () => runs, open: async () => [question()] });
+    renderApp(client, "/inbox/routing");
 
     const cards = await screen.findAllByRole("article");
-    expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual(["WT-30 New issue", "WT-12 Run done."]);
+    expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual(["WT-30 New issue"]);
     const card = cards[0]!;
     expect(within(card).getByText("needs decision")).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "WT-30" })).toHaveAttribute("href", "/issues/WT-30");
@@ -164,27 +193,27 @@ describe("sightings in the inbox", () => {
     ["Start scoping", "scoping", "watched"],
     ["Start dev run", "implementation", "watched"],
     ["Dismiss", "dismiss", "dismissed"],
-  ])("sends %s with the message and takes the sighting out of the inbox", async (label, action, status) => {
+  ])("sends %s with the message and takes the sighting out of the page", async (label, action, status) => {
     const user = userEvent.setup();
     const open = sighting();
     const client = fakeClient({
       sightings: async () => [open],
       decide: async () => sighting({ status: status as "watched" | "dismissed", message: "Look at the API." }),
     });
-    renderApp(client);
+    renderApp(client, "/inbox/routing");
 
     const card = await screen.findByRole("article", { name: "WT-30 New issue" });
     await user.type(within(card).getByRole("textbox", { name: "Message" }), "Look at the API.");
     await user.click(within(card).getByRole("button", { name: label }));
 
     expect(client.sightings.decide).toHaveBeenCalledWith("si1", { action, message: "Look at the API." });
-    expect(await screen.findByText("Nothing happened yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
   });
 
   it("sends no message when the box is empty", async () => {
     const user = userEvent.setup();
     const client = fakeClient({ sightings: async () => [sighting()], decide: async () => sighting({ status: "dismissed" }) });
-    renderApp(client);
+    renderApp(client, "/inbox/routing");
 
     await user.click(await screen.findByRole("button", { name: "Dismiss" }));
     expect(client.sightings.decide).toHaveBeenCalledWith("si1", { action: "dismiss", message: null });
@@ -196,7 +225,7 @@ describe("sightings in the inbox", () => {
       sightings: async () => [sighting()],
       decide: () => Promise.reject(new ApiRequestError(500, { error: "the store is locked" })),
     });
-    renderApp(client);
+    renderApp(client, "/inbox/routing");
 
     const card = await screen.findByRole("article", { name: "WT-30 New issue" });
     await user.click(within(card).getByRole("button", { name: "Start dev run" }));
@@ -213,17 +242,17 @@ describe("sightings in the inbox", () => {
       sightings: async () => [sighting()],
       decide: () => Promise.reject(new ApiRequestError(status, { error })),
     });
-    renderApp(client);
+    renderApp(client, "/inbox/routing");
 
     await user.click(await screen.findByRole("button", { name: "Start scoping" }));
-    expect(await screen.findByText("Nothing happened yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("names the action in flight and disables the card until the api answers", async () => {
     const user = userEvent.setup();
     const client = fakeClient({ sightings: async () => [sighting()], decide: () => new Promise(() => {}) });
-    renderApp(client);
+    renderApp(client, "/inbox/routing");
 
     const card = await screen.findByRole("article", { name: "WT-30 New issue" });
     await user.click(within(card).getByRole("button", { name: "Start dev run" }));
@@ -242,7 +271,7 @@ describe("sightings in the inbox", () => {
     [sightingHint({ pDev: 0.29, answer: "scoping" }), "scoping 0.29"],
     [sightingHint({ pDev: 0.57, answer: "scoping" }), "scoping 0.57"],
   ])("shows the Jev hint of the sighting with the answer and pDev, %#", async (hint, text) => {
-    renderApp(fakeClient({ sightings: async () => [sighting({ hint })] }));
+    renderApp(fakeClient({ sightings: async () => [sighting({ hint })] }), "/inbox/routing");
 
     const card = await screen.findByRole("article", { name: "WT-30 New issue" });
     const meta = card.firstElementChild as HTMLElement;
@@ -250,7 +279,7 @@ describe("sightings in the inbox", () => {
   });
 
   it("tells the cutoff in the text of the hint badge, not in a title tooltip", async () => {
-    renderApp(fakeClient({ sightings: async () => [sighting({ hint: sightingHint() })] }));
+    renderApp(fakeClient({ sightings: async () => [sighting({ hint: sightingHint() })] }), "/inbox/routing");
 
     const card = await screen.findByRole("article", { name: "WT-30 New issue" });
     const badge = card.querySelector(".sighting-hint");
@@ -260,7 +289,7 @@ describe("sightings in the inbox", () => {
   });
 
   it("shows no Jev hint when the sighting has no hint", async () => {
-    renderApp(fakeClient({ sightings: async () => [sighting({ hint: null })] }));
+    renderApp(fakeClient({ sightings: async () => [sighting({ hint: null })] }), "/inbox/routing");
 
     const card = await screen.findByRole("article", { name: "WT-30 New issue" });
     expect(card).not.toHaveTextContent("Jev hint");
@@ -268,7 +297,7 @@ describe("sightings in the inbox", () => {
   });
 
   it("shows only the issue key when the sighting has no issue title and status", async () => {
-    renderApp(fakeClient({ sightings: async () => [sighting({ issueTitle: null, issueStatus: null })] }));
+    renderApp(fakeClient({ sightings: async () => [sighting({ issueTitle: null, issueStatus: null })] }), "/inbox/routing");
 
     const card = await screen.findByRole("article", { name: "WT-30 New issue" });
     const meta = card.firstElementChild as HTMLElement;
@@ -278,7 +307,7 @@ describe("sightings in the inbox", () => {
   });
 
   it("names the actions with the issue key through the group of the card", async () => {
-    renderApp(fakeClient({ sightings: async () => [sighting()] }));
+    renderApp(fakeClient({ sightings: async () => [sighting()] }), "/inbox/routing");
 
     const group = await screen.findByRole("group", { name: "Decide on WT-30" });
     expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual([
@@ -294,14 +323,14 @@ describe("sightings in the inbox", () => {
       sightings: async () => [sighting(), sighting({ id: "si2", issue: "WT-31" })],
       decide: async (id) => sighting({ id, status: "dismissed" }),
     });
-    renderApp(client);
+    renderApp(client, "/inbox/routing");
 
     const first = await screen.findByRole("article", { name: "WT-30 New issue" });
     await user.click(within(first).getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(screen.getByRole("article", { name: "WT-31 New issue" })).toHaveFocus());
 
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
-    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Inbox" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Routing" })).toHaveFocus());
   });
 
   it("moves the focus to the same sighting again when a second decision picks it", async () => {
@@ -314,7 +343,7 @@ describe("sightings in the inbox", () => {
       ],
       decide: async (id) => sighting({ id, status: "dismissed" }),
     });
-    renderApp(client);
+    renderApp(client, "/inbox/routing");
 
     const first = await screen.findByRole("article", { name: "WT-30 New issue" });
     await user.click(within(first).getByRole("button", { name: "Dismiss" }));
@@ -335,7 +364,7 @@ describe("sightings in the inbox", () => {
       sightings: async () => [sighting(), sighting({ id: "si2", issue: "WT-31" })],
       decide: () => new Promise((resolve) => (answer = resolve)),
     });
-    renderApp(client);
+    renderApp(client, "/inbox/routing");
 
     const first = await screen.findByRole("article", { name: "WT-30 New issue" });
     await user.click(within(first).getByRole("button", { name: "Dismiss" }));
@@ -360,7 +389,7 @@ describe("sightings in the inbox", () => {
       sightings: async () => open,
       decide: () => new Promise((resolve) => (answer = resolve)),
     });
-    renderApp(client);
+    renderApp(client, "/inbox/routing");
 
     const first = await screen.findByRole("article", { name: "WT-30 New issue" });
     await user.click(within(first).getByRole("button", { name: "Dismiss" }));
@@ -387,7 +416,7 @@ describe("sightings in the inbox", () => {
       sightings: async () => open,
       decide: () => new Promise((resolve) => (answer = resolve)),
     });
-    renderApp(client);
+    renderApp(client, "/inbox/routing");
 
     const first = await screen.findByRole("article", { name: "WT-30 New issue" });
     await user.click(within(first).getByRole("button", { name: "Dismiss" }));

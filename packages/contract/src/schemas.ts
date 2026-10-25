@@ -348,6 +348,29 @@ export const UpsertIssues = z.array(UpsertIssue);
 // updatedAt. Null and no keys when no issue is stored.
 export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(IssueKey) });
 
+// --- In progress -------------------------------------------------------------
+
+// A row of the In progress list: a watch that is not done, and the facts that tell the user what it is
+// and what it waits for.
+export const InProgressWatch = Watch.extend({
+  // The title and the Linear status of the issue, from the synced issues. Null for a watch without an
+  // issue, or when the store has no row for the issue.
+  issueTitle: z.string().nullable(),
+  issueStatus: z.string().nullable(),
+  // The prompt of the first run. A watch without an issue has no other title.
+  prompt: z.string(),
+  runCount: z.number().int().nonnegative(),
+  // The newest run. Null for a watch with no run.
+  latestRun: Run.nullable(),
+  // The pull request of the newest run that has one.
+  prUrl: z.string().url().nullable(),
+  // The open questions of the runs of the watch.
+  openQuestions: z.number().int().nonnegative(),
+  unfiledExtractions: z.number().int().nonnegative(),
+  // True while a user message waits for the agent.
+  messageWaits: z.boolean(),
+});
+
 // --- Done --------------------------------------------------------------------
 
 // A row of the Done list: a done watch, or a closed issue that has no watch. An issue row has only
@@ -385,6 +408,9 @@ export const Extraction = z.object({
   // True when the user filed the extraction and the runner has not linked the Linear issue yet.
   // The API gets it from the file-extraction wakeups. The status stays "unfiled".
   filing: z.boolean(),
+  // Why the last filing failed for good. The extraction is then unfiled and not filing, so the user can
+  // file it again or drop it. Null when no filing failed, or after File, Drop or the link.
+  error: z.string().nullable(),
 });
 
 // The API finds the watch from the run.
@@ -408,6 +434,10 @@ export const FileExtraction = z
 
 // The Linear issue that was created for the extraction.
 export const LinkExtraction = z.object({ issue: IssueKey });
+
+// The runner stopped the filing: the error does not go away, or the filing failed for too long.
+// wakeupId: the file-extraction wakeup of the filing that failed.
+export const FailExtraction = z.object({ wakeupId: Id, error: z.string().trim().min(1) });
 
 // --- Sighting hints ----------------------------------------------------------
 
@@ -598,6 +628,7 @@ export type WakeupReason = z.infer<typeof WakeupReason>;
 export type Watch = z.infer<typeof Watch>;
 export type CreateWatch = z.input<typeof CreateWatch>;
 export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
+export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type StartedWatch = z.infer<typeof StartedWatch>;
 export type Run = z.infer<typeof Run>;
 export type RunKind = z.infer<typeof RunKind>;
@@ -617,6 +648,7 @@ export type ExtractionStatus = z.infer<typeof ExtractionStatus>;
 export type RecordExtraction = z.input<typeof RecordExtraction>;
 export type FileExtraction = z.input<typeof FileExtraction>;
 export type LinkExtraction = z.input<typeof LinkExtraction>;
+export type FailExtraction = z.input<typeof FailExtraction>;
 export type SightingStatus = z.infer<typeof SightingStatus>;
 export type Sighting = z.infer<typeof Sighting>;
 export type SightingAction = z.infer<typeof SightingAction>;

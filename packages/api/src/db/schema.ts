@@ -219,6 +219,8 @@ export const extractions = sqliteTable(
     team: text("team").$type<Team>().notNull(),
     status: text("status").$type<ExtractionStatus>().notNull(),
     issue: text("issue"),
+    // Why the last filing failed for good.
+    error: text("error"),
     // The agent tool call that made the row.
     toolCallId: text("tool_call_id"),
     createdAt: text("created_at").notNull(),

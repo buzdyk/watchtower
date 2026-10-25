@@ -1,5 +1,23 @@
-import { LinearClient, LinearGraphQLClient } from "@linear/sdk";
+import {
+  AuthenticationLinearError,
+  ForbiddenLinearError,
+  InvalidInputLinearError,
+  LinearClient,
+  LinearGraphQLClient,
+} from "@linear/sdk";
 import { Team, type UpsertIssue } from "@watchtower/contract";
+
+// An error that a retry does not fix: the token has no access, Linear rejects the input or has no
+// team or status for it, or the issue with the id is deleted.
+export class LinearLastingError extends Error {}
+
+// The SDK gives AuthenticationLinearError to each 4xx without a GraphQL error, other than 403 and 429.
+// A proxy can send such a 4xx, for example a 408, and a retry can fix it. So that class is lasting only
+// with a GraphQL error from Linear or a 401.
+const lasting = (err: unknown) =>
+  (err instanceof AuthenticationLinearError && (err.errors?.[0] !== undefined || err.status === 401)) ||
+  err instanceof ForbiddenLinearError ||
+  err instanceof InvalidInputLinearError;
 
 export type LinearIssue = {
   key: string;
@@ -49,8 +67,11 @@ export type LinearPort = {
   setDescription: (key: string, markdown: string) => Promise<void>;
   // Creates the issue in the workflow state of the team with this name. Returns the key of the issue.
   // When Linear has an issue with the id, returns its key and creates no issue.
-  // When that issue is deleted, throws.
+  // Throws LinearLastingError when a retry does not fix the error, for example when that issue is deleted.
   createIssue: (input: CreateIssueInput) => Promise<string>;
+  // The key of the issue with the id, also when it is archived. Null when Linear has no issue with the
+  // id, or that issue is deleted.
+  findIssue: (id: string) => Promise<string | null>;
 };
 
 // One query for each page. The lazy fields of the SDK models would make a request for each issue.
@@ -94,6 +115,17 @@ type CreateLookupData = {
   issues: { nodes: { identifier: string; trashed: boolean | null }[] };
   teams: { nodes: { id: string; states: { nodes: { id: string }[] } }[] };
 };
+
+// The issue with the id.
+const FIND_QUERY = `
+  query WatchtowerFind($issue: IssueFilter!) {
+    issues(filter: $issue, first: 1, includeArchived: true) {
+      nodes { identifier trashed }
+    }
+  }
+`;
+
+type FindData = { issues: CreateLookupData["issues"] };
 
 // One request. The SDK createIssue gets the created issue with a second, lazy request.
 const ISSUE_CREATE_MUTATION = `
@@ -207,7 +239,8 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
     try {
       return (await client.rawRequest<T, Record<string, unknown>>(query, variables)).data;
     } catch (err) {
-      throw new Error(`Linear could not ${what}: ${err instanceof Error ? err.message : err}`);
+      const text = `Linear could not ${what}: ${err instanceof Error ? err.message : err}`;
+      throw lasting(err) ? new LinearLastingError(text) : new Error(text);
     }
   }
 
@@ -286,23 +319,30 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       );
       if (!found) throw new Error(`Linear sent no answer for the issue "${title}".`);
       const existing = found.issues.nodes[0];
-      // The lookup gets archived issues too, so it can find a deleted one. Then the filing stays
-      // pending: Linear does not create a second issue with the id.
+      // The lookup gets archived issues too, so it can find a deleted one. Linear does not create a
+      // second issue with the id. The filing then fails: the user can drop the extraction.
       if (existing?.trashed) {
-        throw new Error(
+        throw new LinearLastingError(
           `Linear could not create the issue "${title}": ${existing.identifier} has this id and is deleted.`,
         );
       }
       if (existing) return existing.identifier;
       const team = found.teams.nodes[0];
-      if (!team) throw new Error(`Linear has no team ${teamKey}.`);
+      if (!team) throw new LinearLastingError(`Linear has no team ${teamKey}.`);
       const state = team.states.nodes[0];
-      if (!state) throw new Error(`Linear team ${teamKey} has no status "${status}".`);
+      if (!state) throw new LinearLastingError(`Linear team ${teamKey} has no status "${status}".`);
       const input = { id, teamId: team.id, title, description, stateId: state.id };
       const res = await request<IssueCreateData>(ISSUE_CREATE_MUTATION, { input }, `create the issue "${title}"`);
       const created = res?.issueCreate.success ? res.issueCreate.issue : null;
       if (!created) throw new Error(`Linear did not create the issue "${title}" in ${teamKey}.`);
       return created.identifier;
+    },
+
+    async findIssue(id) {
+      const data = await request<FindData>(FIND_QUERY, { issue: { id: { eq: id } } }, `look up the issue ${id}`);
+      if (!data) throw new Error(`Linear sent no answer for the issue ${id}.`);
+      const found = data.issues.nodes[0];
+      return found && !found.trashed ? found.identifier : null;
     },
   };
 }

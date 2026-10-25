@@ -129,6 +129,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Links the Linear issue. The extraction is then filed.
       link: (extractionId: string, input: s.LinkExtraction) =>
         call("POST", `/extractions/${id(extractionId)}/link`, s.Extraction, input),
+      // Stores the error and ends the filing of the wakeup. The user can then file the extraction again
+      // or drop it.
+      fail: (extractionId: string, input: s.FailExtraction) =>
+        call("POST", `/extractions/${id(extractionId)}/fail`, s.Extraction, input),
     },
     runs: {
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),
@@ -151,6 +155,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       list: (params: { status?: string } = {}) => call("GET", `/issues${query(params)}`, z.array(s.Issue)),
       // Only the cursor of the sync, so that the runner does not get every row on each sync.
       cursor: () => call("GET", "/issues/cursor", s.IssueCursor),
+    },
+    inProgress: {
+      // The watches that are not done, newest first, with the facts that the list shows.
+      list: () => call("GET", "/in-progress", z.array(s.InProgressWatch)),
     },
     done: {
       // The done watches and the closed issues without a watch, newest first. At most limit rows.
