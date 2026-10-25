@@ -605,7 +605,7 @@ describe("scoping runs", () => {
     expect(prompt).toContain("docs/adrs/");
     expect(prompt).toContain("call ask_question");
     expect(prompt).toContain("Call save_draft for each document");
-    expect(prompt).toContain("A save does not end the session.");
+    expect(prompt).toContain("A save does not end the run.");
     expect(prompt).toContain(
       'New work inside the epic is a proposed child: call save_draft with action "create" and a ref "new-<slug>".',
     );
@@ -682,7 +682,7 @@ describe("scoping runs", () => {
       "If an open question is a narrow pick that does not change what gets built, put it under Open in the spec.",
     );
     expect(prompt).toContain(
-      "If an open question changes what gets built, do not decide it in the draft. End the session, and name the open questions that stop the spec.",
+      "If an open question changes what gets built, do not decide it in the draft. End the run, and name the open questions that stop the spec.",
     );
     expect(prompt).toContain(["- Question: Which port?", "  Option a: SQLite", "  Option b: Postgres"].join("\n"));
     expect(prompt).not.toContain("Asked by a run?");
