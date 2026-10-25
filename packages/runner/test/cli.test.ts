@@ -45,4 +45,8 @@ describe("cli run", () => {
       { issue: "WT-1", prompt: "", kind: "implementation" },
     ]);
   }, 20_000);
+
+  it("starts a handoff run with --kind handoff", async () => {
+    expect(await cli(["run", "WT-1", "--kind", "handoff"])).toEqual([{ issue: "WT-1", prompt: "", kind: "handoff" }]);
+  }, 20_000);
 });

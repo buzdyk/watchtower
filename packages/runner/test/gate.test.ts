@@ -146,3 +146,72 @@ describe("pushGate hook", () => {
     expect(await call("Bash", { command: "git status" })).toEqual({});
   });
 });
+
+describe("push gate: handoff run", () => {
+  const ctx = { worktree, handoff: { pr: 12 } };
+  const bash = (command: string) => checkToolUse("Bash", { command }, ctx);
+
+  it.each([
+    ["git push", "push_branch"],
+    ["git push --force origin HEAD", "push_branch"],
+    ["bash -c 'git push'", "push_branch"],
+    ["gh pr ready 12", "update_pr with ready: true"],
+    ["gh pr edit 12 --body x", "update_pr with the body"],
+    ["gh api -X PATCH repos/o/r/pulls/12 -F body=@b.md", "update_pr"],
+  ])("denies %s and names %s", (command, tool) => {
+    expect(bash(command)).toEqual({ allow: false, reason: expect.stringContaining(tool) });
+  });
+
+  it.each(["gh pr merge 12", "gh pr close 12", "gh pr create --draft"])("denies %s: nothing merges, closes or opens", (command) => {
+    expect(bash(command)).toEqual({ allow: false, reason: expect.stringContaining("open PR #12") });
+  });
+
+  it.each(["git commit -m fix", "gh pr view 12", "gh api repos/o/r/pulls/12"])("allows %s", (command) => {
+    expect(bash(command)).toEqual({ allow: true });
+  });
+
+  it.each(["save_document", "create_attachment_from_upload", "prepare_attachment_upload", "save_comment"])(
+    "denies the Linear write %s and names the runner tools",
+    (name) => {
+      const decision = checkToolUse(`mcp__linear__${name}`, {}, ctx);
+      expect(decision).toEqual({ allow: false, reason: expect.stringContaining("upload_proof") });
+      expect(decision).toEqual({ allow: false, reason: expect.stringContaining("save_proof_document") });
+    },
+  );
+
+  it("denies the same calls for a subagent", () => {
+    expect(checkToolUse("Bash", { command: "git push" }, { ...ctx, subagent: true })).toEqual({
+      allow: false,
+      reason: expect.stringContaining("push_branch"),
+    });
+  });
+});
+
+describe("push gate: subagents", () => {
+  it.each(["ask_question", "hand_back"])("denies %s to a subagent and tells it to stop with QUESTIONS", (name) => {
+    const decision = checkToolUse(`mcp__watchtower__${name}`, {}, { worktree, handoff: { pr: 12 }, subagent: true });
+    expect(decision).toEqual({ allow: false, reason: expect.stringContaining("QUESTIONS — PR #12 <step>") });
+  });
+
+  it.each(["ask_question", "hand_back", "record_decision", "push_branch"])("allows %s to the main agent", (name) => {
+    expect(checkToolUse(`mcp__watchtower__${name}`, {}, { worktree, handoff: { pr: 12 } })).toEqual({ allow: true });
+  });
+
+  it("allows record_decision and push_branch to a subagent", () => {
+    for (const name of ["record_decision", "push_branch", "record_extraction"]) {
+      expect(checkToolUse(`mcp__watchtower__${name}`, {}, { worktree, subagent: true })).toEqual({ allow: true });
+    }
+  });
+
+  it("reads agent_id from the hook input", async () => {
+    const hook = pushGate(worktree, { handoff: { pr: 12 } }) as HookCallback;
+    const call = (agent_id?: string) =>
+      hook(
+        { hook_event_name: "PreToolUse", tool_name: "mcp__watchtower__ask_question", tool_input: {}, agent_id } as never,
+        "t1",
+        { signal: new AbortController().signal },
+      );
+    expect(await call("agent-1")).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    expect(await call()).toEqual({});
+  });
+});

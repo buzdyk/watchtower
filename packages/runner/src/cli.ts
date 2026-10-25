@@ -9,7 +9,7 @@ import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
   cli serve [--max-runs 2]
-  cli run [WT-12] [--kind scoping|implementation] [--prompt "text"]`;
+  cli run [WT-12] [--kind scoping|implementation|handoff] [--prompt "text"]`;
 
 const client = createClient({
   baseUrl: process.env.WATCHTOWER_API_URL ?? "http://localhost:8100",

@@ -42,8 +42,10 @@ export function prTitle(key: string, title: string): string {
   return `${key}: ${rest}`;
 }
 
-// The tools of an implementation run: open the draft PR, comment, and hand back.
-export function createIssueTools(ctx: IssueToolContext, run: Run) {
+// The tools of an implementation run: open the draft PR, comment, and hand back. With `inReview`, the PR
+// is open and the issue stays In Review, so the tools leave out open_pr and hand_back. WT-193 tracks a
+// hand-back for a handoff run.
+export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = false }: { inReview?: boolean } = {}) {
   const { client, issue, run: r, linear, github, base } = ctx;
   let handedBack = false;
   // The result of the last open_pr call of this turn: the PR URL, or the error of the tool.
@@ -112,7 +114,8 @@ export function createIssueTools(ctx: IssueToolContext, run: Run) {
     ),
   );
 
-  return { tools, handedBack: () => handedBack, pr: () => pr };
+  const kept = inReview ? tools.filter((t) => t.name !== "open_pr" && t.name !== HAND_BACK) : tools;
+  return { tools: kept, handedBack: () => handedBack, pr: () => pr };
 }
 
 function errorText(result: CallToolResult): string {
