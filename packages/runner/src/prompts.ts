@@ -8,9 +8,9 @@ const RECORD_BAR =
 const EXTRACTION_LINE = [
   "When you find work that has no ticket, call record_extraction for each piece. The user files it to Linear later.",
   'When a skill says "file an issue", call record_extraction. Do not create a Linear issue.',
+  "If record_extraction fails, write the work in your reply.",
 ].join("\n");
 
-// A finding that the agent leaves open goes on the watch, where the user files it or drops it.
 const OPEN_FINDING_LINE =
   "A finding of a grill or a review that you do not fix is an extraction: call record_extraction for it. Do not put it only in the PR body.";
 

@@ -21,6 +21,12 @@ describe("record_extraction in the prompts", () => {
     }
   });
 
+  it("tells each session to write the work in its reply when record_extraction fails", () => {
+    for (const append of [systemAppend(false, true), systemAppend(true, true), systemAppend(false, false)]) {
+      expect(append).toMatch(/^If record_extraction fails, write the work in your reply\.$/m);
+    }
+  });
+
   it("tells the implementation to record each finding that it leaves open, not only in the PR body", () => {
     const prompt = issuePrompt("implementation", issue());
     expect(prompt).toMatch(
