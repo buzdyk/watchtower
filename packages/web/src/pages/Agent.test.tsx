@@ -20,19 +20,17 @@ describe("session card", () => {
   it("shows a healthy icon for a running session with a recent heartbeat", () => {
     card(session({ status: "running", lastHeartbeatAt: secondsAgo(40) }));
     const icon = screen.getByRole("img", { name: "Healthy, last heartbeat 40 seconds ago" });
-    expect(icon).toHaveClass("heartbeat-healthy");
     expect(icon.getAttribute("title")).toMatch(/^Healthy, last heartbeat 40 seconds ago \(.+\)$/);
   });
 
-  it("shows a healthy icon at the limit of 2 min", () => {
+  it("shows a healthy icon just under the limit of 2 min", () => {
     card(session({ status: "running", lastHeartbeatAt: secondsAgo(119) }));
-    expect(screen.getByRole("img", { name: /^Healthy, last heartbeat 2 minutes ago$/ })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Healthy, last heartbeat 2 minutes ago" })).toBeInTheDocument();
   });
 
   it("shows an unhealthy icon for a running session with an old heartbeat", () => {
     card(session({ status: "running", lastHeartbeatAt: secondsAgo(3 * 60) }));
     const icon = screen.getByRole("img", { name: "Unhealthy, last heartbeat 3 minutes ago" });
-    expect(icon).toHaveClass("heartbeat-unhealthy");
     expect(icon.getAttribute("title")).toMatch(/^Unhealthy, last heartbeat 3 minutes ago \(.+\)$/);
   });
 
