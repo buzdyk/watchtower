@@ -5,6 +5,8 @@ The names of Watch Tower. A change that adds or changes a name updates this tabl
 | Name | Meaning |
 | -- | -- |
 | Sighting | An issue on the Routing page of the inbox that waits for a decision. The user dismisses it or starts a watch from it. |
+| Dashboard | The start page of the web app. It shows the number of open sightings and open questions, and links to each inbox page. |
+| Inbox | Three pages in the nav. Routing: the open sightings that wait for a decision. Questions: the open agent questions. Events: the feed of runs and questions. |
 | Hint | Jev's answer on an open sighting: dev or scoping, with P(dev). Dev only when P(dev) is 0.9 or more. Advice only: the user decides. |
 | Watch | All the work on one topic or ticket: chat, runs, extractions, an optional linked issue. The user marks it done. |
 | Run | One agent run inside a watch. A watch can have several, for example a scoping run and then a dev run. |
