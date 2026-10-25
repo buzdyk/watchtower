@@ -32,7 +32,7 @@ import {
   watchScopingPrompt,
   withUserMessage,
 } from "./prompts.ts";
-import { masked, sessionEnv } from "./session-env.ts";
+import { masked, secretValues, sessionEnv } from "./session-env.ts";
 import { createSync } from "./sync.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
 import type { WorktreePort } from "./worktree.ts";
@@ -96,6 +96,16 @@ const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 // A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
 const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
+// The subagents of a handoff run load the same skills. A subagent without a type is a general-purpose
+// agent. It gets the tools of the main agent.
+const HANDOFF_AGENTS: Options["agents"] = {
+  "general-purpose": {
+    description: "A subagent of a handoff run. It does one step of /handoff-pr and reports back.",
+    prompt:
+      "You are a subagent of a handoff run in Watch Tower. Do the task that the main agent gives you, and report back to it.",
+    skills: HANDOFF_SKILLS,
+  },
+};
 
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",
@@ -414,7 +424,6 @@ export function createRunner({
     failed?: { error: string | null },
   ): Promise<{ outcome: Outcome; error: string | null; asked: boolean }> {
     const scoping = r.kind === "scoping";
-    // A handoff run without a PR gets no handoff tools. The runner sets the PR when it starts the run.
     const handoff = r.kind === "handoff" && r.prUrl ? { prUrl: r.prUrl, pr: prNumber(r.prUrl) } : undefined;
     const tools = toolset({
       client,
@@ -422,7 +431,7 @@ export function createRunner({
       issue: r.issue,
       linear,
       work: workFor(r),
-      ...(handoff ? { handoff: { prUrl: handoff.prUrl } } : {}),
+      ...(handoff ? { handoff: { prUrl: handoff.prUrl, secrets: secretValues(env) } } : {}),
       mask: (text) => masked(text, env),
       // A scoping run in a watch without an issue has no draft. Each query call is a new turn.
       ...(scoping && r.issue ? { scoping: { turn: randomUUID() } } : {}),
@@ -443,6 +452,14 @@ export function createRunner({
     let sdkSessionId = r.sdkSessionId;
     let error: string | null = null;
     try {
+      if (r.kind === "handoff") {
+        const missing = await handoffPrMissing(r, cwd, Boolean(resumeId));
+        if (missing) {
+          // The agent does not start. The ack ends the wakeup, so the run does not resume again.
+          await onStart?.();
+          throw new TurnError(missing);
+        }
+      }
       // A handoff run writes to its worktree as an implementation run does.
       const implementing = r.kind === "implementation" || r.kind === "handoff";
       const writeTools = r.kind === "handoff" ? HANDOFF_TOOLS : IMPLEMENTATION_TOOLS;
@@ -477,8 +494,8 @@ export function createRunner({
               allowDangerouslySkipPermissions: true,
             }
           : {}),
-        // Only the skills that /handoff-pr uses.
-        ...(r.kind === "handoff" ? { skills: HANDOFF_SKILLS } : {}),
+        // The main agent and each subagent load only the skills that /handoff-pr uses.
+        ...(r.kind === "handoff" ? { skills: HANDOFF_SKILLS, agents: HANDOFF_AGENTS } : {}),
         // A scoping agent reads the repo and writes only to Watch Tower.
         ...(scoping ? { tools: BASE_TOOLS } : {}),
         systemPrompt: {
@@ -515,7 +532,8 @@ export function createRunner({
         }
       }
     } catch (err) {
-      error = abortController.signal.aborted ? "The runner stopped before the run ended." : masked(String(err), env);
+      if (abortController.signal.aborted) error = "The runner stopped before the run ended.";
+      else error = masked(err instanceof TurnError ? err.message : String(err), env);
     } finally {
       clearInterval(beat);
       controllers.delete(abortController);
@@ -534,8 +552,9 @@ export function createRunner({
       return { outcome: "waiting", error: null, asked: false };
     }
     // The chat turn did not fix the failed run: it opened no PR and did not hand back. A failed open_pr
-    // call gives its own error below.
-    if (failed && r.kind === "implementation" && !tools.handedBack() && !tools.pr()) {
+    // call gives its own error below. A chat turn does not fix a failed handoff run.
+    const fixed = r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null);
+    if (failed && (r.kind === "implementation" || r.kind === "handoff") && !fixed) {
       return { outcome: "failed", error: failed.error, asked: false };
     }
     // An implementation run ends with a PR or a hand back. An earlier turn can have opened the PR.
@@ -548,6 +567,22 @@ export function createRunner({
         .catch((err) => log(`complete draft ${r.issue}: ${err}`));
     }
     return { outcome: "done", error: null, asked: false };
+  }
+
+  // Null when the handoff run can start its agent: it has a PR, and on a resume the PR is still the open
+  // PR of the branch. Else the reason that the run fails.
+  async function handoffPrMissing(r: Run, cwd: string, resuming: boolean): Promise<string | null> {
+    if (!r.prUrl || !r.branch) return "A handoff run has no PR.";
+    if (!resuming) return null;
+    let open: string | null;
+    try {
+      open = await github.findOpenPr({ cwd, branch: r.branch });
+    } catch (err) {
+      return message(err);
+    }
+    if (!open) return `${r.branch} has no open PR.`;
+    if (open !== r.prUrl) return `The open PR of ${r.branch} changed from ${r.prUrl} to ${open}. Start a new handoff run.`;
+    return null;
   }
 
   // Null when the run has a PR. Else the error of the last open_pr call, or that the agent ended without a PR.
@@ -688,3 +723,6 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
     }
   });
 }
+
+// The reason that a turn ends before its agent starts. Its message is the error of the run.
+class TurnError extends Error {}
