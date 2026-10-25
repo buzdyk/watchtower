@@ -33,12 +33,16 @@ trap cleanup EXIT
 # The checkout of the test can be a worktree. m runs as the primary checkout unless WORKTREE=1.
 m() {
   make --no-print-directory DATA="$tmp" WATCHTOWER_API_URL="http://localhost:$port" WORKTREE= \
-    RUNNER="sh test/stub-runner.sh ${STUB:-}" STOP_TIMEOUT=1 "$@"
+    RUNNER="sh test/stub-runner.sh $tmp ${STUB:-}" STOP_TIMEOUT=1 "$@"
 }
 check() {
   if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
 }
 alive() { kill -0 "$1" 2>/dev/null; }
+# The stub runners of this test run only: other checkouts and other runs of this test have other markers.
+stubs() { pgrep -f "^sh test/stub-runner.sh $tmp( |$)" | wc -l; }
+# Waits up to 3 s for a line in the runner log.
+logged() { for _ in $(seq 30); do grep -q "$1" "$tmp/runner.log" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
 session_count() { pgrep -s "$1" | wc -l; }
 sleep 0.5
 
@@ -56,10 +60,10 @@ check "a run without a kind shows from status" '[[ $out == *"r-3 WT-3 from statu
 check "a restart lists no run that is not running" '[[ $out != *"r-4"* ]]'
 check "a restart stops the old session, child too" '[ "$(session_count "$first")" -eq 0 ]'
 check "a restart starts one new runner" 'alive "$second" && [ "$second" != "$first" ]'
-check "one runner from this pid file" '[ "$(pgrep -f "^sh test/stub-runner.sh" | wc -l)" -eq 1 ]'
+check "one runner from this pid file" '[ "$(stubs)" -eq 1 ]'
 
 m runner >/dev/null; m runner >/dev/null
-check "repeated restarts leave one runner" '[ "$(pgrep -f "^sh test/stub-runner.sh" | wc -l)" -eq 1 ]'
+check "repeated restarts leave one runner" '[ "$(stubs)" -eq 1 ]'
 
 out=$(m status 2>/dev/null)
 check "status shows the pid" '[[ $out == *"runner: $(cat "$tmp/runner.pid")"* ]]'
@@ -75,7 +79,7 @@ out=$(STUB=ignore-term m runner)
 check "a runner that ignores SIGTERM gets SIGKILL" '[[ $out == *SIGKILL* ]] && [ "$(session_count "$stubborn")" -eq 0 ]'
 
 m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
-check "stop removes the pid file and the runner" '[ ! -e "$tmp/runner.pid" ] && [ "$(pgrep -f "^sh test/stub-runner.sh" | wc -l)" -eq 0 ]'
+check "stop removes the pid file and the runner" '[ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ]'
 
 out=$(m status 2>/dev/null)
 check "status without a runner says not running" '[[ $out == *"runner: not running"* ]]'
@@ -86,7 +90,7 @@ m runner >/dev/null
 old=$(cat "$tmp/runner.pid")
 m COMPOSE="sh $tmp/compose" up >/dev/null
 check "up stops the runner before compose starts" '[ "$(cat "$tmp/calls")" = "compose without runner" ]'
-check "up starts one new runner after compose" '! alive "$old" && alive "$(cat "$tmp/runner.pid")" && [ "$(pgrep -f "^sh test/stub-runner.sh" | wc -l)" -eq 1 ]'
+check "up starts one new runner after compose" '! alive "$old" && alive "$(cat "$tmp/runner.pid")" && [ "$(stubs)" -eq 1 ]'
 
 printf 'COMPOSE_PROJECT_NAME=wt-test\nWATCHTOWER_API_PORT=10100\n' > "$tmp/env"
 out=$(COMPOSE_PROJECT_NAME=primary WATCHTOWER_API_PORT=8100 make -n up ENV_FILE="$tmp/env" 2>/dev/null)
@@ -109,7 +113,7 @@ check "a git worktree is a worktree" '[ "$(detect "$tmp/repo-wt")" = "[1]" ]'
 w() {
   printf 'WATCHTOWER_API_PORT=%s\n' "$port" > "$tmp/wt-env"
   WATCHTOWER_API_URL=http://localhost:8100 make --no-print-directory DATA="$tmp" ENV_FILE="$tmp/wt-env" \
-    WORKTREE=1 COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh" STOP_TIMEOUT=1 "$@"
+    WORKTREE=1 COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh $tmp" STOP_TIMEOUT=1 "$@"
 }
 out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE=1 print <<<'print: ; @echo $$WATCHTOWER_API_URL')
 check "in a worktree, the URL of the worktree wins over the shell" '[ "$out" = "http://localhost:10100" ]'
@@ -118,13 +122,13 @@ m runner >/dev/null
 old=$(cat "$tmp/runner.pid")
 out=$(w up)
 check "up in a worktree stops the runner" '! alive "$old" && [ ! -e "$tmp/runner.pid" ]'
-check "up in a worktree runs compose and starts no runner" '[ "$(tail -n 1 "$tmp/calls")" = "compose without runner" ] && [ "$(pgrep -f "^sh test/stub-runner.sh" | wc -l)" -eq 0 ]'
+check "up in a worktree runs compose and starts no runner" '[ "$(tail -n 1 "$tmp/calls")" = "compose without runner" ] && [ "$(stubs)" -eq 0 ]'
 check "up in a worktree says no runner started and names the flag" '[[ $out == *"runner: not started"* && $out == *WORKTREE_RUNNER=1* ]]'
 
 : > "$tmp/runner.log"
 out=$(w up WORKTREE_RUNNER=1)
-sleep 0.3
-check "up WORKTREE_RUNNER=1 in a worktree starts a runner" 'alive "$(cat "$tmp/runner.pid")" && [ "$(pgrep -f "^sh test/stub-runner.sh" | wc -l)" -eq 1 ]'
+logged "^stub runner "
+check "up WORKTREE_RUNNER=1 in a worktree starts a runner" 'alive "$(cat "$tmp/runner.pid")" && [ "$(stubs)" -eq 1 ]'
 check "the runner of a worktree uses the api of the worktree" 'grep -q "api http://localhost:$port$" "$tmp/runner.log"'
 
 old=$(cat "$tmp/runner.pid")
@@ -133,7 +137,7 @@ check "down in a worktree stops the runner" '! alive "$old" && [ ! -e "$tmp/runn
 
 : > "$tmp/runner.log"
 w runner >/dev/null
-sleep 0.3
+logged "^stub runner "
 check "runner in a worktree starts a runner" 'alive "$(cat "$tmp/runner.pid")"'
 check "runner in a worktree uses the api of the worktree" 'grep -q "api http://localhost:$port$" "$tmp/runner.log"'
 
