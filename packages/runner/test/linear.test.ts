@@ -190,7 +190,23 @@ describe("createIssue", () => {
   });
 
   it.each([
-    ["a token that Linear does not know", 401, {}],
+    [
+      "a token that Linear does not know",
+      401,
+      {
+        errors: [
+          {
+            message: "Authentication required, not authenticated",
+            extensions: {
+              type: "authentication error",
+              code: "AUTHENTICATION_ERROR",
+              userPresentableMessage: "You need to authenticate to access this operation.",
+            },
+          },
+        ],
+      },
+    ],
+    ["a 401 without a body", 401, {}],
     [
       "an authentication error",
       200,
@@ -207,6 +223,16 @@ describe("createIssue", () => {
     const err = await createLinear("lin_api_test").createIssue(input).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(LinearLastingError);
     expect(err).toHaveProperty("message", expect.stringContaining("Linear could not look up the issue"));
+  });
+
+  it("throws an error that is not lasting for a 408 from a proxy", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("Request Timeout", { status: 408, headers: { "Content-Type": "text/plain" } })),
+    );
+    const err = await createLinear("lin_api_test").createIssue(input).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(LinearLastingError);
   });
 
   it("throws an error that is not lasting when Linear is rate limited or down", async () => {

@@ -11,8 +11,13 @@ import { Team, type UpsertIssue } from "@watchtower/contract";
 // team or status for it.
 export class LinearLastingError extends Error {}
 
+// The SDK gives AuthenticationLinearError to each 4xx without a GraphQL error, other than 403 and 429.
+// A proxy can send such a 4xx, for example a 408, and a retry can fix it. So that class is lasting only
+// with a GraphQL error from Linear or a 401.
 const lasting = (err: unknown) =>
-  err instanceof AuthenticationLinearError || err instanceof ForbiddenLinearError || err instanceof InvalidInputLinearError;
+  (err instanceof AuthenticationLinearError && (err.errors?.[0] !== undefined || err.status === 401)) ||
+  err instanceof ForbiddenLinearError ||
+  err instanceof InvalidInputLinearError;
 
 export type LinearIssue = {
   key: string;
