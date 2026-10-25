@@ -62,6 +62,15 @@ describe("createGitHub", () => {
     expect(await setup(new Error("no pull requests found")).github.findOpenPr(pr)).toBeNull();
   });
 
+  it("reads only the not-found error of gh as no PR, and throws the other errors with the stderr of gh", async () => {
+    const failed = (stderr: string) => Object.assign(new Error("Command failed: gh pr view"), { stderr });
+    expect(await setup(failed('no pull requests found for branch "greg/wt-12"\n')).github.findOpenPr(pr)).toBeNull();
+    await expect(setup(failed("HTTP 401: Bad credentials (https://api.github.com/graphql)\n")).github.findOpenPr(pr)).rejects.toThrow(
+      "gh pr view failed: HTTP 401: Bad credentials",
+    );
+    await expect(setup(failed("HTTP 401: Bad credentials\n")).github.openDraftPr(pr)).rejects.toThrow("HTTP 401");
+  });
+
   it("pushes HEAD to the branch with no force", async () => {
     const { exec, github } = setup(new Error("none"));
     await github.pushHead({ cwd: "/wt", branch: "greg/wt-12" });

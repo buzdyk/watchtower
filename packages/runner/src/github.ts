@@ -21,6 +21,8 @@ export type GitHubPort = {
 };
 
 const execFileAsync: ExecFn = promisify(execFile);
+// What gh pr view prints when the branch has no PR.
+const NO_PR = /no pull requests found/i;
 
 // The real GitHub. It runs git and gh without a shell, with GH_TOKEN from env.
 export function createGitHub({
@@ -36,14 +38,19 @@ export function createGitHub({
     }
   }
 
+  // Null only when gh finds no PR for the branch. Another failure of gh, such as a bad token, throws.
   async function openPr(cwd: string, branch: string): Promise<string | null> {
+    let stdout: string;
     try {
-      const { stdout } = await exec("gh", ["pr", "view", branch, "--json", "url,state"], { cwd, env });
-      const pr = JSON.parse(stdout) as { url?: string; state?: string };
-      return pr.state === "OPEN" && pr.url ? pr.url : null;
-    } catch {
-      return null;
+      ({ stdout } = await exec("gh", ["pr", "view", branch, "--json", "url,state"], { cwd, env }));
+    } catch (err) {
+      const stderr = (err as { stderr?: string }).stderr?.trim();
+      const text = stderr || (err instanceof Error ? err.message : String(err));
+      if (NO_PR.test(text)) return null;
+      throw new Error(`gh pr view failed: ${text}`);
     }
+    const pr = JSON.parse(stdout) as { url?: string; state?: string };
+    return pr.state === "OPEN" && pr.url ? pr.url : null;
   }
 
   return {
