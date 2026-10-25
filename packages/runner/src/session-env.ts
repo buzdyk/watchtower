@@ -15,6 +15,16 @@ export function sessionEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   return out;
 }
 
+// The secrets of the runner env that have a value, by name.
+export function secretValues(env: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of SECRETS) {
+    const value = env[key];
+    if (value) out[key] = value;
+  }
+  return out;
+}
+
 // The agent can read a secret from a file in the repo. The text it writes leaves the runner without the secret values.
 export function masked(text: string, env: NodeJS.ProcessEnv): string {
   let out = text;

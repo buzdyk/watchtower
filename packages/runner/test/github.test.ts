@@ -54,6 +54,38 @@ describe("createGitHub", () => {
     expect(exec).toHaveBeenCalledWith("git", ["rev-list", "--count", "origin/main..HEAD"], { cwd: "/wt", env });
   });
 
+  it("finds the open PR of the branch, and null for a closed PR or none", async () => {
+    expect(await setup({ stdout: '{"url":"https://github.com/o/r/pull/4","state":"OPEN"}' }).github.findOpenPr(pr)).toBe(
+      "https://github.com/o/r/pull/4",
+    );
+    expect(await setup({ stdout: '{"url":"https://github.com/o/r/pull/4","state":"MERGED"}' }).github.findOpenPr(pr)).toBeNull();
+    expect(await setup(new Error("no pull requests found")).github.findOpenPr(pr)).toBeNull();
+  });
+
+  it("reads only the not-found error of gh as no PR, and throws the other errors with the stderr of gh", async () => {
+    const failed = (stderr: string) => Object.assign(new Error("Command failed: gh pr view"), { stderr });
+    expect(await setup(failed('no pull requests found for branch "greg/wt-12"\n')).github.findOpenPr(pr)).toBeNull();
+    await expect(setup(failed("HTTP 401: Bad credentials (https://api.github.com/graphql)\n")).github.findOpenPr(pr)).rejects.toThrow(
+      "gh pr view failed: HTTP 401: Bad credentials",
+    );
+    await expect(setup(failed("HTTP 401: Bad credentials\n")).github.openDraftPr(pr)).rejects.toThrow("HTTP 401");
+  });
+
+  it("pushes HEAD to the branch with no force", async () => {
+    const { exec, github } = setup(new Error("none"));
+    await github.pushHead({ cwd: "/wt", branch: "greg/wt-12" });
+    expect(exec).toHaveBeenCalledWith("git", ["push", "origin", "HEAD:refs/heads/greg/wt-12"], { cwd: "/wt", env });
+  });
+
+  it("sets the body of the PR and marks it ready with gh", async () => {
+    const { exec, github } = setup(new Error("none"));
+    const url = "https://github.com/o/r/pull/4";
+    await github.setPrBody({ cwd: "/wt", url, body: "New body" });
+    await github.markPrReady({ cwd: "/wt", url });
+    expect(exec).toHaveBeenCalledWith("gh", ["pr", "edit", url, "--body", "New body"], { cwd: "/wt", env });
+    expect(exec).toHaveBeenCalledWith("gh", ["pr", "ready", url], { cwd: "/wt", env });
+  });
+
   it("puts the stderr of a failed command in the error", async () => {
     const exec = vi.fn<ExecFn>(async () => {
       throw Object.assign(new Error("exit 1"), { stderr: "rejected: non-fast-forward\n" });

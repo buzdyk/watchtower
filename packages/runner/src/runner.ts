@@ -24,13 +24,15 @@ import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import {
   chatReplyPrompt,
+  handoffPrompt,
   issuePrompt,
+  prNumber,
   resumePrompt,
   systemAppend,
   watchScopingPrompt,
   withUserMessage,
 } from "./prompts.ts";
-import { masked, sessionEnv } from "./session-env.ts";
+import { masked, secretValues, sessionEnv } from "./session-env.ts";
 import { createSync } from "./sync.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
 import type { WorktreePort } from "./worktree.ts";
@@ -79,6 +81,8 @@ export type StartInput = {
   // A scoping run has no worktree and no branch.
   branch: string | null;
   worktree: string | null;
+  // The open PR that a handoff run works on.
+  prUrl?: string;
   // A scoping run on an issue opens the draft of the epic with these members: the issue first,
   // then its children.
   epic?: EpicMember[];
@@ -89,7 +93,9 @@ export type Outcome = "done" | "waiting" | "failed";
 const SERVER = "watchtower";
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
 const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
-
+// A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
+const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
+const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",
   Todo: "implementation",
@@ -141,11 +147,11 @@ export function createRunner({
   // Starts the agent of a claimed run. The first heartbeat tells the API that the agent starts: it then
   // makes a chat-reply wakeup for each message that the user sent while the run started, and a poll
   // gives it to the agent only after the first turn, since the run is active.
-  async function startRun(claimed: Run, { kind, prompt, cwd, branch, worktree, epic }: StartInput): Promise<Outcome> {
+  async function startRun(claimed: Run, { kind, prompt, cwd, branch, worktree, prUrl, epic }: StartInput): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
-      await client.runs.update(claimed.id, { worktree, branch });
+      await client.runs.update(claimed.id, { worktree, branch, ...(prUrl ? { prUrl } : {}) });
       await client.runs.heartbeat(claimed.id);
-      const r: Run = { ...claimed, kind, worktree, branch };
+      const r: Run = { ...claimed, kind, worktree, branch, ...(prUrl ? { prUrl } : {}) };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
       return run(r, prompt, cwd);
     });
@@ -157,11 +163,22 @@ export function createRunner({
       if (!r.issue) {
         // A watch without an issue: a scoping run on the prompt of the user, in the repo root.
         if (r.kind === "implementation") throw new Error("An implementation run needs a watch with an issue.");
+        if (r.kind === "handoff") throw new Error("A handoff run needs a watch with an issue.");
         const prompt = watchScopingPrompt(r.prompt);
         await startRun(r, { kind: "scoping", prompt, cwd: worktrees.root, branch: null, worktree: null });
         return;
       }
       const issue = await linear.getIssue(r.issue);
+      if (r.kind === "handoff") {
+        // The run works on the open PR of the branch, in the worktree of the issue. The issue stays in
+        // its status.
+        const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
+        const prUrl = await github.findOpenPr({ cwd, branch: issue.branch });
+        if (!prUrl) throw new Error(`${issue.branch} has no open PR.`);
+        const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
+        await startRun(r, { kind: "handoff", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl });
+        return;
+      }
       const kind = r.kind ?? KIND_FOR_STATUS[issue.status];
       if (!kind) {
         throw new Error(
@@ -184,7 +201,8 @@ export function createRunner({
       if (issue.status !== "In Progress") await linear.setStatus(issue.key, "In Progress");
       await startRun(r, { kind, prompt, cwd, branch: issue.branch, worktree: cwd });
     } catch (err) {
-      await client.runs.update(r.id, { status: "failed", error: message(err) });
+      // The error of gh can hold a secret value, as the other run errors can.
+      await client.runs.update(r.id, { status: "failed", error: masked(message(err), env) });
     }
   }
 
@@ -217,9 +235,9 @@ export function createRunner({
     }
   }
 
-  // The issue tools need an implementation run with a branch and a worktree.
+  // The issue tools need an implementation or a handoff run with a branch and a worktree.
   function workFor(r: Run): Parameters<typeof toolset>[0]["work"] {
-    if (r.kind !== "implementation") return undefined;
+    if (r.kind !== "implementation" && r.kind !== "handoff") return undefined;
     if (!r.branch || !r.worktree) return undefined;
     return {
       run: { id: r.id, branch: r.branch, worktree: r.worktree },
@@ -396,12 +414,14 @@ export function createRunner({
     failed?: { error: string | null },
   ): Promise<{ outcome: Outcome; error: string | null; asked: boolean }> {
     const scoping = r.kind === "scoping";
+    const handoff = r.kind === "handoff" && r.prUrl ? { prUrl: r.prUrl, pr: prNumber(r.prUrl) } : undefined;
     const tools = toolset({
       client,
       runId: r.id,
       issue: r.issue,
       linear,
       work: workFor(r),
+      ...(handoff ? { handoff: { prUrl: handoff.prUrl, secrets: secretValues(env) } } : {}),
       mask: (text) => masked(text, env),
       // A scoping run in a watch without an issue has no draft. Each query call is a new turn.
       ...(scoping && r.issue ? { scoping: { turn: randomUUID() } } : {}),
@@ -421,8 +441,20 @@ export function createRunner({
 
     let sdkSessionId = r.sdkSessionId;
     let error: string | null = null;
+    // True when the agent did not start: the handoff run has no open PR.
+    let notStarted = false;
     try {
-      const implementing = r.kind === "implementation";
+      if (r.kind === "handoff") {
+        const missing = await handoffPrMissing(r, cwd, Boolean(resumeId));
+        if (missing) {
+          // The agent does not start. The ack ends the wakeup, so the run does not resume again.
+          await onStart?.();
+          throw new TurnError(missing);
+        }
+      }
+      // A handoff run writes to its worktree as an implementation run does.
+      const implementing = r.kind === "implementation" || r.kind === "handoff";
+      const writeTools = r.kind === "handoff" ? HANDOFF_TOOLS : IMPLEMENTATION_TOOLS;
       // Without the proxy, the agent runs without Linear: no server, no allow rule and no prompt lines.
       const linearServer = linearRemote
         ? await linearProxy(linearRemote).catch((err) => {
@@ -443,25 +475,37 @@ export function createRunner({
         strictMcpConfig: true,
         // The proxy gives only the Linear read tools. The push gate also denies every Linear tool that does not read.
         allowedTools: [
-          ...(implementing ? IMPLEMENTATION_TOOLS : BASE_TOOLS),
+          ...(implementing ? writeTools : BASE_TOOLS),
           ...tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
           ...(withLinear ? [`mcp__${LINEAR_SERVER}`] : []),
         ],
         ...(implementing
           ? {
-              tools: IMPLEMENTATION_TOOLS,
+              tools: writeTools,
               permissionMode: "bypassPermissions",
               allowDangerouslySkipPermissions: true,
             }
           : {}),
+        // The session lists only the skills that /handoff-pr uses. The SDK enforces the limit for the main
+        // agent. It is meant for each subagent too: the first live run checks it (ADR 0009). No agents
+        // option: its skills field preloads the skills into each subagent, and does not limit them.
+        ...(r.kind === "handoff" ? { skills: HANDOFF_SKILLS } : {}),
         // A scoping agent reads the repo and writes only to Watch Tower.
         ...(scoping ? { tools: BASE_TOOLS } : {}),
-        systemPrompt: { type: "preset", preset: "claude_code", append: systemAppend(withLinear, r.issue !== null) },
+        systemPrompt: {
+          type: "preset",
+          preset: "claude_code",
+          append: systemAppend(withLinear, r.issue !== null, handoff && { pr: handoff.pr }),
+        },
         hooks: {
-          PreToolUse: [{ hooks: [pushGate(cwd)] }],
+          // The gate also runs for each tool call of a subagent.
+          PreToolUse: [{ hooks: [pushGate(cwd, handoff ? { handoff: { pr: handoff.pr } } : {})] }],
+          // Only a toolset with hand_back gets its hook. A handoff run has no hand_back.
           PostToolUse: [
             { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
-            { matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] },
+            ...(tools.tools.some((t) => t.name === HAND_BACK)
+              ? [{ matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] }]
+              : []),
           ],
         },
         ...(resumeId ? { resume: resumeId } : {}),
@@ -485,7 +529,9 @@ export function createRunner({
         }
       }
     } catch (err) {
-      error = abortController.signal.aborted ? "The runner stopped before the run ended." : masked(String(err), env);
+      if (abortController.signal.aborted) error = "The runner stopped before the run ended.";
+      else error = masked(err instanceof TurnError ? err.message : String(err), env);
+      notStarted = err instanceof TurnError;
     } finally {
       clearInterval(beat);
       controllers.delete(abortController);
@@ -503,9 +549,18 @@ export function createRunner({
       }
       return { outcome: "waiting", error: null, asked: false };
     }
+    // A chat message to a done or failed handoff run whose PR merged or closed. The run keeps its status,
+    // a failed run keeps its earlier error, and the chat tells the user that the agent did not reply.
+    if (chat && notStarted && (r.status === "done" || failed) && error) {
+      const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.`, env);
+      await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
+      if (failed) return { outcome: "failed", error: failed.error, asked: false };
+      return { outcome: "done", error: null, asked: false };
+    }
     // The chat turn did not fix the failed run: it opened no PR and did not hand back. A failed open_pr
-    // call gives its own error below.
-    if (failed && r.kind === "implementation" && !tools.handedBack() && !tools.pr()) {
+    // call gives its own error below. A chat turn does not fix a failed handoff run.
+    const fixed = r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null);
+    if (failed && (r.kind === "implementation" || r.kind === "handoff") && !fixed) {
       return { outcome: "failed", error: failed.error, asked: false };
     }
     // An implementation run ends with a PR or a hand back. An earlier turn can have opened the PR.
@@ -518,6 +573,22 @@ export function createRunner({
         .catch((err) => log(`complete draft ${r.issue}: ${err}`));
     }
     return { outcome: "done", error: null, asked: false };
+  }
+
+  // Null when the handoff run can start its agent: it has a PR, and on a resume the PR is still the open
+  // PR of the branch. Else the reason that the run fails.
+  async function handoffPrMissing(r: Run, cwd: string, resuming: boolean): Promise<string | null> {
+    if (!r.prUrl || !r.branch) return "A handoff run has no PR.";
+    if (!resuming) return null;
+    let open: string | null;
+    try {
+      open = await github.findOpenPr({ cwd, branch: r.branch });
+    } catch (err) {
+      return message(err);
+    }
+    if (!open) return `${r.branch} has no open PR.`;
+    if (open !== r.prUrl) return `The open PR of ${r.branch} changed from ${r.prUrl} to ${open}. Start a new handoff run.`;
+    return null;
   }
 
   // Null when the run has a PR. Else the error of the last open_pr call, or that the agent ended without a PR.
@@ -658,3 +729,6 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
     }
   });
 }
+
+// The reason that a turn ends before its agent starts. Its message is the error of the run.
+class TurnError extends Error {}

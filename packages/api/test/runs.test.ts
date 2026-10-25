@@ -43,6 +43,36 @@ describe("runs", () => {
     expect((await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" })).issue).toBeNull();
   });
 
+  it("queues a handoff run in a watch with an issue", async () => {
+    const { client } = setup();
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    await client.runs.update(run.id, { status: "done" });
+    const handoff = await client.runs.create({ watchId: watch.id, kind: "handoff" });
+    expect(handoff).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "handoff", status: "queued", prUrl: null });
+  });
+
+  it("returns 400 for a handoff run in a watch without an issue", async () => {
+    const { call, client } = setup();
+    const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
+    await client.runs.update(run.id, { status: "done" });
+    const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "handoff" });
+    expect(status).toBe(400);
+    expect(body).toMatchObject({ error: "a handoff run needs a watch with an issue" });
+    expect(body.issues.map((i: { path: string }) => i.path)).toEqual(["kind"]);
+  });
+
+  it("refuses a handoff run while a run of the watch is queued, running or waiting", async () => {
+    const { client } = setup();
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    const second = () => errorOf(client.runs.create({ watchId: watch.id, kind: "handoff" }));
+    expect(await second()).toMatchObject({ status: 409 });
+    await client.runs.claim();
+    expect(await second()).toMatchObject({ status: 409 });
+    await client.questions.create(questionInput(run.id));
+    expect((await client.runs.get(run.id)).status).toBe("waiting");
+    expect(await second()).toMatchObject({ status: 409 });
+  });
+
   it("returns 400 for a run without a prompt in a watch without an issue", async () => {
     const { call, client } = setup();
     const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });

@@ -54,6 +54,23 @@ export type CreateIssueInput = {
   status: string;
 };
 
+export type UploadInput = {
+  issue: string;
+  filename: string;
+  contentType: string;
+  data: Uint8Array<ArrayBuffer>;
+  // The title of the attachment on the issue.
+  title: string;
+};
+
+export type SaveDocumentInput = {
+  issue: string;
+  title: string;
+  content: string;
+  // The document to update. It must be a document of the issue. Undefined: a new document.
+  id?: string;
+};
+
 export type LinearPort = {
   // All the issues of the teams, in all statuses and archived ones too, but not deleted ones.
   listIssues: (input: ListIssuesInput) => Promise<IssuePage>;
@@ -72,6 +89,10 @@ export type LinearPort = {
   // The key of the issue with the id, also when it is archived. Null when Linear has no issue with the
   // id, or that issue is deleted.
   findIssue: (id: string) => Promise<string | null>;
+  // Uploads the file to Linear and attaches it to the issue. Returns the asset URL of the file.
+  uploadAttachment: (input: UploadInput) => Promise<string>;
+  // Creates a document on the issue, or updates the document of the issue with the id.
+  saveDocument: (input: SaveDocumentInput) => Promise<{ id: string; url: string }>;
 };
 
 // One query for each page. The lazy fields of the SDK models would make a request for each issue.
@@ -168,6 +189,60 @@ type ChildrenData = {
     };
   } | null;
 };
+
+const FILE_UPLOAD_MUTATION = `
+  mutation WatchtowerFileUpload($contentType: String!, $filename: String!, $size: Int!) {
+    fileUpload(contentType: $contentType, filename: $filename, size: $size) {
+      success
+      uploadFile { uploadUrl assetUrl headers { key value } }
+    }
+  }
+`;
+
+type FileUploadData = {
+  fileUpload: {
+    success: boolean;
+    uploadFile: { uploadUrl: string; assetUrl: string; headers: { key: string; value: string }[] } | null;
+  };
+};
+
+const ATTACHMENT_CREATE_MUTATION = `
+  mutation WatchtowerAttachmentCreate($input: AttachmentCreateInput!) {
+    attachmentCreate(input: $input) { success }
+  }
+`;
+
+type AttachmentCreateData = { attachmentCreate: { success: boolean } };
+
+const ISSUE_ID_QUERY = `
+  query WatchtowerIssueId($key: String!) {
+    issue(id: $key) { id }
+  }
+`;
+
+type IssueIdData = { issue: { id: string } | null };
+
+const DOCUMENT_ISSUE_QUERY = `
+  query WatchtowerDocumentIssue($id: String!) {
+    document(id: $id) { id issue { id } }
+  }
+`;
+
+type DocumentIssueData = { document: { id: string; issue: { id: string } | null } | null };
+
+const DOCUMENT_CREATE_MUTATION = `
+  mutation WatchtowerDocumentCreate($input: DocumentCreateInput!) {
+    documentCreate(input: $input) { success document { id url } }
+  }
+`;
+
+const DOCUMENT_UPDATE_MUTATION = `
+  mutation WatchtowerDocumentUpdate($id: String!, $input: DocumentUpdateInput!) {
+    documentUpdate(id: $id, input: $input) { success document { id url } }
+  }
+`;
+
+type DocumentPayload = { success: boolean; document: { id: string; url: string } | null };
 
 type IssueNode = {
   identifier: string;
@@ -343,6 +418,58 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       if (!data) throw new Error(`Linear sent no answer for the issue ${id}.`);
       const found = data.issues.nodes[0];
       return found && !found.trashed ? found.identifier : null;
+    },
+
+    // The three steps of a direct upload: ask Linear for a signed URL, PUT the bytes with its headers,
+    // then attach the asset URL to the issue.
+    async uploadAttachment({ issue: key, filename, contentType, data, title }) {
+      const vars = { contentType, filename, size: data.byteLength };
+      const prepared = await request<FileUploadData>(FILE_UPLOAD_MUTATION, vars, `prepare the upload of ${filename}`);
+      const file = prepared?.fileUpload.success ? prepared.fileUpload.uploadFile : null;
+      if (!file) throw new Error(`Linear did not prepare the upload of ${filename}.`);
+      const headers = new Headers(file.headers.map((h) => [h.key, h.value] as [string, string]));
+      headers.set("Content-Type", contentType);
+      const put = await fetch(file.uploadUrl, {
+        method: "PUT",
+        headers,
+        body: data,
+        signal: AbortSignal.timeout(timeout),
+      });
+      if (!put.ok) throw new Error(`Linear could not store ${filename}: HTTP ${put.status}.`);
+      const input = { issueId: key, url: file.assetUrl, title };
+      const res = await request<AttachmentCreateData>(ATTACHMENT_CREATE_MUTATION, { input }, `attach ${filename} to ${key}`);
+      if (!res?.attachmentCreate.success) throw new Error(`Linear did not attach ${filename} to ${key}.`);
+      return file.assetUrl;
+    },
+
+    async saveDocument({ issue: key, title, content, id }) {
+      const found = (await request<IssueIdData>(ISSUE_ID_QUERY, { key }, `get ${key}`))?.issue;
+      if (!found) throw new Error(`Linear sent no issue ${key}.`);
+      let saved: DocumentPayload | undefined;
+      if (id) {
+        // The agent gives the id. Only a document of the issue of the run changes.
+        const doc = await request<DocumentIssueData>(DOCUMENT_ISSUE_QUERY, { id }, `get the document ${id}`);
+        if (!doc?.document) throw new Error(`Linear has no document ${id}.`);
+        if (doc.document.issue?.id !== found.id) throw new Error(`The document ${id} is not a document of ${key}.`);
+        const input = { title, content };
+        const res = await request<{ documentUpdate: DocumentPayload }>(
+          DOCUMENT_UPDATE_MUTATION,
+          { id, input },
+          `update the document ${id}`,
+        );
+        saved = res?.documentUpdate;
+      } else {
+        const input = { title, content, issueId: found.id };
+        const res = await request<{ documentCreate: DocumentPayload }>(
+          DOCUMENT_CREATE_MUTATION,
+          { input },
+          `create the document "${title}" on ${key}`,
+        );
+        saved = res?.documentCreate;
+      }
+      const doc = saved?.success ? saved.document : null;
+      if (!doc) throw new Error(`Linear did not save the document "${title}" on ${key}.`);
+      return { id: doc.id, url: doc.url };
     },
   };
 }
