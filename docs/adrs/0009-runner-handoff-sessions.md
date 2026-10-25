@@ -25,9 +25,14 @@ applies in a subagent.
   whose issue has a branch with an open PR.
 - A handoff run will run in the worktree of the issue, on the branch of the PR. Its first
   message will be `/handoff-pr <PR number>`.
-- A handoff run will get the tools of an implementation run, and also `Agent` and `Skill`. It
-  will load only the skills that `/handoff-pr` uses: `handoff-pr`, `grill-pr`, `grill-pr-review`
-  and `proof-pr`.
+- A handoff run will get the tools of an implementation run, and also `Agent` and `Skill`. The
+  main agent and each subagent load only the skills that `/handoff-pr` uses: `handoff-pr`,
+  `grill-pr`, `grill-pr-review` and `proof-pr`.
+- A handoff run has no `open_pr` and no `hand_back`. The issue stays In Review. The agent puts a
+  gap in the spec in a question or an extraction. WT-193 tracks a hand-back for a handoff run.
+- Only the main agent asks the user, with `ask_question`. A subagent that needs a decision stops
+  with `QUESTIONS — PR #<n> <step>` and its questions. The push gate denies `ask_question` and
+  `hand_back` to a subagent.
 - The main agent and each subagent of a handoff run will commit on the branch of the
   worktree, as `/handoff-pr` tells the agent that fixes. A commit needs no token, and the gate
   does not block it.
@@ -51,9 +56,9 @@ sandbox (ADR 0007).
 
 ## Consequences
 
-- The agent of a handoff run will ask the user through `ask_question`, and the chat of the watch
-  will show the questions. A subagent will have the `watchtower` tools too. This ADR does not limit
-  which agent asks.
+- The main agent asks the user through `ask_question`, and the chat of the watch shows the
+  questions. A subagent has the other `watchtower` tools. The questions of a run come from one
+  agent.
 - The chat will get the text of each subagent. WT-154 will put the text of a subagent in one
   collapsed group.
 - `/handoff-pr` and `/proof-pr` will work in a run of the runner and in a session that a user
