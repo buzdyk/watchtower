@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createLinear } from "../src/linear.ts";
+import { createLinear, LinearLastingError } from "../src/linear.ts";
 
 const node = {
   identifier: "WT-5",
@@ -174,12 +174,46 @@ describe("createIssue", () => {
     expect(requests).toHaveLength(1);
   });
 
-  it("throws when the team has no Backlog state", async () => {
+  it("throws a lasting error when the team has no Backlog state", async () => {
     const requests = stubLinear(lookup([], []));
-    await expect(createLinear("lin_api_test").createIssue(input)).rejects.toThrow(
-      'Linear team WT has no status "Backlog".',
-    );
+    const err = await createLinear("lin_api_test").createIssue(input).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LinearLastingError);
+    expect(err).toHaveProperty("message", 'Linear team WT has no status "Backlog".');
     expect(requests).toHaveLength(1);
+  });
+
+  it("throws a lasting error when Linear has no team with the key", async () => {
+    stubLinear({ data: { issues: { nodes: [] }, teams: { nodes: [] } } });
+    const err = await createLinear("lin_api_test").createIssue(input).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LinearLastingError);
+    expect(err).toHaveProperty("message", "Linear has no team WT.");
+  });
+
+  it.each([
+    ["a token that Linear does not know", 401, {}],
+    [
+      "an authentication error",
+      200,
+      { errors: [{ message: "Authentication required", extensions: { type: "authentication error" } }] },
+    ],
+    ["a 403", 403, {}],
+    ["a token without write access", 200, { errors: [{ message: "Forbidden", extensions: { type: "forbidden" } }] }],
+    ["input that Linear rejects", 200, { errors: [{ message: "Bad title", extensions: { type: "invalid input" } }] }],
+  ])("throws a lasting error for %s", async (_name, status, body) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })),
+    );
+    const err = await createLinear("lin_api_test").createIssue(input).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LinearLastingError);
+    expect(err).toHaveProperty("message", expect.stringContaining("Linear could not look up the issue"));
+  });
+
+  it("throws an error that is not lasting when Linear is rate limited or down", async () => {
+    stubLinear({ errors: [{ message: "Rate limited", extensions: { type: "ratelimited" } }] });
+    const err = await createLinear("lin_api_test").createIssue(input).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(LinearLastingError);
   });
 
   it("throws when Linear does not create the issue", async () => {

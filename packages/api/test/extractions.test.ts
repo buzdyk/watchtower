@@ -201,6 +201,61 @@ describe("extractions", () => {
     expect(await client.wakeups.pending()).toEqual([]);
   });
 
+  it("ends a filing that failed for good: the error stays, and File and Drop work again", async () => {
+    const { call, client, session, run } = await running();
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    expect(e.error).toBeNull();
+    const other = await client.extractions.record({ sessionId: session.id, ...extraction, title: "Other" });
+    await client.extractions.file(e.id);
+    await client.extractions.file(other.id);
+    const failed = await client.extractions.fail(e.id, { error: "Linear team WT has no status \"Backlog\"." });
+    expect(failed).toMatchObject({ status: "unfiled", filing: false, error: 'Linear team WT has no status "Backlog".' });
+    // The wakeup of the other extraction stays.
+    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ refId: other.id })]);
+    expect(await client.watches.extractions(run.watchId)).toEqual([
+      expect.objectContaining({ id: e.id, filing: false, error: 'Linear team WT has no status "Backlog".' }),
+      expect.objectContaining({ id: other.id, filing: true, error: null }),
+    ]);
+    // The runner can report again when the response was lost.
+    expect(await client.extractions.fail(e.id, { error: "Linear is down." })).toMatchObject({ filing: false, error: "Linear is down." });
+    // File again: a new filing clears the error.
+    expect(await client.extractions.file(e.id, { team: "NS" })).toMatchObject({ team: "NS", filing: true, error: null });
+    await client.extractions.fail(e.id, { error: "Linear is down." });
+    expect(await client.extractions.drop(e.id)).toMatchObject({ status: "dropped", error: "Linear is down." });
+    expect(await call("POST", `/extractions/${e.id}/fail`, { error: "late" })).toEqual({
+      status: 409,
+      body: { error: "extraction is already dropped" },
+    });
+  });
+
+  it("clears the error when the runner links the Linear issue", async () => {
+    const { client, session } = await running();
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    await client.extractions.file(e.id);
+    await client.extractions.fail(e.id, { error: "Linear is down." });
+    await client.extractions.file(e.id);
+    expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", error: null });
+  });
+
+  it("lets the user mark the watch done after they drop an extraction whose filing failed", async () => {
+    const { call, client, session, run } = await running();
+    await client.runs.update(run.id, { status: "done" });
+    await client.sessions.update(session.id, { status: "done" });
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    await client.extractions.file(e.id);
+    await client.extractions.fail(e.id, { error: "Linear is down." });
+    expect((await call("POST", `/watches/${run.watchId}/done`)).status).toBe(409);
+    await client.extractions.drop(e.id);
+    expect(await client.watches.done(run.watchId)).toMatchObject({ id: run.watchId });
+  });
+
+  it("returns 400 for a fail without an error", async () => {
+    const { call, client, session } = await running();
+    const e = await client.extractions.record({ sessionId: session.id, ...extraction });
+    expect((await call("POST", `/extractions/${e.id}/fail`, { error: " " })).status).toBe(400);
+    expect((await call("POST", "/extractions/missing/fail", { error: "x" })).status).toBe(404);
+  });
+
   it("returns 404 for an unknown extraction or watch", async () => {
     const { call } = setup();
     expect(await call("GET", "/extractions/missing")).toEqual({ status: 404, body: { error: "extraction not found" } });

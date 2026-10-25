@@ -1,5 +1,18 @@
-import { LinearClient, LinearGraphQLClient } from "@linear/sdk";
+import {
+  AuthenticationLinearError,
+  ForbiddenLinearError,
+  InvalidInputLinearError,
+  LinearClient,
+  LinearGraphQLClient,
+} from "@linear/sdk";
 import { Team, type UpsertIssue } from "@watchtower/contract";
+
+// An error that a retry does not fix: the token has no access, or Linear rejects the input or has no
+// team or status for it.
+export class LinearLastingError extends Error {}
+
+const lasting = (err: unknown) =>
+  err instanceof AuthenticationLinearError || err instanceof ForbiddenLinearError || err instanceof InvalidInputLinearError;
 
 export type LinearIssue = {
   key: string;
@@ -49,7 +62,7 @@ export type LinearPort = {
   setDescription: (key: string, markdown: string) => Promise<void>;
   // Creates the issue in the workflow state of the team with this name. Returns the key of the issue.
   // When Linear has an issue with the id, returns its key and creates no issue.
-  // When that issue is deleted, throws.
+  // When that issue is deleted, throws. Throws LinearLastingError when a retry does not fix the error.
   createIssue: (input: CreateIssueInput) => Promise<string>;
 };
 
@@ -207,7 +220,8 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
     try {
       return (await client.rawRequest<T, Record<string, unknown>>(query, variables)).data;
     } catch (err) {
-      throw new Error(`Linear could not ${what}: ${err instanceof Error ? err.message : err}`);
+      const text = `Linear could not ${what}: ${err instanceof Error ? err.message : err}`;
+      throw lasting(err) ? new LinearLastingError(text) : new Error(text);
     }
   }
 
@@ -295,9 +309,9 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       }
       if (existing) return existing.identifier;
       const team = found.teams.nodes[0];
-      if (!team) throw new Error(`Linear has no team ${teamKey}.`);
+      if (!team) throw new LinearLastingError(`Linear has no team ${teamKey}.`);
       const state = team.states.nodes[0];
-      if (!state) throw new Error(`Linear team ${teamKey} has no status "${status}".`);
+      if (!state) throw new LinearLastingError(`Linear team ${teamKey} has no status "${status}".`);
       const input = { id, teamId: team.id, title, description, stateId: state.id };
       const res = await request<IssueCreateData>(ISSUE_CREATE_MUTATION, { input }, `create the issue "${title}"`);
       const created = res?.issueCreate.success ? res.issueCreate.issue : null;

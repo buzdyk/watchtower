@@ -22,7 +22,7 @@ import type { GitHubPort } from "./github.ts";
 import { createHints } from "./hints.ts";
 import type { JevPort } from "./jev.ts";
 import { HAND_BACK } from "./issue-tools.ts";
-import type { LinearPort } from "./linear.ts";
+import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import {
   chatReplyPrompt,
@@ -65,6 +65,9 @@ export type RunnerDeps = {
   jev?: JevPort;
   // The least time between two rounds of hints.
   hintMs?: number;
+  // The most tries to file an extraction. Then the runner reports the error to the API and stops.
+  // A lasting Linear error stops after the first try.
+  fileTries?: number;
   log?: (message: string) => void;
 };
 
@@ -112,6 +115,7 @@ export function createRunner({
   syncMs = 60_000,
   jev,
   hintMs = 30_000,
+  fileTries = 3,
   log = console.error,
 }: RunnerDeps) {
   const active = new Map<string, Promise<Outcome>>();
@@ -122,6 +126,8 @@ export function createRunner({
   const sessionRuns = new Map<string, SessionRun>();
   // Wakeup ID to the filing of its extraction. One filing for each wakeup at a time.
   const filing = new Map<string, Promise<void>>();
+  // Wakeup ID to the failed tries to file its extraction.
+  const fileFailures = new Map<string, number>();
   // One connection to the Linear MCP server for all the sessions.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
   const issueSync = createSync({ client, linear });
@@ -274,6 +280,19 @@ export function createRunner({
       await client.extractions.link(extraction.id, { issue: key });
     }
     await client.wakeups.ack(wakeup.id);
+    fileFailures.delete(wakeup.id);
+  }
+
+  // The next poll tries again. After the last try, or on a lasting error, the API gets the error and
+  // ends the filing: the user can then file the extraction again or drop it. When the report fails,
+  // the next poll tries the filing and the report again.
+  async function fileFailed(wakeup: Wakeup, err: unknown): Promise<void> {
+    log(`file extraction ${wakeup.refId}: ${err}`);
+    const tries = (fileFailures.get(wakeup.id) ?? 0) + 1;
+    fileFailures.set(wakeup.id, tries);
+    if (!(err instanceof LinearLastingError) && tries < fileTries) return;
+    await client.extractions.fail(wakeup.refId, { error: masked(message(err), env) });
+    fileFailures.delete(wakeup.id);
   }
 
   async function resume(wakeup: Wakeup): Promise<Outcome> {
@@ -530,7 +549,8 @@ export function createRunner({
       if (wakeup.reason === "file-extraction") {
         if (filing.has(wakeup.id)) continue;
         const task = fileExtraction(wakeup)
-          .catch((err) => log(`file extraction ${wakeup.refId}: ${err}`))
+          .catch((err) => fileFailed(wakeup, err))
+          .catch((err) => log(`report the failed filing of extraction ${wakeup.refId}: ${err}`))
           .finally(() => filing.delete(wakeup.id));
         filing.set(wakeup.id, task);
         continue;

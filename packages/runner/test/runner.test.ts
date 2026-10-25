@@ -1,6 +1,7 @@
 import type { HookCallback, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
+import { LinearLastingError } from "../src/linear.ts";
 import { createRunner } from "../src/runner.ts";
 import {
   assistant,
@@ -39,6 +40,7 @@ function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}
   const linear = fakeLinear();
   const worktrees = fakeWorktrees();
   const github = fakeGitHub();
+  const logs: string[] = [];
   const runner = createRunner({
     client,
     query: q.query,
@@ -48,9 +50,9 @@ function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}
     toolset: q.toolset,
     heartbeatMs,
     env,
-    log: () => {},
+    log: (line) => logs.push(line),
   });
-  return { fake, runner, calls: q.calls, linear, worktrees, github };
+  return { fake, runner, calls: q.calls, linear, worktrees, github, logs };
 }
 
 describe("startSession", () => {
@@ -733,6 +735,64 @@ describe("wakeups", () => {
     await runner.idle();
     expect(linear.createIssue).toHaveBeenCalledTimes(2);
     expect(fake.wakeups.ack).toHaveBeenCalledWith("wk1");
+  });
+
+  it("reports a lasting Linear error at once and does not try again", async () => {
+    const { fake, runner, linear } = setup(async function* () {
+      yield result();
+    });
+    linear.createIssue.mockRejectedValue(new LinearLastingError('Linear team WT has no status "Backlog".'));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.extractions.fail).toHaveBeenCalledWith("e1", { error: 'Linear team WT has no status "Backlog".' });
+    // The API acks the wakeup when it ends the filing.
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    await runner.poll();
+    await runner.idle();
+    expect(linear.createIssue).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports the error after the last try, and counts the tries for each wakeup", async () => {
+    const { fake, runner, linear } = setup(
+      async function* () {
+        yield result();
+      },
+      60_000,
+      { LINEAR_TOKEN: "lin_api_secret" },
+    );
+    linear.createIssue.mockRejectedValue(new Error("Linear is down for lin_api_secret"));
+    fake.wakeups.pending.mockResolvedValue([
+      wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" }),
+      wakeup({ id: "wk2", reason: "file-extraction", refId: "e2" }),
+    ]);
+    for (let i = 0; i < 2; i++) {
+      await runner.poll();
+      await runner.idle();
+    }
+    expect(fake.extractions.fail).not.toHaveBeenCalled();
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.extractions.fail.mock.calls).toEqual([["e1", { error: expect.stringContaining("Linear is down") }]]);
+    expect(fake.extractions.fail.mock.calls[0]![1].error).not.toContain("lin_api_secret");
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+  });
+
+  it("tries the filing and the report again when the report fails", async () => {
+    const { fake, runner, linear, logs } = setup(async function* () {
+      yield result();
+    });
+    linear.createIssue.mockRejectedValue(new LinearLastingError("Linear has no team WT."));
+    fake.extractions.fail.mockRejectedValueOnce(new Error("the API is down"));
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(logs).toContainEqual(expect.stringContaining("report the failed filing of extraction e1: Error: the API is down"));
+    await runner.poll();
+    await runner.idle();
+    expect(linear.createIssue).toHaveBeenCalledTimes(2);
+    expect(fake.extractions.fail).toHaveBeenCalledTimes(2);
   });
 
   it("makes one Linear issue when the link fails after Linear created the issue", async () => {

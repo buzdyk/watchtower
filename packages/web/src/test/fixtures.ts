@@ -105,6 +105,7 @@ export function extraction(overrides: Partial<Extraction> = {}): Extraction {
     issue: null,
     createdAt: "2026-10-20T10:02:00.000Z",
     filing: false,
+    error: null,
     ...overrides,
   });
 }

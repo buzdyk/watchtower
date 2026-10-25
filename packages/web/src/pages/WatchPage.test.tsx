@@ -484,6 +484,40 @@ describe("watch extractions", () => {
     expect(within(card).queryByRole("button", { name: "Drop" })).not.toBeInTheDocument();
   });
 
+  it("shows the error of a filing that failed for good, with File and Drop", async () => {
+    const user = userEvent.setup();
+    const client = extractions(async () => [extraction({ id: "e1", error: 'Linear team WT has no status "Backlog".' })], {
+      fileExtraction: async (id) => extraction({ id, filing: true }),
+    });
+    await user.click(await screen.findByRole("tab", { name: /^Extractions\s*1\s*unfiled$/ }));
+    const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+    expect(within(card).getByText("unfiled")).toBeInTheDocument();
+    expect(within(card).getByText('The runner could not file it: Linear team WT has no status "Backlog".')).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Drop" })).toBeEnabled();
+    await user.click(within(card).getByRole("button", { name: "File" }));
+    await user.click(screen.getByRole("button", { name: "File to Linear" }));
+    expect(client.extractions.file).toHaveBeenCalledWith("e1", expect.anything());
+    expect(await within(card).findByText("filing")).toBeInTheDocument();
+    expect(within(card).queryByText(/could not file it/)).not.toBeInTheDocument();
+  });
+
+  it("announces the error when the next poll shows that the filing failed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let list = [extraction({ id: "e1", filing: true })];
+    extractions(async () => list);
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+    expect(within(card).getByRole("status")).toBeEmptyDOMElement();
+    list = [extraction({ id: "e1", error: "Linear could not look up the issue: forbidden" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(within(card).getByRole("status")).toHaveTextContent(
+      "The filing failed: Linear could not look up the issue: forbidden",
+    );
+    expect(within(card).getByRole("button", { name: "File" })).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Drop" })).toBeInTheDocument();
+  });
+
   it("cancels the file form without a request, and gives the focus back to File", async () => {
     const user = userEvent.setup();
     const client = extractions(async () => [extraction()]);

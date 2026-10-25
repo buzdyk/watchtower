@@ -203,6 +203,7 @@ export function extraction(over: Partial<Extraction> = {}): Extraction {
     issue: null,
     createdAt: now,
     filing: false,
+    error: null,
     ...over,
   };
 }
@@ -263,6 +264,7 @@ export function fakeClient() {
       record: vi.fn(async (_input: unknown) => extraction()),
       get: vi.fn(async (_id: string) => extraction()),
       link: vi.fn(async (_id: string, input: { issue: string }) => extraction({ status: "filed", issue: input.issue })),
+      fail: vi.fn(async (_id: string, input: { error: string }) => extraction({ error: input.error })),
     },
     drafts: {
       open: vi.fn(async (root: string, input: { sessionId: string; members: ScopingDraft["members"] }) =>
