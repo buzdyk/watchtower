@@ -28,7 +28,7 @@ export type ToolContext = {
   work?: Omit<IssueToolContext, "client" | "issue" | "sessionId">;
   // Only a scoping session on an issue gets the draft tools. The issue is the root of the draft.
   scoping?: Omit<ScopingToolContext, "client" | "sessionId" | "root">;
-  // Applied to each string of each tool input before the tool runs. The runner takes the secret values out with it.
+  // Applied to each string of each tool input before the tool runs.
   mask?: (text: string) => string;
 };
 
