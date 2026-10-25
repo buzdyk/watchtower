@@ -7,8 +7,8 @@ The names of Watch Tower. A change that adds or changes a name updates this tabl
 | Sighting | An issue in the inbox that waits for a decision. The user dismisses it or starts a watch from it. |
 | Hint | Jev's answer on an open sighting: dev or scoping, with P(dev). Dev only when P(dev) is 0.9 or more. Advice only: the user decides. |
 | Watch | All the work on one topic or ticket: chat, runs, extractions, an optional linked issue. The user marks it done. |
-| Run | One agent run inside a watch. A watch can have several, for example a scoping run and then a dev run. |
+| Run | One agent conversation inside a watch, from the claim to its end and each resume after it. A watch can have several, for example a scoping run and then a dev run. Kind: scoping, implementation or review. Status: queued, running, waiting (for an answer), done or failed. It holds the summary of the agent, the Agent SDK session ID and the last heartbeat. Questions, wakeups, drafts and reviews point to it. |
 | Chat | The messages of a watch, from the user and from its runs. The first tab of the watch page. |
 | Extraction | Unfiled work that an agent found in a watch. The second tab. The user files it to Linear or drops it. |
-| Epic | A parent issue and its sub-issues, one level. A single issue is an epic without children. One scoping session scopes the whole epic. |
+| Epic | A parent issue and its sub-issues, one level. A single issue is an epic without children. One scoping run scopes the whole epic. |
 | Draft | The spec documents of an epic that Watch Tower holds during scoping (ADR 0008). One document for each issue or proposed child. The third tab of the watch page, only in a watch with an issue. |
