@@ -92,7 +92,8 @@ function realpathOfNearest(path: string): string {
   return join(realpathOfNearest(parent), basename(path));
 }
 
-// Only the main agent asks the user, so the questions of the run come in one place (ADR 0009).
+// Only the main agent asks the user (ADR 0009). A subagent gets no ask_question and no hand_back: it
+// stops with its questions, and the main agent asks them.
 function checkSubagent(toolName: string, ctx: GateContext): GateDecision {
   const name = toolName.slice(`mcp__${WATCHTOWER_SERVER}__`.length);
   const title = ctx.handoff ? `QUESTIONS — PR #${ctx.handoff.pr} <step>` : "QUESTIONS";

@@ -27,8 +27,8 @@ export type ToolContext = {
   linear?: LinearPort;
   // Only an implementation or a handoff run with a branch and a worktree gets the issue tools.
   work?: Omit<IssueToolContext, "client" | "issue">;
-  // A handoff run gets the handoff tools for the PR, and no open_pr: its PR is open already.
-  handoff?: { prUrl: string };
+  // A handoff run gets the handoff tools for the PR, and no open_pr and no hand_back.
+  handoff?: { prUrl: string; secrets?: Record<string, string> };
   // Only a scoping run on an issue gets the draft tools. The issue is the root of the draft.
   scoping?: Omit<ScopingToolContext, "client" | "runId" | "root">;
   // Applied to each string of each tool input before the tool runs.
@@ -159,11 +159,11 @@ export function createToolset({
     ),
   );
 
-  const issueTools = work && issue ? createIssueTools({ ...work, client, issue }, run, { openPr: !handoff }) : null;
+  const issueTools = work && issue ? createIssueTools({ ...work, client, issue }, run, { inReview: Boolean(handoff) }) : null;
   if (issueTools) tools.push(...issueTools.tools);
   if (handoff && work && issue) {
     const { run: r, linear: l, github } = work;
-    const context = { issue, branch: r.branch, worktree: r.worktree, prUrl: handoff.prUrl, linear: l, github };
+    const context = { issue, branch: r.branch, worktree: r.worktree, ...handoff, linear: l, github };
     tools.push(...createHandoffTools(context, run));
   }
   if (scoping && issue) tools.push(...createScopingTools({ ...scoping, client, runId, root: issue }, call, run).tools);

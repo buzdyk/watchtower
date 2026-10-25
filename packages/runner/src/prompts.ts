@@ -19,7 +19,10 @@ function handoffLines(pr: number): string[] {
   return [
     `This is a handoff run on PR #${pr}. You and each subagent write to GitHub and Linear only through the runner tools: push_branch, update_pr, upload_proof and save_proof_document.`,
     "docs/agents/runner-tools.md maps each write of the skills to its runner tool. Nothing merges, closes or opens a PR from this run.",
-    `Only you, the main agent, ask the user, with ask_question. A subagent has no ask_question and no hand_back: tell each subagent to stop with \`QUESTIONS — PR #${pr} <step>\` and its questions. Then ask them with ask_question, and send the answers back to the subagent.`,
+    `Only you, the main agent, ask the user, with ask_question. A subagent cannot ask: tell each subagent to stop with \`QUESTIONS — PR #${pr} <step>\` and its questions.`,
+    "Call ask_question only when no subagent still runs. The call ends the turn and stops each subagent that still runs.",
+    "After the answer, start a new subagent for that step. Give it the report of the earlier subagent and the answers.",
+    "This run has no hand_back, and the issue stays In Review. Put a gap in the spec in a question with ask_question or in record_extraction.",
     "When an item takes its recommendation without a question, call record_decision for it.",
   ];
 }

@@ -50,6 +50,11 @@ describe("handoff prompts", () => {
   it("add the handoff lines only to a handoff run", () => {
     expect(systemAppend(true, true, { pr: 42 })).toContain("push_branch, update_pr, upload_proof and save_proof_document");
     expect(systemAppend(true, true, { pr: 42 })).toContain("QUESTIONS — PR #42 <step>");
+    expect(systemAppend(true, true, { pr: 42 })).toContain(
+      "After the answer, start a new subagent for that step. Give it the report of the earlier subagent and the answers.",
+    );
+    expect(systemAppend(true, true, { pr: 42 })).toContain("Call ask_question only when no subagent still runs.");
+    expect(systemAppend(true, true, { pr: 42 })).not.toContain("send the answers back");
     expect(systemAppend(true, true)).not.toContain("push_branch");
   });
 });

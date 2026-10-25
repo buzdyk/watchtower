@@ -42,56 +42,55 @@ export function prTitle(key: string, title: string): string {
   return `${key}: ${rest}`;
 }
 
-// The tools of an implementation run: open the draft PR, comment, and hand back. A handoff run works on
-// an open PR, so it gets no open_pr.
-export function createIssueTools(ctx: IssueToolContext, run: Run, { openPr = true }: { openPr?: boolean } = {}) {
+// The tools of an implementation run: open the draft PR, comment, and hand back. With `inReview`, the PR
+// is open and the issue stays In Review, so the tools leave out open_pr and hand_back. WT-193 tracks a
+// hand-back for a handoff run.
+export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = false }: { inReview?: boolean } = {}) {
   const { client, issue, run: r, linear, github, base } = ctx;
   let handedBack = false;
   // The result of the last open_pr call of this turn: the PR URL, or the error of the tool.
   let pr: { url: string } | { error: string } | null = null;
 
-  const openPrTool = tool(
-    "open_pr",
-    "Push the branch of this worktree and open a draft PR for the issue. Commit all changes first. The issue moves to In Review.",
-    { title: z.string().min(1), body: z.string() },
-    async ({ title, body }) => {
-      let opened: string | undefined;
-      const result = await run(async () => {
-        const dirty = await github.uncommitted({ cwd: r.worktree });
-        if (dirty.length) {
-          throw new Error(
-            `The worktree has uncommitted changes: ${dirty.join(", ")}. Commit them on the current branch, then call open_pr again.`,
-          );
-        }
-        if ((await github.ahead({ cwd: r.worktree, base })) < 1) {
-          throw new Error(
-            `The branch has no commits ahead of origin/${base}. Commit the change, then call open_pr again.`,
-          );
-        }
-        const decisions = await recordedDecisions(client, r.id, issue);
-        await github.push({ cwd: r.worktree, branch: r.branch });
-        const prUrl = await github.openDraftPr({
-          cwd: r.worktree,
-          branch: r.branch,
-          base,
-          title: prTitle(issue, title),
-          body: [body.trim(), decisionsSection(decisions), `Linear: [${issue}](${issueUrl(issue)})`]
-            .filter(Boolean)
-            .join("\n\n"),
-        });
-        await client.runs.update(r.id, { prUrl });
-        opened = prUrl;
-        await linear.setStatus(issue, "In Review");
-        return { prUrl };
-      });
-      // A PR that opened counts, also when the status change after it failed.
-      pr = opened ? { url: opened } : { error: errorText(result) };
-      return result;
-    },
-  );
-
   const tools: SdkMcpToolDefinition<any>[] = [
-    ...(openPr ? [openPrTool] : []),
+    tool(
+      "open_pr",
+      "Push the branch of this worktree and open a draft PR for the issue. Commit all changes first. The issue moves to In Review.",
+      { title: z.string().min(1), body: z.string() },
+      async ({ title, body }) => {
+        let opened: string | undefined;
+        const result = await run(async () => {
+          const dirty = await github.uncommitted({ cwd: r.worktree });
+          if (dirty.length) {
+            throw new Error(
+              `The worktree has uncommitted changes: ${dirty.join(", ")}. Commit them on the current branch, then call open_pr again.`,
+            );
+          }
+          if ((await github.ahead({ cwd: r.worktree, base })) < 1) {
+            throw new Error(
+              `The branch has no commits ahead of origin/${base}. Commit the change, then call open_pr again.`,
+            );
+          }
+          const decisions = await recordedDecisions(client, r.id, issue);
+          await github.push({ cwd: r.worktree, branch: r.branch });
+          const prUrl = await github.openDraftPr({
+            cwd: r.worktree,
+            branch: r.branch,
+            base,
+            title: prTitle(issue, title),
+            body: [body.trim(), decisionsSection(decisions), `Linear: [${issue}](${issueUrl(issue)})`]
+              .filter(Boolean)
+              .join("\n\n"),
+          });
+          await client.runs.update(r.id, { prUrl });
+          opened = prUrl;
+          await linear.setStatus(issue, "In Review");
+          return { prUrl };
+        });
+        // A PR that opened counts, also when the status change after it failed.
+        pr = opened ? { url: opened } : { error: errorText(result) };
+        return result;
+      },
+    ),
     tool("comment", "Add a comment to the Linear issue.", { body: z.string().min(1) }, ({ body }) =>
       run(async () => {
         await linear.comment(issue, body);
@@ -115,7 +114,8 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { openPr = tru
     ),
   );
 
-  return { tools, handedBack: () => handedBack, pr: () => pr };
+  const kept = inReview ? tools.filter((t) => t.name !== "open_pr" && t.name !== HAND_BACK) : tools;
+  return { tools: kept, handedBack: () => handedBack, pr: () => pr };
 }
 
 function errorText(result: CallToolResult): string {

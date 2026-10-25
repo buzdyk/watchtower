@@ -15,6 +15,8 @@ export type HandoffToolContext = {
   prUrl: string;
   linear: LinearPort;
   github: GitHubPort;
+  // The values of the runner secrets, by name. upload_proof sends no file that contains one.
+  secrets?: Record<string, string>;
 };
 
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
@@ -62,8 +64,21 @@ export function fileInWorktree(worktree: string, path: string): string {
   return real;
 }
 
+// The bytes of a proof file. Throws for an env file, and for a file that contains the value of a secret.
+// A file goes out unmasked, so the tool sends no such file.
+export function proofData(path: string, real: string, secrets: Record<string, string>) {
+  if ([basename(path), basename(real)].some((name) => name.startsWith(".env"))) {
+    throw new Error(`${path} is an env file. Upload no env file.`);
+  }
+  const data = readFileSync(real);
+  for (const [name, value] of Object.entries(secrets)) {
+    if (value && data.includes(value)) throw new Error(`${path} contains the value of ${name}. Upload no file with a secret.`);
+  }
+  return data;
+}
+
 export function createHandoffTools(ctx: HandoffToolContext, run: Run): SdkMcpToolDefinition<any>[] {
-  const { issue, branch, worktree, prUrl, linear, github } = ctx;
+  const { issue, branch, worktree, prUrl, linear, github, secrets = {} } = ctx;
   return [
     tool(
       PUSH_BRANCH,
@@ -94,11 +109,12 @@ export function createHandoffTools(ctx: HandoffToolContext, run: Run): SdkMcpToo
       ({ path, title }) =>
         run(async () => {
           const real = fileInWorktree(worktree, path);
+          const data = proofData(path, real, secrets);
           const url = await linear.uploadAttachment({
             issue,
             filename: basename(real),
             contentType: contentType(real),
-            data: readFileSync(real),
+            data,
             title: title ?? basename(real),
           });
           return { url };

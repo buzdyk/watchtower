@@ -12,10 +12,12 @@ mkdirSync(join(worktree, ".walkthrough"), { recursive: true });
 writeFileSync(join(worktree, ".walkthrough", "01-chat.png"), Buffer.from([137, 80, 78, 71]));
 writeFileSync(join(root, "secret.txt"), "outside");
 symlinkSync(join(root, "secret.txt"), join(worktree, "escape.txt"));
+writeFileSync(join(worktree, "out.log"), "curl -H 'Authorization: token gh-secret-123' ...");
+writeFileSync(join(worktree, ".env.local"), "PORT=3000");
 
 const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
 
-function setup({ handoff = true } = {}) {
+function setup({ handoff = true, secrets = { GH_TOKEN: "gh-secret-123" } } = {}) {
   const { client } = fakeClient();
   const linear = fakeLinear();
   const github = fakeGitHub();
@@ -25,7 +27,7 @@ function setup({ handoff = true } = {}) {
     issue: "WT-12",
     linear,
     work: { run: { id: "run1", branch: "greg/wt-12", worktree }, linear, github, base: "main" },
-    ...(handoff ? { handoff: { prUrl } } : {}),
+    ...(handoff ? { handoff: { prUrl, secrets } } : {}),
   });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
@@ -34,10 +36,12 @@ function setup({ handoff = true } = {}) {
 }
 
 describe("handoff tools", () => {
-  it("are only in a handoff toolset, which has no open_pr", () => {
+  it("are only in a handoff toolset, which has no open_pr and no hand_back", () => {
     const tools = ["push_branch", "update_pr", "upload_proof", "save_proof_document"];
-    expect(setup().names).toEqual(expect.arrayContaining([...tools, "comment", "hand_back", "ask_question"]));
+    expect(setup().names).toEqual(expect.arrayContaining([...tools, "comment", "ask_question", "record_extraction"]));
     expect(setup().names).not.toContain("open_pr");
+    expect(setup().names).not.toContain("hand_back");
+    expect(setup({ handoff: false }).names).toContain("hand_back");
     expect(setup({ handoff: false }).names).not.toEqual(expect.arrayContaining(["push_branch"]));
     expect(setup({ handoff: false }).names).toContain("open_pr");
   });
@@ -99,12 +103,22 @@ describe("handoff tools", () => {
     ["a relative path outside", "../secret.txt"],
     ["a symlink out of the worktree", "escape.txt"],
     ["a missing file", "nope.png"],
-    ["a directory", ".walkthrough"],
-  ])("upload_proof refuses %s", async (_case, path) => {
-    const { linear, call } = setup();
+    ["a directory", ".walkthrough", ".walkthrough is not a file."],
+    ["an env file", ".env.local", ".env.local is an env file."],
+    ["a file with the value of a secret", "out.log", "out.log contains the value of GH_TOKEN."],
+  ])("upload_proof refuses %s", async (_case, path, reason = "") => {
+    const { linear, call, text } = setup();
     const res = await call("upload_proof", { path });
     expect(res.isError).toBe(true);
+    expect(text(res)).toContain(reason);
+    expect(text(res)).not.toContain("gh-secret-123");
     expect(linear.uploadAttachment).not.toHaveBeenCalled();
+  });
+
+  it("upload_proof skips an empty secret", async () => {
+    const { linear, call } = setup({ secrets: { GH_TOKEN: "" } });
+    expect((await call("upload_proof", { path: "out.log" })).isError).toBeUndefined();
+    expect(linear.uploadAttachment).toHaveBeenCalled();
   });
 
   it("save_proof_document creates, or updates by id, a document on the issue of the run", async () => {
