@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, DONE_LIMIT, type DoneIssue, type DoneRow } from "@watchtower/contract";
+import { ApiRequestError, DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow } from "@watchtower/contract";
 import { issue, run, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
@@ -219,14 +219,14 @@ describe("done list", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
     const cards = await screen.findAllByRole("article");
     expect(cardLabels(cards)).toEqual(["WT-50", "WT-2 watch", "No issue watch", "WT-51"]);
-    expect(client.done.list).toHaveBeenCalledWith();
+    expect(client.done.list).toHaveBeenCalledWith({ limit: DONE_LIMIT });
     expect(client.watches.list).not.toHaveBeenCalled();
 
     const [, doneWatch, noIssue] = cards as HTMLElement[];
     expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
     expect(within(doneWatch!).getByRole("link", { name: /^WT-2 watch started/i })).toHaveAttribute("href", "/watches/w2");
     expect(noIssueText(noIssue!).closest("a")).toBeNull();
-    expect(screen.queryByText(/newest are shown/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
   });
 
   it("shows the key, the title, the Linear status and the PR links of a closed issue", async () => {
@@ -267,11 +267,59 @@ describe("done list", () => {
     expect(within(card).getByRole("link", { name: url })).toHaveAttribute("href", url);
   });
 
-  it("says that only the newest rows show when the API sends the limit", async () => {
-    const rows = Array.from({ length: DONE_LIMIT }, (_, n) => issueRow({ key: `WT-${n + 1}` }));
-    renderApp(fakeClient({ done: async () => rows }), "/watches/done");
-    expect(await screen.findByText(`The ${DONE_LIMIT} newest are shown.`)).toBeInTheDocument();
+  // The fake sends `limit` rows while the list has `total` rows.
+  const rowsOf = (total: number) => async (params: { limit?: number } = {}) =>
+    Array.from({ length: Math.min(params.limit ?? DONE_LIMIT, total) }, (_, n) => issueRow({ key: `WT-${n + 1}` }));
+
+  it("shows more rows on Show more, and hides the button when the list has no more", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ done: rowsOf(DONE_LIMIT + 10) });
+    renderApp(client, "/watches/done");
+    expect(await screen.findAllByRole("article")).toHaveLength(DONE_LIMIT);
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    expect(client.done.list).toHaveBeenLastCalledWith({ limit: 2 * DONE_LIMIT });
+    expect(await screen.findAllByRole("article")).toHaveLength(DONE_LIMIT + 10);
+    expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
   });
+
+  it("keeps the raised limit in the poll", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const client = fakeClient({ done: rowsOf(3 * DONE_LIMIT) });
+    renderApp(client, "/watches/done");
+    await user.click(await screen.findByRole("button", { name: "Show more" }));
+    expect(await screen.findAllByRole("article")).toHaveLength(2 * DONE_LIMIT);
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(client.done.list).toHaveBeenLastCalledWith({ limit: 2 * DONE_LIMIT });
+    expect(screen.getAllByRole("article")).toHaveLength(2 * DONE_LIMIT);
+  });
+
+  it("keeps the rows and the limit when Show more fails", async () => {
+    const user = userEvent.setup();
+    let fail = false;
+    const rows = rowsOf(3 * DONE_LIMIT);
+    const client = fakeClient({ done: (params) => (fail ? Promise.reject(new Error("HTTP 500")) : rows(params)) });
+    renderApp(client, "/watches/done");
+    const button = await screen.findByRole("button", { name: "Show more" });
+    fail = true;
+    await user.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load more. Try again.");
+    expect(screen.getAllByRole("article")).toHaveLength(DONE_LIMIT);
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    expect(await screen.findAllByRole("article")).toHaveLength(2 * DONE_LIMIT);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says that only the newest rows show at the most that one read gives", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient({ done: rowsOf(DONE_MAX + 1) }), "/watches/done");
+    for (let limit = DONE_LIMIT; limit < DONE_MAX; limit += DONE_LIMIT) {
+      await user.click(await screen.findByRole("button", { name: "Show more" }));
+    }
+    expect(await screen.findByText(`The ${DONE_MAX} newest are shown.`)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+  }, 30_000);
 
   it("refreshes every 30 seconds", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

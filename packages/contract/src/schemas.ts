@@ -381,9 +381,12 @@ export const DoneRow = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("issue"), issue: DoneIssue }),
 ]);
 
+// The rows of the Done list in one step. Show more on the Done page adds a step.
 export const DONE_LIMIT = 50;
+// The most rows that one read gives. Each poll of the Done page reads all the rows that it shows.
+export const DONE_MAX = 1000;
 
-export const DoneQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).default(DONE_LIMIT) });
+export const DoneQuery = z.object({ limit: z.coerce.number().int().min(1).max(DONE_MAX).default(DONE_LIMIT) });
 
 // --- Extractions ----------------------------------------------------------
 

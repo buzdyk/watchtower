@@ -72,9 +72,10 @@ describe("done", () => {
     expect(rows.map((r) => (r.kind === "watch" ? "watch" : r.issue.key))).toEqual(["WT-3", "watch"]);
   });
 
-  it("returns 400 on a limit that is not a number from 1 to 200", async () => {
+  it("returns 400 on a limit that is not a number from 1 to 1000", async () => {
     const { call } = setup();
-    for (const limit of ["0", "201", "x"]) {
+    expect((await call("GET", "/done?limit=1000")).status).toBe(200);
+    for (const limit of ["0", "1001", "x"]) {
       expect((await call("GET", `/done?limit=${limit}`)).status).toBe(400);
     }
   });

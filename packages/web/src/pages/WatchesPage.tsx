@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { DONE_LIMIT, type DoneIssue, type DoneRow, type Watch } from "@watchtower/contract";
+import { DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
@@ -43,10 +44,25 @@ export function InProgressPage() {
 }
 
 // The done watches, and the closed issues that have no watch, newest first. The API picks the rows and
-// their order, and sends the DONE_LIMIT newest.
+// their order, and sends the limit newest. Show more adds DONE_LIMIT to the limit, and the poll keeps it.
 export function DonePage() {
   const client = useClient();
-  const state = usePolling((): Promise<DoneRow[]> => client.done.list(), DONE_REFRESH_MS);
+  const [limit, setLimit] = useState(DONE_LIMIT);
+  const [more, setMore] = useState<"idle" | "loading" | "failed">("idle");
+  const state = usePolling((): Promise<DoneRow[]> => client.done.list({ limit }), DONE_REFRESH_MS);
+  const showMore = async () => {
+    const next = Math.min(limit + DONE_LIMIT, DONE_MAX);
+    setMore("loading");
+    try {
+      const rows = await client.done.list({ limit: next });
+      setLimit(next);
+      // Also drops a poll with the old limit that is still loading.
+      state.update(() => rows);
+      setMore("idle");
+    } catch {
+      setMore("failed");
+    }
+  };
   return (
     <PageBody title="Done" state={state} empty="Nothing is done yet.">
       {(rows) => (
@@ -64,7 +80,23 @@ export function DonePage() {
               ),
             )}
           </ul>
-          {rows.length >= DONE_LIMIT && <p className="state">The {DONE_LIMIT} newest are shown.</p>}
+          {/* Fewer rows than the limit: the list has no more rows. */}
+          {rows.length >= limit &&
+            (limit < DONE_MAX ? (
+              <p>
+                <button type="button" className="secondary" onClick={showMore} disabled={more === "loading"}>
+                  {more === "loading" ? "Loading…" : "Show more"}
+                </button>
+                {more === "failed" && (
+                  <span className="state" role="alert">
+                    {" "}
+                    Could not load more. Try again.
+                  </span>
+                )}
+              </p>
+            ) : (
+              <p className="state">The {DONE_MAX} newest are shown.</p>
+            ))}
         </>
       )}
     </PageBody>
