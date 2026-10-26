@@ -79,7 +79,7 @@ describe("minFreeFromEnv", () => {
 
   it.each(["-1", "five", "5GB", "Infinity", "1e7", "1e300"])("rejects %s", (value) => {
     expect(() => minFreeFromEnv({ WATCHTOWER_DISK_MIN_FREE_GIB: value })).toThrow(
-      "WATCHTOWER_DISK_MIN_FREE_GIB must be a number of GiB, 0 or more.",
+      "WATCHTOWER_DISK_MIN_FREE_GIB must be a number of GiB, from 0 to 8388607.",
     );
   });
 
@@ -247,6 +247,26 @@ describe("the disks of the runner", () => {
     await runner.stop();
     expect(fake.runs.claim).toHaveBeenCalled();
     expect(logs).toEqual(["disk: report failed: Error: api down"]);
+  });
+
+  it("logs the same report error once while the api is down, and again after a report that works", async () => {
+    const { fake, runner, clock, logs } = setup(full);
+    fake.disk.report
+      .mockRejectedValueOnce(new Error("api down"))
+      .mockRejectedValueOnce(new Error("api down"))
+      .mockImplementationOnce(async (input) => ({ report: { ...input, reportedAt: "2026-10-26T00:00:00.000Z" } }))
+      .mockRejectedValueOnce(new Error("api down"));
+    for (const t of [0, 1000, 2000, 62_000]) {
+      clock.now = t;
+      await runner.claim();
+      await runner.idle();
+    }
+    await runner.stop();
+    expect(fake.disk.report).toHaveBeenCalledTimes(4);
+    expect(logs.filter((l) => l.startsWith("disk: report failed"))).toEqual([
+      "disk: report failed: Error: api down",
+      "disk: report failed: Error: api down",
+    ]);
   });
 
   it("does not say that a disk has space when the low disk becomes one that it cannot read", async () => {

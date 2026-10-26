@@ -16,6 +16,8 @@ export const DISK_PATHS = ["/var/lib/docker", "/"];
 export const GIB = 1024 ** 3;
 export const MIN_FREE_ENV = "WATCHTOWER_DISK_MIN_FREE_GIB";
 const DEFAULT_MIN_FREE_GIB = 5;
+// The report carries the limit in bytes as a safe integer, so the limit cannot be more than this.
+const MAX_MIN_FREE_GIB = Math.floor(Number.MAX_SAFE_INTEGER / GIB);
 
 export function createDisk({
   minFree,
@@ -50,7 +52,7 @@ export function minFreeFromEnv(env: NodeJS.ProcessEnv): number {
   const gib = Number(value);
   const bytes = Math.round(gib * GIB);
   if (!Number.isFinite(gib) || gib < 0 || !Number.isSafeInteger(bytes)) {
-    throw new Error(`${MIN_FREE_ENV} must be a number of GiB, 0 or more.`);
+    throw new Error(`${MIN_FREE_ENV} must be a number of GiB, from 0 to ${MAX_MIN_FREE_GIB}.`);
   }
   return bytes;
 }

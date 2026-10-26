@@ -214,6 +214,9 @@ export function createRunner({
   let lastDiskState = "";
   let lastDiskHeld = false;
   let diskReporting: Promise<void> | undefined;
+  // The error of the last report that failed. A failed report sends again on each check, so the same error
+  // logs once.
+  let lastDiskReportError = "";
   let queueing: Promise<void> | undefined;
   let lastMergeCheckAt = -Infinity;
   let mergeStopped = false;
@@ -1101,9 +1104,13 @@ export function createRunner({
     const next: Promise<void> = (diskReporting ?? Promise.resolve())
       .then(() => client.disk.report(report))
       .then(
-        () => undefined,
+        () => {
+          lastDiskReportError = "";
+        },
         (err) => {
-          log(`disk: report failed: ${err}`);
+          const error = String(err);
+          if (error !== lastDiskReportError) log(`disk: report failed: ${error}`);
+          lastDiskReportError = error;
           if (lastDiskState === state) lastDiskReportAt = -Infinity;
         },
       )
