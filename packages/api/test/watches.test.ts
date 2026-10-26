@@ -115,6 +115,12 @@ describe("watches", () => {
         status: 409,
       });
     }
+    await client.runs.update(run.id, { status: "running" });
+    expect((await client.runs.interrupt(run.id, "The runner stopped.")).status).toBe("interrupted");
+    expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" }))).toMatchObject({
+      status: 409,
+      body: { error: "the watch already has a queued, running, waiting or interrupted run" },
+    });
     await client.runs.update(run.id, { status: "done" });
     expect((await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" })).status).toBe("queued");
     // A second watch on the same issue does not start a second active run for the issue.

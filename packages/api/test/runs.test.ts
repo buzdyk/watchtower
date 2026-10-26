@@ -71,6 +71,9 @@ describe("runs", () => {
     await client.questions.create(questionInput(run.id));
     expect((await client.runs.get(run.id)).status).toBe("waiting");
     expect(await second()).toMatchObject({ status: 409 });
+    await client.runs.update(run.id, { status: "running" });
+    expect((await client.runs.interrupt(run.id, "The runner stopped.")).status).toBe("interrupted");
+    expect(await second()).toMatchObject({ status: 409 });
   });
 
   it("returns 400 for a run without a prompt in a watch without an issue", async () => {
@@ -168,6 +171,13 @@ describe("runs", () => {
     await client.questions.create(questionInput(run.id));
     expect((await client.runs.get(run.id)).status).toBe("waiting");
     expect(await errorOf(startRun(client, "WT-1"))).toMatchObject({ status: 409 });
+    // A run that the runner resumes after a restart is still active.
+    await client.runs.update(run.id, { status: "running" });
+    expect((await client.runs.interrupt(run.id, "The runner stopped.")).status).toBe("interrupted");
+    expect(await errorOf(startRun(client, "WT-1"))).toMatchObject({
+      status: 409,
+      body: { error: "issue WT-1 already has a queued, running, waiting or interrupted run" },
+    });
     expect((await startRun(client, "WT-2")).status).toBe("queued");
 
     await client.runs.update(run.id, { status: "failed", error: "worktree exists" });
