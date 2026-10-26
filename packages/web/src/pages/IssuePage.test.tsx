@@ -219,7 +219,25 @@ describe("issue page", () => {
     expect(within(card).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w2");
   });
 
-  it("gives a question whose run is not loaded no chat link and no issue page link", async () => {
+  it("links a question to the chat of a run on another issue key, by the ID of the run", async () => {
+    // The issue moved to WT-86. Its questions moved, but its busy run r1 stayed on the old key.
+    const client = fakeClient({
+      open: async () => [question({ issue: "WT-86", runId: "r1" })],
+      answered: async () => [{ ...answered, runId: "r1" }],
+      getRun: async (id) => run({ id, watchId: "w1", issue: "WT-12", status: "running" }),
+    });
+    renderApp(client, "/issues/WT-86");
+    const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    expect(within(open).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
+    const card = screen.getByRole("article", { name: "Which port?" });
+    expect(within(card).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(client.runs.get).toHaveBeenCalledTimes(1);
+    expect(client.runs.get).toHaveBeenCalledWith("r1");
+    // The run is not a run of the issue, so the Runs part does not show it.
+    expect(within(part("Runs")).getByText("No runs on this issue.")).toBeInTheDocument();
+  });
+
+  it("gives a question whose run is not found no chat link and no issue page link", async () => {
     renderApp(
       fakeClient({
         open: async () => [question({ issue: "WT-86", runId: "r-gone" })],
@@ -231,6 +249,18 @@ describe("issue page", () => {
     expect(within(open).queryByRole("link")).not.toBeInTheDocument();
     const card = screen.getByRole("article", { name: "Which port?" });
     expect(within(card).queryByRole("link", { name: /chat|issue page/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows the error state when the run of a question does not load", async () => {
+    renderApp(
+      fakeClient({
+        open: async () => [question({ issue: "WT-86", runId: "r1" })],
+        getRun: () => Promise.reject(new Error("HTTP 500")),
+      }),
+      "/issues/WT-86",
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: HTTP 500");
   });
 
   it("shows the empty state of each part", async () => {

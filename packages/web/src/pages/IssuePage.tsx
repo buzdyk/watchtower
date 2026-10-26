@@ -16,7 +16,8 @@ export function IssueRoute() {
   return <IssuePage key={key} issue={key} />;
 }
 
-type IssueData = { open: Question[]; answered: Question[]; runs: Run[]; watches: Watch[] };
+// watchOf maps the run of each question to the watch of the run. It also holds the runs that are not in runs.
+type IssueData = { open: Question[]; answered: Question[]; runs: Run[]; watches: Watch[]; watchOf: Map<string, string> };
 
 export function IssuePage({ issue }: { issue: string }) {
   const client = useClient();
@@ -27,14 +28,29 @@ export function IssuePage({ issue }: { issue: string }) {
       client.runs.list({ issue }),
       client.watches.list({ issue }),
     ]);
-    return { open, answered: newestFirst(answered), runs, watches };
+    // When an issue moves to a new key, its questions move, but a busy run stays on the old key. The
+    // page gets such a run by its ID, for the chat link. A run that is not found gets no link. Another
+    // failure fails the load.
+    const listed = new Set(runs.map((r) => r.id));
+    const missing = [...new Set([...open, ...answered].map((q) => q.runId))].filter(
+      (id): id is string => !!id && !listed.has(id),
+    );
+    const others = await Promise.all(
+      missing.map((id) =>
+        client.runs.get(id).catch((err: unknown) => {
+          if (err instanceof ApiRequestError && err.status === 404) return null;
+          throw err;
+        }),
+      ),
+    );
+    const watchOf = new Map([...runs, ...others.filter((r) => r !== null)].map((r) => [r.id, r.watchId] as const));
+    return { open, answered: newestFirst(answered), runs, watches, watchOf };
   }, REFRESH_MS);
   const { data, error, loading } = state;
   // The chat of a question is on the watch page of its run. A question without a run has no chat,
   // so it gets no link.
-  const watchFor = new Map(data?.runs.map((r) => [r.id, r.watchId] as const));
   const chatLink = (q: Question, label: string) => {
-    const watchId = q.runId && watchFor.get(q.runId);
+    const watchId = q.runId && data?.watchOf.get(q.runId);
     return watchId ? <Link to={`/watches/${encodeURIComponent(watchId)}`}>{label}</Link> : null;
   };
 
