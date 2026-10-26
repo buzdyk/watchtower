@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import type { Client, PutRunStack } from "@watchtower/contract";
+import { INTERRUPT_LIMIT, type Client, type PutRunStack } from "@watchtower/contract";
 import { setup, startRun } from "./helpers.ts";
 
 const report = (over: Partial<PutRunStack> = {}): PutRunStack => ({
@@ -159,6 +159,24 @@ describe("run stacks", () => {
     const list = await client.inProgress.list();
     expect(list.find((w) => w.id === run.watchId)!.latestRun!.stack).toEqual(stack);
     expect(list.find((w) => w.id === other.watchId)!.latestRun!.stack).toBeNull();
+  });
+
+  it("serves the stack with the run of a claim and of an interrupt", async () => {
+    const { client } = setup();
+    const run = await worktreeRun(client);
+    const { stack } = await client.runs.putStack(run.id, report());
+    expect(stack).not.toBeNull();
+
+    await client.runs.update(run.id, { status: "queued" });
+    expect((await client.runs.claim())!.stack).toEqual(stack);
+    // The first interrupts give an interrupted run, and the interrupt after INTERRUPT_LIMIT of them a failed run.
+    for (let i = 0; i < INTERRUPT_LIMIT; i++) {
+      const interrupted = await client.runs.interrupt(run.id, "The runner stopped.");
+      expect(interrupted).toMatchObject({ status: "interrupted", stack });
+      for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+      await client.runs.update(run.id, { status: "running" });
+    }
+    expect(await client.runs.interrupt(run.id, "The runner stopped.")).toMatchObject({ status: "failed", stack });
   });
 
   it("lists the runs of done watches whose last report has a running service, newest report first", async () => {
