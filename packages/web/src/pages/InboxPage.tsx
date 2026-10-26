@@ -7,7 +7,7 @@ import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { formatDate, formatRelative } from "../time.ts";
-import { REFRESH_MS, usePolling } from "../usePolling.ts";
+import { REFRESH_MS, useNow, usePolling } from "../usePolling.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
 
@@ -80,18 +80,25 @@ export function RoutingPage() {
 }
 
 // The sightings come from the copy of the Linear issues. When every sync fails, this line stays old,
-// so the user can see that the copy is stale. A failed load keeps the last time on the line. When no
-// load has succeeded, the line says that the time is not known.
+// so the user can see that the copy is stale. A failed load keeps the last time on the line. The age
+// uses its own clock, so it grows also when a load does not end.
 function LastSync() {
   const client = useClient();
   const { data, error } = usePolling(() => client.issues.syncStatus(), REFRESH_MS);
-  if (!data) return error ? <p className="last-sync">Could not load the time of the last issue sync.</p> : null;
+  const now = useNow(REFRESH_MS);
+  if (!data) {
+    return error ? (
+      <p className="last-sync" role="alert">
+        Could not load the time of the last issue sync.
+      </p>
+    ) : null;
+  }
   const at = data.lastSyncAt;
   return (
     <p className="last-sync">
       {at ? (
         <>
-          Last issue sync: <time dateTime={at} title={formatDate(at)}>{formatRelative(at)}</time>.
+          Last issue sync: <time dateTime={at} title={formatDate(at)}>{formatRelative(at, now)}</time>.
         </>
       ) : (
         "No successful issue sync recorded yet."

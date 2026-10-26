@@ -5,6 +5,7 @@ import { ApiRequestError, type SightingAction } from "@watchtower/contract";
 import { question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
+import { REFRESH_MS } from "../usePolling.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -351,7 +352,41 @@ describe("routing", () => {
     expect(within(line).getByText("5 minutes ago")).toHaveAttribute("title", formatDate(at));
   });
 
-  it("says that no issue sync ended with no error yet", async () => {
+  it("updates the age of the last issue sync when the loads do not end", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-10-20T12:00:00.000Z"));
+    const at = new Date(Date.now() - 5 * 60_000).toISOString();
+    // The first load of each list ends. The later loads do not end.
+    let syncLoads = 0;
+    let sightingLoads = 0;
+    const client = fakeClient({
+      syncStatus: () => (syncLoads++ === 0 ? Promise.resolve({ lastSyncAt: at }) : new Promise(() => {})),
+      sightings: () => (sightingLoads++ === 0 ? Promise.resolve([sighting()]) : new Promise(() => {})),
+    });
+    renderApp(client, "/inbox/routing");
+    expect(await screen.findByText(/Last issue sync:/)).toHaveTextContent("Last issue sync: 5 minutes ago.");
+
+    await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+    expect(screen.getByText(/Last issue sync:/)).toHaveTextContent("Last issue sync: 15 minutes ago.");
+  });
+
+  it("keeps the time of the last issue sync when a later load fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const at = new Date(Date.now() - 5 * 60_000).toISOString();
+    let loads = 0;
+    const client = fakeClient({
+      syncStatus: () => (loads++ === 0 ? Promise.resolve({ lastSyncAt: at }) : Promise.reject(new Error("HTTP 500"))),
+    });
+    renderApp(client, "/inbox/routing");
+    expect(await screen.findByText(/Last issue sync:/)).toHaveTextContent("Last issue sync: 5 minutes ago.");
+
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS + 1));
+    expect(client.issues.syncStatus).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/Last issue sync:/)).toHaveTextContent(/^Last issue sync: .+ ago\.$/);
+    expect(screen.queryByText("Could not load the time of the last issue sync.")).not.toBeInTheDocument();
+  });
+
+  it("says that no successful issue sync is recorded yet", async () => {
     renderApp(fakeClient({}), "/inbox/routing");
     expect(await screen.findByText("No successful issue sync recorded yet.")).toBeInTheDocument();
   });
@@ -359,7 +394,7 @@ describe("routing", () => {
   it("says that it could not load the time of the last issue sync", async () => {
     const client = fakeClient({ syncStatus: () => Promise.reject(new Error("HTTP 500")), sightings: async () => [sighting()] });
     renderApp(client, "/inbox/routing");
-    expect(await screen.findByText("Could not load the time of the last issue sync.")).toHaveClass("last-sync");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the time of the last issue sync.");
     expect(await screen.findByRole("article", { name: "WT-30 New issue" })).toBeInTheDocument();
   });
 
