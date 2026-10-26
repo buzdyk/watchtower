@@ -684,12 +684,18 @@ button.primary:disabled {
   color: var(--muted);
 }
 
-.adr-form .actions {
+.adr-form .actions,
+.pr-form .actions {
   margin-top: var(--space-2);
 }
 
-.adr-form .state-error {
+.adr-form .state-error,
+.pr-form .state-error {
   margin: var(--space-2) 0 0;
+}
+
+.pr-form {
+  margin-top: var(--space-2);
 }
 
 /* Runs */
