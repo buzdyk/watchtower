@@ -1,13 +1,14 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ApiRequestError, IssueKey, type Question, type Run, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { Count } from "../components/Count.tsx";
+import { IssueHeader } from "../components/IssueHeader.tsx";
 import { issueUrl } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
 import { Decision, newestFirst } from "./Decision.tsx";
 import { NotFoundPage } from "./NotFoundPage.tsx";
-import { RunCard } from "./RunCard.tsx";
 
 // The key resets the page state, so a move to another issue does not show the data of the last one.
 export function IssueRoute() {
@@ -16,11 +17,17 @@ export function IssueRoute() {
   return <IssuePage key={key} issue={key} />;
 }
 
-// watchOf maps the run of each question to the watch of the run. It also holds the runs that are not in runs.
+// runs: newest first. The page shows no run list: the runs give the status of each watch. watchOf maps
+// the run of each question to the watch of the run. It also holds the runs that are not in runs.
 type IssueData = { open: Question[]; answered: Question[]; runs: Run[]; watches: Watch[]; watchOf: Map<string, string> };
 
+type Tab = "watches" | "questions" | "answers";
+
+// The issue, its current watch and Start dev run in the header. The watches, the open questions and
+// the answered questions in tabs. The user answers a question in the chat of its watch.
 export function IssuePage({ issue }: { issue: string }) {
   const client = useClient();
+  const id = useId();
   // The watch of a run does not change. So the page keeps the watch of each run that it got by ID,
   // and the IDs of the runs that are not found, and gets only the other runs on the next poll.
   // IssueRoute keys the page by the issue, so a new issue starts with no runs.
@@ -53,67 +60,144 @@ export function IssuePage({ issue }: { issue: string }) {
     return { open, answered: newestFirst(answered), runs, watches, watchOf };
   }, REFRESH_MS);
   const { data, error, loading } = state;
-  // The chat of a question is on the watch page of its run. A question without a run has no chat,
-  // so it gets no link.
-  const chatLink = (q: Question, label: string) => {
-    const watchId = q.runId && data?.watchOf.get(q.runId);
-    return watchId ? <Link to={`/watches/${encodeURIComponent(watchId)}`}>{label}</Link> : null;
-  };
+  // The first load selects the tab: Questions when the issue has an open question. A later poll does
+  // not change the tab.
+  const [tab, setTab] = useState<Tab | null>(null);
+  if (tab === null && data) setTab(data.open.length > 0 ? "questions" : "watches");
 
-  // The new ADR shows now, before the next poll.
-  const replace = (updated: Question) => {
-    state.update((d) => ({ ...d, answered: d.answered.map((q) => (q.id === updated.id ? updated : q)) }));
+  // The watch list gives the newest watch first.
+  const current = data?.watches.find((w) => !w.doneAt) ?? null;
+  const tabs: { key: Tab; label: ReactNode }[] = [
+    { key: "watches", label: "Watches" },
+    {
+      key: "questions",
+      label: (
+        <>
+          Questions
+          <Count value={data?.open.length ?? 0} />
+        </>
+      ),
+    },
+    { key: "answers", label: "Answers" },
+  ];
+  const selectTab = (next: Tab) => {
+    setTab(next);
+    document.getElementById(`${id}-${next}-tab`)?.focus();
+  };
+  // Left and right arrows move between the tabs, and wrap at the ends.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const at = tabs.findIndex((t) => t.key === tab);
+    const step = event.key === "ArrowRight" ? 1 : -1;
+    selectTab(tabs[(at + step + tabs.length) % tabs.length]!.key);
   };
 
   return (
     <section className="page" aria-labelledby="page-title">
-      <h1 id="page-title">{issue}</h1>
-      <p className="page-links">
-        <a href={issueUrl(issue)} target="_blank" rel="noreferrer">
-          Open in Linear
-        </a>
-      </p>
-      <StartDevRun issue={issue} />
+      <IssueHeader issue={issue}>
+        <p className="card-meta">
+          <a href={issueUrl(issue)} target="_blank" rel="noreferrer">
+            Open in Linear
+          </a>
+        </p>
+        <div className="issue-actions">
+          {current && data && (
+            <p className="card-meta">
+              <WatchItem watch={current} run={latestRun(data.runs, current)} />
+            </p>
+          )}
+          <StartDevRun issue={issue} />
+        </div>
+      </IssueHeader>
       {loading && <p className="state" role="status">Loading…</p>}
       {error && (
         <p className="state state-error" role="alert">
           {data ? "Could not refresh. Showing the last data." : `Could not load: ${error.message}`}
         </p>
       )}
-      {data && (
+      {data && tab && (
         <>
-          <Part title="Watches" items={data.watches} empty="No watches on this issue.">
-            {(w) => <WatchItem watch={w} />}
-          </Part>
-          <Part title="Open questions" items={data.open} empty="No open questions on this issue.">
-            {(q) => <OpenQuestion question={q} link={chatLink(q, "Answer in the chat")} />}
-          </Part>
-          <Part title="Answered questions" items={data.answered} empty="No answered questions on this issue.">
+          <div className="tabs" role="tablist" aria-label="Issue" onKeyDown={onKeyDown}>
+            {tabs.map((t) => (
+              <button
+                key={t.key}
+                id={`${id}-${t.key}-tab`}
+                type="button"
+                role="tab"
+                className="tab"
+                aria-selected={tab === t.key}
+                aria-controls={`${id}-${t.key}`}
+                tabIndex={tab === t.key ? 0 : -1}
+                onClick={() => setTab(t.key)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <Panel id={id} tab="watches" selected={tab} items={openFirst(data.watches)} empty="No watches on this issue.">
+            {(w) => <WatchItem watch={w} run={latestRun(data.runs, w)} />}
+          </Panel>
+          <Panel id={id} tab="questions" selected={tab} items={data.open} empty="No open questions on this issue.">
+            {(q) => <OpenQuestion question={q} watchId={watchOf(data, q)} />}
+          </Panel>
+          <Panel
+            id={id}
+            tab="answers"
+            selected={tab}
+            items={data.answered}
+            empty="No answered questions on this issue."
+          >
             {(q) => (
               <Decision
                 question={q}
-                headingLevel={3}
-                onUpdated={replace}
-                links={chatLink(q, "Open chat")}
+                onUpdated={(updated) =>
+                  // The new ADR shows now, before the next poll.
+                  state.update((d) => ({ ...d, answered: d.answered.map((a) => (a.id === updated.id ? updated : a)) }))
+                }
+                links={watchOf(data, q) && <ChatLink watchId={watchOf(data, q)}>Open chat</ChatLink>}
               />
             )}
-          </Part>
-          <Part title="Runs" items={data.runs} empty="No runs on this issue.">
-            {(r) => <RunCard run={r} />}
-          </Part>
+          </Panel>
         </>
       )}
     </section>
   );
 }
 
-// The issue page links an open question to the chat of its watch. The user answers in the chat or in
-// the inbox, so the issue page shows no form.
-function OpenQuestion({ question, link }: { question: Question; link: ReactNode }) {
+// The open watches first, then the done ones. Each part keeps the order of the list: newest first.
+function openFirst(watches: Watch[]): Watch[] {
+  return [...watches.filter((w) => !w.doneAt), ...watches.filter((w) => w.doneAt)];
+}
+
+// The run list gives the newest run first.
+function latestRun(runs: Run[], watch: Watch): Run | null {
+  return runs.find((r) => r.watchId === watch.id) ?? null;
+}
+
+// Null when the question has no run, or its run is not found.
+function watchOf(data: IssueData, question: Question): string | null {
+  return (question.runId && data.watchOf.get(question.runId)) || null;
+}
+
+// A question without a watch has no chat, so it gets no chat link.
+function ChatLink({ watchId, children }: { watchId: string | null; children: ReactNode }) {
+  if (!watchId) return null;
+  return <Link to={`/watches/${encodeURIComponent(watchId)}`}>{children}</Link>;
+}
+
+// The user answers the question in the chat of its watch. A question without a watch has no chat, so
+// it links to the inbox, which answers every open question. The page shows no answer form.
+function OpenQuestion({ question, watchId }: { question: Question; watchId: string | null }) {
   return (
     <article className="card" aria-label={question.question}>
-      <h3 className="card-title">{question.question}</h3>
-      {link && <p className="run-links">{link}</p>}
+      <h2 className="card-title">{question.question}</h2>
+      <p className="run-links">
+        {watchId ? (
+          <ChatLink watchId={watchId}>Answer in the chat</ChatLink>
+        ) : (
+          <Link to="/inbox/questions">Answer in the inbox</Link>
+        )}
+      </p>
     </article>
   );
 }
@@ -151,7 +235,7 @@ function StartDevRun({ issue }: { issue: string }) {
   };
 
   return (
-    <div className="issue-actions">
+    <>
       <button type="button" className="primary" onClick={start} disabled={sending}>
         {sending ? "Starting…" : "Start dev run"}
       </button>
@@ -160,23 +244,39 @@ function StartDevRun({ issue }: { issue: string }) {
           Could not start the dev run: {error}
         </p>
       )}
-    </div>
+    </>
   );
 }
 
-// The done badge is outside the link, so the underline of the link ends at the date. The badge describes
-// the link, so a screen reader that moves from link to link still hears "done".
-function WatchItem({ watch }: { watch: Watch }) {
-  const badge = useId();
+// The badges are outside the link, so the underline of the link ends at the date. The badges describe
+// the link, so a screen reader that moves from link to link still hears the run status and "done".
+// The run badge shows "run" before the status, so a done run and a done watch do not show the same badge.
+// run: the latest run of the watch. Every watch has a run, but the page reads the runs and the watches
+// at the same time, so the runs can be from before a new watch. Then run is null, and the next poll
+// shows the run.
+function WatchItem({ watch, run }: { watch: Watch; run: Run | null }) {
+  const id = useId();
+  const runBadge = `${id}-run`;
+  const doneBadge = `${id}-done`;
+  const describedBy = [run && runBadge, watch.doneAt && doneBadge].filter(Boolean).join(" ") || undefined;
   return (
     <>
-      <Link to={`/watches/${encodeURIComponent(watch.id)}`} aria-describedby={watch.doneAt ? badge : undefined}>
+      <Link to={`/watches/${encodeURIComponent(watch.id)}`} aria-describedby={describedBy}>
         Watch started <time dateTime={watch.createdAt}>{formatDate(watch.createdAt)}</time>
       </Link>
+      {run && (
+        <>
+          {" "}
+          <span id={runBadge} className={`badge badge-${run.status}`}>
+            <span className="visually-hidden">Latest </span>
+            run {run.status}
+          </span>
+        </>
+      )}
       {watch.doneAt && (
         <>
           {" "}
-          <span id={badge} className="badge badge-done">
+          <span id={doneBadge} className="badge badge-done">
             done
           </span>
         </>
@@ -185,17 +285,18 @@ function WatchItem({ watch }: { watch: Watch }) {
   );
 }
 
-type PartProps<T extends { id: string }> = {
-  title: string;
+type PanelProps<T extends { id: string }> = {
+  id: string;
+  tab: Tab;
+  selected: Tab;
   items: T[];
   empty: string;
   children: (item: T) => ReactNode;
 };
 
-function Part<T extends { id: string }>({ title, items, empty, children }: PartProps<T>) {
+function Panel<T extends { id: string }>({ id, tab, selected, items, empty, children }: PanelProps<T>) {
   return (
-    <section className="page-part" aria-label={title}>
-      <h2>{title}</h2>
+    <div id={`${id}-${tab}`} role="tabpanel" aria-labelledby={`${id}-${tab}-tab`} hidden={tab !== selected}>
       {items.length === 0 ? (
         <p className="state">{empty}</p>
       ) : (
@@ -205,6 +306,6 @@ function Part<T extends { id: string }>({ title, items, empty, children }: PartP
           ))}
         </ul>
       )}
-    </section>
+    </div>
   );
 }

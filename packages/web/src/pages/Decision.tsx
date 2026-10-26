@@ -9,7 +9,7 @@ type Props = {
   headingLevel?: 2 | 3;
   // The question that the API returns after the ADR changes.
   onUpdated: (updated: Question) => void;
-  // Links at the bottom of the card.
+  // Links below the facts, for example to the chat of the watch.
   links?: ReactNode;
 };
 

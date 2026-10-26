@@ -17,7 +17,7 @@ import {
 } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
-import { IssueLink } from "../components/IssueLink.tsx";
+import { IssueHeader } from "../components/IssueHeader.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
@@ -300,39 +300,6 @@ function WatchChat({ watchId }: { watchId: string }) {
         </div>
       )}
     </section>
-  );
-}
-
-// The key, the title and the Linear status of the issue. A 404 tells that the issue is not synced, so
-// the header shows only the key, also after an earlier load gave the issue. A failed load keeps the
-// last answer. With no answer, the key gets the failed mark.
-function IssueHeader({ issue }: { issue: string }) {
-  const client = useClient();
-  // Null when the store has no row for the key.
-  const { data, error } = usePolling(
-    () =>
-      client.issues.get(issue).catch((err: unknown) => {
-        if (err instanceof ApiRequestError && err.status === 404) return null;
-        throw err;
-      }),
-    REFRESH_MS,
-  );
-  return (
-    <header className="watch-header">
-      <h1 id="page-title" tabIndex={-1}>
-        <IssueLink issue={issue} />
-        {data && <> {data.title}</>}
-        {data === undefined && error && <FailedMark />}
-      </h1>
-      {data && (
-        <p className="card-meta">
-          <span className="badge">
-            <span className="visually-hidden">Linear status </span>
-            {data.status}
-          </span>
-        </p>
-      )}
-    </header>
   );
 }
 
