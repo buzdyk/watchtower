@@ -11,12 +11,15 @@ const run = {
   worktree: null,
   branch: null,
   prUrl: null,
+  baseSha: null,
+  stack: null,
   error: null,
   sdkSessionId: null,
   lastHeartbeatAt: null,
   createdAt: "2026-10-26T10:00:00.000Z",
   updatedAt: "2026-10-26T10:00:00.000Z",
   claimedAt: "2026-10-26T10:00:00.000Z",
+  stack: null,
 };
 
 function client(status: number, body?: unknown) {
