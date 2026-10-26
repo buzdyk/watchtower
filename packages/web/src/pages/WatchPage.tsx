@@ -15,6 +15,7 @@ import {
 } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
+import { Markdown } from "../components/Markdown.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling, type Polled } from "../usePolling.ts";
@@ -883,7 +884,7 @@ function AgentMessage({ message }: { message: Message }) {
         <span>{message.subagent?.label ?? "Agent"}</span>
         <time dateTime={message.createdAt}>{formatDate(message.createdAt)}</time>
       </p>
-      <p className="message-text">{message.text}</p>
+      <Markdown text={message.text} />
     </article>
   );
 }
