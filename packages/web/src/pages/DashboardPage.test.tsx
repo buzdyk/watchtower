@@ -283,4 +283,20 @@ describe("the claim of the runner", () => {
     expect(p).toHaveTextContent(`The runner stopped claiming runs: ${reason}. Queued runs wait.`);
     expect(p).toHaveTextContent(/Next try in 3 minutes\. Could not refresh\.$/);
   });
+
+  it("says that it could not refresh when a refresh fails after a report with no stop", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let load: () => Promise<{ report: RunnerReport }> = async () => ({ report: { claimStop: null, reportedAt: at(0) } });
+    const client = fakeClient({ runner: () => load() });
+    renderApp(client);
+    await vi.waitFor(() => expect(client.runner.get).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByText(/state of the claim/)).toBeNull();
+    load = down;
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(screen.getByText(/state of the claim/)).toHaveTextContent(
+      /^Could not refresh the state of the claim of the runner\.$/,
+    );
+    expect(screen.queryByText(/stopped claiming runs/)).toBeNull();
+  });
 });
