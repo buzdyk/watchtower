@@ -13,6 +13,7 @@ export type WebClient = {
   done: Pick<Client["done"], "list">;
   drafts: Pick<Client["drafts"], "get" | "complete">;
   checkout: Pick<Client["checkout"], "get">;
+  disk: Pick<Client["disk"], "get">;
   runner: Pick<Client["runner"], "get">;
 };
 

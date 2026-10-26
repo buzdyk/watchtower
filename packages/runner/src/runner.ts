@@ -8,10 +8,12 @@ import {
 import {
   ApiRequestError,
   type Client,
+  type DiskSpace,
   type EpicMember,
   type InProgressWatch,
   type MessageSubagent,
   type Question,
+  type ReportDisk,
   type Run,
   RunKind,
   SCOPED_STATUS,
@@ -20,6 +22,7 @@ import {
 } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, toReport } from "./checkout.ts";
+import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
 import { createHints } from "./hints.ts";
@@ -79,6 +82,12 @@ export type RunnerDeps = {
   checkout?: CheckoutPort;
   // The least time between two updates of the primary checkout. A run that starts there updates it first.
   checkoutMs?: number;
+  // Reads the free space of the disks before each claim, and before a poll resumes a run. Below its
+  // limit, the runner claims no run and resumes no run. Without it, the runner does not check the disks.
+  disk?: DiskPort;
+  // The most time between two reports of the disks to the API. A change of the low disks or of the read
+  // errors reports at once.
+  diskReportMs?: number;
   // The wait after a claim stops on a run with no readable ID, before the runner claims again. Each stop in
   // a row doubles the wait, up to CLAIM_RETRY_MAX_MS.
   claimRetryMs?: number;
@@ -155,6 +164,8 @@ export function createRunner({
   fileGiveUpMs = 10 * 60_000,
   checkout,
   checkoutMs = 60_000,
+  disk,
+  diskReportMs = 60_000,
   claimRetryMs = 60_000,
   mergeMs = 60_000,
   maxMergeRuns = 2,
@@ -208,6 +219,16 @@ export function createRunner({
   let checkoutStopped = false;
   // The reports of the updates to the API. A turn in the checkout does not wait for them.
   let reporting: Promise<void> | undefined;
+  // A check of the disks that runs. Calls that come while it runs share it.
+  let diskChecking: Promise<boolean> | undefined;
+  let lastDiskReportAt = -Infinity;
+  // The low disks and the read errors of the last report. A change logs once and reports at once.
+  let lastDiskState = "";
+  let lastDiskHeld = false;
+  let diskReporting: Promise<void> | undefined;
+  // The error of the last report that failed. A failed report sends again on each check, so the same error
+  // logs once.
+  let lastDiskReportError = "";
   let queueing: Promise<void> | undefined;
   let lastMergeCheckAt = -Infinity;
   let mergeStopped = false;
@@ -317,6 +338,7 @@ export function createRunner({
   async function claim(): Promise<void> {
     await failUnfailed();
     await reportClaim();
+    if (await diskHeld()) return;
     if (claimStop && now() < claimStop.retryAt) return;
     while (working.size < maxRuns) {
       let r: Run | null;
@@ -940,6 +962,8 @@ export function createRunner({
     // the stop cut, and a later wakeup then resumes the run. Else a chat turn ends the run, and the restart
     // turn then resumes a run that has no work to continue.
     const restarted = (w: Wakeup) => w.reason === "runner-restarted";
+    // A full disk holds the agent turns. A publish and a filing write only to Linear, so they go on.
+    const held = pending.some((w) => w.reason !== "scoping-complete" && w.reason !== "file-extraction") && (await diskHeld());
     for (const wakeup of [...pending.filter(restarted), ...pending.filter((w) => !restarted(w))]) {
       if (wakeup.reason === "scoping-complete") {
         // No agent turn and no publish of the run at the same time.
@@ -956,7 +980,7 @@ export function createRunner({
         filing.set(wakeup.id, task);
         continue;
       }
-      if (active.has(wakeup.runId)) continue;
+      if (held || active.has(wakeup.runId)) continue;
       exclusive(wakeup.runId, () => resume(wakeup)).catch((err) => log(`resume ${wakeup.runId}: ${err}`));
     }
     await interruptStale().catch((err) => log(`heartbeat check: ${err}`));
@@ -1073,6 +1097,69 @@ export function createRunner({
     reporting = next;
   }
 
+  // True when a disk has less free space than the limit: then the runner starts no agent turn, and the
+  // wakeups stay pending until the disk has space again. A run that runs goes on. A disk that the runner
+  // cannot read holds nothing, and the web app shows its error.
+  function diskHeld(): Promise<boolean> {
+    if (!disk) return Promise.resolve(false);
+    diskChecking ??= checkDisk(disk).finally(() => (diskChecking = undefined));
+    return diskChecking;
+  }
+
+  async function checkDisk(port: DiskPort): Promise<boolean> {
+    let disks: DiskSpace[];
+    try {
+      disks = await port.check();
+    } catch (err) {
+      log(`disk: ${err}`);
+      return false;
+    }
+    const low = lowDisks(disks, port.minFree);
+    const held = low.length > 0;
+    const errors = disks.filter((d) => d.error !== null).map((d) => `cannot read ${d.path}: ${d.error}`);
+    // The free space changes on each check, so a line logs when the hold, the low disks or the errors change.
+    const state = JSON.stringify([low.map((d) => d.path), errors]);
+    if (state !== lastDiskState) {
+      if (held) {
+        const each = low.map((d) => `${d.path} has ${formatGib(d.free!)} free`).join(", ");
+        log(`disk: ${each}, less than ${formatGib(port.minFree)}. The runner claims no run and resumes no run until the disk has space.`);
+      } else if (lastDiskHeld) {
+        log("disk: no disk is below the limit. Runs start again.");
+      }
+      for (const e of errors) log(`disk: ${e}`);
+    }
+    lastDiskHeld = held;
+    if (state !== lastDiskState || now() - lastDiskReportAt >= diskReportMs) {
+      lastDiskState = state;
+      lastDiskReportAt = now();
+      reportDisk({ minFree: port.minFree, disks, held }, state);
+    }
+    return held;
+  }
+
+  // The web app shows the last report. The reports go one after the other, so the API keeps the newest.
+  // When a report fails and no later check changed the state, the next check reports again, so that the
+  // web app does not show an old hold for diskReportMs. The state stays, so the next check logs nothing again.
+  function reportDisk(report: ReportDisk, state: string): void {
+    const next: Promise<void> = (diskReporting ?? Promise.resolve())
+      .then(() => client.disk.report(report))
+      .then(
+        () => {
+          lastDiskReportError = "";
+        },
+        (err) => {
+          const error = String(err);
+          if (error !== lastDiskReportError) log(`disk: report failed: ${error}`);
+          lastDiskReportError = error;
+          if (lastDiskState === state) lastDiskReportAt = -Infinity;
+        },
+      )
+      .finally(() => {
+        if (diskReporting === next) diskReporting = undefined;
+      });
+    diskReporting = next;
+  }
+
   function fetchOrigin(cwd: string): Promise<void> {
     const next = fetching.then(() => github.fetch({ cwd }));
     fetching = next.catch(() => {});
@@ -1178,8 +1265,8 @@ export function createRunner({
     for (const controller of controllers) controller.abort();
     syncStop.abort();
     hintStop.abort();
-    await Promise.all([idle(), syncing, hinting, updating, checking, queueing]);
-    await reporting;
+    await Promise.all([idle(), syncing, hinting, updating, checking, queueing, diskChecking]);
+    await Promise.all([reporting, diskReporting]);
   }
 
   return { startRun, poll, claim, serve, idle, stop, updateCheckout, queueMerges };

@@ -12,6 +12,7 @@ import type {
   IssueSyncStatus,
   MarkDraftDoc,
   ReportCheckout,
+  ReportDisk,
   ReportRunner,
   Message,
   PendingHint,
@@ -337,6 +338,9 @@ export function fakeClient() {
     },
     checkout: {
       report: vi.fn(async (input: ReportCheckout) => ({ report: { ...input, reportedAt: now } })),
+    },
+    disk: {
+      report: vi.fn(async (input: ReportDisk) => ({ report: { ...input, reportedAt: now } })),
     },
     runner: {
       report: vi.fn(async (input: ReportRunner) => ({ report: { ...input, reportedAt: now } })),
