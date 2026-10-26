@@ -46,7 +46,8 @@ export function changedIssues(draft: ScopingDraft, epic: LinearIssue[]): string[
   const created = new Set(draft.docs.flatMap((d) => (d.linearKey ? [d.linearKey] : [])));
   const changed: string[] = [];
   for (const m of draft.members) {
-    const doc = docs.get(m.key);
+    // A member can be the issue that step 1 made for a "new-" doc: that doc holds the writes to it.
+    const doc = docs.get(m.key) ?? draft.docs.find((d) => d.linearKey === m.key);
     if (doc && (doc.writtenAt !== null || doc.publishedAt !== null)) continue;
     // A kept doc of an earlier run has an older linearUpdatedAt than the member that the run read.
     const baseline = later(m.updatedAt, doc?.linearUpdatedAt ?? null);

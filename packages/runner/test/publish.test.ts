@@ -373,6 +373,25 @@ describe("publish of a draft", () => {
     expect(linear.setDescription).toHaveBeenLastCalledWith("WT-12", `${spec}\nAnd the logs.`, undefined);
   });
 
+  it("does not read its own write to the issue of a create doc as a change when that issue is a member", async () => {
+    // An earlier publish made new-a in Linear as WT-200, and a later open read WT-200 as a member.
+    const start = drafted();
+    start.members = [...start.members, { key: "WT-200", updatedAt: read }];
+    start.docs[2] = { ...start.docs[2]!, linearKey: "WT-200" };
+    const { linear, state, issues, click, publish } = setup(start);
+    issues.set("WT-200", issue({ key: "WT-200", title: "Retry", status: "Backlog", updatedAt: read }));
+    linear.setBlockedBy.mockRejectedValueOnce(new Error("HTTP 503"));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "relate", ref: "new-a", changed: [] });
+
+    click("w2");
+    await publish();
+    expect(state.draft.publishFailure).toBeNull();
+    expect(state.draft.completedAt).not.toBeNull();
+    expect(linear.createIssue).not.toHaveBeenCalled();
+    expect(linear.setDescription.mock.calls.filter(([key]) => key === "WT-200")).toHaveLength(1);
+  });
+
   it("writes nothing when an issue changed in Linear after the run read it", async () => {
     const { fake, linear, state, issues, publish } = setup();
     issues.set("WT-13", { ...issues.get("WT-13")!, updatedAt: later });
