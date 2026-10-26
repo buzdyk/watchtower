@@ -206,7 +206,7 @@ describe("startRun", () => {
       yield assistant([{ type: "text", text: "Review 1." }], "a2");
       yield assistant([{ type: "text", text: "State 2." }], "a1");
       yield assistant([{ type: "text", text: "Plain." }], "a3");
-      yield assistant([{ type: "text", text: "Masked." }], "a4");
+      yield assistant([{ type: "text", text: "Masked lin_api_secret." }], "a4");
       // A subagent whose Agent call the runner did not see, for example after a resume.
       yield assistant([{ type: "text", text: "Unknown." }], "a9");
       // An Agent call of a subagent does not label anything.
@@ -222,7 +222,7 @@ describe("startRun", () => {
       ["run1", { text: "Review 1.", subagent: { id: "a2", label: "reviewer" } }],
       ["run1", { text: "State 2.", subagent: { id: "a1", label: "Grill: State" } }],
       ["run1", { text: "Plain.", subagent: { id: "a3", label: "Subagent" } }],
-      ["run1", { text: "Masked.", subagent: { id: "a4", label: "Grill [redacted]" } }],
+      ["run1", { text: "Masked [redacted].", subagent: { id: "a4", label: "Grill [redacted]" } }],
       ["run1", { text: "Unknown.", subagent: { id: "a9", label: "Subagent" } }],
       ["run1", { text: "Nested 1.", subagent: { id: "a5", label: "Subagent" } }],
       ["run1", { text: "All grills are done.", subagent: null }],
