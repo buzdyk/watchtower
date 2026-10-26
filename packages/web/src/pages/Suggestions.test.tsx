@@ -11,7 +11,8 @@ const started = run({ issue: null, status: "running", lastHeartbeatAt: "2026-10-
 const withSuggestions = (...suggestions: Suggestion[]) => ({
   ...watch({ issue: null }),
   messageWaits: false,
-  latestRunUnstarted: false, issueStatus: null,
+  latestRunUnstarted: false,
+  issueStatus: null,
   runs: [started],
   suggestions,
 });

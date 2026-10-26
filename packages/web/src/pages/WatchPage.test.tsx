@@ -1579,7 +1579,7 @@ describe("mark a watch done", () => {
     const client = page({
       getWatch: async () => current,
       createRun: async () => {
-        current = { ...current, latestRunUnstarted: false, issueStatus: null, runs: [failed, next] };
+        current = { ...current, latestRunUnstarted: false, runs: [failed, next] };
         return next;
       },
     });
@@ -1659,7 +1659,7 @@ describe("mark a watch done", () => {
     page({
       getWatch: async () => current,
       createRun: async () => {
-        current = { ...current, latestRunUnstarted: false, issueStatus: null, runs: [failed, next] };
+        current = { ...current, latestRunUnstarted: false, runs: [failed, next] };
         return next;
       },
     });
@@ -2023,7 +2023,8 @@ describe("link an issue to the watch", () => {
   const unlinked = (over: Partial<ReturnType<typeof watch>> = {}) => ({
     ...watch({ issue: null, ...over }),
     messageWaits: false,
-    latestRunUnstarted: false, issueStatus: null,
+    latestRunUnstarted: false,
+    issueStatus: null,
     suggestions: [],
     runs: [run({ issue: null, status: "running" })],
   });
