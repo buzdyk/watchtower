@@ -324,6 +324,41 @@ describe("ADR of a decision", () => {
     expect(within(await decisionCard()).getByRole("link", { name: "PR #12" })).toHaveAttribute("href", adrPr);
   });
 
+  it("shows a URL that is not on GitHub as the full URL", async () => {
+    const url = "https://example.com/adr/5";
+    renderApp(adrClient(url), "/issues/WT-86");
+    expect(within(await decisionCard()).getByRole("link", { name: url })).toHaveAttribute("href", url);
+  });
+
+  it("shows a decision whose ADR URL has a bad percent escape", async () => {
+    const url = "https://github.com/a/b/blob/main/docs/adrs/100%.md";
+    renderApp(adrClient(url), "/issues/WT-86");
+    const link = within(await decisionCard()).getByRole("link", { name: "100%.md" });
+    expect(link).toHaveAttribute("href", url);
+  });
+
+  it("gives the focus back to the button and announces the result after Cancel, Save and Remove", async () => {
+    const user = userEvent.setup();
+    renderApp(adrClient(adrFile), "/issues/WT-86");
+    const card = await decisionCard();
+    await user.click(within(card).getByRole("button", { name: "Change" }));
+    await user.click(within(card).getByRole("button", { name: "Cancel" }));
+    expect(within(card).getByRole("button", { name: "Change" })).toHaveFocus();
+
+    await user.click(within(card).getByRole("button", { name: "Change" }));
+    const field = within(card).getByRole("textbox", { name: "ADR URL" });
+    await user.clear(field);
+    await user.type(field, adrPr);
+    await user.click(within(card).getByRole("button", { name: "Save" }));
+    expect(await within(card).findByRole("button", { name: "Change" })).toHaveFocus();
+    expect(within(card).getByRole("status")).toHaveTextContent("ADR linked.");
+
+    await user.click(within(card).getByRole("button", { name: "Change" }));
+    await user.click(within(card).getByRole("button", { name: "Remove" }));
+    expect(await within(card).findByRole("button", { name: "Link ADR" })).toHaveFocus();
+    expect(within(card).getByRole("status")).toHaveTextContent("ADR removed.");
+  });
+
   it("sets the ADR of a decision without one", async () => {
     const user = userEvent.setup();
     const client = adrClient(null);

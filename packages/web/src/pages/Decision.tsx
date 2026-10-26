@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, type Question } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -7,7 +7,7 @@ import { formatDate } from "../time.ts";
 type Props = {
   question: Question;
   headingLevel?: 2 | 3;
-  // The question with the new ADR. The page shows it now, before the next poll.
+  // The question that the API returns after the ADR changes.
   onUpdated: (updated: Question) => void;
 };
 
@@ -51,13 +51,23 @@ function AdrLink({ question, onUpdated }: { question: Question; onUpdated: (upda
   const [value, setValue] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The result of Save or Remove. The status element announces it.
+  const [announcement, setAnnouncement] = useState("");
+  // After Save, Remove or Cancel, the form goes away. The Change or Link ADR button gets the focus again.
+  const focusButton = useRef(false);
+
+  const close = () => {
+    focusButton.current = true;
+    setEditing(false);
+  };
 
   const save = async (adr: string | null) => {
     setSending(true);
     setError(null);
     try {
       onUpdated(await client.questions.update(question.id, { adr }));
-      setEditing(false);
+      setAnnouncement(adr ? "ADR linked." : "ADR removed.");
+      close();
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -71,33 +81,37 @@ function AdrLink({ question, onUpdated }: { question: Question; onUpdated: (upda
     if (adr) void save(adr);
   };
 
-  if (!editing) {
-    return (
-      <span className="adr">
-        {question.adr ? (
-          <a href={question.adr} target="_blank" rel="noreferrer" title={question.adr}>
-            {adrLabel(question.adr)}
-          </a>
-        ) : (
-          <span className="adr-none">None</span>
-        )}{" "}
-        <button
-          type="button"
-          className="link-button"
-          onClick={() => {
-            setValue(question.adr ?? "");
-            setError(null);
-            setEditing(true);
-          }}
-        >
-          {question.adr ? "Change" : "Link ADR"}
-        </button>
-      </span>
-    );
-  }
+  const link = (
+    <span className="adr">
+      {question.adr ? (
+        <a href={question.adr} target="_blank" rel="noreferrer" title={question.adr}>
+          {adrLabel(question.adr)}
+        </a>
+      ) : (
+        <span className="adr-none">None</span>
+      )}{" "}
+      <button
+        type="button"
+        className="link-button"
+        onClick={() => {
+          setValue(question.adr ?? "");
+          setError(null);
+          setEditing(true);
+        }}
+        ref={(button) => {
+          if (button && focusButton.current) {
+            focusButton.current = false;
+            button.focus();
+          }
+        }}
+      >
+        {question.adr ? "Change" : "Link ADR"}
+      </button>
+    </span>
+  );
 
   // noValidate: the API checks the URL, and the card shows its error.
-  return (
+  const form = (
     <form className="adr-form" onSubmit={submit} noValidate>
       <div className="field">
         <label htmlFor={`${id}-adr`}>ADR URL</label>
@@ -124,7 +138,7 @@ function AdrLink({ question, onUpdated }: { question: Question; onUpdated: (upda
             Remove
           </button>
         )}
-        <button type="button" className="secondary" disabled={sending} onClick={() => setEditing(false)}>
+        <button type="button" className="secondary" disabled={sending} onClick={close}>
           Cancel
         </button>
         <button type="submit" className="primary" disabled={sending || !value.trim()}>
@@ -132,6 +146,16 @@ function AdrLink({ question, onUpdated }: { question: Question; onUpdated: (upda
         </button>
       </div>
     </form>
+  );
+
+  // The status element stays in the DOM when the form opens and closes, so that it announces each change.
+  return (
+    <>
+      <span className="visually-hidden" role="status">
+        {announcement}
+      </span>
+      {editing ? form : link}
+    </>
   );
 }
 
@@ -154,7 +178,15 @@ export function adrLabel(url: string): string {
   if (parsed.hostname !== "github.com") return url;
   const parts = parsed.pathname.split("/").filter(Boolean);
   if (parts[2] === "pull" && /^\d+$/.test(parts[3] ?? "")) return `PR #${parts[3]}`;
-  if (parts[2] === "blob" && parts.length > 4) return decodeURIComponent(parts.at(-1)!);
+  if (parts[2] === "blob" && parts.length > 4) {
+    const file = parts.at(-1)!;
+    // A bad percent escape, for example "100%.md", makes decodeURIComponent throw. Then the label is the raw part.
+    try {
+      return decodeURIComponent(file);
+    } catch {
+      return file;
+    }
+  }
   return url;
 }
 
