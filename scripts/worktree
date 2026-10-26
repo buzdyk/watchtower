@@ -55,10 +55,11 @@ if [[ -e "$WT" ]]; then
 fi
 
 # The path of the worktree that has refs/heads/$BRANCH checked out, or nothing.
+# awk reads all of the list: an early exit can stop git with SIGPIPE, and pipefail then fails.
 worktree_of_branch() {
   git worktree list --porcelain | awk -v ref="branch refs/heads/$BRANCH" '
     /^worktree / { path = substr($0, 10) }
-    $0 == ref { print path; exit }
+    $0 == ref && !found { print path; found = 1 }
   '
 }
 other=$(worktree_of_branch)

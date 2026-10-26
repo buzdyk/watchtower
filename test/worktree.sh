@@ -138,6 +138,18 @@ check "a branch in .worktreesfoo/: exit 1, no WORKTREE=, no new worktree" \
   '[ $rc -ne 0 ] && [[ $out != *WORKTREE=* ]] && [ ! -e "$repo/.worktrees/wt-11" ]'
 git -C "$repo" worktree remove --force "$tmp/outside"
 git -C "$repo" worktree remove --force "$repo/.worktreesfoo"
+# Many worktrees: git worktree list writes more than one pipe buffer, and the match (the
+# primary checkout) is the first entry. The search reads all of the list, so git does not
+# get SIGPIPE (exit 141).
+pad=$(printf 'p%.0s' {1..150})
+for i in $(seq 1 60); do
+  git -C "$repo" worktree add -q --detach --no-checkout "$tmp/many/$pad-$i" main
+done
+out=$(cd "$repo" && NAME=wt-12 BRANCH=main make --no-print-directory worktree 2>&1); rc=$?
+check "many worktrees: the refusal for the primary checkout, not exit 141" \
+  '[ $rc -ne 0 ] && [[ $out == *"checked out in $repo,"* ]] && [[ $out != *"exit 141"* ]] && [ ! -e "$repo/.worktrees/wt-12" ]'
+rm -rf "$tmp/many"
+git -C "$repo" worktree prune
 # A worktree that was deleted without git: its entry is pruned, and a new worktree is made.
 git -C "$repo" worktree add -q -b split-gone "$tmp/gone" main
 rm -rf "$tmp/gone"
