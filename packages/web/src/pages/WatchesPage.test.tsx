@@ -22,7 +22,7 @@ const started = (issue: string | null, prompt = "") => ({
 
 // The page of the new watch.
 function onWatchPage(client: ReturnType<typeof fakeClient>, issue: string | null) {
-  client.watches.get.mockResolvedValue({ ...watch({ id: "w9", issue }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [] });
+  client.watches.get.mockResolvedValue({ ...watch({ id: "w9", issue }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [] });
 }
 
 describe("start form", () => {
@@ -454,7 +454,7 @@ describe("watches in progress", () => {
         inProgressWatch({ id: "w1", issue: "WT-1" }),
         inProgressWatch({ id: "w2", issue: "WT-2", issueTitle: null, issueStatus: null }),
       ],
-      getWatch: async () => ({ ...watch({ id: "w1", issue: "WT-1" }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [] }),
+      getWatch: async () => ({ ...watch({ id: "w1", issue: "WT-1" }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [] }),
     });
     renderApp(client, "/watches");
     expect(await screen.findByRole("heading", { level: 1, name: "Scoping" })).toBeInTheDocument();

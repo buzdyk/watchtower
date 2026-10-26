@@ -52,6 +52,14 @@ describe("runs.claim", () => {
       expect((err as UnreadableRunError).runId).toBeNull();
     },
   );
+
+  it("throws UnreadableRunError without an ID for a 200 whose body is cut off", async () => {
+    const fetch = vi.fn(async () => new Response('{"id":"run1","watchId":"w', { status: 200 }));
+    const api = createClient({ baseUrl: "http://api", fetch: fetch as unknown as typeof globalThis.fetch });
+    const err = await api.runs.claim().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnreadableRunError);
+    expect((err as UnreadableRunError).runId).toBeNull();
+  });
 });
 
 describe("runs.failUnreadable", () => {

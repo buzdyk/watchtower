@@ -407,6 +407,16 @@ export const CreateWatch = z
     path: ["prompt"],
   });
 
+// The body of POST /watches/:id/runs: a new run in the watch. The prompt is the first user message of the run.
+export const StartWatchRun = z.object({
+  kind: StartKind,
+  prompt: z.string().default(""),
+});
+
+// The Linear status in which an issue has passed scoping: it has its spec. The publish of a draft moves the
+// issue to it, the runner starts a dev run on it, and POST /watches/:id/runs starts a dev run only then.
+export const SCOPED_STATUS = "Todo";
+
 // The body of POST /watches/:id/issue: the Linear issue of a watch that started without one.
 export const LinkWatch = z.object({ issue: IssueKey });
 
@@ -420,6 +430,8 @@ export const WatchWithRuns = Watch.extend({
   // True when the latest run ended before its agent started: it has no Agent SDK session ID. No agent
   // reads a new message now. The next run reads it when its agent has a session.
   latestRunUnstarted: z.boolean(),
+  // The Linear status of the issue of the watch. Null when the watch has no issue, or the store has no row for it.
+  issueStatus: z.string().nullable(),
 });
 
 export const StartedWatch = z.object({ watch: Watch, run: Run });
@@ -518,6 +530,31 @@ export const CheckoutReport = ReportCheckout.extend({ reportedAt: Timestamp });
 // Null before the first report. The runner reports after each update, so an old report tells a reader
 // that the runner does not check the checkout.
 export const CheckoutState = z.object({ report: CheckoutReport.nullable() });
+
+// --- Runner ------------------------------------------------------------------
+
+// The claim of the runner stopped: a claimed run had no readable ID, so the runner could not fail it.
+// Each claim then sets one more run running for good, so the runner waits before it claims again.
+// Queued runs wait until then.
+export const ClaimStop = z.object({
+  // The error of the claim that stopped it.
+  reason: z.string().min(1),
+  // The first stop of this series, by the clock of the runner. A retry that stops again keeps it.
+  since: Timestamp,
+  // When the runner claims again, by the clock of the runner.
+  retryAt: Timestamp,
+});
+
+export const ReportRunner = z.object({
+  // Null when the runner claims runs.
+  claimStop: ClaimStop.nullable(),
+});
+
+// The API sets reportedAt with its own clock.
+export const RunnerReport = ReportRunner.extend({ reportedAt: Timestamp });
+
+// Null before the first report. The runner reports when it starts and when its claim stops or starts again.
+export const RunnerState = z.object({ report: RunnerReport.nullable() });
 
 // --- In progress -------------------------------------------------------------
 
@@ -658,7 +695,7 @@ export const Sighting = z.object({
   id: Id,
   issue: IssueKey,
   status: SightingStatus,
-  // The message of the decision: the first user message of the run, or the reason for a dismiss.
+  // The message of the decision: the reply, which is the first user message of the run, or the reason for a dismiss.
   message: z.string().nullable(),
   // The watch that the decision started.
   watchId: Id.nullable(),
@@ -672,18 +709,30 @@ export const Sighting = z.object({
   hint: SightingHint.nullable(),
 });
 
-// "scoping" and "implementation" start a watch with a run of that kind.
-export const SightingAction = z.enum(["dismiss", "scoping", "implementation"]);
+// A reply starts a watch on the issue with a scoping run. A dev run is a later decision on the watch.
+export const SightingAction = z.enum(["dismiss", "reply"]);
 
-export const DecideSighting = z.object({
-  action: SightingAction,
-  // An empty message is stored as null.
-  message: z
-    .string()
-    .nullable()
-    .default(null)
-    .transform((m) => (m && m.trim() ? m : null)),
-});
+const replyNeedsMessage = "a reply needs a message";
+
+export const DecideSighting = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("dismiss"),
+    // The reason for the dismiss. A blank message is stored as null.
+    message: z
+      .string()
+      .nullable()
+      .default(null)
+      .transform((m) => (m && m.trim() ? m : null)),
+  }),
+  z.object({
+    action: z.literal("reply"),
+    // The message of a reply is the first user message of the run. It is not blank. A missing or null
+    // message gets the same error as a blank message. Another value gets the type error of zod.
+    message: z
+      .string({ error: (issue) => (issue.input == null ? replyNeedsMessage : undefined) })
+      .refine((m) => m.trim() !== "", { error: replyNeedsMessage }),
+  }),
+]);
 
 // --- Drafts ------------------------------------------------------------------
 
@@ -864,6 +913,7 @@ export type RunKind = z.infer<typeof RunKind>;
 export type StartKind = z.infer<typeof StartKind>;
 export type RunStatus = z.infer<typeof RunStatus>;
 export type CreateRun = z.input<typeof CreateRun>;
+export type StartWatchRun = z.input<typeof StartWatchRun>;
 export type UpdateRun = z.input<typeof UpdateRun>;
 export type InterruptRun = z.input<typeof InterruptRun>;
 export type Team = z.infer<typeof Team>;
@@ -876,6 +926,10 @@ export type CheckoutUpdateStatus = z.infer<typeof CheckoutUpdateStatus>;
 export type ReportCheckout = z.infer<typeof ReportCheckout>;
 export type CheckoutReport = z.infer<typeof CheckoutReport>;
 export type CheckoutState = z.infer<typeof CheckoutState>;
+export type ClaimStop = z.infer<typeof ClaimStop>;
+export type ReportRunner = z.infer<typeof ReportRunner>;
+export type RunnerReport = z.infer<typeof RunnerReport>;
+export type RunnerState = z.infer<typeof RunnerState>;
 export type DoneIssue = z.infer<typeof DoneIssue>;
 export type DoneRow = z.infer<typeof DoneRow>;
 export type Extraction = z.infer<typeof Extraction>;

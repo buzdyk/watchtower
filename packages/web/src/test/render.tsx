@@ -20,6 +20,7 @@ export function fakeClient(overrides: {
   doneWatch?: WebClient["watches"]["done"];
   reopenWatch?: WebClient["watches"]["reopen"];
   linkWatch?: WebClient["watches"]["link"];
+  startWatchRun?: WebClient["watches"]["startRun"];
   messages?: WebClient["watches"]["messages"];
   addMessage?: WebClient["watches"]["addMessage"];
   extractions?: () => Promise<Extraction[]>;
@@ -48,6 +49,8 @@ export function fakeClient(overrides: {
   completeDraft?: WebClient["drafts"]["complete"];
   // The state of the primary checkout of the runner. Defaults to no report yet.
   checkout?: WebClient["checkout"]["get"];
+  // The state of the claim of the runner. Defaults to no report yet.
+  runner?: WebClient["runner"]["get"];
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -91,6 +94,9 @@ export function fakeClient(overrides: {
       ),
       link: vi.fn<WebClient["watches"]["link"]>(
         overrides.linkWatch ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
+      startRun: vi.fn<WebClient["watches"]["startRun"]>(
+        overrides.startWatchRun ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
       messages: vi.fn<WebClient["watches"]["messages"]>(overrides.messages ?? (() => Promise.resolve([]))),
       addMessage: vi.fn<WebClient["watches"]["addMessage"]>(
@@ -136,6 +142,9 @@ export function fakeClient(overrides: {
     },
     checkout: {
       get: vi.fn<WebClient["checkout"]["get"]>(overrides.checkout ?? (() => Promise.resolve({ report: null }))),
+    },
+    runner: {
+      get: vi.fn<WebClient["runner"]["get"]>(overrides.runner ?? (() => Promise.resolve({ report: null }))),
     },
   } satisfies WebClient;
 }

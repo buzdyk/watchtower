@@ -5,6 +5,7 @@ import {
   type DocPublishStep,
   type DraftDoc,
   type PublishStep,
+  SCOPED_STATUS,
   type ScopingDraft,
   type Wakeup,
 } from "@watchtower/contract";
@@ -12,7 +13,6 @@ import { LinearDeletedIdError, type LinearIssue, type LinearPort } from "./linea
 
 // A new child starts in Backlog. Step 4 moves it to Todo with the other docs.
 const NEW_STATUS = "Backlog";
-const READY_STATUS = "Todo";
 const CANCELED_STATUS = "Canceled";
 // Step 4 moves an issue to Todo only from these statuses. An issue in Todo, In Progress or a later status
 // keeps it: the publish does not move work back.
@@ -184,12 +184,12 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
     await step("move", doc.ref, async () => {
       const key = keyOf(doc.ref);
       if (doc.action !== "cancel" && !SCOPED_FROM.has(statusOf(key))) return mark(doc, "move");
-      const status = doc.action === "cancel" ? CANCELED_STATUS : READY_STATUS;
+      const status = doc.action === "cancel" ? CANCELED_STATUS : SCOPED_STATUS;
       const linearUpdatedAt = await linear.setStatus(key, status);
       await mark(doc, "move", { linearUpdatedAt });
     });
   }
-  if (moveRoot) await step("move", root, () => linear.setStatus(root, READY_STATUS));
+  if (moveRoot) await step("move", root, () => linear.setStatus(root, SCOPED_STATUS));
 
   // 5. The run ends done, then completedAt and the ack. When the ack fails, the wakeup stays, and the
   // next poll finds every step done.
