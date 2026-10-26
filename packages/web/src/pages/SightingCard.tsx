@@ -4,7 +4,7 @@ import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
 
-// A request to move the focus to a sighting, or to the page title.
+// A request to move the focus to a card, or to the page title.
 export type Focus = { target: string };
 
 // The card leaves the inbox when the user decides, and when the sighting is not open anymore. The
