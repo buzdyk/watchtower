@@ -17,8 +17,8 @@ type Props = {
 
 const ACTIONS: { action: SightingAction; label: string; busy: string; className: string }[] = [
   { action: "dismiss", label: "Dismiss", busy: "Dismissing…", className: "secondary" },
-  { action: "scoping", label: "Start scoping", busy: "Starting…", className: "secondary" },
-  { action: "implementation", label: "Start dev run", busy: "Starting…", className: "primary" },
+  { action: "scoping", label: "Scope", busy: "Starting…", className: "secondary" },
+  { action: "implementation", label: "Dev", busy: "Starting…", className: "primary" },
 ];
 
 // For example "dev 0.94". The probability rounds down to two decimals. Rounding to six decimals first
@@ -80,7 +80,6 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
             <span className="visually-hidden"> (dev only when P(dev) is {DEV_CUTOFF} or more)</span>
           </span>
         )}
-        <span className="badge badge-waiting">needs decision</span>
       </p>
       <fieldset className="watch-fields" disabled={pending !== null}>
         <legend className="visually-hidden">Decide on {sighting.issue}</legend>
