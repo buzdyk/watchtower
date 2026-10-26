@@ -2,8 +2,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import type { Run } from "@watchtower/contract";
+import { RunKind, UnreadableRunError, type Run } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import type { LinearIssue } from "../src/linear.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
 import {
@@ -263,6 +264,51 @@ describe("claim", () => {
     gate.resolve();
     await runner.idle();
     expect(fake.runs.heartbeat.mock.calls.map(([id]) => id)).not.toContain("r2");
+  });
+
+  // The claim set the run running, and the contract of this runner cannot read it.
+  const unreadable = (over: Record<string, unknown>) => {
+    const raw = { ...run(), ...over };
+    const runId = typeof raw.id === "string" ? raw.id : null;
+    return new UnreadableRunError(runId, raw, z.object({ kind: RunKind }).safeParse(raw).error!);
+  };
+
+  it("fails a run of a kind that the runner does not know, by its ID, and claims the next run", async () => {
+    const { fake, runner, calls } = setup({ queue: [] });
+    fake.runs.claim.mockRejectedValueOnce(unreadable({ kind: "deploy" }));
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.failUnreadable).toHaveBeenCalledWith(
+      "run1",
+      "This runner does not know the kind deploy. Restart the runner.",
+    );
+    expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(0);
+
+    fake.runs.claim.mockResolvedValueOnce(run({ id: "run2" }));
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.update).toHaveBeenCalledWith("run2", { status: "done" });
+  });
+
+  it("fails a run that does not parse with the parse error", async () => {
+    const { fake, runner } = setup({ queue: [] });
+    const err = unreadable({ kind: 7 });
+    fake.runs.claim.mockRejectedValueOnce(err);
+    await runner.claim();
+    expect(fake.runs.failUnreadable).toHaveBeenCalledWith("run1", err.message);
+    expect(err.message).toContain("The claimed run run1 does not parse");
+  });
+
+  it("stops claiming until a restart when the claimed run has no readable ID", async () => {
+    const log = vi.fn();
+    const { fake, runner } = setup({ queue: [], log });
+    fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7, kind: "deploy" }));
+    await runner.claim();
+    expect(fake.runs.failUnreadable).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("The runner stops claiming runs until a restart."));
+    await runner.claim();
+    expect(fake.runs.claim).toHaveBeenCalledTimes(1);
   });
 
   it("serve claims runs until it stops", async () => {

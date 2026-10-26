@@ -12,7 +12,8 @@ import {
   type MessageSubagent,
   type Question,
   type Run,
-  type RunKind,
+  RunKind,
+  UnreadableRunError,
   type Wakeup,
 } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
@@ -150,6 +151,9 @@ export function createRunner({
   const blocked = new Set<string>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();
+  // Set when a claimed run has no readable ID: the runner cannot fail it, so it stops claiming until a
+  // restart. Else each claim sets one more run running for good.
+  let claimStopped = false;
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
   const issueSync = createSync({ client, linear });
@@ -257,8 +261,15 @@ export function createRunner({
   }
 
   async function claim(): Promise<void> {
-    while (working.size < maxRuns) {
-      const r = await client.runs.claim();
+    while (!claimStopped && working.size < maxRuns) {
+      let r: Run | null;
+      try {
+        r = await client.runs.claim();
+      } catch (err) {
+        if (!(err instanceof UnreadableRunError)) throw err;
+        await unreadable(err);
+        return;
+      }
       if (!r) return;
       const key = r.issue ?? r.watchId;
       if (working.has(key)) {
@@ -277,6 +288,23 @@ export function createRunner({
         });
       working.set(key, task);
     }
+  }
+
+  // The API set the run running, and this runner cannot read it. The runner fails it by its ID, so that
+  // it does not block its watch and its issue. The next tick claims again.
+  async function unreadable(err: UnreadableRunError): Promise<void> {
+    if (err.runId === null) {
+      claimStopped = true;
+      log(`claim: ${err.message} The runner stops claiming runs until a restart.`);
+      return;
+    }
+    const raw = err.raw as { kind?: unknown };
+    const error =
+      typeof raw.kind === "string" && !RunKind.safeParse(raw.kind).success
+        ? `This runner does not know the kind ${raw.kind}. Restart the runner.`
+        : err.message;
+    log(`claim: ${err.message}`);
+    await client.runs.failUnreadable(err.runId, error);
   }
 
   // The issue tools need an implementation, a handoff or a merge run with a branch and a worktree.
