@@ -1,101 +1,264 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
-import { question, run, watch } from "../test/fixtures.ts";
+import { issue, question, run, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
-const part = (name: string) => screen.getByRole("region", { name });
+const panel = (name: RegExp | string) => screen.getByRole("tabpanel", { name });
+// The header of the page, not the one of the layout.
+const header = () => screen.getByRole("heading", { level: 1 }).closest("header") as HTMLElement;
+// The Linear status line by its visible text. The hidden label splits the text into more than one element.
+const status = () => screen.queryByText((_, el) => el?.tagName === "P" && /^Linear status /.test(el.textContent ?? ""));
 
 const answered = question({
   id: "q2",
   issue: "WT-86",
-  runId: null,
+  runId: "r1",
   question: "Which port?",
   status: "answered",
   answer: { optionKey: null, text: "Use 8100.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z" },
 });
 
+// w2 is the newest watch of the issue. Its latest run, r2, is running. w1 has the run r1 of the questions.
 function issueClient() {
   return fakeClient({
-    open: async () => [question({ issue: "WT-86", runId: null })],
+    open: async () => [question({ issue: "WT-86", runId: "r1" })],
     answered: async () => [answered],
     runs: async () => [
-      run({ issue: "WT-86", status: "running", lastHeartbeatAt: new Date().toISOString() }),
+      run({ id: "r3", watchId: "w2", issue: "WT-86", status: "running", createdAt: "2026-10-21T11:00:00.000Z" }),
+      run({ id: "r2", watchId: "w2", issue: "WT-86", status: "failed", createdAt: "2026-10-21T10:30:00.000Z" }),
+      run({ id: "r1", watchId: "w1", issue: "WT-86", status: "waiting" }),
     ],
     watches: async () => [watch({ id: "w2", issue: "WT-86", createdAt: "2026-10-21T10:00:00.000Z" }), watch({ issue: "WT-86" })],
-    answer: async () => question({ issue: "WT-86", status: "answered" }),
+    getIssue: async () => issue({ key: "WT-86", title: "Issue page tabs", status: "In Progress" }),
   });
 }
 
-describe("issue page", () => {
-  it("shows the open and answered questions and the runs of the issue", async () => {
+async function openTab(name: RegExp | string) {
+  await userEvent.click(await screen.findByRole("tab", { name }));
+}
+
+describe("issue page header", () => {
+  it("shows the key, the title, the Linear status and Open in Linear", async () => {
     const client = issueClient();
     renderApp(client, "/issues/WT-86");
-    expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open in Linear" })).toHaveAttribute(
+    const heading = await screen.findByRole("heading", { level: 1, name: "WT-86 Issue page tabs" });
+    expect(within(heading).getByRole("link", { name: "WT-86" })).toHaveAttribute("aria-current", "page");
+    expect(status()).toHaveTextContent(/^Linear status In Progress$/);
+    expect(within(header()).getByRole("link", { name: "Open in Linear" })).toHaveAttribute(
       "href",
       "https://linear.app/vibegarage/issue/WT-86",
     );
-
-    await within(part("Open questions")).findByRole("radio", { name: /SQLite file/ });
-    expect(within(part("Answered questions")).getByRole("article", { name: "Which port?" })).toHaveTextContent(
-      "Use 8100.",
-    );
-    const card = within(part("Runs")).getByRole("article", { name: "WT-86 scoping" });
-    expect(card).toHaveTextContent("running");
-    expect(within(card).getByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
-
-    expect(client.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-86" });
-    expect(client.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-86" });
-    expect(client.runs.list).toHaveBeenCalledWith({ issue: "WT-86" });
+    expect(client.issues.get).toHaveBeenCalledWith("WT-86");
   });
 
-  it("lists the watches of the issue, with links to their pages", async () => {
-    const client = issueClient();
+  it("shows the key and Open in Linear, with no title and no status, when the issue is not synced", async () => {
+    const client = fakeClient();
     renderApp(client, "/issues/WT-86");
-    const watches = await screen.findByRole("region", { name: "Watches" });
-    expect(within(watches).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([
-      "/watches/w2",
-      "/watches/w1",
-    ]);
-    expect(within(watches).getAllByRole("link")[0]).toHaveTextContent(/^Watch started /);
-    expect(client.watches.list).toHaveBeenCalledWith({ issue: "WT-86" });
+    await waitFor(() => expect(client.issues.get).toHaveBeenCalledWith("WT-86"));
+    // The 404 settles before the checks, so a failed mark would show.
+    await act(async () => {
+      await client.issues.get.mock.results[0]!.value.catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^WT-86$/);
+    expect(status()).not.toBeInTheDocument();
+    expect(within(header()).getByRole("link", { name: "Open in Linear" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("shows a done badge on a done watch", async () => {
+  it("links to the newest open watch with the status of its latest run, next to Start dev run", async () => {
     renderApp(
       fakeClient({
+        runs: async () => [
+          run({ id: "r3", watchId: "w3", issue: "WT-86", status: "done", createdAt: "2026-10-22T10:00:00.000Z" }),
+          run({ id: "r2", watchId: "w2", issue: "WT-86", status: "running", createdAt: "2026-10-21T11:00:00.000Z" }),
+          run({ id: "r1", watchId: "w2", issue: "WT-86", status: "failed" }),
+        ],
         watches: async () => [
+          watch({ id: "w3", issue: "WT-86", createdAt: "2026-10-22T10:00:00.000Z", doneAt: "2026-10-22T12:00:00.000Z" }),
           watch({ id: "w2", issue: "WT-86", createdAt: "2026-10-21T10:00:00.000Z" }),
-          watch({ issue: "WT-86", doneAt: "2026-10-20T12:00:00.000Z" }),
+          watch({ id: "w1", issue: "WT-86" }),
         ],
       }),
       "/issues/WT-86",
     );
-    const [open, done] = within(await screen.findByRole("region", { name: "Watches" })).getAllByRole("listitem");
-    expect(open).not.toHaveTextContent(/done/);
-    expect(done).toHaveTextContent(/^Watch started .+ done$/);
-    // The badge is outside the link, so the underline of the link ends at the date. It describes the link.
-    const link = within(done!).getByRole("link");
-    expect(link).not.toHaveTextContent(/done/);
-    expect(link).toHaveAccessibleDescription("done");
-    expect(within(open!).getByRole("link")).not.toHaveAccessibleDescription();
+    const link = await within(header()).findByRole("link", { name: /^Watch started / });
+    expect(link).toHaveAttribute("href", "/watches/w2");
+    expect(link.parentElement).toHaveTextContent(/^Watch started .+ Latest run running$/);
+    expect(within(header()).getByRole("button", { name: "Start dev run" })).toBeInTheDocument();
   });
 
-  it("starts a dev run in the newest watch of the issue and opens the watch", async () => {
+  it("has Start dev run and no watch link when the issue has no open watch", async () => {
+    const client = fakeClient({
+      watches: async () => [watch({ id: "w2", issue: "WT-86", doneAt: "2026-10-22T10:00:00.000Z" })],
+    });
+    renderApp(client, "/issues/WT-86");
+    await screen.findByRole("tablist");
+    expect(within(header()).getByRole("button", { name: "Start dev run" })).toBeInTheDocument();
+    expect(within(header()).queryByRole("link", { name: /^Watch started / })).not.toBeInTheDocument();
+  });
+});
+
+describe("issue page tabs", () => {
+  it("has the tabs Watches, Questions and Answers, and no Runs list", async () => {
+    renderApp(issueClient(), "/issues/WT-86");
+    const tabs = within(await screen.findByRole("tablist", { name: "Issue" })).getAllByRole("tab");
+    expect(tabs.map((t) => t.textContent)).toEqual(["Watches", "Questions 1 open", "Answers"]);
+    expect(screen.queryByRole("region", { name: "Runs" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("article", { name: /scoping/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/runs on this issue/)).not.toBeInTheDocument();
+  });
+
+  it("selects the Questions tab when the issue has an open question", async () => {
+    renderApp(issueClient(), "/issues/WT-86");
+    expect(await screen.findByRole("tab", { name: /^Questions/ })).toHaveAttribute("aria-selected", "true");
+    expect(panel(/^Questions/)).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "false");
+  });
+
+  it("selects the Watches tab when the issue has no open question", async () => {
+    renderApp(fakeClient({ answered: async () => [answered] }), "/issues/WT-86");
+    expect(await screen.findByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Questions" })).toHaveTextContent(/^Questions$/);
+  });
+
+  it("keeps the selected tab when a poll brings an open question", async () => {
+    const user = userEvent.setup();
+    let open = false;
+    renderApp(
+      fakeClient({ open: async () => (open ? [question({ issue: "WT-86" })] : []) }),
+      "/issues/WT-86",
+    );
+    expect(await screen.findByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "true");
+    open = true;
+    await user.click(screen.getByRole("tab", { name: "Answers" }));
+    await user.click(screen.getByRole("tab", { name: "Watches" }));
+    expect(screen.getByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("moves between the tabs with the arrow keys, and wraps at the ends", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient(), "/issues/WT-86");
+    await user.click(await screen.findByRole("tab", { name: "Watches" }));
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.getByRole("tab", { name: "Answers" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "Answers" })).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "Watches" })).toHaveFocus();
+  });
+
+  it("lists the open watches first, then the done watches with the done badge, each with its latest run", async () => {
+    renderApp(
+      fakeClient({
+        runs: async () => [
+          run({ id: "r3", watchId: "w3", issue: "WT-86", status: "done", createdAt: "2026-10-22T10:00:00.000Z" }),
+          run({ id: "r2", watchId: "w2", issue: "WT-86", status: "running", createdAt: "2026-10-21T11:00:00.000Z" }),
+          run({ id: "r1", watchId: "w2", issue: "WT-86", status: "failed" }),
+        ],
+        watches: async () => [
+          watch({ id: "w3", issue: "WT-86", createdAt: "2026-10-22T10:00:00.000Z", doneAt: "2026-10-22T12:00:00.000Z" }),
+          watch({ id: "w2", issue: "WT-86", createdAt: "2026-10-21T10:00:00.000Z" }),
+          watch({ id: "w1", issue: "WT-86" }),
+        ],
+      }),
+      "/issues/WT-86",
+    );
+    const rows = within(await screen.findByRole("tabpanel", { name: "Watches" })).getAllByRole("listitem");
+    expect(rows.map((r) => within(r).getByRole("link").getAttribute("href"))).toEqual([
+      "/watches/w2",
+      "/watches/w1",
+      "/watches/w3",
+    ]);
+    expect(rows[0]).toHaveTextContent(/^Watch started .+ Latest run running$/);
+    expect(rows[1]).toHaveTextContent(/^Watch started [^]*\d (AM|PM)$/);
+    expect(rows[2]).toHaveTextContent(/^Watch started .+ Latest run done done$/);
+    // The badge is outside the link, so the underline of the link ends at the date. It describes the link.
+    const link = within(rows[2]!).getByRole("link");
+    expect(link).not.toHaveTextContent(/done/);
+    expect(link).toHaveAccessibleDescription("done");
+    expect(within(rows[0]!).getByRole("link")).not.toHaveAccessibleDescription();
+  });
+
+  it("shows the open questions as links to the watch chat, with no answer form", async () => {
+    const client = issueClient();
+    renderApp(client, "/issues/WT-86");
+    const card = await within(await screen.findByRole("tabpanel", { name: /^Questions/ })).findByRole("article", {
+      name: "Which store holds agent messages?",
+    });
+    expect(within(card).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(card).queryByRole("radio")).not.toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "Confirm answer" })).not.toBeInTheDocument();
+    expect(client.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-86" });
+  });
+
+  it("shows an open question with no run in the list, with no chat link", async () => {
+    renderApp(fakeClient({ open: async () => [question({ issue: "WT-86", runId: "r404" })] }), "/issues/WT-86");
+    const card = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    expect(within(card).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("shows the answered questions newest first, with a link to the watch chat", async () => {
+    const older = question({
+      ...answered,
+      id: "q3",
+      question: "Which host?",
+      answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:00:00.000Z" },
+    });
+    const client = fakeClient({ answered: async () => [older, answered], runs: issueClient().runs.list });
+    renderApp(client, "/issues/WT-86");
+    await openTab("Answers");
+    const cards = within(panel("Answers")).getAllByRole("article");
+    expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual(["Which port?", "Which host?"]);
+    expect(cards[0]).toHaveTextContent("Use 8100.");
+    expect(within(cards[0]!).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(client.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-86" });
+  });
+
+  it("shows the empty state of each tab", async () => {
+    renderApp(fakeClient(), "/issues/WT-86");
+    expect(await screen.findByText("No watches on this issue.")).toBeVisible();
+    await openTab("Questions");
+    expect(screen.getByText("No open questions on this issue.")).toBeVisible();
+    await openTab("Answers");
+    expect(screen.getByText("No answered questions on this issue.")).toBeVisible();
+  });
+
+  it("shows the error state", async () => {
+    renderApp(fakeClient({ runs: () => Promise.reject(new Error("HTTP 500")) }), "/issues/WT-86");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: HTTP 500");
+  });
+
+  it("shows page not found for a key that is not an issue key", async () => {
+    renderApp(fakeClient(), "/issues/nope");
+    expect(screen.getByRole("heading", { name: "Page not found" })).toBeInTheDocument();
+  });
+
+  it("opens from the issue key of an inbox card", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient({ all: async () => [question({ issue: "WT-86" })] }), "/inbox/events");
+    const card = await screen.findByRole("article", { name: "WT-86 Agent asks: Which store holds agent messages?" });
+    const link = within(card).getByRole("link", { name: "WT-86" });
+    expect(link).not.toHaveAttribute("aria-current");
+    await user.click(link);
+    expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
+  });
+});
+
+describe("start dev run", () => {
+  it("starts a dev run in the newest open watch of the issue and opens the watch", async () => {
     const user = userEvent.setup();
     const client = issueClient();
     client.runs.create.mockResolvedValue(run({ id: "r9", watchId: "w2", issue: "WT-86", kind: "implementation" }));
     client.watches.get.mockResolvedValue({ ...watch({ id: "w2", issue: "WT-86" }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [] });
     renderApp(client, "/issues/WT-86");
-    await screen.findByRole("region", { name: "Watches" });
+    await screen.findByRole("tablist");
     await user.click(screen.getByRole("button", { name: "Start dev run" }));
 
     expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w2", kind: "implementation" });
     expect(client.watches.create).not.toHaveBeenCalled();
-    expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
-    expect(client.watches.get).toHaveBeenCalledWith("w2");
+    await waitFor(() => expect(client.watches.get).toHaveBeenCalledWith("w2"));
   });
 
   it("starts a watch on the issue with a dev run when the issue has no watch", async () => {
@@ -113,7 +276,7 @@ describe("issue page", () => {
 
     expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-86", kind: "implementation" });
     expect(client.runs.create).not.toHaveBeenCalled();
-    expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
+    await waitFor(() => expect(client.watches.get).toHaveBeenCalledWith("w9"));
   });
 
   it("starts a dev run in a new watch when the newest watch of the issue is done", async () => {
@@ -127,13 +290,12 @@ describe("issue page", () => {
       getWatch: async () => ({ ...watch({ id: "w9", issue: "WT-86" }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [] }),
     });
     renderApp(client, "/issues/WT-86");
-    await screen.findByRole("region", { name: "Watches" });
+    await screen.findByRole("tablist");
     await user.click(screen.getByRole("button", { name: "Start dev run" }));
 
     expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-86", kind: "implementation" });
     expect(client.runs.create).not.toHaveBeenCalled();
-    expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
-    expect(client.watches.get).toHaveBeenCalledWith("w9");
+    await waitFor(() => expect(client.watches.get).toHaveBeenCalledWith("w9"));
   });
 
   it("starts a dev run in a new watch when another tab marked the watch done after the list loaded", async () => {
@@ -148,14 +310,13 @@ describe("issue page", () => {
     });
     client.runs.create.mockRejectedValue(new ApiRequestError(409, { error: "the watch is done" }));
     renderApp(client, "/issues/WT-86");
-    await screen.findByRole("region", { name: "Watches" });
+    await screen.findByRole("tablist");
     await user.click(screen.getByRole("button", { name: "Start dev run" }));
 
     expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w2", kind: "implementation" });
-    expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
+    await waitFor(() => expect(client.watches.get).toHaveBeenCalledWith("w9"));
     expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-86", kind: "implementation" });
-    expect(client.watches.get).toHaveBeenCalledWith("w9");
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Could not start the dev run/)).not.toBeInTheDocument();
   });
 
   it("shows the API message of a 409 that is not a done watch, and starts no new watch", async () => {
@@ -165,7 +326,7 @@ describe("issue page", () => {
       new ApiRequestError(409, { error: "issue WT-86 already has a queued, running, waiting or interrupted run" }),
     );
     renderApp(client, "/issues/WT-86");
-    await screen.findByRole("region", { name: "Watches" });
+    await screen.findByRole("tablist");
     await user.click(screen.getByRole("button", { name: "Start dev run" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Could not start the dev run: issue WT-86 already has a queued, running, waiting or interrupted run",
@@ -178,119 +339,12 @@ describe("issue page", () => {
     const client = issueClient();
     client.runs.create.mockRejectedValue(new Error("the watch already has a queued, running, waiting or interrupted run"));
     renderApp(client, "/issues/WT-86");
-    await screen.findByRole("region", { name: "Watches" });
+    await screen.findByRole("tablist");
     await user.click(screen.getByRole("button", { name: "Start dev run" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Could not start the dev run: the watch already has a queued, running, waiting or interrupted run",
     );
     expect(screen.getByRole("button", { name: "Start dev run" })).toBeEnabled();
-  });
-
-  it("answers an open question and takes it out of the open list", async () => {
-    const user = userEvent.setup();
-    const client = issueClient();
-    renderApp(client, "/issues/WT-86");
-    const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
-    await user.click(within(open).getByRole("radio", { name: "Linear agent sessions" }));
-    await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
-    expect(client.questions.answer).toHaveBeenCalledWith("q1", { optionKey: "linear", text: null });
-    await waitFor(() =>
-      expect(within(part("Open questions")).getByText("No open questions on this issue.")).toBeInTheDocument(),
-    );
-  });
-
-  it("shows the answered question in the answered list before the next poll", async () => {
-    const user = userEvent.setup();
-    // After the answer, a poll does not resolve, so only the answer can fill the answered list.
-    let sent = false;
-    const load = <T,>(value: T) => (sent ? new Promise<T>(() => {}) : Promise.resolve(value));
-    const client = fakeClient({
-      open: () => load([question({ issue: "WT-86", runId: null })]),
-      answered: () => load([answered]),
-      answer: async () => {
-        sent = true;
-        return question({
-          issue: "WT-86",
-          runId: null,
-          status: "answered",
-          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-22T10:00:00.000Z" },
-        });
-      },
-    });
-    renderApp(client, "/issues/WT-86");
-    const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
-    await user.click(within(open).getByRole("radio", { name: "Linear agent sessions" }));
-    await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
-    const card = await within(part("Answered questions")).findByRole("article", {
-      name: "Which store holds agent messages?",
-    });
-    expect(card).toHaveTextContent("Linear agent sessions");
-    expect(within(part("Answered questions")).getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual([
-      "Which store holds agent messages?",
-      "Which port?",
-    ]);
-  });
-
-  it("takes the answered question out of the Questions count", async () => {
-    const user = userEvent.setup();
-    renderApp(issueClient(), "/issues/WT-86");
-    const questions = screen.getByRole("link", { name: /^Questions/ });
-    await waitFor(() => expect(questions).toHaveTextContent("1 open"));
-    const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
-    await user.click(within(open).getByRole("radio", { name: "Linear agent sessions" }));
-    await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
-    await waitFor(() => expect(questions).not.toHaveTextContent("open"));
-  });
-
-  it("shows the empty state of each part", async () => {
-    renderApp(fakeClient(), "/issues/WT-86");
-    expect(await screen.findByText("No open questions on this issue.")).toBeInTheDocument();
-    expect(screen.getByText("No answered questions on this issue.")).toBeInTheDocument();
-    expect(screen.getByText("No runs on this issue.")).toBeInTheDocument();
-    expect(screen.getByText("No watches on this issue.")).toBeInTheDocument();
-  });
-
-  it("shows the error state", async () => {
-    renderApp(fakeClient({ runs: () => Promise.reject(new Error("HTTP 500")) }), "/issues/WT-86");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: HTTP 500");
-  });
-
-  it("shows page not found for a key that is not an issue key", async () => {
-    renderApp(fakeClient(), "/issues/nope");
-    expect(screen.getByRole("heading", { name: "Page not found" })).toBeInTheDocument();
-  });
-
-  it("puts the question titles one level below the part titles", async () => {
-    renderApp(issueClient(), "/issues/WT-86");
-    await screen.findByRole("region", { name: "Runs" });
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
-      "Watches",
-      "Open questions",
-      "Answered questions",
-      "Runs",
-    ]);
-    expect(
-      within(part("Open questions")).getByRole("heading", { level: 3, name: "Which store holds agent messages?" }),
-    ).toBeInTheDocument();
-    expect(within(part("Answered questions")).getByRole("heading", { level: 3, name: "Which port?" })).toBeInTheDocument();
-  });
-
-  it("marks each issue link on the issue page as the current page", async () => {
-    renderApp(issueClient(), "/issues/WT-86");
-    await screen.findByRole("region", { name: "Runs" });
-    const links = screen.getAllByRole("link", { name: "WT-86" });
-    expect(links).toHaveLength(3);
-    for (const link of links) expect(link).toHaveAttribute("aria-current", "page");
-  });
-
-  it("opens from the issue key of an inbox card", async () => {
-    const user = userEvent.setup();
-    renderApp(fakeClient({ all: async () => [question({ issue: "WT-86" })] }), "/inbox/events");
-    const card = await screen.findByRole("article", { name: "WT-86 Agent asks: Which store holds agent messages?" });
-    const link = within(card).getByRole("link", { name: "WT-86" });
-    expect(link).not.toHaveAttribute("aria-current");
-    await user.click(link);
-    expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
   });
 });
 
@@ -309,7 +363,10 @@ describe("ADR of a decision", () => {
     });
   }
 
-  const decisionCard = async () => screen.findByRole("article", { name: "Which port?" });
+  const decisionCard = async () => {
+    await openTab("Answers");
+    return screen.findByRole("article", { name: "Which port?" });
+  };
 
   it("shows the ADR as a link that opens in a new tab, with the URL as href", async () => {
     renderApp(adrClient(adrFile), "/issues/WT-86");

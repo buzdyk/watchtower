@@ -82,6 +82,8 @@ describe("issue title next to the key", () => {
 
   it("shows the title on a decision", async () => {
     renderApp(fakeClient({ answered: async () => [answered], issues: async () => synced }), "/issues/WT-12");
+    // The answered questions are in the Answers tab.
+    await userEvent.click(await screen.findByRole("tab", { name: "Answers" }));
     const decision = await screen.findByRole("article", { name: "Which store holds agent messages?" });
     await within(decision).findByText("Store the runs");
     expectTitle(decision, "WT-12", "Store the runs");
