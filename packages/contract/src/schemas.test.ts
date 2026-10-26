@@ -157,6 +157,14 @@ describe("DecideSighting", () => {
     expect(DecideSighting.safeParse({ action: "scoping", message: "Look." }).success).toBe(false);
     expect(DecideSighting.safeParse({ action: "later" }).success).toBe(false);
   });
+
+  it("fails a reply with a missing, null or blank message at the path message", () => {
+    for (const body of [{ action: "reply" }, { action: "reply", message: null }, { action: "reply", message: "  " }]) {
+      const result = DecideSighting.safeParse(body);
+      expect(result.success).toBe(false);
+      expect(result.error?.issues).toMatchObject([{ path: ["message"], message: "a reply needs a message" }]);
+    }
+  });
 });
 
 describe("SaveDraftDoc", () => {

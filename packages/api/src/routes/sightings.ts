@@ -124,7 +124,7 @@ export function sightingRoutes(db: Db) {
             .where(eq(sightings.id, id))
             .run();
         } else {
-          startWatch(tx, { issue: sighting.issue, kind: "scoping", prompt: input.message ?? "" });
+          startWatch(tx, { issue: sighting.issue, kind: "scoping", prompt: input.message });
         }
         return requireSighting(tx, id);
       });

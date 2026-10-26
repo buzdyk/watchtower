@@ -66,7 +66,11 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
     setPending(action);
     setError(null);
     try {
-      await client.sightings.decide(sighting.id, { action, message: replyable ? message : null });
+      // The Reply button is disabled while the message is blank, so a reply always has a message.
+      await client.sightings.decide(
+        sighting.id,
+        action === "reply" ? { action, message } : { action, message: replyable ? message : null },
+      );
       onDecided(sighting, ref.current);
     } catch (err) {
       // 409: a decision in another tab came first. 404: the issue does not wait for work anymore.

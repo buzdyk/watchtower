@@ -183,7 +183,12 @@ describe("sightings", () => {
     const [sighting] = await client.sightings.list();
 
     for (const body of [{ action: "reply" }, { action: "reply", message: null }, { action: "reply", message: "  " }]) {
-      expect((await call("POST", `/sightings/${sighting!.id}/decision`, body)).status).toBe(400);
+      const res = await call("POST", `/sightings/${sighting!.id}/decision`, body);
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        error: "validation failed",
+        issues: [{ path: "message", message: "a reply needs a message" }],
+      });
     }
     expect(await client.watches.list()).toEqual([]);
     expect(await client.sightings.list()).toMatchObject([{ status: "open" }]);

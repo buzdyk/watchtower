@@ -675,18 +675,24 @@ export const Sighting = z.object({
 // A reply starts a watch on the issue with a scoping run. A dev run is a later decision on the watch.
 export const SightingAction = z.enum(["dismiss", "reply"]);
 
-export const DecideSighting = z
-  .object({
-    action: SightingAction,
-    // An empty message is stored as null.
+const replyNeedsMessage = "a reply needs a message";
+
+export const DecideSighting = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("dismiss"),
+    // The reason for the dismiss. A blank message is stored as null.
     message: z
       .string()
       .nullable()
       .default(null)
       .transform((m) => (m && m.trim() ? m : null)),
-  })
-  // The message of a reply is the first user message of the run.
-  .refine((d) => d.action !== "reply" || d.message !== null, { message: "a reply needs a message", path: ["message"] });
+  }),
+  z.object({
+    action: z.literal("reply"),
+    // The message of a reply is the first user message of the run. It is not blank.
+    message: z.string({ error: replyNeedsMessage }).refine((m) => m.trim() !== "", { error: replyNeedsMessage }),
+  }),
+]);
 
 // --- Drafts ------------------------------------------------------------------
 
