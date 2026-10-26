@@ -1780,13 +1780,12 @@ describe("link an issue to the watch", () => {
 
   it("links the key that the user writes, and the page shows the issue at once", async () => {
     const user = userEvent.setup();
-    let linked: string | null = null;
+    // The first load gives the watch. The loads after the link do not end, so only the answer of the link
+    // can show the issue.
+    let calls = 0;
     const client = fakeClient({
-      getWatch: async () => unlinked({ issue: linked }),
-      linkWatch: async (_id, input) => {
-        linked = input.issue;
-        return watch({ issue: input.issue });
-      },
+      getWatch: () => (calls++ === 0 ? Promise.resolve(unlinked()) : new Promise(() => {})),
+      linkWatch: async (_id, input) => watch({ issue: input.issue }),
       getIssue: async () => issue({ key: "WT-7", title: "Retry the sync" }),
     });
     renderApp(client, "/watches/w1");
