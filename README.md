@@ -39,7 +39,7 @@ Once each minute, the runner also queues a merge run for each watch whose open P
 
 The API token is optional. Without `WATCHTOWER_TOKEN`, the API accepts every request, and access depends on who can reach port 4800 (the devcontainer and the tailnet). To turn auth on, set `WATCHTOWER_TOKEN` in `.env`. The API, the web app proxy and the runner then use the same token.
 
-The runner records each tool call of a run, each end of a turn, and the start and end of each subagent. The Activity tab of the watch shows them. A record keeps the tool, a short summary of the input with the secrets masked, the result, the duration, and a hash of the input and of the output, never the contents of a file or the output of a tool. The API deletes a record after 30 days. To change the limit, set `WATCHTOWER_ACTIVITY_RETENTION_DAYS` in `.env`.
+The runner records each tool call of a run, each end of a turn, and the start and end of each subagent. The Activity tab of the watch shows them. A record keeps the tool, a short summary of the input, the result and the duration. The runner masks the secrets in the summary. A record also keeps a hash of the input and a hash of the output. It never keeps the contents of a file or the output of a tool. The API shows a record for 30 days, and deletes it when the next record comes in after that. To change the limit, set `WATCHTOWER_ACTIVITY_RETENTION_DAYS` in `.env`, to a number of days up to 36500.
 
 Or compose only (api and web):
 
