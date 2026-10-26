@@ -15,11 +15,12 @@ const RESULTS: Record<NonNullable<Activity["status"]>, { label: string; classNam
 };
 
 // The activity of the runs of a watch, newest first: each tool call, each end of a turn, and the start
-// and end of each subagent. With more than one run, each row tells its run.
-export function ActivityList({ activity, runs }: { activity: Activity[]; runs: Run[] }) {
+// and end of each subagent. With more than one run, each row tells its run. runs is undefined when the
+// watch has not loaded.
+export function ActivityList({ activity, runs }: { activity: Activity[]; runs: Run[] | undefined }) {
   if (activity.length === 0) return <p className="state">No activity yet.</p>;
   // A run from before watches has no kind. The runner picks its kind from the status of the issue.
-  const runLabels = new Map(runs.map((r, i) => [r.id, `${i + 1}. ${r.kind ?? "from status"}`]));
+  const runLabels = new Map((runs ?? []).map((r, i) => [r.id, `${i + 1}. ${r.kind ?? "from status"}`]));
   const manyRuns = new Set(activity.map((a) => a.runId)).size > 1;
   return (
     <>
@@ -46,7 +47,7 @@ export function ActivityList({ activity, runs }: { activity: Activity[]; runs: R
                     {formatTime(a.at)}
                   </time>
                 </td>
-                {manyRuns && <td>{runLabels.get(a.runId) ?? unknownRun(a.runId)}</td>}
+                {manyRuns && <td>{runLabels.get(a.runId) ?? unknownRun(a.runId, runs !== undefined)}</td>}
                 <td>{a.agent ? a.agent.type || "Subagent" : "Main"}</td>
                 <td>
                   {a.kind === "tool" ? (
@@ -74,8 +75,8 @@ export function ActivityList({ activity, runs }: { activity: Activity[]; runs: R
   );
 }
 
-// The label of a run that the watch does not list yet: the poll of the watch can come after the poll of
-// the activity.
-function unknownRun(runId: string): string {
-  return `New run ${runId.slice(0, 8)}`;
+// The label of a run that the watch does not list. When the watch has loaded, the run is new: the poll of
+// the watch can come after the poll of the activity. When the watch has not loaded, nothing tells.
+function unknownRun(runId: string, watchLoaded: boolean): string {
+  return `${watchLoaded ? "New run" : "Run"} ${runId.slice(0, 8)}`;
 }

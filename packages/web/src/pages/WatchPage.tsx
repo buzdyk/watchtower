@@ -308,7 +308,7 @@ function WatchChat({ watchId }: { watchId: string }) {
       </div>
       <div id={`${id}-activity`} role="tabpanel" aria-labelledby={`${id}-activity-tab`} hidden={tab !== "activity"}>
         <LoadState state={activity} />
-        {activity.data && <ActivityList activity={activity.data} runs={state.data?.watch.runs ?? []} />}
+        {activity.data && <ActivityList activity={activity.data} runs={state.data?.watch.runs} />}
       </div>
       {issue && (
         <div id={`${id}-draft`} role="tabpanel" aria-labelledby={`${id}-draft-tab`} hidden={tab !== "draft"}>

@@ -908,6 +908,21 @@ describe("watch activity", () => {
     expect(runs).toEqual(["New run r2", "1. scoping"]);
   });
 
+  it("does not label a row as a new run when the watch does not load", async () => {
+    const user = userEvent.setup();
+    renderApp(
+      fakeClient({
+        getWatch: async () => Promise.reject(new Error("HTTP 500")),
+        activity: async () => [activity({ id: "a2", runId: "r2" }), activity({ id: "a1", runId: "r1" })],
+      }),
+      "/watches/w1",
+    );
+    await user.click(await screen.findByRole("tab", { name: "Activity" }));
+    const table = await screen.findByRole("table", { name: "Activity" });
+    const runs = within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[1]!.textContent);
+    expect(runs).toEqual(["Run r2", "Run r1"]);
+  });
+
   it("shows the date of a row that is not from today", async () => {
     // Noon in the time zone of the test, so that each time falls on its day in each time zone.
     const noon = (day: number) => new Date(2026, 9, day, 12).toISOString();
