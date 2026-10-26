@@ -230,12 +230,15 @@ export const CreateReview = z.object({
 // pending wakeups and resumes the run.
 // A file-extraction wakeup resumes no run: the runner files the extraction to Linear.
 // runner-restarted: the runner stopped before the turn of the run ended. Its refId is the run ID.
+// A scoping-complete wakeup resumes no agent: the runner publishes the draft to Linear. Its refId is
+// the root of the draft, and its runId is the run of the draft.
 export const WakeupReason = z.enum([
   "question-answered",
   "review-answered",
   "file-extraction",
   "chat-reply",
   "runner-restarted",
+  "scoping-complete",
 ]);
 
 export const Wakeup = z.object({
@@ -243,7 +246,8 @@ export const Wakeup = z.object({
   // file-extraction: the run that recorded the extraction.
   runId: Id,
   reason: WakeupReason,
-  // The answered question, the answered review, the extraction to file, the user message or the run.
+  // The answered question, the answered review, the extraction to file, the user message, the run or
+  // the root of the draft.
   refId: Id,
   createdAt: Timestamp,
 });
@@ -706,25 +710,56 @@ export const DraftDoc = z.object({
   blockedBy: z.array(DraftRef),
   // checkSpec on markdown.
   problems: z.array(z.string()),
-  // Set at publish (WT-77).
+  // The steps of the publish. A retry skips the steps that are done. A save clears writtenAt,
+  // relatedAt and publishedAt, and keeps linearKey.
+  // Step 1, a "new-" ref only: the issue that the publish made. A "cancel" of the ref keeps it.
   linearKey: IssueKey.nullable(),
+  // Step 2: the publish wrote the description, and the title of a "create" doc.
+  writtenAt: Timestamp.nullable(),
+  // Step 3: the publish set blockedBy as Linear relations.
+  relatedAt: Timestamp.nullable(),
+  // Step 4: the publish moved the issue to Canceled for "cancel", and to Todo from Backlog or Scoping. An
+  // issue in another status keeps it.
   publishedAt: Timestamp.nullable(),
   // The markdown before the first save of the current turn. Null for a new doc.
   previous: z.string().nullable(),
-  // From the epic member. Null for "create". The publish checks it for drift (WT-77).
+  // From the epic member, or the updatedAt after a write of the publish when that is later. Null for
+  // "create". The publish checks it for drift.
   linearUpdatedAt: Timestamp.nullable(),
+});
+
+// The steps of the publish. check: the runner reads the epic in Linear again, before step 1.
+// complete: step 5, completedAt and the end of the run.
+export const PublishStep = z.enum(["check", "create", "write", "relate", "move", "complete"]);
+// The steps that store their result on a doc.
+export const DocPublishStep = PublishStep.extract(["create", "write", "relate", "move"]);
+
+// Why the last publish stopped. A new publish goes on from the step that failed.
+export const PublishFailure = z.object({
+  step: PublishStep,
+  // The doc of the step that failed. Null for check and complete.
+  ref: DraftRef.nullable(),
+  error: z.string().min(1),
+  // check: the issues that changed in Linear after the run read them. The runner gives them to the
+  // agent with the next user message. Until a turn of the agent ends with no error, the failure stays,
+  // and each publish stops on these issues.
+  changed: z.array(IssueKey),
 });
 
 export const ScopingDraft = z.object({
   root: IssueKey,
   // The run that may change the draft.
   runId: Id,
-  // The root first, then its children.
+  // The root first, then its children. The Linear updatedAt is the baseline of the drift check.
   members: z.array(EpicMember),
   // In the order of their first save.
   docs: z.array(DraftDoc),
+  // Set by the publish (step 5). From then on, Linear is the source of truth for the epic.
   completedAt: Timestamp.nullable(),
   updatedAt: Timestamp,
+  // True while a scoping-complete wakeup waits for the runner.
+  publishing: z.boolean(),
+  publishFailure: PublishFailure.nullable(),
 });
 
 // The runner opens the draft at the start of the run: the root first, then its children.
@@ -746,11 +781,16 @@ const draftDocShape = {
     .default([]),
 };
 
-// A proposed child is created. An issue is updated or canceled.
+// A proposed child is created. An issue is updated or canceled. A proposed child that the publish made in
+// Linear can also be canceled: the API checks that its doc has a linearKey.
 const refFitsAction = (d: { ref: string; action: DraftAction }) =>
-  d.action === "create" ? NewRef.safeParse(d.ref).success : IssueKey.safeParse(d.ref).success;
+  d.action === "create"
+    ? NewRef.safeParse(d.ref).success
+    : d.action === "update"
+      ? IssueKey.safeParse(d.ref).success
+      : DraftRef.safeParse(d.ref).success;
 const refFitsActionMessage = {
-  message: 'use a "new-<slug>" ref for create, and an issue key for update and cancel',
+  message: 'use a "new-<slug>" ref for create, an issue key for update, and either for cancel',
   path: ["ref"],
 };
 
@@ -763,6 +803,20 @@ export const SaveDraftDocRequest = z
   .refine(refFitsAction, refFitsActionMessage);
 
 export const DraftRun = z.object({ runId: Id });
+
+// The runner stores the result of a step on the doc. "create" stores the key of the new issue.
+// linearUpdatedAt: the updatedAt of the issue after the write of the step. It becomes the linearUpdatedAt
+// of the doc, so a doc that is saved again does not read the write of the publish as a change in Linear.
+export const MarkDraftDoc = z
+  .object({ runId: Id, step: DocPublishStep, linearKey: IssueKey.optional(), linearUpdatedAt: Timestamp.optional() })
+  .refine((m) => (m.step === "create") === (m.linearKey !== undefined), {
+    message: 'give linearKey with the step "create" only',
+    path: ["linearKey"],
+  });
+
+// The runner ends the publish of the wakeup: it stores the failure, or sets completedAt.
+export const FailPublish = z.object({ runId: Id, wakeupId: Id, failure: PublishFailure });
+export const FinishPublish = z.object({ runId: Id, wakeupId: Id });
 
 // --- Errors ------------------------------------------------------------------
 
@@ -852,4 +906,10 @@ export type OpenDraft = z.input<typeof OpenDraft>;
 export type SaveDraftDoc = z.input<typeof SaveDraftDoc>;
 export type SaveDraftDocRequest = z.input<typeof SaveDraftDocRequest>;
 export type DraftRun = z.input<typeof DraftRun>;
+export type PublishStep = z.infer<typeof PublishStep>;
+export type DocPublishStep = z.infer<typeof DocPublishStep>;
+export type PublishFailure = z.infer<typeof PublishFailure>;
+export type MarkDraftDoc = z.input<typeof MarkDraftDoc>;
+export type FailPublish = z.input<typeof FailPublish>;
+export type FinishPublish = z.input<typeof FinishPublish>;
 export type ApiError = z.infer<typeof ApiError>;

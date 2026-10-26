@@ -12,6 +12,10 @@ import { Team, type UpsertIssue } from "@watchtower/contract";
 // team or status for it, the workspace has no issues left on its plan, or the issue with the id is deleted.
 export class LinearLastingError extends Error {}
 
+// createIssue found a deleted issue with the id. Linear keeps a deleted issue and its id, and creates no
+// second issue with that id. Only a new id can create the issue.
+export class LinearDeletedIdError extends LinearLastingError {}
+
 // The SDK gives AuthenticationLinearError to each 4xx without a GraphQL error, other than 403 and 429.
 // A proxy can send such a 4xx, for example a 408, and a retry can fix it. So that class is lasting only
 // with a GraphQL error from Linear or a 401.
@@ -54,6 +58,8 @@ export type CreateIssueInput = {
   description: string;
   // The name of the workflow state of the team, for example "Backlog".
   status: string;
+  // The key of the parent issue. Undefined: no parent.
+  parent?: string;
 };
 
 export type UploadInput = {
@@ -79,15 +85,21 @@ export type LinearPort = {
   getIssue: (key: string) => Promise<LinearIssue>;
   // The sub-issues of the issue, one level, without archived and deleted ones.
   children: (key: string) => Promise<LinearIssue[]>;
-  // Moves the issue to the workflow state of its team with this name.
-  setStatus: (key: string, stateName: string) => Promise<void>;
+  // Moves the issue to the workflow state of its team with this name. Returns the updatedAt of the issue
+  // after the move.
+  setStatus: (key: string, stateName: string) => Promise<string>;
   comment: (key: string, body: string) => Promise<void>;
-  // Replaces the description of the issue with this Markdown.
-  setDescription: (key: string, markdown: string) => Promise<void>;
+  // Replaces the description of the issue with this Markdown, and the title when it is given. Returns the
+  // updatedAt of the issue after the change.
+  setDescription: (key: string, markdown: string, title?: string) => Promise<string>;
   // Creates the issue in the workflow state of the team with this name. Returns the key of the issue.
   // When Linear has an issue with the id, returns its key and creates no issue.
-  // Throws LinearLastingError when a retry does not fix the error, for example when that issue is deleted.
+  // Throws LinearLastingError when a retry does not fix the error, and LinearDeletedIdError when that issue
+  // is deleted.
   createIssue: (input: CreateIssueInput) => Promise<string>;
+  // Makes each issue of blockers block the issue. A relation that exists stays, and no relation is removed.
+  // Returns the updatedAt of the issue after the last new relation.
+  setBlockedBy: (key: string, blockers: string[]) => Promise<string>;
   // The key of the issue with the id, also when it is archived. Null when Linear has no issue with the
   // id, or that issue is deleted.
   findIssue: (id: string) => Promise<string | null>;
@@ -151,6 +163,18 @@ const FIND_QUERY = `
 type FindData = { issues: CreateLookupData["issues"] };
 
 // One request. The SDK createIssue gets the created issue with a second, lazy request.
+// The updatedAt in the answer is the baseline of the drift check of a publish.
+const ISSUE_UPDATE_MUTATION = `
+  mutation WatchtowerIssueUpdate($id: String!, $input: IssueUpdateInput!) {
+    issueUpdate(id: $id, input: $input) {
+      success
+      issue { updatedAt }
+    }
+  }
+`;
+
+type IssueUpdateData = { issueUpdate: { success: boolean; issue: { updatedAt: string } | null } };
+
 const ISSUE_CREATE_MUTATION = `
   mutation WatchtowerIssueCreate($input: IssueCreateInput!) {
     issueCreate(input: $input) {
@@ -223,6 +247,41 @@ const ISSUE_ID_QUERY = `
 `;
 
 type IssueIdData = { issue: { id: string } | null };
+
+// The issues that block the issue: the "blocks" relations of other issues to it. One page for each request.
+const BLOCKERS_QUERY = `
+  query WatchtowerBlockers($key: String!, $after: String) {
+    issue(id: $key) {
+      id
+      updatedAt
+      inverseRelations(first: 250, after: $after) {
+        nodes { type issue { identifier } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+`;
+
+type BlockersData = {
+  issue: {
+    id: string;
+    updatedAt: string;
+    inverseRelations: {
+      nodes: { type: string; issue: { identifier: string } }[];
+      pageInfo: { hasNextPage: boolean; endCursor: string | null };
+    };
+  } | null;
+};
+
+const RELATION_CREATE_MUTATION = `
+  mutation WatchtowerRelationCreate($input: IssueRelationCreateInput!) {
+    issueRelationCreate(input: $input) { success issueRelation { relatedIssue { updatedAt } } }
+  }
+`;
+
+type RelationCreateData = {
+  issueRelationCreate: { success: boolean; issueRelation: { relatedIssue: { updatedAt: string } } | null };
+};
 
 const DOCUMENT_ISSUE_QUERY = `
   query WatchtowerDocumentIssue($id: String!) {
@@ -321,6 +380,14 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
     }
   }
 
+  // Changes the issue, and returns its updatedAt after the change. what: the words for the error.
+  async function updateIssue(id: string, input: Record<string, unknown>, what: string): Promise<string> {
+    const res = await request<IssueUpdateData>(ISSUE_UPDATE_MUTATION, { id, input }, what);
+    const updated = res?.issueUpdate.success ? res.issueUpdate.issue : null;
+    if (!updated) throw new Error(`Linear did not ${what}.`);
+    return new Date(updated.updatedAt).toISOString();
+  }
+
   return {
     async listIssues({ teams, updatedSince, after, signal }) {
       const filter = {
@@ -370,8 +437,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       const states = await team.states({ filter: { name: { eq: stateName } } });
       const state = states.nodes[0];
       if (!state) throw new Error(`Linear team ${team.key} has no status "${stateName}".`);
-      const res = await sdk.updateIssue(found.id, { stateId: state.id });
-      if (!res.success) throw new Error(`Linear did not move ${key} to ${stateName}.`);
+      return updateIssue(found.id, { stateId: state.id }, `move ${key} to ${stateName}`);
     },
 
     async comment(key, body) {
@@ -380,13 +446,14 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       if (!res.success) throw new Error(`Linear did not add the comment to ${key}.`);
     },
 
-    async setDescription(key, markdown) {
-      const found = await issue(key);
-      const res = await sdk.updateIssue(found.id, { description: markdown });
-      if (!res.success) throw new Error(`Linear did not change the description of ${key}.`);
+    async setDescription(key, markdown, title) {
+      const found = (await request<IssueIdData>(ISSUE_ID_QUERY, { key }, `get ${key}`))?.issue;
+      if (!found) throw new Error(`Linear sent no issue ${key}.`);
+      const input = { description: markdown, ...(title !== undefined ? { title } : {}) };
+      return updateIssue(found.id, input, `change the description of ${key}`);
     },
 
-    async createIssue({ id, team: teamKey, title, description, status }) {
+    async createIssue({ id, team: teamKey, title, description, status, parent }) {
       // A retry after Linear created the issue finds it here. A failed lookup throws, so that no
       // second issue is created.
       const found = await request<CreateLookupData>(
@@ -399,7 +466,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       // The lookup gets archived issues too, so it can find a deleted one. Linear does not create a
       // second issue with the id. The filing then fails: the user can drop the extraction.
       if (existing?.trashed) {
-        throw new LinearLastingError(
+        throw new LinearDeletedIdError(
           `Linear could not create the issue "${title}": ${existing.identifier} has this id and is deleted.`,
         );
       }
@@ -408,11 +475,45 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       if (!team) throw new LinearLastingError(`Linear has no team ${teamKey}.`);
       const state = team.states.nodes[0];
       if (!state) throw new LinearLastingError(`Linear team ${teamKey} has no status "${status}".`);
-      const input = { id, teamId: team.id, title, description, stateId: state.id };
+      let parentId: string | undefined;
+      if (parent) {
+        parentId = (await request<IssueIdData>(ISSUE_ID_QUERY, { key: parent }, `get ${parent}`))?.issue?.id;
+        if (!parentId) throw new Error(`Linear sent no issue ${parent}.`);
+      }
+      const input = { id, teamId: team.id, title, description, stateId: state.id, ...(parentId ? { parentId } : {}) };
       const res = await request<IssueCreateData>(ISSUE_CREATE_MUTATION, { input }, `create the issue "${title}"`);
       const created = res?.issueCreate.success ? res.issueCreate.issue : null;
       if (!created) throw new Error(`Linear did not create the issue "${title}" in ${teamKey}.`);
       return created.identifier;
+    },
+
+    async setBlockedBy(key, blockers) {
+      // All the pages: a relation on a later page must not get a second relation.
+      const have = new Set<string>();
+      const page = async (after: string | null): Promise<NonNullable<BlockersData["issue"]>> => {
+        const data = await request<BlockersData>(BLOCKERS_QUERY, { key, after }, `get the blockers of ${key}`);
+        if (!data?.issue) throw new Error(`Linear sent no issue ${key}.`);
+        for (const r of data.issue.inverseRelations.nodes) if (r.type === "blocks") have.add(r.issue.identifier);
+        return data.issue;
+      };
+      let blocked = await page(null);
+      while (blocked.inverseRelations.pageInfo.hasNextPage) {
+        blocked = await page(blocked.inverseRelations.pageInfo.endCursor);
+      }
+      let updatedAt = blocked.updatedAt;
+      for (const blocker of blockers.filter((b) => !have.has(b))) {
+        const from = (await request<IssueIdData>(ISSUE_ID_QUERY, { key: blocker }, `get ${blocker}`))?.issue;
+        if (!from) throw new Error(`Linear sent no issue ${blocker}.`);
+        const input = { issueId: from.id, relatedIssueId: blocked.id, type: "blocks" };
+        const res = await request<RelationCreateData>(
+          RELATION_CREATE_MUTATION,
+          { input },
+          `make ${blocker} block ${key}`,
+        );
+        if (!res?.issueRelationCreate.success) throw new Error(`Linear did not make ${blocker} block ${key}.`);
+        updatedAt = res.issueRelationCreate.issueRelation?.relatedIssue.updatedAt ?? updatedAt;
+      }
+      return new Date(updatedAt).toISOString();
     },
 
     async findIssue(id) {

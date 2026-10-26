@@ -526,6 +526,8 @@ describe("scoping tools", () => {
             blockedBy: [],
             problems: ['The "## What" section is empty.'],
             linearKey: null,
+            writtenAt: null,
+            relatedAt: null,
             publishedAt: null,
             previous: null,
             linearUpdatedAt: null,

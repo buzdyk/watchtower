@@ -424,7 +424,9 @@ function DraftTab({ issue, onFailed }: { issue: string; onFailed: (failed: boole
   return (
     <>
       <LoadState state={draft} />
-      {draft.data !== undefined && <DraftPanel view={draft.data} />}
+      {draft.data !== undefined && (
+        <DraftPanel view={draft.data} onChange={(d) => draft.update((view) => view && { ...view, draft: d })} />
+      )}
     </>
   );
 }

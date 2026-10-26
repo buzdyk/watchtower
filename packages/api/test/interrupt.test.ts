@@ -71,6 +71,21 @@ describe("interrupt", () => {
     expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
   });
 
+  it("does not count a scoping-complete wakeup of the run as a reset", async () => {
+    const { client } = setup();
+    const run = await agentRun(client);
+    await client.drafts.open("WT-1", { runId: run.id, members: [{ key: "WT-1", updatedAt: "2026-10-20T10:00:00.000Z" }] });
+    const markdown = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
+    await client.drafts.save("WT-1", { runId: run.id, turn: "t1", ref: "WT-1", action: "update", title: "Runs", markdown });
+    for (let i = 0; i < 3; i++) {
+      await interruptAndResume(client, run.id);
+      // The user clicks Scoping complete, and the publish stops.
+      await client.drafts.complete("WT-1");
+      for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+    }
+    expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
+  });
+
   it.each(["done", "failed", "waiting"] as const)("returns 409 for a %s run and changes nothing", async (status) => {
     const { call, client } = setup();
     const run = await agentRun(client);

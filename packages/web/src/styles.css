@@ -934,6 +934,22 @@ button.link-button:disabled {
   text-align: right;
 }
 
+/* The publish of a draft: the summary, the reasons and the button, one under the other. */
+.draft-publish {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+
+.draft-publish p {
+  margin: 0;
+}
+
+.draft-publish-note {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
 .watch-confirm {
   display: flex;
   flex-wrap: wrap;

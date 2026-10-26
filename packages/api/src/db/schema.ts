@@ -9,6 +9,7 @@ import type {
   HintAnswer,
   IssuePr,
   MessageAuthor,
+  PublishFailure,
   QuestionOption,
   QuestionStatus,
   RunKind,
@@ -343,6 +344,9 @@ export const drafts = sqliteTable("drafts", {
   members: text("members", { mode: "json" }).$type<EpicMember[]>().notNull(),
   completedAt: text("completed_at"),
   updatedAt: text("updated_at").notNull(),
+  // Why the last publish stopped. A new publish and the open of a new run clear it. The changes of a check
+  // stay until a turn of the run reads them.
+  publishFailure: text("publish_failure", { mode: "json" }).$type<PublishFailure>(),
 });
 
 // One document of a draft for each ref. The rowid keeps the order of the first save.
@@ -359,6 +363,8 @@ export const draftDocs = sqliteTable(
     blockedBy: text("blocked_by", { mode: "json" }).$type<string[]>().notNull(),
     problems: text("problems", { mode: "json" }).$type<string[]>().notNull(),
     linearKey: text("linear_key"),
+    writtenAt: text("written_at"),
+    relatedAt: text("related_at"),
     publishedAt: text("published_at"),
     previous: text("previous"),
     linearUpdatedAt: text("linear_updated_at"),

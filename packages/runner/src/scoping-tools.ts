@@ -29,7 +29,7 @@ export function createScopingTools({ client, runId, root, turn }: ScopingToolCon
   const tools: SdkMcpToolDefinition<any>[] = [
     tool(
       SAVE_DRAFT,
-      'Save one spec document of the epic in Watch Tower. ref: an issue key of the epic, or "new-<slug>" for a proposed child. action: "update" for an issue of the epic, "create" for a proposed child, "cancel" for a child that the epic no longer needs (no markdown). blockedBy: refs in the same draft. The markdown has the sections "## What", "## Scope", "## Done when" and "## Open", and "## Contract" when an interface changes. A second save of a ref replaces the document. The run goes on.',
+      'Save one spec document of the epic in Watch Tower. ref: an issue key of the epic, or "new-<slug>" for a proposed child. action: "update" for an issue of the epic, "create" for a proposed child, "cancel" for a child that the epic no longer needs (no markdown), also for a "new-<slug>" that the publish made in Linear. blockedBy: refs in the same draft. The markdown has the sections "## What", "## Scope", "## Done when" and "## Open", and "## Contract" when an interface changes. A second save of a ref replaces the document. The run goes on.',
       SaveDraftDoc.shape,
       (args) =>
         call(SaveDraftDoc, args, async (input) => {
@@ -42,7 +42,7 @@ export function createScopingTools({ client, runId, root, turn }: ScopingToolCon
     ),
     tool(
       DROP_DRAFT,
-      'Drop the document of a proposed child ("new-<slug>"). To drop an issue of the epic, save it with action "cancel".',
+      'Drop the document of a proposed child ("new-<slug>"). To drop an issue of the epic, or a proposed child that the publish made in Linear, save it with action "cancel".',
       { ref: DraftRef },
       ({ ref }) =>
         run(async () => {
