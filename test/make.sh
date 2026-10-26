@@ -1,12 +1,13 @@
 #!/bin/bash
-# Checks the runner targets of the Makefile with a stub runner and a fake API.
-# Compose is not used: the test calls the runner and the status targets of the runner only.
+# Checks the runner targets of the Makefile with a stub runner and a fake API, and the network
+# prune and compose calls of up and down with a stub docker. The real docker is not used.
 set -u
 cd "$(dirname "$0")/.."
 # A run of the runner has WATCHTOWER_RUN in its env, and with it no runner starts. The checks
 # below set it only where they test it. pnpm test runs this file with the marker.
 unset WATCHTOWER_RUN
 tmp=$(mktemp -d)
+mkdir -p "$tmp/docker/ps" && : > "$tmp/docker/networks"
 fails=0
 port=$((20000 + RANDOM % 20000))
 
@@ -36,7 +37,7 @@ trap cleanup EXIT
 # The checkout of the test can be a worktree. m runs as the primary checkout unless WORKTREE=1.
 m() {
   make --no-print-directory DATA="$tmp" WATCHTOWER_API_URL="http://localhost:$port" WORKTREE= \
-    RUNNER="sh test/stub-runner.sh $tmp ${STUB:-}" STOP_TIMEOUT=1 "$@"
+    DOCKER="sh test/stub-docker.sh $tmp/docker" RUNNER="sh test/stub-runner.sh $tmp ${STUB:-}" STOP_TIMEOUT=1 "$@"
 }
 check() {
   if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
@@ -123,7 +124,7 @@ check "a checkout with a .git file to a separate git dir is not a worktree" '[ "
 w() {
   if [ -n "${WPORT-$port}" ]; then printf 'WATCHTOWER_API_PORT=%s\n' "$port" > "$tmp/wt-env"; else : > "$tmp/wt-env"; fi
   WATCHTOWER_API_URL=http://localhost:8100 make --no-print-directory DATA="$tmp" ENV_FILE="$tmp/wt-env" \
-    WORKTREE=1 COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh $tmp" STOP_TIMEOUT=1 "$@"
+    WORKTREE=1 DOCKER="sh test/stub-docker.sh $tmp/docker" COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh $tmp" STOP_TIMEOUT=1 "$@"
 }
 out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE=1 print <<<'print: ; @echo $$WATCHTOWER_API_URL')
 check "in a worktree, the URL of the worktree wins over the shell" '[ "$out" = "http://localhost:10100" ]'
@@ -180,5 +181,42 @@ m runner >/dev/null
 old=$(cat "$tmp/runner.pid")
 out=$(WATCHTOWER_RUN=1 m runner 2>&1); rc=$?
 check "runner with the run marker does not stop the runner of the checkout" '[ $rc -ne 0 ] && alive "$old" && [ "$(cat "$tmp/runner.pid")" = "$old" ]'
+
+# The network prune of up and the compose down of down, with the stub docker. d runs as a worktree
+# with the project wt-test, and no runner starts.
+m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+d() { m ENV_FILE="$tmp/env" WORKTREE=1 "$@"; }
+ds="$tmp/docker"
+reset() { : > "$ds/calls"; rm -f "$ds/rm-fails" "$ds"/ps/*; printf '%s\n' "$@" > "$ds/networks"; }
+reset watchtower-wt-1_default watchtower-wt-2_default watchtower-wt-3_default other_default bridge
+echo c-stopped > "$ds/ps/watchtower-wt-2_default"
+echo c-running > "$ds/ps/watchtower-wt-3_default"
+out=$(d up 2>&1); rc=$?
+check "up removes a watchtower network with no container and prints its name" '[ $rc -eq 0 ] && ! grep -qx watchtower-wt-1_default "$ds/networks" && [[ $out == *"networks: removed watchtower-wt-1_default"* ]]'
+check "up keeps a watchtower network with a stopped container" 'grep -qx watchtower-wt-2_default "$ds/networks" && [[ $out != *"removed watchtower-wt-2_default"* ]]'
+check "up keeps a watchtower network with a running container" 'grep -qx watchtower-wt-3_default "$ds/networks" && [[ $out != *"removed watchtower-wt-3_default"* ]]'
+check "up does not touch a network that does not start with watchtower" 'grep -qx other_default "$ds/networks" && grep -qx bridge "$ds/networks" && ! grep -E "(other_default|bridge)" "$ds/calls"'
+check "up checks stopped containers too" 'grep -qx "docker ps -aq --filter network=watchtower-wt-2_default" "$ds/calls"'
+check "up prunes before compose up" '[ "$(grep -n "network rm" "$ds/calls" | cut -d: -f1)" -lt "$(grep -n "compose -p wt-test up -d" "$ds/calls" | cut -d: -f1)" ]'
+
+reset watchtower-wt-1_default watchtower-wt-4_default
+echo watchtower-wt-1_default > "$ds/rm-fails"
+out=$(d up 2>&1); rc=$?
+check "up warns when a network removal fails and goes on" '[ $rc -eq 0 ] && [[ $out == *"warning, could not remove watchtower-wt-1_default"* ]] && [[ $out == *"networks: removed watchtower-wt-4_default"* ]] && grep -q "compose -p wt-test up -d" "$ds/calls"'
+
+reset; rm -f "$ds/networks"
+out=$(d up 2>&1); rc=$?
+check "up without docker warns in the prune, then compose up fails" '[ $rc -ne 0 ] && [[ $out == *"networks: not pruned, docker is not reachable"* ]] && grep -q "compose -p wt-test up -d" "$ds/calls"'
+
+m runner >/dev/null
+old=$(cat "$tmp/runner.pid")
+reset watchtower-wt-test_default
+out=$(d down 2>&1); rc=$?
+check "down stops the runner, then runs compose down for the project" '[ $rc -eq 0 ] && ! alive "$old" && [ "$(cat "$ds/calls")" = "docker compose -p wt-test down" ]'
+check "down does not stop the services only" '[[ $out != *" stop "* ]]'
+check "down removes no bind mount" '[ -d "$tmp" ] && [ -e "$tmp/runner.log" ]'
+reset
+out=$(d down 2>&1); rc=$?
+check "down on a stack that is not up exits 0" '[ $rc -eq 0 ]'
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

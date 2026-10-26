@@ -10,7 +10,9 @@ env = $(shell sed -n 's/^$(1)=//p' $(ENV_FILE) 2>/dev/null)
 PROJECT := $(call env,COMPOSE_PROJECT_NAME)
 # The default provenance attestation gives each build a new image id, and a new image recreates
 # the containers. Without it, compose up is a no-op for unchanged images.
-COMPOSE := BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose $(if $(PROJECT),-p $(PROJECT))
+# The test points DOCKER at a stub.
+DOCKER ?= docker
+COMPOSE := BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(DOCKER) compose $(if $(PROJECT),-p $(PROJECT))
 SERVICES := watchtower-api watchtower-web watchtower-browser
 RUNNER ?= pnpm --filter @watchtower/runner start serve
 # The test points DATA at a temp dir.
@@ -53,14 +55,19 @@ export WATCHTOWER_API_URL WATCHTOWER_TOKEN
 
 .PHONY: up down runner logs status worktree rebuild shell
 
-## Start or restart the stack: stop the runner, compose up (api, web), then start the runner.
+## Start or restart the stack: stop the runner, prune the watchtower-* networks, compose up (api,
+## web), then start the runner.
 ## In a worktree, no runner starts unless WORKTREE_RUNNER=1. With WATCHTOWER_RUN, no runner starts.
 ## The runner stops first: an old runner must not claim a run from a new api that it cannot read.
 ## If compose fails, no runner runs until the next make up or make runner.
 ## --renew-anon-volumes gives each container the node_modules of the new image. Without it, a
 ## recreated container keeps the old anonymous node_modules volumes and misses a new package.
+## The prune removes each watchtower-* network with no container, running or stopped. Each network
+## holds a subnet of the Docker address pools: leftover networks use up the pools, and compose up
+## fails. A stopped container needs its network to start again, so its network stays.
 up:
 	@$(stop_runner)
+	@$(prune_networks)
 	$(COMPOSE) up -d --build --renew-anon-volumes $(SERVICES)
 ifeq ($(UP_RUNNER),1)
 	@$(start_runner)
@@ -70,10 +77,11 @@ else
 	@echo "runner: not started, this checkout is a worktree. Use make up WORKTREE_RUNNER=1 or make runner to start one."
 endif
 
-## Stop the runner, then the compose services.
+## Stop the runner, then remove the containers and the <project>_default network of the stack.
+## The bind mounts (.data/) stay. On a stack that is not up, compose down does nothing.
 down:
 	@$(stop_runner)
-	$(COMPOSE) stop $(SERVICES)
+	$(COMPOSE) down
 
 ## Restart the runner only. In a worktree too, against the api of the worktree.
 ## With WATCHTOWER_RUN, it fails and does not stop or start a runner.
@@ -131,6 +139,24 @@ env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -
 	setsid sh -c 'echo $$$$ > $(PID); exec nohup $(RUNNER)' </dev/null >>$(LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(PID) ] && break; sleep 0.1; done; \
 echo "runner: $$(cat $(PID)), log in $(LOG)"
+endef
+
+# Remove each network whose name starts with watchtower and that no container uses, running or
+# stopped. A failure warns and the prune goes on: compose up runs after it in all cases. When Docker
+# is not reachable, compose up fails after the warning, as it does without the prune.
+define prune_networks
+if ! nets=$$($(DOCKER) network ls --format '{{.Name}}' 2>/dev/null); then \
+	echo "networks: not pruned, docker is not reachable" >&2; \
+fi; \
+for net in $$nets; do \
+	case "$$net" in watchtower*) ;; *) continue ;; esac; \
+	if ! ids=$$($(DOCKER) ps -aq --filter "network=$$net" 2>/dev/null); then \
+		echo "networks: kept $$net, the container check failed" >&2; continue; \
+	fi; \
+	[ -z "$$ids" ] || continue; \
+	if $(DOCKER) network rm "$$net" >/dev/null 2>&1; then echo "networks: removed $$net"; \
+	else echo "networks: warning, could not remove $$net" >&2; fi; \
+done; true
 endef
 
 # SIGTERM the runner, then wait until its whole session exits. pnpm runs the script in a process
