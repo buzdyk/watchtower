@@ -55,13 +55,19 @@ describe("ensureWorktree", () => {
     const path = join(repo, ".worktrees", "wt-12");
     mkdirSync(path, { recursive: true });
     const warn = "WARN: b and origin/b have diverged; the worktree uses the local branch.";
-    const make = vi.fn<ExecFn>(async () => ({ stdout: `WORKTREE=${path}\n`, stderr: `${warn}\nother text\n` }));
+    const fetchWarn = "WARN: git fetch origin failed or took too long; the script uses the refs that it has.";
+    const make = vi.fn<ExecFn>(async () => ({
+      stdout: `WORKTREE=${path}\n`,
+      stderr: `${fetchWarn}\nfatal: other text\n${warn}\n`,
+    }));
     const log = vi.fn<(message: string) => void>();
     const exists = (p: string) => p !== path || make.mock.calls.length > 0;
     const worktrees = createWorktrees({ repo, base: "origin/main", exec: make, exists, log });
     expect(await worktrees.ensureWorktree({ key: "WT-12", branch: "b" })).toBe(path);
-    expect(log).toHaveBeenCalledTimes(1);
-    expect(log).toHaveBeenCalledWith(`make worktree NAME=wt-12: ${warn}`);
+    expect(log.mock.calls).toEqual([
+      [`make worktree NAME=wt-12: ${fetchWarn}`],
+      [`make worktree NAME=wt-12: ${warn}`],
+    ]);
   });
 
   it("fails when the worktree that make reports does not exist", async () => {
