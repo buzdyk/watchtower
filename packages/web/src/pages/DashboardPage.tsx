@@ -1,10 +1,12 @@
 import { Link } from "react-router";
 import { CheckoutLine } from "../components/CheckoutLine.tsx";
+import { DiskLine } from "../components/DiskLine.tsx";
 import type { Polled } from "../usePolling.ts";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 
-// A basic start page: one line for each inbox page, and the state of the primary checkout of the runner.
+// A basic start page: one line for each inbox page, the state of the primary checkout of the runner and the
+// free space of its disks.
 export function DashboardPage() {
   const sightings = useOpenSightings();
   const questions = useOpenQuestions();
@@ -27,6 +29,7 @@ export function DashboardPage() {
         </li>
       </ul>
       <CheckoutLine />
+      <DiskLine />
     </section>
   );
 }

@@ -71,7 +71,8 @@ export function CheckoutLine() {
   );
 }
 
-function ReportTime({ report, now }: { report: CheckoutReport; now: number }) {
+// The time of a report of the runner, relative to now, with the date in the title.
+export function ReportTime({ report, now }: { report: Pick<CheckoutReport, "reportedAt">; now: number }) {
   return (
     <time dateTime={report.reportedAt} title={formatDate(report.reportedAt)}>
       {formatRelative(report.reportedAt, now)}
