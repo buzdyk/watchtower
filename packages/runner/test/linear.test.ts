@@ -319,7 +319,9 @@ describe("setBlockedBy", () => {
     );
     return requests;
   }
-  const blockers = (nodes: unknown[]) => ({ data: { issue: { id: "uuid-wt-7", inverseRelations: { nodes } } } });
+  const blockers = (nodes: unknown[]) => ({
+    data: { issue: { id: "uuid-wt-7", updatedAt: "2026-10-06T00:00:00.000Z", inverseRelations: { nodes } } },
+  });
 
   it("makes each blocker that has no blocks relation block the issue", async () => {
     const requests = stubLinear(
@@ -328,9 +330,10 @@ describe("setBlockedBy", () => {
         { type: "related", issue: { identifier: "WT-6" } },
       ]),
       { data: { issue: { id: "uuid-wt-6" } } },
-      { data: { issueRelationCreate: { success: true } } },
+      { data: { issueRelationCreate: { success: true, issueRelation: { relatedIssue: { updatedAt: "2026-10-07T00:00:00.000Z" } } } } },
     );
-    await createLinear("lin_api_test").setBlockedBy("WT-7", ["WT-5", "WT-6"]);
+    // The updatedAt of WT-7 after the new relation.
+    expect(await createLinear("lin_api_test").setBlockedBy("WT-7", ["WT-5", "WT-6"])).toBe("2026-10-07T00:00:00.000Z");
     expect(requests).toHaveLength(3);
     expect(requests[1]!.variables).toEqual({ key: "WT-6" });
     expect(requests[2]!.variables).toEqual({
@@ -345,6 +348,25 @@ describe("setBlockedBy", () => {
     await expect(createLinear("lin_api_test").setBlockedBy("WT-7", ["WT-6"])).rejects.toThrow(
       "Linear did not make WT-6 block WT-7.",
     );
+  });
+});
+
+describe("setDescription", () => {
+  it("changes the description and the title, and returns the updatedAt of the issue after the change", async () => {
+    const bodies = [
+      { data: { issue: { id: "uuid-wt-7" } } },
+      { data: { issueUpdate: { success: true, issue: { updatedAt: "2026-10-07T00:00:00.000Z" } } } },
+    ];
+    const requests: { query: string; variables: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(init.body as string));
+        return new Response(JSON.stringify(bodies[requests.length - 1]), { headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    expect(await createLinear("lin_api_test").setDescription("WT-7", "## What", "Ship it")).toBe("2026-10-07T00:00:00.000Z");
+    expect(requests[1]!.variables).toEqual({ id: "uuid-wt-7", input: { description: "## What", title: "Ship it" } });
   });
 });
 

@@ -539,7 +539,7 @@ describe("implementation runs", () => {
 
   it("end done when the PR opens and the move to In Review fails", async () => {
     const { runner, linear, runUpdates } = setup();
-    linear.setStatus.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Linear 500"));
+    linear.setStatus.mockResolvedValueOnce("2026-10-22T09:00:00.000Z").mockRejectedValueOnce(new Error("Linear 500"));
     await runner.claim();
     await runner.idle();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);

@@ -57,18 +57,18 @@ function setup(start: ScopingDraft = drafted()) {
   const state = { draft: structuredClone(start), pending: [wakeup({ id: "w1", reason: "scoping-complete", refId: "WT-12" })] };
   // Linear: the issues of the epic. A write changes updatedAt, as in Linear.
   const issues = new Map<string, LinearIssue>(epic().map((i) => [i.key, { ...i, updatedAt: read }]));
-  const touch = (key: string) => {
+  // Each write gets a later updatedAt, and the fake returns it as Linear does.
+  let clock = 0;
+  const touch = (key: string, over: Partial<LinearIssue> = {}) => {
+    const updatedAt = new Date(Date.parse(later) + ++clock).toISOString();
     const found = issues.get(key);
-    if (found) issues.set(key, { ...found, updatedAt: new Date(Date.parse(later) + issues.size).toISOString() });
+    if (found) issues.set(key, { ...found, ...over, updatedAt });
+    return updatedAt;
   };
   linear.getIssue.mockImplementation(async (key) => issues.get(key)!);
   linear.children.mockImplementation(async () => [...issues.values()].filter((i) => i.key !== "WT-12"));
   linear.setDescription.mockImplementation(async (key) => touch(key));
-  linear.setStatus.mockImplementation(async (key, status) => {
-    touch(key);
-    const found = issues.get(key);
-    if (found) issues.set(key, { ...found, status });
-  });
+  linear.setStatus.mockImplementation(async (key, status) => touch(key, { status }));
   linear.setBlockedBy.mockImplementation(async (key) => touch(key));
   linear.createIssue.mockImplementation(async (input) => {
     if (!linear.created.has(input.id)) {
@@ -89,6 +89,7 @@ function setup(start: ScopingDraft = drafted()) {
   fake.drafts.markDoc.mockImplementation(async (_root: string, ref: string, input: MarkDraftDoc) => {
     const doc = state.draft.docs.find((d) => d.ref === ref)!;
     (doc as Record<keyof DraftDoc, unknown>)[STEP_COLUMN[input.step]] = input.linearKey ?? later;
+    if (input.linearUpdatedAt) doc.linearUpdatedAt = input.linearUpdatedAt;
     return structuredClone(state.draft);
   });
   fake.drafts.failPublish.mockImplementation(async (_root, input) => {
@@ -249,6 +250,22 @@ describe("publish of a draft", () => {
     expect(state.draft.publishFailure).toBeNull();
     expect(linear.createIssue).toHaveBeenCalledTimes(1);
     expect(state.draft.docs.find((d) => d.ref === "new-a")?.linearKey).toBe("WT-200");
+  });
+
+  it("does not read its own write as a change when the agent saves a written doc again", async () => {
+    const { linear, state, click, publish } = setup();
+    linear.setBlockedBy.mockRejectedValueOnce(new Error("HTTP 503"));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "relate", ref: "new-a" });
+
+    // The agent saves WT-12 again. The API clears the steps of the doc, and keeps the later linearUpdatedAt.
+    const doc = state.draft.docs.find((d) => d.ref === "WT-12")!;
+    Object.assign(doc, { markdown: `${spec}\nAnd the logs.`, writtenAt: null, relatedAt: null, publishedAt: null });
+    click("w2");
+    await publish();
+    expect(state.draft.publishFailure).toBeNull();
+    expect(state.draft.completedAt).not.toBeNull();
+    expect(linear.setDescription).toHaveBeenLastCalledWith("WT-12", `${spec}\nAnd the logs.`, undefined);
   });
 
   it("writes nothing when an issue changed in Linear after the run read it", async () => {

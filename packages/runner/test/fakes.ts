@@ -155,10 +155,10 @@ export function fakeLinear(found: LinearIssue = issue()) {
     listIssues: vi.fn(async (_input: ListIssuesInput): Promise<IssuePage> => ({ issues: [], next: null })),
     getIssue: vi.fn(async (_key: string) => found),
     children: vi.fn(async (_key: string): Promise<LinearIssue[]> => []),
-    setStatus: vi.fn(async (_key: string, _state: string) => {}),
+    setStatus: vi.fn(async (_key: string, _state: string) => now),
     comment: vi.fn(async (_key: string, _body: string) => {}),
-    setDescription: vi.fn(async (_key: string, _markdown: string, _title?: string) => {}),
-    setBlockedBy: vi.fn(async (_key: string, _blockers: string[]) => {}),
+    setDescription: vi.fn(async (_key: string, _markdown: string, _title?: string) => now),
+    setBlockedBy: vi.fn(async (_key: string, _blockers: string[]) => now),
     createIssue: vi.fn(async (input: CreateIssueInput) => {
       if (!created.has(input.id)) created.set(input.id, `WT-${200 + created.size}`);
       return created.get(input.id)!;

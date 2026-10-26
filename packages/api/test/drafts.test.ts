@@ -314,6 +314,16 @@ describe("draft publish", () => {
     expect(doc).toMatchObject({ linearKey: "WT-40", writtenAt: null, relatedAt: null, publishedAt: null });
   });
 
+  it("keeps the updatedAt of a write of the publish as linearUpdatedAt when the doc is saved again", async () => {
+    const { client, run, save } = await opened();
+    await save({ ref: "WT-2", action: "update" });
+    const written = "2026-10-25T10:00:00.000Z";
+    await client.drafts.markDoc("WT-1", "WT-2", { runId: run.id, step: "write", linearUpdatedAt: written });
+    expect((await client.drafts.get("WT-1")).docs[0]).toMatchObject({ linearUpdatedAt: written });
+    await save({ ref: "WT-2", action: "update", title: "Another title" });
+    expect((await client.drafts.get("WT-1")).docs[0]).toMatchObject({ linearUpdatedAt: written, writtenAt: null });
+  });
+
   it("stores a failure and acks the wakeup; a new click clears it, and a reopen clears it", async () => {
     const { call, client, run } = await opened();
     await client.drafts.complete("WT-1");

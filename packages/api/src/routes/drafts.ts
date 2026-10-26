@@ -86,6 +86,12 @@ function requireOwnDraft(store: Store, root: string, runId: string): DraftRow {
   return draft;
 }
 
+// The later of two Linear timestamps. Null when both are null.
+function later(a: string | null, b: string | null): string | null {
+  if (a === null || b === null) return a ?? b;
+  return Date.parse(b) > Date.parse(a) ? b : a;
+}
+
 function rootParam(value: string): string {
   return validate(IssueKey, value);
 }
@@ -191,7 +197,8 @@ export function draftRoutes(db: Db) {
           markdown,
           blockedBy: input.blockedBy,
           problems: input.action === "cancel" ? [] : checkSpec(markdown),
-          linearUpdatedAt: member?.updatedAt ?? null,
+          // A write of the publish to the issue is later than the read of the run.
+          linearUpdatedAt: later(member?.updatedAt ?? null, existing?.linearUpdatedAt ?? null),
           // The markdown from before the first save of this turn.
           previous: existing ? (existing.turn === turn ? existing.previous : existing.markdown) : null,
           turn,
@@ -259,13 +266,13 @@ export function draftRoutes(db: Db) {
     .post("/:root/docs/:ref/publish", async (c) => {
       const root = rootParam(c.req.param("root"));
       const ref = c.req.param("ref");
-      const { runId, step, linearKey } = await readBody(c, MarkDraftDoc);
+      const { runId, step, linearKey, linearUpdatedAt } = await readBody(c, MarkDraftDoc);
       const draft = db.transaction((tx) => {
         requireOwnDraft(tx, root, runId);
         const value = step === "create" ? linearKey! : now();
         const doc = tx
           .update(draftDocs)
-          .set({ [STEP_COLUMN[step]]: value })
+          .set({ [STEP_COLUMN[step]]: value, ...(linearUpdatedAt ? { linearUpdatedAt } : {}) })
           .where(and(eq(draftDocs.root, root), eq(draftDocs.ref, ref)))
           .returning({ ref: draftDocs.ref })
           .get();

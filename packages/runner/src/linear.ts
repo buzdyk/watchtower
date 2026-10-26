@@ -79,17 +79,20 @@ export type LinearPort = {
   getIssue: (key: string) => Promise<LinearIssue>;
   // The sub-issues of the issue, one level, without archived and deleted ones.
   children: (key: string) => Promise<LinearIssue[]>;
-  // Moves the issue to the workflow state of its team with this name.
-  setStatus: (key: string, stateName: string) => Promise<void>;
+  // Moves the issue to the workflow state of its team with this name. Returns the updatedAt of the issue
+  // after the move.
+  setStatus: (key: string, stateName: string) => Promise<string>;
   comment: (key: string, body: string) => Promise<void>;
-  // Replaces the description of the issue with this Markdown, and the title when it is given.
-  setDescription: (key: string, markdown: string, title?: string) => Promise<void>;
+  // Replaces the description of the issue with this Markdown, and the title when it is given. Returns the
+  // updatedAt of the issue after the change.
+  setDescription: (key: string, markdown: string, title?: string) => Promise<string>;
   // Creates the issue in the workflow state of the team with this name. Returns the key of the issue.
   // When Linear has an issue with the id, returns its key and creates no issue.
   // Throws LinearLastingError when a retry does not fix the error, for example when that issue is deleted.
   createIssue: (input: CreateIssueInput) => Promise<string>;
   // Makes each issue of blockers block the issue. A relation that exists stays, and no relation is removed.
-  setBlockedBy: (key: string, blockers: string[]) => Promise<void>;
+  // Returns the updatedAt of the issue after the last new relation.
+  setBlockedBy: (key: string, blockers: string[]) => Promise<string>;
   // The key of the issue with the id, also when it is archived. Null when Linear has no issue with the
   // id, or that issue is deleted.
   findIssue: (id: string) => Promise<string | null>;
@@ -153,6 +156,18 @@ const FIND_QUERY = `
 type FindData = { issues: CreateLookupData["issues"] };
 
 // One request. The SDK createIssue gets the created issue with a second, lazy request.
+// The updatedAt in the answer is the baseline of the drift check of a publish.
+const ISSUE_UPDATE_MUTATION = `
+  mutation WatchtowerIssueUpdate($id: String!, $input: IssueUpdateInput!) {
+    issueUpdate(id: $id, input: $input) {
+      success
+      issue { updatedAt }
+    }
+  }
+`;
+
+type IssueUpdateData = { issueUpdate: { success: boolean; issue: { updatedAt: string } | null } };
+
 const ISSUE_CREATE_MUTATION = `
   mutation WatchtowerIssueCreate($input: IssueCreateInput!) {
     issueCreate(input: $input) {
@@ -231,22 +246,29 @@ const BLOCKERS_QUERY = `
   query WatchtowerBlockers($key: String!) {
     issue(id: $key) {
       id
+      updatedAt
       inverseRelations(first: 250) { nodes { type issue { identifier } } }
     }
   }
 `;
 
 type BlockersData = {
-  issue: { id: string; inverseRelations: { nodes: { type: string; issue: { identifier: string } }[] } } | null;
+  issue: {
+    id: string;
+    updatedAt: string;
+    inverseRelations: { nodes: { type: string; issue: { identifier: string } }[] };
+  } | null;
 };
 
 const RELATION_CREATE_MUTATION = `
   mutation WatchtowerRelationCreate($input: IssueRelationCreateInput!) {
-    issueRelationCreate(input: $input) { success }
+    issueRelationCreate(input: $input) { success issueRelation { relatedIssue { updatedAt } } }
   }
 `;
 
-type RelationCreateData = { issueRelationCreate: { success: boolean } };
+type RelationCreateData = {
+  issueRelationCreate: { success: boolean; issueRelation: { relatedIssue: { updatedAt: string } } | null };
+};
 
 const DOCUMENT_ISSUE_QUERY = `
   query WatchtowerDocumentIssue($id: String!) {
@@ -345,6 +367,14 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
     }
   }
 
+  // Changes the issue, and returns its updatedAt after the change. what: the words for the error.
+  async function updateIssue(id: string, input: Record<string, unknown>, what: string): Promise<string> {
+    const res = await request<IssueUpdateData>(ISSUE_UPDATE_MUTATION, { id, input }, what);
+    const updated = res?.issueUpdate.success ? res.issueUpdate.issue : null;
+    if (!updated) throw new Error(`Linear did not ${what}.`);
+    return new Date(updated.updatedAt).toISOString();
+  }
+
   return {
     async listIssues({ teams, updatedSince, after, signal }) {
       const filter = {
@@ -394,8 +424,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       const states = await team.states({ filter: { name: { eq: stateName } } });
       const state = states.nodes[0];
       if (!state) throw new Error(`Linear team ${team.key} has no status "${stateName}".`);
-      const res = await sdk.updateIssue(found.id, { stateId: state.id });
-      if (!res.success) throw new Error(`Linear did not move ${key} to ${stateName}.`);
+      return updateIssue(found.id, { stateId: state.id }, `move ${key} to ${stateName}`);
     },
 
     async comment(key, body) {
@@ -405,9 +434,10 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
     },
 
     async setDescription(key, markdown, title) {
-      const found = await issue(key);
-      const res = await sdk.updateIssue(found.id, { description: markdown, ...(title !== undefined ? { title } : {}) });
-      if (!res.success) throw new Error(`Linear did not change the description of ${key}.`);
+      const found = (await request<IssueIdData>(ISSUE_ID_QUERY, { key }, `get ${key}`))?.issue;
+      if (!found) throw new Error(`Linear sent no issue ${key}.`);
+      const input = { description: markdown, ...(title !== undefined ? { title } : {}) };
+      return updateIssue(found.id, input, `change the description of ${key}`);
     },
 
     async createIssue({ id, team: teamKey, title, description, status, parent }) {
@@ -449,6 +479,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       if (!data?.issue) throw new Error(`Linear sent no issue ${key}.`);
       const blocked = data.issue;
       const have = new Set(blocked.inverseRelations.nodes.filter((r) => r.type === "blocks").map((r) => r.issue.identifier));
+      let updatedAt = blocked.updatedAt;
       for (const blocker of blockers.filter((b) => !have.has(b))) {
         const from = (await request<IssueIdData>(ISSUE_ID_QUERY, { key: blocker }, `get ${blocker}`))?.issue;
         if (!from) throw new Error(`Linear sent no issue ${blocker}.`);
@@ -459,7 +490,9 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
           `make ${blocker} block ${key}`,
         );
         if (!res?.issueRelationCreate.success) throw new Error(`Linear did not make ${blocker} block ${key}.`);
+        updatedAt = res.issueRelationCreate.issueRelation?.relatedIssue.updatedAt ?? updatedAt;
       }
+      return new Date(updatedAt).toISOString();
     },
 
     async findIssue(id) {

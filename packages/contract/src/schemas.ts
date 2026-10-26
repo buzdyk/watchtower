@@ -747,8 +747,10 @@ export const SaveDraftDocRequest = z
 export const DraftRun = z.object({ runId: Id });
 
 // The runner stores the result of a step on the doc. "create" stores the key of the new issue.
+// linearUpdatedAt: the updatedAt of the issue after the write of the step. It becomes the linearUpdatedAt
+// of the doc, so a doc that is saved again does not read the write of the publish as a change in Linear.
 export const MarkDraftDoc = z
-  .object({ runId: Id, step: DocPublishStep, linearKey: IssueKey.optional() })
+  .object({ runId: Id, step: DocPublishStep, linearKey: IssueKey.optional(), linearUpdatedAt: Timestamp.optional() })
   .refine((m) => (m.step === "create") === (m.linearKey !== undefined), {
     message: 'give linearKey with the step "create" only',
     path: ["linearKey"],

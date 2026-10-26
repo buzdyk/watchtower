@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   Team,
   type Client,
+  type DocPublishStep,
   type DraftDoc,
   type PublishStep,
   type ScopingDraft,
@@ -78,8 +79,10 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
       throw err instanceof PublishError ? err : new PublishError(name, ref, err);
     }
   };
-  const mark = async (doc: DraftDoc, name: "create" | "write" | "relate" | "move", linearKey?: string) => {
-    draft = await client.drafts.markDoc(root, doc.ref, { runId, step: name, ...(linearKey ? { linearKey } : {}) });
+  // linearUpdatedAt: the updatedAt of the issue after the write of the step.
+  type Out = { linearKey?: string; linearUpdatedAt?: string };
+  const mark = async (doc: DraftDoc, name: DocPublishStep, out: Out = {}) => {
+    draft = await client.drafts.markDoc(root, doc.ref, { runId, step: name, ...out });
   };
 
   // The API checked the problems and the questions at the click. A turn that ended after the click can have
@@ -93,7 +96,7 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
   // not count the new child as a change of someone else, and step 1 skips the doc.
   for (const doc of draft.docs.filter((d) => d.action === "create" && d.linearKey === null)) {
     const key = await step("check", null, () => linear.findIssue(publishId(root, doc.ref)));
-    if (key) await step("create", doc.ref, () => mark(doc, "create", key));
+    if (key) await step("create", doc.ref, () => mark(doc, "create", { linearKey: key }));
   }
 
   // A root without a doc stores no step: its move is done when Linear has it in Todo. When no Linear write
@@ -125,7 +128,7 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
         status: NEW_STATUS,
         parent: root,
       });
-      await mark(doc, "create", key);
+      await mark(doc, "create", { linearKey: key });
       // The create wrote the title and the spec.
       await mark(doc, "write");
     });
@@ -135,24 +138,27 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
   // 2. The spec of each doc. A cancel has no spec, so the description of the issue stays.
   for (const doc of draft.docs.filter((d) => d.action !== "cancel" && d.writtenAt === null)) {
     await step("write", doc.ref, async () => {
-      await linear.setDescription(keyOf(doc.ref), doc.markdown, doc.action === "create" ? doc.title : undefined);
-      await mark(doc, "write");
+      const title = doc.action === "create" ? doc.title : undefined;
+      const linearUpdatedAt = await linear.setDescription(keyOf(doc.ref), doc.markdown, title);
+      await mark(doc, "write", { linearUpdatedAt });
     });
   }
 
   // 3. blockedBy as Linear relations.
   for (const doc of draft.docs.filter((d) => d.action !== "cancel" && d.relatedAt === null)) {
     await step("relate", doc.ref, async () => {
-      if (doc.blockedBy.length) await linear.setBlockedBy(keyOf(doc.ref), doc.blockedBy.map(keyOf));
-      await mark(doc, "relate");
+      if (!doc.blockedBy.length) return mark(doc, "relate");
+      const linearUpdatedAt = await linear.setBlockedBy(keyOf(doc.ref), doc.blockedBy.map(keyOf));
+      await mark(doc, "relate", { linearUpdatedAt });
     });
   }
 
   // 4. Canceled for a cancel, Todo for the other docs. The root leaves Scoping also without a doc.
   for (const doc of draft.docs.filter((d) => d.publishedAt === null)) {
     await step("move", doc.ref, async () => {
-      await linear.setStatus(keyOf(doc.ref), doc.action === "cancel" ? CANCELED_STATUS : READY_STATUS);
-      await mark(doc, "move");
+      const status = doc.action === "cancel" ? CANCELED_STATUS : READY_STATUS;
+      const linearUpdatedAt = await linear.setStatus(keyOf(doc.ref), status);
+      await mark(doc, "move", { linearUpdatedAt });
     });
   }
   if (moveRoot) await step("move", root, () => linear.setStatus(root, READY_STATUS));
