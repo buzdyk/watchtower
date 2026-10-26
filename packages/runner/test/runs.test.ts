@@ -1172,7 +1172,9 @@ describe("merge runs that the runner queues", () => {
     github.fetch.mockImplementationOnce(() => pending.promise);
     const check = runner.queueMerges();
     await runner.claim();
-    await new Promise((r) => setTimeout(r, 10));
+    // The merge run asks for the open PR just before its fetch. The fetch waits for the end of the macrotask.
+    await vi.waitFor(() => expect(github.findOpenPr).toHaveBeenCalled());
+    await new Promise((r) => setImmediate(r));
     expect(github.fetch).toHaveBeenCalledTimes(1);
     expect(calls).toHaveLength(0);
     pending.resolve();
@@ -1180,6 +1182,21 @@ describe("merge runs that the runner queues", () => {
     await runner.idle();
     expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
     expect(calls).toHaveLength(1);
+  });
+
+  it("start an update of the checkout only after the fetch of a check ends", async () => {
+    const pending = deferred();
+    const checkout = { update: vi.fn(async () => ({ status: "current" as const })) };
+    const { runner, github } = behind([watchRow()], { checkout });
+    github.fetch.mockImplementationOnce(() => pending.promise);
+    const check = runner.queueMerges();
+    const update = runner.updateCheckout(true);
+    await new Promise((r) => setImmediate(r));
+    expect(checkout.update).not.toHaveBeenCalled();
+    pending.resolve();
+    await Promise.all([check, update]);
+    expect(checkout.update).toHaveBeenCalledTimes(1);
+    expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(checkout.update.mock.invocationCallOrder[0]!);
   });
 
   it("queue nothing after stop", async () => {

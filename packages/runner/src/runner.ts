@@ -185,8 +185,8 @@ export function createRunner({
   let mergeStopped = false;
   // The last error of the merge check of each issue. The same error logs once, not on each check.
   const mergeErrors = new Map<string, string>();
-  // The fetches of the runner run one at a time, after an update of the checkout that runs: the worktrees
-  // share the refs of the repo, and two fetches at a time can fail on a ref lock.
+  // The fetches of the runner and the updates of the checkout run one at a time, in one queue: the
+  // worktrees share the refs of the repo, and two fetches at a time can fail on a ref lock.
   let fetching: Promise<unknown> = Promise.resolve();
 
   // Starts the agent of a claimed run. When the agent gets its Agent SDK session, the API makes a
@@ -811,8 +811,9 @@ export function createRunner({
     if (updating) return updating;
     if (inRoot.size || (!force && now() - lastCheckoutAt < checkoutMs)) return Promise.resolve();
     lastCheckoutAt = now();
-    updating = checkout
-      .update()
+    const port = checkout;
+    updating = fetching
+      .then(() => port.update())
       .then((result) => {
         const line =
           result.status === "updated"
@@ -825,11 +826,12 @@ export function createRunner({
       })
       .catch((err) => log(`checkout: ${err}`))
       .finally(() => (updating = undefined));
+    fetching = updating;
     return updating;
   }
 
   function fetchOrigin(cwd: string): Promise<void> {
-    const next = fetching.then(() => updating).then(() => github.fetch({ cwd }));
+    const next = fetching.then(() => github.fetch({ cwd }));
     fetching = next.catch(() => {});
     return next;
   }
