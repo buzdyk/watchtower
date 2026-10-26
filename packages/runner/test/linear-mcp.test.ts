@@ -60,6 +60,17 @@ describe("Linear proxy", () => {
     );
   });
 
+  it("masks a secret value in an argument key", async () => {
+    const remote = fakeRemote();
+    const { client } = await session(remote, (text) => masked(text, { LINEAR_TOKEN: "lin-secret" }));
+    await client.callTool({ name: "list_issues", arguments: { filter: { "lin-secret": true } } });
+    expect(remote.callTool).toHaveBeenCalledWith(
+      "list_issues",
+      { filter: { "[redacted]": true } },
+      expect.any(AbortSignal),
+    );
+  });
+
   it("forwards the arguments as they are when they hold no secret value", async () => {
     const remote = fakeRemote();
     const { client } = await session(remote, (text) => masked(text, { LINEAR_TOKEN: "lin-secret" }));
