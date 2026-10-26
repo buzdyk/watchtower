@@ -14,6 +14,9 @@ import type { LinearIssue, LinearPort } from "./linear.ts";
 const NEW_STATUS = "Backlog";
 const READY_STATUS = "Todo";
 const CANCELED_STATUS = "Canceled";
+// Step 4 moves an issue to Todo only from these statuses. An issue in Todo, In Progress or a later status
+// keeps it: the publish does not move work back.
+const SCOPED_FROM = new Set([NEW_STATUS, "Scoping"]);
 
 // Linear reads the issue as a UUID v4. A retry of step 1 gets the same id, so Linear makes no second
 // issue when it created the issue and the runner lost the response. The id has no run: a doc ref of the
@@ -110,15 +113,17 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
     if (key) await step("create", doc.ref, () => mark(doc, "create", { linearKey: key }));
   }
 
-  // A root without a doc stores no step: its move is done when Linear has it in Todo. When no Linear write
-  // is left, the check has nothing to protect, and the move of the root by this publish would count as drift.
+  // A root without a doc stores no step: its move is done when Linear has it in a status other than Backlog
+  // or Scoping, for example Todo after the move, or In Progress. When no Linear write is left, the check has
+  // nothing to protect, and the move of the root by this publish would count as drift.
   let team: Team | undefined;
+  let epic: LinearIssue[] = [];
   let moveRoot = false;
   const docsLeft = draft.docs.some((d) => d.publishedAt === null);
   const rootDoc = draft.docs.some((d) => d.ref === root);
   if (docsLeft || !rootDoc) {
-    const epic = await step("check", null, () => readEpic(linear, root));
-    moveRoot = !rootDoc && epic[0]!.status !== READY_STATUS;
+    epic = await step("check", null, () => readEpic(linear, root));
+    moveRoot = !rootDoc && SCOPED_FROM.has(epic[0]!.status);
     if (docsLeft || moveRoot) {
       const changed = changedIssues(draft, epic);
       if (changed.length) {
@@ -164,11 +169,15 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
     });
   }
 
-  // 4. Canceled for a cancel, Todo for the other docs. The root leaves Scoping also without a doc.
+  // 4. Canceled for a cancel, Todo for the other docs in Backlog or Scoping. The root leaves Scoping also
+  // without a doc. The check read the status of each issue. An issue that step 1 made is in Backlog.
+  const statusOf = (key: string) => epic.find((i) => i.key === key)?.status ?? NEW_STATUS;
   for (const doc of draft.docs.filter((d) => d.publishedAt === null)) {
     await step("move", doc.ref, async () => {
+      const key = keyOf(doc.ref);
+      if (doc.action !== "cancel" && !SCOPED_FROM.has(statusOf(key))) return mark(doc, "move");
       const status = doc.action === "cancel" ? CANCELED_STATUS : READY_STATUS;
-      const linearUpdatedAt = await linear.setStatus(keyOf(doc.ref), status);
+      const linearUpdatedAt = await linear.setStatus(key, status);
       await mark(doc, "move", { linearUpdatedAt });
     });
   }

@@ -668,7 +668,8 @@ export const DraftDoc = z.object({
   writtenAt: Timestamp.nullable(),
   // Step 3: the publish set blockedBy as Linear relations.
   relatedAt: Timestamp.nullable(),
-  // Step 4: the publish moved the issue to Todo, or to Canceled for "cancel".
+  // Step 4: the publish moved the issue to Canceled for "cancel", and to Todo from Backlog or Scoping. An
+  // issue in another status keeps it.
   publishedAt: Timestamp.nullable(),
   // The markdown before the first save of the current turn. Null for a new doc.
   previous: z.string().nullable(),

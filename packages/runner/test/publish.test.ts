@@ -25,7 +25,11 @@ const later = "2026-10-23T09:00:00.000Z";
 const spec = "## What\nStore the runs.";
 
 // The epic WT-12 with the children WT-13 and WT-14, as the run read it.
-const epic = () => [issue({ key: "WT-12", status: "Scoping" }), issue({ key: "WT-13" }), issue({ key: "WT-14" })];
+const epic = () => [
+  issue({ key: "WT-12", status: "Scoping" }),
+  issue({ key: "WT-13", status: "Backlog" }),
+  issue({ key: "WT-14", status: "Backlog" }),
+];
 
 // The draft: WT-12 updated, WT-13 canceled, new-a created and blocked by WT-14, WT-14 has no doc.
 function drafted(over: Partial<ScopingDraft> = {}): ScopingDraft {
@@ -202,6 +206,36 @@ describe("publish of a draft", () => {
       ["WT-14", "Todo"],
       ["WT-12", "Todo"],
     ]);
+  });
+
+  it("writes the spec of an issue In Progress or Done, and keeps its status", async () => {
+    const start = drafted({ docs: [draftDoc({ ref: "WT-12", markdown: spec }), draftDoc({ ref: "WT-13" }), draftDoc({ ref: "WT-14" })] });
+    const { fake, linear, state, issues, publish } = setup(start);
+    issues.set("WT-13", { ...issues.get("WT-13")!, status: "In Progress" });
+    issues.set("WT-14", { ...issues.get("WT-14")!, status: "Done" });
+    await publish();
+    expect(state.draft.publishFailure).toBeNull();
+    expect(linear.setDescription.mock.calls.map(([key]) => key)).toEqual(["WT-12", "WT-13", "WT-14"]);
+    expect(linear.setStatus.mock.calls).toEqual([["WT-12", "Todo"]]);
+    expect(issues.get("WT-13")!.status).toBe("In Progress");
+    expect(state.draft.docs.every((d) => d.publishedAt !== null)).toBe(true);
+    expect(state.draft.completedAt).not.toBeNull();
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", error: null });
+  });
+
+  it("keeps a root In Progress with no doc, and reads no false drift on a retry", async () => {
+    const { fake, linear, state, issues, click, publish } = setup(drafted({ docs: [draftDoc({ ref: "WT-14" })] }));
+    issues.set("WT-12", { ...issues.get("WT-12")!, status: "In Progress" });
+    fake.drafts.published.mockRejectedValueOnce(new Error("HTTP 503"));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "complete" });
+
+    click("w2");
+    await publish();
+    expect(state.draft.publishFailure).toBeNull();
+    expect(state.draft.completedAt).not.toBeNull();
+    expect(linear.setStatus.mock.calls).toEqual([["WT-14", "Todo"]]);
+    expect(issues.get("WT-12")!.status).toBe("In Progress");
   });
 
   it("writes nothing when the root changed in Linear and the draft has no doc", async () => {
