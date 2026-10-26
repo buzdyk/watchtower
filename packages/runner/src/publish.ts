@@ -72,6 +72,10 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
   const root = wakeup.refId;
   let draft = await client.drafts.get(root);
   const { runId } = draft;
+  // A new scoping run of the root took the draft after the click. Its turn can change the docs.
+  if (runId !== wakeup.runId) {
+    throw new PublishError("check", null, `Another run took the draft of ${root} after the click. Publish again.`);
+  }
   const step = async <T>(name: PublishStep, ref: string | null, task: () => Promise<T>): Promise<T> => {
     try {
       return await task();

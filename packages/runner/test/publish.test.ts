@@ -355,6 +355,21 @@ describe("publish of a draft", () => {
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
+  it("writes nothing when a new run took the draft after the click", async () => {
+    const { fake, linear, state, publish } = setup();
+    state.draft.runId = "run2";
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({
+      step: "check",
+      error: "Another run took the draft of WT-12 after the click. Publish again.",
+    });
+    expect(linear.getIssue).not.toHaveBeenCalled();
+    expect(linear.createIssue).not.toHaveBeenCalled();
+    expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(fake.runs.update).not.toHaveBeenCalled();
+    expect(state.pending).toEqual([]);
+  });
+
   it("waits while a turn of the run is active", async () => {
     const { fake, linear, state, runner } = setup();
     let release!: () => void;
