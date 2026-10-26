@@ -193,13 +193,16 @@ describe("Markdown", () => {
     const ids = [...container.querySelectorAll("[id]")].map((e) => e.id);
     expect(ids.length).toBeGreaterThan(0);
     expect(new Set(ids).size).toBe(ids.length);
-    const labels = [...container.querySelectorAll("h2")];
-    expect(labels.map((h) => [h.textContent, h.className])).toEqual([
-      ["Footnotes", "visually-hidden"],
-      ["Footnotes", "visually-hidden"],
+    expect(screen.queryByRole("heading")).toBeNull();
+    const labels = [...container.querySelectorAll("section.footnotes > p")];
+    expect(labels.map((p) => [p.textContent, p.className, p.id.endsWith("-footnote-label")])).toEqual([
+      ["Footnotes", "visually-hidden", true],
+      ["Footnotes", "visually-hidden", true],
     ]);
-    expect(container).toHaveTextContent("First note.");
-    expect(container).toHaveTextContent("Second note.");
+    const notes = [...container.querySelectorAll("section.footnotes li")];
+    expect(notes.map((li) => li.textContent?.trim())).toEqual(["First note.", "Second note."]);
+    // The note text has no space at its end.
+    expect(notes.map((li) => li.querySelector("p")!.innerHTML)).toEqual(["First note.", "Second note."]);
   });
 
   it("shows a table in a box that scrolls", () => {
@@ -224,9 +227,16 @@ describe("Markdown", () => {
     expect(rule(".message-markdown pre")).toMatch(/overflow-x:\s*auto/);
   });
 
-  it("shows a heading smaller than the card title, and bold and italic", () => {
-    const box = show("# Plan\n\nA **bold** and an *italic* word.");
-    expect(screen.getByRole("heading", { level: 1, name: "Plan" })).toBeInTheDocument();
+  it("shows a heading two levels below its Markdown level and smaller than the card title, and bold and italic", () => {
+    const box = show("# Plan\n\n## Steps\n\n### Three\n\n#### Four\n\n###### Six\n\nA **bold** and an *italic* word.");
+    const headings = [...box.querySelectorAll("h1, h2, h3, h4, h5, h6")];
+    expect(headings.map((h) => [h.tagName, h.textContent])).toEqual([
+      ["H3", "Plan"],
+      ["H4", "Steps"],
+      ["H5", "Three"],
+      ["H6", "Four"],
+      ["H6", "Six"],
+    ]);
     expect(box.querySelector("strong")).toHaveTextContent("bold");
     expect(box.querySelector("em")).toHaveTextContent("italic");
     const size = (body: string) => Number(/font-size:\s*([\d.]+)rem/.exec(body)?.[1]);

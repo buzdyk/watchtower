@@ -61,6 +61,7 @@ const components: Components = {
 
 type Node = {
   type: string;
+  depth?: number;
   value?: string;
   url?: string;
   alt?: string | null;
@@ -84,6 +85,16 @@ function htmlAsText() {
       return blockParents.has(node.type) ? { type: "paragraph", children: [text] } : text;
     });
     return node;
+  };
+  return walk;
+}
+
+// A heading in a message is two levels below its Markdown level, so it is below the page title (h1)
+// and the card title (h2). Level 6 is the lowest level.
+function headingLevels() {
+  const walk = (node: Node) => {
+    if (node.type === "heading") node.depth = Math.min((node.depth ?? 1) + 2, 6);
+    node.children?.forEach(walk);
   };
   return walk;
 }
@@ -120,32 +131,50 @@ function linkText() {
 }
 
 // The footnote label keeps its id, with the prefix of the message. Two messages then have no id in common.
-function footnoteLabelId(prefix: string) {
+// A footnote has no back link: it cannot go to the reference, as a link with no scheme shows as text.
+// The space before the back link goes too, so the note text has no space at its end.
+function footnotes(prefix: string) {
   return () => {
     const walk = (node: Node) => {
       if (node.properties?.id === "footnote-label") node.properties.id = `${prefix}footnote-label`;
+      if (node.children?.some(isBackLink)) {
+        node.children = node.children.filter((child) => !isBackLink(child));
+        trimEnd(node.children);
+      }
       node.children?.forEach(walk);
     };
     return walk;
   };
 }
 
+function isBackLink(node: Node): boolean {
+  return node.properties?.dataFootnoteBackref !== undefined;
+}
+
+// Removes the white space at the end of a list of nodes.
+function trimEnd(nodes: Node[]) {
+  for (let last = nodes.at(-1); last?.type === "text"; last = nodes.at(-1)) {
+    last.value = last.value?.trimEnd();
+    if (last.value) return;
+    nodes.pop();
+  }
+}
+
 // Raw HTML in the text stays text: no element from the text goes into the page.
 // remark-breaks shows a single line break as a line break.
 // A single tilde does not strike through text, so a path such as ~/repo stays as it is.
-// The footnotes of a message have ids with the prefix of the message. The back link of a footnote
-// has no content: it cannot go to the reference, as a link with no scheme shows as text.
+// The footnotes of a message have ids with the prefix of the message. The footnote label is not a heading.
 // The chat shows again at each poll. A message with the same text is not parsed again.
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const prefix = `${useId()}-`;
   return (
     <div className="message-markdown">
       <ReactMarkdown
-        remarkPlugins={[[remarkGfm, { singleTilde: false }], htmlAsText, remarkBreaks, linkText]}
-        rehypePlugins={[footnoteLabelId(prefix)]}
+        remarkPlugins={[[remarkGfm, { singleTilde: false }], htmlAsText, headingLevels, remarkBreaks, linkText]}
+        rehypePlugins={[footnotes(prefix)]}
         remarkRehypeOptions={{
           clobberPrefix: prefix,
-          footnoteBackContent: () => [],
+          footnoteLabelTagName: "p",
           footnoteLabelProperties: { className: ["visually-hidden"] },
         }}
         components={components}
