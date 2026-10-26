@@ -2437,6 +2437,21 @@ describe("the disk hold on the watch page", () => {
     expect(hold()).toBeNull();
   });
 
+  it("keeps the line when a poll fails after a held report", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = false;
+    await page({
+      disk: async () => {
+        if (fail) throw new Error("down");
+        return held();
+      },
+    });
+    expect(await screen.findByText(/Disk space is low/)).toBeInTheDocument();
+    fail = true;
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(hold()).toBeInTheDocument();
+  });
+
   it("shows no line before the watch loads", async () => {
     const disk = vi.fn(async () => held());
     render({ disk, getWatch: () => new Promise<never>(() => {}) });

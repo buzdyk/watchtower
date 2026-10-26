@@ -5,7 +5,8 @@ import { REFRESH_MS, useNow, usePolling } from "../usePolling.ts";
 import { DISK_REPORT_MAX_AGE_MS } from "./DiskLine.tsx";
 
 // While a disk is below the limit, the runner claims no run and resumes no run, so a sent message or an
-// answer waits. A load error, no report or an old report shows no line: the Dashboard tells these states.
+// answer waits. A failed first load, no report or an old report shows no line: the Dashboard tells these
+// states. A failed poll keeps the last report, so the line stays until that report is old.
 // The status is in the page before the hold, so a screen reader reads the line when the hold starts.
 export function DiskHold({ done }: { done: boolean | null }) {
   const client = useClient();
