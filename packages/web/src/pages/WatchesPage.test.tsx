@@ -296,6 +296,40 @@ describe("start popup", () => {
     expect(close).toHaveFocus();
   });
 
+  it("closes a popup from the other menu when the watch that starts opens its page", async () => {
+    const user = userEvent.setup();
+    let resolve: (value: ReturnType<typeof started>) => void = () => {};
+    const client = fakeClient({ createWatch: () => new Promise((r) => (resolve = r)) });
+    onWatchPage(client, null);
+    renderApp(client, "/watches/dev");
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    await user.click(within(screen.getByRole("navigation", { name: "Menu" })).getByRole("button", { name: "Start a watch" }));
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    expect(screen.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
+    await openForm(user);
+    expect(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
+    await act(async () => resolve(started(null, "Look into the logs")));
+    expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("moves the focus to Close when the watch starts, so that Escape closes the popup", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ createWatch: () => new Promise(() => {}) });
+    renderApp(client, "/watches/dev");
+    await openForm(user);
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    expect(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
+    // A browser moves the focus from a disabled button to the page, so the popup moves it to Close.
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("starts a watch from the mobile menu, and closes the popup and the menu", async () => {
     const user = userEvent.setup();
     const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });

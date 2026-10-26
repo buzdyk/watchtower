@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { StartWatchForm } from "../pages/StartWatchForm.tsx";
 import { useStartDraft } from "../startDraft.tsx";
 
@@ -11,10 +11,12 @@ const FOCUSABLE = "a[href], button:not(:disabled), textarea:not(:disabled), inpu
 export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
   const id = useId();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
   const { prompt, setPrompt, sending, setSending } = useStartDraft();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
   const close = useCallback(() => {
     setOpen(false);
@@ -27,6 +29,17 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
     const dialog = dialogRef.current;
     (dialog?.querySelector<HTMLElement>("textarea:not(:disabled)") ?? dialog?.querySelector<HTMLElement>(FOCUSABLE))?.focus();
   }, [open]);
+
+  // When the watch starts, the fields and Start watch become disabled, and a browser moves the focus to the page.
+  // Then the popup does not get Escape and Tab, so the focus goes to Close.
+  useEffect(() => {
+    if (open && sending) closeRef.current?.focus();
+  }, [open, sending]);
+
+  // A new page closes the popup. A watch that starts from the other menu opens its page, and this popup must not stay open.
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname]);
 
   // Escape closes the popup only, not the mobile menu around it. Tab stays in the popup.
   const onKeyDown = (event: KeyboardEvent) => {
@@ -73,7 +86,7 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
           >
             <div className="modal-header">
               <h2 id={`${id}-title`}>Start a watch</h2>
-              <button type="button" className="link-button" onClick={close}>
+              <button ref={closeRef} type="button" className="link-button" onClick={close}>
                 Close
               </button>
             </div>
