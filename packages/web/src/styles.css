@@ -654,14 +654,6 @@ button.link-button:hover {
 }
 
 /* An agent message is Markdown. Its blocks have a gap between them and none at the edges of the card. */
-.message-markdown > :first-child {
-  margin-top: 0;
-}
-
-.message-markdown > :last-child {
-  margin-bottom: 0;
-}
-
 .message-markdown :is(p, ul, ol, pre, blockquote, .markdown-table) {
   margin: 0 0 var(--space-3);
 }
@@ -690,6 +682,18 @@ button.link-button:hover {
   font-size: 0.875em;
   background: var(--bg);
   border-radius: 4px;
+}
+
+/* The first and the last block of a message have no gap at the edge of the card. These rules come
+   after the rule for the gap, which has the same specificity. The footnotes are in a section, so the
+   last block of the last block also has no gap. */
+.message-markdown > :first-child {
+  margin-top: 0;
+}
+
+.message-markdown > :last-child,
+.message-markdown > :last-child > :last-child {
+  margin-bottom: 0;
 }
 
 /* A code block keeps its spaces and scrolls to the side. */

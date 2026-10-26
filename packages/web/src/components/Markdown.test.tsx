@@ -27,6 +27,16 @@ describe("Markdown", () => {
     expect(paragraphs[1]).toHaveTextContent("Next paragraph.");
   });
 
+  it("puts the rule that removes the gap at the edges of a message after the rule for the gap", () => {
+    // The two rules have the same specificity, so the rule that comes later in the file applies.
+    const gap = css.indexOf(".message-markdown :is(p, ul, ol, pre, blockquote, .markdown-table) {");
+    const edges = /\.message-markdown > :last-child,\s*\.message-markdown > :last-child > :last-child\s*\{\s*margin-bottom:\s*0;/;
+    const first = /\.message-markdown > :first-child\s*\{\s*margin-top:\s*0;/;
+    expect(gap).toBeGreaterThan(-1);
+    expect(edges.exec(css)?.index).toBeGreaterThan(gap);
+    expect(first.exec(css)?.index).toBeGreaterThan(gap);
+  });
+
   it("shows a list and an ordered list", () => {
     const box = show("- one\n- two\n\n1. first\n2. second");
     expect([...box.querySelectorAll("ul > li")].map((li) => li.textContent)).toEqual(["one", "two"]);
