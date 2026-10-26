@@ -451,7 +451,7 @@ function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: ((url: string)
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
-    const parsed = SetWatchPr.safeParse({ prUrl: value });
+    const parsed = SetWatchPr.safeParse({ prUrl: value.trim() });
     if (!parsed.success) {
       setInvalid(parsed.error.issues[0]?.message ?? "not a GitHub pull request URL");
       input.current?.focus();

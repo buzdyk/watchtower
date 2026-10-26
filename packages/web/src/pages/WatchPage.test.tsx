@@ -2455,7 +2455,6 @@ describe("set the PR of the watch", () => {
       expect(field).toHaveValue(pr);
       expect(field).toHaveFocus();
       await user.clear(field);
-      // The url field drops the spaces before and after the URL.
       await user.type(field, ` ${other} `);
       await user.click(within(form()).getByRole("button", { name: "Save" }));
       expect(client.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: other });
