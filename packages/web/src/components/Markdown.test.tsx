@@ -65,6 +65,28 @@ describe("Markdown", () => {
     }
   });
 
+  it("keeps a Linear URL with a key that is not an issue key as a link to Linear", () => {
+    show("https://linear.app/vibegarage/issue/wt-7");
+    const link = screen.getByRole("link", { name: "https://linear.app/vibegarage/issue/wt-7" });
+    expect(link).toHaveAttribute("href", "https://linear.app/vibegarage/issue/wt-7");
+    expect(link).toHaveAttribute("target", "_blank");
+  });
+
+  it("shows a link with no text as its URL", () => {
+    show("A [](https://example.com) B");
+    expect(screen.getByRole("link", { name: "https://example.com" })).toHaveAttribute("href", "https://example.com");
+  });
+
+  it("shows an image in a link as its alt text, with no link in the link", () => {
+    const box = show("[![badge](https://img.example/b.png)](https://example.com) [![](https://img.example/c.png)](https://example.com/c)");
+    expect(box.querySelector("a a")).toBeNull();
+    const links = screen.getAllByRole("link");
+    expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["badge", "https://example.com"],
+      ["https://img.example/c.png", "https://example.com/c"],
+    ]);
+  });
+
   it("shows a link with a different scheme as text", () => {
     const box = show("[click](javascript:alert(1)) [file](file:///etc/passwd) [chat](irc://example.com) [rel](/issues)");
     expect(screen.queryByRole("link")).toBeNull();
@@ -77,6 +99,39 @@ describe("Markdown", () => {
     expect(box).toHaveTextContent("<script>alert(1)</script>");
     expect(box).toHaveTextContent('A <b onclick="x()">bold</b> word.');
     expect(box).toHaveTextContent('<img src=x onerror="x()">');
+  });
+
+  it("shows a block of raw HTML as text in a paragraph, with its line breaks", () => {
+    const box = show("<details>\n<summary>x</summary>\nbody\n</details>");
+    expect(box.querySelector("details, summary")).toBeNull();
+    const paragraph = box.querySelector(":scope > p")!;
+    expect(paragraph.innerHTML).toBe("&lt;details&gt;<br>\n&lt;summary&gt;x&lt;/summary&gt;<br>\nbody<br>\n&lt;/details&gt;");
+  });
+
+  it("strikes through text only with two tildes", () => {
+    const box = show("Go to ~/repo~ and ~/b, not ~~there~~.");
+    expect([...box.querySelectorAll("del")].map((d) => d.textContent)).toEqual(["there"]);
+    expect(box).toHaveTextContent("Go to ~/repo~ and ~/b, not there.");
+  });
+
+  it("shows the footnotes of two messages with a hidden label, no back link and no id in common", () => {
+    const { container } = render(
+      <MemoryRouter>
+        <Markdown text={"One[^1].\n\n[^1]: First note."} />
+        <Markdown text={"Two[^1].\n\n[^1]: Second note."} />
+      </MemoryRouter>,
+    );
+    expect(container).not.toHaveTextContent("↩");
+    const ids = [...container.querySelectorAll("[id]")].map((e) => e.id);
+    expect(ids.length).toBeGreaterThan(0);
+    expect(new Set(ids).size).toBe(ids.length);
+    const labels = [...container.querySelectorAll("h2")];
+    expect(labels.map((h) => [h.textContent, h.className])).toEqual([
+      ["Footnotes", "visually-hidden"],
+      ["Footnotes", "visually-hidden"],
+    ]);
+    expect(container).toHaveTextContent("First note.");
+    expect(container).toHaveTextContent("Second note.");
   });
 
   it("shows a table in a box that scrolls", () => {
@@ -112,5 +167,11 @@ describe("Markdown", () => {
     const box = show("![the chart](https://example.com/chart.png)");
     expect(box.querySelector("img")).toBeNull();
     expect(screen.getByRole("link", { name: "the chart" })).toHaveAttribute("href", "https://example.com/chart.png");
+  });
+
+  it("shows an image with no alt text and a different scheme as a fixed text", () => {
+    const box = show("A ![](javascript:alert(1)) B");
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(box).toHaveTextContent("A image B");
   });
 });

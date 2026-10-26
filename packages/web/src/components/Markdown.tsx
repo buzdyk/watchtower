@@ -1,4 +1,5 @@
-import type { ComponentProps } from "react";
+import { useId, type ComponentProps } from "react";
+import { IssueKey } from "@watchtower/contract";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { Link } from "react-router";
 import remarkBreaks from "remark-breaks";
@@ -11,9 +12,11 @@ const issuePrefix = issueUrl("");
 const issueKey = /^([A-Za-z][A-Za-z0-9]*-\d+)(?:[/?#]|$)/;
 
 // The key of a Linear issue URL of the workspace, or null for every other URL.
+// The issue page does not accept a key such as "wt-7", so its URL stays a link to Linear.
 function linearIssue(href: string): string | null {
   if (!href.startsWith(issuePrefix)) return null;
-  return issueKey.exec(href.slice(issuePrefix.length))?.[1] ?? null;
+  const key = issueKey.exec(href.slice(issuePrefix.length))?.[1];
+  return key && IssueKey.safeParse(key).success ? key : null;
 }
 
 function allowed(href: string): boolean {
@@ -46,30 +49,96 @@ function MessageTable({ children }: ComponentProps<"table">) {
   );
 }
 
-// An image shows as a link to it, so that the page loads no file from a URL in the text.
 const components: Components = {
   a: ({ href, children }) => <MessageLink href={href}>{children}</MessageLink>,
-  img: ({ src, alt }) => <MessageLink href={typeof src === "string" ? src : undefined}>{alt || src}</MessageLink>,
+  // An image shows as a link to it, so that the page loads no file from a URL in the text.
+  // react-markdown removes a URL with a different scheme. An image with no alt text and no URL shows as "image".
+  img: ({ src, alt }) => (
+    <MessageLink href={typeof src === "string" ? src : undefined}>{alt || src || "image"}</MessageLink>
+  ),
   table: ({ children }) => <MessageTable>{children}</MessageTable>,
 };
 
-type Node = { type: string; value?: string; children?: Node[] };
+type Node = {
+  type: string;
+  value?: string;
+  url?: string;
+  alt?: string | null;
+  identifier?: string;
+  properties?: Record<string, unknown>;
+  children?: Node[];
+};
+
+// The nodes that can hold a block of HTML.
+const blockParents = new Set(["root", "blockquote", "listItem", "footnoteDefinition"]);
 
 // Raw HTML in the text becomes a text node, so it shows as the characters that the agent wrote.
+// react-markdown also shows raw HTML as text. This step stays, so that a plugin that a later change
+// adds cannot put raw HTML into the page. It runs before remark-breaks, so the text keeps its line breaks.
+// A block of HTML becomes a paragraph.
 function htmlAsText() {
   const walk = (node: Node) => {
-    if (node.type === "html") node.type = "text";
+    node.children = node.children?.map((child) => {
+      if (child.type !== "html") return walk(child);
+      const text = { type: "text", value: child.value };
+      return blockParents.has(node.type) ? { type: "paragraph", children: [text] } : text;
+    });
+    return node;
+  };
+  return walk;
+}
+
+function textOf(node: Node): string {
+  return node.value ?? node.alt ?? node.children?.map(textOf).join("") ?? "";
+}
+
+// A link cannot hold a link. An image in a link becomes its alt text, or its URL when it has no alt text.
+// A link with no text shows its URL.
+function linkText() {
+  const asText = (node: Node): Node =>
+    node.type === "image" || node.type === "imageReference"
+      ? { type: "text", value: node.alt || node.url || node.identifier || "" }
+      : { ...node, children: node.children?.map(asText) };
+  const walk = (node: Node) => {
+    if (node.type === "link" || node.type === "linkReference") {
+      node.children = node.children?.map(asText);
+      if (node.type === "link" && node.url && textOf(node) === "") node.children = [{ type: "text", value: node.url }];
+    }
     node.children?.forEach(walk);
   };
   return walk;
 }
 
+// The footnote label keeps its id, with the prefix of the message. Two messages then have no id in common.
+function footnoteLabelId(prefix: string) {
+  return () => {
+    const walk = (node: Node) => {
+      if (node.properties?.id === "footnote-label") node.properties.id = `${prefix}footnote-label`;
+      node.children?.forEach(walk);
+    };
+    return walk;
+  };
+}
+
 // Raw HTML in the text stays text: no element from the text goes into the page.
-// remark-breaks keeps a single line break, as the plain text did.
+// remark-breaks shows a single line break as a line break.
+// A single tilde does not strike through text, so a path such as ~/repo stays as it is.
+// The footnotes of a message have ids with the prefix of the message. The back link of a footnote
+// has no content: it cannot go to the reference, as a link with no scheme shows as text.
 export function Markdown({ text }: { text: string }) {
+  const prefix = `${useId()}-`;
   return (
     <div className="message-markdown">
-      <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks, htmlAsText]} components={components}>
+      <ReactMarkdown
+        remarkPlugins={[[remarkGfm, { singleTilde: false }], htmlAsText, remarkBreaks, linkText]}
+        rehypePlugins={[footnoteLabelId(prefix)]}
+        remarkRehypeOptions={{
+          clobberPrefix: prefix,
+          footnoteBackContent: () => [],
+          footnoteLabelProperties: { className: ["visually-hidden"] },
+        }}
+        components={components}
+      >
         {text}
       </ReactMarkdown>
     </div>

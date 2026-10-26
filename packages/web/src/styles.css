@@ -653,7 +653,7 @@ button.link-button:hover {
   border-color: var(--accent);
 }
 
-/* An agent message is Markdown. Its blocks keep the spacing of the plain text. */
+/* An agent message is Markdown. Its blocks have a gap between them and none at the edges of the card. */
 .message-markdown > :first-child {
   margin-top: 0;
 }
