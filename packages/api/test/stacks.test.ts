@@ -161,6 +161,50 @@ describe("run stacks", () => {
     expect(await client.runs.stacks()).toEqual([]);
   });
 
+  // Each run of an issue works in the one worktree of the issue. The runner reports the stack only to the
+  // newest run of the worktree (ADR 0010), so the report of an older run is old.
+  describe("a worktree with more than one run", () => {
+    // A second run in the watch of the run, in the same worktree.
+    async function nextRun(client: Client, run: { id: string; watchId: string; worktree: string | null }) {
+      await client.runs.update(run.id, { status: "done" });
+      const next = await client.runs.create({ watchId: run.watchId, kind: "implementation" });
+      return client.runs.update(next.id, { status: "running", worktree: run.worktree });
+    }
+
+    it("leaves out the stack when the newest run reports it down", async () => {
+      const { client } = setup();
+      const older = await worktreeRun(client);
+      await client.runs.putStack(older.id, report());
+      const newer = await nextRun(client, older);
+      await client.runs.putStack(newer.id, report());
+      await endWatch(client, newer);
+      await client.runs.putStack(newer.id, report({ services: [] }));
+
+      expect(await client.runs.stacks()).toEqual([]);
+    });
+
+    it("lists the stack once, with the newest run", async () => {
+      const { client } = setup();
+      const older = await worktreeRun(client);
+      await client.runs.putStack(older.id, report());
+      const newer = await nextRun(client, older);
+      await client.runs.putStack(newer.id, report());
+      await endWatch(client, newer);
+
+      expect((await client.runs.stacks()).map((r) => r.id)).toEqual([newer.id]);
+    });
+
+    it("leaves out the stack when a watch in progress has the newest run", async () => {
+      const { client } = setup();
+      const old = await worktreeRun(client);
+      await client.runs.putStack(old.id, report());
+      await endWatch(client, old);
+      await worktreeRun(client);
+
+      expect(await client.runs.stacks()).toEqual([]);
+    });
+  });
+
   it("has no route that takes a project name or acts on a stack", async () => {
     const { call, client } = setup();
     const run = await worktreeRun(client);

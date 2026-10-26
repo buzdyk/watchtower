@@ -164,8 +164,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The runner reports the stack of the worktree of the run. The report replaces the last one. 409 when
       // the run has no worktree.
       putStack: (runId: string, report: s.PutRunStack) => call("PUT", `/runs/${id(runId)}/stack`, s.Run, report),
-      // The runs of watches that are not in progress, whose last report has a running service. Newest
-      // report first.
+      // The runs that are the newest run of their worktree, of watches that are not in progress, whose last
+      // report has a running service. Newest report first.
       stacks: () => call("GET", "/runs/stacks", z.array(s.Run)),
     },
     issues: {

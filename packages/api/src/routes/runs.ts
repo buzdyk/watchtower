@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, ne, notExists, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
 import {
   CreateAgentMessage,
@@ -57,6 +58,25 @@ export const withStack = (store: Store, row: RunRow): Run => withStacks(store, [
 
 // A service of the stack is running: the stack is up.
 const hasRunningService = sql`exists (select 1 from json_each(${runStacks.services}) where json_extract(value, '$.state') = 'running')`;
+
+// No later run works in the worktree of the run: the runner sends the stack reports of the worktree to this
+// run (ADR 0010). The report of an older run of the worktree is old.
+const later = alias(runs, "later");
+const newestOfWorktree = (store: Store) =>
+  notExists(
+    store
+      .select({ id: later.id })
+      .from(later)
+      .where(
+        and(
+          eq(later.worktree, runs.worktree),
+          or(
+            gt(later.createdAt, runs.createdAt),
+            and(eq(later.createdAt, runs.createdAt), gt(sql`${later}.rowid`, sql`${runs}.rowid`)),
+          ),
+        ),
+      ),
+  );
 
 // Throws 409 when another active run exists for the issue or in the watch.
 function requireNoActiveRun(store: Store, run: { watchId: string; issue: string | null }, exceptId?: string) {
@@ -130,15 +150,15 @@ export function runRoutes(db: Db) {
         .all();
       return c.json(withStacks(db, rows) satisfies Run[]);
     })
-    // The stacks that stay up after their watch: each run of a done watch whose last report has a running
-    // service. Newest report first.
+    // The stacks that stay up after their watch: each run that is the newest run of its worktree, of a done
+    // watch, whose last report has a running service. Newest report first.
     .get("/stacks", (c) => {
       const rows = db
         .select({ run: runs })
         .from(runStacks)
         .innerJoin(runs, eq(runs.id, runStacks.runId))
         .innerJoin(watches, eq(watches.id, runs.watchId))
-        .where(and(isNotNull(watches.doneAt), hasRunningService))
+        .where(and(newestOfWorktree(db), isNotNull(watches.doneAt), hasRunningService))
         .orderBy(desc(runStacks.reportedAt), desc(sql`${runs}.rowid`))
         .all();
       return c.json(withStacks(db, rows.map((r) => r.run)) satisfies Run[]);
