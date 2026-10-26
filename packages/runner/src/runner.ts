@@ -92,7 +92,7 @@ export type StartInput = {
 // interrupted: the runner stopped before the turn ended. A runner-restarted wakeup resumes the run.
 export type Outcome = "done" | "waiting" | "interrupted" | "failed";
 
-const STOPPED = "The runner stopped before the run ended.";
+const STOPPED = "The runner stopped before the turn ended.";
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
 // The missed heartbeats after which a running run that no runner process runs is interrupted.
 const STALE_BEATS = 3;
@@ -327,6 +327,13 @@ export function createRunner({
     const found = await client.runs.get(wakeup.runId);
     // A run from before the kind was stored: an implementation run has a branch.
     const r = { ...found, kind: found.kind ?? (found.branch ? "implementation" : "scoping") } satisfies Run;
+    // Only an interrupted run has a turn to resume. A run of a second stop, before the ack of the first
+    // wakeup, has two runner-restarted wakeups: the first resumes it, and the second ends here. A run that
+    // is running again has a turn in progress, or the heartbeat check interrupts it.
+    if (wakeup.reason === "runner-restarted" && r.status !== "interrupted") {
+      await client.wakeups.ack(wakeup.id);
+      return "done";
+    }
     if (!r.sdkSessionId) {
       // The run has no Agent SDK session ID. A chat message does not change its status or its error, and
       // the runner gives it back: it waits for a run with a session.
@@ -334,8 +341,10 @@ export function createRunner({
         await client.wakeups.ack(wakeup.id, { delivered: false });
         return "failed";
       }
-      await client.wakeups.ack(wakeup.id);
+      // The update comes before the ack. When the update fails, the wakeup stays pending, and the next poll
+      // tries again: an interrupted run with no wakeup blocks its watch.
       await client.runs.update(r.id, { status: "failed", error: "No Agent SDK session to resume." });
+      await client.wakeups.ack(wakeup.id);
       return "failed";
     }
     // A chat message to a run that waits for an answer: after the turn, the run waits for the answer
@@ -351,7 +360,7 @@ export function createRunner({
       if (text === undefined) throw new Error(`No message ${wakeup.refId} in watch ${r.watchId}.`);
       prompt = chatReplyPrompt(text, keepWaiting);
     } else {
-      prompt = await resumePrompt(client, wakeup);
+      prompt = await resumePrompt(client, wakeup, keepWaiting);
     }
     // The run runs again for the turn, so the page shows the agent at work. 409 when the watch is done or
     // another run of it is active: the run stays as it is, and the agent does not resume.
@@ -585,7 +594,8 @@ export function createRunner({
 
     // The API set the run waiting when the agent asked, so a stop after the question is a normal pause.
     if (tools.asked()) return { outcome: "waiting", error: null, asked: true };
-    if (stopped) return { outcome: "interrupted", error, asked: false };
+    // A hand back ends the run, also when the stop comes before the turn ends.
+    if (stopped && !tools.handedBack()) return { outcome: "interrupted", error, asked: false };
     // The question of the agent is still open, so the run waits for its answer again, also after a
     // failed chat turn: the answer resumes it. The draft is not complete. A hand back ends the run.
     if (keepWaiting && !tools.handedBack()) {
@@ -669,7 +679,11 @@ export function createRunner({
     const ids = new Set(pending.map((w) => w.id));
     for (const id of fileFailures.keys()) if (!ids.has(id) && !filing.has(id)) fileFailures.delete(id);
     for (const id of blocked) if (!ids.has(id)) blocked.delete(id);
-    for (const wakeup of pending) {
+    // A runner-restarted wakeup goes before the other wakeups of its run. Its turn completes the turn that
+    // the stop cut, and a later wakeup then resumes the run. Else a chat turn ends the run, and the restart
+    // turn then resumes a run that has no work to continue.
+    const restarted = (w: Wakeup) => w.reason === "runner-restarted";
+    for (const wakeup of [...pending.filter(restarted), ...pending.filter((w) => !restarted(w))]) {
       if (wakeup.reason === "file-extraction") {
         if (filing.has(wakeup.id)) continue;
         const task = fileExtraction(wakeup)
