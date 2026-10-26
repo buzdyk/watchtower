@@ -328,6 +328,7 @@ describe("suggestion cards", () => {
     const client = page([]);
     await screen.findByRole("log", { name: "Chat" });
     expect(screen.queryByRole("region", { name: /^Suggested issues/ })).not.toBeInTheDocument();
-    expect(client.issues.list).not.toHaveBeenCalled();
+    // The issue titles of the app read the issues too. Only the facts of the cards read the watches.
+    expect(client.watches.list).not.toHaveBeenCalled();
   });
 });

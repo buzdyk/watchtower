@@ -793,6 +793,7 @@ describe("wakeups", () => {
       runs: [],
       messageWaits: false,
       latestRunUnstarted: false,
+      suggestions: [],
     }));
     fake.runs.update.mockRejectedValueOnce(new ApiRequestError(409, { error: "the watch is done" }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -843,6 +844,7 @@ describe("wakeups", () => {
       runs: [run({ id: "run1", status: "done", sdkSessionId: "sdk-1" }), run({ id: "run2", status: "queued" })],
       messageWaits: true,
       latestRunUnstarted: false,
+      suggestions: [],
     }));
     const conflict = new ApiRequestError(409, { error: "the watch already has a queued, running or waiting run" });
     fake.runs.update.mockRejectedValueOnce(conflict);
