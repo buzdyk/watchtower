@@ -165,7 +165,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       list: (params: { status?: string } = {}) => call("GET", `/issues${query(params)}`, z.array(s.Issue)),
       // Only the cursor of the sync, so that the runner does not get every row on each sync.
       cursor: () => call("GET", "/issues/cursor", s.IssueCursor),
-      // The runner calls it after a sync that ended with no error. The API stamps the time.
+      // Records a sync that ended with no error. The API stamps the time.
       synced: () => call("POST", "/issues/sync", s.IssueSyncStatus),
       syncStatus: () => call("GET", "/issues/sync", s.IssueSyncStatus),
     },
