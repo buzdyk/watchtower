@@ -1236,8 +1236,10 @@ function message(err: unknown): string {
 
 const BRIEF_MAX = 500;
 
-// The parse error of the claimed run on one line, for example "id: Invalid input: expected string".
+// The parse error of the claimed run on one line, for example "id: Invalid input: expected string". The
+// client gives a null raw for a body that it cannot read, so the parse error "received null" is not the cause.
 function unparsed(err: UnreadableRunError): string {
+  if (err.raw === null) return "The claim response has no readable JSON body: it is cut off, not JSON, or null";
   const issues = err.parseError.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message));
   return `The claimed run ${err.runId ?? "without an ID"} does not parse: ${issues.join("; ")}`;
 }

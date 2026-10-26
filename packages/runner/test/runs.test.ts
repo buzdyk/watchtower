@@ -408,13 +408,13 @@ describe("claim", () => {
     expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: expect.objectContaining({ since, retryAt }) });
   });
 
-  it("stops on an UnreadableRunError with a null body, as the client gives for a response cut off mid-body", async () => {
+  it("stops on an UnreadableRunError with a null body, as the client gives for a response cut off mid-body, and does not give the parse error as the cause", async () => {
     const { fake, runner } = setup({ queue: [] });
     fake.runs.claim.mockRejectedValueOnce(new UnreadableRunError(null, null, Run.safeParse(null).error!));
     await runner.claim();
     expect(fake.runner.report).toHaveBeenLastCalledWith({
       claimStop: expect.objectContaining({
-        reason: expect.stringMatching(/^The claimed run without an ID does not parse: [^;]*null[^;]*$/),
+        reason: "The claim response has no readable JSON body: it is cut off, not JSON, or null",
       }),
     });
   });
