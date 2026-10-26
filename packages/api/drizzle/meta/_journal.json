@@ -169,6 +169,13 @@
       "when": 1792997885724,
       "tag": "20261026065805_run_worktree_index",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1792998436962,
+      "tag": "20261026070716_run_base_sha",
+      "breakpoints": true
     }
   ]
 }

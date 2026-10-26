@@ -22,6 +22,7 @@ describe("runs", () => {
       worktree: null,
       branch: null,
       prUrl: null,
+      baseSha: null,
       error: null,
       sdkSessionId: null,
       lastHeartbeatAt: null,
@@ -67,6 +68,29 @@ describe("runs", () => {
     await client.runs.update(run.id, { status: "done" });
     const merge = await client.runs.create({ watchId: watch.id, kind: "merge" });
     expect(merge).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "merge", status: "queued", prUrl: null });
+  });
+
+  it("keeps the base commit of a merge run that the runner queues, and lets the runner set it", async () => {
+    const { client } = setup();
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    await client.runs.update(run.id, { status: "done" });
+    const queued = "a".repeat(40);
+    const merge = await client.runs.create({ watchId: watch.id, kind: "merge", baseSha: queued });
+    expect(merge.baseSha).toBe(queued);
+    const fetched = "b".repeat(40);
+    expect((await client.runs.update(merge.id, { baseSha: fetched })).baseSha).toBe(fetched);
+    expect((await client.watches.get(watch.id)).runs.at(-1)?.baseSha).toBe(fetched);
+  });
+
+  it("returns 400 for a base commit on a run that is not a merge run, or one that is not a full hash", async () => {
+    const { call, client } = setup();
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    await client.runs.update(run.id, { status: "done" });
+    const handoff = await call("POST", "/runs", { watchId: watch.id, kind: "handoff", baseSha: "a".repeat(40) });
+    expect(handoff.status).toBe(400);
+    expect(handoff.body.issues.map((i: { path: string }) => i.path)).toEqual(["baseSha"]);
+    const short = await call("POST", "/runs", { watchId: watch.id, kind: "merge", baseSha: "abc1234" });
+    expect(short.status).toBe(400);
   });
 
   it("returns 400 for a merge run in a watch without an issue", async () => {
