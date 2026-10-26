@@ -109,9 +109,8 @@ function issueStatus(store: Store, issue: string | null): string | null {
   return store.select({ status: issues.status }).from(issues).where(eq(issues.key, issue)).get()?.status ?? null;
 }
 
-// The user starts a run in the watch, for example a dev run after the scoping run. A dev run needs an
-// issue that has passed scoping: the issue is in Todo. insertRun refuses a done watch and a watch with
-// an active run.
+// A run that the user starts in the watch. A dev run needs an issue that has passed scoping: the issue is
+// in Todo. insertRun refuses a watch with an active run.
 function startRun(store: Store, id: string, input: { kind: StartKind; prompt: string }): Run {
   const watch = requireWatch(store, id);
   requireNotDone(watch);

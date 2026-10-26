@@ -577,6 +577,17 @@ describe("start a run in a watch", () => {
     });
   });
 
+  // The done check comes before the scoping check: a done watch says that it is done, also when the issue
+  // has not passed scoping.
+  it("returns 409 'the watch is done' on a done watch whose issue is in Scoping", async () => {
+    const { call, client, watch } = await scoped("Scoping");
+    await client.watches.done(watch.id);
+    expect(await call("POST", `/watches/${watch.id}/runs`, { kind: "implementation", prompt: "" })).toMatchObject({
+      status: 409,
+      body: { error: "the watch is done" },
+    });
+  });
+
   it("returns 404 for an unknown watch, and 400 on a kind that the user cannot start", async () => {
     const { call, watch } = await scoped();
     expect((await call("POST", "/watches/missing/runs", { kind: "implementation", prompt: "" })).status).toBe(404);
