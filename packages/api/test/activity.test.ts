@@ -104,6 +104,18 @@ describe("run activity", () => {
     expect((await client.runs.activity(run.id)).map((a) => a.tool).sort()).toEqual(["Kept", "New"]);
   });
 
+  it("lists no activity that is older than the retention limit, also when no activity comes in after it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { client } = setup({ activityRetentionDays: 2 });
+    const run = await agentRun(client);
+
+    vi.setSystemTime(new Date("2026-10-20T09:00:00.000Z"));
+    await client.runs.addActivity(run.id, toolCall({ tool: "Old" }));
+    vi.setSystemTime(new Date("2026-10-22T10:00:00.000Z"));
+    expect(await client.runs.activity(run.id)).toEqual([]);
+    expect(await client.watches.activity(run.watchId)).toEqual([]);
+  });
+
   it("keeps the activity for 30 days when no limit is set", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const { client } = setup();

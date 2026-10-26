@@ -17,7 +17,8 @@ import { wakeupRoutes } from "./routes/wakeups.ts";
 import { watchRoutes } from "./routes/watches.ts";
 
 // Without a token, the API accepts every request. Access is then limited by who can reach it.
-// activityRetentionDays: the API deletes an activity row when it is older than this.
+// activityRetentionDays: the API lists an activity row for this many days. The next activity that comes
+// in after that deletes the row.
 export type AppOptions = { db: Db; token?: string; activityRetentionDays?: number };
 
 export function createApp({ db, token, activityRetentionDays }: AppOptions) {
@@ -30,7 +31,7 @@ export function createApp({ db, token, activityRetentionDays }: AppOptions) {
   app.route("/reviews", reviewRoutes(db));
   app.route("/findings", findingRoutes(db));
   app.route("/wakeups", wakeupRoutes(db));
-  app.route("/watches", watchRoutes(db));
+  app.route("/watches", watchRoutes(db, { activityRetentionDays }));
   app.route("/runs", runRoutes(db, { activityRetentionDays }));
   app.route("/issues", issueRoutes(db));
   app.route("/extractions", extractionRoutes(db));

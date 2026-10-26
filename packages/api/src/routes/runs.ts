@@ -135,7 +135,7 @@ export function insertRun(store: Store, watch: Watch, kind: StartKind, prompt: s
 }
 
 export type RunRouteOptions = {
-  // The API deletes an activity row when it is older than this.
+  // The API lists an activity row for this many days, and deletes it after that.
   activityRetentionDays?: number;
 };
 
@@ -287,6 +287,6 @@ export function runRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_D
     .get("/:id/activity", (c) => {
       const { limit } = validate(ActivityListQuery, c.req.query());
       const run = requireRun(db, c.req.param("id"));
-      return c.json(listRunActivity(db, run.id, limit) satisfies Activity[]);
+      return c.json(listRunActivity(db, run.id, limit, activityRetentionDays) satisfies Activity[]);
     });
 }

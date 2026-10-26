@@ -20,7 +20,7 @@ import {
 import type { Db, Store } from "../db/index.ts";
 import { extractions, issues, questions, runs, sightings, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
-import { listWatchActivity } from "./activity.ts";
+import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { active, insertRun, selectRuns, toRun } from "./runs.ts";
@@ -137,7 +137,12 @@ function linkIssue(store: Store, id: string, issue: string): Watch {
   return store.update(watches).set({ issue }).where(eq(watches.id, watch.id)).returning().get();
 }
 
-export function watchRoutes(db: Db) {
+export type WatchRouteOptions = {
+  // The API lists an activity row for this many days.
+  activityRetentionDays?: number;
+};
+
+export function watchRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_DAYS }: WatchRouteOptions = {}) {
   return new Hono()
     // Starts the watch and its first run in one transaction.
     .post("/", async (c) => {
@@ -173,7 +178,7 @@ export function watchRoutes(db: Db) {
     .get("/:id/activity", (c) => {
       const { limit } = validate(ActivityListQuery, c.req.query());
       const watch = requireWatch(db, c.req.param("id"));
-      return c.json(listWatchActivity(db, watch.id, limit) satisfies Activity[]);
+      return c.json(listWatchActivity(db, watch.id, limit, activityRetentionDays) satisfies Activity[]);
     })
     .get("/:id/messages", (c) => {
       const watch = requireWatch(db, c.req.param("id"));
