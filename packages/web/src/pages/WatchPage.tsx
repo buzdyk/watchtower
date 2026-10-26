@@ -268,7 +268,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           onStarted={runStarted}
         />
       )}
-      <DiskHold done={Boolean(state.data?.watch.doneAt)} />
+      <DiskHold done={state.data ? Boolean(state.data.watch.doneAt) : null} />
       <div className="tabs" role="tablist" aria-label="Watch" onKeyDown={onKeyDown}>
         {tabs.map((t) => (
           <button

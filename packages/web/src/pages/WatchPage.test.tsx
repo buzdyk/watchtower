@@ -2393,17 +2393,19 @@ describe("the disk hold on the watch page", () => {
   const held = (over: { held?: boolean; reportedAt?: string } = {}) => ({
     report: { minFree: 5 * GIB, disks, held: true, reportedAt: ago(60_000), ...over },
   });
-  const hold = () => screen.queryByText(/The disk is low/);
-  const page = async (more: Parameters<typeof fakeClient>[0]) => {
+  const hold = () => screen.queryByText(/Disk space is low/);
+  const render = (more: Parameters<typeof fakeClient>[0]) =>
     renderApp(fakeClient({ getWatch: async () => withRuns(started), ofRun: async () => [], ...more }), "/watches/w1");
+  const page = async (more: Parameters<typeof fakeClient>[0]) => {
+    render(more);
     await screen.findByRole("log", { name: "Chat" });
   };
 
   it("names the low disks and the limit, says that the runs wait, and links to the Dashboard", async () => {
     await page({ disk: async () => held() });
-    const line = (await screen.findByText(/The disk is low/)).closest("p")!;
+    const line = (await screen.findByText(/Disk space is low/)).closest("p")!;
     expect(line).toHaveTextContent(
-      "The disk is low: /var/lib/docker and / have less than 5.0 GiB free. No run starts or resumes, so a sent message or an answer waits until the disk has space. See the Dashboard.",
+      "Disk space is low: /var/lib/docker and / have less than 5.0 GiB free. No run starts or resumes, so a sent message or an answer waits until there is space again. See the Dashboard.",
     );
     expect(line.closest("[role=status]")).not.toBeNull();
     expect(within(line).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/");
@@ -2435,6 +2437,23 @@ describe("the disk hold on the watch page", () => {
     expect(hold()).toBeNull();
   });
 
+  it("shows no line before the watch loads", async () => {
+    const disk = vi.fn(async () => held());
+    render({ disk, getWatch: () => new Promise<never>(() => {}) });
+    await waitFor(() => expect(disk).toHaveBeenCalled());
+    await act(async () => {});
+    expect(hold()).toBeNull();
+  });
+
+  it("shows no line when the watch does not load", async () => {
+    const disk = vi.fn(async () => held());
+    render({ disk, getWatch: () => Promise.reject(new Error("watch not found")) });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: watch not found");
+    await waitFor(() => expect(disk).toHaveBeenCalled());
+    await act(async () => {});
+    expect(hold()).toBeNull();
+  });
+
   it("shows no line on a done watch", async () => {
     const disk = vi.fn(async () => held());
     await page({
@@ -2451,7 +2470,7 @@ describe("the disk hold on the watch page", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let state = held();
     await page({ disk: async () => state });
-    expect(await screen.findByText(/The disk is low/)).toBeInTheDocument();
+    expect(await screen.findByText(/Disk space is low/)).toBeInTheDocument();
     state = held({ held: false });
     await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
     expect(hold()).toBeNull();
