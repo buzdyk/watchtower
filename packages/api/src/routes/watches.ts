@@ -7,6 +7,7 @@ import {
   CreateWatch,
   LinkWatch,
   Watch,
+  isClosed,
   type Extraction,
   type Message,
   type StartKind,
@@ -15,8 +16,8 @@ import {
   type WatchWithRuns,
 } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { extractions, questions, runs, sightings, watches } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, validate } from "../http.ts";
+import { extractions, issues, questions, runs, sightings, watches } from "../db/schema.ts";
+import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { active, insertRun, selectRuns, toRun } from "./runs.ts";
@@ -100,12 +101,16 @@ function reopen(store: Store, id: string): Watch {
 }
 
 // The runs of the watch take the issue. An open sighting of the issue becomes watched, as in startWatch.
-// The same issue again gives the watch as it is.
+// The same issue again gives the watch as it is, also when the issue closed after the link: the
+// request writes nothing. The issue must be in the issue store and not closed.
 function linkIssue(store: Store, id: string, issue: string): Watch {
   const watch = requireWatch(store, id);
   if (watch.issue === issue) return watch;
   if (watch.issue) throw conflict(`the watch already has issue ${watch.issue}`);
   requireNotDone(watch);
+  const row = store.select().from(issues).where(eq(issues.key, issue)).get();
+  if (!row) throw new HttpError(404, { error: `issue ${issue} is not synced or does not exist` });
+  if (isClosed(row)) throw conflict(`issue ${issue} is closed`);
   const other = store
     .select({ id: watches.id })
     .from(watches)

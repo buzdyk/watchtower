@@ -364,6 +364,7 @@ describe("mark a watch done", () => {
 describe("link an issue to a watch", () => {
   it("links the issue to a watch without one, and its runs take the issue", async () => {
     const { client } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-7" })]);
     const { watch, run } = await client.watches.create({ prompt: "Find the issue about the sync" });
     await client.runs.update(run.id, { status: "running" });
 
@@ -381,13 +382,21 @@ describe("link an issue to a watch", () => {
 
   it("gives the watch as it is for the same issue again", async () => {
     const { client } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-7" })]);
     const { watch } = await client.watches.create({ prompt: "Explore" });
     const linked = await client.watches.link(watch.id, { issue: "WT-7" });
+    expect(await client.watches.link(watch.id, { issue: "WT-7" })).toEqual(linked);
+    // Also when the issue closed after the link.
+    await client.issues.upsert([
+      issueInput({ key: "WT-7", status: "Done", closedAt: "2026-10-02T00:00:00.000Z", updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+    expect(await client.issues.get("WT-7")).toMatchObject({ status: "Done" });
     expect(await client.watches.link(watch.id, { issue: "WT-7" })).toEqual(linked);
   });
 
   it("returns 409 when the watch already has another issue", async () => {
     const { client } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-7" })]);
     const { watch } = await client.watches.create({ issue: "WT-1" });
     expect(await errorOf(client.watches.link(watch.id, { issue: "WT-7" }))).toMatchObject({
       status: 409,
@@ -398,6 +407,7 @@ describe("link an issue to a watch", () => {
 
   it("returns 409 when another watch on the issue is not done, and links once that watch is done", async () => {
     const { client } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-7" })]);
     const first = await client.watches.create({ issue: "WT-7" });
     await client.runs.update(first.run.id, { status: "done" });
     const { watch, run } = await client.watches.create({ prompt: "Explore" });
@@ -414,6 +424,7 @@ describe("link an issue to a watch", () => {
 
   it("returns 409 when the issue has an active run and no open watch", async () => {
     const { client, db } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-7" })]);
     const first = await client.watches.create({ issue: "WT-7" });
     await client.runs.update(first.run.id, { status: "done" });
     await client.watches.done(first.watch.id);
@@ -431,6 +442,7 @@ describe("link an issue to a watch", () => {
 
   it("returns 409 when the watch is done", async () => {
     const { client } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-7" })]);
     const { watch, run } = await client.watches.create({ prompt: "Explore" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.done(watch.id);
@@ -438,6 +450,41 @@ describe("link an issue to a watch", () => {
       status: 409,
       body: { error: "the watch is done" },
     });
+  });
+
+  it("returns 404 for an issue that is not in the issue store, and the watch and its runs keep no issue", async () => {
+    const { client } = setup();
+    const { watch, run } = await client.watches.create({ prompt: "Explore" });
+    expect(await errorOf(client.watches.link(watch.id, { issue: "WT-7" }))).toMatchObject({
+      status: 404,
+      body: { error: "issue WT-7 is not synced or does not exist" },
+    });
+    expect((await client.watches.get(watch.id)).issue).toBeNull();
+    expect(await client.runs.get(run.id)).toMatchObject({ issue: null });
+  });
+
+  it("returns 409 for an issue with a close time", async () => {
+    const { client } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-7", status: "Todo", closedAt: "2026-10-02T00:00:00.000Z" })]);
+    const { watch, run } = await client.watches.create({ prompt: "Explore" });
+    expect(await errorOf(client.watches.link(watch.id, { issue: "WT-7" }))).toMatchObject({
+      status: 409,
+      body: { error: "issue WT-7 is closed" },
+    });
+    expect((await client.watches.get(watch.id)).issue).toBeNull();
+    expect(await client.runs.get(run.id)).toMatchObject({ issue: null });
+  });
+
+  it("returns 409 for an issue with a closed status and no close time", async () => {
+    const { client } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-7", status: "Canceled", closedAt: null })]);
+    const { watch, run } = await client.watches.create({ prompt: "Explore" });
+    expect(await errorOf(client.watches.link(watch.id, { issue: "WT-7" }))).toMatchObject({
+      status: 409,
+      body: { error: "issue WT-7 is closed" },
+    });
+    expect((await client.watches.get(watch.id)).issue).toBeNull();
+    expect(await client.runs.get(run.id)).toMatchObject({ issue: null });
   });
 
   it("makes an open sighting of the issue watched by the watch", async () => {

@@ -1830,6 +1830,25 @@ describe("link an issue to the watch", () => {
     await waitFor(() => expect(within(f).getByLabelText("Issue key")).toHaveFocus());
   });
 
+  it("shows the 404 of an issue that is not synced as the error of the link, and stays on the watch", async () => {
+    const user = userEvent.setup();
+    renderApp(
+      fakeClient({
+        getWatch: async () => unlinked(),
+        linkWatch: () => Promise.reject(new ApiRequestError(404, { error: "issue WT-7 is not synced or does not exist" })),
+      }),
+      "/watches/w1",
+    );
+    const f = await form();
+    await user.type(within(f).getByLabelText("Issue key"), "WT-7");
+    await user.click(within(f).getByRole("button", { name: "Link issue" }));
+    expect(await within(f).findByRole("alert")).toHaveTextContent(
+      "Could not link the issue: issue WT-7 is not synced or does not exist",
+    );
+    expect(screen.getByRole("log", { name: "Chat" })).toBeInTheDocument();
+    await waitFor(() => expect(within(f).getByLabelText("Issue key")).toHaveFocus());
+  });
+
   it("shows no link form in a watch with an issue or in a done watch", async () => {
     renderApp(fakeClient({ getWatch: async () => withRuns(started) }), "/watches/w1");
     await screen.findByRole("log", { name: "Chat" });
