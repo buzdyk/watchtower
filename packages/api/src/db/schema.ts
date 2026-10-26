@@ -301,7 +301,7 @@ export const checkoutReport = sqliteTable("checkout_report", {
   reportedAt: text("reported_at").notNull(),
 });
 
-// The last check of the disks of the runner (WT-247), in one row, as the checkout report.
+// The last check of the disks of the runner, in one row, as the checkout report.
 export const diskReport = sqliteTable("disk_report", {
   id: integer("id").primaryKey(),
   minFree: integer("min_free").notNull(),

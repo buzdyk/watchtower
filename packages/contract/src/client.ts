@@ -207,7 +207,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       get: () => call("GET", "/checkout", s.CheckoutState),
     },
     disk: {
-      // The runner reports each check of its disks. The API keeps only the last report, and stamps the time.
+      // The runner reports its disks on a change, else once each minute. The API keeps only the last report,
+      // and stamps the time.
       report: (input: s.ReportDisk) => call("PUT", "/disk", s.DiskState, input),
       get: () => call("GET", "/disk", s.DiskState),
     },

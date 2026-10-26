@@ -4,7 +4,7 @@ import type { Db } from "../db/index.ts";
 import { diskReport } from "../db/schema.ts";
 import { now, readBody } from "../http.ts";
 
-// The last check of the disks of the runner (WT-247). A new report replaces it.
+// The last check of the disks of the runner. A new report replaces it.
 export function diskRoutes(db: Db) {
   const state = (): DiskState => {
     const row = db.select().from(diskReport).get();
