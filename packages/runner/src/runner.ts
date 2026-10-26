@@ -347,10 +347,12 @@ export function createRunner({
       } catch (err) {
         if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
         // A done watch never lets the run run again. The runner gives a chat message back, and drops an
-        // answer.
-        if ((await client.watches.get(r.watchId)).doneAt !== null) {
+        // answer. A chat message also goes back when a later run of the watch exists: that run reads it.
+        const watch = await client.watches.get(r.watchId);
+        const chat = wakeup.reason === "chat-reply";
+        const later = chat && (watch.runs.at(-1)?.id ?? r.id) !== r.id;
+        if (watch.doneAt !== null || later) {
           log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} does not resume.`);
-          const chat = wakeup.reason === "chat-reply";
           await (chat ? client.wakeups.ack(wakeup.id, { delivered: false }) : client.wakeups.ack(wakeup.id));
           blocked.delete(wakeup.id);
           return "done";
