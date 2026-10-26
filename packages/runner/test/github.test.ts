@@ -36,6 +36,16 @@ describe("createGitHub", () => {
     });
   });
 
+  it("says that a fetch timed out when it hits the timeout", async () => {
+    const { exec, github } = setup(new Error("none"));
+    exec.mockRejectedValueOnce(Object.assign(new Error("Command failed: git fetch --quiet origin"), {
+      stderr: "",
+      killed: true,
+      signal: "SIGTERM",
+    }));
+    await expect(github.fetch({ cwd: "/wt" })).rejects.toThrow("git fetch timed out after 60 s");
+  });
+
   it("opens a draft PR when the branch has none", async () => {
     const { exec, github } = setup(new Error("no pull requests found"));
     expect(await github.openDraftPr(pr)).toBe("https://github.com/o/r/pull/9");

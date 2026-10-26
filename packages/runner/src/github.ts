@@ -27,7 +27,7 @@ export type GitHubPort = {
 };
 
 const execFileAsync: ExecFn = promisify(execFile);
-// The fetches of the runner run one at a time. A fetch that waits must not stop the others.
+// A fetch stops after this time.
 const FETCH_TIMEOUT_MS = 60_000;
 // What gh pr view prints when the branch has no PR.
 const NO_PR = /no pull requests found/i;
@@ -46,8 +46,12 @@ export function createGitHub({
     try {
       return (await exec(file, args, { cwd, env, ...options })).stdout;
     } catch (err) {
-      const stderr = (err as { stderr?: string }).stderr?.trim();
-      throw new Error(`${file} ${args[0]} failed: ${stderr || String(err)}`);
+      const { stderr, killed, signal } = err as { stderr?: string; killed?: boolean; signal?: string | null };
+      // A command that hits its timeout gets SIGTERM and often prints nothing.
+      if (options.timeout && (killed || signal === "SIGTERM")) {
+        throw new Error(`${file} ${args[0]} timed out after ${options.timeout / 1000} s`);
+      }
+      throw new Error(`${file} ${args[0]} failed: ${stderr?.trim() || String(err)}`);
     }
   }
 
