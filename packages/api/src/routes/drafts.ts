@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   checkSpec,
@@ -15,9 +15,9 @@ import {
   type ScopingDraft,
 } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { draftDocs, drafts, questions, wakeups } from "../db/schema.ts";
+import { draftDocs, drafts, questions, runs, wakeups } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
-import { requireRun } from "./runs.ts";
+import { active, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
 
 type DraftRow = typeof drafts.$inferSelect;
@@ -55,15 +55,18 @@ function issuesOf(store: Store, row: DraftRow): Set<string> {
   return new Set([...row.members.map((m) => m.key), ...docs.filter((key): key is string => key !== null)]);
 }
 
-// Throws 409 when an issue of the draft is the root of another draft that is not published. The publish of
-// the parent first would move the child to Todo and write its spec, and the draft of the child would then
-// write the child again. The child can publish first: its publish changes only its own issues.
+// Throws 409 when an issue of the draft is the root of another draft that is not published and whose run is
+// active. The publish of the parent first would move the child to Todo and write its spec, and the draft of
+// the child would then write the child again. The child can publish first: its publish changes only its own
+// issues. A draft whose run is done or failed does not block. It blocks again when its run becomes active
+// again, or when a new scoping run on the child opens the draft again.
 function requireNoChildDraft(store: Store, row: DraftRow) {
   const own = issuesOf(store, row);
   const child = store
     .select({ root: drafts.root })
     .from(drafts)
-    .where(and(ne(drafts.root, row.root), isNull(drafts.completedAt)))
+    .innerJoin(runs, eq(runs.id, drafts.runId))
+    .where(and(ne(drafts.root, row.root), isNull(drafts.completedAt), inArray(runs.status, active)))
     .all()
     .find((other) => own.has(other.root));
   if (child) throw conflict(`${child.root} has its own draft that is not published: publish it first`);

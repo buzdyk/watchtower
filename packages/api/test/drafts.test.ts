@@ -313,7 +313,7 @@ describe("draft publish", () => {
       const wakeup = (await t.client.wakeups.pending()).find((w) => w.refId === "WT-2");
       await t.client.drafts.published("WT-2", { runId: run.id, wakeupId: wakeup!.id });
     };
-    return { publish };
+    return { run, publish };
   }
 
   it("returns 409 for the parent while a child has its own draft that is not published", async () => {
@@ -326,6 +326,39 @@ describe("draft publish", () => {
       body: { error: "WT-2 has its own draft that is not published: publish it first" },
     });
     expect((await t.client.wakeups.pending()).filter((w) => w.refId === "WT-1")).toEqual([]);
+  });
+
+  it("returns 409 for the parent while the draft of a child belongs to a waiting run", async () => {
+    const t = await opened();
+    await t.rooted();
+    const child = await childDraft(t);
+    await t.client.runs.update(child.run.id, { status: "waiting" });
+    const res = await t.call("POST", "/drafts/WT-1/complete");
+    expect(res).toEqual({
+      status: 409,
+      body: { error: "WT-2 has its own draft that is not published: publish it first" },
+    });
+  });
+
+  // The statuses of a run that ended: the run of the draft can no longer publish it.
+  for (const status of ["done", "failed"] as const) {
+    it(`returns 202 for the parent while the draft of a child belongs to a run that ended: ${status}`, async () => {
+      const t = await opened();
+      await t.rooted();
+      const child = await childDraft(t);
+      await t.client.runs.update(child.run.id, { status, ...(status === "failed" ? { error: "It broke." } : {}) });
+      expect((await t.call("POST", "/drafts/WT-1/complete")).status).toBe(202);
+    });
+  }
+
+  it("returns 409 for the parent again when a new run on the child opens its draft", async () => {
+    const t = await opened();
+    await t.rooted();
+    const child = await childDraft(t);
+    await t.client.runs.update(child.run.id, { status: "done" });
+    const next = await agentRun(t.client, "WT-2");
+    await t.client.drafts.open("WT-2", { runId: next.id, members: [members[1]!] });
+    expect((await t.call("POST", "/drafts/WT-1/complete")).status).toBe(409);
   });
 
   it("returns 202 for the child while the draft of its parent is not published", async () => {

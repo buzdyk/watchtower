@@ -128,8 +128,8 @@ function list(items: string[]): string {
 // "Scoping complete" publishes the whole epic to Linear. The runner does it with no model call. The
 // button is disabled, with the reasons next to it, while the root has no spec, a doc has problems, a
 // question is open or a publish waits for the runner. The API refuses the publish for the same reasons.
-// The API also refuses it while a child has its own draft that is not published. The page has no data of
-// the other drafts, so the error of the click shows that reason.
+// The API also refuses it while a child has its own draft that is not published and whose run is active. The
+// page has no data of the other drafts, so the error of the click shows that reason.
 function Publish({
   draft,
   questions,
