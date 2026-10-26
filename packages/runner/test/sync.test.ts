@@ -253,6 +253,20 @@ describe("the blockers", () => {
     expect(store.setBlockers).not.toHaveBeenCalled();
     expect(store.synced).not.toHaveBeenCalled();
   });
+
+  it("stops at once when the sync aborts while a page of relations is pending", async () => {
+    const { linear } = fakeLinearIssues([linearIssue()], [blocking("WT-1", "WT-2")]);
+    const store = fakeStore();
+    const stop = new AbortController();
+    linear.listBlockings.mockImplementationOnce(() => {
+      stop.abort();
+      return new Promise(() => {});
+    });
+
+    await expect(createSync({ client: store.client, linear }).sync(stop.signal)).rejects.toThrow();
+    expect(store.setBlockers).not.toHaveBeenCalled();
+    expect(store.synced).not.toHaveBeenCalled();
+  });
 });
 
 describe("the time of the last successful sync", () => {
