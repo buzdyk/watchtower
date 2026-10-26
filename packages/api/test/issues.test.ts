@@ -197,6 +197,41 @@ describe("issues", () => {
     expect(written?.blockers).toEqual([{ ...open, key: "WT-1" }]);
   });
 
+  it("stores more relations than SQLite accepts as variables in one statement", async () => {
+    const { client, call } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" })]);
+    const input = Array.from({ length: 8200 }, (_, i) => ({
+      issue: "WT-1",
+      blocker: { key: `NS-${i + 1}`, status: "Todo", closedAt: null },
+    }));
+
+    const res = await call("PUT", "/issues/blockers", input);
+
+    expect(res.status).toBe(200);
+    expect((await client.issues.get("WT-1")).blockers).toEqual(input.map((r) => r.blocker));
+  });
+
+  it("sorts the blockers by team, then by number", async () => {
+    const { client } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" }), issueInput({ key: "WT-10" }), issueInput({ key: "WT-9" })]);
+    const blocker = (key: string) => ({ key, status: "Todo", closedAt: null });
+
+    const stored = await client.issues.setBlockers([
+      { issue: "WT-10", blocker: blocker("WT-2") },
+      { issue: "WT-1", blocker: blocker("WT-11") },
+      { issue: "WT-1", blocker: blocker("WT-2") },
+      { issue: "WT-9", blocker: blocker("WT-2") },
+    ]);
+
+    expect(stored.map((r) => [r.issue, r.blocker.key])).toEqual([
+      ["WT-1", "WT-2"],
+      ["WT-1", "WT-11"],
+      ["WT-9", "WT-2"],
+      ["WT-10", "WT-2"],
+    ]);
+    expect((await client.issues.get("WT-1")).blockers.map((b) => b.key)).toEqual(["WT-2", "WT-11"]);
+  });
+
   it("rejects a relation with a key that is not valid", async () => {
     const { call } = setup();
     const res = await call("PUT", "/issues/blockers", [{ issue: "WT-1", blocker: { key: "AB2-3", status: "Todo", closedAt: null } }]);

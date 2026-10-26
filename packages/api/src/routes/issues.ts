@@ -12,7 +12,7 @@ import {
 import type { Db, Store } from "../db/index.ts";
 import { issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
 import { notFound, now, readBody, validate } from "../http.ts";
-import { blockersOf } from "./blockers.ts";
+import { blockersOf, byKey } from "./blockers.ts";
 import { active } from "./runs.ts";
 import { sight } from "./sightings.ts";
 
@@ -20,6 +20,10 @@ const ListQuery = Issue.pick({ status: true }).partial();
 
 // One format for every stored timestamp, so that SQLite compares them as text in time order.
 const iso = (at: string) => new Date(at).toISOString();
+
+// The most rows in one insert into issue_blockers. A row has 4 variables, and SQLite accepts a maximum of
+// 32766 variables in one statement.
+const BLOCKERS_PER_INSERT = 1000;
 
 // The columns of the contract Issue.
 const { sightable: _sightable, ...stored } = getTableColumns(issues);
@@ -115,10 +119,17 @@ export function issueRoutes(db: Db) {
       }));
       db.transaction((tx) => {
         tx.delete(issueBlockers).run();
-        // A relation that comes twice is stored once.
-        if (rows.length) tx.insert(issueBlockers).values(rows).onConflictDoNothing().run();
+        // A relation that comes twice is stored once. SQLite has a limit on the variables of one
+        // statement, so each insert has a maximum of BLOCKERS_PER_INSERT rows.
+        for (let i = 0; i < rows.length; i += BLOCKERS_PER_INSERT) {
+          tx.insert(issueBlockers).values(rows.slice(i, i + BLOCKERS_PER_INSERT)).onConflictDoNothing().run();
+        }
       });
-      const all = db.select().from(issueBlockers).orderBy(asc(issueBlockers.issue), asc(issueBlockers.blocker)).all();
+      const all = db
+        .select()
+        .from(issueBlockers)
+        .orderBy(...byKey(issueBlockers.issue), ...byKey(issueBlockers.blocker))
+        .all();
       return c.json(
         all.map(({ issue, blocker, status, closedAt }) => ({ issue, blocker: { key: blocker, status, closedAt } })) satisfies IssueBlocking[],
       );
