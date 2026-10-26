@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { Client, PutRunStack } from "@watchtower/contract";
 import { setup, startRun } from "./helpers.ts";
@@ -203,6 +204,30 @@ describe("run stacks", () => {
 
       expect(await client.runs.stacks()).toEqual([]);
     });
+  });
+
+  // SQLite takes at most 32766 parameters in one statement.
+  it("serves the stacks of more than 32766 runs", async () => {
+    const { call, db, client } = setup();
+    const first = await worktreeRun(client);
+    const stack = (await client.runs.putStack(first.id, report())).stack;
+    await client.runs.update(first.id, { status: "done" });
+    const insert = db.$client.prepare(
+      "insert into runs (id, watch_id, issue, prompt, status, created_at, updated_at) values (?, ?, 'WT-1', '', 'done', ?, ?)",
+    );
+    const at = "2026-10-01T00:00:00.000Z";
+    db.$client.transaction(() => {
+      for (let i = 0; i < 32766; i++) insert.run(randomUUID(), first.watchId, at, at);
+    })();
+
+    const runs = await call("GET", "/runs");
+    expect(runs.status).toBe(200);
+    expect(runs.body).toHaveLength(32767);
+    expect(runs.body[0]).toMatchObject({ id: first.id, stack });
+    const watch = await call("GET", `/watches/${first.watchId}`);
+    expect(watch.status).toBe(200);
+    expect(watch.body.runs).toHaveLength(32767);
+    expect(watch.body.runs.at(-1)).toMatchObject({ id: first.id, stack });
   });
 
   it("has no route that takes a project name or acts on a stack", async () => {

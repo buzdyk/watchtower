@@ -37,24 +37,21 @@ export function requireRun(store: Store, id: string): RunRow {
   return row;
 }
 
-// The runs with the last stack report of each, or null when a run has no report.
-export function withStacks(store: Store, rows: RunRow[]): Run[] {
-  if (!rows.length) return [];
-  const reports = store
-    .select()
-    .from(runStacks)
-    .where(
-      inArray(
-        runStacks.runId,
-        rows.map((r) => r.id),
-      ),
-    )
-    .all();
-  const byRun = new Map(reports.map(({ runId, ...stack }) => [runId, stack satisfies RunStack]));
-  return rows.map((r) => ({ ...r, stack: byRun.get(r.id) ?? null }));
+type StackRow = typeof runStacks.$inferSelect;
+
+// The run with its last stack report, or with null when the run has no report.
+export function toRun({ run, stack }: { run: RunRow; stack: StackRow | null }): Run {
+  if (!stack) return { ...run, stack: null };
+  const { runId: _, ...report } = stack;
+  return { ...run, stack: report satisfies RunStack };
 }
 
-export const withStack = (store: Store, row: RunRow): Run => withStacks(store, [row])[0]!;
+// The runs, each with its last stack report in the same row. One join, so the count of runs has no limit.
+export const selectRuns = (store: Store) =>
+  store.select({ run: runs, stack: runStacks }).from(runs).leftJoin(runStacks, eq(runStacks.runId, runs.id));
+
+export const withStack = (store: Store, row: RunRow): Run =>
+  toRun({ run: row, stack: store.select().from(runStacks).where(eq(runStacks.runId, row.id)).get() ?? null });
 
 // A service of the stack is running: the stack is up.
 const hasRunningService = sql`exists (select 1 from json_each(${runStacks.services}) where json_extract(value, '$.state') = 'running')`;
@@ -142,26 +139,24 @@ export function runRoutes(db: Db) {
     })
     .get("/", (c) => {
       const { issue, status } = validate(ListQuery, c.req.query());
-      const rows = db
-        .select()
-        .from(runs)
+      const rows = selectRuns(db)
         .where(and(issue ? eq(runs.issue, issue) : undefined, status ? eq(runs.status, status) : undefined))
-        .orderBy(desc(runs.createdAt), desc(sql`rowid`))
+        .orderBy(desc(runs.createdAt), desc(sql`${runs}.rowid`))
         .all();
-      return c.json(withStacks(db, rows) satisfies Run[]);
+      return c.json(rows.map(toRun) satisfies Run[]);
     })
     // The stacks that stay up after their watch: each run that is the newest run of its worktree, of a done
     // watch, whose last report has a running service. Newest report first.
     .get("/stacks", (c) => {
       const rows = db
-        .select({ run: runs })
+        .select({ run: runs, stack: runStacks })
         .from(runStacks)
         .innerJoin(runs, eq(runs.id, runStacks.runId))
         .innerJoin(watches, eq(watches.id, runs.watchId))
         .where(and(newestOfWorktree(db), isNotNull(watches.doneAt), hasRunningService))
         .orderBy(desc(runStacks.reportedAt), desc(sql`${runs}.rowid`))
         .all();
-      return c.json(withStacks(db, rows.map((r) => r.run)) satisfies Run[]);
+      return c.json(rows.map(toRun) satisfies Run[]);
     })
     // One statement selects and updates the run, so two claims never get the same run.
     .post("/claim", (c) => {
