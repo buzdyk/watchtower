@@ -4,6 +4,7 @@ import type { InProgressWatch } from "@watchtower/contract";
 import type { Db } from "../db/index.ts";
 import { extractions, issues, questions, runs, watches } from "../db/schema.ts";
 import { messageWaits } from "./messages.ts";
+import { withStack } from "./runs.ts";
 
 export function inProgressRoutes(db: Db) {
   // The watches that are not done, newest first. Each row tells what the watch is: the title of its
@@ -41,7 +42,7 @@ export function inProgressRoutes(db: Db) {
         issueStatus,
         prompt: list[0]?.prompt ?? "",
         runCount: list.length,
-        latestRun: latest ?? null,
+        latestRun: latest ? withStack(db, latest) : null,
         prUrl: list.findLast((r) => r.prUrl)?.prUrl ?? null,
         openQuestions: asked?.count ?? 0,
         unfiledExtractions: unfiled?.count ?? 0,

@@ -176,6 +176,12 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The text the agent writes in the run. It goes into the chat of the watch of the run.
       addMessage: (runId: string, input: s.CreateAgentMessage) =>
         call("POST", `/runs/${id(runId)}/messages`, s.Message, input),
+      // The runner reports the stack of the worktree of the run. The report replaces the last one. 409 when
+      // the run has no worktree.
+      putStack: (runId: string, report: s.PutRunStack) => call("PUT", `/runs/${id(runId)}/stack`, s.Run, report),
+      // The runs that are the newest run of their worktree, of watches that are not in progress, whose last
+      // report has a running service. Newest report first.
+      stacks: () => call("GET", "/runs/stacks", z.array(s.Run)),
     },
     issues: {
       // Writes the issues that are new or have a newer updatedAt, and returns the rows it wrote.
