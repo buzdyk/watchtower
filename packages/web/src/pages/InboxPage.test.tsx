@@ -29,6 +29,7 @@ describe("events", () => {
         lastHeartbeatAt: "2026-10-20T09:58:00.000Z",
         claimedAt: "2026-10-20T08:00:00.000Z",
         updatedAt: "2026-10-20T12:00:00.000Z",
+        prUrl: "https://github.com/buzdyk/watchtower/pull/9",
       }),
     ];
     const questions = [

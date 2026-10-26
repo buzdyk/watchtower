@@ -294,9 +294,9 @@ describe("runs", () => {
   it("rejects an invalid update", async () => {
     const { call, client } = setup();
     const run = await startRun(client, "WT-1");
-    const invalid = await call("PATCH", `/runs/${run.id}`, { status: "paused", branch: 5 });
+    const invalid = await call("PATCH", `/runs/${run.id}`, { status: "paused", prUrl: "not a url", branch: 5 });
     expect(invalid.status).toBe(400);
-    expect(invalid.body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["branch", "status"]);
+    expect(invalid.body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["branch", "prUrl", "status"]);
   });
 
   // The runner claims the run, then starts the agent with a first heartbeat. No other record is made.

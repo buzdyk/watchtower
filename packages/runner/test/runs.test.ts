@@ -980,6 +980,15 @@ describe("handoff runs", () => {
     expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__update_pr");
   });
 
+  it("give a watch with no PR the open PR of the branch on a resume of a handoff run, and work on it", async () => {
+    const { fake, runner, calls } = resumeHandoff({});
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: null }));
+    await runner.poll();
+    await runner.idle();
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl });
+    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__update_pr");
+  });
+
   it("fail a resume of a handoff run whose branch has no open PR any more, and start no agent", async () => {
     const { runner, calls, github, runUpdates } = resumeHandoff({});
     github.findOpenPr.mockResolvedValueOnce(null);
@@ -1172,6 +1181,34 @@ describe("merge runs", () => {
     expect(await deny("gh pr edit 9 --body x")).toBe(
       "gh pr edit is blocked. A merge run does not change the PR. Merge the base, commit, then call push_branch.",
     );
+  });
+
+  it("give a watch with no PR the open PR of the branch, and merge into it", async () => {
+    const { fake, runner, calls } = setup({ queue: [mergeRun()], found: inReview });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl });
+    expect(calls[0]!.prompt).toContain("Merge origin/main into the branch of PR #9.");
+  });
+
+  it("fail when the open PR of the branch is not the PR of the watch, and fetch nothing and start no agent", async () => {
+    const { fake, runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+    github.findOpenPr.mockResolvedValueOnce("https://github.com/buzdyk/watchtower/pull/11");
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(github.fetch).not.toHaveBeenCalled();
+    expect(fake.watches.setPr).not.toHaveBeenCalled();
+    expect(runUpdates()).toEqual([
+      [
+        "run1",
+        {
+          status: "failed",
+          error: `The open PR of greg/wt-12-store-the-runs changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11.`,
+        },
+      ],
+    ]);
   });
 
   it("fail when the branch has no open PR, and fetch nothing and start no agent", async () => {

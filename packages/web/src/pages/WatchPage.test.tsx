@@ -1197,7 +1197,7 @@ describe("watch header", () => {
   it("shows the PR of the watch as its number, and the run cards show no PR", async () => {
     const pr = "https://github.com/buzdyk/watchtower/pull/9";
     renderApp(
-      fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done" })), prUrl: pr, prOpenedAt: started.createdAt }) }),
+      fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done", prUrl: pr })), prUrl: pr, prOpenedAt: started.createdAt }) }),
       "/watches/w1",
     );
     const link = await screen.findByRole("link", { name: "Pull request #9" });

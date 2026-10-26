@@ -33,8 +33,8 @@ describe("run card", () => {
     expect(within(queued).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
   });
 
-  it("shows a handoff run with no PR: the PR belongs to the watch", () => {
-    const handoff = card(run({ kind: "handoff", status: "running", claimedAt: minutesAgo(1) }));
+  it("shows no PR link on a run with a PR: the PR belongs to the watch", () => {
+    const handoff = card(run({ kind: "handoff", status: "running", claimedAt: minutesAgo(1), prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
     expect(handoff).toHaveAttribute("aria-label", "WT-12 handoff");
     expect(within(handoff).getByText("handoff")).toBeInTheDocument();
     expect(within(handoff).queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
@@ -56,6 +56,7 @@ describe("run card", () => {
         status: "done",
         claimedAt: "2026-10-20T10:00:00.000Z",
         updatedAt: "2026-10-20T10:42:00.000Z",
+        prUrl: "https://github.com/buzdyk/watchtower/pull/9",
       }),
       false,
     );
