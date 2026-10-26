@@ -114,6 +114,7 @@ export function run(over: Partial<Run> = {}): Run {
     createdAt: now,
     updatedAt: now,
     claimedAt: now,
+    stack: null,
     ...over,
   };
 }
@@ -259,6 +260,7 @@ export function fakeClient() {
       get: vi.fn(async (id: string) => run({ id })),
       claim: vi.fn(async (): Promise<Run | null> => null),
       update: vi.fn(async (id: string, _input: unknown) => run({ id })),
+      failUnreadable: vi.fn(async (_id: string, _error: string): Promise<void> => {}),
       heartbeat: vi.fn(async (id: string) => run({ id, lastHeartbeatAt: now })),
       interrupt: vi.fn(async (id: string, reason: string) => run({ id, status: "interrupted", error: reason })),
       addMessage: vi.fn(async (runId: string, input: { text: string }) =>

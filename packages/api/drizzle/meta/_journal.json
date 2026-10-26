@@ -159,8 +159,22 @@
     {
       "idx": 22,
       "version": "6",
-      "when": 1792997066306,
-      "tag": "20261026064426_checkout_report",
+      "when": 1792996454652,
+      "tag": "20261026063414_run_stacks",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1792997885724,
+      "tag": "20261026065805_run_worktree_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1792998960518,
+      "tag": "20261026071600_checkout_report",
       "breakpoints": true
     }
   ]

@@ -12,7 +12,8 @@ import {
   type MessageSubagent,
   type Question,
   type Run,
-  type RunKind,
+  RunKind,
+  UnreadableRunError,
   type Wakeup,
 } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
@@ -152,6 +153,13 @@ export function createRunner({
   const blocked = new Set<string>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();
+  // Set when a claimed run has no readable ID: the runner cannot fail it, so it stops claiming until a
+  // restart. Else each claim sets one more run running for good.
+  let claimStopped = false;
+  // Run ID to the error of each claimed run that this runner cannot read and did not fail yet: the PATCH
+  // failed. Nothing else ends such a run. The API does not claim a running run again, and interruptStale
+  // skips a run with no heartbeat. Each claim tries the PATCH again.
+  const unfailed = new Map<string, string>();
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
   const issueSync = createSync({ client, linear });
@@ -263,8 +271,16 @@ export function createRunner({
   }
 
   async function claim(): Promise<void> {
-    while (working.size < maxRuns) {
-      const r = await client.runs.claim();
+    await failUnfailed();
+    while (!claimStopped && working.size < maxRuns) {
+      let r: Run | null;
+      try {
+        r = await client.runs.claim();
+      } catch (err) {
+        if (!(err instanceof UnreadableRunError)) throw err;
+        await unreadable(err);
+        return;
+      }
       if (!r) return;
       const key = r.issue ?? r.watchId;
       if (working.has(key)) {
@@ -282,6 +298,43 @@ export function createRunner({
           claimedIds.delete(r.id);
         });
       working.set(key, task);
+    }
+  }
+
+  // The API set the run running, and this runner cannot read it. The runner fails it by its ID, so that
+  // it does not block its watch and its issue. The next tick claims again.
+  async function unreadable(err: UnreadableRunError): Promise<void> {
+    if (err.runId === null) {
+      claimStopped = true;
+      log(`claim: ${err.message} The runner stops claiming runs until a restart.`);
+      return;
+    }
+    const raw = err.raw as { kind?: unknown };
+    const error =
+      typeof raw.kind === "string" && !RunKind.safeParse(raw.kind).success
+        ? `This runner does not know the kind ${raw.kind}. Restart the runner.`
+        : err.message;
+    log(`claim: ${err.message}`);
+    unfailed.set(err.runId, error);
+    await failUnfailed();
+  }
+
+  // Fails each unreadable run in unfailed. A run stays there until its PATCH succeeds or answers 404. A
+  // failed PATCH does not stop the others or the claim of the readable runs.
+  async function failUnfailed(): Promise<void> {
+    for (const [runId, error] of unfailed) {
+      try {
+        await client.runs.failUnreadable(runId, error);
+        unfailed.delete(runId);
+      } catch (err) {
+        // A 404: the run is gone, so nothing is left to fail.
+        if (err instanceof ApiRequestError && err.status === 404) {
+          unfailed.delete(runId);
+          log(`run ${runId}: the unreadable run is gone: ${err}`);
+          continue;
+        }
+        log(`run ${runId}: the runner cannot fail the unreadable run. The next claim tries again: ${err}`);
+      }
     }
   }
 
