@@ -477,8 +477,8 @@ export const ReportCheckout = z.object({
   base: z.string().min(1),
   // HEAD of the checkout after the update. Null when git could not read it.
   commit: z.string().min(1).nullable(),
-  // The commits of origin/<base> that HEAD does not have, as of the last fetch. A skip before the fetch
-  // counts against the origin/<base> of an earlier fetch. Null when git could not count them.
+  // The commits of origin/<base> that HEAD does not have, as of the fetch of this update. Null when the
+  // fetch failed or git could not count them.
   behind: z.number().int().nonnegative().nullable(),
   // Why the update was skipped. Null when it was not.
   reason: z.string().min(1).nullable(),

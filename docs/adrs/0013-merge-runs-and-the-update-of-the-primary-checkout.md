@@ -44,10 +44,13 @@ The runner fast-forwards the primary checkout to `origin/<base>`:
   `origin/<base>` does not have, or has a compose stack that runs;
 - not while a turn runs in the checkout. A turn in the checkout waits for an update that runs.
   During a turn, the runner only fetches and counts, and the turn does not wait for this check.
+  The check gives current when the checkout is on `<base>` at `origin/<base>`, with no changes
+  to tracked files. Else it gives a skip.
 
 Each update fetches `origin/<base>` first, also when it then skips the fast-forward. A fetch
 moves only refs. A skip says how many commits of `origin/<base>` the checkout does not have,
-as of this fetch. After a failed fetch, the skip has no count.
+as of this fetch. After a failed fetch, the skip has no count, and its reason gives the error
+of the fetch.
 
 An update moves only files. It does not restart the runner or a compose stack. A restart stays
 manual until the runner recovers the runs that a restart stops (WT-32).
@@ -64,7 +67,7 @@ Rejected:
 - A stale branch needs one click, and no handoff.
 - A merge run can push conflict fixes that nobody reviewed. The review of the PR covers them.
 - A checkout with local changes, or with a stack up, stays old. The runner log says why, once
-  for each reason.
+  for each reason. The web app shows the reason and how far the checkout is behind.
 - New runner code in the checkout takes effect only after a manual restart.
 - WT-228 tracks a merge run that the runner queues when `main` moves. WT-121 tracks the
   re-merge after a PR merges.

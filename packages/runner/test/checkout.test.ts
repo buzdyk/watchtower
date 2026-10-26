@@ -189,7 +189,7 @@ describe("createCheckout", () => {
     expect(calls.indexOf("rev-list")).toBeGreaterThan(calls.indexOf("fetch"));
   });
 
-  it("gives no count when git cannot count, as before the first fetch, and keeps the reason", async () => {
+  it("gives no count when git cannot count, and keeps the reason", async () => {
     const { checkout } = setup({
       status: " M README.md\n",
       behind: Object.assign(new Error("exit 128"), { stderr: "fatal: bad revision 'HEAD..origin/main'" }),
