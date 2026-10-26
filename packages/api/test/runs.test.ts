@@ -61,7 +61,7 @@ describe("runs", () => {
     expect(body.issues.map((i: { path: string }) => i.path)).toEqual(["kind"]);
   });
 
-  it("refuses a handoff run while a run of the watch is queued, running or waiting", async () => {
+  it("refuses a handoff run while a run of the watch is queued, running, waiting or interrupted", async () => {
     const { client } = setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     const second = () => errorOf(client.runs.create({ watchId: watch.id, kind: "handoff" }));
@@ -151,7 +151,7 @@ describe("runs", () => {
     });
   });
 
-  it("allows one queued, running or waiting run per issue", async () => {
+  it("allows one queued, running, waiting or interrupted run per issue", async () => {
     const { client } = setup();
     const run = await startRun(client, "WT-1");
 
@@ -159,7 +159,7 @@ describe("runs", () => {
     expect(queued).toBeInstanceOf(ApiRequestError);
     expect(queued).toMatchObject({
       status: 409,
-      body: { error: "issue WT-1 already has a queued, running or waiting run" },
+      body: { error: "issue WT-1 already has a queued, running, waiting or interrupted run" },
     });
 
     await client.runs.claim();

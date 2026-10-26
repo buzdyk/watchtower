@@ -978,7 +978,7 @@ describe("mark a watch done", () => {
     expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
     expect(markDone()).toBeDisabled();
     expect(
-      screen.getByText("A run of the watch is queued, running or waiting. Mark done waits for the run to end."),
+      screen.getByText("A run of the watch is queued, running, waiting or interrupted. Mark done waits for the run to end."),
     ).toHaveFocus();
     expect(client.watches.done).not.toHaveBeenCalled();
   });
@@ -995,19 +995,19 @@ describe("mark a watch done", () => {
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(markDone()).toBeDisabled();
     expect(
-      screen.getByText("A run of the watch is queued, running or waiting. Mark done waits for the run to end."),
+      screen.getByText("A run of the watch is queued, running, waiting or interrupted. Mark done waits for the run to end."),
     ).toHaveFocus();
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
   it("shows the error of a failed Mark done and keeps the button enabled", async () => {
     const user = userEvent.setup();
-    page({ doneWatch: () => Promise.reject(new Error("the watch has a queued, running or waiting run")) });
+    page({ doneWatch: () => Promise.reject(new Error("the watch has a queued, running, waiting or interrupted run")) });
     await waitFor(() => expect(markDone()).toBeEnabled());
     await user.click(markDone());
     await user.click(screen.getByRole("button", { name: "Confirm" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not mark the watch done: the watch has a queued, running or waiting run",
+      "Could not mark the watch done: the watch has a queued, running, waiting or interrupted run",
     );
     expect(markDone()).toBeEnabled();
     expect(markDone()).toHaveFocus();
@@ -1020,12 +1020,12 @@ describe("mark a watch done", () => {
     let runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })];
     page({
       getWatch: async () => withRuns(...runs),
-      doneWatch: () => Promise.reject(new Error("the watch has a queued, running or waiting run")),
+      doneWatch: () => Promise.reject(new Error("the watch has a queued, running, waiting or interrupted run")),
     });
     await waitFor(() => expect(markDone()).toBeEnabled());
     await user.click(markDone());
     await user.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("the watch has a queued, running or waiting run");
+    expect(await screen.findByRole("alert")).toHaveTextContent("the watch has a queued, running, waiting or interrupted run");
 
     runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }), run({ id: "r2", status: "queued" })];
     await act(() => vi.advanceTimersByTimeAsync(5000));
@@ -1038,12 +1038,12 @@ describe("mark a watch done", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("disables the button while a run of the watch is queued, running or waiting, and tells why", async () => {
-    for (const status of ["queued", "running", "waiting"] as const) {
+  it("disables the button while a run of the watch is queued, running, waiting or interrupted, and tells why", async () => {
+    for (const status of ["queued", "running", "waiting", "interrupted"] as const) {
       const client = page({ getWatch: async () => withRuns(run({ status, lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })) });
       await waitFor(() =>
         expect(markDone()).toHaveAccessibleDescription(
-          "A run of the watch is queued, running or waiting. Mark done waits for the run to end.",
+          "A run of the watch is queued, running, waiting or interrupted. Mark done waits for the run to end.",
         ),
       );
       expect(markDone()).toBeDisabled();
@@ -1130,7 +1130,7 @@ describe("mark a watch done", () => {
     // The new run is queued, so Mark done waits for it, and the button goes away.
     await waitFor(() => expect(screen.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument());
     expect(markDone()).toHaveAccessibleDescription(
-      "A run of the watch is queued, running or waiting. Mark done waits for the run to end. A message waits for the agent. Mark done waits for the reply.",
+      "A run of the watch is queued, running, waiting or interrupted. Mark done waits for the run to end. A message waits for the agent. Mark done waits for the reply.",
     );
   });
 
@@ -1187,7 +1187,7 @@ describe("mark a watch done", () => {
     });
     await waitFor(() =>
       expect(markDone()).toHaveAccessibleDescription(
-        "A run of the watch is queued, running or waiting. Mark done waits for the run to end. A message waits for a new run. Mark done waits for a run to read it.",
+        "A run of the watch is queued, running, waiting or interrupted. Mark done waits for the run to end. A message waits for a new run. Mark done waits for a run to read it.",
       ),
     );
     expect(screen.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
@@ -1209,7 +1209,7 @@ describe("mark a watch done", () => {
     button.focus();
     await user.keyboard("{Enter}");
     await waitFor(() =>
-      expect(screen.getByText("A run of the watch is queued, running or waiting. Mark done waits for the run to end.")).toHaveFocus(),
+      expect(screen.getByText("A run of the watch is queued, running, waiting or interrupted. Mark done waits for the run to end.")).toHaveFocus(),
     );
   });
 
@@ -1393,10 +1393,10 @@ describe("hand off", () => {
     expect(within(screen.getByRole("list", { name: "Runs" })).getByRole("article", { name: "WT-12 handoff" })).toBeInTheDocument();
   });
 
-  it.each(["queued", "running", "waiting"] as const)("is disabled while a run of the watch is %s", async (status) => {
+  it.each(["queued", "running", "waiting", "interrupted"] as const)("is disabled while a run of the watch is %s", async (status) => {
     renderApp(fakeClient({ getWatch: async () => withRuns(run({ status })) }), "/watches/w1");
     await waitFor(() => expect(handOff()).toBeDisabled());
-    expect(handOff()).toHaveAccessibleDescription("A run of the watch is queued, running or waiting.");
+    expect(handOff()).toHaveAccessibleDescription("A run of the watch is queued, running, waiting or interrupted.");
   });
 
   it("shows the error when the API refuses the run", async () => {
@@ -1404,7 +1404,7 @@ describe("hand off", () => {
     const client = fakeClient({
       getWatch: async () => withRuns(ended),
       createRun: async () => {
-        throw new ApiRequestError(409, { error: "the watch already has a queued, running or waiting run" });
+        throw new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" });
       },
     });
     renderApp(client, "/watches/w1");

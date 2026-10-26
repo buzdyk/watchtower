@@ -91,13 +91,13 @@ describe("run card", () => {
     const interrupted = card(
       run({
         status: "interrupted",
-        error: "The runner stopped before the run ended.",
+        error: "The runner stopped before the turn ended.",
         lastHeartbeatAt: "2026-10-19T09:00:00.000Z",
       }),
     );
     expect(within(interrupted).getByText("interrupted")).toHaveClass("badge", "badge-interrupted");
     expect(within(interrupted).getByText("Interrupted. The runner resumes it.")).toBeInTheDocument();
-    expect(within(interrupted).getByText("The runner stopped before the run ended.")).toBeInTheDocument();
+    expect(within(interrupted).getByText("The runner stopped before the turn ended.")).toBeInTheDocument();
     expect(within(interrupted).queryByRole("img")).not.toBeInTheDocument();
   });
 });

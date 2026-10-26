@@ -105,8 +105,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Newest first.
       list: (params: { issue?: string } = {}) => call("GET", `/watches${query(params)}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
-      // The user ends the watch. 409 while a run of the watch is queued, running or waiting, a question of
-      // one of its runs is open, a message waits for the agent, or an extraction is unfiled.
+      // The user ends the watch. 409 while a run of the watch is queued, running, waiting or interrupted, a
+      // question of one of its runs is open, a message waits for the agent, or an extraction is unfiled.
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
       // The user opens a done watch again. An open watch stays as it is.
       reopen: (watchId: string) => call("POST", `/watches/${id(watchId)}/reopen`, s.Watch),

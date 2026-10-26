@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ApiRequestError, type Client } from "@watchtower/contract";
 import { agentRun, questionInput, setup } from "./helpers.ts";
 
-const REASON = "The runner stopped before the run ended.";
+const REASON = "The runner stopped before the turn ended.";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 

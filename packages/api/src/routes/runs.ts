@@ -41,9 +41,9 @@ function requireNoActiveRun(store: Store, run: { watchId: string; issue: string 
       .where(and(eq(column, value), inArray(runs.status, active), exceptId ? ne(runs.id, exceptId) : undefined))
       .get();
   if (run.issue && taken(runs.issue, run.issue)) {
-    throw conflict(`issue ${run.issue} already has a queued, running or waiting run`);
+    throw conflict(`issue ${run.issue} already has a queued, running, waiting or interrupted run`);
   }
-  if (taken(runs.watchId, run.watchId)) throw conflict("the watch already has a queued, running or waiting run");
+  if (taken(runs.watchId, run.watchId)) throw conflict("the watch already has a queued, running, waiting or interrupted run");
 }
 
 // The runner-restarted wakeups of the run since its last other wakeup. A file-extraction wakeup resumes no
