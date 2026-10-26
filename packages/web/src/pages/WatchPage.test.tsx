@@ -1100,6 +1100,26 @@ describe("mark a watch done", () => {
     expect(screen.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
   });
 
+  it("keeps the focus in the page after Run again", async () => {
+    const user = userEvent.setup();
+    const failed = run({ status: "failed" });
+    const next = run({ id: "r2", createdAt: "2026-10-20T10:10:00.000Z" });
+    let current = { ...withRuns(failed), messageWaits: true, latestRunUnstarted: true };
+    page({
+      getWatch: async () => current,
+      createRun: async () => {
+        current = { ...current, latestRunUnstarted: false, runs: [failed, next] };
+        return next;
+      },
+    });
+    const button = await screen.findByRole("button", { name: "Run again" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(screen.getByText("A run of the watch is queued, running or waiting. Mark done waits for the run to end.")).toHaveFocus(),
+    );
+  });
+
   it("tells why the run did not start again", async () => {
     const user = userEvent.setup();
     page({

@@ -451,7 +451,11 @@ function MarkDone({
         <RunAgain
           watch={watch}
           kind={again}
-          onStarted={onStarted}
+          onStarted={(run) => {
+            // The button goes away when the run shows, so the first reason gets the focus.
+            focusNext.current = "reason";
+            onStarted(run);
+          }}
         />
       )}
       {loadFailed && (
