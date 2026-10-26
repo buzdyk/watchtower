@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "bda8233b-44f8-4eb6-b624-554d9cca3feb",
-  "prevId": "b1e81f98-7686-459f-8c8c-ecb9ae37eae8",
+  "id": "1e9d1612-df4d-4e08-9bf0-7eb26ef0330d",
+  "prevId": "f41f29c0-1370-4c53-8e77-410958011eb4",
   "tables": {
     "draft_docs": {
       "name": "draft_docs",
@@ -1046,6 +1046,72 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "run_stacks": {
+      "name": "run_stacks",
+      "columns": {
+        "run_id": {
+          "name": "run_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "project": {
+          "name": "project",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "services": {
+          "name": "services",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "worktree_runner_pid": {
+          "name": "worktree_runner_pid",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "reported_at": {
+          "name": "reported_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "run_stacks_run_id_runs_id_fk": {
+          "name": "run_stacks_run_id_runs_id_fk",
+          "tableFrom": "run_stacks",
+          "tableTo": "runs",
+          "columnsFrom": [
+            "run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "runs": {
       "name": "runs",
       "columns": {
@@ -1175,6 +1241,13 @@
           "name": "runs_watch_idx",
           "columns": [
             "watch_id"
+          ],
+          "isUnique": false
+        },
+        "runs_worktree_idx": {
+          "name": "runs_worktree_idx",
+          "columns": [
+            "worktree"
           ],
           "isUnique": false
         },

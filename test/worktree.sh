@@ -64,6 +64,7 @@ check "make in the worktree uses its project and API port" '[ "$out" = "watchtow
 before=$(cat "$wt/.env")
 out=$(mw NAME=feat BASE=does-not-exist 2>&1); rc=$?
 check "an existing worktree: exit 0, no change" '[ $rc -eq 0 ] && [ "$(cat "$wt/.env")" = "$before" ] && [[ $out == *"no change"* ]]'
+check "an existing worktree: the output ends with WORKTREE=<path>" '[ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$wt" ]'
 
 # An existing local branch is used as it is, not put on BASE.
 git -C "$repo" branch topic main
@@ -74,6 +75,152 @@ tip=$(git -C "$repo" rev-parse topic)
 out=$(cd "$repo" && NAME=topic-wt BRANCH=topic make --no-print-directory worktree 2>&1); rc=$?
 check "a local branch (env form, as the runner calls it): its commits are there" \
   '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/topic-wt" rev-parse HEAD)" = "$tip" ]'
+
+# A local branch behind origin/<branch>: the script fast-forwards it.
+git -C "$repo" branch behind main
+git -C "$repo" push -q origin behind 2>/dev/null
+git clone -q "$tmp/origin.git" "$tmp/up" 2>/dev/null
+git -C "$tmp/up" checkout -q -B behind origin/behind
+git -C "$tmp/up" commit -q --allow-empty -m "behind work on origin"
+git -C "$tmp/up" push -q origin behind 2>/dev/null
+behind_tip=$(git -C "$tmp/up" rev-parse HEAD)
+out=$(mw NAME=behind 2>&1); rc=$?
+check "a local branch behind origin: it is fast-forwarded to origin" \
+  '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/behind" rev-parse HEAD)" = "$behind_tip" ] && [[ $out == *"fast-forwarded"* ]]'
+check "the output ends with WORKTREE=<path>" \
+  '[ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/behind" ]'
+
+# A local branch that has diverged from origin/<branch>: a warning, and the local branch.
+git -C "$repo" branch split main
+git -C "$repo" push -q origin split 2>/dev/null
+git -C "$tmp/up" fetch -q origin
+git -C "$tmp/up" checkout -q -B split origin/split
+git -C "$tmp/up" commit -q --allow-empty -m "split on origin"
+git -C "$tmp/up" push -q origin split 2>/dev/null
+git -C "$repo" worktree add -q "$tmp/scratch" split
+git -C "$tmp/scratch" commit -q --allow-empty -m "split local"
+git -C "$repo" worktree remove "$tmp/scratch"
+split_tip=$(git -C "$repo" rev-parse split)
+out=$(mw NAME=split 2>&1); rc=$?
+check "a local branch that has diverged: a warning, and the local commits" \
+  '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/split" rev-parse HEAD)" = "$split_tip" ] && [[ $out == *"WARN: split and origin/split have diverged"* ]]'
+
+# A local branch behind origin/<branch>, and git refuses the fast-forward: a post-checkout
+# hook puts an untracked file where the origin commit adds a file. A warning, and the local
+# branch, with no change to the files.
+git -C "$repo" branch blocked main
+git -C "$repo" push -q origin blocked 2>/dev/null
+git -C "$tmp/up" fetch -q origin
+git -C "$tmp/up" checkout -q -B blocked origin/blocked
+echo origin >"$tmp/up/blocked.txt"
+git -C "$tmp/up" add blocked.txt
+git -C "$tmp/up" commit -qm "blocked on origin"
+git -C "$tmp/up" push -q origin blocked 2>/dev/null
+blocked_tip=$(git -C "$repo" rev-parse blocked)
+mkdir -p "$tmp/hooks"
+printf '#!/bin/sh
+echo local >blocked.txt
+' >"$tmp/hooks/post-checkout"
+chmod +x "$tmp/hooks/post-checkout"
+out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$tmp/hooks" mw NAME=blocked 2>&1); rc=$?
+wb="$repo/.worktrees/blocked"
+check "a fast-forward that git refuses: exit 0, a warning, the local branch, no change to the files" \
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of blocked to origin/blocked failed"* ]] && [ "$(git -C "$wb" rev-parse HEAD)" = "$blocked_tip" ] && [ "$(git -C "$repo" rev-parse blocked)" = "$blocked_tip" ] && [ -z "$(git -C "$wb" status --porcelain --untracked-files=no)" ] && [ "$(cat "$wb/blocked.txt")" = local ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$wb" ]'
+
+# A local branch ahead of origin/<branch>: no change, no warning.
+git -C "$repo" worktree add -q --no-track -b behind-ahead "$tmp/scratch" origin/behind
+git -C "$tmp/scratch" push -q origin behind-ahead 2>/dev/null
+git -C "$tmp/scratch" commit -q --allow-empty -m "ahead local"
+git -C "$repo" worktree remove "$tmp/scratch"
+ahead_tip=$(git -C "$repo" rev-parse behind-ahead)
+git -C "$repo" fetch -q origin
+out=$(mw NAME=behind-ahead 2>&1); rc=$?
+check "a local branch ahead of origin: the local commits, no warning" \
+  '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/behind-ahead" rev-parse HEAD)" = "$ahead_tip" ] && [[ $out != *WARN* ]] && [[ $out != *fast-forwarded* ]]'
+
+# The branch is checked out in a worktree of another name: the script reports that worktree
+# and does not change it. The runner names its worktree after the issue key.
+before=$(cat "$repo/.worktrees/behind/.env")
+out=$(cd "$repo" && NAME=wt-7 BRANCH=behind make --no-print-directory worktree 2>&1); rc=$?
+check "a branch in another worktree: exit 0, WORKTREE=<that path>, no new worktree" \
+  '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/behind" ] && [ ! -e "$repo/.worktrees/wt-7" ] && [ "$(cat "$repo/.worktrees/behind/.env")" = "$before" ]'
+# The branch is checked out in the primary checkout, or in a worktree that is not under
+# .worktrees/: the script refuses. It does not use that checkout and makes no worktree.
+out=$(cd "$repo" && NAME=wt-9 BRANCH=main make --no-print-directory worktree 2>&1); rc=$?
+check "a branch in the primary checkout: exit 1, a message, no WORKTREE=, no new worktree" \
+  '[ $rc -ne 0 ] && [[ $out == *"checked out in $repo"*"another branch"* ]] && [[ $out != *WORKTREE=* ]] && [ ! -e "$repo/.worktrees/wt-9" ]'
+git -C "$repo" worktree add -q -b outside "$tmp/outside" main
+out=$(cd "$repo" && NAME=wt-10 BRANCH=outside make --no-print-directory worktree 2>&1); rc=$?
+check "a branch in a worktree outside .worktrees/: exit 1, no WORKTREE=, no new worktree" \
+  '[ $rc -ne 0 ] && [[ $out == *"checked out in $tmp/outside"* ]] && [[ $out != *WORKTREE=* ]] && [ ! -e "$repo/.worktrees/wt-10" ]'
+# A directory whose name starts with .worktrees is not .worktrees/.
+git -C "$repo" worktree add -q -b prefix-trap "$repo/.worktreesfoo" main
+out=$(cd "$repo" && NAME=wt-11 BRANCH=prefix-trap make --no-print-directory worktree 2>&1); rc=$?
+check "a branch in .worktreesfoo/: exit 1, no WORKTREE=, no new worktree" \
+  '[ $rc -ne 0 ] && [[ $out != *WORKTREE=* ]] && [ ! -e "$repo/.worktrees/wt-11" ]'
+git -C "$repo" worktree remove --force "$tmp/outside"
+git -C "$repo" worktree remove --force "$repo/.worktreesfoo"
+# .worktrees is a symlink: git records the worktree path in the target of the symlink. A
+# branch in a worktree there is a branch under .worktrees/. A clone of its own, so that the
+# symlink does not change the checks after this one.
+git clone -q "$tmp/origin.git" "$tmp/linked" 2>/dev/null
+mkdir "$tmp/linked-target"
+ln -s "$tmp/linked-target" "$tmp/linked/.worktrees"
+git -C "$tmp/linked" worktree add -q -b in-link "$tmp/linked/.worktrees/in-link" main
+out=$(cd "$tmp/linked" && NAME=wt-14 BRANCH=in-link make --no-print-directory worktree 2>&1); rc=$?
+check "a branch in a worktree under a symlinked .worktrees/: exit 0, WORKTREE=<that path>" \
+  '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$tmp/linked-target/in-link" ] && [ ! -e "$tmp/linked/.worktrees/wt-14" ]'
+out=$(cd "$tmp/linked" && NAME=wt-15 BRANCH=main make --no-print-directory worktree 2>&1); rc=$?
+check "a symlinked .worktrees/: a branch in the primary checkout is refused" \
+  '[ $rc -ne 0 ] && [[ $out == *"checked out in $tmp/linked,"* ]] && [[ $out != *WORKTREE=* ]] && [ ! -e "$tmp/linked/.worktrees/wt-15" ]'
+# Many worktrees, and the match (the primary checkout) is the first entry. git worktree list
+# writes more than awk reads before its match. An early exit of awk stops git with SIGPIPE
+# (exit 141). The search reads all of the list.
+pad=$(printf 'p%.0s' {1..150})
+for i in $(seq 1 60); do
+  git -C "$repo" worktree add -q --detach --no-checkout "$tmp/many/$pad-$i" main
+done
+out=$(cd "$repo" && NAME=wt-12 BRANCH=main make --no-print-directory worktree 2>&1); rc=$?
+check "many worktrees: the refusal for the primary checkout, not exit 141" \
+  '[ $rc -ne 0 ] && [[ $out == *"checked out in $repo,"* ]] && [[ $out != *"exit 141"* ]] && [ ! -e "$repo/.worktrees/wt-12" ]'
+rm -rf "$tmp/many"
+git -C "$repo" worktree prune
+# A worktree that was deleted without git: its entry is pruned, and a new worktree is made.
+git -C "$repo" worktree add -q -b split-gone "$tmp/gone" main
+rm -rf "$tmp/gone"
+out=$(mw NAME=split-gone 2>&1); rc=$?
+check "a branch in a deleted worktree: a new worktree on the branch" \
+  '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/split-gone" branch --show-current)" = split-gone ]'
+# A locked worktree that was deleted without git: git worktree prune keeps its entry. The
+# script fails with a message, and does not report the missing directory.
+git -C "$repo" worktree add -q -b locked-gone "$tmp/lk-gone" main
+git -C "$repo" worktree lock "$tmp/lk-gone"
+rm -rf "$tmp/lk-gone"
+out=$(mw NAME=locked-gone 2>&1); rc=$?
+check "a branch in a locked worktree that is missing: exit 1, a message, no WORKTREE=" \
+  '[ $rc -ne 0 ] && [[ $out == *"checked out in $tmp/lk-gone, a locked worktree that is missing"* ]] && [[ $out != *WORKTREE=* ]] && [ ! -e "$repo/.worktrees/locked-gone" ]'
+git -C "$repo" worktree unlock "$tmp/lk-gone"
+git -C "$repo" worktree prune
+# A branch behind origin, in a rebase in a worktree under .worktrees/: git worktree list shows
+# that worktree as detached. The script fails, and does not move the branch under the rebase.
+wr="$repo/.worktrees/rebasing"
+git -C "$repo" worktree add -q -b mid-rebase "$wr" main
+git -C "$wr" switch -q -c onto-side
+echo side >"$wr/c.txt"; git -C "$wr" add c.txt; git -C "$wr" commit -qm side
+git -C "$wr" switch -q mid-rebase
+echo mine >"$wr/c.txt"; git -C "$wr" add c.txt; git -C "$wr" commit -qm mine
+git -C "$wr" push -q origin mid-rebase 2>/dev/null
+git -C "$tmp/up" fetch -q origin
+git -C "$tmp/up" checkout -q -B mid-rebase origin/mid-rebase
+git -C "$tmp/up" commit -q --allow-empty -m "mid-rebase on origin"
+git -C "$tmp/up" push -q origin mid-rebase 2>/dev/null
+mine_tip=$(git -C "$repo" rev-parse mid-rebase)
+git -C "$wr" rebase onto-side >/dev/null 2>&1
+out=$(cd "$repo" && NAME=wt-13 BRANCH=mid-rebase make --no-print-directory worktree 2>&1); rc=$?
+check "a branch in a rebase in another worktree: exit 1, the branch does not move" \
+  '[ $rc -ne 0 ] && [ "$(git -C "$repo" rev-parse mid-rebase)" = "$mine_tip" ] && [[ $out == *"already used by worktree"* ]] && [ ! -e "$repo/.worktrees/wt-13" ]'
+git -C "$wr" rebase --abort
+git -C "$repo" worktree remove --force "$wr"
 
 # A branch on origin only: git makes a tracking branch.
 git clone -q "$tmp/origin.git" "$tmp/other" 2>/dev/null
