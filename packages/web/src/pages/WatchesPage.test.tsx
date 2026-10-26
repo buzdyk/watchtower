@@ -192,6 +192,34 @@ describe("start popup", () => {
     expect(promptBox()).toHaveValue("");
   });
 
+  it("shows Starting… in a popup that opens again while the watch starts, and sends the prompt once", async () => {
+    const user = userEvent.setup();
+    let resolve: (value: ReturnType<typeof started>) => void = () => {};
+    const client = fakeClient({ createWatch: () => new Promise((r) => (resolve = r)) });
+    onWatchPage(client, null);
+    renderApp(client, "/watches/dev");
+    await openForm(user);
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    await openForm(user);
+    expect(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
+    expect(promptBox()).toBeDisabled();
+    expect(promptBox()).toHaveValue("Look into the logs");
+    // The prompt box is disabled, so the focus goes to Close, and Escape closes the popup.
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await openForm(user);
+    await user.click(screen.getByRole("button", { name: "Starting…" }));
+    expect(client.watches.create).toHaveBeenCalledTimes(1);
+    await act(async () => resolve(started(null, "Look into the logs")));
+    expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    await openForm(user);
+    expect(start()).toBeEnabled();
+    expect(promptBox()).toHaveValue("");
+  });
+
   it("opens from the + of the nav with the focus on the prompt, and closes on Escape with the focus back on the +", async () => {
     const user = userEvent.setup();
     renderApp(fakeClient(), "/watches/dev");

@@ -3,7 +3,7 @@ import { useNavigate } from "react-router";
 import { StartWatchForm } from "../pages/StartWatchForm.tsx";
 import { useStartDraft } from "../startDraft.tsx";
 
-const FOCUSABLE = "a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled])";
+const FOCUSABLE = "a[href], button:not(:disabled), textarea:not(:disabled), input:not(:disabled)";
 
 // The + next to the Watches title. It opens a popup with the start form. A started watch opens its page.
 // A typed prompt stays after the popup closes.
@@ -12,7 +12,7 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
   const id = useId();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const { prompt, setPrompt } = useStartDraft();
+  const { prompt, setPrompt, sending, setSending } = useStartDraft();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -21,8 +21,11 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
     buttonRef.current?.focus();
   }, []);
 
+  // The focus goes to the prompt box. While the watch starts, the prompt box is disabled, so the focus goes to Close.
   useEffect(() => {
-    if (open) dialogRef.current?.querySelector("textarea")?.focus();
+    if (!open) return;
+    const dialog = dialogRef.current;
+    (dialog?.querySelector<HTMLElement>("textarea:not(:disabled)") ?? dialog?.querySelector<HTMLElement>(FOCUSABLE))?.focus();
   }, [open]);
 
   // Escape closes the popup only, not the mobile menu around it. Tab stays in the popup.
@@ -77,6 +80,8 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
             <StartWatchForm
               prompt={prompt}
               onPromptChange={setPrompt}
+              sending={sending}
+              onSendingChange={setSending}
               onStarted={(s) => {
                 setOpen(false);
                 onNavigate?.();
