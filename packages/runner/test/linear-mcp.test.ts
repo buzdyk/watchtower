@@ -16,7 +16,7 @@ function fakeRemote(names = REMOTE, notes?: string): LinearMcpPort & { callTool:
 }
 
 // Connects an MCP client to the proxy, as Claude Code does through the Agent SDK.
-async function session(remote: LinearMcpPort) {
+async function connect(remote: LinearMcpPort) {
   const config = await linearProxy(remote);
   const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
   await config.instance.connect(serverSide);
@@ -27,19 +27,19 @@ async function session(remote: LinearMcpPort) {
 
 describe("Linear proxy", () => {
   it("is an sdk server named linear", async () => {
-    const { config } = await session(fakeRemote());
+    const { config } = await connect(fakeRemote());
     expect(config).toMatchObject({ type: "sdk", name: "linear" });
   });
 
   it("gives only the read tools of the remote server", async () => {
-    const { client } = await session(fakeRemote());
+    const { client } = await connect(fakeRemote());
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(["get_issue", "list_issues", "search_documentation", "extract_images"]);
   });
 
   it("forwards a read call to the remote server", async () => {
     const remote = fakeRemote();
-    const { client } = await session(remote);
+    const { client } = await connect(remote);
     const res = await client.callTool({ name: "get_issue", arguments: { id: "WT-12" } });
     expect(remote.callTool).toHaveBeenCalledWith("get_issue", { id: "WT-12" }, expect.any(AbortSignal));
     expect(res.content).toEqual([{ type: "text", text: "get_issue ok" }]);
@@ -47,13 +47,13 @@ describe("Linear proxy", () => {
 
   it.each(["save_issue", "delete_comment", "update_issue"])("refuses %s and does not forward it", async (name) => {
     const remote = fakeRemote();
-    const { client } = await session(remote);
+    const { client } = await connect(remote);
     const res = await client.callTool({ name, arguments: {} });
     expect(res).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("read-only") }] });
     expect(remote.callTool).not.toHaveBeenCalled();
   });
 
-  it("aborts the remote call when the session cancels the call", async () => {
+  it("aborts the remote call when the run cancels the call", async () => {
     const remote = fakeRemote();
     let received: AbortSignal | undefined;
     remote.callTool.mockImplementation(
@@ -63,7 +63,7 @@ describe("Linear proxy", () => {
           signal.addEventListener("abort", () => reject(new Error("aborted")));
         }),
     );
-    const { client } = await session(remote);
+    const { client } = await connect(remote);
     const cancel = new AbortController();
     const call = client.callTool({ name: "get_issue", arguments: {} }, undefined, { signal: cancel.signal });
     await vi.waitFor(() => expect(received).toBeDefined());
@@ -72,8 +72,8 @@ describe("Linear proxy", () => {
     await vi.waitFor(() => expect(received!.aborted).toBe(true));
   });
 
-  it("gives the session the instructions of the remote server", async () => {
-    const { client } = await session(fakeRemote(REMOTE, "Use get_issue with the issue key."));
+  it("gives the run the instructions of the remote server", async () => {
+    const { client } = await connect(fakeRemote(REMOTE, "Use get_issue with the issue key."));
     expect(client.getInstructions()).toBe("Use get_issue with the issue key.");
   });
 
