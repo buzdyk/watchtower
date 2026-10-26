@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 import { DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow, type InProgressWatch, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -7,27 +7,43 @@ import { PageBody } from "../components/PageBody.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
 import { RunHeartbeat } from "./RunCard.tsx";
-import { StartWatchForm } from "./StartWatchForm.tsx";
 
 type WatchRow = { kind: "watch"; watch: Watch };
 
 // The Done list changes seldom, so the Done page polls less often than the other pages.
 const DONE_REFRESH_MS = 30_000;
 
-// The watches that are not done, newest first. The API picks the rows and their order.
-export function InProgressPage() {
+// The sections of the watches that are not done. A watch with an issue is in the section of the kind
+// of its newest run. A merge run works on the PR, so it is a handoff. A watch without an issue is a chat.
+export const STAGES = {
+  scoping: { title: "Scoping", empty: "No watches in scoping." },
+  dev: { title: "Dev", empty: "No watches in dev." },
+  handoff: { title: "Handoff", empty: "No watches in handoff." },
+  chats: { title: "Chats", empty: "No chats in progress." },
+} as const;
+
+export type Stage = keyof typeof STAGES;
+
+// A run from before the kind was stored is an implementation run when it has a branch, as in the runner.
+function stageOf(watch: InProgressWatch): Stage {
+  if (!watch.issue) return "chats";
+  const run = watch.latestRun;
+  const kind = run?.kind ?? (run?.branch ? "implementation" : "scoping");
+  if (kind === "implementation") return "dev";
+  if (kind === "handoff" || kind === "merge") return "handoff";
+  return "scoping";
+}
+
+// The watches of one section that are not done, newest first. The API picks the rows and their order.
+export function StagePage({ stage }: { stage: Stage }) {
   const client = useClient();
-  const state = usePolling((): Promise<InProgressWatch[]> => client.inProgress.list(), REFRESH_MS);
-  const navigate = useNavigate();
-  // The chat of the new watch is on its page.
-  const open = (watchId: string) => navigate(`/watches/${encodeURIComponent(watchId)}`);
+  const state = usePolling(
+    async (): Promise<InProgressWatch[]> => (await client.inProgress.list()).filter((w) => stageOf(w) === stage),
+    REFRESH_MS,
+  );
+  const { title, empty } = STAGES[stage];
   return (
-    <PageBody
-      title="In progress"
-      state={state}
-      empty="No watches in progress."
-      intro={<StartWatchForm onStarted={(s) => open(s.watch.id)} />}
-    >
+    <PageBody title={title} state={state} empty={empty}>
       {(rows) => (
         <ul className="stack">
           {rows.map((w) => (

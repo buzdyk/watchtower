@@ -22,7 +22,10 @@ describe("layout", () => {
       "Routing",
       "Questions",
       "Events",
-      "In progress",
+      "Scoping",
+      "Dev",
+      "Handoff",
+      "Chats",
       "Done",
     ]);
     expect(within(side).getByText("Inbox").closest("a")).toBeNull();
@@ -30,7 +33,8 @@ describe("layout", () => {
     expect(within(inbox).getAllByRole("link").map((l) => l.textContent)).toEqual(["Routing", "Questions", "Events"]);
     expect(within(side).getByText("Watches").closest("a")).toBeNull();
     const watches = within(side).getByRole("list", { name: "Watches" });
-    expect(within(watches).getAllByRole("link").map((l) => l.textContent)).toEqual(["In progress", "Done"]);
+    expect(within(watches).getAllByRole("link").map((l) => l.textContent)).toEqual(["Scoping", "Dev", "Handoff", "Chats", "Done"]);
+    expect(within(side).getByRole("button", { name: "Start a watch" })).toBeInTheDocument();
   });
 
   for (const [path, name] of [
@@ -38,7 +42,11 @@ describe("layout", () => {
     ["/inbox/routing", "Routing"],
     ["/inbox/questions", "Questions"],
     ["/inbox/events", "Events"],
-    ["/watches", "In progress"],
+    ["/watches", "Scoping"],
+    ["/watches/scoping", "Scoping"],
+    ["/watches/dev", "Dev"],
+    ["/watches/handoff", "Handoff"],
+    ["/watches/chats", "Chats"],
     ["/watches/done", "Done"],
   ] as const) {
     it(`marks ${name} as the active link on ${path}`, async () => {
@@ -132,11 +140,11 @@ describe("layout", () => {
 
 describe("old pages", () => {
   for (const path of ["/runs", "/decisions", "/agents"]) {
-    it(`sends ${path} to the watches in progress`, async () => {
+    it(`sends ${path} to the watches in scoping`, async () => {
       renderApp(fakeClient(), path);
-      expect(await screen.findByRole("heading", { level: 1, name: "In progress" })).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { level: 1, name: "Scoping" })).toBeInTheDocument();
       const side = screen.getByRole("navigation", { name: "Main" });
-      expect(within(side).getByRole("link", { name: "In progress" })).toHaveAttribute("aria-current", "page");
+      expect(within(side).getByRole("link", { name: "Scoping" })).toHaveAttribute("aria-current", "page");
     });
   }
 });

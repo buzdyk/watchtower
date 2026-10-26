@@ -159,7 +159,7 @@ describe("issue title next to the key", () => {
   });
 
   describe("on a card that shows the title itself", () => {
-    // The In progress watch is for WT-13, so its title is not the title of the anchor card.
+    // The watch in progress is for WT-13, so its title is not the title of the anchor card.
     const issues = async () => [
       ...synced,
       issue({ key: "WT-30", title: "Show the new issues in the inbox" }),
@@ -181,8 +181,8 @@ describe("issue title next to the key", () => {
       expect(within(card).getAllByText("Show the new issues in the inbox")).toHaveLength(1);
     });
 
-    it("shows the title one time on an In progress watch", async () => {
-      await openAfterTitles(client(), "In progress");
+    it("shows the title one time on a watch in progress", async () => {
+      await openAfterTitles(client(), "Scoping");
       const card = await screen.findByRole("article", { name: "WT-13 watch" });
       expect(within(card).getAllByText("Sync the issues")).toHaveLength(1);
     });

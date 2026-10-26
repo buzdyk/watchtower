@@ -175,7 +175,7 @@ function WatchChat({ watchId }: { watchId: string }) {
       () => {},
     );
   };
-  // The new run shows at once and disables Hand off, Merge main and Mark done, so the page does not wait for the next poll.
+  // The new run shows at once and disables Start dev, Hand off, Merge main and Mark done, so the page does not wait for the next poll.
   const handedOff = (r: Run) =>
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, r] } }));
   // A sent message can make Mark done wait for the agent. The watch tells if it does, so the page
@@ -206,7 +206,7 @@ function WatchChat({ watchId }: { watchId: string }) {
       )}
       {state.data && <RunList runs={state.data.watch.runs} />}
       {state.data && (
-        <PrRuns watch={state.data.watch} onStarted={handedOff} />
+        <IssueRuns watch={state.data.watch} onStarted={handedOff} />
       )}
       {state.data && (
         <MarkDone
@@ -371,16 +371,18 @@ function DraftTab({ issue, onFailed }: { issue: string; onFailed: (failed: boole
 const isActive = (r: Run) =>
   r.status === "queued" || r.status === "running" || r.status === "waiting" || r.status === "interrupted";
 
-// The runs that work on the open PR of the branch of the issue. A branch without an open PR fails the
-// run, and the run card shows why.
-const PR_RUNS = [
+// The runs that work on the issue of the watch. A handoff run or a merge run works on the open PR of the
+// branch of the issue. A branch without an open PR fails the run, and the run card shows why.
+const ISSUE_RUNS = [
+  // implementation: builds the issue in its worktree, on its branch.
+  { kind: "implementation", label: "Start dev", noun: "the dev run" },
   // handoff: /handoff-pr on the PR (ADR 0009).
   { kind: "handoff", label: "Hand off", noun: "the handoff" },
   // merge: merges main into the branch of the PR, and pushes it (ADR 0013).
   { kind: "merge", label: "Merge main", noun: "the merge" },
 ] as const satisfies readonly { kind: StartKind; label: string; noun: string }[];
 
-function PrRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: Run) => void }) {
+function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: Run) => void }) {
   const client = useClient();
   const id = useId();
   const [sending, setSending] = useState<StartKind | null>(null);
@@ -407,7 +409,7 @@ function PrRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: R
           A run of the watch is queued, running, waiting or interrupted.
         </span>
       )}
-      {PR_RUNS.map(({ kind, label, noun }) => (
+      {ISSUE_RUNS.map(({ kind, label, noun }) => (
         <button
           key={kind}
           type="button"
