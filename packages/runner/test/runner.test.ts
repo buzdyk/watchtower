@@ -209,7 +209,7 @@ describe("startRun", () => {
       yield assistant([{ type: "text", text: "Masked lin_api_secret." }], "a4");
       // A subagent whose Agent call the runner did not see, for example after a resume.
       yield assistant([{ type: "text", text: "Unknown." }], "a9");
-      // An Agent call of a subagent does not label anything.
+      // The Agent call of a subagent labels the nested subagent.
       yield assistant([{ type: "tool_use", id: "a5", name: "Agent", input: { description: "Nested" } }], "a1");
       yield assistant([{ type: "text", text: "Nested 1." }], "a5");
       yield assistant([{ type: "text", text: "All grills are done." }]);
@@ -224,7 +224,7 @@ describe("startRun", () => {
       ["run1", { text: "Plain.", subagent: { id: "a3", label: "Subagent" } }],
       ["run1", { text: "Masked [redacted].", subagent: { id: "a4", label: "Grill [redacted]" } }],
       ["run1", { text: "Unknown.", subagent: { id: "a9", label: "Subagent" } }],
-      ["run1", { text: "Nested 1.", subagent: { id: "a5", label: "Subagent" } }],
+      ["run1", { text: "Nested 1.", subagent: { id: "a5", label: "Nested" } }],
       ["run1", { text: "All grills are done.", subagent: null }],
     ]);
   });

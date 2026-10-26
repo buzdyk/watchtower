@@ -517,7 +517,8 @@ export function createRunner({
 
       const messages = query({ prompt, options });
       await onStart?.();
-      // The label of each subagent that the main agent started in this query, by the ID of its Agent call.
+      // The label of each subagent that an agent started in this query, by the ID of its Agent call. A
+      // subagent can start a subagent, so the runner keeps the Agent calls of each thread.
       const subagents = new Map<string, string>();
       for await (const message of messages) {
         if (message.type === "system" && message.subtype === "init") {
@@ -526,7 +527,7 @@ export function createRunner({
             await client.runs.update(r.id, { sdkSessionId });
           }
         } else if (message.type === "assistant") {
-          if (message.parent_tool_use_id === null) addSubagents(subagents, message, (text) => masked(text, env));
+          addSubagents(subagents, message, (text) => masked(text, env));
           const text = masked(assistantText(message), env);
           const subagent = subagentOf(subagents, message);
           // The chat is the chat of the watch of the run.
@@ -714,7 +715,7 @@ function assistantText(message: Extract<SDKMessage, { type: "assistant" }>): str
 const AGENT_TOOL = "Agent";
 const SUBAGENT = "Subagent";
 
-// Keeps the label of each Agent call of a main-thread message: its description, else its
+// Keeps the label of each Agent call of a message: its description, else its
 // subagent_type, else "Subagent". The label goes into the chat, so it is masked as the text is.
 function addSubagents(
   subagents: Map<string, string>,
