@@ -1023,6 +1023,26 @@ describe("watch header", () => {
     expect(status()).not.toBeInTheDocument();
   });
 
+  it("marks the new key when the issue of the watch moves to a key that does not load", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let key = "WT-12";
+    renderApp(
+      fakeClient({
+        getWatch: async () => ({ ...withRuns(started), issue: key }),
+        getIssue: async (k) => {
+          if (k !== "WT-12") throw new ApiRequestError(500, { error: "the store is down" });
+          return issue({ key: "WT-12", title: "Store the agent messages", status: "In Progress" });
+        },
+      }),
+      "/watches/w1",
+    );
+    await screen.findByRole("heading", { level: 1, name: "WT-12 Store the agent messages" });
+    key = "NS-3";
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(await screen.findByRole("heading", { level: 1, name: "NS-3 could not load" })).toBeInTheDocument();
+    expect(status()).not.toBeInTheDocument();
+  });
+
   it("shows Watch and the date the watch started for a watch without an issue", async () => {
     const client = fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null })), issue: null }) });
     renderApp(client, "/watches/w1");
