@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import type { Run } from "@watchtower/contract";
+import { ApiRequestError, type Run } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import type { LinearIssue } from "../src/linear.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
@@ -1474,6 +1474,30 @@ describe("watches", () => {
     }
     expect(append(options)).toContain("This watch has no Linear issue");
     expect(append(options)).not.toContain("call ask_question");
+  });
+
+  it("give a run of a watch that got its issue by a link the question tools on its next turn, and no draft tools", async () => {
+    const { fake, runner, calls, stored } = setup({ queue: [unlinked()] });
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.options.allowedTools).not.toContain("mcp__watchtower__ask_question");
+    // The user linked WT-7 to the watch. The run has no draft on it.
+    fake.runs.get.mockResolvedValueOnce(stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
+    fake.drafts.get.mockRejectedValueOnce(new ApiRequestError(404, { error: "draft not found" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "This watch is on WT-7 now." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    const options = calls[1]!.options;
+    expect(options.cwd).toBe("/repo");
+    expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
+    expect(options.allowedTools).toContain("mcp__watchtower__record_decision");
+    for (const name of ["save_draft", "drop_draft", "get_draft"]) {
+      expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
+    }
+    expect(append(options)).toContain("call ask_question");
+    expect(fake.drafts.get).toHaveBeenCalledWith("WT-7");
+    expect(fake.drafts.complete).not.toHaveBeenCalled();
   });
 
   it("fail an implementation run in a watch without an issue", async () => {
