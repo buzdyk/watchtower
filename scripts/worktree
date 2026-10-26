@@ -14,7 +14,8 @@
 #
 # The branch:
 #   - a local branch $BRANCH: the worktree uses it. When origin/$BRANCH is ahead of it, the
-#     script fast-forwards it. When the two have diverged, the script warns and keeps it.
+#     script fast-forwards it. When the two have diverged, or git refuses the fast-forward, the
+#     script warns and keeps it.
 #   - else origin/$BRANCH: git makes a local branch that tracks it.
 #   - else a new branch $BRANCH from $BASE.
 # An existing branch is never put on $BASE again.
