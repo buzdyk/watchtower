@@ -17,6 +17,7 @@ import {
   type WatchWithRuns,
 } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
+import { DiskHold } from "../components/DiskHold.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
 import { Markdown } from "../components/Markdown.tsx";
@@ -267,6 +268,9 @@ function WatchChat({ watchId }: { watchId: string }) {
           onStarted={runStarted}
         />
       )}
+      {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
+          The hold polls the disks only after the watch loads, and not on a done watch. */}
+      <div role="status">{state.data && !state.data.watch.doneAt && <DiskHold />}</div>
       <div className="tabs" role="tablist" aria-label="Watch" onKeyDown={onKeyDown}>
         {tabs.map((t) => (
           <button
