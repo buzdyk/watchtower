@@ -14,17 +14,21 @@
   --ok-soft: #e2f3e8;
   --ok-text: #1e6b3a;
 
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --radius: 10px;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 24px;
-  --space-6: 32px;
-  --sidebar: 220px;
-  --shadow: 0 1px 2px rgb(16 24 40 / 6%);
+  /* A dense console look: one monospace font for all text, a small size and a small spacing scale. */
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font: var(--font-mono);
+  --radius: 2px;
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 24px;
+  --sidebar: 200px;
+  --popup-shadow: 0 4px 12px rgb(16 24 40 / 16%);
 
+  /* 13px at the default 16px of the browser. A percent keeps the font size that the user sets in the browser. */
+  font-size: 81.25%;
   color-scheme: light dark;
 }
 
@@ -44,7 +48,6 @@
     --danger-soft: #3d2120;
     --ok-soft: #1c3526;
     --ok-text: #8fd6a8;
-    --shadow: none;
   }
 }
 
@@ -59,8 +62,8 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font);
-  font-size: 16px;
-  line-height: 1.5;
+  font-size: 1rem;
+  line-height: 1.4;
 }
 
 a {
@@ -168,7 +171,7 @@ a {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: 0 8px 24px rgb(16 24 40 / 16%);
+  box-shadow: var(--popup-shadow);
 }
 
 @media (min-width: 768px) {
@@ -227,7 +230,7 @@ a {
   padding: var(--space-2) var(--space-3);
   color: var(--muted);
   text-decoration: none;
-  border-radius: 8px;
+  border-radius: var(--radius);
 }
 
 .nav-links a:hover {
@@ -238,7 +241,7 @@ a {
 .nav-title {
   display: block;
   padding: var(--space-3) var(--space-3) var(--space-1);
-  font-size: 0.75rem;
+  font-size: 0.875rem;
   font-weight: 600;
   color: var(--muted);
   text-transform: uppercase;
@@ -251,9 +254,10 @@ a {
   justify-content: space-between;
 }
 
+/* A target of 26px, more than the 24px minimum of WCAG 2.5.8. */
 .nav-add {
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 2rem;
+  height: 2rem;
   padding: 0;
   margin-right: var(--space-1);
   font: inherit;
@@ -263,7 +267,7 @@ a {
   cursor: pointer;
   background: none;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius);
 }
 
 .nav-add:hover,
@@ -291,7 +295,7 @@ a {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: 0 8px 24px rgb(16 24 40 / 16%);
+  box-shadow: var(--popup-shadow);
 }
 
 /* The form is a card on a page. In the popup, the popup is the card. */
@@ -300,7 +304,6 @@ a {
   margin: 0;
   background: none;
   border: none;
-  box-shadow: none;
 }
 
 .modal-header {
@@ -328,13 +331,13 @@ a {
 .count {
   min-width: 1.5em;
   padding: 0 var(--space-2);
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   font-weight: 600;
-  line-height: 1.6;
+  line-height: 1.4;
   color: var(--accent-text);
   text-align: center;
   background: var(--accent);
-  border-radius: 999px;
+  border-radius: var(--radius);
 }
 
 .count-error {
@@ -418,19 +421,29 @@ a {
 
 .stack {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-2);
   padding: 0;
   margin: 0;
   list-style: none;
 }
 
+/* The links of the dashboard are on lines of 18px. A larger gap keeps their 24px target circles apart (WCAG 2.5.8). This rule comes after .stack, so it wins. */
+.dashboard {
+  gap: var(--space-3);
+}
+
+/* An item of a grid is as wide as its content by default. A wide code block then makes the page wider
+   than the screen. With no minimum width, the item is as wide as the column, and the code block scrolls. */
+.stack > * {
+  min-width: 0;
+}
+
 .card {
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-3) var(--space-4);
   overflow-wrap: anywhere;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
 }
 
 .card-meta {
@@ -448,6 +461,28 @@ a {
   font-size: 1.1rem;
   font-weight: 600;
   line-height: 1.4;
+}
+
+/* The meta line and the title after it share one line when they fit. A title that does not fit goes to
+   the next line as a whole and wraps there. */
+.card-meta:has(+ .card-title) {
+  display: inline-flex;
+  max-width: 100%;
+  margin-right: var(--space-4);
+  vertical-align: baseline;
+}
+
+.card-meta + .card-title {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: baseline;
+}
+
+/* A link button after the title goes on a new line. A button that is a block is only as wide as its text.
+   The margin keeps the 24px target circle of WCAG 2.5.8 clear of the first option below it. */
+.card-meta + .card-title + .link-button {
+  display: block;
+  margin-bottom: var(--space-3);
 }
 
 .issue {
@@ -500,39 +535,41 @@ a {
   color: var(--muted);
 }
 
+/* A badge is a text tag in brackets. Its color tells the state. A screen reader does not read the brackets. */
 .badge {
   display: inline-block;
-  padding: 0 var(--space-2);
-  font-size: 0.75rem;
+  font-size: 0.875rem;
   font-weight: 600;
-  line-height: 1.7;
-  vertical-align: middle;
   color: var(--muted);
-  background: var(--bg);
-  border-radius: 999px;
+}
+
+.badge::before {
+  content: "[";
+  content: "[" / "";
+}
+
+.badge::after {
+  content: "]";
+  content: "]" / "";
 }
 
 .badge-accent,
 .badge-running {
   color: var(--accent);
-  background: var(--accent-soft);
 }
 
 .badge-waiting,
 .badge-interrupted,
 .badge-queued {
   color: var(--warn-text);
-  background: var(--warn-soft);
 }
 
 .badge-done {
   color: var(--ok-text);
-  background: var(--ok-soft);
 }
 
 .badge-failed {
   color: var(--danger);
-  background: var(--danger-soft);
 }
 
 /* Answer form */
@@ -553,7 +590,7 @@ a {
   padding: var(--space-3);
   cursor: pointer;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
 }
 
 .option:has(input:checked) {
@@ -589,7 +626,7 @@ a {
   resize: vertical;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
 }
 
 .actions {
@@ -607,7 +644,7 @@ button.primary {
   cursor: pointer;
   background: var(--accent);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius);
 }
 
 button.primary:disabled {
@@ -730,11 +767,21 @@ button.link-button:disabled {
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
 }
 
 .field textarea {
   resize: vertical;
+}
+
+/* On a touch screen, a browser zooms in on a field with text smaller than 16px. */
+@media (pointer: coarse) {
+  .field input,
+  .field select,
+  .field textarea,
+  .free-text textarea {
+    font-size: 16px;
+  }
 }
 
 .field input[aria-invalid="true"],
@@ -810,10 +857,10 @@ button.link-button:disabled {
 
 .message-markdown code {
   padding: 0 var(--space-1);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.875em;
   background: var(--bg);
-  border-radius: 4px;
+  border-radius: var(--radius);
 }
 
 /* The first and the last block of a message have no gap at the edge of the card. These rules come
@@ -848,7 +895,7 @@ button.link-button:disabled {
   overflow-wrap: normal;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
 }
 
 .message-markdown pre code {
@@ -887,10 +934,6 @@ button.link-button:disabled {
 
 .subagent-messages {
   margin-top: var(--space-4);
-}
-
-.subagent-messages .card {
-  box-shadow: none;
 }
 
 /* The current watch and Start dev run on one line. An error goes on a line of its own. */
@@ -967,6 +1010,20 @@ button.link-button:disabled {
   text-align: right;
 }
 
+.start-dev {
+  display: grid;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.start-dev .actions {
+  margin-top: 0;
+}
+
+.start-dev .state-error {
+  margin: 0;
+}
+
 .tabs {
   display: flex;
   gap: var(--space-2);
@@ -1001,12 +1058,10 @@ button.link-button:disabled {
 .badge-unfiled,
 .badge-filing {
   color: var(--warn-text);
-  background: var(--warn-soft);
 }
 
 .badge-filed {
   color: var(--ok-text);
-  background: var(--ok-soft);
 }
 
 /* Sightings */
@@ -1017,7 +1072,6 @@ button.link-button:disabled {
 
 .sighting-hint {
   font-variant-numeric: tabular-nums;
-  border: 1px solid var(--border);
 }
 
 .sighting-actions {
@@ -1025,9 +1079,28 @@ button.link-button:disabled {
   gap: var(--space-2);
 }
 
-/* The message toggle is first in the row. The auto margin keeps it at the left and the actions at the right. */
-.sighting-actions > .link-button {
-  margin-right: auto;
+.sighting-why,
+.sighting-note {
+  margin: var(--space-2) 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.sighting-field-note {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.sighting-description {
+  margin: var(--space-2) 0 var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.sighting-description > .sighting-note,
+.sighting-description > .state-error {
+  margin: 0;
 }
 
 button.secondary {
@@ -1037,7 +1110,7 @@ button.secondary {
   cursor: pointer;
   background: none;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
 }
 
 button.secondary:disabled {
@@ -1055,17 +1128,14 @@ button.secondary:disabled {
 
 .badge-update {
   color: var(--accent);
-  background: var(--accent-soft);
 }
 
 .badge-create {
   color: var(--ok-text);
-  background: var(--ok-soft);
 }
 
 .badge-cancel {
   color: var(--danger);
-  background: var(--danger-soft);
 }
 
 .spec {
@@ -1075,7 +1145,7 @@ button.secondary:disabled {
   font-size: 0.85rem;
   white-space: pre-wrap;
   background: var(--bg);
-  border-radius: 8px;
+  border-radius: var(--radius);
 }
 
 .diff-figure {
@@ -1108,10 +1178,6 @@ button.secondary:disabled {
 
 .suggestions .stack {
   gap: var(--space-3);
-}
-
-.suggestion {
-  box-shadow: none;
 }
 
 .suggestion .actions {

@@ -13,6 +13,8 @@ import type {
   IssueSyncStatus,
   MarkDraftDoc,
   ReportCheckout,
+  ReportDisk,
+  ReportRunner,
   Message,
   PendingHint,
   Question,
@@ -124,6 +126,23 @@ export function run(over: Partial<Run> = {}): Run {
     updatedAt: now,
     claimedAt: now,
     stack: null,
+    ...over,
+  };
+}
+
+export function watchWithRuns(over: Partial<WatchWithRuns> = {}): WatchWithRuns {
+  return {
+    id: "w1",
+    issue: "WT-12",
+    createdAt: now,
+    doneAt: null,
+    prUrl: null,
+    prOpenedAt: null,
+    runs: [],
+    suggestions: [],
+    messageWaits: false,
+    latestRunUnstarted: false,
+    issueStatus: null,
     ...over,
   };
 }
@@ -312,18 +331,15 @@ export function fakeClient() {
       list: vi.fn(async (): Promise<InProgressWatch[]> => []),
     },
     watches: {
-      get: vi.fn(
-        async (id: string): Promise<WatchWithRuns> => ({
-          id,
-          issue: "WT-12",
-          createdAt: now,
-          doneAt: null,
-          runs: [],
-          suggestions: [],
-          messageWaits: false,
-          latestRunUnstarted: false,
-        }),
-      ),
+      get: vi.fn(async (id: string): Promise<WatchWithRuns> => watchWithRuns({ id })),
+      setPr: vi.fn(async (id: string, input: { prUrl: string }) => ({
+        id,
+        issue: "WT-12",
+        createdAt: now,
+        doneAt: null,
+        prUrl: input.prUrl,
+        prOpenedAt: now,
+      })),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
       suggest: vi.fn(
         async (watchId: string, input: { runId: string; items: Suggestion["items"] }): Promise<Suggestion> => ({
@@ -342,6 +358,12 @@ export function fakeClient() {
     },
     checkout: {
       report: vi.fn(async (input: ReportCheckout) => ({ report: { ...input, reportedAt: now } })),
+    },
+    disk: {
+      report: vi.fn(async (input: ReportDisk) => ({ report: { ...input, reportedAt: now } })),
+    },
+    runner: {
+      report: vi.fn(async (input: ReportRunner) => ({ report: { ...input, reportedAt: now } })),
     },
     extractions: {
       record: vi.fn(async (_input: unknown) => extraction()),

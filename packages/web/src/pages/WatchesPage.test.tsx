@@ -22,7 +22,7 @@ const started = (issue: string | null, prompt = "") => ({
 
 // The page of the new watch.
 function onWatchPage(client: ReturnType<typeof fakeClient>, issue: string | null) {
-  client.watches.get.mockResolvedValue({ ...watch({ id: "w9", issue }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [] });
+  client.watches.get.mockResolvedValue({ ...watch({ id: "w9", issue }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [] });
 }
 
 describe("start form", () => {
@@ -454,7 +454,7 @@ describe("watches in progress", () => {
         inProgressWatch({ id: "w1", issue: "WT-1" }),
         inProgressWatch({ id: "w2", issue: "WT-2", issueTitle: null, issueStatus: null }),
       ],
-      getWatch: async () => ({ ...watch({ id: "w1", issue: "WT-1" }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [] }),
+      getWatch: async () => ({ ...watch({ id: "w1", issue: "WT-1" }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [] }),
     });
     renderApp(client, "/watches");
     expect(await screen.findByRole("heading", { level: 1, name: "Scoping" })).toBeInTheDocument();
@@ -510,7 +510,7 @@ describe("watches in progress", () => {
     expect(await screen.findByText("No watches in handoff.")).toBeInTheDocument();
   });
 
-  it("shows the newest run with its heartbeat, the run count and the pull request", async () => {
+  it("shows the newest run with its heartbeat, the run count and the pull request of the watch", async () => {
     const latestRun = run({
       kind: "implementation",
       status: "running",
@@ -529,10 +529,9 @@ describe("watches in progress", () => {
     expect(card).toHaveTextContent("Latest run running");
     expect(within(card).getByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
     expect(card).toHaveTextContent("3 runs");
-    expect(within(card).getByRole("link", { name: "Pull request" })).toHaveAttribute(
-      "href",
-      "https://github.com/buzdyk/watchtower/pull/7",
-    );
+    const pr = within(card).getByRole("link", { name: "Pull request #7" });
+    expect(pr).toHaveAttribute("href", "https://github.com/buzdyk/watchtower/pull/7");
+    expect(pr).toHaveTextContent(/^#7$/);
   });
 
   it("shows the error of a failed newest run", async () => {
@@ -644,6 +643,24 @@ describe("done list", () => {
     expect(within(doneWatch!).getByRole("link", { name: /^WT-2 watch started/i })).toHaveAttribute("href", "/watches/w2");
     expect(noIssueText(noIssue!).closest("a")).toBeNull();
     expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+  });
+
+  it("shows the PR of a done watch as its number", async () => {
+    const pr = "https://github.com/buzdyk/watchtower/pull/12";
+    renderApp(
+      fakeClient({
+        done: async () => [
+          watchRow({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z", prUrl: pr, prOpenedAt: "2026-10-20T11:00:00.000Z" }),
+          watchRow({ id: "w3", issue: "WT-3", doneAt: "2026-10-20T10:00:00.000Z" }),
+        ],
+      }),
+      "/watches/done",
+    );
+    const [withPr, withoutPr] = (await screen.findAllByRole("article")) as HTMLElement[];
+    const link = within(withPr!).getByRole("link", { name: "Pull request #12" });
+    expect(link).toHaveAttribute("href", pr);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(within(withoutPr!).queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
   });
 
   it("shows the key, the title, the Linear status and the PR links of a closed issue", async () => {

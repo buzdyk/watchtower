@@ -28,14 +28,9 @@ export function RunCard({ run, chatLink = true }: RunCardProps) {
       </p>
       <p className="run-time">{elapsed(run)}</p>
       {run.error && <p className={run.status === "interrupted" ? "run-reason" : "run-error"}>{run.error}</p>}
-      {(chatLink || run.prUrl) && (
+      {chatLink && (
         <p className="run-links">
-          {chatLink && <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>Open chat</Link>}
-          {run.prUrl && (
-            <a href={run.prUrl} target="_blank" rel="noreferrer">
-              Pull request
-            </a>
-          )}
+          <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>Open chat</Link>
         </p>
       )}
     </article>

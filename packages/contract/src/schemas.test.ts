@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   ACTIVITY_NAME_MAX,
   ACTIVITY_SUMMARY_MAX,
@@ -151,11 +151,40 @@ describe("CreateWatch", () => {
 });
 
 describe("DecideSighting", () => {
-  it("takes the three actions, with or without a message", () => {
+  it("takes a dismiss with or without a message, and a reply only with a message", () => {
     expect(DecideSighting.parse({ action: "dismiss" })).toEqual({ action: "dismiss", message: null });
-    expect(DecideSighting.parse({ action: "scoping", message: "Look." })).toEqual({ action: "scoping", message: "Look." });
-    expect(DecideSighting.parse({ action: "implementation", message: " " })).toEqual({ action: "implementation", message: null });
+    expect(DecideSighting.parse({ action: "dismiss", message: " " })).toEqual({ action: "dismiss", message: null });
+    expect(DecideSighting.parse({ action: "reply", message: "Look." })).toEqual({ action: "reply", message: "Look." });
+    expect(DecideSighting.safeParse({ action: "reply", message: " " }).success).toBe(false);
+    expect(DecideSighting.safeParse({ action: "reply" }).success).toBe(false);
+    expect(DecideSighting.safeParse({ action: "scoping", message: "Look." }).success).toBe(false);
     expect(DecideSighting.safeParse({ action: "later" }).success).toBe(false);
+  });
+
+  it("fails a reply with a missing, null or blank message at the path message", () => {
+    for (const body of [{ action: "reply" }, { action: "reply", message: null }, { action: "reply", message: "  " }]) {
+      const result = DecideSighting.safeParse(body);
+      expect(result.success).toBe(false);
+      expect(result.error?.issues).toMatchObject([{ path: ["message"], message: "a reply needs a message" }]);
+    }
+  });
+
+  it("fails a reply with a message that is not a string with the type error of zod, not the missing message error", () => {
+    const result = DecideSighting.safeParse({ action: "reply", message: 5 });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues).toMatchObject([{ path: ["message"], code: "invalid_type", expected: "string" }]);
+    expect(result.error?.issues[0]?.message).not.toBe("a reply needs a message");
+  });
+
+  // Only the typecheck can fail this test. A reply with no message does not compile. A parsed reply has a string message.
+  it("types the message of a reply as a string, in the request and in the parsed body", () => {
+    // @ts-expect-error A reply needs a message.
+    const missing: DecideSighting = { action: "reply" };
+    // @ts-expect-error A reply needs a message.
+    const empty: DecideSighting = { action: "reply", message: null };
+    const parsed = DecideSighting.parse({ action: "reply", message: "Look." });
+    if (parsed.action === "reply") expectTypeOf(parsed.message).toEqualTypeOf<string>();
+    expect([missing, empty]).toHaveLength(2);
   });
 });
 

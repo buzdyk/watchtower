@@ -4,11 +4,11 @@ The names of Watch Tower. A change that adds or changes a name updates this tabl
 
 | Name | Meaning |
 | -- | -- |
-| Sighting | An issue on the Routing page of the inbox that waits for a decision. The user dismisses it or starts a watch from it. |
+| Sighting | An issue on the Routing page of the inbox that waits for a decision. The user replies to it or dismisses it. A reply starts a watch on the issue. |
 | Dashboard | The start page of the web app. It shows the number of open sightings and open questions, and links to each inbox page. |
-| Inbox | Three pages in the nav. Routing: the open sightings that wait for a decision. Questions: the open agent questions. Events: the feed of runs and questions. |
+| Inbox | Three pages in the nav. Routing: the open sightings that wait for a decision. Questions: the open agent questions. Events: the feed of runs, questions and pull requests. |
 | Hint | Jev's answer on an open sighting: dev or scoping, with P(dev). Dev only when P(dev) is 0.9 or more. Advice only: the user decides. |
-| Watch | All the work on one topic or ticket: messages, runs, extractions, an optional linked issue. The user marks it done. |
+| Watch | All the work on one topic or ticket: messages, runs, extractions, an optional linked issue, and its pull request: the PR that a run opens, or the open PR of the branch that a handoff or merge run takes. The user marks it done. |
 | Run | One agent conversation inside a watch, from the claim to its end and each resume after it. A watch can have several, for example a scoping run and then a dev run. Kind: scoping, implementation, review, handoff or merge (ADR 0013: merges `main` into the branch of the open PR). Status: queued, running, waiting (for an answer), interrupted (the runner stopped before the turn ended, and the runner resumes the run), done or failed. It holds the Agent SDK session ID and the last heartbeat. Questions, wakeups, drafts and reviews point to it. |
 | Messages | The messages of a watch, from the user and from its runs. The first tab of the watch page. ADRs before 0011 call them the chat. |
 | Chat | A watch without an issue, with write access to the primary checkout of the runner. A person leads it and marks it done. One chat at a time is open (ADR 0011). |

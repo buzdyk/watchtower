@@ -119,6 +119,13 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // issue store has no row for the key. 409 when the watch is done or has another issue, or when the
       // issue is closed or has a watch that is not done or an active run.
       link: (watchId: string, input: s.LinkWatch) => call("POST", `/watches/${id(watchId)}/issue`, s.Watch, input),
+      // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt. The same URL again keeps
+      // prOpenedAt.
+      setPr: (watchId: string, input: s.SetWatchPr) => call("POST", `/watches/${id(watchId)}/pr`, s.Watch, input),
+      // A new run in the watch. 409 when the watch is done or has an active run, and for an implementation
+      // run when the watch has no issue or its issue is not in Todo: it has not passed scoping.
+      startRun: (watchId: string, input: s.StartWatchRun) =>
+        call("POST", `/watches/${id(watchId)}/runs`, s.Run, input),
       // The chat of the watch: the messages of the user and of all its runs. Oldest first.
       messages: (watchId: string) => call("GET", `/watches/${id(watchId)}/messages`, z.array(s.Message)),
       // A user message. It resumes the latest run, now or when its agent gets an Agent SDK session.
@@ -214,6 +221,18 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // last report, and stamps the time.
       report: (input: s.ReportCheckout) => call("PUT", "/checkout", s.CheckoutState, input),
       get: () => call("GET", "/checkout", s.CheckoutState),
+    },
+    disk: {
+      // The runner reports its disks on a change, else once each minute. The API keeps only the last report,
+      // and stamps the time.
+      report: (input: s.ReportDisk) => call("PUT", "/disk", s.DiskState, input),
+      get: () => call("GET", "/disk", s.DiskState),
+    },
+    runner: {
+      // The runner reports the state of its claim when it starts and when the state changes. The API keeps
+      // only the last report, and stamps the time.
+      report: (input: s.ReportRunner) => call("PUT", "/runner", s.RunnerState, input),
+      get: () => call("GET", "/runner", s.RunnerState),
     },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.

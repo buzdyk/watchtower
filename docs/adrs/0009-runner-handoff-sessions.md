@@ -26,7 +26,8 @@ applies in a subagent.
 ## Decision
 
 - A run will have the kind `handoff`. The user will start it from the watch page, on a watch
-  whose issue has a branch with an open PR.
+  whose issue has a branch with an open PR. The open PR must be the PR of the watch. A watch
+  with no PR takes the open PR of the branch.
 - A handoff run will run in the worktree of the issue, on the branch of the PR. Its first
   message will be `/handoff-pr <PR number>`.
 - A handoff run will get the tools of an implementation run, and also `Agent` and `Skill`. The

@@ -8,17 +8,21 @@ import {
 import {
   ApiRequestError,
   type Client,
+  type DiskSpace,
   type EpicMember,
   type InProgressWatch,
   type MessageSubagent,
   type Question,
+  type ReportDisk,
   type Run,
   RunKind,
+  SCOPED_STATUS,
   UnreadableRunError,
   type Wakeup,
 } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, toReport } from "./checkout.ts";
+import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
 import { createHints } from "./hints.ts";
@@ -34,6 +38,7 @@ import {
   mergePrompt,
   prNumber,
   resumePrompt,
+  samePr,
   systemAppend,
   watchScopingPrompt,
   withUserMessage,
@@ -79,6 +84,15 @@ export type RunnerDeps = {
   checkout?: CheckoutPort;
   // The least time between two updates of the primary checkout. A run that starts there updates it first.
   checkoutMs?: number;
+  // Reads the free space of the disks before each claim, and before a poll resumes a run. Below its
+  // limit, the runner claims no run and resumes no run. Without it, the runner does not check the disks.
+  disk?: DiskPort;
+  // The most time between two reports of the disks to the API. A change of the low disks or of the read
+  // errors reports at once.
+  diskReportMs?: number;
+  // The wait after a claim stops on a run with no readable ID, before the runner claims again. Each stop in
+  // a row doubles the wait, up to CLAIM_RETRY_MAX_MS.
+  claimRetryMs?: number;
   // The least time between two checks for open PRs that are behind origin/<prBase>.
   mergeMs?: number;
   // The most merge runs that are active at a time, so that a busy base does not fill maxRuns. The
@@ -97,7 +111,7 @@ export type StartInput = {
   // A scoping run has no worktree and no branch.
   branch: string | null;
   worktree: string | null;
-  // The open PR that a handoff run works on.
+  // The open PR of the branch that a handoff or merge run works on. The start checked that it is the PR of the watch.
   prUrl?: string;
   // The commit of origin/<base> that a merge run merges.
   baseSha?: string;
@@ -105,6 +119,10 @@ export type StartInput = {
   // then its children.
   epic?: EpicMember[];
 };
+
+// A run as the runner works on it. A handoff or merge run that the runner just started has the PR that the
+// start checked. A resumed run has none: the turn checks the PR of the watch again.
+type Working = Run & { checkedPr?: string };
 
 // interrupted: the runner stopped before the turn ended. A runner-restarted wakeup resumes the run.
 export type Outcome = "done" | "waiting" | "interrupted" | "failed";
@@ -120,6 +138,9 @@ export const ACTIVITY_FLUSH_MS = 30_000;
 // an update, or alone when no blocker stops an update.
 const TURN_IN_CHECKOUT = "a turn runs in the checkout";
 
+// The longest wait before a claim after a stop.
+const CLAIM_RETRY_MAX_MS = 60 * 60_000;
+
 const SERVER = "watchtower";
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
 const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
@@ -129,7 +150,7 @@ const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"]
 const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",
-  Todo: "implementation",
+  [SCOPED_STATUS]: "implementation",
 };
 
 export function createRunner({
@@ -152,6 +173,9 @@ export function createRunner({
   fileGiveUpMs = 10 * 60_000,
   checkout,
   checkoutMs = 60_000,
+  disk,
+  diskReportMs = 60_000,
+  claimRetryMs = 60_000,
   mergeMs = 60_000,
   maxMergeRuns = 2,
   now = Date.now,
@@ -170,9 +194,13 @@ export function createRunner({
   const blocked = new Set<string>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();
-  // Set when a claimed run has no readable ID: the runner cannot fail it, so it stops claiming until a
-  // restart. Else each claim sets one more run running for good.
-  let claimStopped = false;
+  // Set when a claimed run has no readable ID: the runner cannot fail it, so it stops claiming. Else each claim
+  // sets one more run running for good. The cause can go away (a response cut off mid-body), so the runner
+  // claims again after a wait. delay: the wait of this stop. A readable run or no run clears it.
+  let claimStop: { reason: string; since: number; retryAt: number; delay: number } | null = null;
+  // The state of the claim that the API has, as JSON. Undefined before the first report that succeeded,
+  // so that the first claim of a new runner clears a stop of the last one.
+  let reportedClaim: string | undefined;
   // Run ID to the error of each claimed run that this runner cannot read and did not fail yet: the PATCH
   // failed. Nothing else ends such a run. The API does not claim a running run again, and interruptStale
   // skips a run with no heartbeat. Each claim tries the PATCH again.
@@ -200,6 +228,16 @@ export function createRunner({
   let checkoutStopped = false;
   // The reports of the updates to the API. A turn in the checkout does not wait for them.
   let reporting: Promise<void> | undefined;
+  // A check of the disks that runs. Calls that come while it runs share it.
+  let diskChecking: Promise<boolean> | undefined;
+  let lastDiskReportAt = -Infinity;
+  // The low disks and the read errors of the last report. A change logs once and reports at once.
+  let lastDiskState = "";
+  let lastDiskHeld = false;
+  let diskReporting: Promise<void> | undefined;
+  // The error of the last report that failed. A failed report sends again on each check, so the same error
+  // logs once.
+  let lastDiskReportError = "";
   let queueing: Promise<void> | undefined;
   let lastMergeCheckAt = -Infinity;
   let mergeStopped = false;
@@ -208,7 +246,8 @@ export function createRunner({
   // The branch of each issue that the merge check took from Linear. The branch of an issue does not change.
   const mergeBranches = new Map<string, string>();
   // The commits of origin/<branch> and origin/<prBase> of each issue whose branch had no open PR at the
-  // last check. GitHub gets no new question until one of the two commits moves.
+  // last check, or an open PR that is not the PR of the watch. GitHub gets no new question, and the log no
+  // new line, until one of the two commits moves.
   const noOpenPr = new Map<string, string>();
   // The fetches of the runner and the updates and checks of the checkout run one at a time, in one queue: the
   // worktrees share the refs of the repo, and two fetches at a time can fail on a ref lock.
@@ -222,10 +261,10 @@ export function createRunner({
     { kind, prompt, cwd, branch, worktree, prUrl, baseSha, epic }: StartInput,
   ): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
-      const set = { ...(prUrl ? { prUrl } : {}), ...(baseSha ? { baseSha } : {}) };
+      const set = baseSha ? { baseSha } : {};
       await client.runs.update(claimed.id, { worktree, branch, ...set });
       await client.runs.heartbeat(claimed.id);
-      const r: Run = { ...claimed, kind, worktree, branch, ...set };
+      const r: Working = { ...claimed, kind, worktree, branch, ...set, ...(prUrl ? { checkedPr: prUrl } : {}) };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
       return run(r, prompt, cwd);
     });
@@ -246,21 +285,18 @@ export function createRunner({
       }
       const issue = await linear.getIssue(r.issue);
       if (r.kind === "handoff") {
-        // The run works on the open PR of the branch, in the worktree of the issue. The issue stays in
-        // its status.
+        // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
         const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
-        const prUrl = await github.findOpenPr({ cwd, branch: issue.branch });
-        if (!prUrl) throw new Error(`${issue.branch} has no open PR.`);
+        const prUrl = await watchPr(r.watchId, cwd, issue.branch);
         const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
         await startRun(r, { kind: "handoff", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl });
         return;
       }
       if (r.kind === "merge") {
-        // The run merges the base into the open PR of the branch, in the worktree of the issue (ADR 0013).
+        // The run merges the base into the PR of the watch, in the worktree of the issue (ADR 0013).
         // The agent has no token, so the runner fetches the base for it. The issue stays in its status.
         const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
-        const prUrl = await github.findOpenPr({ cwd, branch: issue.branch });
-        if (!prUrl) throw new Error(`${issue.branch} has no open PR.`);
+        const prUrl = await watchPr(r.watchId, cwd, issue.branch);
         await fetchOrigin(cwd);
         // The runner queues no second merge run on this commit.
         const baseSha = (await github.head({ cwd, ref: `origin/${prBase}` })) ?? undefined;
@@ -308,7 +344,10 @@ export function createRunner({
 
   async function claim(): Promise<void> {
     await failUnfailed();
-    while (!claimStopped && working.size < maxRuns) {
+    await reportClaim();
+    if (await diskHeld()) return;
+    if (claimStop && now() < claimStop.retryAt) return;
+    while (working.size < maxRuns) {
       let r: Run | null;
       try {
         r = await client.runs.claim();
@@ -316,6 +355,11 @@ export function createRunner({
         if (!(err instanceof UnreadableRunError)) throw err;
         await unreadable(err);
         return;
+      }
+      if (claimStop) {
+        log("claim: the claim gave a readable run or no run. The runner claims runs again.");
+        claimStop = null;
+        await reportClaim();
       }
       if (!r) return;
       const key = r.issue ?? r.watchId;
@@ -341,8 +385,11 @@ export function createRunner({
   // it does not block its watch and its issue. The next tick claims again.
   async function unreadable(err: UnreadableRunError): Promise<void> {
     if (err.runId === null) {
-      claimStopped = true;
-      log(`claim: ${err.message} The runner stops claiming runs until a restart.`);
+      const delay = claimStop ? Math.min(claimStop.delay * 2, CLAIM_RETRY_MAX_MS) : claimRetryMs;
+      const at = now();
+      claimStop = { reason: brief(unparsed(err)), since: claimStop?.since ?? at, retryAt: at + delay, delay };
+      log(`claim: ${claimStop.reason}. The runner stops claiming runs until ${new Date(claimStop.retryAt).toISOString()}.`);
+      await reportClaim();
       return;
     }
     const raw = err.raw as { kind?: unknown };
@@ -353,6 +400,24 @@ export function createRunner({
     log(`claim: ${err.message}`);
     unfailed.set(err.runId, error);
     await failUnfailed();
+  }
+
+  // Tells the API the state of the claim, when the API does not have it yet. A failed report logs, and the
+  // next claim tries again.
+  async function reportClaim(): Promise<void> {
+    const claimStopReport = claimStop && {
+      reason: claimStop.reason,
+      since: new Date(claimStop.since).toISOString(),
+      retryAt: new Date(claimStop.retryAt).toISOString(),
+    };
+    const json = JSON.stringify(claimStopReport);
+    if (json === reportedClaim) return;
+    try {
+      await client.runner.report({ claimStop: claimStopReport });
+      reportedClaim = json;
+    } catch (err) {
+      log(`claim: the runner cannot report the state of its claim. The next claim tries again: ${err}`);
+    }
   }
 
   // Fails each unreadable run in unfailed. A run stays there until its PATCH succeeds or answers 404. A
@@ -379,7 +444,7 @@ export function createRunner({
     if (r.kind !== "implementation" && r.kind !== "handoff" && r.kind !== "merge") return undefined;
     if (!r.branch || !r.worktree) return undefined;
     return {
-      run: { id: r.id, branch: r.branch, worktree: r.worktree },
+      run: { id: r.id, watchId: r.watchId, branch: r.branch, worktree: r.worktree },
       linear,
       github,
       base: prBase,
@@ -606,7 +671,7 @@ export function createRunner({
   // A turn of the agent, then the run ends done or failed, or waits. A run that asked a question is
   // waiting already: the API set it.
   async function run(
-    r: Run,
+    r: Working,
     prompt: string,
     cwd: string,
     resumeId?: string | null,
@@ -634,7 +699,7 @@ export function createRunner({
   }
 
   async function turn(
-    r: Run,
+    r: Working,
     prompt: string,
     cwd: string,
     resumeId?: string | null,
@@ -651,7 +716,8 @@ export function createRunner({
     const scoping = r.kind === "scoping";
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013).
     const onPr = r.kind === "handoff" || r.kind === "merge";
-    const handoff = onPr && r.prUrl ? { prUrl: r.prUrl, pr: prNumber(r.prUrl), merge: r.kind === "merge" } : undefined;
+    const pr = onPr ? await runPr(r, cwd) : undefined;
+    const handoff = pr && "url" in pr ? { prUrl: pr.url, pr: prNumber(pr.url), merge: r.kind === "merge" } : undefined;
     const abortController = new AbortController();
     controllers.add(abortController);
     const stopAfterQuestion: HookCallback = async () =>
@@ -695,7 +761,7 @@ export function createRunner({
 
     let sdkSessionId = r.sdkSessionId;
     let error: string | null = null;
-    // True when the agent did not start: the handoff run has no open PR.
+    // True when the agent did not start: the handoff or merge run has no PR to work on.
     let notStarted = false;
     // A turn in the primary checkout waits for an update that runs, and no update starts during the turn.
     const inCheckout = cwd === worktrees.root;
@@ -704,13 +770,10 @@ export function createRunner({
     let stopped = false;
     try {
       if (inCheckout) await updating;
-      if (onPr) {
-        const missing = await handoffPrMissing(r, cwd, Boolean(resumeId));
-        if (missing) {
-          // The agent does not start. The ack ends the wakeup, so the run does not resume again.
-          await onStart?.();
-          throw new TurnError(missing);
-        }
+      if (pr && "error" in pr) {
+        // The agent does not start. The ack ends the wakeup, so the run does not resume again.
+        await onStart?.();
+        throw new TurnError(pr.error);
       }
       // A handoff run and a merge run write to their worktree as an implementation run does.
       const implementing = r.kind === "implementation" || onPr;
@@ -876,20 +939,32 @@ export function createRunner({
     );
   }
 
-  // Null when the handoff run can start its agent: it has a PR, and on a resume the PR is still the open
-  // PR of the branch. Else the reason that the run fails.
-  async function handoffPrMissing(r: Run, cwd: string, resuming: boolean): Promise<string | null> {
-    if (!r.prUrl || !r.branch) return "A handoff run has no PR.";
-    if (!resuming) return null;
-    let open: string | null;
-    try {
-      open = await github.findOpenPr({ cwd, branch: r.branch });
-    } catch (err) {
-      return message(err);
+  // The open PR of the branch, when it is the PR of the watch. A watch with no PR takes the open PR of the
+  // branch, for example a PR that a user opened. Throws when the branch has no open PR, or another one.
+  // After a rename or a move of the repo, gh gives the PR a new URL. The run works on that URL, and the watch
+  // keeps its URL and the time of the open: GitHub redirects the old URL.
+  async function watchPr(watchId: string, cwd: string, branch: string): Promise<string> {
+    const open = await github.findOpenPr({ cwd, branch });
+    if (!open) throw new Error(`${branch} has no open PR.`);
+    const { prUrl } = await client.watches.get(watchId);
+    if (!prUrl) {
+      await client.watches.setPr(watchId, { prUrl: open });
+      return open;
     }
-    if (!open) return `${r.branch} has no open PR.`;
-    if (open !== r.prUrl) return `The open PR of ${r.branch} changed from ${r.prUrl} to ${open}. Start a new handoff run.`;
-    return null;
+    if (!samePr(open, prUrl)) throw new Error(`The open PR of ${branch} changed from ${prUrl} to ${open}.`);
+    return open;
+  }
+
+  // The PR that a handoff or merge run works on in this turn: the PR that the start checked, or on a resume
+  // the PR of the watch, checked again. Else the reason that the run fails.
+  async function runPr(r: Working, cwd: string): Promise<{ url: string } | { error: string }> {
+    if (r.checkedPr) return { url: r.checkedPr };
+    if (!r.branch) return { error: `A ${r.kind} run has no branch.` };
+    try {
+      return { url: await watchPr(r.watchId, cwd, r.branch) };
+    } catch (err) {
+      return { error: message(err) };
+    }
   }
 
   // Null when the run has a PR. Else the error of the last open_pr call, or that the agent ended without a PR.
@@ -926,6 +1001,8 @@ export function createRunner({
     // the stop cut, and a later wakeup then resumes the run. Else a chat turn ends the run, and the restart
     // turn then resumes a run that has no work to continue.
     const restarted = (w: Wakeup) => w.reason === "runner-restarted";
+    // A full disk holds the agent turns. A publish and a filing write only to Linear, so they go on.
+    const held = pending.some((w) => w.reason !== "scoping-complete" && w.reason !== "file-extraction") && (await diskHeld());
     for (const wakeup of [...pending.filter(restarted), ...pending.filter((w) => !restarted(w))]) {
       if (wakeup.reason === "scoping-complete") {
         // No agent turn and no publish of the run at the same time.
@@ -942,7 +1019,7 @@ export function createRunner({
         filing.set(wakeup.id, task);
         continue;
       }
-      if (active.has(wakeup.runId)) continue;
+      if (held || active.has(wakeup.runId)) continue;
       exclusive(wakeup.runId, () => resume(wakeup)).catch((err) => log(`resume ${wakeup.runId}: ${err}`));
     }
     await interruptStale().catch((err) => log(`heartbeat check: ${err}`));
@@ -1059,6 +1136,69 @@ export function createRunner({
     reporting = next;
   }
 
+  // True when a disk has less free space than the limit: then the runner starts no agent turn, and the
+  // wakeups stay pending until the disk has space again. A run that runs goes on. A disk that the runner
+  // cannot read holds nothing, and the web app shows its error.
+  function diskHeld(): Promise<boolean> {
+    if (!disk) return Promise.resolve(false);
+    diskChecking ??= checkDisk(disk).finally(() => (diskChecking = undefined));
+    return diskChecking;
+  }
+
+  async function checkDisk(port: DiskPort): Promise<boolean> {
+    let disks: DiskSpace[];
+    try {
+      disks = await port.check();
+    } catch (err) {
+      log(`disk: ${err}`);
+      return false;
+    }
+    const low = lowDisks(disks, port.minFree);
+    const held = low.length > 0;
+    const errors = disks.filter((d) => d.error !== null).map((d) => `cannot read ${d.path}: ${d.error}`);
+    // The free space changes on each check, so a line logs when the hold, the low disks or the errors change.
+    const state = JSON.stringify([low.map((d) => d.path), errors]);
+    if (state !== lastDiskState) {
+      if (held) {
+        const each = low.map((d) => `${d.path} has ${formatGib(d.free!)} free`).join(", ");
+        log(`disk: ${each}, less than ${formatGib(port.minFree)}. The runner claims no run and resumes no run until the disk has space.`);
+      } else if (lastDiskHeld) {
+        log("disk: no disk is below the limit. Runs start again.");
+      }
+      for (const e of errors) log(`disk: ${e}`);
+    }
+    lastDiskHeld = held;
+    if (state !== lastDiskState || now() - lastDiskReportAt >= diskReportMs) {
+      lastDiskState = state;
+      lastDiskReportAt = now();
+      reportDisk({ minFree: port.minFree, disks, held }, state);
+    }
+    return held;
+  }
+
+  // The web app shows the last report. The reports go one after the other, so the API keeps the newest.
+  // When a report fails and no later check changed the state, the next check reports again, so that the
+  // web app does not show an old hold for diskReportMs. The state stays, so the next check logs nothing again.
+  function reportDisk(report: ReportDisk, state: string): void {
+    const next: Promise<void> = (diskReporting ?? Promise.resolve())
+      .then(() => client.disk.report(report))
+      .then(
+        () => {
+          lastDiskReportError = "";
+        },
+        (err) => {
+          const error = String(err);
+          if (error !== lastDiskReportError) log(`disk: report failed: ${error}`);
+          lastDiskReportError = error;
+          if (lastDiskState === state) lastDiskReportAt = -Infinity;
+        },
+      )
+      .finally(() => {
+        if (diskReporting === next) diskReporting = undefined;
+      });
+    diskReporting = next;
+  }
+
   function fetchOrigin(cwd: string): Promise<void> {
     const next = fetching.then(() => github.fetch({ cwd }));
     fetching = next.catch(() => {});
@@ -1076,8 +1216,8 @@ export function createRunner({
     return queueing;
   }
 
-  // A watch gets a merge run when it is not done, has an issue, has no active run, and the open PR of its
-  // branch is behind origin/<prBase>. No merge run of the watch may have the commit of origin/<prBase>
+  // A watch gets a merge run when it is not done, has an issue, has no active run, and its PR is the open PR
+  // of its branch and is behind origin/<prBase>. No merge run of the watch may have the commit of origin/<prBase>
   // already: a failed merge run does not run again until the base moves. A watch with an active run gets
   // its merge run on a later check, after the run ends.
   async function checkMerges(): Promise<void> {
@@ -1124,7 +1264,10 @@ export function createRunner({
     if (noOpenPr.get(issue) === commits) return false;
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
-    if (!(await github.findOpenPr({ cwd: root, branch }))) {
+    // A merge run works on the PR of the watch. Another open PR of the branch fails the run at its start.
+    const open = await github.findOpenPr({ cwd: root, branch });
+    if (!open || !w.prUrl || !samePr(open, w.prUrl)) {
+      if (open) log(`merge check ${issue}: the open PR of ${branch} is ${open}, not the PR of the watch ${w.prUrl}`);
       noOpenPr.set(issue, commits);
       return false;
     }
@@ -1164,8 +1307,8 @@ export function createRunner({
     for (const controller of controllers) controller.abort();
     syncStop.abort();
     hintStop.abort();
-    await Promise.all([idle(), syncing, hinting, updating, checking, queueing]);
-    await reporting;
+    await Promise.all([idle(), syncing, hinting, updating, checking, queueing, diskChecking]);
+    await Promise.all([reporting, diskReporting]);
   }
 
   return { startRun, poll, claim, serve, idle, stop, updateCheckout, queueMerges };
@@ -1222,6 +1365,14 @@ function message(err: unknown): string {
 }
 
 const BRIEF_MAX = 500;
+
+// The parse error of the claimed run on one line, for example "id: Invalid input: expected string". The
+// client gives a null raw for a body that it cannot read, so the parse error "received null" is not the cause.
+function unparsed(err: UnreadableRunError): string {
+  if (err.raw === null) return "The claim response has no readable JSON body: it is cut off, not JSON, or null";
+  const issues = err.parseError.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message));
+  return `The claimed run ${err.runId ?? "without an ID"} does not parse: ${issues.join("; ")}`;
+}
 
 // The first line of the text that is not blank, with a maximum of BRIEF_MAX characters. A 5xx page
 // from a proxy can put a long HTML body into the error. The card and the status element show the

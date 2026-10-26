@@ -4,6 +4,7 @@ import type {
   ActivityKind,
   ActivityStatus,
   CheckoutUpdateStatus,
+  DiskSpace,
   DraftAction,
   EpicMember,
   ExtractionStatus,
@@ -136,6 +137,9 @@ export const watches = sqliteTable(
     createdAt: text("created_at").notNull(),
     // Set when the user marks the watch done.
     doneAt: text("done_at"),
+    // The pull request of the watch, and when the watch got it.
+    prUrl: text("pr_url"),
+    prOpenedAt: text("pr_opened_at"),
   },
   (t) => [index("watches_issue_idx").on(t.issue)],
 );
@@ -154,6 +158,7 @@ export const runs = sqliteTable(
     status: text("status").$type<RunStatus>().notNull(),
     worktree: text("worktree"),
     branch: text("branch"),
+    // The PR that open_pr of the run opened. The watch holds the PR that the pages show.
     prUrl: text("pr_url"),
     // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
     // the run, and again when the run starts.
@@ -325,6 +330,25 @@ export const checkoutReport = sqliteTable("checkout_report", {
   commit: text("commit"),
   behind: integer("behind"),
   reason: text("reason"),
+  reportedAt: text("reported_at").notNull(),
+});
+
+// The last check of the disks of the runner, in one row, as the checkout report.
+export const diskReport = sqliteTable("disk_report", {
+  id: integer("id").primaryKey(),
+  minFree: integer("min_free").notNull(),
+  disks: text("disks", { mode: "json" }).$type<DiskSpace[]>().notNull(),
+  held: integer("held", { mode: "boolean" }).notNull(),
+  reportedAt: text("reported_at").notNull(),
+});
+
+// One row: the last report of the state of the claim of the runner. No row before the first report. The
+// three claim columns are all null when the runner claims runs.
+export const runnerReport = sqliteTable("runner_report", {
+  id: integer("id").primaryKey(),
+  claimStopReason: text("claim_stop_reason"),
+  claimStopSince: text("claim_stop_since"),
+  claimRetryAt: text("claim_retry_at"),
   reportedAt: text("reported_at").notNull(),
 });
 
