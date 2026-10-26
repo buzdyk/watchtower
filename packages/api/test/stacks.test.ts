@@ -264,6 +264,25 @@ describe("run stacks", () => {
       expect((await client.runs.stacks()).map((r) => r.id)).toEqual([newer.id]);
     });
 
+    // Two runs with the same createdAt: the run that the api stored last is the newest.
+    it("lists the stack once when two runs of the worktree have the same createdAt", async () => {
+      const { client } = setup();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-10-26T10:00:00.000Z"));
+      try {
+        const older = await worktreeRun(client);
+        await client.runs.putStack(older.id, report());
+        const newer = await nextRun(client, older);
+        expect(newer.createdAt).toBe(older.createdAt);
+        await client.runs.putStack(newer.id, report());
+        await endWatch(client, newer);
+
+        expect((await client.runs.stacks()).map((r) => r.id)).toEqual([newer.id]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("leaves out the stack when a watch in progress has the newest run", async () => {
       const { client } = setup();
       const old = await worktreeRun(client);
