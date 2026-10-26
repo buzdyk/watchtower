@@ -213,6 +213,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           questionLink={(questionId) => `#${id}-question-${questionId}`}
           onShowQuestion={showQuestion}
           extractions={extractions.data ?? null}
+          extractionsFailed={Boolean(extractions.error)}
           extractionsTab={`#${id}-extractions`}
           onShowExtractions={() => selectTab("extractions")}
           onChange={changeWatch}
@@ -422,6 +423,8 @@ type MarkDoneProps = {
   onShowQuestion: (questionId: string) => void;
   // Null until a load gives the extractions: while the first load is in flight, and after failed loads.
   extractions: Extraction[] | null;
+  // True when the last load of the extractions failed.
+  extractionsFailed: boolean;
   extractionsTab: string;
   onShowExtractions: () => void;
   onChange: (watch: Watch) => void;
@@ -444,6 +447,7 @@ function MarkDone({
   questionLink,
   onShowQuestion,
   extractions,
+  extractionsFailed,
   extractionsTab,
   onShowExtractions,
   onChange,
@@ -587,6 +591,7 @@ function MarkDone({
           <span id={`${id}-reasons`}>
             Mark done waits for {list(waits)}.
             {cannotStart && ` This page cannot start a ${latest?.kind} run again.`}
+            {extractions === null && extractionsFailed && " The last load of the extractions failed."}
           </span>
           {openQuestion && (
             <>

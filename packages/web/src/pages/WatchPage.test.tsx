@@ -1478,7 +1478,9 @@ describe("mark a watch done", () => {
   it("disables the button and tells why when the extractions do not load", async () => {
     page({ extractions: () => Promise.reject(new Error("HTTP 500")) });
     await waitFor(() =>
-      expect(markDone()).toHaveAccessibleDescription("Mark done waits for the extractions to load."),
+      expect(markDone()).toHaveAccessibleDescription(
+        "Mark done waits for the extractions to load. The last load of the extractions failed.",
+      ),
     );
     expect(markDone()).toBeDisabled();
   });
