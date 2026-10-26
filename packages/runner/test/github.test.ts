@@ -26,10 +26,24 @@ describe("createGitHub", () => {
     expect(exec).toHaveBeenCalledWith("git", ["push", "-u", "origin", "greg/wt-12"], { cwd: "/wt", env });
   });
 
-  it("fetches origin with git and the runner env", async () => {
+  it("fetches origin with git and the runner env, with no password prompt and a timeout", async () => {
     const { exec, github } = setup(new Error("none"));
     await github.fetch({ cwd: "/wt" });
-    expect(exec).toHaveBeenCalledWith("git", ["fetch", "--quiet", "origin"], { cwd: "/wt", env });
+    expect(exec).toHaveBeenCalledWith("git", ["fetch", "--quiet", "origin"], {
+      cwd: "/wt",
+      env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+      timeout: 60_000,
+    });
+  });
+
+  it("says that a fetch timed out when it hits the timeout", async () => {
+    const { exec, github } = setup(new Error("none"));
+    exec.mockRejectedValueOnce(Object.assign(new Error("Command failed: git fetch --quiet origin"), {
+      stderr: "",
+      killed: true,
+      signal: "SIGTERM",
+    }));
+    await expect(github.fetch({ cwd: "/wt" })).rejects.toThrow("git fetch timed out after 60 s");
   });
 
   it("opens a draft PR when the branch has none", async () => {
@@ -58,6 +72,25 @@ describe("createGitHub", () => {
     expect(await github.uncommitted({ cwd: "/wt" })).toEqual([" M src/a.ts", "?? b.ts"]);
     expect(await github.ahead({ cwd: "/wt", base: "main" })).toBe(3);
     expect(exec).toHaveBeenCalledWith("git", ["rev-list", "--count", "origin/main..HEAD"], { cwd: "/wt", env });
+  });
+
+  it("reads the commit of a ref, and null when git has no such ref", async () => {
+    const sha = "a".repeat(40);
+    const { exec, github } = setup(new Error("none"));
+    exec.mockResolvedValueOnce({ stdout: `${sha}\n`, stderr: "" });
+    expect(await github.head({ cwd: "/repo", ref: "origin/main" })).toBe(sha);
+    expect(exec).toHaveBeenCalledWith("git", ["rev-parse", "--verify", "--quiet", "origin/main^{commit}"], { cwd: "/repo", env });
+    // --quiet: exit code 1 and no stderr for a ref that does not exist.
+    exec.mockRejectedValueOnce(Object.assign(new Error("Command failed"), { code: 1, stderr: "" }));
+    expect(await github.head({ cwd: "/repo", ref: "origin/gone" })).toBeNull();
+    exec.mockRejectedValueOnce(Object.assign(new Error("Command failed"), { code: 128, stderr: "fatal: not a git repository\n" }));
+    await expect(github.head({ cwd: "/repo", ref: "origin/main" })).rejects.toThrow("git rev-parse failed: fatal: not a git repository");
+  });
+
+  it("counts the commits of origin/<base> that origin/<branch> does not have", async () => {
+    const { exec, github } = setup(new Error("none"));
+    expect(await github.behind({ cwd: "/repo", branch: "greg/wt-12", base: "main" })).toBe(3);
+    expect(exec).toHaveBeenCalledWith("git", ["rev-list", "--count", "origin/greg/wt-12..origin/main"], { cwd: "/repo", env });
   });
 
   it("finds the open PR of the branch, and null for a closed PR or none", async () => {
