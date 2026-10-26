@@ -672,7 +672,8 @@ export const DraftDoc = z.object({
   publishedAt: Timestamp.nullable(),
   // The markdown before the first save of the current turn. Null for a new doc.
   previous: z.string().nullable(),
-  // From the epic member. Null for "create". The publish checks it for drift (WT-77).
+  // From the epic member, or the updatedAt after a write of the publish when that is later. Null for
+  // "create". The publish checks it for drift (WT-77).
   linearUpdatedAt: Timestamp.nullable(),
 });
 
