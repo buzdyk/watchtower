@@ -115,6 +115,12 @@ if git remote get-url origin >/dev/null 2>&1; then
 fi
 
 if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
+  echo "==> $WT on the local branch $BRANCH"
+  # git worktree add first: it refuses a branch that another worktree uses, also in a rebase,
+  # where git worktree list shows that worktree as detached. Then no other worktree has the
+  # branch that the fast-forward moves.
+  git worktree add "$WT" "$BRANCH"
+  added=1
   # After a prune, the local branch can be behind origin. A session on old commits makes a
   # push that is not a fast-forward.
   if git show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
@@ -123,15 +129,12 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
     if [[ "$local_tip" == "$remote_tip" ]] || git merge-base --is-ancestor "$remote_tip" "$local_tip"; then
       :
     elif git merge-base --is-ancestor "$local_tip" "$remote_tip"; then
-      git update-ref -m "scripts/worktree: fast-forward to origin/$BRANCH" \
-        "refs/heads/$BRANCH" "$remote_tip" "$local_tip"
+      git -C "$WT" merge --ff-only --quiet "refs/remotes/origin/$BRANCH"
       echo "    fast-forwarded $BRANCH to origin/$BRANCH"
     else
       echo "WARN: $BRANCH and origin/$BRANCH have diverged; the worktree uses the local branch." >&2
     fi
   fi
-  echo "==> $WT on the local branch $BRANCH"
-  git worktree add "$WT" "$BRANCH"
 elif git show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
   echo "==> $WT on the branch $BRANCH from origin/$BRANCH"
   git worktree add --track -b "$BRANCH" "$WT" "origin/$BRANCH"

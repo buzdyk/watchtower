@@ -166,6 +166,26 @@ check "a branch in a locked worktree that is missing: exit 1, a message, no WORK
   '[ $rc -ne 0 ] && [[ $out == *"checked out in $tmp/lk-gone, a locked worktree that is missing"* ]] && [[ $out != *WORKTREE=* ]] && [ ! -e "$repo/.worktrees/locked-gone" ]'
 git -C "$repo" worktree unlock "$tmp/lk-gone"
 git -C "$repo" worktree prune
+# A branch behind origin, in a rebase in a worktree under .worktrees/: git worktree list shows
+# that worktree as detached. The script fails, and does not move the branch under the rebase.
+wr="$repo/.worktrees/rebasing"
+git -C "$repo" worktree add -q -b mid-rebase "$wr" main
+git -C "$wr" switch -q -c onto-side
+echo side >"$wr/c.txt"; git -C "$wr" add c.txt; git -C "$wr" commit -qm side
+git -C "$wr" switch -q mid-rebase
+echo mine >"$wr/c.txt"; git -C "$wr" add c.txt; git -C "$wr" commit -qm mine
+git -C "$wr" push -q origin mid-rebase 2>/dev/null
+git -C "$tmp/up" fetch -q origin
+git -C "$tmp/up" checkout -q -B mid-rebase origin/mid-rebase
+git -C "$tmp/up" commit -q --allow-empty -m "mid-rebase on origin"
+git -C "$tmp/up" push -q origin mid-rebase 2>/dev/null
+mine_tip=$(git -C "$repo" rev-parse mid-rebase)
+git -C "$wr" rebase onto-side >/dev/null 2>&1
+out=$(cd "$repo" && NAME=wt-13 BRANCH=mid-rebase make --no-print-directory worktree 2>&1); rc=$?
+check "a branch in a rebase in another worktree: exit 1, the branch does not move" \
+  '[ $rc -ne 0 ] && [ "$(git -C "$repo" rev-parse mid-rebase)" = "$mine_tip" ] && [[ $out == *"already used by worktree"* ]] && [ ! -e "$repo/.worktrees/wt-13" ]'
+git -C "$wr" rebase --abort
+git -C "$repo" worktree remove --force "$wr"
 
 # A branch on origin only: git makes a tracking branch.
 git clone -q "$tmp/origin.git" "$tmp/other" 2>/dev/null
