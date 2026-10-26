@@ -69,6 +69,26 @@ describe("listBlockings", () => {
     });
   });
 
+  it("gives a completed blocker with no state an empty status and its completedAt", async () => {
+    const completed = { ...blocker, completedAt: "2026-10-04T00:00:00.000Z", canceledAt: null, state: null };
+    stubFetch(relations([{ type: "blocks", issue: completed, relatedIssue: blocked }]));
+
+    const res = await createLinear("lin_api_test").listBlockings({ teams: ["WT"], after: null });
+
+    expect(res.blockings).toEqual([{ issue: "WT-5", blocker: { key: "OPS-7", status: "", closedAt: "2026-10-04T00:00:00.000Z" } }]);
+  });
+
+  it("drops a relation to a deleted issue or to no issue", async () => {
+    stubFetch(
+      relations([
+        { type: "blocks", issue: blocker, relatedIssue: { ...blocked, trashed: true } },
+        { type: "blocks", issue: blocker, relatedIssue: null },
+      ]),
+    );
+
+    expect((await createLinear("lin_api_test").listBlockings({ teams: ["WT"], after: null })).blockings).toEqual([]);
+  });
+
   it("gives no next page after the last one", async () => {
     stubFetch(relations([], { hasNextPage: false, endCursor: "c2" }));
     expect(await createLinear("lin_api_test").listBlockings({ teams: ["WT"], after: null })).toEqual({ blockings: [], next: null });
