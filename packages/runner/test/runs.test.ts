@@ -2176,18 +2176,35 @@ describe("the primary checkout", () => {
     const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
     const mergeRun = run({ id: "r2", kind: "merge" });
 
-    // A checkout fetch that settles only when the test lets it go.
+    const failure = "checkout: Error: git fetch failed: cannot lock ref";
+
+    // A checkout fetch that settles only when the test lets it go. It records its end before the error.
     function held() {
       let release!: () => void;
       const gate = new Promise<void>((r) => (release = r));
-      const settle = async () => {
-        await gate;
-        if (fail) throw new Error("git fetch failed: cannot lock ref");
+      const fetch = {
+        release,
+        ended: false,
+        settle: async () => {
+          await gate;
+          fetch.ended = true;
+          if (fail) throw new Error("git fetch failed: cannot lock ref");
+        },
       };
-      return { release, settle };
+      return fetch;
     }
 
-    // The merge run asks for the open PR just before its fetch. The fetch waits for the end of the macrotask.
+    // Each fetch of the merge run records if the checkout fetch has ended at its start.
+    function recordFetches(s: ReturnType<typeof setup>, fetch: ReturnType<typeof held>) {
+      const ended: boolean[] = [];
+      s.github.fetch.mockImplementation(async () => {
+        ended.push(fetch.ended);
+      });
+      return ended;
+    }
+
+    // The merge run asks for the open PR just before its fetch. After settled(), a fetch that does not wait in the
+    // queue has started.
     async function expectNoFetch(s: ReturnType<typeof setup>, agents: number) {
       await vi.waitFor(() => expect(s.github.findOpenPr).toHaveBeenCalled());
       await settled();
@@ -2201,8 +2218,10 @@ describe("the primary checkout", () => {
         await fetch.settle();
         return { status: "current", commit: "3333333cccc" };
       });
-      const s = setup({ queue: [mergeRun], found: issue({ status: "In Review" }), checkout });
+      const log = vi.fn();
+      const s = setup({ queue: [mergeRun], found: issue({ status: "In Review" }), checkout, log });
       s.fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+      const ended = recordFetches(s, fetch);
       const update = s.runner.updateCheckout(true);
       await s.runner.claim();
       await expectNoFetch(s, 0);
@@ -2211,7 +2230,8 @@ describe("the primary checkout", () => {
       await s.runner.idle();
       expect(checkout.update).toHaveBeenCalledTimes(1);
       expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo/.worktrees/wt-12" }]]);
-      expect(checkout.update.mock.invocationCallOrder[0]).toBeLessThan(s.github.fetch.mock.invocationCallOrder[0]!);
+      expect(ended).toEqual([true]);
+      expect(log.mock.calls.filter(([m]) => m === failure)).toHaveLength(fail ? 1 : 0);
       expect(s.calls).toHaveLength(1);
       expect(s.calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     });
@@ -2225,9 +2245,11 @@ describe("the primary checkout", () => {
       });
       const gate = deferred();
       const started = deferred();
+      const log = vi.fn();
       const s = setup({
         found: scoping,
         checkout,
+        log,
         maxRuns: 2,
         queue: [run({ id: "r1", issue: "WT-1" })],
         script: async function* ({ options }) {
@@ -2241,6 +2263,7 @@ describe("the primary checkout", () => {
         },
       });
       s.fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+      const ended = recordFetches(s, fetch);
       await s.runner.claim();
       await started.promise;
       // The turn runs in the checkout: the update of the checkout is a check.
@@ -2252,7 +2275,8 @@ describe("the primary checkout", () => {
       fetch.release();
       await vi.waitFor(() => expect(s.calls).toHaveLength(2));
       expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo/.worktrees/wt-12" }]]);
-      expect(checkout.check.mock.invocationCallOrder[0]).toBeLessThan(s.github.fetch.mock.invocationCallOrder[0]!);
+      expect(ended).toEqual([true]);
+      expect(log.mock.calls.filter(([m]) => m === failure)).toHaveLength(fail ? 1 : 0);
       expect(s.calls[1]!.options.cwd).toBe("/repo/.worktrees/wt-12");
       gate.resolve();
       await s.runner.stop();
