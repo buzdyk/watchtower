@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ApiRequestError, CreateWatch, type StartedWatch } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, CreateWatch, type StartedWatch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 
 // The parent holds the prompt, "sending" and the error of the API, so that they can outlive the form.
@@ -14,6 +14,9 @@ type Props = {
 };
 
 type Errors = { prompt?: string; issue?: string };
+
+// A start that the API does not answer in this time stops, so that "Starting…" does not stay until a reload.
+export const START_TIMEOUT_MS = 30_000;
 
 // Starts a watch with a scoping run. The issue key is optional, under "Advanced ›".
 export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChange, error, onErrorChange, onStarted }: Props) {
@@ -45,13 +48,19 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
     setErrors({});
     onSendingChange(true);
     try {
-      const started = await client.watches.create({ prompt: parsed.data.prompt, issue: parsed.data.issue });
+      const started = await client.watches.create(
+        { prompt: parsed.data.prompt, issue: parsed.data.issue },
+        { timeoutMs: START_TIMEOUT_MS },
+      );
       onPromptChange("");
       setKey("");
       onStarted(started);
     } catch (err) {
       const found = err instanceof ApiRequestError && err.status === 400 ? fieldErrors(err.body?.issues ?? []) : {};
       if (found.prompt || found.issue) setErrors(found);
+      // The API can still have started the watch after the timeout.
+      else if (err instanceof ApiTimeoutError)
+        onErrorChange(`${err.message}. The API can still have started the watch: look in Watches before you start it again.`);
       else onErrorChange(err instanceof Error ? err.message : String(err));
     } finally {
       onSendingChange(false);

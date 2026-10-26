@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow } from "@watchtower/contract";
 import { inProgressWatch, issue, run, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
@@ -50,7 +50,7 @@ describe("start form", () => {
     await user.type(promptBox(), "Look into the logs");
     await user.click(start());
 
-    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Look into the logs", issue: null });
+    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Look into the logs", issue: null }, { timeoutMs: 30_000 });
     expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
     expect(client.watches.get).toHaveBeenCalledWith("w9");
   });
@@ -65,7 +65,7 @@ describe("start form", () => {
     await user.type(keyField(), "  wt-40 ");
     await user.click(start());
 
-    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "", issue: "WT-40" });
+    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "", issue: "WT-40" }, { timeoutMs: 30_000 });
     expect(await screen.findByRole("heading", { level: 1, name: "WT-40" })).toBeInTheDocument();
   });
 
@@ -79,7 +79,7 @@ describe("start form", () => {
     await user.click(advanced());
     await user.type(keyField(), "WT-40");
     await user.click(start());
-    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Keep it small", issue: "WT-40" });
+    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Keep it small", issue: "WT-40" }, { timeoutMs: 30_000 });
   });
 
   it("shows an error on the prompt box without a prompt and an issue key, and sends nothing", async () => {
@@ -137,7 +137,7 @@ describe("start form", () => {
     await user.click(advanced());
     await user.type(promptBox(), "Look into the logs");
     await user.click(start());
-    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Look into the logs", issue: null });
+    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Look into the logs", issue: null }, { timeoutMs: 30_000 });
   });
 
   it("shows the API message on a 409 and keeps the key", async () => {
@@ -219,6 +219,39 @@ describe("start popup", () => {
     await openForm(user);
     expect(start()).toBeEnabled();
     expect(promptBox()).toHaveValue("");
+  });
+
+  it("stops Starting… and shows the error after 30 s without an answer, also in a popup that opens again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    // The API never answers. Like the real client, the create stops at its timeout.
+    const client = fakeClient({
+      createWatch: (_input, options) =>
+        new Promise((_resolve, reject) => {
+          if (options?.timeoutMs !== undefined) setTimeout(() => reject(new ApiTimeoutError(options.timeoutMs!)), options.timeoutMs);
+        }),
+    });
+    renderApp(client, "/watches/dev");
+    await openForm(user);
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Look into the logs", issue: null }, { timeoutMs: 30_000 });
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    await openForm(user);
+    expect(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
+
+    await act(async () => vi.advanceTimersByTime(29_000));
+    expect(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
+    await act(async () => vi.advanceTimersByTime(1_000));
+    const message = "Could not start the watch: the API did not answer in 30 s. The API can still have started the watch: look in Watches before you start it again.";
+    expect(start()).toBeEnabled();
+    expect(within(screen.getByRole("form", { name: "Start a watch" })).getByRole("alert")).toHaveTextContent(message);
+    expect(promptBox()).toHaveValue("Look into the logs");
+
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    await openForm(user);
+    expect(start()).toBeEnabled();
+    expect(within(screen.getByRole("form", { name: "Start a watch" })).getByRole("alert")).toHaveTextContent(message);
   });
 
   it("shares the prompt between the mobile menu and the side menu", async () => {
