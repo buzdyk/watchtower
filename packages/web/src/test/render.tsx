@@ -9,6 +9,7 @@ export function fakeClient(overrides: {
   open?: () => Promise<Question[]>;
   answered?: () => Promise<Question[]>;
   answer?: WebClient["questions"]["answer"];
+  getQuestion?: WebClient["questions"]["get"];
   update?: WebClient["questions"]["update"];
   runs?: () => Promise<Run[]>;
   // One run. Defaults to a 404: the store has no run with the ID.
@@ -67,6 +68,9 @@ export function fakeClient(overrides: {
         if (params.status === "open") return open();
         return overrides.all ? overrides.all() : [...(await open()), ...(await answered())];
       }),
+      get: vi.fn<WebClient["questions"]["get"]>(
+        overrides.getQuestion ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
       answer: vi.fn<WebClient["questions"]["answer"]>(
         overrides.answer ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
