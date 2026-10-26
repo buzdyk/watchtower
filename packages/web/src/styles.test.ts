@@ -41,6 +41,12 @@ describe("the design tokens", () => {
     expect(rule(":focus-visible")).toMatch(/outline:\s*2px solid var\(--accent\);/);
   });
 
+  it("give no text in rem less than 11px at the 13px base size", () => {
+    const sizes = [...css.matchAll(/font-size:\s*([\d.]+)rem/g)].map(([, rem]) => Number(rem) * 13);
+    expect(sizes.length).toBeGreaterThan(0);
+    for (const px of sizes) expect(px).toBeGreaterThanOrEqual(11);
+  });
+
   it("have no pill radius and no card shadow left", () => {
     expect(css).not.toMatch(/border-radius:\s*999px/);
     expect(css).not.toMatch(/var\(--shadow\)/);
@@ -77,6 +83,14 @@ describe("the shared classes", () => {
     const variants = [...css.matchAll(/((?:\.badge-[a-z-]+,?\s*)+)\{([^}]*)\}/g)];
     expect(variants.length).toBeGreaterThan(0);
     for (const [, , body] of variants) expect(body).not.toMatch(/background/);
+  });
+
+  it("make the add button in the nav a target of 24px or more (WCAG 2.5.8)", () => {
+    const add = rule(".nav-add");
+    for (const side of ["width", "height"]) {
+      const [, n, unit] = new RegExp(`(?:^|\\s)${side}:\\s*([\\d.]+)(rem|px);`).exec(add) ?? [];
+      expect(Number(n) * (unit === "rem" ? 13 : 1)).toBeGreaterThanOrEqual(24);
+    }
   });
 
   it("make the gap between the rows of a stack small", () => {

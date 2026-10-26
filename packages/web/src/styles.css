@@ -241,7 +241,7 @@ a {
 .nav-title {
   display: block;
   padding: var(--space-3) var(--space-3) var(--space-1);
-  font-size: 0.75rem;
+  font-size: 0.875rem;
   font-weight: 600;
   color: var(--muted);
   text-transform: uppercase;
@@ -254,9 +254,10 @@ a {
   justify-content: space-between;
 }
 
+/* A target of 26px, more than the 24px minimum of WCAG 2.5.8. */
 .nav-add {
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 2rem;
+  height: 2rem;
   padding: 0;
   margin-right: var(--space-1);
   font: inherit;
@@ -330,7 +331,7 @@ a {
 .count {
   min-width: 1.5em;
   padding: 0 var(--space-2);
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   font-weight: 600;
   line-height: 1.4;
   color: var(--accent-text);
