@@ -353,7 +353,14 @@ describe("routing", () => {
 
   it("says that no issue sync ended with no error yet", async () => {
     renderApp(fakeClient({}), "/inbox/routing");
-    expect(await screen.findByText("No issue sync yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No successful issue sync recorded yet.")).toBeInTheDocument();
+  });
+
+  it("says that it could not load the time of the last issue sync", async () => {
+    const client = fakeClient({ syncStatus: () => Promise.reject(new Error("HTTP 500")), sightings: async () => [sighting()] });
+    renderApp(client, "/inbox/routing");
+    expect(await screen.findByText("Could not load the time of the last issue sync.")).toHaveClass("last-sync");
+    expect(await screen.findByRole("article", { name: "WT-30 New issue" })).toBeInTheDocument();
   });
 
   it("shows only the open sightings, with the message box, the three actions and no hint", async () => {

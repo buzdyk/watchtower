@@ -80,11 +80,12 @@ export function RoutingPage() {
 }
 
 // The sightings come from the copy of the Linear issues. When every sync fails, this line stays old,
-// so the user can see that the copy is stale. It shows nothing until the first load.
+// so the user can see that the copy is stale. A failed load keeps the last time on the line. When no
+// load has succeeded, the line says that the time is not known.
 function LastSync() {
   const client = useClient();
-  const { data } = usePolling(() => client.issues.syncStatus(), REFRESH_MS);
-  if (!data) return null;
+  const { data, error } = usePolling(() => client.issues.syncStatus(), REFRESH_MS);
+  if (!data) return error ? <p className="last-sync">Could not load the time of the last issue sync.</p> : null;
   const at = data.lastSyncAt;
   return (
     <p className="last-sync">
@@ -93,7 +94,7 @@ function LastSync() {
           Last issue sync: <time dateTime={at} title={formatDate(at)}>{formatRelative(at)}</time>.
         </>
       ) : (
-        "No issue sync yet."
+        "No successful issue sync recorded yet."
       )}
     </p>
   );
