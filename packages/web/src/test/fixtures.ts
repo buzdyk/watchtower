@@ -113,6 +113,7 @@ export function sighting(overrides: Partial<Sighting> = {}): Sighting {
     decidedAt: null,
     issueTitle: "Show the new issues in the inbox",
     issueStatus: "Todo",
+    issueBlockers: [],
     hint: null,
     ...overrides,
   });
@@ -143,6 +144,7 @@ export function issue(overrides: Partial<Issue> = {}): Issue {
     closedAt: "2026-10-20T12:00:00.000Z",
     updatedAt: "2026-10-20T12:00:00.000Z",
     syncedAt: "2026-10-20T12:01:00.000Z",
+    blockers: [],
     ...overrides,
   });
 }

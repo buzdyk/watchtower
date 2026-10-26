@@ -265,6 +265,19 @@ export const issues = sqliteTable(
   (t) => [index("issues_status_idx").on(t.status), index("issues_updated_at_idx").on(t.updatedAt)],
 );
 
+// The "blocks" relations of Linear: blocker blocks issue. The blocker can be in a team that Watch Tower
+// does not store, so the row keeps its status and closedAt.
+export const issueBlockers = sqliteTable(
+  "issue_blockers",
+  {
+    issue: text("issue").notNull(),
+    blocker: text("blocker").notNull(),
+    status: text("status").notNull(),
+    closedAt: text("closed_at"),
+  },
+  (t) => [primaryKey({ columns: [t.issue, t.blocker] })],
+);
+
 // Work without a ticket that an agent recorded in a run.
 export const extractions = sqliteTable(
   "extractions",

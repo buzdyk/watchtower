@@ -9,6 +9,7 @@ import type {
   FinishPublish,
   InProgressWatch,
   Issue,
+  IssueBlocking,
   IssueCursor,
   IssueSyncStatus,
   MarkDraftDoc,
@@ -32,8 +33,10 @@ import { CreateActivity, hintAnswer } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
+  BlockingPage,
   IssuePage,
   LinearIssue,
+  ListBlockingsInput,
   ListIssuesInput,
   SaveDocumentInput,
   UploadInput,
@@ -179,6 +182,7 @@ export function fakeLinear(found: LinearIssue = issue()) {
   return {
     created,
     listIssues: vi.fn(async (_input: ListIssuesInput): Promise<IssuePage> => ({ issues: [], next: null })),
+    listBlockings: vi.fn(async (_input: ListBlockingsInput): Promise<BlockingPage> => ({ blockings: [], next: null })),
     getIssue: vi.fn(async (_key: string) => found),
     children: vi.fn(async (_key: string): Promise<LinearIssue[]> => []),
     setStatus: vi.fn(async (_key: string, _state: string) => now),
@@ -352,7 +356,10 @@ export function fakeClient() {
       ),
     },
     issues: {
-      upsert: vi.fn(async (issues: UpsertIssue[]): Promise<Issue[]> => issues.map((i) => ({ ...i, syncedAt: now }))),
+      upsert: vi.fn(async (issues: UpsertIssue[]): Promise<Issue[]> =>
+        issues.map(({ previousKeys: _previousKeys, ...i }) => ({ ...i, syncedAt: now, blockers: [] })),
+      ),
+      setBlockers: vi.fn(async (blockings: IssueBlocking[]): Promise<IssueBlocking[]> => blockings),
       cursor: vi.fn(async (): Promise<IssueCursor> => ({ at: null, keys: [] })),
       synced: vi.fn(async (): Promise<IssueSyncStatus> => ({ lastSyncAt: now })),
     },

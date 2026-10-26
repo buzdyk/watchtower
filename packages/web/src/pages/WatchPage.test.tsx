@@ -1412,6 +1412,46 @@ describe("watch header", () => {
     expect(client.issues.get).toHaveBeenCalledWith("WT-12");
   });
 
+  it("shows the blockers of the issue with the status of each: open, Done or Canceled", async () => {
+    const blockers = [
+      { key: "NS-4", status: "Done", closedAt: "2026-10-20T08:00:00.000Z" },
+      { key: "OPS-2", status: "Canceled", closedAt: "2026-10-20T09:00:00.000Z" },
+      { key: "WT-11", status: "In Progress", closedAt: null },
+    ];
+    const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12", blockers }) });
+    renderApp(client, "/watches/w1");
+    const list = await screen.findByRole("list", { name: "Blocked by" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["NS-4 Done", "OPS-2 Canceled", "WT-11 open"]);
+    expect(within(list).getByRole("link", { name: "OPS-2" })).toHaveAttribute("href", "/issues/OPS-2");
+  });
+
+  it("shows a closed blocker with no status name as closed, and one with a status name by that name", async () => {
+    const blockers = [
+      { key: "NS-5", status: "", closedAt: "2026-10-20T08:00:00.000Z" },
+      { key: "NS-6", status: "Shipped", closedAt: "2026-10-20T09:00:00.000Z" },
+    ];
+    const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12", blockers }) });
+    renderApp(client, "/watches/w1");
+    const list = await screen.findByRole("list", { name: "Blocked by" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["NS-5 closed", "NS-6 Shipped"]);
+  });
+
+  it("shows a blocker with a digit in the team key as text with its status, with no link", async () => {
+    const blockers = [{ key: "AB2-3", status: "In Progress", closedAt: null }];
+    const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12", blockers }) });
+    renderApp(client, "/watches/w1");
+    const list = await screen.findByRole("list", { name: "Blocked by" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["AB2-3 open"]);
+    expect(within(list).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("shows no blockers line when the issue has no blocker", async () => {
+    const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12" }) });
+    renderApp(client, "/watches/w1");
+    await screen.findByRole("heading", { level: 1, name: /^WT-12 / });
+    expect(screen.queryByRole("list", { name: "Blocked by" })).not.toBeInTheDocument();
+  });
+
   it("shows only the key when the issue is not synced", async () => {
     const client = fakeClient({ getWatch: async () => withRuns(started) });
     renderApp(client, "/watches/w1");

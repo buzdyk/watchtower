@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiRequestError, DEV_CUTOFF, type Sighting, type SightingAction, type SightingHint } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { Blockers } from "../components/Blockers.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { formatDate } from "../time.ts";
@@ -127,6 +128,7 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
           </span>
         )}
       </p>
+      <Blockers blockers={sighting.issueBlockers} />
       <p className="sighting-why">New issue, not in a watch</p>
       <button
         type="button"

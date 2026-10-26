@@ -49,8 +49,20 @@ describe("sightings", () => {
       decidedAt: null,
       issueTitle: "Sync the issues",
       issueStatus: expect.any(String),
+      issueBlockers: [],
       hint: null,
     });
+  });
+
+  it("sends the blockers of the issue, and they follow the relations after a sync", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "Backlog", updatedAt: after() })]);
+    const blocker = { key: "NS-1", status: "In Progress", closedAt: null };
+    await client.issues.setBlockers([{ issue: "WT-2", blocker }]);
+    expect(await client.sightings.list()).toMatchObject([{ issue: "WT-2", issueBlockers: [blocker] }]);
+
+    await client.issues.setBlockers([]);
+    expect(await client.sightings.list()).toMatchObject([{ issue: "WT-2", issueBlockers: [] }]);
   });
 
   it("sends the title and the status of the issue, and they follow the issue after a sync", async () => {

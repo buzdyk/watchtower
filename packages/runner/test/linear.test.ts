@@ -36,6 +36,68 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("listBlockings", () => {
+  const blocker = { identifier: "OPS-7", completedAt: null, canceledAt: "2026-10-03T00:00:00.000Z", trashed: null, state: { name: "Canceled" } };
+  const blocked = { identifier: "WT-5", trashed: null, team: { key: "WT" } };
+  const relations = (nodes: unknown[], pageInfo = { hasNextPage: false, endCursor: null as string | null }) => ({
+    data: { issueRelations: { nodes, pageInfo } },
+  });
+
+  it("keeps the blocks relations to an issue of the teams, with a blocker of any team, also with a digit in the team key", async () => {
+    const requests = stubFetch(
+      relations(
+        [
+          { type: "blocks", issue: blocker, relatedIssue: blocked },
+          { type: "related", issue: blocker, relatedIssue: blocked },
+          { type: "blocks", issue: blocker, relatedIssue: { ...blocked, identifier: "NS-2", team: { key: "NS" } } },
+          { type: "blocks", issue: blocked, relatedIssue: { identifier: "OPS-8", trashed: null, team: { key: "OPS" } } },
+          { type: "blocks", issue: { ...blocker, trashed: true }, relatedIssue: blocked },
+          { type: "blocks", issue: { ...blocker, identifier: "AB2-3" }, relatedIssue: blocked },
+          { type: "blocks", issue: null, relatedIssue: blocked },
+        ],
+        { hasNextPage: true, endCursor: "c2" },
+      ),
+    );
+
+    const res = await createLinear("lin_api_test").listBlockings({ teams: ["WT"], after: "c1" });
+
+    expect(requests[0]!.body.variables).toEqual({ after: "c1" });
+    expect(requests[0]!.body.query).toContain("issueRelations");
+    expect(res).toEqual({
+      blockings: [
+        { issue: "WT-5", blocker: { key: "OPS-7", status: "Canceled", closedAt: "2026-10-03T00:00:00.000Z" } },
+        { issue: "WT-5", blocker: { key: "AB2-3", status: "Canceled", closedAt: "2026-10-03T00:00:00.000Z" } },
+      ],
+      next: "c2",
+    });
+  });
+
+  it("gives a completed blocker with no state an empty status and its completedAt", async () => {
+    const completed = { ...blocker, completedAt: "2026-10-04T00:00:00.000Z", canceledAt: null, state: null };
+    stubFetch(relations([{ type: "blocks", issue: completed, relatedIssue: blocked }]));
+
+    const res = await createLinear("lin_api_test").listBlockings({ teams: ["WT"], after: null });
+
+    expect(res.blockings).toEqual([{ issue: "WT-5", blocker: { key: "OPS-7", status: "", closedAt: "2026-10-04T00:00:00.000Z" } }]);
+  });
+
+  it("drops a relation to a deleted issue or to no issue", async () => {
+    stubFetch(
+      relations([
+        { type: "blocks", issue: blocker, relatedIssue: { ...blocked, trashed: true } },
+        { type: "blocks", issue: blocker, relatedIssue: null },
+      ]),
+    );
+
+    expect((await createLinear("lin_api_test").listBlockings({ teams: ["WT"], after: null })).blockings).toEqual([]);
+  });
+
+  it("gives no next page after the last one", async () => {
+    stubFetch(relations([], { hasNextPage: false, endCursor: "c2" }));
+    expect(await createLinear("lin_api_test").listBlockings({ teams: ["WT"], after: null })).toEqual({ blockings: [], next: null });
+  });
+});
+
 describe("listIssues", () => {
   it("asks for the issues of the teams since the cursor, archived ones too", async () => {
     const requests = stubFetch(page([node], { hasNextPage: true, endCursor: "c2" }));

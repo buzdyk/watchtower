@@ -5,6 +5,7 @@ import { CreateSightingHint, DecideSighting, hintAnswer, PendingHint, Sighting, 
 import type { Db, Store } from "../db/index.ts";
 import { issues, sightingHints, sightings, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
+import { blockersOf } from "./blockers.ts";
 import { startWatch } from "./watches.ts";
 
 // The Linear statuses of an issue that waits for work.
@@ -17,12 +18,13 @@ const iso = (at: string) => new Date(at).toISOString();
 
 const { id: _hintId, ...hintColumns } = getTableColumns(sightingHints);
 
-// The columns of a sighting, with the title and the status of its issue from the synced issues, and the
+// The columns of a sighting, with the title, the status and the blockers of its issue from the synced issues, and the
 // hint for the current updatedAt of the issue.
 const withIssue = {
   ...getTableColumns(sightings),
   issueTitle: issues.title,
   issueStatus: issues.status,
+  issueBlockers: blockersOf(sightings.issue),
   hint: hintColumns,
 };
 

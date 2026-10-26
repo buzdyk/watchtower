@@ -6,7 +6,7 @@ import {
   LinearGraphQLClient,
   UsageLimitExceededLinearError,
 } from "@linear/sdk";
-import { Team, type UpsertIssue } from "@watchtower/contract";
+import { BlockerKey, type IssueBlocking, IssueKey, Team, type UpsertIssue } from "@watchtower/contract";
 
 // An error that a retry does not fix: the token has no access, Linear rejects the input or has no
 // team or status for it, the workspace has no issues left on its plan, or the issue with the id is deleted.
@@ -50,6 +50,18 @@ export type ListIssuesInput = {
   signal?: AbortSignal;
 };
 
+// One page of the "blocks" relations to the issues of the teams, in no fixed order.
+export type BlockingPage = { blockings: IssueBlocking[]; next: string | null };
+
+export type ListBlockingsInput = {
+  // Only the relations that block an issue of these teams.
+  teams: readonly Team[];
+  // The cursor of the page to get. Null: the first page.
+  after: string | null;
+  // When it aborts, the request stops.
+  signal?: AbortSignal;
+};
+
 export type CreateIssueInput = {
   // The id of the issue, a UUID v4.
   id: string;
@@ -82,6 +94,8 @@ export type SaveDocumentInput = {
 export type LinearPort = {
   // All the issues of the teams, in all statuses and archived ones too, but not deleted ones.
   listIssues: (input: ListIssuesInput) => Promise<IssuePage>;
+  // All the "blocks" relations to the issues of the teams. The blocker can be in any team.
+  listBlockings: (input: ListBlockingsInput) => Promise<BlockingPage>;
   getIssue: (key: string) => Promise<LinearIssue>;
   // The sub-issues of the issue, one level, without archived and deleted ones.
   children: (key: string) => Promise<LinearIssue[]>;
@@ -132,6 +146,55 @@ const ISSUES_QUERY = `
     }
   }
 `;
+
+// All the relations of the workspace. Linear has no filter for them.
+const RELATIONS_QUERY = `
+  query WatchtowerRelations($after: String) {
+    issueRelations(after: $after, first: 250) {
+      nodes {
+        type
+        issue { identifier completedAt canceledAt trashed state { name } }
+        relatedIssue { identifier trashed team { key } }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+`;
+
+type RelationNode = {
+  type: string;
+  // The blocker of a "blocks" relation.
+  issue: {
+    identifier: string;
+    completedAt: string | null;
+    canceledAt: string | null;
+    trashed: boolean | null;
+    state: { name: string } | null;
+  } | null;
+  // The blocked issue of a "blocks" relation.
+  relatedIssue: { identifier: string; trashed: boolean | null; team: { key: string } | null } | null;
+};
+
+type RelationsData = {
+  issueRelations: { nodes: RelationNode[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
+};
+
+// The relation when the blocker blocks an issue of the teams. A deleted issue has no relation. The blocker
+// key can have a digit in the team, for example AB2-3, and the blocked issue has an IssueKey.
+export function toBlocking(node: RelationNode, teams: readonly Team[]): IssueBlocking | null {
+  const { type, issue: from, relatedIssue: to } = node;
+  if (type !== "blocks" || !from || !to || from.trashed || to.trashed) return null;
+  if (!teams.some((t) => t === to.team?.key)) return null;
+  if (!BlockerKey.safeParse(from.identifier).success || !IssueKey.safeParse(to.identifier).success) return null;
+  return {
+    issue: to.identifier,
+    blocker: {
+      key: from.identifier,
+      status: from.state?.name ?? "",
+      closedAt: from.completedAt ?? from.canceledAt ?? null,
+    },
+  };
+}
 
 // The issue with the id, and the workflow state of the team with the name.
 const CREATE_LOOKUP_QUERY = `
@@ -399,6 +462,14 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       const { nodes, pageInfo } = data.issues;
       const kept = nodes.filter((n) => !n.trashed);
       return { issues: kept.map(toIssue), next: pageInfo.hasNextPage ? pageInfo.endCursor : null };
+    },
+
+    async listBlockings({ teams, after, signal }) {
+      const data = await request<RelationsData>(RELATIONS_QUERY, { after }, "list the relations", signal);
+      if (!data) throw new Error("Linear sent no relations.");
+      const { nodes, pageInfo } = data.issueRelations;
+      const blockings = nodes.flatMap((n) => toBlocking(n, teams) ?? []);
+      return { blockings, next: pageInfo.hasNextPage ? pageInfo.endCursor : null };
     },
 
     async getIssue(key) {

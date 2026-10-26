@@ -210,6 +210,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // One synced issue. The key is an IssueKey: a key that is not valid gives 400. 404 when the store
       // has no row for the key.
       get: (key: string) => call("GET", `/issues/${id(key)}`, s.Issue),
+      // Replaces all the stored "blocks" relations with these, and returns the stored ones.
+      setBlockers: (blockings: s.IssueBlocking[]) =>
+        call("PUT", "/issues/blockers", z.array(s.IssueBlocking), blockings),
       // Only the cursor of the sync, so that the runner does not get every row on each sync.
       cursor: () => call("GET", "/issues/cursor", s.IssueCursor),
       // Records a sync that ended with no error. The API stamps the time.
