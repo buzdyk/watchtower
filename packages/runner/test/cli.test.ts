@@ -49,4 +49,8 @@ describe("cli run", () => {
   it("starts a handoff run with --kind handoff", async () => {
     expect(await cli(["run", "WT-1", "--kind", "handoff"])).toEqual([{ issue: "WT-1", prompt: "", kind: "handoff" }]);
   }, 20_000);
+
+  it("starts a merge run with --kind merge", async () => {
+    expect(await cli(["run", "WT-1", "--kind", "merge"])).toEqual([{ issue: "WT-1", prompt: "", kind: "merge" }]);
+  }, 20_000);
 });

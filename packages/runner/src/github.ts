@@ -8,6 +8,8 @@ export type GitHubPort = {
   // The number of commits on HEAD that origin/<base> does not have.
   ahead: (input: { cwd: string; base: string }) => Promise<number>;
   push: (input: { cwd: string; branch: string }) => Promise<void>;
+  // Fetches origin, so that origin/<base> is current. A merge run merges it.
+  fetch: (input: { cwd: string }) => Promise<void>;
   // Returns the URL of the PR. Returns the open PR of the branch when there is one.
   openDraftPr: (input: { cwd: string; branch: string; base: string; title: string; body: string }) => Promise<string>;
   // The URL of the open PR of the branch. Null when the branch has no open PR.
@@ -66,6 +68,10 @@ export function createGitHub({
 
     async push({ cwd, branch }) {
       await run("git", ["push", "-u", "origin", branch], cwd);
+    },
+
+    async fetch({ cwd }) {
+      await run("git", ["fetch", "--quiet", "origin"], cwd);
     },
 
     findOpenPr({ cwd, branch }) {

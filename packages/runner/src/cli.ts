@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createClient, CreateWatch } from "@watchtower/contract";
+import { createCheckout } from "./checkout.ts";
 import { createGitHub } from "./github.ts";
 import { jevFromEnv } from "./jev.ts";
 import { createLinear } from "./linear.ts";
@@ -9,7 +10,7 @@ import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
   cli serve [--max-runs 2]
-  cli run [WT-12] [--kind scoping|implementation|handoff] [--prompt "text"]`;
+  cli run [WT-12] [--kind scoping|implementation|handoff|merge] [--prompt "text"]`;
 
 const client = createClient({
   baseUrl: process.env.WATCHTOWER_API_URL ?? "http://localhost:8100",
@@ -46,8 +47,10 @@ async function serve(): Promise<void> {
   const maxRuns = Number(values["max-runs"] ?? 2);
   if (!Number.isInteger(maxRuns) || maxRuns < 1) fail("--max-runs must be a whole number of 1 or more.");
 
+  const repo = await repoRoot();
+  const prBase = process.env.WATCHTOWER_PR_BASE || "main";
   const worktrees = createWorktrees({
-    repo: await repoRoot(),
+    repo,
     base: process.env.WATCHTOWER_BASE_REF || "origin/main",
   });
   const runner = createRunner({
@@ -57,7 +60,8 @@ async function serve(): Promise<void> {
     linearToken: token,
     github: createGitHub(),
     worktrees,
-    prBase: process.env.WATCHTOWER_PR_BASE || "main",
+    prBase,
+    checkout: createCheckout({ repo, base: prBase }),
     maxRuns,
     jev: jevFromEnv(process.env),
   });

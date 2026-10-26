@@ -187,6 +187,36 @@ describe("push gate: handoff run", () => {
   });
 });
 
+describe("push gate: merge run", () => {
+  const ctx = { worktree, handoff: { pr: 12, merge: true } };
+  const bash = (command: string) => checkToolUse("Bash", { command }, ctx);
+
+  it.each(["git push", "gh pr ready 12", "gh pr edit 12 --body x"])("denies %s and names push_branch", (command) => {
+    expect(bash(command)).toEqual({ allow: false, reason: expect.stringContaining("push_branch") });
+  });
+
+  it.each(["gh pr ready 12", "gh pr edit 12 --body x", "gh api -X PATCH repos/o/r/pulls/12 -F body=@b.md"])(
+    "denies %s with no name of the tools that a merge run does not have",
+    (command) => {
+      expect(bash(command)).toEqual({ allow: false, reason: expect.not.stringContaining("update_pr") });
+    },
+  );
+
+  it.each(["gh pr merge 12", "gh pr close 12", "gh pr create --draft"])("denies %s: nothing merges, closes or opens", (command) => {
+    expect(bash(command)).toEqual({ allow: false, reason: expect.stringContaining("open PR #12") });
+  });
+
+  it.each(["git fetch origin", "git merge origin/main", "git commit -m merge", "gh pr view 12"])("allows %s", (command) => {
+    expect(bash(command)).toEqual({ allow: true });
+  });
+
+  it("denies a Linear write with no name of the proof tools", () => {
+    const decision = checkToolUse("mcp__linear__save_comment", {}, ctx);
+    expect(decision).toEqual({ allow: false, reason: expect.not.stringContaining("upload_proof") });
+    expect(decision).toEqual({ allow: false, reason: expect.stringContaining("read-only") });
+  });
+});
+
 describe("push gate: subagents", () => {
   it.each(["ask_question", "hand_back"])("denies %s to a subagent and tells it to stop with QUESTIONS", (name) => {
     const decision = checkToolUse(`mcp__watchtower__${name}`, {}, { worktree, handoff: { pr: 12 }, subagent: true });

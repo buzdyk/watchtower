@@ -16,6 +16,7 @@ import {
   type Wakeup,
 } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
+import type { CheckoutPort } from "./checkout.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
 import { createHints } from "./hints.ts";
@@ -27,6 +28,7 @@ import {
   chatReplyPrompt,
   handoffPrompt,
   issuePrompt,
+  mergePrompt,
   prNumber,
   resumePrompt,
   systemAppend,
@@ -69,6 +71,10 @@ export type RunnerDeps = {
   // The time after the first failed try to file an extraction. When it has passed, the next failed
   // try reports the error to the API and stops. A lasting Linear error stops after the first try.
   fileGiveUpMs?: number;
+  // Fast-forwards the primary checkout to its base (WT-113). Without it, nothing updates the checkout.
+  checkout?: CheckoutPort;
+  // The least time between two updates of the primary checkout. A run that starts there updates it first.
+  checkoutMs?: number;
   // The time in milliseconds, as Date.now gives it.
   now?: () => number;
   log?: (message: string) => void;
@@ -120,6 +126,8 @@ export function createRunner({
   jev,
   hintMs = 30_000,
   fileGiveUpMs = 10 * 60_000,
+  checkout,
+  checkoutMs = 60_000,
   now = Date.now,
   log = console.error,
 }: RunnerDeps) {
@@ -145,6 +153,14 @@ export function createRunner({
   const hintStop = new AbortController();
   let hinting: Promise<void> | undefined;
   let lastHintAt = -Infinity;
+  // The runs with a turn in the primary checkout. The checkout updates only when it has no such turn,
+  // so that no agent reads files that change under it.
+  const inRoot = new Set<string>();
+  let updating: Promise<void> | undefined;
+  let lastCheckoutAt = -Infinity;
+  // The last result that the runner logged. A skip with the same reason logs once, not on each tick.
+  let lastCheckoutLog = "";
+  let checkoutStopped = false;
 
   // Starts the agent of a claimed run. When the agent gets its Agent SDK session, the API makes a
   // chat-reply wakeup for each message that the user sent while the run started, and a poll gives it
@@ -166,7 +182,9 @@ export function createRunner({
         // A watch without an issue: a scoping run on the prompt of the user, in the repo root.
         if (r.kind === "implementation") throw new Error("An implementation run needs a watch with an issue.");
         if (r.kind === "handoff") throw new Error("A handoff run needs a watch with an issue.");
+        if (r.kind === "merge") throw new Error("A merge run needs a watch with an issue.");
         const prompt = watchScopingPrompt(r.prompt);
+        await updateCheckout(true);
         await startRun(r, { kind: "scoping", prompt, cwd: worktrees.root, branch: null, worktree: null });
         return;
       }
@@ -179,6 +197,17 @@ export function createRunner({
         if (!prUrl) throw new Error(`${issue.branch} has no open PR.`);
         const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
         await startRun(r, { kind: "handoff", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl });
+        return;
+      }
+      if (r.kind === "merge") {
+        // The run merges the base into the open PR of the branch, in the worktree of the issue (ADR 0013).
+        // The agent has no token, so the runner fetches the base for it. The issue stays in its status.
+        const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
+        const prUrl = await github.findOpenPr({ cwd, branch: issue.branch });
+        if (!prUrl) throw new Error(`${issue.branch} has no open PR.`);
+        await github.fetch({ cwd });
+        const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);
+        await startRun(r, { kind: "merge", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl });
         return;
       }
       const kind = r.kind ?? KIND_FOR_STATUS[issue.status];
@@ -195,6 +224,7 @@ export function createRunner({
         ]);
         const prompt = withUserMessage(issuePrompt(kind, issue, { children, answers: answered, open }), r.prompt);
         const epic = [issue, ...children].map((i) => ({ key: i.key, updatedAt: i.updatedAt }));
+        await updateCheckout(true);
         await startRun(r, { kind, prompt, cwd: worktrees.root, branch: null, worktree: null, epic });
         return;
       }
@@ -237,9 +267,9 @@ export function createRunner({
     }
   }
 
-  // The issue tools need an implementation or a handoff run with a branch and a worktree.
+  // The issue tools need an implementation, a handoff or a merge run with a branch and a worktree.
   function workFor(r: Run): Parameters<typeof toolset>[0]["work"] {
-    if (r.kind !== "implementation" && r.kind !== "handoff") return undefined;
+    if (r.kind !== "implementation" && r.kind !== "handoff" && r.kind !== "merge") return undefined;
     if (!r.branch || !r.worktree) return undefined;
     return {
       run: { id: r.id, branch: r.branch, worktree: r.worktree },
@@ -423,7 +453,9 @@ export function createRunner({
     failed?: { error: string | null },
   ): Promise<{ outcome: Outcome; error: string | null; asked: boolean }> {
     const scoping = r.kind === "scoping";
-    const handoff = r.kind === "handoff" && r.prUrl ? { prUrl: r.prUrl, pr: prNumber(r.prUrl) } : undefined;
+    // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013).
+    const onPr = r.kind === "handoff" || r.kind === "merge";
+    const handoff = onPr && r.prUrl ? { prUrl: r.prUrl, pr: prNumber(r.prUrl), merge: r.kind === "merge" } : undefined;
     const abortController = new AbortController();
     controllers.add(abortController);
     const stopAfterQuestion: HookCallback = async () =>
@@ -454,7 +486,7 @@ export function createRunner({
       readsLinear: withLinear,
       linear,
       work: workFor(r),
-      ...(handoff ? { handoff: { prUrl: handoff.prUrl, secrets: secretValues(env) } } : {}),
+      ...(handoff ? { handoff: { prUrl: handoff.prUrl, secrets: secretValues(env), merge: handoff.merge } } : {}),
       mask: (text) => masked(text, env),
       // A scoping run in a watch without an issue has no draft. Each query call is a new turn.
       ...(scoping && r.issue ? { scoping: { turn: randomUUID() } } : {}),
@@ -464,8 +496,12 @@ export function createRunner({
     let error: string | null = null;
     // True when the agent did not start: the handoff run has no open PR.
     let notStarted = false;
+    // A turn in the primary checkout waits for an update that runs, and no update starts during the turn.
+    const inCheckout = cwd === worktrees.root;
+    if (inCheckout) inRoot.add(r.id);
     try {
-      if (r.kind === "handoff") {
+      if (inCheckout) await updating;
+      if (onPr) {
         const missing = await handoffPrMissing(r, cwd, Boolean(resumeId));
         if (missing) {
           // The agent does not start. The ack ends the wakeup, so the run does not resume again.
@@ -473,8 +509,8 @@ export function createRunner({
           throw new TurnError(missing);
         }
       }
-      // A handoff run writes to its worktree as an implementation run does.
-      const implementing = r.kind === "implementation" || r.kind === "handoff";
+      // A handoff run and a merge run write to their worktree as an implementation run does.
+      const implementing = r.kind === "implementation" || onPr;
       const writeTools = r.kind === "handoff" ? HANDOFF_TOOLS : IMPLEMENTATION_TOOLS;
       const options: Options = {
         cwd,
@@ -508,11 +544,11 @@ export function createRunner({
         systemPrompt: {
           type: "preset",
           preset: "claude_code",
-          append: systemAppend(withLinear, r.issue !== null, handoff && { pr: handoff.pr }),
+          append: systemAppend(withLinear, r.issue !== null, handoff && { pr: handoff.pr, merge: handoff.merge }),
         },
         hooks: {
           // The gate also runs for each tool call of a subagent.
-          PreToolUse: [{ hooks: [pushGate(cwd, handoff ? { handoff: { pr: handoff.pr } } : {})] }],
+          PreToolUse: [{ hooks: [pushGate(cwd, handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge } } : {})] }],
           // Only a toolset with hand_back gets its hook. A handoff run has no hand_back.
           PostToolUse: [
             { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
@@ -556,6 +592,7 @@ export function createRunner({
     } finally {
       clearInterval(beat);
       controllers.delete(abortController);
+      inRoot.delete(r.id);
     }
 
     if (tools.asked() && !abortController.signal.aborted) return { outcome: "waiting", error: null, asked: true };
@@ -579,9 +616,9 @@ export function createRunner({
       return { outcome: "done", error: null, asked: false };
     }
     // The chat turn did not fix the failed run: it opened no PR and did not hand back. A failed open_pr
-    // call gives its own error below. A chat turn does not fix a failed handoff run.
+    // call gives its own error below. A chat turn does not fix a failed handoff or merge run.
     const fixed = r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null);
-    if (failed && (r.kind === "implementation" || r.kind === "handoff") && !fixed) {
+    if (failed && (r.kind === "implementation" || onPr) && !fixed) {
       return { outcome: "failed", error: failed.error, asked: false };
     }
     // An implementation run ends with a PR or a hand back. An earlier turn can have opened the PR.
@@ -682,10 +719,36 @@ export function createRunner({
       .finally(() => (hinting = undefined));
   }
 
+  // Fast-forwards the primary checkout in the background, at most once each checkoutMs. force skips the
+  // wait, for a run that starts there. At most one update at a time, and none during a turn there. A
+  // failed update leaves the checkout as it is, and the run reads it as it is.
+  function updateCheckout(force = false): Promise<void> {
+    if (!checkout || checkoutStopped) return Promise.resolve();
+    if (updating) return updating;
+    if (inRoot.size || (!force && now() - lastCheckoutAt < checkoutMs)) return Promise.resolve();
+    lastCheckoutAt = now();
+    updating = checkout
+      .update()
+      .then((result) => {
+        const line =
+          result.status === "updated"
+            ? `checkout: fast-forwarded ${worktrees.root} from ${result.from.slice(0, 7)} to ${result.to.slice(0, 7)}`
+            : result.status === "skipped"
+              ? `checkout: not updated: ${result.reason}`
+              : "";
+        if (line && line !== lastCheckoutLog) log(line);
+        lastCheckoutLog = line;
+      })
+      .catch((err) => log(`checkout: ${err}`))
+      .finally(() => (updating = undefined));
+    return updating;
+  }
+
   async function serve(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       syncIssues();
       hintSightings();
+      void updateCheckout();
       await poll().catch((err) => log(`poll: ${err}`));
       if (!signal.aborted) await claim().catch((err) => log(`claim: ${err}`));
       await sleep(pollMs, signal);
@@ -699,13 +762,14 @@ export function createRunner({
   }
 
   async function stop(): Promise<void> {
+    checkoutStopped = true;
     for (const controller of controllers) controller.abort();
     syncStop.abort();
     hintStop.abort();
-    await Promise.all([idle(), syncing, hinting]);
+    await Promise.all([idle(), syncing, hinting, updating]);
   }
 
-  return { startRun, poll, claim, serve, idle, stop };
+  return { startRun, poll, claim, serve, idle, stop, updateCheckout };
 }
 
 function resultError(message: Extract<SDKMessage, { type: "result" }>): string | null {

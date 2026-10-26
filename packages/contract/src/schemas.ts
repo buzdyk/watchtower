@@ -286,9 +286,10 @@ export const Watch = z.object({
 // A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
 // handoff: /handoff-pr on the open PR of the branch of the issue (ADR 0009).
-export const RunKind = z.enum(["scoping", "implementation", "review", "handoff"]);
+// merge: merges the base into the open PR of the branch of the issue, and pushes it (ADR 0013).
+export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge"]);
 // The kinds that the web app and the CLI start.
-export const StartKind = z.enum(["scoping", "implementation", "handoff"]);
+export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge"]);
 // waiting: the agent asked a question and waits for the answer.
 export const RunStatus = z.enum(["queued", "running", "waiting", "done", "failed"]);
 

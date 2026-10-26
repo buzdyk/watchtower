@@ -26,6 +26,12 @@ describe("createGitHub", () => {
     expect(exec).toHaveBeenCalledWith("git", ["push", "-u", "origin", "greg/wt-12"], { cwd: "/wt", env });
   });
 
+  it("fetches origin with git and the runner env", async () => {
+    const { exec, github } = setup(new Error("none"));
+    await github.fetch({ cwd: "/wt" });
+    expect(exec).toHaveBeenCalledWith("git", ["fetch", "--quiet", "origin"], { cwd: "/wt", env });
+  });
+
   it("opens a draft PR when the branch has none", async () => {
     const { exec, github } = setup(new Error("no pull requests found"));
     expect(await github.openDraftPr(pr)).toBe("https://github.com/o/r/pull/9");

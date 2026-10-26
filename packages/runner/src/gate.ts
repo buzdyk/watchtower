@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { HAND_BACK } from "./issue-tools.ts";
 import { ASK_QUESTION } from "./tools.ts";
 
-// The push gate. Only the runner's tools push: open_pr, and push_branch in a handoff run. Nothing merges.
+// The push gate. Only the runner's tools push: open_pr, and push_branch in a handoff or a merge run. Nothing merges a PR.
 // The gate also keeps the Linear tools read-only. Writes to Linear go through the watchtower tools.
 // It is a seat belt, not a sandbox: Bash can still write outside the worktree
 // by other means, for example with a script, a redirect or a git alias.
@@ -15,7 +15,8 @@ export type GateContext = {
   worktree: string;
   realpath?: (path: string) => string;
   // A handoff run on the PR with this number. Its deny reasons name the runner tools of a handoff run.
-  handoff?: { pr: number };
+  // A merge run (merge: true) has the same rules, and only push_branch of these tools (ADR 0013).
+  handoff?: { pr: number; merge?: boolean };
   // True for a tool call of a subagent. A subagent does not ask the user and does not hand back.
   subagent?: boolean;
 };
@@ -104,7 +105,7 @@ function checkSubagent(toolName: string, ctx: GateContext): GateDecision {
 
 function checkLinear(name: string, ctx: GateContext): GateDecision {
   if (isLinearRead(name)) return ALLOW;
-  if (ctx.handoff) {
+  if (ctx.handoff && !ctx.handoff.merge) {
     return deny(
       `Linear ${name} is blocked: Linear is read-only in a run. Call upload_proof to attach a file to the issue, save_proof_document to write the proof document, comment to comment, and record_extraction to file work.`,
     );
@@ -168,6 +169,9 @@ function checkGh(args: string[], ctx: GateContext): string | null {
   const [group, action, ...rest] = args;
   if (group === "pr" && action && GH_PR_WRITES.has(action)) {
     if (!ctx.handoff) return `gh pr ${action} is blocked. Call open_pr to open the draft PR. Nothing merges from a run.`;
+    if (ctx.handoff.merge && (action === "edit" || action === "ready")) {
+      return `gh pr ${action} is blocked. A merge run does not change the PR. Merge the base, commit, then call push_branch.`;
+    }
     if (action === "edit") return "gh pr edit is blocked. Call update_pr with the body to set the PR body.";
     if (action === "ready") return "gh pr ready is blocked. Call update_pr with ready: true to mark the PR ready for review.";
     return `gh pr ${action} is blocked. The run works on the open PR #${ctx.handoff.pr}. Nothing merges, closes or opens a PR from a run.`;
@@ -175,7 +179,7 @@ function checkGh(args: string[], ctx: GateContext): string | null {
   if (group === "api") {
     const method = apiMethod([action ?? "", ...rest]);
     if (method === "GET") return null;
-    if (ctx.handoff) {
+    if (ctx.handoff && !ctx.handoff.merge) {
       return `gh api with method ${method} is blocked. Only GET calls are allowed. Call update_pr to set the PR body or to mark the PR ready.`;
     }
     return `gh api with method ${method} is blocked. Only GET calls are allowed.`;

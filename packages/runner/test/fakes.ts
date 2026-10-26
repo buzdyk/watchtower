@@ -170,6 +170,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     uncommitted: vi.fn(async (_input: { cwd: string }): Promise<string[]> => []),
     ahead: vi.fn(async (_input: { cwd: string; base: string }) => 2),
     push: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
+    fetch: vi.fn(async (_input: { cwd: string }) => {}),
     openDraftPr: vi.fn(
       async (_input: { cwd: string; branch: string; base: string; title: string; body: string }) => prUrl,
     ),

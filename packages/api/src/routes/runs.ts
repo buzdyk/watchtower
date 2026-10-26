@@ -46,9 +46,9 @@ function requireNoActiveRun(store: Store, run: { watchId: string; issue: string 
 export function insertRun(store: Store, watch: Watch, kind: StartKind, prompt: string): Run {
   requireNotDone(watch);
   // An implementation run builds an issue: it needs its spec, its branch and its worktree. A handoff run
-  // works on the PR of the branch of the issue.
-  if ((kind === "implementation" || kind === "handoff") && !watch.issue) {
-    const error = `${kind === "handoff" ? "a" : "an"} ${kind} run needs a watch with an issue`;
+  // and a merge run work on the PR of the branch of the issue.
+  if (kind !== "scoping" && !watch.issue) {
+    const error = `${kind === "implementation" ? "an" : "a"} ${kind} run needs a watch with an issue`;
     throw new HttpError(400, { error, issues: [{ path: "kind", message: error }] });
   }
   // Without an issue, the prompt is the only message to the agent.

@@ -61,6 +61,23 @@ describe("runs", () => {
     expect(body.issues.map((i: { path: string }) => i.path)).toEqual(["kind"]);
   });
 
+  it("queues a merge run in a watch with an issue", async () => {
+    const { client } = setup();
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    await client.runs.update(run.id, { status: "done" });
+    const merge = await client.runs.create({ watchId: watch.id, kind: "merge" });
+    expect(merge).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "merge", status: "queued", prUrl: null });
+  });
+
+  it("returns 400 for a merge run in a watch without an issue", async () => {
+    const { call, client } = setup();
+    const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
+    await client.runs.update(run.id, { status: "done" });
+    const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "merge" });
+    expect(status).toBe(400);
+    expect(body).toMatchObject({ error: "a merge run needs a watch with an issue" });
+  });
+
   it("refuses a handoff run while a run of the watch is queued, running or waiting", async () => {
     const { client } = setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });

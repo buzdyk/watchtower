@@ -38,6 +38,7 @@ function setup({
   env,
   linearToken,
   linearMcp,
+  checkout,
   log = () => {},
 }: {
   script?: Script;
@@ -47,6 +48,7 @@ function setup({
   env?: NodeJS.ProcessEnv;
   linearToken?: string;
   linearMcp?: RunnerDeps["linearMcp"];
+  checkout?: RunnerDeps["checkout"];
   log?: (message: string) => void;
 } = {}) {
   const { fake, client } = fakeClient();
@@ -66,6 +68,7 @@ function setup({
     env,
     linearToken,
     linearMcp,
+    checkout,
     log,
   });
   const runUpdates = () => fake.runs.update.mock.calls;
@@ -881,6 +884,248 @@ describe("handoff runs", () => {
 });
 
 const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
+
+describe("merge runs", () => {
+  const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+  const mergeRun = (over: Partial<Run> = {}) => run({ kind: "merge", ...over });
+  const inReview = issue({ status: "In Review" });
+
+  it("fetch origin, then merge main into the open PR of the branch in the worktree of the issue", async () => {
+    const { fake, runner, calls, linear, worktrees, github, runUpdates } = setup({
+      queue: [mergeRun({ prompt: "Keep the new route of main." })],
+      found: inReview,
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
+    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12" });
+    expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
+    expect(calls[0]!.prompt).toContain("Merge origin/main into the branch of PR #9.");
+    expect(calls[0]!.prompt).toContain("call push_branch");
+    expect(calls[0]!.prompt).toContain("Message from the user:\n\nKeep the new route of main.");
+    expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
+    expect(runUpdates()[0]).toEqual([
+      "run1",
+      { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", prUrl },
+    ]);
+    // The agent ends: the run is done, and the issue keeps its status.
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(linear.setStatus).not.toHaveBeenCalled();
+  });
+
+  it("get the write tools and push_branch, and no subagents, skills, PR or proof tools, open_pr or hand_back", async () => {
+    const { runner, calls } = setup({ queue: [mergeRun()], found: inReview });
+    await runner.claim();
+    await runner.idle();
+    const { options } = calls[0]!;
+    expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash"]);
+    expect(options.skills).toBeUndefined();
+    expect(options.permissionMode).toBe("bypassPermissions");
+    expect(options.allowedTools).toEqual(
+      expect.arrayContaining(["mcp__watchtower__push_branch", "mcp__watchtower__ask_question", "mcp__watchtower__record_extraction"]),
+    );
+    for (const name of ["update_pr", "upload_proof", "save_proof_document", "open_pr", "hand_back"]) {
+      expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
+    }
+    const append = (options.systemPrompt as { append: string }).append;
+    expect(append).toContain("merge run on PR #9");
+    expect(append).not.toContain("handoff run");
+  });
+
+  it("push HEAD to the PR branch through push_branch", async () => {
+    const { runner, github } = setup({
+      queue: [mergeRun()],
+      found: inReview,
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("push_branch", {});
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(github.pushHead).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
+  });
+
+  it("deny git push and gh pr edit, with reasons that name push_branch", async () => {
+    let gate: Options["hooks"];
+    const { runner } = setup({
+      queue: [mergeRun()],
+      found: inReview,
+      script: async function* ({ options }) {
+        gate = options.hooks;
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    const hook = gate!.PreToolUse![0]!.hooks[0]!;
+    const deny = async (command: string) =>
+      ((await hook({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } } as never, undefined, {
+        signal: new AbortController().signal,
+      })) as { hookSpecificOutput: { permissionDecisionReason: string } }).hookSpecificOutput.permissionDecisionReason;
+    expect(await deny("git push origin HEAD")).toContain("call push_branch");
+    expect(await deny("gh pr edit 9 --body x")).toBe(
+      "gh pr edit is blocked. A merge run does not change the PR. Merge the base, commit, then call push_branch.",
+    );
+  });
+
+  it("fail when the branch has no open PR, and fetch nothing and start no agent", async () => {
+    const { runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
+    github.findOpenPr.mockResolvedValueOnce(null);
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(github.fetch).not.toHaveBeenCalled();
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR." }]]);
+  });
+
+  it("fail with the error of git when the fetch fails, and start no agent", async () => {
+    const { runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
+    github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "git fetch failed: fatal: unable to access" }]]);
+  });
+
+  it("fail in a watch without an issue", async () => {
+    const { runner, calls, runUpdates } = setup({ queue: [mergeRun({ issue: null, prompt: "Merge main" })] });
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "A merge run needs a watch with an issue." }]]);
+  });
+
+  it("fail a resume of a merge run whose branch has no open PR any more, and start no agent", async () => {
+    const { fake, runner, calls, github, stored, runUpdates } = setup();
+    fake.runs.get.mockResolvedValue(stored({ kind: "merge", branch: "greg/wt-12-store-the-runs", worktree: "/repo/.worktrees/wt-12", prUrl }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    github.findOpenPr.mockResolvedValueOnce(null);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR." }]);
+  });
+});
+
+describe("the primary checkout", () => {
+  const fakeCheckout = () => ({ update: vi.fn(async () => ({ status: "current" as const })) });
+  const scoping = issue({ status: "Scoping" });
+
+  it("updates before a scoping run starts its agent", async () => {
+    const checkout = fakeCheckout();
+    const { fake, runner, calls } = setup({ found: scoping, checkout });
+    await runner.claim();
+    await runner.idle();
+    expect(checkout.update).toHaveBeenCalledTimes(1);
+    expect(checkout.update.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
+    expect(calls[0]!.options.cwd).toBe("/repo");
+  });
+
+  it("updates before the run of a watch without an issue starts its agent", async () => {
+    const checkout = fakeCheckout();
+    const { runner } = setup({ queue: [run({ issue: null, prompt: "Look into the logs" })], checkout });
+    await runner.claim();
+    await runner.idle();
+    expect(checkout.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not update for a run in a worktree", async () => {
+    const checkout = fakeCheckout();
+    const { runner } = setup({ checkout });
+    await runner.claim();
+    await runner.idle();
+    expect(checkout.update).not.toHaveBeenCalled();
+  });
+
+  it("does not update while a turn runs in the checkout", async () => {
+    const checkout = fakeCheckout();
+    const gate = deferred();
+    const started = deferred();
+    const { runner } = setup({
+      found: scoping,
+      checkout,
+      script: async function* () {
+        yield init("sdk-1");
+        started.resolve();
+        await gate.promise;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await started.promise;
+    checkout.update.mockClear();
+    await runner.updateCheckout(true);
+    expect(checkout.update).not.toHaveBeenCalled();
+    gate.resolve();
+    await runner.idle();
+    await runner.updateCheckout(true);
+    expect(checkout.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a turn in the checkout only after an update that runs ends", async () => {
+    const pending = deferred();
+    const order: string[] = [];
+    const checkout = {
+      update: vi.fn(async () => {
+        await pending.promise;
+        order.push("update");
+        return { status: "current" as const };
+      }),
+    };
+    const { fake, runner, stored } = setup({
+      checkout,
+      script: async function* () {
+        order.push("agent");
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ kind: "scoping" }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    const update = runner.updateCheckout(true);
+    await runner.poll();
+    // The turn has started: a resume beats at once. Its agent waits for the update.
+    await vi.waitFor(() => expect(fake.runs.heartbeat).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 10));
+    expect(order).toEqual([]);
+    pending.resolve();
+    await update;
+    await runner.idle();
+    expect(order).toEqual(["update", "agent"]);
+  });
+
+  it("updates at most once in checkoutMs on the serve tick, and logs a skip with the same reason once", async () => {
+    const log = vi.fn();
+    const checkout = { update: vi.fn(async () => ({ status: "skipped" as const, reason: "the checkout has uncommitted changes" })) };
+    const { runner } = setup({ checkout, log });
+    await runner.updateCheckout();
+    await runner.updateCheckout();
+    expect(checkout.update).toHaveBeenCalledTimes(1);
+    await runner.updateCheckout(true);
+    expect(checkout.update).toHaveBeenCalledTimes(2);
+    expect(log.mock.calls.filter(([line]) => String(line).startsWith("checkout:"))).toEqual([
+      ["checkout: not updated: the checkout has uncommitted changes"],
+    ]);
+  });
+
+  it("logs a fast-forward with the short commits", async () => {
+    const log = vi.fn();
+    const checkout = { update: vi.fn(async () => ({ status: "updated" as const, from: "1111111aaaa", to: "2222222bbbb" })) };
+    const { runner } = setup({ checkout, log });
+    await runner.updateCheckout(true);
+    expect(log).toHaveBeenCalledWith("checkout: fast-forwarded /repo from 1111111 to 2222222");
+  });
+
+  it("does not update after stop", async () => {
+    const checkout = fakeCheckout();
+    const { runner } = setup({ checkout });
+    await runner.stop();
+    await runner.updateCheckout(true);
+    expect(checkout.update).not.toHaveBeenCalled();
+  });
+});
 
 describe("scoping runs", () => {
   it("run in the repo root without a worktree or a branch, and keep the status", async () => {

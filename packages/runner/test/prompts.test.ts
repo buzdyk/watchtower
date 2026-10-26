@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { handoffPrompt, issuePrompt, prNumber, systemAppend, watchScopingPrompt } from "../src/prompts.ts";
+import { handoffPrompt, issuePrompt, mergePrompt, prNumber, systemAppend, watchScopingPrompt } from "../src/prompts.ts";
 import { issue } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -75,5 +75,23 @@ describe("handoff prompts", () => {
     expect(systemAppend(true, true, { pr: 42 })).toContain("Call ask_question only when no subagent still runs.");
     expect(systemAppend(true, true, { pr: 42 })).not.toContain("send the answers back");
     expect(systemAppend(true, true)).not.toContain("push_branch");
+  });
+});
+
+describe("merge prompts", () => {
+  it("merge origin/<base> into the branch of the PR, and push it with push_branch", () => {
+    const prompt = mergePrompt(42, "main");
+    expect(prompt).toContain("Merge origin/main into the branch of PR #42.");
+    expect(prompt).toContain("`git merge origin/main`");
+    expect(prompt).toContain("When it is already up to date, say so and stop. Do not push.");
+    expect(prompt).toContain("call push_branch");
+  });
+
+  it("add the merge lines, not the handoff lines, to a merge run", () => {
+    const append = systemAppend(true, true, { pr: 42, merge: true });
+    expect(append).toContain("This is a merge run on PR #42.");
+    expect(append).toContain("do not rebase");
+    expect(append).not.toContain("handoff run");
+    expect(append).not.toContain("update_pr");
   });
 });

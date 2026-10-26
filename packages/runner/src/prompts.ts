@@ -33,9 +33,19 @@ function handoffLines(pr: number): string[] {
   ];
 }
 
+// The lines of a merge run on the PR with this number (ADR 0013).
+function mergeLines(pr: number): string[] {
+  return [
+    `This is a merge run on PR #${pr}. It merges the base into the branch of the PR and pushes the result.`,
+    "You write to GitHub only through push_branch. It pushes HEAD to the PR branch with no force, so do not rebase and do not rewrite commits.",
+    "Nothing merges, closes or opens a PR from this run, and the PR body stays as it is.",
+    "This run has no hand_back, and the issue keeps its status. Put work outside the merge in record_extraction.",
+  ];
+}
+
 // `issue` is false in a watch without an issue. That run has no ask_question and no record_decision.
-// `handoff` is the PR of a handoff run.
-export function systemAppend(linear = false, issue = true, handoff?: { pr: number }): string {
+// `handoff` is the PR of a handoff run, or of a merge run with merge: true.
+export function systemAppend(linear = false, issue = true, handoff?: { pr: number; merge?: boolean }): string {
   const decide = issue
     ? [
         "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
@@ -57,7 +67,7 @@ export function systemAppend(linear = false, issue = true, handoff?: { pr: numbe
     "You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.",
     ...decide,
     EXTRACTION_LINE,
-    ...(handoff ? handoffLines(handoff.pr) : []),
+    ...(handoff ? (handoff.merge ? mergeLines(handoff.pr) : handoffLines(handoff.pr)) : []),
     ...read,
   ].join("\n");
 }
@@ -65,6 +75,20 @@ export function systemAppend(linear = false, issue = true, handoff?: { pr: numbe
 // The first message of a handoff run runs the skill on the PR.
 export function handoffPrompt(pr: number): string {
   return `/handoff-pr ${pr}`;
+}
+
+// The first message of a merge run. The runner fetched origin before the run starts.
+export function mergePrompt(pr: number, base: string): string {
+  return [
+    `Merge origin/${base} into the branch of PR #${pr}. The runner fetched origin before this run.`,
+    "",
+    `1. Run \`git merge origin/${base}\`. When it is already up to date, say so and stop. Do not push.`,
+    "2. Resolve each conflict. Keep the intent of both sides. When a conflict needs a decision of the user, call ask_question.",
+    "3. Follow the instructions of the repo (AGENTS.md, README.md) for the steps after a merge of the base, for example new migrations on the base.",
+    "4. Run the checks of the repo. Fix what the merge broke, in a separate commit. A failure that the base also has is not yours: call record_extraction for it.",
+    "5. Commit the merge, then call push_branch.",
+    "6. Reply with each conflict and how you resolved it, the results of the checks, and the pushed commit.",
+  ].join("\n");
 }
 
 // The number of the PR in a GitHub PR URL.

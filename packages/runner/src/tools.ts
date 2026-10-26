@@ -13,7 +13,7 @@ import {
 } from "@watchtower/contract";
 import type { z } from "zod";
 import { decisionComment } from "./activity.ts";
-import { createHandoffTools } from "./handoff-tools.ts";
+import { createHandoffTools, PUSH_BRANCH } from "./handoff-tools.ts";
 import { createIssueTools, type IssueToolContext } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
 import { createScopingTools, type ScopingToolContext } from "./scoping-tools.ts";
@@ -32,8 +32,9 @@ export type ToolContext = {
   linear?: LinearPort;
   // Only an implementation or a handoff run with a branch and a worktree gets the issue tools.
   work?: Omit<IssueToolContext, "client" | "issue">;
-  // A handoff run gets the handoff tools for the PR, and no open_pr and no hand_back.
-  handoff?: { prUrl: string; secrets?: Record<string, string> };
+  // A handoff run gets the handoff tools for the PR, and no open_pr and no hand_back. A merge run
+  // (merge: true) gets only push_branch of them (ADR 0013).
+  handoff?: { prUrl: string; secrets?: Record<string, string>; merge?: boolean };
   // Only a scoping run on an issue gets the draft tools. The issue is the root of the draft.
   scoping?: Omit<ScopingToolContext, "client" | "runId" | "root">;
   // Applied to each string of each tool input before the tool runs.
@@ -183,8 +184,10 @@ export function createToolset({
   if (issueTools) tools.push(...issueTools.tools);
   if (handoff && work && issue) {
     const { run: r, linear: l, github } = work;
-    const context = { issue, branch: r.branch, worktree: r.worktree, ...handoff, linear: l, github };
-    tools.push(...createHandoffTools(context, run));
+    const { merge, ...pr } = handoff;
+    const context = { issue, branch: r.branch, worktree: r.worktree, ...pr, linear: l, github };
+    const handoffTools = createHandoffTools(context, run);
+    tools.push(...(merge ? handoffTools.filter((t) => t.name === PUSH_BRANCH) : handoffTools));
   }
   if (scoping && issue) tools.push(...createScopingTools({ ...scoping, client, runId, root: issue }, call, run).tools);
 

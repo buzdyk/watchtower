@@ -165,7 +165,7 @@ function WatchChat({ watchId }: { watchId: string }) {
       () => {},
     );
   };
-  // The new run shows at once and disables Hand off and Mark done, so the page does not wait for the next poll.
+  // The new run shows at once and disables Hand off, Merge main and Mark done, so the page does not wait for the next poll.
   const handedOff = (r: Run) =>
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, r] } }));
   // A sent message can make Mark done wait for the agent. The watch tells if it does, so the page
@@ -190,7 +190,7 @@ function WatchChat({ watchId }: { watchId: string }) {
         </ul>
       )}
       {state.data && (
-        <HandOff watch={state.data.watch} onStarted={handedOff} />
+        <PrRuns watch={state.data.watch} onStarted={handedOff} />
       )}
       {state.data && (
         <MarkDone
@@ -282,25 +282,32 @@ function DraftTab({ issue, onFailed }: { issue: string; onFailed: (failed: boole
 // As in the API: a waiting run is active, because the answer to its question resumes it.
 const isActive = (r: Run) => r.status === "queued" || r.status === "running" || r.status === "waiting";
 
-// Starts a handoff run: /handoff-pr on the open PR of the branch of the issue (ADR 0009). A branch
-// without an open PR fails the run, and the run card shows why.
-function HandOff({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: Run) => void }) {
+// The runs that work on the open PR of the branch of the issue. A branch without an open PR fails the
+// run, and the run card shows why.
+const PR_RUNS = [
+  // handoff: /handoff-pr on the PR (ADR 0009).
+  { kind: "handoff", label: "Hand off", noun: "the handoff" },
+  // merge: merges main into the branch of the PR, and pushes it (ADR 0013).
+  { kind: "merge", label: "Merge main", noun: "the merge" },
+] as const satisfies readonly { kind: StartKind; label: string; noun: string }[];
+
+function PrRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: Run) => void }) {
   const client = useClient();
   const id = useId();
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState<StartKind | null>(null);
+  const [error, setError] = useState<{ noun: string; message: string } | null>(null);
   if (!watch.issue || watch.doneAt) return null;
   const running = watch.runs.some(isActive);
 
-  const start = async () => {
-    setSending(true);
+  const start = async (kind: StartKind, noun: string) => {
+    setSending(kind);
     setError(null);
     try {
-      onStarted(await client.runs.create({ watchId: watch.id, kind: "handoff" }));
+      onStarted(await client.runs.create({ watchId: watch.id, kind }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError({ noun, message: err instanceof Error ? err.message : String(err) });
     } finally {
-      setSending(false);
+      setSending(null);
     }
   };
 
@@ -311,18 +318,21 @@ function HandOff({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: 
           A run of the watch is queued, running or waiting.
         </span>
       )}
-      <button
-        type="button"
-        className="secondary"
-        disabled={sending || running}
-        aria-describedby={running ? `${id}-run` : undefined}
-        onClick={start}
-      >
-        {sending ? "Starting…" : "Hand off"}
-      </button>
+      {PR_RUNS.map(({ kind, label, noun }) => (
+        <button
+          key={kind}
+          type="button"
+          className="secondary"
+          disabled={sending !== null || running}
+          aria-describedby={running ? `${id}-run` : undefined}
+          onClick={() => start(kind, noun)}
+        >
+          {sending === kind ? "Starting…" : label}
+        </button>
+      ))}
       {error && (
         <p className="state-error" role="alert">
-          Could not start the handoff: {error}
+          Could not start {error.noun}: {error.message}
         </p>
       )}
     </div>
