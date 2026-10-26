@@ -547,7 +547,27 @@ describe("publish of a draft", () => {
     state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
     agent.turnFails = true;
     await publish();
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: Claude API 500." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
+      text: "The agent could not reply: Error: Claude API 500. The draft waits for Scoping complete.",
+    });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+  });
+
+  it("says that the run still waits for the answer when a chat turn of a draft run fails and the questions cannot be read", async () => {
+    const { fake, state, agent, publish } = setup();
+    // The start of the turn reads the open questions of the run. The read after the failed turn fails.
+    let reads = 0;
+    fake.questions.list.mockImplementation(async (params) => {
+      if (params?.runId === "run1" && params.status === "open" && ++reads > 1) throw new Error("api down");
+      return [];
+    });
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Split WT-13." })]);
+    state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
+    agent.turnFails = true;
+    await publish();
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
+      text: "The agent could not reply: Error: Claude API 500. It still waits for your answer.",
+    });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
