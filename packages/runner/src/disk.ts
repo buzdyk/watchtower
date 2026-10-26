@@ -1,13 +1,25 @@
-import { statfs as fsStatfs } from "node:fs/promises";
+import { spawn } from "node:child_process";
 import type { DiskSpace } from "@watchtower/contract";
 
-export type StatfsFn = (path: string) => Promise<{ bsize: number; blocks: number; bavail: number }>;
+export type Statfs = { bsize: number; blocks: number; bavail: number };
+
+// A child process that reads the statfs of one path.
+export type DiskChild = {
+  // Settles with the statfs values, or rejects with the error of the child.
+  result: Promise<Statfs>;
+  // Settles when the child exits. A child in a stuck syscall can stay alive after SIGKILL.
+  exited: Promise<void>;
+  kill: () => void;
+};
+export type ReadInChild = (path: string) => DiskChild;
 
 export type DiskPort = {
   // The least free bytes on each disk. Below it on one disk, the runner claims no run and resumes no run.
   minFree: number;
   // Reads the free space of each disk. A disk that the runner cannot read gives its error, not a throw.
   check: () => Promise<DiskSpace[]>;
+  // Kills the live children of the checks. A check that runs settles at once with an error.
+  stop?: () => void;
 };
 
 // Docker keeps its images, containers and volumes in /var/lib/docker. The repo, the worktrees and the
@@ -16,27 +28,124 @@ export const DISK_PATHS = ["/var/lib/docker", "/"];
 export const GIB = 1024 ** 3;
 export const MIN_FREE_ENV = "WATCHTOWER_DISK_MIN_FREE_GIB";
 const DEFAULT_MIN_FREE_GIB = 5;
+// The most time that the statfs of one path gets. A failing disk or a stuck mount can hang statfs.
+export const DISK_TIMEOUT_MS = 10_000;
 // The report carries the limit in bytes as a safe integer, so the limit cannot be more than this.
 const MAX_MIN_FREE_GIB = Math.floor(Number.MAX_SAFE_INTEGER / GIB);
 
+// Each path is read in a child process. A statfs that hangs in the runner itself keeps a thread of the
+// thread pool of node for good, and after a few checks each fs call of the runner waits. The check
+// settles on its own timer, not on the exit of the child.
 export function createDisk({
   minFree,
   paths = DISK_PATHS,
-  statfs = fsStatfs,
+  timeoutMs = DISK_TIMEOUT_MS,
+  readInChild = statfsInChild,
 }: {
   minFree: number;
   paths?: string[];
-  statfs?: StatfsFn;
+  timeoutMs?: number;
+  readInChild?: ReadInChild;
 }): DiskPort {
+  // The child of each path that has not exited. While it is alive, the path gets no new child.
+  const live = new Map<string, DiskChild>();
+  // The reads that run. stop() settles them.
+  const pending = new Set<(error: string) => void>();
+  let stopped = false;
+
   async function read(path: string): Promise<DiskSpace> {
     try {
-      const { bsize, blocks, bavail } = await statfs(path);
+      const { bsize, blocks, bavail } = await readOnce(path);
       return { path, free: bavail * bsize, size: blocks * bsize, error: null };
     } catch (err) {
       return { path, free: null, size: null, error: (err instanceof Error ? err.message : String(err)) || "unknown error" };
     }
   }
-  return { minFree, check: () => Promise.all(paths.map(read)) };
+
+  function readOnce(path: string): Promise<Statfs> {
+    if (stopped) return Promise.reject(new Error("the runner stops"));
+    if (live.has(path)) return Promise.reject(new Error(`statfs of ${path} still hangs from an earlier check`));
+    const child = readInChild(path);
+    live.set(path, child);
+    void child.exited.finally(() => {
+      if (live.get(path) === child) live.delete(path);
+    });
+    return new Promise<Statfs>((resolve, reject) => {
+      const settle = (error: string) => {
+        clearTimeout(timer);
+        pending.delete(settle);
+        child.kill();
+        reject(new Error(error));
+      };
+      const timer = setTimeout(() => settle(`statfs of ${path} did not answer in ${timeoutMs / 1000} s`), timeoutMs);
+      pending.add(settle);
+      child.result.then(
+        (value) => {
+          clearTimeout(timer);
+          pending.delete(settle);
+          resolve(value);
+        },
+        (err: unknown) => {
+          clearTimeout(timer);
+          pending.delete(settle);
+          reject(err);
+        },
+      );
+    });
+  }
+
+  return {
+    minFree,
+    check: () => Promise.all(paths.map(read)),
+    stop: () => {
+      stopped = true;
+      for (const settle of [...pending]) settle("the runner stops");
+      for (const child of live.values()) child.kill();
+    },
+  };
+}
+
+// Prints the statfs values of the path in process.argv[1] as JSON, or the error on stderr with exit code 1.
+const STATFS_SCRIPT = `require("node:fs").statfs(process.argv[1], (err, s) => {
+  if (err) { process.stderr.write(err.message); process.exitCode = 1; return; }
+  process.stdout.write(JSON.stringify({ bsize: s.bsize, blocks: s.blocks, bavail: s.bavail }));
+});`;
+
+// Reads the statfs of one path in a child node process. The script is for the tests.
+export function statfsInChild(path: string, script = STATFS_SCRIPT): DiskChild {
+  const child = spawn(process.execPath, ["-e", script, "--", path], { env: {}, stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code, signal) => resolve({ code, signal }));
+  });
+  const result = exited.then(({ code, signal }) => {
+    if (code !== 0) throw new Error(stderr.trim() || `statfs of ${path} exited with ${signal ?? `code ${code}`}`);
+    let value: unknown;
+    try {
+      value = JSON.parse(stdout);
+    } catch {
+      value = undefined;
+    }
+    const { bsize, blocks, bavail } = (value ?? {}) as Partial<Statfs>;
+    if (![bsize, blocks, bavail].every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0)) {
+      throw new Error(`statfs of ${path} gave bad output: ${JSON.stringify(stdout.slice(0, 200))}`);
+    }
+    return { bsize, blocks, bavail } as Statfs;
+  });
+  return {
+    result,
+    exited: exited.then(
+      () => undefined,
+      () => undefined,
+    ),
+    kill: () => {
+      child.kill("SIGKILL");
+    },
+  };
 }
 
 // The disks with less free space than minFree. A disk that the runner could not read is not low.

@@ -1,6 +1,16 @@
 import { type DiskSpace, ReportDisk } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import { createDisk, type DiskPort, GIB, lowDisks, minFreeFromEnv } from "../src/disk.ts";
+import { readdir, stat } from "node:fs/promises";
+import {
+  createDisk,
+  type DiskChild,
+  type DiskPort,
+  GIB,
+  lowDisks,
+  minFreeFromEnv,
+  type Statfs,
+  statfsInChild,
+} from "../src/disk.ts";
 import { createRunner } from "../src/runner.ts";
 import {
   draft,
@@ -18,21 +28,41 @@ import {
 } from "./fakes.ts";
 
 const MIN_FREE = 5 * GIB;
-const space = (path: string, free: number | null, error: string | null = null): DiskSpace => ({
+const space = (path: string, free: number | null, error: string | null = null, size = 100 * GIB): DiskSpace => ({
   path,
   free,
-  size: free === null ? null : 100 * GIB,
+  size: free === null ? null : size,
   error,
 });
 const roomy = [space("/var/lib/docker", 40 * GIB), space("/", 30 * GIB)];
 const full = [space("/var/lib/docker", 2 * GIB), space("/", 30 * GIB)];
 
+// A child that answers with the values, or fails with the error.
+function answers(values: Statfs | Error) {
+  const kill = vi.fn();
+  const child: DiskChild = {
+    result: values instanceof Error ? Promise.reject(values) : Promise.resolve(values),
+    exited: Promise.resolve(),
+    kill,
+  };
+  return { child, kill };
+}
+
+// A child in a stuck syscall: it never answers and does not exit after SIGKILL.
+function hangs() {
+  const kill = vi.fn();
+  const child: DiskChild = { result: new Promise(() => {}), exited: new Promise(() => {}), kill };
+  return { child, kill };
+}
+
+const slow = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 describe("createDisk", () => {
   it("reads the free and the whole size of each path, in bytes", async () => {
-    const statfs = vi.fn(async (path: string) =>
-      path === "/" ? { bsize: 4096, blocks: 1000, bavail: 250 } : { bsize: 1024, blocks: 10, bavail: 0 },
+    const readInChild = vi.fn((path: string) =>
+      answers(path === "/" ? { bsize: 4096, blocks: 1000, bavail: 250 } : { bsize: 1024, blocks: 10, bavail: 0 }).child,
     );
-    const disk = createDisk({ minFree: MIN_FREE, statfs });
+    const disk = createDisk({ minFree: MIN_FREE, readInChild });
     expect(disk.minFree).toBe(MIN_FREE);
     expect(await disk.check()).toEqual([
       { path: "/var/lib/docker", free: 0, size: 10 * 1024, error: null },
@@ -41,20 +71,102 @@ describe("createDisk", () => {
   });
 
   it("gives the error of a path that it cannot read, and reads the other paths", async () => {
-    const statfs = vi.fn(async (path: string) => {
-      if (path === "/var/lib/docker") throw new Error("ENOENT: no such file or directory, statfs '/var/lib/docker'");
-      return { bsize: 4096, blocks: 1000, bavail: 250 };
-    });
-    expect(await createDisk({ minFree: MIN_FREE, statfs }).check()).toEqual([
+    const readInChild = vi.fn((path: string) =>
+      path === "/var/lib/docker"
+        ? answers(new Error("ENOENT: no such file or directory, statfs '/var/lib/docker'")).child
+        : answers({ bsize: 4096, blocks: 1000, bavail: 250 }).child,
+    );
+    expect(await createDisk({ minFree: MIN_FREE, readInChild }).check()).toEqual([
       { path: "/var/lib/docker", free: null, size: null, error: "ENOENT: no such file or directory, statfs '/var/lib/docker'" },
       { path: "/", free: 250 * 4096, size: 1000 * 4096, error: null },
     ]);
   });
 
-  it("reads the real disk of / with the statfs of node", async () => {
+  it("reads the real disk of / in a child with the statfs of node", async () => {
     const [root] = await createDisk({ minFree: 0, paths: ["/"] }).check();
     expect(root!.error).toBeNull();
     expect(root!.size).toBeGreaterThan(0);
+  });
+
+  it("gives the statfs error of the child", async () => {
+    const [missing] = await createDisk({ minFree: 0, paths: ["/no/such/path"] }).check();
+    expect(missing).toEqual({
+      path: "/no/such/path",
+      free: null,
+      size: null,
+      error: expect.stringContaining("ENOENT"),
+    });
+  });
+
+  it.each([
+    ["bad output", 'process.stdout.write("nope")', 'statfs of / gave bad output: "nope"'],
+    ["values that are not numbers", 'process.stdout.write(JSON.stringify({ bsize: "1", blocks: 1, bavail: 1 }))', "statfs of / gave bad output"],
+    ["a non-zero exit", "process.exit(3)", "statfs of / exited with code 3"],
+  ])("gives an error for %s of the child", async (_, script, error) => {
+    const readInChild = (path: string) => statfsInChild(path, script);
+    const [root] = await createDisk({ minFree: 0, paths: ["/"], readInChild }).check();
+    expect(root).toEqual({ path: "/", free: null, size: null, error: expect.stringContaining(error) });
+  });
+
+  it("kills a real child that does not answer in time, and settles on time", async () => {
+    const readInChild = (path: string) => statfsInChild(path, "setInterval(() => {}, 1e9)");
+    const started = Date.now();
+    const [root] = await createDisk({ minFree: 0, paths: ["/"], timeoutMs: 200, readInChild }).check();
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(root).toEqual({ path: "/", free: null, size: null, error: "statfs of / did not answer in 0.2 s" });
+  });
+
+  it("sends SIGKILL to a child that does not answer, and settles while the child stays alive", async () => {
+    const hung = hangs();
+    const disk = createDisk({ minFree: 0, paths: ["/"], timeoutMs: 20, readInChild: () => hung.child });
+    expect(await disk.check()).toEqual([{ path: "/", free: null, size: null, error: "statfs of / did not answer in 0.02 s" }]);
+    expect(hung.kill).toHaveBeenCalledOnce();
+  });
+
+  it("starts no new child for a path while the child of an earlier check is alive", async () => {
+    const hung = hangs();
+    const readInChild = vi.fn(() => hung.child);
+    const disk = createDisk({ minFree: 0, paths: ["/"], timeoutMs: 20, readInChild });
+    await disk.check();
+    expect(await disk.check()).toEqual([
+      { path: "/", free: null, size: null, error: "statfs of / still hangs from an earlier check" },
+    ]);
+    expect(readInChild).toHaveBeenCalledOnce();
+  });
+
+  it("starts a new child for the path when the hung child exits", async () => {
+    let exit!: () => void;
+    const killed: DiskChild = { result: new Promise(() => {}), exited: new Promise((resolve) => (exit = resolve)), kill: vi.fn() };
+    const readInChild = vi
+      .fn<(path: string) => DiskChild>()
+      .mockReturnValueOnce(killed)
+      .mockReturnValueOnce(answers({ bsize: 1, blocks: 10, bavail: 5 }).child);
+    const disk = createDisk({ minFree: 0, paths: ["/"], timeoutMs: 20, readInChild });
+    await disk.check();
+    exit();
+    await slow(0);
+    expect(await disk.check()).toEqual([{ path: "/", free: 5, size: 10, error: null }]);
+  });
+
+  it("gives the values of the path that answers when the other path hangs", async () => {
+    const hung = hangs();
+    const readInChild = (path: string) =>
+      path === "/var/lib/docker" ? hung.child : answers({ bsize: 4096, blocks: 1000, bavail: 250 }).child;
+    const disks = await createDisk({ minFree: MIN_FREE, timeoutMs: 20, readInChild }).check();
+    expect(disks).toEqual([
+      { path: "/var/lib/docker", free: null, size: null, error: "statfs of /var/lib/docker did not answer in 0.02 s" },
+      { path: "/", free: 250 * 4096, size: 1000 * 4096, error: null },
+    ]);
+    expect(lowDisks(disks, MIN_FREE)).toEqual([space("/", 250 * 4096, null, 1000 * 4096)]);
+  });
+
+  it("kills the live children on stop, and the check that runs settles at once", async () => {
+    const hung = hangs();
+    const disk = createDisk({ minFree: 0, paths: ["/"], timeoutMs: 60_000, readInChild: () => hung.child });
+    const checking = disk.check();
+    disk.stop!();
+    expect(await checking).toEqual([{ path: "/", free: null, size: null, error: "the runner stops" }]);
+    expect(hung.kill).toHaveBeenCalled();
   });
 });
 
@@ -91,7 +203,7 @@ describe("minFreeFromEnv", () => {
   });
 });
 
-function setup(disks: DiskSpace[] | (() => Promise<DiskSpace[]>)) {
+function setup(disks: DiskSpace[] | (() => Promise<DiskSpace[]>) | DiskPort) {
   const { fake, client } = fakeClient();
   fake.runs.get.mockImplementation(async (id: string) =>
     run({ id, kind: "scoping", status: "waiting", sdkSessionId: "sdk-1", worktree: "/repo", lastHeartbeatAt: run().createdAt }),
@@ -103,9 +215,14 @@ function setup(disks: DiskSpace[] | (() => Promise<DiskSpace[]>)) {
   const linear = fakeLinear();
   const logs: string[] = [];
   const clock = { now: 0 };
+  const port: DiskPort = Array.isArray(disks)
+    ? { minFree: MIN_FREE, check: async () => disks }
+    : typeof disks === "function"
+      ? { minFree: MIN_FREE, check: disks }
+      : disks;
   const disk: DiskPort & { check: ReturnType<typeof vi.fn<DiskPort["check"]>> } = {
-    minFree: MIN_FREE,
-    check: vi.fn<DiskPort["check"]>(typeof disks === "function" ? disks : async () => disks),
+    ...port,
+    check: vi.fn<DiskPort["check"]>(port.check),
   };
   const runner = createRunner({
     client,
@@ -310,5 +427,44 @@ describe("the disks of the runner", () => {
     expect(disk.check).not.toHaveBeenCalled();
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", error: null });
     expect(fake.drafts.published).toHaveBeenCalledExactlyOnceWith("WT-12", { runId: "run1", wakeupId: "w9" });
+  });
+
+  it("still settles fs calls and publishes after 3 checks with a hung disk, and holds on the readable disk", async () => {
+    const hung = hangs();
+    const readInChild = vi.fn((path: string) =>
+      path === "/var/lib/docker" ? hung.child : answers({ bsize: GIB, blocks: 100, bavail: 30 }).child,
+    );
+    const { fake, runner, logs, disk } = setup(createDisk({ minFree: MIN_FREE, timeoutMs: 20, readInChild }));
+    for (let i = 0; i < 3; i++) await runner.claim();
+    expect(readInChild.mock.calls.filter(([path]) => path === "/var/lib/docker")).toHaveLength(1);
+    expect(fake.runs.claim).toHaveBeenCalledTimes(3);
+    await expect(Promise.all([stat("/"), readdir("/"), stat(import.meta.filename)])).resolves.toHaveLength(3);
+    fake.drafts.get.mockResolvedValue(draft({ docs: [draftDoc({ publishedAt: "2026-10-22T09:00:00.000Z" })] }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ runId: "run2" }), wakeup({ id: "w9", reason: "scoping-complete", refId: "WT-12" })]);
+    await runner.poll();
+    await runner.idle();
+    await runner.stop();
+    expect(disk.check).toHaveBeenCalledTimes(4);
+    expect(fake.drafts.published).toHaveBeenCalledExactlyOnceWith("WT-12", { runId: "run1", wakeupId: "w9" });
+    expect(logs).toEqual([
+      "disk: cannot read /var/lib/docker: statfs of /var/lib/docker did not answer in 0.02 s",
+      "disk: cannot read /var/lib/docker: statfs of /var/lib/docker still hangs from an earlier check",
+    ]);
+  });
+
+  it("stops while a disk child hangs, and kills the child", async () => {
+    const hung = hangs();
+    const { fake, runner } = setup(
+      createDisk({ minFree: MIN_FREE, paths: ["/"], timeoutMs: 60_000, readInChild: () => hung.child }),
+    );
+    const claiming = runner.claim();
+    await slow(0);
+    const started = Date.now();
+    await runner.stop();
+    await claiming;
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(hung.kill).toHaveBeenCalled();
+    expect(fake.runs.claim).not.toHaveBeenCalled();
+    expect(fake.disk.report).not.toHaveBeenCalled();
   });
 });
