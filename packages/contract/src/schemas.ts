@@ -61,7 +61,7 @@ export const QuestionStatus = z.enum(["open", "answered"]);
 
 // The ADR that records a decision: the ADR file on GitHub or the PR that adds it. A URL works across
 // repos and when ADRs move. Only http and https, so the web app does not link a javascript: URL.
-export const AdrUrl = z.url({ protocol: /^https?$/, message: "an http or https URL" });
+export const AdrUrl = z.url({ protocol: /^https?$/, error: "an http or https URL" });
 
 export const Question = z.object({
   id: Id,

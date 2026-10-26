@@ -84,6 +84,11 @@ describe("UpdateQuestion", () => {
     }
   });
 
+  it("names the problem of a bad ADR", () => {
+    const res = UpdateQuestion.safeParse({ adr: "javascript:alert(1)" });
+    expect(res.error?.issues.map((i) => i.message)).toEqual(["an http or https URL"]);
+  });
+
   it("needs the adr field", () => {
     expect(UpdateQuestion.safeParse({}).success).toBe(false);
   });
