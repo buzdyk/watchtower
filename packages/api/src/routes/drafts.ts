@@ -254,7 +254,10 @@ export function draftRoutes(db: Db) {
         if (!draft) throw notFound("draft");
         if (draft.completedAt) throw conflict("the draft is published: Linear holds the epic");
         if (publishing(tx, root)) throw conflict("a publish of the draft waits for the runner");
-        const withProblems = docRows(tx, root).filter((d) => d.problems.length > 0);
+        const docs = docRows(tx, root);
+        // An issue leaves Scoping only with a spec in its description (ADR 0003).
+        if (!docs.some((d) => d.ref === root)) throw conflict(`ask the agent for the spec of ${root} first`);
+        const withProblems = docs.filter((d) => d.problems.length > 0);
         if (withProblems.length) {
           throw new HttpError(409, {
             error: `fix the problems of ${withProblems.map((d) => d.ref).join(", ")}`,

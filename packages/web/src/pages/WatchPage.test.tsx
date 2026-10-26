@@ -932,6 +932,20 @@ describe("watch draft", () => {
     expect(button).toHaveAccessibleDescription(expect.stringContaining("Scoping complete waits: answer 2 open questions."));
   });
 
+  it("disables Scoping complete with the reason while the draft has no spec of the root", async () => {
+    const user = userEvent.setup();
+    const client = drafted({
+      getDraft: async () => draft({ ...ready, docs: ready.docs.filter((d) => d.ref !== "WT-12") }),
+      ofIssue: async () => [],
+    });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const button = await publishButton();
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(expect.stringContaining("Scoping complete waits: ask the agent for the spec of WT-12."));
+    await user.click(button);
+    expect(client.drafts.complete).not.toHaveBeenCalled();
+  });
+
   it("publishes the draft on a click of the enabled button, then shows that the runner publishes", async () => {
     const user = userEvent.setup();
     const client = drafted({

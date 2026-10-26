@@ -690,6 +690,13 @@ describe("migrations", () => {
 
     migrate(client, migrationsFolder);
     expect(client.prepare("SELECT completed_at FROM drafts").pluck().all()).toEqual([null]);
+    // A publish needs the spec of the root.
+    client
+      .prepare(
+        `INSERT INTO draft_docs (root, ref, action, title, markdown, blocked_by, problems, turn)
+         VALUES ('WT-1', 'WT-1', 'update', 'Runs', '## What', '[]', '[]', 't1')`,
+      )
+      .run();
 
     const app = createApp({ db: drizzle({ client, schema }), token: TOKEN });
     const res = await app.request("/drafts/WT-1/complete", { method: "POST", headers: { Authorization: `Bearer ${TOKEN}` } });

@@ -21,13 +21,16 @@ async function opened() {
     await t.client.runs.update(run.id, { status: "done" });
     return agentRun(t.client, "WT-1");
   };
+  // The spec of the root: a publish needs it.
+  const rooted = () => save({ ref: "WT-1", action: "update" });
   // The publish of the user, then the runner ends it with step 5.
   const publish = async (runId = run.id) => {
+    if (!(await t.client.drafts.get("WT-1")).docs.some((d) => d.ref === "WT-1")) await rooted();
     await t.client.drafts.complete("WT-1");
     const [wakeup] = await t.client.wakeups.pending();
     return t.client.drafts.published("WT-1", { runId, wakeupId: wakeup!.id });
   };
-  return { ...t, run, draft, save, later, publish };
+  return { ...t, run, draft, save, rooted, later, publish };
 }
 
 describe("drafts", () => {
@@ -44,7 +47,7 @@ describe("drafts", () => {
     const next = await later();
     const reopened = await client.drafts.open("WT-1", { runId: next.id, members: members.slice(0, 2) });
     expect(reopened).toMatchObject({ runId: next.id, members: members.slice(0, 2), completedAt: null });
-    expect(reopened.docs.map((d) => d.ref)).toEqual(["WT-2"]);
+    expect(reopened.docs.map((d) => d.ref)).toEqual(["WT-2", "WT-1"]);
   });
 
   it("reopens without a member: deletes its doc and removes it from the blockedBy of the other docs", async () => {
@@ -92,7 +95,8 @@ describe("drafts", () => {
   });
 
   it("returns 409 for PUT, DELETE and the publish steps with a runId that is not the draft's", async () => {
-    const { call, client, save } = await opened();
+    const { call, client, save, rooted } = await opened();
+    await rooted();
     await save({ ref: "WT-2", action: "update" });
     expect((await save({ ref: "WT-2", action: "update" }, "t1", "other")).status).toBe(409);
     expect((await call("DELETE", "/drafts/WT-1/docs/new-a", { runId: "other" })).status).toBe(409);
@@ -243,7 +247,8 @@ describe("drafts", () => {
 // POST /drafts/{root}/complete: the user publishes the draft. The runner does the steps.
 describe("draft publish", () => {
   it("returns 202 and makes a scoping-complete wakeup for the run of the draft", async () => {
-    const { call, client, run, save } = await opened();
+    const { call, client, run, save, rooted } = await opened();
+    await rooted();
     await save({ ref: "WT-2", action: "update" });
     const res = await call("POST", "/drafts/WT-1/complete");
     expect(res.status).toBe(202);
@@ -253,7 +258,8 @@ describe("draft publish", () => {
   });
 
   it("returns 409 with the refs and their problems when a doc has problems", async () => {
-    const { call, client, save } = await opened();
+    const { call, client, save, rooted } = await opened();
+    await rooted();
     await save({ ref: "WT-2", action: "update" });
     await save({ ref: "new-a", action: "create", markdown: "## What\nOnly this." });
     const res = await call("POST", "/drafts/WT-1/complete");
@@ -265,7 +271,8 @@ describe("draft publish", () => {
   });
 
   it("returns 409 while a question of the issue is open", async () => {
-    const { call, client, run, save } = await opened();
+    const { call, client, run, save, rooted } = await opened();
+    await rooted();
     await save({ ref: "WT-2", action: "update" });
     await client.questions.create(questionInput(run.id));
     const res = await call("POST", "/drafts/WT-1/complete");
@@ -274,7 +281,8 @@ describe("draft publish", () => {
   });
 
   it("checks only the open questions of the root: also a question of a person, not one of another issue", async () => {
-    const { call, client, run, save } = await opened();
+    const { call, client, run, save, rooted } = await opened();
+    await rooted();
     await save({ ref: "WT-2", action: "update" });
     const other = await client.questions.create({ ...questionInput(run.id), issue: "WT-2" });
     expect((await call("POST", "/drafts/WT-1/complete")).status).toBe(202);
@@ -284,6 +292,14 @@ describe("draft publish", () => {
     await client.questions.create(questionInput(null));
     const res = await call("POST", "/drafts/WT-1/complete");
     expect(res).toEqual({ status: 409, body: { error: "answer the open questions of WT-1 first" } });
+  });
+
+  it("returns 409 when the draft has no spec of the root", async () => {
+    const { call, client, save } = await opened();
+    await save({ ref: "WT-2", action: "update" });
+    const res = await call("POST", "/drafts/WT-1/complete");
+    expect(res).toEqual({ status: 409, body: { error: "ask the agent for the spec of WT-1 first" } });
+    expect(await client.wakeups.pending()).toEqual([]);
   });
 
   it("returns 404 for a root without a draft", async () => {
@@ -308,7 +324,8 @@ describe("draft publish", () => {
   });
 
   it("returns 409 while a publish waits for the runner", async () => {
-    const { call } = await opened();
+    const { call, rooted } = await opened();
+    await rooted();
     expect((await call("POST", "/drafts/WT-1/complete")).status).toBe(202);
     expect((await call("POST", "/drafts/WT-1/complete")).status).toBe(409);
   });
@@ -355,7 +372,8 @@ describe("draft publish", () => {
   });
 
   it("stores a failure and acks the wakeup; a new click clears it, and a reopen of a later run clears it", async () => {
-    const { call, client, run, later } = await opened();
+    const { call, client, run, later, rooted } = await opened();
+    await rooted();
     await client.drafts.complete("WT-1");
     const [wakeup] = await client.wakeups.pending();
     const failure: PublishFailure = { step: "relate", ref: "WT-2", error: "Linear is down", changed: [] };
@@ -373,7 +391,8 @@ describe("draft publish", () => {
   });
 
   it("keeps the changes of a check through a click and a reopen of the same run, until the run read them", async () => {
-    const { call, client, run } = await opened();
+    const { call, client, run, rooted } = await opened();
+    await rooted();
     await client.drafts.complete("WT-1");
     const [wakeup] = await client.wakeups.pending();
     const failure: PublishFailure = { step: "check", ref: null, error: "WT-2 changed.", changed: ["WT-2"] };

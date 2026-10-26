@@ -126,8 +126,8 @@ function list(items: string[]): string {
 }
 
 // "Scoping complete" publishes the whole epic to Linear. The runner does it with no model call. The
-// button is disabled, with the reasons next to it, while a doc has problems, a question is open or a
-// publish waits for the runner.
+// button is disabled, with the reasons next to it, while the root has no spec, a doc has problems, a
+// question is open or a publish waits for the runner. The API refuses the publish for the same reasons.
 function Publish({
   draft,
   questions,
@@ -143,6 +143,8 @@ function Publish({
   const [error, setError] = useState<string | null>(null);
   const withProblems = draft.docs.filter((d) => d.problems.length > 0).map((d) => d.ref);
   const reasons = [
+    // An issue leaves Scoping only with a spec in its description (ADR 0003).
+    !draft.docs.some((d) => d.ref === draft.root) && `ask the agent for the spec of ${draft.root}`,
     withProblems.length > 0 && `fix the problems of ${list(withProblems)}`,
     questions.length > 0 &&
       `answer ${plural(questions.length, "open question", "open questions")}`,

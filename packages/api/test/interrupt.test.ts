@@ -75,6 +75,8 @@ describe("interrupt", () => {
     const { client } = setup();
     const run = await agentRun(client);
     await client.drafts.open("WT-1", { runId: run.id, members: [{ key: "WT-1", updatedAt: "2026-10-20T10:00:00.000Z" }] });
+    const markdown = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
+    await client.drafts.save("WT-1", { runId: run.id, turn: "t1", ref: "WT-1", action: "update", title: "Runs", markdown });
     for (let i = 0; i < 3; i++) {
       await interruptAndResume(client, run.id);
       // The user clicks Scoping complete, and the publish stops.

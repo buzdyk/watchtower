@@ -225,8 +225,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Drops a proposed child.
       drop: (root: string, ref: string, input: s.DraftRun) =>
         call("DELETE", `/drafts/${id(root)}/docs/${id(ref)}`, s.ScopingDraft, input),
-      // The user publishes the draft to Linear: makes a scoping-complete wakeup, answers 202. 409 when a
-      // doc has problems, a question of the issue is open, the draft is complete or a publish waits.
+      // The user publishes the draft to Linear: makes a scoping-complete wakeup, answers 202. 409 when the
+      // draft has no spec of the root, a doc has problems, a question of the issue is open, the draft is
+      // complete or a publish waits.
       complete: (root: string) => call("POST", `/drafts/${id(root)}/complete`, s.ScopingDraft),
       // The runner stores the result of a publish step on the doc.
       markDoc: (root: string, ref: string, input: s.MarkDraftDoc) =>
