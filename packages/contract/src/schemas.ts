@@ -660,7 +660,7 @@ export const DraftDoc = z.object({
   blockedBy: z.array(DraftRef),
   // checkSpec on markdown.
   problems: z.array(z.string()),
-  // The steps of the publish (WT-77). A retry skips the steps that are done. A save clears writtenAt,
+  // The steps of the publish. A retry skips the steps that are done. A save clears writtenAt,
   // relatedAt and publishedAt, and keeps linearKey.
   // Step 1, "create" only: the issue that the publish made.
   linearKey: IssueKey.nullable(),
@@ -673,7 +673,7 @@ export const DraftDoc = z.object({
   // The markdown before the first save of the current turn. Null for a new doc.
   previous: z.string().nullable(),
   // From the epic member, or the updatedAt after a write of the publish when that is later. Null for
-  // "create". The publish checks it for drift (WT-77).
+  // "create". The publish checks it for drift.
   linearUpdatedAt: Timestamp.nullable(),
 });
 

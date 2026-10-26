@@ -435,7 +435,7 @@ export function createRunner({
     // again. A waiting run can have an answer whose wakeup is not done yet. A running run can have an
     // open question: the runner can stop after the status update and before the ack.
     // The runner can also stop in such a chat turn: the restart turn then leaves the run waiting too.
-    // A scoping run on an issue waits for the publish of its draft, not for an answer (WT-77): its turn
+    // A scoping run on an issue waits for the publish of its draft, not for an answer: its turn
     // leaves it waiting anyway.
     const draftRun = r.kind === "scoping" && r.issue !== null;
     const chatOrRestart = wakeup.reason === "chat-reply" || wakeup.reason === "runner-restarted";
@@ -528,10 +528,8 @@ export function createRunner({
     }
   }
 
-  // Publishes the draft of a scoping-complete wakeup to Linear, with no model call (WT-77). On success the
-  // run is done. When a step fails or an issue changed in Linear, the API stores why and acks the wakeup:
-  // the run stays waiting, and a new click goes on from that step. When that report fails, the wakeup
-  // stays pending, and the next poll goes on from the step.
+  // On success the run is done. A failed step or a drift is stored on the draft, and the run stays waiting.
+  // When that report fails, the wakeup stays pending, and the next poll goes on from the step.
   async function publish(wakeup: Wakeup): Promise<Outcome> {
     try {
       await publishDraft(client, linear, wakeup);
@@ -784,7 +782,7 @@ export function createRunner({
     // An implementation run ends with a PR or a hand back. An earlier turn can have opened the PR.
     if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, chat);
     if (error && !tools.handedBack()) return { outcome: "failed", error, asked: false };
-    // The issue stays in Scoping, and the run waits for the user to publish the draft (WT-77). The publish
+    // The issue stays in Scoping, and the run waits for the user to publish the draft. The publish
     // ends the run done. A turn after the publish leaves the run done.
     if (scoping && r.issue) {
       const draft = await client.drafts.get(r.issue).catch((err) => {

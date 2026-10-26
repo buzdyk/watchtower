@@ -234,7 +234,7 @@ export function draftRoutes(db: Db) {
       });
       return c.json(draft satisfies ScopingDraft);
     })
-    // The user publishes the draft to Linear (WT-77). The runner does the publish, with no model call.
+    // The user publishes the draft to Linear. The runner does the publish, with no model call.
     .post("/:root/complete", (c) => {
       const root = rootParam(c.req.param("root"));
       const draft = db.transaction((tx) => {

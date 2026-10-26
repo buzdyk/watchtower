@@ -240,7 +240,7 @@ describe("drafts", () => {
   });
 });
 
-// POST /drafts/{root}/complete: the user publishes the draft. The runner does the steps (WT-77).
+// POST /drafts/{root}/complete: the user publishes the draft. The runner does the steps.
 describe("draft publish", () => {
   it("returns 202 and makes a scoping-complete wakeup for the run of the draft", async () => {
     const { call, client, run, save } = await opened();

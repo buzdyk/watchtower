@@ -41,7 +41,7 @@ function openQuestion(fake: ReturnType<typeof fakeClient>["fake"]) {
 function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}) {
   const { fake, client } = fakeClient();
   // The draft of WT-12 is published, so a turn of the scoping run ends it done. The tests of the draft
-  // publish (WT-77) give a draft that is not published.
+  // publish give a draft that is not published.
   fake.drafts.get.mockResolvedValue(draft({ completedAt: claimed.createdAt }));
   const q = fakeQuery(script);
   const linear = fakeLinear();

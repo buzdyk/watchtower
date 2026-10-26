@@ -1441,7 +1441,7 @@ describe("scoping runs", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.drafts.save).toHaveBeenCalledWith("WT-12", expect.objectContaining({ ref: "WT-12", runId: "run1" }));
-    // Only the user publishes the draft (WT-77).
+    // Only the user publishes the draft.
     expect(fake.drafts.complete).not.toHaveBeenCalled();
     expect(fake.drafts.published).not.toHaveBeenCalled();
     expect(linear.setDescription).not.toHaveBeenCalled();
