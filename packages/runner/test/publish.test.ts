@@ -1,6 +1,6 @@
 import { ApiRequestError, type DraftDoc, type MarkDraftDoc, type ScopingDraft } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import type { LinearIssue } from "../src/linear.ts";
+import { LinearDeletedIdError, LinearLastingError, type LinearIssue } from "../src/linear.ts";
 import { changedIssues, publishId } from "../src/publish.ts";
 import { createRunner } from "../src/runner.ts";
 import {
@@ -293,6 +293,32 @@ describe("publish of a draft", () => {
     expect(state.draft.completedAt).not.toBeNull();
     expect(linear.created.size).toBe(1);
     expect(state.draft.docs.find((d) => d.ref === "new-a")?.linearKey).toBe("WT-200");
+  });
+
+  it("tells to save the doc under a new ref on each click when the issue with its id is deleted", async () => {
+    const { linear, state, click, publish } = setup();
+    // Someone deleted the issue of new-a in Linear after the API lost its key.
+    const deleted = 'Linear could not create the issue "Retry": WT-200 has this id and is deleted.';
+    linear.createIssue.mockRejectedValue(new LinearDeletedIdError(deleted));
+    const failure = {
+      step: "create",
+      ref: "new-a",
+      error: `${deleted} Save the doc of new-a under a new ref, then drop new-a.`,
+      changed: [],
+    };
+    await publish();
+    expect(state.draft.publishFailure).toEqual(failure);
+    click("w2");
+    await publish();
+    expect(state.draft.publishFailure).toEqual(failure);
+    expect(linear.setDescription).not.toHaveBeenCalled();
+  });
+
+  it("gives the error of another lasting error of the create as it is", async () => {
+    const { linear, state, publish } = setup();
+    linear.createIssue.mockRejectedValue(new LinearLastingError('Linear team WT has no status "Backlog".'));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "create", error: 'Linear team WT has no status "Backlog".' });
   });
 
   it("creates no second issue for a doc after a later run takes the draft", async () => {

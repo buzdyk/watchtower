@@ -11,6 +11,10 @@ import { Team, type UpsertIssue } from "@watchtower/contract";
 // team or status for it, or the issue with the id is deleted.
 export class LinearLastingError extends Error {}
 
+// createIssue found a deleted issue with the id. Linear keeps a deleted issue and its id, and creates no
+// second issue with that id. Only a new id can create the issue.
+export class LinearDeletedIdError extends LinearLastingError {}
+
 // The SDK gives AuthenticationLinearError to each 4xx without a GraphQL error, other than 403 and 429.
 // A proxy can send such a 4xx, for example a 408, and a retry can fix it. So that class is lasting only
 // with a GraphQL error from Linear or a 401.
@@ -88,7 +92,8 @@ export type LinearPort = {
   setDescription: (key: string, markdown: string, title?: string) => Promise<string>;
   // Creates the issue in the workflow state of the team with this name. Returns the key of the issue.
   // When Linear has an issue with the id, returns its key and creates no issue.
-  // Throws LinearLastingError when a retry does not fix the error, for example when that issue is deleted.
+  // Throws LinearLastingError when a retry does not fix the error, and LinearDeletedIdError when that issue
+  // is deleted.
   createIssue: (input: CreateIssueInput) => Promise<string>;
   // Makes each issue of blockers block the issue. A relation that exists stays, and no relation is removed.
   // Returns the updatedAt of the issue after the last new relation.
@@ -459,7 +464,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       // The lookup gets archived issues too, so it can find a deleted one. Linear does not create a
       // second issue with the id. The filing then fails: the user can drop the extraction.
       if (existing?.trashed) {
-        throw new LinearLastingError(
+        throw new LinearDeletedIdError(
           `Linear could not create the issue "${title}": ${existing.identifier} has this id and is deleted.`,
         );
       }

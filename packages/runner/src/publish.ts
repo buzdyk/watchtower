@@ -8,7 +8,7 @@ import {
   type ScopingDraft,
   type Wakeup,
 } from "@watchtower/contract";
-import type { LinearIssue, LinearPort } from "./linear.ts";
+import { LinearDeletedIdError, type LinearIssue, type LinearPort } from "./linear.ts";
 
 // A new child starts in Backlog. Step 4 moves it to Todo with the other docs.
 const NEW_STATUS = "Backlog";
@@ -136,14 +136,20 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
   // 1. A new child under the root, with its title and spec.
   for (const doc of draft.docs.filter((d) => d.action === "create" && d.linearKey === null)) {
     await step("create", doc.ref, async () => {
-      const key = await linear.createIssue({
-        id: publishId(root, doc.ref),
-        team: team!,
-        title: doc.title,
-        description: doc.markdown,
-        status: NEW_STATUS,
-        parent: root,
-      });
+      const key = await linear
+        .createIssue({
+          id: publishId(root, doc.ref),
+          team: team!,
+          title: doc.title,
+          description: doc.markdown,
+          status: NEW_STATUS,
+          parent: root,
+        })
+        .catch((err: unknown) => {
+          // The id comes from the ref, so each click fails again. A new ref gets a new id.
+          if (!(err instanceof LinearDeletedIdError)) throw err;
+          throw new Error(`${err.message} Save the doc of ${doc.ref} under a new ref, then drop ${doc.ref}.`);
+        });
       await mark(doc, "create", { linearKey: key });
       // The create wrote the title and the spec.
       await mark(doc, "write");
