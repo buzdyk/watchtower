@@ -20,6 +20,7 @@ import {
   question,
   result,
   run,
+  settled,
   wakeup,
   type Script,
 } from "./fakes.ts";
@@ -1208,9 +1209,9 @@ describe("the primary checkout", () => {
     await runner.updateCheckout();
     await vi.waitFor(() => expect(checkout.check).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "a turn runs in the checkout" })));
-    await new Promise((r) => setTimeout(r, 10));
+    await settled();
     await runner.updateCheckout();
-    await new Promise((r) => setTimeout(r, 10));
+    await settled();
     expect(checkout.check).toHaveBeenCalledTimes(1);
     gate.resolve();
     await runner.stop();
@@ -1243,7 +1244,7 @@ describe("the primary checkout", () => {
     await runner.idle();
     checkout.update.mockClear();
     const update = runner.updateCheckout(true);
-    await new Promise((r) => setTimeout(r, 10));
+    await settled();
     expect(checkout.update).not.toHaveBeenCalled();
     fetch.resolve();
     await update;
@@ -1278,7 +1279,7 @@ describe("the primary checkout", () => {
     gate.resolve();
     let stopped = false;
     const stop = runner.stop().then(() => (stopped = true));
-    await new Promise((r) => setTimeout(r, 10));
+    await settled();
     expect(stopped).toBe(false);
     fetch.resolve();
     await stop;
@@ -1340,7 +1341,7 @@ describe("the primary checkout", () => {
     await runner.poll();
     // The turn has started: a resume beats at once. Its agent waits for the update.
     await vi.waitFor(() => expect(fake.runs.heartbeat).toHaveBeenCalled());
-    await new Promise((r) => setTimeout(r, 10));
+    await settled();
     expect(order).toEqual([]);
     pending.resolve();
     await update;
@@ -1423,7 +1424,7 @@ describe("the primary checkout", () => {
     });
     await runner.updateCheckout(true);
     await runner.updateCheckout(true);
-    await new Promise((r) => setTimeout(r, 10));
+    await settled();
     expect(fake.checkout.report).toHaveBeenCalledTimes(1);
     api.resolve();
     await runner.stop();

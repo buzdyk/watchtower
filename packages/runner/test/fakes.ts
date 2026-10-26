@@ -396,3 +396,9 @@ export function deferred() {
   const promise = new Promise<void>((r) => (resolve = r));
   return { promise, resolve };
 }
+
+// Resolves after each promise that can settle now has settled: Node runs all microtasks before an
+// immediate. A test awaits it before it asserts that something did not happen, with no wait on a clock.
+export function settled(): Promise<void> {
+  return new Promise((r) => setImmediate(r));
+}
