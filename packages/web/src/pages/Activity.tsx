@@ -11,7 +11,8 @@ const EVENTS: Record<Exclude<Activity["kind"], "tool">, string> = {
 // and end of each subagent. With more than one run, each row tells its run.
 export function ActivityList({ activity, runs }: { activity: Activity[]; runs: Run[] }) {
   if (activity.length === 0) return <p className="state">No activity yet.</p>;
-  const runLabels = new Map(runs.map((r, i) => [r.id, `${i + 1}. ${r.kind}`]));
+  // A run from before watches has no kind. The runner picks its kind from the status of the issue.
+  const runLabels = new Map(runs.map((r, i) => [r.id, `${i + 1}. ${r.kind ?? "from status"}`]));
   const manyRuns = new Set(activity.map((a) => a.runId)).size > 1;
   return (
     <>

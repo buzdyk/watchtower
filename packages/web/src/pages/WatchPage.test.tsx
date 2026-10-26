@@ -857,6 +857,21 @@ describe("watch activity", () => {
     expect(runs).toEqual(["2. implementation", "1. scoping"]);
   });
 
+  it("labels a run with no kind as the run card does", async () => {
+    const user = userEvent.setup();
+    renderApp(
+      fakeClient({
+        getWatch: async () => withRuns(run({ status: "done", kind: null }), run({ id: "r2", kind: "implementation" })),
+        activity: async () => [activity({ id: "a2", runId: "r2" }), activity({ id: "a1", runId: "r1" })],
+      }),
+      "/watches/w1",
+    );
+    await user.click(await screen.findByRole("tab", { name: "Activity" }));
+    const table = await screen.findByRole("table", { name: "Activity" });
+    const runs = within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[1]!.textContent);
+    expect(runs).toEqual(["2. implementation", "1. from status"]);
+  });
+
   it("labels a row of a run that the watch does not list yet", async () => {
     const user = userEvent.setup();
     renderApp(
