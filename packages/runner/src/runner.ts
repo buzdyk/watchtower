@@ -859,8 +859,9 @@ export function createRunner({
     return updating;
   }
 
-  // During a turn in the checkout, the runner fetches and counts, and reports a skip, so that the web app
-  // does not say that the runner stopped its reports. The fetch moves only refs. The caller does not wait.
+  // During a turn in the checkout, the runner fetches and counts, and reports the state, so that the web
+  // app does not say that the runner stopped its reports. A checkout at origin/<base> is current, else the
+  // report is a skip. The fetch moves only refs. The caller does not wait.
   function checkCheckout(port: CheckoutPort): void {
     if (checking) return;
     lastCheckoutAt = now();

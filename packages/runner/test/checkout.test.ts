@@ -210,7 +210,30 @@ describe("createCheckout", () => {
       commit: OLD,
       behind: 3,
     });
-    expect(gitCalls().map((a) => a[0])).toEqual(["fetch", "rev-parse", "rev-list"]);
+    expect(gitCalls().map((a) => a[0])).not.toContain("merge");
+  });
+
+  it("gives current when a check finds the checkout on main at origin/main with no local changes", async () => {
+    const { checkout, gitCalls } = setup({ origin: OLD, behind: "0" });
+    expect(await checkout.check("a turn runs in the checkout")).toEqual({ status: "current", commit: OLD });
+    expect(gitCalls().map((a) => a[0])).not.toContain("merge");
+  });
+
+  it("gives a skip when a check finds the checkout at origin/main but on another branch, or with local changes", async () => {
+    const branch = setup({ origin: OLD, branch: "greg/wt-12", behind: "0" });
+    expect(await branch.checkout.check("a turn runs in the checkout")).toEqual({
+      status: "skipped",
+      reason: "a turn runs in the checkout",
+      commit: OLD,
+      behind: 0,
+    });
+    const changes = setup({ origin: OLD, status: " M README.md\n", behind: "0" });
+    expect(await changes.checkout.check("a turn runs in the checkout")).toMatchObject({ status: "skipped", behind: 0 });
+  });
+
+  it("gives a skip when a check finds the checkout on another branch with no missing commits", async () => {
+    const { checkout } = setup({ branch: "greg/wt-12", behind: "0" });
+    expect(await checkout.check("a turn runs in the checkout")).toMatchObject({ status: "skipped", behind: 0 });
   });
 
   it("keeps the reason of a check when the fetch fails, adds the error of the fetch, and gives no count", async () => {

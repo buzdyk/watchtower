@@ -17,7 +17,8 @@ export type CheckoutPort = {
   base: string;
   // Fast-forwards the primary checkout to origin/<base>, or says why it did not.
   update: () => Promise<CheckoutUpdate>;
-  // Fetches origin/<base> and reads the checkout, but changes no file. Gives a skip with the reason.
+  // Fetches origin/<base> and reads the checkout, but changes no file. Gives current when the checkout is
+  // on <base> at origin/<base> with no local changes, else a skip with the reason.
   check: (reason: string) => Promise<CheckoutUpdate>;
 };
 
@@ -98,9 +99,23 @@ export function createCheckout({
     }
   }
 
+  // A checkout on its base, with no local changes and at origin/<base> after the fetch, is current. Else
+  // the check gives a skip with the reason.
   async function check(reason: string): Promise<CheckoutUpdate> {
     const fetchError = await fetch();
-    return fetchError === null ? skipped(reason, true) : skipped(withFetchError(reason, fetchError), false);
+    if (fetchError !== null) return skipped(withFetchError(reason, fetchError), false);
+    try {
+      if (
+        (await git(["rev-parse", "--abbrev-ref", "HEAD"])) === base &&
+        !(await git(["status", "--porcelain", "--untracked-files=no"]))
+      ) {
+        const head = await git(["rev-parse", "HEAD"]);
+        if (head === (await git(["rev-parse", `origin/${base}`]))) return { status: "current", commit: head };
+      }
+    } catch {
+      // A read that fails gives no current checkout, and the skip stays.
+    }
+    return skipped(reason, true);
   }
 
   // After a failed fetch, origin/<base> is old, so the skip has no count. Each read that fails gives null,
