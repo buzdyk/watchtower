@@ -68,17 +68,19 @@ describe("watchtower tools", () => {
     expect(toolset.tools.map((t) => t.name)).toContain("record_extraction");
   });
 
-  it("gives suggest_issues only to a run in a watch without an issue", () => {
+  it("gives suggest_issues only to a run in a watch without an issue that has the Linear tools", () => {
     const { client } = fakeClient();
-    const names = (issue: string | null) =>
-      createToolset({ client, runId: "run1", watchId: "w1", issue }).tools.map((t) => t.name);
-    expect(names(null)).toContain("suggest_issues");
-    expect(names("WT-12")).not.toContain("suggest_issues");
+    const names = (issue: string | null, readsLinear?: boolean) =>
+      createToolset({ client, runId: "run1", watchId: "w1", issue, readsLinear }).tools.map((t) => t.name);
+    expect(names(null, true)).toContain("suggest_issues");
+    expect(names("WT-12", true)).not.toContain("suggest_issues");
+    expect(names(null, false)).not.toContain("suggest_issues");
+    expect(names(null)).not.toContain("suggest_issues");
   });
 
   it("suggest_issues stores the list on the watch with the runner's run ID and the tool call ID", async () => {
     const { fake, client } = fakeClient();
-    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null });
+    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null, readsLinear: true });
     const suggest = toolset.tools.find((t) => t.name === "suggest_issues")!;
     expect(Object.keys(suggest.inputSchema)).toEqual(["items"]);
     const items = [
@@ -96,7 +98,7 @@ describe("watchtower tools", () => {
 
   it("suggest_issues gives an error for no item, more than 50 items or a key that is not valid, and stores nothing", async () => {
     const { fake, client } = fakeClient();
-    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null });
+    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null, readsLinear: true });
     const suggest = toolset.tools.find((t) => t.name === "suggest_issues")!;
     const many = Array.from({ length: 51 }, (_, i) => ({ issue: `WT-${i + 1}`, summary: "Fits." }));
     for (const items of [[], many, [{ issue: "wt-1", summary: "Fits." }]]) {
@@ -427,7 +429,15 @@ describe("scoping tools", () => {
   it("give no draft tools, ask_question or record_decision to a toolset without an issue", async () => {
     const { client } = fakeClient();
     const linear = fakeLinear();
-    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null, linear, scoping: { turn: "t1" } });
+    const toolset = createToolset({
+      client,
+      runId: "run1",
+      watchId: "w1",
+      issue: null,
+      readsLinear: true,
+      linear,
+      scoping: { turn: "t1" },
+    });
     const names = toolset.tools.map((t) => t.name);
     expect(names).toEqual(["suggest_issues", "record_extraction", "open_review", "post_finding", "get_review", "answer_finding"]);
   });

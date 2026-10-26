@@ -46,8 +46,13 @@ describe("suggest_issues in the prompts", () => {
     const line =
       /^When the user asks which issues to pick up, read Linear, then call suggest_issues with the issues that fit\. Do not also list the same issues in prose\.$/m;
     expect(systemAppend(true, false)).toMatch(line);
-    expect(systemAppend(false, false)).toMatch(line);
     expect(systemAppend(true, true)).not.toContain("suggest_issues");
+  });
+
+  // The agent reads Linear for the list. A run without the Linear tools has no suggest_issues.
+  it("does not tell a run without the Linear tools about suggest_issues", () => {
+    expect(systemAppend(false, false)).not.toContain("suggest_issues");
+    expect(systemAppend(false, true)).not.toContain("suggest_issues");
   });
 
   it("tells the agent to list the issues in its reply when suggest_issues fails", () => {

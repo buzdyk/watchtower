@@ -11,7 +11,7 @@ const EXTRACTION_LINE = [
   "If record_extraction fails, write the work in your reply.",
 ].join("\n");
 
-// Only a watch without an issue has suggest_issues. The cards replace the list in prose.
+// Only a watch without an issue has suggest_issues, and only with the Linear tools. The cards replace the list in prose.
 const SUGGEST_LINE = [
   "When the user asks which issues to pick up, read Linear, then call suggest_issues with the issues that fit. Do not also list the same issues in prose.",
   "If suggest_issues fails, list the issues in your reply.",
@@ -45,7 +45,7 @@ export function systemAppend(linear = false, issue = true, handoff?: { pr: numbe
     : [
         "This watch has no Linear issue, so you have no ask_question and no record_decision.",
         "Write the decisions that you cannot settle yourself in your reply, with options and your recommendation.",
-        SUGGEST_LINE,
+        ...(linear ? [SUGGEST_LINE] : []),
       ];
   const read = linear
     ? [

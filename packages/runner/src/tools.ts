@@ -25,6 +25,9 @@ export type ToolContext = {
   // Null in a watch without an issue. Questions and decisions belong to an issue, so that
   // run gets no ask_question and no record_decision. Only that run gets suggest_issues.
   issue: string | null;
+  // True when the run has the Linear read tools. The agent reads Linear for the list of
+  // suggest_issues, so a run without them gets no suggest_issues.
+  readsLinear?: boolean;
   // Gets a comment for each recorded decision.
   linear?: LinearPort;
   // Only an implementation or a handoff run with a branch and a worktree gets the issue tools.
@@ -73,6 +76,7 @@ export function createToolset({
   runId,
   watchId,
   issue,
+  readsLinear = false,
   linear,
   work,
   handoff,
@@ -125,7 +129,7 @@ export function createToolset({
       }),
   );
 
-  const tools: SdkMcpToolDefinition<any>[] = issue ? questionTools(issue) : [suggestIssues];
+  const tools: SdkMcpToolDefinition<any>[] = issue ? questionTools(issue) : readsLinear ? [suggestIssues] : [];
   tools.push(
     tool(
       RECORD_EXTRACTION,
