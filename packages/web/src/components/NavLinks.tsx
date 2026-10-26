@@ -2,8 +2,10 @@ import { useId } from "react";
 import { NavLink } from "react-router";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
+import { STAGES, type Stage } from "../pages/WatchesPage.tsx";
 import { Count } from "./Count.tsx";
 import { FailedMark } from "./FailedMark.tsx";
+import { StartWatchDialog } from "./StartWatchDialog.tsx";
 
 export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const sightings = useOpenSightings();
@@ -45,15 +47,20 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
         </ul>
       </li>
       <li>
-        <span className="nav-title" id={`${id}-watches`}>
-          Watches
-        </span>
+        <div className="nav-title-row">
+          <span className="nav-title" id={`${id}-watches`}>
+            Watches
+          </span>
+          <StartWatchDialog onNavigate={onNavigate} />
+        </div>
         <ul className="nav-links nav-sub" aria-labelledby={`${id}-watches`}>
-          <li>
-            <NavLink to="/watches" end onClick={onNavigate}>
-              In progress
-            </NavLink>
-          </li>
+          {(Object.keys(STAGES) as Stage[]).map((stage) => (
+            <li key={stage}>
+              <NavLink to={`/watches/${stage}`} onClick={onNavigate}>
+                {STAGES[stage].title}
+              </NavLink>
+            </li>
+          ))}
           <li>
             <NavLink to="/watches/done" onClick={onNavigate}>
               Done

@@ -14,10 +14,18 @@ export type WorktreePort = {
   // The main checkout. Scoping runs run here.
   root: string;
   // Returns the absolute path of the worktree for the issue. Creates it when it is missing.
+  // When a worktree under .worktrees/ of another name has the branch checked out, returns that
+  // worktree. When the primary checkout or a worktree outside .worktrees/ has it, throws.
   ensureWorktree: (input: { key: string; branch: string }) => Promise<string>;
 };
 
 const execFileAsync: ExecFn = promisify(execFile);
+
+// scripts/worktree ends with WORKTREE=<path>: the worktree to use.
+function reportedPath(stdout: string): string | undefined {
+  const lines = stdout.match(/^WORKTREE=.+$/gm);
+  return lines?.at(-1)?.slice("WORKTREE=".length).trim();
+}
 
 // The main checkout, also when the runner runs from a worktree.
 export async function repoRoot(
@@ -37,11 +45,14 @@ export function createWorktrees({
   base,
   exec = execFileAsync,
   exists = existsSync,
+  log = console.error,
 }: {
   repo: string;
   base: string;
   exec?: ExecFn;
   exists?: (path: string) => boolean;
+  // The runner log. It gets each WARN line of a make worktree that succeeds.
+  log?: (message: string) => void;
 }): WorktreePort {
   // scripts/worktree fetches and adds worktrees in one repo, and picks host ports that the other
   // worktrees do not use. Two creations at the same time can collide, so they run in sequence.
@@ -49,17 +60,24 @@ export function createWorktrees({
 
   async function create(name: string, path: string, branch: string): Promise<string> {
     if (exists(path)) return path;
+    let stdout: string;
+    let stderr: string;
     try {
-      await exec("make", ["worktree"], {
+      ({ stdout, stderr } = await exec("make", ["worktree"], {
         cwd: repo,
         env: { ...process.env, NAME: name, BRANCH: branch, BASE: base },
-      });
+      }));
     } catch (err) {
       const stderr = (err as { stderr?: string }).stderr?.trim();
       throw new Error(`make worktree NAME=${name} failed: ${stderr || String(err)}`);
     }
-    if (!exists(path)) throw new Error(`make worktree NAME=${name} did not create ${path}.`);
-    return path;
+    // A WARN line, e.g. a branch that has diverged from origin, is not an error: the run starts.
+    for (const line of stderr.split("\n")) {
+      if (line.startsWith("WARN:")) log(`make worktree NAME=${name}: ${line.trim()}`);
+    }
+    const used = reportedPath(stdout) ?? path;
+    if (!exists(used)) throw new Error(`make worktree NAME=${name} did not create ${used}.`);
+    return used;
   }
 
   return {

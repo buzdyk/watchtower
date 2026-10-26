@@ -181,9 +181,12 @@ a {
     display: none;
   }
 
+  /* A sticky element is a stacking context, so the start popup in the side menu is above the content
+     only when the side menu is. */
   .sidebar {
     position: sticky;
     top: 0;
+    z-index: 10;
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
@@ -240,6 +243,76 @@ a {
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+.nav-title-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+
+.nav-add {
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  margin-right: var(--space-1);
+  font: inherit;
+  font-size: 1.1rem;
+  line-height: 1;
+  color: var(--muted);
+  cursor: pointer;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+
+.nav-add:hover,
+.nav-add[aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 10vh var(--space-4) var(--space-4);
+  overflow-y: auto;
+  background: rgb(16 24 40 / 40%);
+}
+
+.modal {
+  width: 100%;
+  max-width: 560px;
+  padding: var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgb(16 24 40 / 16%);
+}
+
+/* The form is a card on a page. In the popup, the popup is the card. */
+.modal .run-form {
+  padding: 0;
+  margin: 0;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-3);
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 1.1rem;
 }
 
 .nav-sub a {

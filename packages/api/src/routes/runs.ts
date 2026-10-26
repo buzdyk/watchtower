@@ -1,20 +1,23 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, ne, notExists, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
 import {
   CreateAgentMessage,
   CreateRun,
   INTERRUPT_LIMIT,
   InterruptRun,
+  PutRunStack,
   Run,
   UpdateRun,
   type Message,
+  type RunStack,
   type RunStatus,
   type StartKind,
   type Watch,
 } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { runs, wakeups } from "../db/schema.ts";
+import { runStacks, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { addWakeup } from "./wakeups.ts";
@@ -26,11 +29,51 @@ export const active: RunStatus[] = ["queued", "running", "waiting", "interrupted
 
 const ListQuery = Run.pick({ issue: true, status: true }).partial();
 
-export function requireRun(store: Store, id: string): Run {
+type RunRow = typeof runs.$inferSelect;
+
+export function requireRun(store: Store, id: string): RunRow {
   const row = store.select().from(runs).where(eq(runs.id, id)).get();
   if (!row) throw notFound("run");
   return row;
 }
+
+type StackRow = typeof runStacks.$inferSelect;
+
+// The run with its last stack report, or with null when the run has no report.
+export function toRun({ run, stack }: { run: RunRow; stack: StackRow | null }): Run {
+  if (!stack) return { ...run, stack: null };
+  const { runId: _, ...report } = stack;
+  return { ...run, stack: report satisfies RunStack };
+}
+
+// The runs, each with its last stack report in the same row. One join, so the count of runs has no limit.
+export const selectRuns = (store: Store) =>
+  store.select({ run: runs, stack: runStacks }).from(runs).leftJoin(runStacks, eq(runStacks.runId, runs.id));
+
+export const withStack = (store: Store, row: RunRow): Run =>
+  toRun({ run: row, stack: store.select().from(runStacks).where(eq(runStacks.runId, row.id)).get() ?? null });
+
+// A service of the stack is running: the stack is up.
+const hasRunningService = sql`exists (select 1 from json_each(${runStacks.services}) where json_extract(value, '$.state') = 'running')`;
+
+// No later run works in the worktree of the run: the runner sends the stack reports of the worktree to this
+// run (ADR 0010). The report of an older run of the worktree is old.
+const later = alias(runs, "later");
+const newestOfWorktree = (store: Store) =>
+  notExists(
+    store
+      .select({ id: later.id })
+      .from(later)
+      .where(
+        and(
+          eq(later.worktree, runs.worktree),
+          or(
+            gt(later.createdAt, runs.createdAt),
+            and(eq(later.createdAt, runs.createdAt), gt(sql`${later}.rowid`, sql`${runs}.rowid`)),
+          ),
+        ),
+      ),
+  );
 
 // Throws 409 when another active run exists for the issue or in the watch.
 function requireNoActiveRun(store: Store, run: { watchId: string; issue: string | null }, exceptId?: string) {
@@ -79,11 +122,12 @@ export function insertRun(store: Store, watch: Watch, kind: StartKind, prompt: s
   const run = { watchId: watch.id, issue: watch.issue };
   requireNoActiveRun(store, run);
   const at = now();
-  return store
+  const row = store
     .insert(runs)
     .values({ id: randomUUID(), ...run, kind, prompt, baseSha, status: "queued", createdAt: at, updatedAt: at })
     .returning()
     .get();
+  return { ...row, stack: null };
 }
 
 export function runRoutes(db: Db) {
@@ -97,13 +141,24 @@ export function runRoutes(db: Db) {
     })
     .get("/", (c) => {
       const { issue, status } = validate(ListQuery, c.req.query());
-      const rows = db
-        .select()
-        .from(runs)
+      const rows = selectRuns(db)
         .where(and(issue ? eq(runs.issue, issue) : undefined, status ? eq(runs.status, status) : undefined))
-        .orderBy(desc(runs.createdAt), desc(sql`rowid`))
+        .orderBy(desc(runs.createdAt), desc(sql`${runs}.rowid`))
         .all();
-      return c.json(rows satisfies Run[]);
+      return c.json(rows.map(toRun) satisfies Run[]);
+    })
+    // The stacks that stay up after their watch: each run that is the newest run of its worktree, of a done
+    // watch, whose last report has a running service. Newest report first.
+    .get("/stacks", (c) => {
+      const rows = db
+        .select({ run: runs, stack: runStacks })
+        .from(runStacks)
+        .innerJoin(runs, eq(runs.id, runStacks.runId))
+        .innerJoin(watches, eq(watches.id, runs.watchId))
+        .where(and(newestOfWorktree(db), isNotNull(watches.doneAt), hasRunningService))
+        .orderBy(desc(runStacks.reportedAt), desc(sql`${runs}.rowid`))
+        .all();
+      return c.json(rows.map(toRun) satisfies Run[]);
     })
     // One statement selects and updates the run, so two claims never get the same run.
     .post("/claim", (c) => {
@@ -121,9 +176,9 @@ export function runRoutes(db: Db) {
         .returning()
         .get();
       if (!row) return c.body(null, 204);
-      return c.json(row satisfies Run);
+      return c.json(withStack(db, row) satisfies Run);
     })
-    .get("/:id", (c) => c.json(requireRun(db, c.req.param("id"))))
+    .get("/:id", (c) => c.json(withStack(db, requireRun(db, c.req.param("id"))) satisfies Run))
     .patch("/:id", async (c) => {
       const input = await readBody(c, UpdateRun);
       const row = db.transaction((tx) => {
@@ -143,7 +198,7 @@ export function runRoutes(db: Db) {
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
         // watch that waits then gets a chat-reply wakeup for the run.
         if (!run.sdkSessionId && row.sdkSessionId) wakeForWaitingMessages(tx, row);
-        return row;
+        return withStack(tx, row);
       });
       return c.json(row satisfies Run);
     })
@@ -157,27 +212,46 @@ export function runRoutes(db: Db) {
         if (run.status !== "running") throw conflict(`only a running run can be interrupted; the run is ${run.status}`);
         if (interruptsInARow(tx, run.id) >= INTERRUPT_LIMIT) {
           const error = `Interrupted ${INTERRUPT_LIMIT} times in a row.`;
-          return tx.update(runs).set({ status: "failed", error, updatedAt: now() }).where(eq(runs.id, run.id)).returning().get();
+          const row = tx.update(runs).set({ status: "failed", error, updatedAt: now() }).where(eq(runs.id, run.id)).returning().get();
+          return withStack(tx, row);
         }
         addWakeup(tx, { reason: "runner-restarted", runId: run.id, refId: run.id });
-        return tx
+        const row = tx
           .update(runs)
           .set({ status: "interrupted", error: reason, updatedAt: now() })
           .where(eq(runs.id, run.id))
           .returning()
           .get();
+        return withStack(tx, row);
       });
       return c.json(row satisfies Run);
     })
     .post("/:id/heartbeat", (c) => {
       const row = db.transaction((tx) => {
         const run = requireRun(tx, c.req.param("id"));
-        return tx
+        const row = tx
           .update(runs)
           .set({ lastHeartbeatAt: now() })
           .where(eq(runs.id, run.id))
           .returning()
           .get();
+        return withStack(tx, row);
+      });
+      return c.json(row satisfies Run);
+    })
+    // The runner reports the stack of the worktree of the run (ADR 0010). The report replaces the last one.
+    // The route takes a run id, never a project name. A run without a worktree has no stack: 409.
+    .put("/:id/stack", async (c) => {
+      const input = await readBody(c, PutRunStack);
+      const row = db.transaction((tx) => {
+        const run = requireRun(tx, c.req.param("id"));
+        if (!run.worktree) throw conflict("the run has no worktree");
+        const report = { ...input, reportedAt: now() };
+        tx.insert(runStacks)
+          .values({ runId: run.id, ...report })
+          .onConflictDoUpdate({ target: runStacks.runId, set: report })
+          .run();
+        return withStack(tx, run);
       });
       return c.json(row satisfies Run);
     })

@@ -11,6 +11,7 @@ import type {
   QuestionOption,
   QuestionStatus,
   RunKind,
+  RunStackService,
   RunStatus,
   Severity,
   SightingStatus,
@@ -165,12 +166,27 @@ export const runs = sqliteTable(
   (t) => [
     index("runs_status_idx").on(t.status),
     index("runs_watch_idx").on(t.watchId),
+    // GET /runs/stacks looks up the later runs of a worktree for each report.
+    index("runs_worktree_idx").on(t.worktree),
     // At most one queued, running, waiting or interrupted run for an issue.
     uniqueIndex("runs_active_issue_unique")
       .on(t.issue)
       .where(sql`${t.status} in ('queued', 'running', 'waiting', 'interrupted')`),
   ],
 );
+
+// The last stack report of each run (ADR 0010). A new report replaces the row.
+export const runStacks = sqliteTable("run_stacks", {
+  runId: text("run_id")
+    .primaryKey()
+    .references(() => runs.id),
+  project: text("project").notNull(),
+  // Null when the runner could not read the stack.
+  services: text("services", { mode: "json" }).$type<RunStackService[]>(),
+  worktreeRunnerPid: integer("worktree_runner_pid"),
+  error: text("error"),
+  reportedAt: text("reported_at").notNull(),
+});
 
 // The chat of a watch: the messages of the user and the text of the agent in each run of the watch.
 export const messages = sqliteTable(
