@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import type { Question, Run, Sighting } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
+import { NotifyButton } from "../questionAlerts.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
@@ -133,7 +134,7 @@ export function QuestionsPage() {
     shared.update((list) => list.filter((q) => q.id !== question.id));
   };
   return (
-    <PageBody title="Questions" state={state} empty="No open questions.">
+    <PageBody title="Questions" state={state} empty="No open questions." intro={<NotifyButton />}>
       {(list) => (
         <ul className="stack">
           {list.map(({ question, watchId }) => (
