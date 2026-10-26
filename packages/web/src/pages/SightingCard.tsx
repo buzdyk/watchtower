@@ -43,7 +43,6 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
   useEffect(() => {
     if (focus) ref.current?.focus();
   }, [focus]);
-  // The box gets the focus when the user opens it.
   useEffect(() => {
     if (writing) box.current?.focus();
   }, [writing]);
