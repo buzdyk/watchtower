@@ -119,6 +119,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // issue store has no row for the key. 409 when the watch is done or has another issue, or when the
       // issue is closed or has a watch that is not done or an active run.
       link: (watchId: string, input: s.LinkWatch) => call("POST", `/watches/${id(watchId)}/issue`, s.Watch, input),
+      // A new run in the watch. 409 when the watch is done or has an active run, and for an implementation
+      // run when the watch has no issue or its issue is not in Todo: it has not passed scoping.
+      startRun: (watchId: string, input: s.StartWatchRun) =>
+        call("POST", `/watches/${id(watchId)}/runs`, s.Run, input),
       // The chat of the watch: the messages of the user and of all its runs. Oldest first.
       messages: (watchId: string) => call("GET", `/watches/${id(watchId)}/messages`, z.array(s.Message)),
       // A user message. It resumes the latest run, now or when its agent gets an Agent SDK session.

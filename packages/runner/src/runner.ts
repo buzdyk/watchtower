@@ -14,6 +14,7 @@ import {
   type Question,
   type Run,
   RunKind,
+  SCOPED_STATUS,
   UnreadableRunError,
   type Wakeup,
 } from "@watchtower/contract";
@@ -125,7 +126,7 @@ const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"]
 const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",
-  Todo: "implementation",
+  [SCOPED_STATUS]: "implementation",
 };
 
 export function createRunner({
