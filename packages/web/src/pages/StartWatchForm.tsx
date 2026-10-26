@@ -58,7 +58,6 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
     } catch (err) {
       const found = err instanceof ApiRequestError && err.status === 400 ? fieldErrors(err.body?.issues ?? []) : {};
       if (found.prompt || found.issue) setErrors(found);
-      // The API can still have started the watch after the timeout.
       else if (err instanceof ApiTimeoutError)
         onErrorChange(`${err.message}. The API can still have started the watch: look in Watches before you start it again.`);
       else onErrorChange(err instanceof Error ? err.message : String(err));
