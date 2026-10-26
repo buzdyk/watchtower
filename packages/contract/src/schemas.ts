@@ -218,7 +218,7 @@ export const Wakeup = z.object({
 });
 
 // delivered: false when the runner did not give the chat message to the agent: the run has no Agent SDK
-// session, or it cannot run now. The message then waits for a run again.
+// session, or its watch is done. The message then waits for a run again.
 export const AckWakeup = z.object({ delivered: z.boolean().default(true) });
 
 // --- Watches -----------------------------------------------------------------

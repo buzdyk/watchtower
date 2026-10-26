@@ -130,7 +130,8 @@ export function createRunner({
   const filing = new Map<string, Promise<void>>();
   // Wakeup ID to the time of the first failed try to file its extraction.
   const fileFailures = new Map<string, number>();
-  // IDs of the answer wakeups whose run cannot run now: another run is active. The runner logged them.
+  // IDs of the answer and chat-reply wakeups whose run cannot run now: another run is active. The runner
+  // logged them.
   const blocked = new Set<string>();
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
@@ -345,17 +346,17 @@ export function createRunner({
         await client.runs.update(r.id, { status: "running", error: null });
       } catch (err) {
         if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
-        // The runner gives a chat message back: it waits for a run that can run. A done watch never lets
-        // the run run again, so the runner drops an answer.
-        const chat = wakeup.reason === "chat-reply";
-        if (chat || (await client.watches.get(r.watchId)).doneAt !== null) {
+        // A done watch never lets the run run again. The runner gives a chat message back, and drops an
+        // answer.
+        if ((await client.watches.get(r.watchId)).doneAt !== null) {
           log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} does not resume.`);
+          const chat = wakeup.reason === "chat-reply";
           await (chat ? client.wakeups.ack(wakeup.id, { delivered: false }) : client.wakeups.ack(wakeup.id));
           blocked.delete(wakeup.id);
           return "done";
         }
-        // The wakeup of an answer stays pending: a later poll resumes the run when the other run ends.
-        // One log line for each wakeup, not one for each poll.
+        // Another run is active. The wakeup of an answer or a chat message stays pending: a later poll
+        // resumes the run when the other run ends. One log line for each wakeup, not one for each poll.
         if (!blocked.has(wakeup.id)) {
           blocked.add(wakeup.id);
           log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} resumes when the other run ends.`);
