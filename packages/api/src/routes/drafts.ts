@@ -337,7 +337,7 @@ export function draftRoutes(db: Db) {
             issues: withProblems.flatMap((d) => d.problems.map((message) => ({ path: d.ref, message }))),
           });
         }
-        // The questions of the run carry the issue, as do the questions that a person posted on it.
+        // Each question carries the issue of its run.
         const open = tx
           .select({ id: questions.id })
           .from(questions)

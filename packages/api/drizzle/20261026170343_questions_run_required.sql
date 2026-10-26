@@ -1,6 +1,6 @@
--- Each question has a run (WT-348). Since WT-172 the API makes no question without a run, so a row
--- with no run is from before it: the migration logs it and deletes it. No table refers to questions,
--- so the rebuild needs no change to the foreign key checks.
+-- Each question has a run (WT-348). The API makes no question without a run, so a row with no run
+-- is old: the migration logs it and deletes it. No table refers to questions, so the rebuild needs
+-- no change to the foreign key checks.
 CREATE TABLE IF NOT EXISTS `__migration_log` (`line` text NOT NULL);--> statement-breakpoint
 INSERT INTO `__migration_log`("line")
 SELECT 'Question ' || "id" || ' (' || "issue" || ', ' || "status" || ') has no run. It is dropped.'

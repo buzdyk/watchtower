@@ -562,7 +562,8 @@ describe("migrations", () => {
     expect(client.prepare("SELECT id, run_id, status FROM questions ORDER BY id").all()).toEqual([
       { id: "q1", run_id: "run1", status: "open" },
       { id: "q2", run_id: "run2", status: "answered" },
-      // q3 had no session, and the session of q4 was dropped. A question without a run is dropped later.
+      // q3 had no session, and the session of q4 was dropped. The questions_run_required migration drops
+      // a question without a run.
       { id: "q5", run_id: "s3", status: "answered" },
     ]);
     expect(client.prepare("SELECT id, watch_id, author, run_id, text, created_at FROM messages ORDER BY id").all()).toEqual(messagesBefore);

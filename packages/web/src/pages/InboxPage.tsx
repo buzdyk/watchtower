@@ -191,7 +191,7 @@ export function QuestionsPage() {
   );
 }
 
-// The chat of the watch. A question without a run has no chat, so the page gives it no link.
+// The chat of the watch. The page gives a question a link only when the list of runs has its run.
 function QuestionLink({ watchId }: { watchId: string }) {
   return <Link to={`/watches/${encodeURIComponent(watchId)}`}>Answer in the chat</Link>;
 }
@@ -232,7 +232,7 @@ function EventCard({ event }: { event: Event }) {
       </p>
       <p className="summary">{event.text}</p>
       <p className="run-links">
-        {/* A question without a run has no chat, so it gets no link. */}
+        {/* A question gets a link only when the list of runs has its run. */}
         {event.watchId && (
           <Link to={`/watches/${encodeURIComponent(event.watchId)}`}>
             {event.open ? "Answer in the chat" : "Open chat"}
