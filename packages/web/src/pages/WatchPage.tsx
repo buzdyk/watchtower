@@ -513,7 +513,9 @@ function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: ((url: string)
             <input
               ref={input}
               id={`${id}-pr`}
-              type="url"
+              // A text field with the URL keyboard: the value keeps the spaces of a paste, and the trim drops them.
+              type="text"
+              inputMode="url"
               value={value}
               onChange={(e) => setValue(e.target.value)}
               placeholder="https://github.com/owner/repo/pull/12"
