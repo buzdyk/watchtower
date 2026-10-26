@@ -140,6 +140,7 @@ describe("the primary checkout", () => {
     expect(await status()).toHaveTextContent(
       /^Checkout at an unknown commit, count behind origin\/main unknown: not updated: fatal: not a git repository\.$/,
     );
+    expect((await status()).querySelector("code")).toBeNull();
   });
 
   it("says that no report came when the last one is exactly 5 minutes old, with its time", async () => {

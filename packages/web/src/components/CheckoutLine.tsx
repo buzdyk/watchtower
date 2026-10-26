@@ -38,13 +38,14 @@ export function CheckoutLine() {
       </p>
     );
   }
-  const commit = report.commit?.slice(0, 7) ?? "an unknown commit";
+  // An unknown commit is words, not a commit, so it is not code.
+  const commit = report.commit ? <code>{report.commit.slice(0, 7)}</code> : "an unknown commit";
   const origin = `origin/${report.base}`;
   if (report.status !== "skipped") {
     return (
       <p className="checkout-state">
         <span role="status">
-          Checkout at <code>{commit}</code>, current with {origin}.
+          Checkout at {commit}, current with {origin}.
         </span>{" "}
         Checked <ReportTime report={report} now={now} />.
       </p>
@@ -59,7 +60,7 @@ export function CheckoutLine() {
           `Checkout behind ${origin} by ${behind} commit${behind === 1 ? "" : "s"}`
         ) : (
           <>
-            Checkout at <code>{commit}</code>
+            Checkout at {commit}
             {behind === null && `, count behind ${origin} unknown`}
           </>
         )}
