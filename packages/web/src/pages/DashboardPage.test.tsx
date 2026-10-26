@@ -276,12 +276,16 @@ describe("the claim of the runner", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let load: () => Promise<{ report: RunnerReport }> = async () => ({ report: stopped(3 * 60_000) });
     renderApp(fakeClient({ runner: () => load() }));
-    expect((await screen.findByText(/stopped claiming runs/)).closest("p")).not.toHaveTextContent("Could not refresh.");
+    const before = (await screen.findByText(/stopped claiming runs/)).closest("p")!;
+    expect(before).not.toHaveTextContent("Could not refresh.");
+    // A screen reader reads a change in a status that is already on the page.
+    expect(within(before).getAllByRole("status")[1]).toBeEmptyDOMElement();
     load = down;
     await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
     const p = screen.getByText(/stopped claiming runs/).closest("p")!;
     expect(p).toHaveTextContent(`The runner stopped claiming runs: ${reason}. Queued runs wait.`);
     expect(p).toHaveTextContent(/Next try in 3 minutes\. Could not refresh\.$/);
+    expect(within(p).getAllByRole("status")[1]).toHaveTextContent(/^Could not refresh\.$/);
   });
 
   it("says that it could not refresh when a refresh fails after a report with no stop", async () => {

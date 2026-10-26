@@ -31,8 +31,9 @@ export function ClaimLine() {
   return (
     <p className="checkout-state checkout-warn">
       <span role="status">The runner stopped claiming runs: {stop.reason}. Queued runs wait.</span> Stopped{" "}
-      <Time iso={stop.since} now={now} />. {due} <Time iso={stop.retryAt} now={now} />.
-      {error && " Could not refresh."}
+      <Time iso={stop.since} now={now} />. {due} <Time iso={stop.retryAt} now={now} />.{error && " "}
+      {/* The status is on the page before the refresh fails, so that a screen reader reads the change. */}
+      <span role="status">{error && "Could not refresh."}</span>
     </p>
   );
 }
