@@ -1100,6 +1100,20 @@ describe("mark a watch done", () => {
     expect(screen.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
   });
 
+  it("shows no Run again button while a run of the watch is active", async () => {
+    // An earlier run waits for an answer. The latest run failed before its agent started.
+    const waiting = run({ id: "r0", status: "waiting", sdkSessionId: "sdk-0", createdAt: "2026-10-20T09:00:00.000Z" });
+    page({
+      getWatch: async () => ({ ...withRuns(waiting, run({ status: "failed" })), messageWaits: true, latestRunUnstarted: true }),
+    });
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription(
+        "A run of the watch is queued, running or waiting. Mark done waits for the run to end. A message waits for a new run. Mark done waits for a run to read it.",
+      ),
+    );
+    expect(screen.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
+  });
+
   it("keeps the focus in the page after Run again", async () => {
     const user = userEvent.setup();
     const failed = run({ status: "failed" });
