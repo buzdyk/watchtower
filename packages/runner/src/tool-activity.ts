@@ -3,7 +3,7 @@ import type { HookCallback, HookCallbackMatcher, HookInput } from "@anthropic-ai
 import { ACTIVITY_SUMMARY_MAX, type ActivityAgent, type Client, type CreateActivity } from "@watchtower/contract";
 
 // The activity of a run: each tool call, each end of a turn, and the start and end of each subagent. The
-// hooks of the Agent SDK give it. The record makes no judgment.
+// hooks of the Agent SDK give it.
 
 // The input fields that the summary of a tool call shows. A tool that is not here gets no summary: the
 // input hash still tells two calls apart. The summary never holds the contents of a file.

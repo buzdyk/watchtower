@@ -43,7 +43,7 @@ export function formatTime(iso: string, now = Date.now()): string {
   return day.format(date) === day.format(now) ? time : `${day.format(date)}, ${time}`;
 }
 
-// The time that a tool ran, for example "340ms", "1.2s" or "2m 5s".
+// A length of time in milliseconds, for example "340ms", "1.2s" or "2m 5s".
 export function formatMs(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
   // A value from 59 950 ms rounds to "60.0s": it goes to the minutes.

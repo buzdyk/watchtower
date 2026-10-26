@@ -8,7 +8,7 @@ const EVENTS: Record<Exclude<Activity["kind"], "tool">, string> = {
 };
 
 // The activity of the runs of a watch, newest first: each tool call, each end of a turn, and the start
-// and end of each subagent. The list makes no judgment. With more than one run, each row tells its run.
+// and end of each subagent. With more than one run, each row tells its run.
 export function ActivityList({ activity, runs }: { activity: Activity[]; runs: Run[] }) {
   if (activity.length === 0) return <p className="state">No activity yet.</p>;
   const runLabels = new Map(runs.map((r, i) => [r.id, `${i + 1}. ${r.kind}`]));

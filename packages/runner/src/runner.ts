@@ -686,8 +686,8 @@ export function createRunner({
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
     });
 
-    // The tool calls, the ends of the turns and the subagents of the run go to the Activity tab of the
-    // watch. The hooks also run for each tool call of a subagent.
+    // The hooks record the tool calls, the ends of the turns and the subagents of the run. They also run for
+    // each tool call of a subagent.
     const activity = activityLog({ client, runId: r.id, mask: (text) => masked(text, env), log });
 
     let sdkSessionId = r.sdkSessionId;
