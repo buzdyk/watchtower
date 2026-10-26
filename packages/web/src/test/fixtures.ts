@@ -47,6 +47,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     worktree: null,
     branch: null,
     prUrl: null,
+    baseSha: null,
     error: null,
     sdkSessionId: null,
     lastHeartbeatAt: null,

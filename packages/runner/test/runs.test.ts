@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import type { Run } from "@watchtower/contract";
+import { ApiRequestError, type InProgressWatch, type Run } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import type { LinearIssue } from "../src/linear.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
@@ -15,6 +15,7 @@ import {
   fakeWorktrees,
   init,
   issue,
+  MAIN_SHA,
   message,
   question,
   result,
@@ -39,6 +40,8 @@ function setup({
   linearToken,
   linearMcp,
   checkout,
+  maxMergeRuns,
+  now,
   log = () => {},
 }: {
   script?: Script;
@@ -49,6 +52,8 @@ function setup({
   linearToken?: string;
   linearMcp?: RunnerDeps["linearMcp"];
   checkout?: RunnerDeps["checkout"];
+  maxMergeRuns?: number;
+  now?: () => number;
   log?: (message: string) => void;
 } = {}) {
   const { fake, client } = fakeClient();
@@ -69,6 +74,8 @@ function setup({
     linearToken,
     linearMcp,
     checkout,
+    maxMergeRuns,
+    now,
     log,
   });
   const runUpdates = () => fake.runs.update.mock.calls;
@@ -907,8 +914,10 @@ describe("merge runs", () => {
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     expect(runUpdates()[0]).toEqual([
       "run1",
-      { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", prUrl },
+      { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", prUrl, baseSha: MAIN_SHA },
     ]);
+    expect(github.head).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", ref: "origin/main" });
+    expect(github.head.mock.invocationCallOrder[0]).toBeGreaterThan(github.fetch.mock.invocationCallOrder[0]!);
     // The agent ends: the run is done, and the issue keeps its status.
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
     expect(linear.setStatus).not.toHaveBeenCalled();
@@ -1008,6 +1017,176 @@ describe("merge runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR." }]);
+  });
+});
+
+describe("merge runs that the runner queues", () => {
+  const branch = "greg/wt-12-store-the-runs";
+  const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+  const older = "b".repeat(40);
+  const watchRow = (over: Partial<InProgressWatch> = {}): InProgressWatch => ({
+    id: "w1",
+    issue: "WT-12",
+    createdAt: run().createdAt,
+    doneAt: null,
+    issueTitle: "Store the runs",
+    issueStatus: "In Review",
+    prompt: "",
+    runCount: 1,
+    latestRun: run({ kind: "implementation", status: "done", branch, prUrl }),
+    prUrl,
+    openQuestions: 0,
+    unfiledExtractions: 0,
+    messageWaits: false,
+    ...over,
+  });
+  // A runner with a clock that the test moves, and open PRs that are behind main.
+  function behind(rows: InProgressWatch[], over: Parameters<typeof setup>[0] = {}) {
+    let at = 0;
+    const ctx = setup({ queue: [], now: () => at, ...over });
+    ctx.fake.inProgress.list.mockResolvedValue(rows);
+    ctx.github.behind.mockResolvedValue(3);
+    const later = () => (at += 60_000);
+    return { ...ctx, later };
+  }
+  const runsOf = async (fake: ReturnType<typeof fakeClient>["fake"], runs: Run[]) =>
+    fake.watches.get.mockResolvedValue({ ...(await fake.watches.get("w1")), runs });
+
+  it("queue a merge run on the commit of origin/main when the open PR of the watch is behind it", async () => {
+    const { fake, runner, github } = behind([watchRow()]);
+    await runner.queueMerges();
+    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo" });
+    expect(github.head).toHaveBeenCalledWith({ cwd: "/repo", ref: "origin/main" });
+    expect(github.behind).toHaveBeenCalledWith({ cwd: "/repo", branch, base: "main" });
+    expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo", branch });
+    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+  });
+
+  it("queue no merge run when the PR is up to date with main", async () => {
+    const { fake, runner, github } = behind([watchRow()]);
+    github.behind.mockResolvedValue(0);
+    await runner.queueMerges();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("queue no merge run while the watch has an active run, and queue it on a later check after the run ends", async () => {
+    for (const status of ["queued", "running", "waiting", "interrupted"] as const) {
+      const { fake, runner, later } = behind([watchRow({ latestRun: run({ kind: "handoff", status, branch, prUrl }) })]);
+      await runner.queueMerges();
+      expect(fake.runs.create).not.toHaveBeenCalled();
+      fake.inProgress.list.mockResolvedValue([watchRow({ latestRun: run({ kind: "handoff", status: "done", branch, prUrl }) })]);
+      later();
+      await runner.queueMerges();
+      expect(fake.runs.create).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("queue no second merge run on a commit that a merge run of the watch has, also a failed one", async () => {
+    const { fake, runner, later } = behind([watchRow()]);
+    const failed = run({ kind: "merge", status: "failed", baseSha: MAIN_SHA });
+    await runsOf(fake, [failed, run({ kind: "handoff", status: "done" })]);
+    await runner.queueMerges();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    // main moves: the merge run of the older commit does not count.
+    await runsOf(fake, [{ ...failed, baseSha: older }]);
+    later();
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+  });
+
+  it("queue no merge run in a watch without an issue or without a PR", async () => {
+    const { fake, runner, github } = behind([watchRow({ id: "w2", issue: null }), watchRow({ id: "w3", prUrl: null })]);
+    await runner.queueMerges();
+    expect(github.behind).not.toHaveBeenCalled();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("queue no merge run when the branch has no open PR", async () => {
+    const { fake, runner, github } = behind([watchRow()]);
+    github.findOpenPr.mockResolvedValue(null);
+    await runner.queueMerges();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("take the branch from Linear when the latest run has none, and queue nothing when origin has no such branch", async () => {
+    const { fake, runner, github, linear, later } = behind([watchRow({ latestRun: run({ kind: "scoping", status: "done" }) })]);
+    await runner.queueMerges();
+    expect(linear.getIssue).toHaveBeenCalledWith("WT-12");
+    expect(github.behind).toHaveBeenCalledWith({ cwd: "/repo", branch, base: "main" });
+    expect(fake.runs.create).toHaveBeenCalledTimes(1);
+    github.head.mockImplementation(async ({ ref }) => (ref === `origin/${branch}` ? null : MAIN_SHA));
+    later();
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("queue no more merge runs than maxMergeRuns are active, oldest watch first", async () => {
+    const active = watchRow({ id: "w0", issue: "WT-10", latestRun: run({ kind: "merge", status: "running", branch: "b0" }) });
+    // Newest first, as the In progress list gives them.
+    const rows = [watchRow({ id: "w3", issue: "WT-13" }), watchRow({ id: "w2", issue: "WT-11" }), active];
+    const { fake, runner, later } = behind(rows, { maxMergeRuns: 2 });
+    await runner.queueMerges();
+    expect(fake.runs.create.mock.calls).toEqual([[{ watchId: "w2", kind: "merge", baseSha: MAIN_SHA }]]);
+    fake.inProgress.list.mockResolvedValue([rows[0]!, watchRow({ id: "w2", latestRun: run({ kind: "merge", status: "queued" }) }), active]);
+    later();
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("queue no merge run with maxMergeRuns 0, and check at most once in mergeMs", async () => {
+    const off = behind([watchRow()], { maxMergeRuns: 0 });
+    await off.runner.queueMerges();
+    expect(off.github.fetch).not.toHaveBeenCalled();
+    const { runner, github, later } = behind([watchRow()]);
+    await runner.queueMerges();
+    await runner.queueMerges();
+    expect(github.fetch).toHaveBeenCalledTimes(1);
+    later();
+    await runner.queueMerges();
+    expect(github.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("go on with the other watches when a check fails, and take a 409 of the API as no run", async () => {
+    const log = vi.fn();
+    const rows = [watchRow({ id: "w3", issue: "WT-13" }), watchRow({ id: "w2", issue: "WT-11" })];
+    const { fake, runner, github, later } = behind(rows, { log });
+    const failure = new Error("git rev-list failed: bad revision");
+    github.behind.mockRejectedValueOnce(failure);
+    fake.runs.create.mockRejectedValueOnce(
+      new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" }),
+    );
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls).toEqual([["merge check WT-11: Error: git rev-list failed: bad revision"]]);
+    // The same error on the next check does not log again.
+    github.behind.mockRejectedValueOnce(failure);
+    later();
+    await runner.queueMerges();
+    expect(log.mock.calls.filter(([line]) => String(line).startsWith("merge check"))).toHaveLength(1);
+  });
+
+  it("start the fetch of a merge run only after the fetch of a check ends", async () => {
+    const pending = deferred();
+    const { fake, runner, github, calls } = behind([watchRow()]);
+    fake.runs.claim.mockResolvedValueOnce(run({ kind: "merge" }));
+    github.fetch.mockImplementationOnce(() => pending.promise);
+    const check = runner.queueMerges();
+    await runner.claim();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(github.fetch).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(0);
+    pending.resolve();
+    await check;
+    await runner.idle();
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("queue nothing after stop", async () => {
+    const { runner, github } = behind([watchRow()]);
+    await runner.stop();
+    await runner.queueMerges();
+    expect(github.fetch).not.toHaveBeenCalled();
   });
 });
 

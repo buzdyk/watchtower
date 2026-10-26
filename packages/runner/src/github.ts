@@ -10,6 +10,10 @@ export type GitHubPort = {
   push: (input: { cwd: string; branch: string }) => Promise<void>;
   // Fetches origin, so that origin/<base> is current. A merge run merges it.
   fetch: (input: { cwd: string }) => Promise<void>;
+  // The commit of the ref, for example origin/main. Null when the ref does not exist.
+  head: (input: { cwd: string; ref: string }) => Promise<string | null>;
+  // The number of commits on origin/<base> that origin/<branch> does not have.
+  behind: (input: { cwd: string; branch: string; base: string }) => Promise<number>;
   // Returns the URL of the PR. Returns the open PR of the branch when there is one.
   openDraftPr: (input: { cwd: string; branch: string; base: string; title: string; body: string }) => Promise<string>;
   // The URL of the open PR of the branch. Null when the branch has no open PR.
@@ -72,6 +76,22 @@ export function createGitHub({
 
     async fetch({ cwd }) {
       await run("git", ["fetch", "--quiet", "origin"], cwd);
+    },
+
+    async head({ cwd, ref }) {
+      try {
+        return (await exec("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd, env })).stdout.trim();
+      } catch (err) {
+        // --quiet: exit code 1 and no output when the ref does not exist.
+        if ((err as { code?: unknown }).code === 1) return null;
+        const stderr = (err as { stderr?: string }).stderr?.trim();
+        throw new Error(`git rev-parse failed: ${stderr || String(err)}`);
+      }
+    },
+
+    async behind({ cwd, branch, base }) {
+      const out = await run("git", ["rev-list", "--count", `origin/${branch}..origin/${base}`], cwd);
+      return Number(out.trim());
     },
 
     findOpenPr({ cwd, branch }) {

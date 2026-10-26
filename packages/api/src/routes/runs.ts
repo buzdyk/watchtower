@@ -61,7 +61,7 @@ function interruptsInARow(store: Store, runId: string): number {
 }
 
 // Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run.
-export function insertRun(store: Store, watch: Watch, kind: StartKind, prompt: string): Run {
+export function insertRun(store: Store, watch: Watch, kind: StartKind, prompt: string, baseSha: string | null = null): Run {
   requireNotDone(watch);
   // An implementation run builds an issue: it needs its spec, its branch and its worktree. A handoff run
   // and a merge run work on the PR of the branch of the issue.
@@ -81,7 +81,7 @@ export function insertRun(store: Store, watch: Watch, kind: StartKind, prompt: s
   const at = now();
   return store
     .insert(runs)
-    .values({ id: randomUUID(), ...run, kind, prompt, status: "queued", createdAt: at, updatedAt: at })
+    .values({ id: randomUUID(), ...run, kind, prompt, baseSha, status: "queued", createdAt: at, updatedAt: at })
     .returning()
     .get();
 }
@@ -90,7 +90,9 @@ export function runRoutes(db: Db) {
   return new Hono()
     .post("/", async (c) => {
       const input = await readBody(c, CreateRun);
-      const row = db.transaction((tx) => insertRun(tx, requireWatch(tx, input.watchId), input.kind, input.prompt));
+      const row = db.transaction((tx) =>
+        insertRun(tx, requireWatch(tx, input.watchId), input.kind, input.prompt, input.baseSha),
+      );
       return c.json(row satisfies Run, 201);
     })
     .get("/", (c) => {

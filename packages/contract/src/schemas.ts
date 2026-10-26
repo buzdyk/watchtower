@@ -308,6 +308,9 @@ export const RunKind = z.enum(["scoping", "implementation", "review", "handoff",
 export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge"]);
 // waiting: the agent asked a question and waits for the answer.
 // interrupted: the runner stopped before the turn ended. A runner-restarted wakeup resumes the run.
+// A full git commit hash.
+export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
+
 export const RunStatus = z.enum(["queued", "running", "waiting", "interrupted", "done", "failed"]);
 
 export const Run = z.object({
@@ -324,6 +327,9 @@ export const Run = z.object({
   branch: z.string().nullable(),
   // The PR that the run opened. In a handoff run: the PR that the run works on, set when the run starts.
   prUrl: z.string().url().nullable(),
+  // In a merge run: the commit of origin/<base> that the runner fetched for the agent. The runner queues
+  // no merge run on a commit that a merge run of the watch has (WT-228).
+  baseSha: Sha.nullable(),
   error: z.string().nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
   sdkSessionId: z.string().nullable(),
@@ -335,11 +341,18 @@ export const Run = z.object({
   claimedAt: Timestamp.nullable(),
 });
 
-export const CreateRun = z.object({
-  watchId: Id,
-  kind: StartKind,
-  prompt: z.string().default(""),
-});
+export const CreateRun = z
+  .object({
+    watchId: Id,
+    kind: StartKind,
+    prompt: z.string().default(""),
+    // The commit of origin/<base> that the runner saw when it queued the merge run. Only a merge run has it.
+    baseSha: Sha.nullable().default(null),
+  })
+  .refine((r) => r.baseSha === null || r.kind === "merge", {
+    message: "only a merge run has a base commit",
+    path: ["baseSha"],
+  });
 
 // Starts a watch and its first run, a scoping run unless kind says otherwise.
 export const CreateWatch = z
@@ -374,6 +387,7 @@ export const UpdateRun = z
     worktree: z.string().nullable(),
     branch: z.string().nullable(),
     prUrl: z.string().url().nullable(),
+    baseSha: Sha.nullable(),
     error: z.string().nullable(),
     sdkSessionId: z.string().nullable(),
   })

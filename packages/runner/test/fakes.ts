@@ -3,6 +3,7 @@ import type {
   Client,
   CreateSightingHint,
   Extraction,
+  InProgressWatch,
   Issue,
   IssueCursor,
   IssueSyncStatus,
@@ -33,6 +34,8 @@ import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
 const now = "2026-10-23T10:00:00.000Z";
+// The commit of origin/main in the fake GitHub.
+export const MAIN_SHA = "a".repeat(40);
 
 export function question(over: Partial<Question> = {}): Question {
   return {
@@ -106,6 +109,7 @@ export function run(over: Partial<Run> = {}): Run {
     worktree: null,
     branch: null,
     prUrl: null,
+    baseSha: null,
     error: null,
     sdkSessionId: null,
     lastHeartbeatAt: null,
@@ -172,6 +176,8 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     ahead: vi.fn(async (_input: { cwd: string; base: string }) => 2),
     push: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
     fetch: vi.fn(async (_input: { cwd: string }) => {}),
+    head: vi.fn(async (_input: { cwd: string; ref: string }): Promise<string | null> => MAIN_SHA),
+    behind: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => 0),
     openDraftPr: vi.fn(
       async (_input: { cwd: string; branch: string; base: string; title: string; body: string }) => prUrl,
     ),
@@ -247,12 +253,18 @@ export function fakeClient() {
       list: vi.fn(async (_params?: { status?: string }): Promise<Run[]> => []),
       get: vi.fn(async (id: string) => run({ id })),
       claim: vi.fn(async (): Promise<Run | null> => null),
+      create: vi.fn(async (input: { watchId: string; kind: string; baseSha?: string | null }) =>
+        run({ id: "run9", watchId: input.watchId, kind: "merge", status: "queued", baseSha: input.baseSha ?? null }),
+      ),
       update: vi.fn(async (id: string, _input: unknown) => run({ id })),
       heartbeat: vi.fn(async (id: string) => run({ id, lastHeartbeatAt: now })),
       interrupt: vi.fn(async (id: string, reason: string) => run({ id, status: "interrupted", error: reason })),
       addMessage: vi.fn(async (runId: string, input: { text: string }) =>
         message({ author: "agent", runId, text: input.text }),
       ),
+    },
+    inProgress: {
+      list: vi.fn(async (): Promise<InProgressWatch[]> => []),
     },
     watches: {
       get: vi.fn(
