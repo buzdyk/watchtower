@@ -40,6 +40,8 @@ function setup({
   linearToken,
   linearMcp,
   checkout,
+  checkoutMs,
+  now,
   log = () => {},
 }: {
   script?: Script;
@@ -50,6 +52,8 @@ function setup({
   linearToken?: string;
   linearMcp?: RunnerDeps["linearMcp"];
   checkout?: RunnerDeps["checkout"];
+  checkoutMs?: number;
+  now?: () => number;
   log?: (message: string) => void;
 } = {}) {
   const { fake, client } = fakeClient();
@@ -70,6 +74,8 @@ function setup({
     linearToken,
     linearMcp,
     checkout,
+    checkoutMs,
+    now,
     log,
   });
   const runUpdates = () => fake.runs.update.mock.calls;
@@ -1182,6 +1188,43 @@ describe("the primary checkout", () => {
     const checkout = fakeCheckout();
     const gate = deferred();
     const started = deferred();
+    let clock = 1_000_000;
+    const { fake, runner } = setup({
+      found: scoping,
+      checkout,
+      checkoutMs: 60_000,
+      now: () => clock,
+      script: async function* () {
+        yield init("sdk-1");
+        started.resolve();
+        await gate.promise;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await started.promise;
+    // The update before the run is older than checkoutMs, so the serve tick checks the checkout.
+    clock += 60_000;
+    await runner.updateCheckout();
+    await vi.waitFor(() => expect(checkout.check).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "a turn runs in the checkout" })));
+    await new Promise((r) => setTimeout(r, 10));
+    await runner.updateCheckout();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(checkout.check).toHaveBeenCalledTimes(1);
+    gate.resolve();
+    await runner.stop();
+  });
+
+  it("starts the update only after a check that runs ends", async () => {
+    const checkout = fakeCheckout();
+    const fetch = deferred();
+    checkout.check.mockImplementation(async (reason) => {
+      await fetch.promise;
+      return { status: "skipped", reason, commit: "3333333cccc", behind: 2 };
+    });
+    const gate = deferred();
+    const started = deferred();
     const { runner } = setup({
       found: scoping,
       checkout,
@@ -1195,11 +1238,51 @@ describe("the primary checkout", () => {
     await runner.claim();
     await started.promise;
     await runner.updateCheckout(true);
-    await vi.waitFor(() => expect(checkout.check).toHaveBeenCalledTimes(1));
-    await runner.updateCheckout();
     expect(checkout.check).toHaveBeenCalledTimes(1);
     gate.resolve();
+    await runner.idle();
+    checkout.update.mockClear();
+    const update = runner.updateCheckout(true);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(checkout.update).not.toHaveBeenCalled();
+    fetch.resolve();
+    await update;
+    expect(checkout.update).toHaveBeenCalledTimes(1);
     await runner.stop();
+  });
+
+  it("stop waits for a check that runs", async () => {
+    const checkout = fakeCheckout();
+    const fetch = deferred();
+    checkout.check.mockImplementation(async (reason) => {
+      await fetch.promise;
+      return { status: "skipped", reason, commit: "3333333cccc", behind: 2 };
+    });
+    const gate = deferred();
+    const started = deferred();
+    const { fake, runner } = setup({
+      found: scoping,
+      checkout,
+      script: async function* () {
+        yield init("sdk-1");
+        started.resolve();
+        await gate.promise;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await started.promise;
+    await runner.updateCheckout(true);
+    expect(checkout.check).toHaveBeenCalledTimes(1);
+    fake.checkout.report.mockClear();
+    gate.resolve();
+    let stopped = false;
+    const stop = runner.stop().then(() => (stopped = true));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(stopped).toBe(false);
+    fetch.resolve();
+    await stop;
+    expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "a turn runs in the checkout" }));
   });
 
   it("does not hold a turn in the checkout while a check runs", async () => {
