@@ -256,10 +256,16 @@ describe("watch messages", () => {
   });
 
   it("refuses an ack with a body that is not valid", async () => {
-    const { call, client } = setup();
+    const { app, call, client } = setup();
     const { watch } = await watchWithRun(client, { status: "done", sdkSessionId: "sdk-1" });
     await client.watches.addMessage(watch.id, { text: "One more thing." });
     const [wakeup] = await client.wakeups.pending();
+    const plain = await app.request(`/wakeups/${wakeup!.id}/ack`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "text/plain" },
+      body: "{delivered",
+    });
+    expect(plain.status).toBe(400);
     expect(await call("POST", `/wakeups/${wakeup!.id}/ack`, "{delivered")).toMatchObject({
       status: 400,
       body: { error: "invalid JSON" },
