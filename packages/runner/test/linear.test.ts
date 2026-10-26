@@ -319,8 +319,20 @@ describe("setBlockedBy", () => {
     );
     return requests;
   }
-  const blockers = (nodes: unknown[]) => ({
-    data: { issue: { id: "uuid-wt-7", updatedAt: "2026-10-06T00:00:00.000Z", inverseRelations: { nodes } } },
+  const blockers = (nodes: unknown[], pageInfo = { hasNextPage: false, endCursor: null as string | null }) => ({
+    data: { issue: { id: "uuid-wt-7", updatedAt: "2026-10-06T00:00:00.000Z", inverseRelations: { nodes, pageInfo } } },
+  });
+
+  it("reads every page of the relations, and makes no relation that a later page has", async () => {
+    const requests = stubLinear(
+      blockers([{ type: "related", issue: { identifier: "WT-6" } }], { hasNextPage: true, endCursor: "c2" }),
+      blockers([{ type: "blocks", issue: { identifier: "WT-5" } }]),
+    );
+    expect(await createLinear("lin_api_test").setBlockedBy("WT-7", ["WT-5"])).toBe("2026-10-06T00:00:00.000Z");
+    expect(requests.map((r) => r.variables)).toEqual([
+      { key: "WT-7", after: null },
+      { key: "WT-7", after: "c2" },
+    ]);
   });
 
   it("makes each blocker that has no blocks relation block the issue", async () => {

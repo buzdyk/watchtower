@@ -241,13 +241,16 @@ const ISSUE_ID_QUERY = `
 
 type IssueIdData = { issue: { id: string } | null };
 
-// The issues that block the issue: the "blocks" relations of other issues to it.
+// The issues that block the issue: the "blocks" relations of other issues to it. One page for each request.
 const BLOCKERS_QUERY = `
-  query WatchtowerBlockers($key: String!) {
+  query WatchtowerBlockers($key: String!, $after: String) {
     issue(id: $key) {
       id
       updatedAt
-      inverseRelations(first: 250) { nodes { type issue { identifier } } }
+      inverseRelations(first: 250, after: $after) {
+        nodes { type issue { identifier } }
+        pageInfo { hasNextPage endCursor }
+      }
     }
   }
 `;
@@ -256,7 +259,10 @@ type BlockersData = {
   issue: {
     id: string;
     updatedAt: string;
-    inverseRelations: { nodes: { type: string; issue: { identifier: string } }[] };
+    inverseRelations: {
+      nodes: { type: string; issue: { identifier: string } }[];
+      pageInfo: { hasNextPage: boolean; endCursor: string | null };
+    };
   } | null;
 };
 
@@ -475,10 +481,18 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
     },
 
     async setBlockedBy(key, blockers) {
-      const data = await request<BlockersData>(BLOCKERS_QUERY, { key }, `get the blockers of ${key}`);
-      if (!data?.issue) throw new Error(`Linear sent no issue ${key}.`);
-      const blocked = data.issue;
-      const have = new Set(blocked.inverseRelations.nodes.filter((r) => r.type === "blocks").map((r) => r.issue.identifier));
+      // All the pages: a relation on a later page must not get a second relation.
+      const have = new Set<string>();
+      const page = async (after: string | null): Promise<NonNullable<BlockersData["issue"]>> => {
+        const data = await request<BlockersData>(BLOCKERS_QUERY, { key, after }, `get the blockers of ${key}`);
+        if (!data?.issue) throw new Error(`Linear sent no issue ${key}.`);
+        for (const r of data.issue.inverseRelations.nodes) if (r.type === "blocks") have.add(r.issue.identifier);
+        return data.issue;
+      };
+      let blocked = await page(null);
+      while (blocked.inverseRelations.pageInfo.hasNextPage) {
+        blocked = await page(blocked.inverseRelations.pageInfo.endCursor);
+      }
       let updatedAt = blocked.updatedAt;
       for (const blocker of blockers.filter((b) => !have.has(b))) {
         const from = (await request<IssueIdData>(ISSUE_ID_QUERY, { key: blocker }, `get ${blocker}`))?.issue;
