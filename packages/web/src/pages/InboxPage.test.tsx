@@ -737,6 +737,125 @@ describe("routing", () => {
     expect(names()).toEqual(["WT-31 New issue", "WT-30 New issue", "WT-32 New issue"]);
   });
 
+  it("keeps the card and the message, and says that the issue does not wait, when a load does not have the sighting", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let open = [sighting()];
+    const client = fakeClient({ sightings: async () => open });
+    renderApp(client, "/inbox/routing");
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    await user.type(within(card).getByRole("textbox", { name: "Reply" }), "Look.");
+    // The issue moved to Done, or a decision in another tab came first.
+    open = [];
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(within(card).getByRole("alert")).toHaveTextContent(
+      "WT-30 does not wait for a decision anymore. Copy the message if you need it.",
+    );
+    expect(within(card).getByRole("textbox", { name: "Reply" })).toHaveValue("Look.");
+    expect(within(card).getByRole("textbox", { name: "Reply" })).toHaveAttribute("readonly");
+    expect(within(card).queryByRole("button", { name: /reply|dismiss/i })).not.toBeInTheDocument();
+
+    await user.click(within(card).getByRole("button", { name: "Close" }));
+    expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
+    expect(client.sightings.decide).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an empty box", ""],
+    ["a blank box", "  "],
+  ])("takes the card out with no notice when a load does not have the sighting and the card has %s", async (_, text) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let open = [sighting()];
+    renderApp(fakeClient({ sightings: async () => open }), "/inbox/routing");
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    if (text) await user.type(within(card).getByRole("textbox", { name: "Reply" }), text);
+    open = [];
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("takes the card out when the user clears the box before a load does not have the sighting", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let open = [sighting()];
+    renderApp(fakeClient({ sightings: async () => open }), "/inbox/routing");
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    const box = within(card).getByRole("textbox", { name: "Reply" });
+    await user.type(box, "Look.");
+    await user.clear(box);
+    open = [];
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
+  });
+
+  it("keeps a card with a message in its place among the sightings with the same time when a load does not have it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    // The three sightings have the same createdAt. The api gives them in this order.
+    let open = [sighting({ id: "si2", issue: "WT-31" }), sighting(), sighting({ id: "si3", issue: "WT-32" })];
+    renderApp(fakeClient({ sightings: async () => open }), "/inbox/routing");
+    const names = () => screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"));
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    await user.type(within(card).getByRole("textbox", { name: "Reply" }), "Look.");
+
+    // The next load does not have WT-30. Its card stays between WT-31 and WT-32.
+    open = [open[0]!, open[2]!];
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(within(card).getByRole("alert")).toHaveTextContent("WT-30 does not wait for a decision anymore.");
+    expect(names()).toEqual(["WT-31 New issue", "WT-30 New issue", "WT-32 New issue"]);
+  });
+
+  it("does not show the card again when a load took it out before the decision failed for another reason", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let open = [sighting()];
+    let refuse: (err: unknown) => void = () => {};
+    const client = fakeClient({
+      sightings: async () => open,
+      decide: () => new Promise((_, reject) => (refuse = reject)),
+    });
+    renderApp(client, "/inbox/routing");
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    await user.type(within(card).getByRole("textbox", { name: "Reply" }), "Look.");
+    await user.click(within(card).getByRole("button", { name: "Reply" }));
+    // A decision in another tab takes WT-30 out before this decision ends.
+    open = [];
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
+
+    await act(async () => refuse(new ApiRequestError(500, { error: "the store is locked" })));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.queryByRole("article", { name: "WT-30 New issue" })).not.toBeInTheDocument();
+    expect(screen.getByText("No open sightings.")).toBeInTheDocument();
+  });
+
+  it("keeps the card with its message when a decision failed and a later load does not have the sighting", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let open = [sighting()];
+    const client = fakeClient({
+      sightings: async () => open,
+      decide: () => Promise.reject(new ApiRequestError(500, { error: "the store is locked" })),
+    });
+    renderApp(client, "/inbox/routing");
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    await user.type(within(card).getByRole("textbox", { name: "Reply" }), "Look.");
+    await user.click(within(card).getByRole("button", { name: "Reply" }));
+    await within(card).findByText("Could not decide: the store is locked");
+    open = [];
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(within(card).getByText(/WT-30 does not wait for a decision anymore/)).toBeInTheDocument();
+    expect(within(card).getByRole("textbox", { name: "Reply" })).toHaveValue("Look.");
+  });
+
   it("names the action in flight and disables the card until the api answers", async () => {
     const user = userEvent.setup();
     const client = fakeClient({ sightings: async () => [sighting()], decide: () => new Promise(() => {}) });

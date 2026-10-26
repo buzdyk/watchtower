@@ -11,11 +11,15 @@ export type Focus = { target: string };
 // The card leaves the inbox when the user decides, and when the sighting is not open anymore. The
 // card gives its element, so that the inbox knows if the focus is in the card. When a decision with
 // a message was not sent, the card asks the inbox to keep it, so that the user can copy the message.
+// The card tells the inbox when it holds a message and no decision is in flight. Then a load that does
+// not have the sighting does not take the card out: `open` is false, and the user closes the card.
 type Props = {
   sighting: Sighting;
+  open: boolean;
   focus: Focus | null;
   onDecided: (sighting: Sighting, card: HTMLElement | null) => void;
   onKeep: (sighting: Sighting) => void;
+  onDraft: (sighting: Sighting, held: boolean) => void;
 };
 
 const ACTIONS: { action: SightingAction; label: string; busy: string; className: string }[] = [
@@ -36,7 +40,7 @@ export const hintText = ({ answer, pDev }: SightingHint) => {
 // A new issue that waits for a decision. A reply starts a watch on the issue: the message is the first
 // user message of its scoping run. A dismiss takes the message as its reason, and it can have no message.
 // The description of the issue opens on a click. The card reads it each time it opens.
-export function SightingCard({ sighting, focus, onDecided, onKeep }: Props) {
+export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft }: Props) {
   const client = useClient();
   const id = useId();
   const ref = useRef<HTMLElement>(null);
@@ -65,11 +69,16 @@ export function SightingCard({ sighting, focus, onDecided, onKeep }: Props) {
   }, [reading, client, sighting.issue]);
 
   const replyable = message.trim() !== "";
+  // The sighting left the open list while the card held a message. No decision was sent.
+  const left = !open && unsent === null;
+  const closed = unsent !== null || left;
   // The note tells why Reply is disabled. The box and the Reply button refer to it.
-  const needsMessage = !replyable && unsent === null;
+  const needsMessage = !replyable && !closed;
   const noteId = needsMessage ? `${id}-note` : undefined;
 
   const decide = async (action: SightingAction) => {
+    // A load that does not have the sighting takes out a card with a decision in flight.
+    onDraft(sighting, false);
     setPending(action);
     setError(null);
     try {
@@ -97,6 +106,8 @@ export function SightingCard({ sighting, focus, onDecided, onKeep }: Props) {
       }
       setError(err instanceof Error ? err.message : String(err));
       setPending(null);
+      // When a load took the card out first, the message is gone, so the card does not come back.
+      if (ref.current !== null) onDraft(sighting, replyable);
     }
   };
 
@@ -149,8 +160,11 @@ export function SightingCard({ sighting, focus, onDecided, onKeep }: Props) {
           <textarea
             id={`${id}-message`}
             value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            readOnly={unsent !== null}
+            onChange={(e) => {
+              setMessage(e.target.value);
+              onDraft(sighting, e.target.value.trim() !== "");
+            }}
+            readOnly={closed}
             aria-describedby={noteId}
             placeholder="The first message of the watch, or the reason to dismiss"
             rows={2}
@@ -166,13 +180,18 @@ export function SightingCard({ sighting, focus, onDecided, onKeep }: Props) {
             Your message was not sent: {sighting.issue} {unsent}. Copy the message if you need it.
           </p>
         )}
+        {left && (
+          <p className="state-error" role="alert">
+            {sighting.issue} does not wait for a decision anymore. Copy the message if you need it.
+          </p>
+        )}
         {error && (
           <p className="state-error" role="alert">
             Could not decide: {error}
           </p>
         )}
         <div className="actions sighting-actions">
-          {unsent ? (
+          {closed ? (
             <button type="button" className="secondary" onClick={() => onDecided(sighting, ref.current)}>
               Close
             </button>
