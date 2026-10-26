@@ -689,8 +689,11 @@ export const DecideSighting = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("reply"),
-    // The message of a reply is the first user message of the run. It is not blank.
-    message: z.string({ error: replyNeedsMessage }).refine((m) => m.trim() !== "", { error: replyNeedsMessage }),
+    // The message of a reply is the first user message of the run. It is not blank. A missing or null
+    // message gets the same error as a blank message. Another value gets the type error of zod.
+    message: z
+      .string({ error: (issue) => (issue.input == null ? replyNeedsMessage : undefined) })
+      .refine((m) => m.trim() !== "", { error: replyNeedsMessage }),
   }),
 ]);
 

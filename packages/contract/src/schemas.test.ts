@@ -166,6 +166,13 @@ describe("DecideSighting", () => {
     }
   });
 
+  it("fails a reply with a message that is not a string with the type error of zod, not the missing message error", () => {
+    const result = DecideSighting.safeParse({ action: "reply", message: 5 });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues).toMatchObject([{ path: ["message"], code: "invalid_type", expected: "string" }]);
+    expect(result.error?.issues[0]?.message).not.toBe("a reply needs a message");
+  });
+
   // Only the typecheck can fail this test. A reply with no message does not compile. A parsed reply has a string message.
   it("types the message of a reply as a string, in the request and in the parsed body", () => {
     // @ts-expect-error A reply needs a message.
