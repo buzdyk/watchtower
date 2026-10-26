@@ -82,9 +82,10 @@ export function SightingCard({ sighting, focus, onDecided, onKeep }: Props) {
     } catch (err) {
       // 409: a decision in another tab came first. 404: the issue does not wait for work anymore.
       // The sighting is not open, so a retry cannot work. With no message, the card leaves the page.
-      // With a message, the card stays and keeps the message, so that the user can copy it.
+      // With a message, the card stays and keeps the message, so that the user can copy it. When a load
+      // took the card out first, the message is gone, so the card does not come back.
       if (err instanceof ApiRequestError && (err.status === 409 || err.status === 404)) {
-        if (!replyable) {
+        if (!replyable || ref.current === null) {
           onDecided(sighting, ref.current);
           return;
         }

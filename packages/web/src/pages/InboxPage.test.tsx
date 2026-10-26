@@ -684,6 +684,31 @@ describe("routing", () => {
     expect(client.sightings.decide).toHaveBeenCalledTimes(1);
   });
 
+  it("does not show the card again when a load took it out before the api answered 409 to a reply", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let open = [sighting()];
+    let refuse: (err: unknown) => void = () => {};
+    const client = fakeClient({
+      sightings: async () => open,
+      decide: () => new Promise((_, reject) => (refuse = reject)),
+    });
+    renderApp(client, "/inbox/routing");
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    await user.type(within(card).getByRole("textbox", { name: "Reply" }), "Look.");
+    await user.click(within(card).getByRole("button", { name: "Reply" }));
+    // A decision in another tab takes WT-30 out before this decision ends.
+    open = [];
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
+
+    await act(async () => refuse(new ApiRequestError(409, { error: "the sighting is already watched" })));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.queryByRole("article", { name: "WT-30 New issue" })).not.toBeInTheDocument();
+    expect(screen.getByText("No open sightings.")).toBeInTheDocument();
+  });
+
   it("names the action in flight and disables the card until the api answers", async () => {
     const user = userEvent.setup();
     const client = fakeClient({ sightings: async () => [sighting()], decide: () => new Promise(() => {}) });
