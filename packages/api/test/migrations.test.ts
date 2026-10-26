@@ -710,8 +710,8 @@ describe("migrations", () => {
     dirs.push(before);
     migrate(client, before);
     client
-      .prepare(`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ?), ('w2', 'WT-2', ?)`)
-      .run("2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
+      .prepare(`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ?), ('w2', 'WT-2', ?), ('w3', 'WT-3', ?), ('w4', 'WT-4', ?)`)
+      .run("2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
     const addRun = client.prepare(
       `INSERT INTO runs (id, watch_id, issue, kind, prompt, status, pr_url, created_at, updated_at)
        VALUES (?, ?, ?, ?, '', 'done', ?, ?, ?)`,
@@ -722,17 +722,27 @@ describe("migrations", () => {
     // A newer run with no PR does not clear the PR of the watch.
     addRun.run("run3", "w1", "WT-1", "scoping", null, "2026-01-01T03:00:00.000Z", "2026-01-01T03:30:00.000Z");
     addRun.run("run4", "w2", "WT-2", "scoping", null, "2026-01-01T01:00:00.000Z", "2026-01-01T01:30:00.000Z");
+    // A dev run opened the PR, and a handoff run copied it later: the PR opened with the dev run.
+    addRun.run("run5", "w3", "WT-3", "implementation", pr(3), "2026-01-01T01:00:00.000Z", "2026-01-01T01:30:00.000Z");
+    addRun.run("run6", "w3", "WT-3", "handoff", pr(3), "2026-01-01T02:00:00.000Z", "2026-01-01T02:30:00.000Z");
+    // A merge run copied the PR too.
+    addRun.run("run7", "w4", "WT-4", "merge", pr(4), "2026-01-01T01:00:00.000Z", "2026-01-01T01:30:00.000Z");
 
     migrate(client, migrationsFolder);
     expect(client.prepare("SELECT id, pr_url, pr_opened_at FROM watches ORDER BY id").all()).toEqual([
       { id: "w1", pr_url: pr(2), pr_opened_at: "2026-01-01T02:30:00.000Z" },
       { id: "w2", pr_url: null, pr_opened_at: null },
+      { id: "w3", pr_url: pr(3), pr_opened_at: "2026-01-01T01:30:00.000Z" },
+      { id: "w4", pr_url: pr(4), pr_opened_at: "2026-01-01T01:30:00.000Z" },
     ]);
     expect(client.prepare("SELECT id, pr_url FROM runs ORDER BY id").all()).toEqual([
       { id: "run1", pr_url: pr(1) },
       { id: "run2", pr_url: null },
       { id: "run3", pr_url: null },
       { id: "run4", pr_url: null },
+      { id: "run5", pr_url: pr(3) },
+      { id: "run6", pr_url: null },
+      { id: "run7", pr_url: null },
     ]);
   });
 
