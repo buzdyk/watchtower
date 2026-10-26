@@ -74,6 +74,14 @@ describe("the shared classes", () => {
     expect(rule(".card-meta + .card-title + .link-button")).toMatch(/display:\s*block;/);
   });
 
+  it("keep the 24px target circle of the link button after the title clear of the next target (WCAG 2.5.8)", () => {
+    // The link button is 0.875rem at a line height of 1.4, at the 13px base size. The first option comes next with no gap.
+    const height = 0.875 * 13 * 1.4;
+    const space = /margin-bottom:\s*var\(--space-(\d)\);/.exec(rule(".card-meta + .card-title + .link-button"))?.[1];
+    const gap = Number(new RegExp(`--space-${space}:\\s*(\\d+)px`).exec(rootRule())?.[1]);
+    expect(height / 2 + gap).toBeGreaterThanOrEqual(12);
+  });
+
   it("make a badge a text tag in brackets that a screen reader does not read, with no background", () => {
     const badge = rule(".badge");
     expect(badge).not.toMatch(/background|border-radius|padding/);

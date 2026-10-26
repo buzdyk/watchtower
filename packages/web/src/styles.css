@@ -467,9 +467,11 @@ a {
   vertical-align: baseline;
 }
 
-/* A link button after the title goes on a new line. A button that is a block is only as wide as its text. */
+/* A link button after the title goes on a new line. A button that is a block is only as wide as its text.
+   The margin keeps the 24px target circle of WCAG 2.5.8 clear of the first option below it. */
 .card-meta + .card-title + .link-button {
   display: block;
+  margin-bottom: var(--space-3);
 }
 
 .issue {
