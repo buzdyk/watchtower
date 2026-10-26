@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type SightingAction } from "@watchtower/contract";
 import { question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
+import { formatDate } from "../time.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -160,7 +161,8 @@ describe("questions", () => {
     renderApp(fakeClient({ runs: async () => runs, open: async () => [question()] }), "/inbox/questions");
     const closed = await card();
     expect(within(closed).getByRole("link", { name: "WT-12" })).toBeInTheDocument();
-    expect(closed.querySelector("time")).toHaveAttribute("dateTime", "2026-10-20T10:00:00.000Z");
+    const at = "2026-10-20T10:00:00.000Z";
+    expect(within(closed).getByText(formatDate(at))).toHaveAttribute("dateTime", at);
     expect(within(closed).getByRole("heading", { name: "Which store holds agent messages?" })).toBeInTheDocument();
     expect(within(closed).getByRole("radio", { name: "SQLite file Recommended" })).toBeInTheDocument();
     expect(within(closed).getByRole("radio", { name: "Linear agent sessions" })).toBeInTheDocument();
@@ -228,7 +230,7 @@ describe("questions", () => {
     const client = fakeClient({
       runs: async () => runs,
       open: async () => [question()],
-      answer: () => Promise.reject(new ApiRequestError(409, { error: "question is not open" })),
+      answer: () => Promise.reject(new ApiRequestError(409, { error: "question is already answered" })),
     });
     renderApp(client, "/inbox/questions");
     const open = await card();
@@ -257,6 +259,18 @@ describe("questions", () => {
     ["an answer", async (id: string) => question({ id, status: "answered", answer: answer("user") })],
     ["a 409", () => Promise.reject(new ApiRequestError(409, { error: "question is already answered" }))],
   ] as const;
+
+  it.each(answers)("takes the question out of the Questions count after %s", async (_, reply) => {
+    const user = userEvent.setup();
+    renderApp(fakeClient({ runs: async () => runs, open: async () => [question()], answer: reply }), "/inbox/questions");
+    const side = screen.getByRole("navigation", { name: "Main" });
+    const count = within(side).getByRole("link", { name: /^Questions/ });
+    await waitFor(() => expect(count).toHaveTextContent("1 open"));
+    const open = await card();
+    await user.click(within(open).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
+    await waitFor(() => expect(count).not.toHaveTextContent("open"));
+  });
 
   it.each(answers)("moves the focus to the next question after %s, and to the page title after the last", async (_, reply) => {
     const user = userEvent.setup();
