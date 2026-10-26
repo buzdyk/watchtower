@@ -45,11 +45,19 @@ describe("run stacks", () => {
   it("replaces the last report of the run", async () => {
     const { client } = setup();
     const run = await worktreeRun(client);
-    await client.runs.putStack(run.id, report());
     const error = "docker compose ps failed: cannot connect to the Docker daemon";
-    await client.runs.putStack(run.id, report({ services: null, error, worktreeRunnerPid: 4321 }));
+    const second = report({ project: "watchtower-wt-157-b", services: null, error, worktreeRunnerPid: 4321 });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-10-26T10:00:00.000Z"));
+      await client.runs.putStack(run.id, report());
+      vi.setSystemTime(new Date("2026-10-26T10:01:00.000Z"));
+      await client.runs.putStack(run.id, second);
+    } finally {
+      vi.useRealTimers();
+    }
     const { stack } = await client.runs.get(run.id);
-    expect(stack).toMatchObject({ services: null, error, worktreeRunnerPid: 4321 });
+    expect(stack).toEqual({ ...second, reportedAt: "2026-10-26T10:01:00.000Z" });
   });
 
   it("stores an empty service list: the project has no container", async () => {
