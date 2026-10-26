@@ -1,9 +1,16 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { render, screen } from "@testing-library/react";
+import ReactMarkdown from "react-markdown";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Markdown } from "./Markdown.tsx";
+
+// The test counts the times that the message is parsed. The renderer stays the real one.
+vi.mock("react-markdown", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react-markdown")>();
+  return { ...actual, default: vi.fn(actual.default) };
+});
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
 const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
@@ -25,6 +32,22 @@ describe("Markdown", () => {
     expect(paragraphs).toHaveLength(2);
     expect(paragraphs[0]!.innerHTML).toBe("First line.<br>\nSecond line.");
     expect(paragraphs[1]).toHaveTextContent("Next paragraph.");
+  });
+
+  it("does not parse a message again when the chat shows again with the same text", () => {
+    const view = (text: string, poll: number) => (
+      <MemoryRouter>
+        <Markdown text={text} />
+        <span>{poll}</span>
+      </MemoryRouter>
+    );
+    const { rerender } = render(view("A **bold** word.", 1));
+    const parsed = vi.mocked(ReactMarkdown).mock.calls.length;
+    rerender(view("A **bold** word.", 2));
+    expect(vi.mocked(ReactMarkdown).mock.calls.length).toBe(parsed);
+    rerender(view("A *new* word.", 3));
+    expect(vi.mocked(ReactMarkdown).mock.calls.length).toBeGreaterThan(parsed);
+    expect(screen.getByText("new").tagName).toBe("EM");
   });
 
   it("puts the rule that removes the gap at the edges of a message after the rule for the gap", () => {

@@ -1,4 +1,4 @@
-import { useId, type ComponentProps } from "react";
+import { memo, useId, type ComponentProps } from "react";
 import { IssueKey } from "@watchtower/contract";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { Link } from "react-router";
@@ -135,7 +135,8 @@ function footnoteLabelId(prefix: string) {
 // A single tilde does not strike through text, so a path such as ~/repo stays as it is.
 // The footnotes of a message have ids with the prefix of the message. The back link of a footnote
 // has no content: it cannot go to the reference, as a link with no scheme shows as text.
-export function Markdown({ text }: { text: string }) {
+// The chat shows again at each poll. A message with the same text is not parsed again.
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const prefix = `${useId()}-`;
   return (
     <div className="message-markdown">
@@ -153,4 +154,4 @@ export function Markdown({ text }: { text: string }) {
       </ReactMarkdown>
     </div>
   );
-}
+});
