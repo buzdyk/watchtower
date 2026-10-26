@@ -149,8 +149,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Newest first.
       list: (params: { issue?: string; status?: s.RunStatus } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
       get: (runId: string) => call("GET", `/runs/${id(runId)}`, s.Run),
-      // The oldest queued run, now running. Null when no run is queued.
-      // A 204 when no run is queued. UnreadableRunError when the run does not parse.
+      // The oldest queued run, now running. Null on a 204: no run is queued. UnreadableRunError when the run does not parse.
       claim: async (): Promise<s.Run | null> => {
         const json = await request("POST", "/runs/claim");
         if (json === undefined) return null;
