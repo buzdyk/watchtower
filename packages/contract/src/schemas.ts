@@ -469,7 +469,6 @@ export const Issue = z.object({
 // name its own completed status, for example "Released".
 export const CLOSED_STATUSES = ["Done", "Canceled", "Duplicate"];
 
-// The same rule as the done list of the API.
 export const isClosed = (issue: Pick<Issue, "status" | "closedAt">) =>
   issue.closedAt !== null || CLOSED_STATUSES.includes(issue.status);
 

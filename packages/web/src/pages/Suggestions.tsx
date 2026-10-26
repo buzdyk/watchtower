@@ -75,12 +75,11 @@ type CardProps = {
   onLink: ((issue: string) => Promise<void>) | null;
 };
 
-// A watch that is not done gets a link, not a button. The watch of the chat gets a line, not a link: the
-// page shows it. onStarted makes a started watch such a watch at once, on each card of the issue, so a
-// second click starts nothing. An issue that the store does not have, or whose status does not wait for
-// work, gets no start button. With Link this watch, the user confirms the issue that the agent suggests:
-// the issue links to the watch of the chat. A closed issue gets no Link this watch. The link of a started
-// watch gets the focus.
+// A watch of the issue that is not done gets a link or a line, not a button. onStarted makes a started
+// watch such a watch at once, on each card of the issue, so a second click starts nothing. An issue that
+// the store does not have, or whose status does not wait for work, gets no start button. With Link this
+// watch, the user confirms the issue that the agent suggests: the issue links to the watch of the chat.
+// A closed issue gets no Link this watch. The link of a started watch gets the focus.
 function SuggestionCard({ item, issue, openWatch: watch, chatWatchId, onStarted, onLink }: CardProps) {
   const client = useClient();
   const link = useRef<HTMLAnchorElement>(null);
