@@ -1,4 +1,4 @@
-import type { DraftDoc, MarkDraftDoc, ScopingDraft } from "@watchtower/contract";
+import { ApiRequestError, type DraftDoc, type MarkDraftDoc, type ScopingDraft } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import type { LinearIssue } from "../src/linear.ts";
 import { changedIssues, publishId } from "../src/publish.ts";
@@ -43,7 +43,7 @@ function drafted(over: Partial<ScopingDraft> = {}): ScopingDraft {
 const STEP_COLUMN = { create: "linearKey", write: "writtenAt", relate: "relatedAt", move: "publishedAt" } as const;
 
 // A runner with a draft store and a Linear that keep their state, as the API and Linear would.
-function setup(start: ScopingDraft = drafted()) {
+function setup(start: ScopingDraft = drafted(), env: NodeJS.ProcessEnv = {}) {
   const { fake, client } = fakeClient();
   const linear = fakeLinear();
   // turnFails: the next agent turn throws.
@@ -115,6 +115,7 @@ function setup(start: ScopingDraft = drafted()) {
     linear,
     github: fakeGitHub(),
     worktrees: fakeWorktrees(),
+    env,
     log: (line) => logs.push(line),
   });
   // The user clicks "Scoping complete" again.
@@ -318,6 +319,8 @@ describe("publish of a draft", () => {
     expect(calls[0]!.prompt).toContain("these issues changed in Linear after you read the epic");
     expect(calls[0]!.prompt).toContain("Issue: WT-13 Old, now with a new scope");
     expect(calls[0]!.prompt).toContain("Look at WT-13 again.");
+    // The run waits for the publish, not for an answer.
+    expect(calls[0]!.prompt).not.toContain("Your question to the user is still open.");
     expect(fake.drafts.open).toHaveBeenCalledWith("WT-12", {
       runId: "run1",
       members: [
@@ -368,6 +371,22 @@ describe("publish of a draft", () => {
     expect(linear.setStatus).not.toHaveBeenCalled();
     expect(fake.runs.update).not.toHaveBeenCalled();
     expect(state.pending).toEqual([]);
+  });
+
+  it("acks the wakeup when the draft is gone, and writes nothing", async () => {
+    const { fake, linear, state, publish } = setup();
+    fake.drafts.get.mockRejectedValue(new ApiRequestError(404, { error: "draft not found" }));
+    await publish();
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+    expect(state.pending).toEqual([]);
+    expect(linear.getIssue).not.toHaveBeenCalled();
+  });
+
+  it("masks the runner secrets in the error of a failed step", async () => {
+    const { linear, state, publish } = setup(drafted(), { LINEAR_TOKEN: "lin_api_secret" });
+    linear.setBlockedBy.mockRejectedValueOnce(new Error("Linear refused the key lin_api_secret"));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "relate", error: "Linear refused the key [redacted]" });
   });
 
   it("waits while a turn of the run is active", async () => {
