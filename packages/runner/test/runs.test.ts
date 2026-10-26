@@ -408,7 +408,7 @@ describe("claim", () => {
     expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: expect.objectContaining({ since, retryAt }) });
   });
 
-  it("stops on a claim whose body the client read as null, as a response cut off mid-body", async () => {
+  it("stops on an UnreadableRunError with a null body, as the client gives for a response cut off mid-body", async () => {
     const { fake, runner } = setup({ queue: [] });
     fake.runs.claim.mockRejectedValueOnce(new UnreadableRunError(null, null, Run.safeParse(null).error!));
     await runner.claim();
@@ -455,6 +455,42 @@ describe("claim", () => {
     await runner.claim();
     await runner.claim();
     expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null }], [{ claimStop: null }]]);
+  });
+
+  it("sends the stop again on the next claim when its report fails, inside the wait", async () => {
+    let clock = Date.parse("2026-10-26T09:00:00.000Z");
+    const { fake, runner } = setup({ queue: [], now: () => clock });
+    // The runner does not read the answer of a report that succeeds.
+    const ok = { report: { claimStop: null, reportedAt: "2026-10-26T09:00:00.000Z" } };
+    fake.runner.report.mockResolvedValueOnce(ok).mockRejectedValueOnce(new Error("503"));
+    fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
+    await runner.claim();
+    clock += 1000;
+    await runner.claim();
+    const stop = {
+      claimStop: expect.objectContaining({ since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:01:00.000Z" }),
+    };
+    expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null }], [stop], [stop]]);
+    expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the clear again on the next claim when its report fails", async () => {
+    let clock = 0;
+    const { fake, runner } = setup({ queue: [], now: () => clock });
+    const ok = { report: { claimStop: null, reportedAt: "1970-01-01T00:00:00.000Z" } };
+    fake.runner.report.mockResolvedValueOnce(ok).mockResolvedValueOnce(ok).mockRejectedValueOnce(new Error("503"));
+    fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
+    await runner.claim();
+    clock = 60_000;
+    await runner.claim();
+    await runner.claim();
+    expect(fake.runner.report.mock.calls).toEqual([
+      [{ claimStop: null }],
+      [{ claimStop: expect.objectContaining({ retryAt: new Date(60_000).toISOString() }) }],
+      [{ claimStop: null }],
+      [{ claimStop: null }],
+    ]);
+    expect(fake.runs.claim).toHaveBeenCalledTimes(3);
   });
 
   it("serve claims runs until it stops", async () => {
