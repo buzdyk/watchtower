@@ -264,6 +264,53 @@ describe("record_decision", () => {
   });
 });
 
+describe("link_adr", () => {
+  const adr = "https://github.com/buzdyk/watchtower/pull/12";
+
+  it("is in every toolset: with and without an issue, scoping and implementation", () => {
+    const { client } = fakeClient();
+    const noIssue = createToolset({ client, runId: "run1", watchId: "w1", issue: null }).tools.map((t) => t.name);
+    for (const names of [setup().toolset.tools.map((t) => t.name), noIssue, issueSetup().names, scopingSetup().names]) {
+      expect(names).toContain("link_adr");
+    }
+  });
+
+  it("sets the ADR of the question to the URL, and does not end the turn", async () => {
+    const { fake, toolset, call } = setup();
+    expect(Object.keys(toolset.tools.find((t) => t.name === "link_adr")!.inputSchema)).toEqual(["questionId", "adr"]);
+    const res = await call("link_adr", { questionId: "q7", adr });
+    expect(res.isError).toBeUndefined();
+    expect(fake.questions.update).toHaveBeenCalledWith("q7", { adr });
+    expect(JSON.parse(text(res))).toEqual({ questionId: "q7", adr });
+    expect(toolset.asked()).toBe(false);
+  });
+
+  it("clears the ADR with null", async () => {
+    const { fake, call } = setup();
+    const res = await call("link_adr", { questionId: "q7", adr: null });
+    expect(res.isError).toBeUndefined();
+    expect(fake.questions.update).toHaveBeenCalledWith("q7", { adr: null });
+  });
+
+  it("rejects an ADR that is not an http or https URL without an API call", async () => {
+    const { fake, call } = setup();
+    for (const bad of ["0005", "docs/adrs/0005-x.md", "javascript:alert(1)"]) {
+      const res = await call("link_adr", { questionId: "q7", adr: bad });
+      expect(res.isError).toBe(true);
+      expect(text(res)).toContain("adr:");
+    }
+    expect(fake.questions.update).not.toHaveBeenCalled();
+  });
+
+  it("returns an unknown question as a tool error", async () => {
+    const { fake, call } = setup();
+    fake.questions.update.mockRejectedValueOnce(new ApiRequestError(404, { error: "question not found" }));
+    const res = await call("link_adr", { questionId: "missing", adr });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("404: question not found");
+  });
+});
+
 function issueSetup() {
   const { fake, client } = fakeClient();
   const linear = fakeLinear();
@@ -439,7 +486,7 @@ describe("scoping tools", () => {
       scoping: { turn: "t1" },
     });
     const names = toolset.tools.map((t) => t.name);
-    expect(names).toEqual(["suggest_issues", "record_extraction", "open_review", "post_finding", "get_review", "answer_finding"]);
+    expect(names).toEqual(["suggest_issues", "record_extraction", "link_adr", "open_review", "post_finding", "get_review", "answer_finding"]);
   });
 
   it("give the draft tools and record_extraction only to a scoping toolset, and no write_spec", () => {

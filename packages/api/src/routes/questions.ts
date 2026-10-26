@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { AnswerQuestion, CreateQuestion, Question, RecordDecision } from "@watchtower/contract";
+import { AnswerQuestion, CreateQuestion, Question, RecordDecision, UpdateQuestion } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
 import { questions, runs } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
@@ -105,6 +105,15 @@ export function questionRoutes(db: Db) {
       return c.json(rows.map(toQuestion));
     })
     .get("/:id", (c) => c.json(toQuestion(requireQuestion(db, c.req.param("id")))))
+    // Links the ADR of an open or answered question. Only the ADR changes: no status, answer, run or wakeup.
+    .patch("/:id", async (c) => {
+      const { adr } = await readBody(c, UpdateQuestion);
+      const row = db.transaction((tx) => {
+        const question = requireQuestion(tx, c.req.param("id"));
+        return tx.update(questions).set({ adr }).where(eq(questions.id, question.id)).returning().get();
+      });
+      return c.json(toQuestion(row));
+    })
     .post("/:id/answer", async (c) => {
       const input = await readBody(c, AnswerQuestion);
       const row = db.transaction((tx) => {

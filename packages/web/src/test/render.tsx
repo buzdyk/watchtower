@@ -9,6 +9,7 @@ export function fakeClient(overrides: {
   open?: () => Promise<Question[]>;
   answered?: () => Promise<Question[]>;
   answer?: WebClient["questions"]["answer"];
+  update?: WebClient["questions"]["update"];
   runs?: () => Promise<Run[]>;
   getRun?: WebClient["runs"]["get"];
   createRun?: WebClient["runs"]["create"];
@@ -34,6 +35,8 @@ export function fakeClient(overrides: {
   issues?: WebClient["issues"]["list"];
   // Defaults to no sync yet.
   syncStatus?: WebClient["issues"]["syncStatus"];
+  // One synced issue. Defaults to a 404: the store has no row for the key.
+  getIssue?: WebClient["issues"]["get"];
   // The rows of the In progress page.
   inProgress?: WebClient["inProgress"]["list"];
   // The rows of the Done page.
@@ -54,6 +57,9 @@ export function fakeClient(overrides: {
       }),
       answer: vi.fn<WebClient["questions"]["answer"]>(
         overrides.answer ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
+      update: vi.fn<WebClient["questions"]["update"]>(
+        overrides.update ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
     },
     runs: {
@@ -99,6 +105,9 @@ export function fakeClient(overrides: {
       list: vi.fn<WebClient["issues"]["list"]>(overrides.issues ?? (() => Promise.resolve([]))),
       syncStatus: vi.fn<WebClient["issues"]["syncStatus"]>(
         overrides.syncStatus ?? (() => Promise.resolve({ lastSyncAt: null })),
+      ),
+      get: vi.fn<WebClient["issues"]["get"]>(
+        overrides.getIssue ?? (() => Promise.reject(new ApiRequestError(404, { error: "issue not found" }))),
       ),
     },
     inProgress: {

@@ -85,6 +85,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       get: (questionId: string) => call("GET", `/questions/${id(questionId)}`, s.Question),
       answer: (questionId: string, input: s.AnswerQuestion) =>
         call("POST", `/questions/${id(questionId)}/answer`, s.Question, input),
+      // Links the ADR of the question, or clears it with null. A new link replaces the old one.
+      update: (questionId: string, input: s.UpdateQuestion) =>
+        call("PATCH", `/questions/${id(questionId)}`, s.Question, input),
     },
     reviews: {
       create: (input: s.CreateReview) => call("POST", "/reviews", s.Review, input),
@@ -163,6 +166,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Writes the issues that are new or have a newer updatedAt, and returns the rows it wrote.
       upsert: (issues: s.UpsertIssue[]) => call("PUT", "/issues", z.array(s.Issue), issues),
       list: (params: { status?: string } = {}) => call("GET", `/issues${query(params)}`, z.array(s.Issue)),
+      // One synced issue. The key is an IssueKey: a key that is not valid gives 400. 404 when the store
+      // has no row for the key.
+      get: (key: string) => call("GET", `/issues/${id(key)}`, s.Issue),
       // Only the cursor of the sync, so that the runner does not get every row on each sync.
       cursor: () => call("GET", "/issues/cursor", s.IssueCursor),
       // Records a sync that ended with no error. The API stamps the time.

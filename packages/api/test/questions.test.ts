@@ -253,3 +253,84 @@ describe("recorded decisions", () => {
     }
   });
 });
+
+describe("ADR link", () => {
+  const adrFile = "https://github.com/buzdyk/watchtower/blob/main/docs/adrs/0005-watch-tower-is-full-typescript.md";
+  const adrPr = "https://github.com/buzdyk/watchtower/pull/12";
+
+  // The question, its run and the wakeups, so a test can check that a link changes none of them.
+  async function snapshot(call: Awaited<ReturnType<typeof withRun>>["call"], questionId: string, runId: string) {
+    const { adr: _, ...question } = (await call("GET", `/questions/${questionId}`)).body;
+    return { question, run: (await call("GET", `/runs/${runId}`)).body.status, wakeups: (await call("GET", "/wakeups")).body };
+  }
+
+  it("links an ADR to an open question, and a new link replaces the old one", async () => {
+    const { call, run } = await withRun();
+    const question = (await call("POST", "/questions", questionInput(run.id))).body;
+    const before = await snapshot(call, question.id, run.id);
+
+    const first = await call("PATCH", `/questions/${question.id}`, { adr: adrFile });
+    expect(first).toEqual({ status: 200, body: { ...question, adr: adrFile } });
+    const second = await call("PATCH", `/questions/${question.id}`, { adr: adrPr });
+    expect(second).toEqual({ status: 200, body: { ...question, adr: adrPr } });
+    expect((await call("GET", `/questions/${question.id}`)).body.adr).toBe(adrPr);
+    expect(await snapshot(call, question.id, run.id)).toEqual(before);
+  });
+
+  it("links an ADR to an answered question and keeps the answer and the wakeup", async () => {
+    const { call, run } = await withRun();
+    const question = (await call("POST", "/questions", questionInput(run.id))).body;
+    const answered = (await call("POST", `/questions/${question.id}/answer`, { optionKey: "a" })).body;
+    const before = await snapshot(call, question.id, run.id);
+
+    const { status, body } = await call("PATCH", `/questions/${question.id}`, { adr: adrFile });
+    expect(status).toBe(200);
+    expect(body).toEqual({ ...answered, adr: adrFile });
+    expect(await snapshot(call, question.id, run.id)).toEqual(before);
+  });
+
+  it("clears the ADR with null", async () => {
+    const { call, client, run } = await withRun();
+    const decision = await client.questions.record({
+      runId: run.id,
+      issue: "WT-1",
+      question: "Which store?",
+      options: [
+        { key: "a", label: "SQLite" },
+        { key: "b", label: "Postgres" },
+      ],
+      pick: "a",
+      reason: "The store is small.",
+    });
+    await call("PATCH", `/questions/${decision.id}`, { adr: adrFile });
+    const before = await snapshot(call, decision.id, run.id);
+
+    const { status, body } = await call("PATCH", `/questions/${decision.id}`, { adr: null });
+    expect(status).toBe(200);
+    expect(body).toEqual({ ...decision, adr: null });
+    expect(await snapshot(call, decision.id, run.id)).toEqual(before);
+  });
+
+  it("rejects an ADR number, a path and a javascript: URL, and keeps the old link", async () => {
+    const { call, run } = await withRun();
+    const question = (await call("POST", "/questions", questionInput(run.id))).body;
+    await call("PATCH", `/questions/${question.id}`, { adr: adrFile });
+    const before = await snapshot(call, question.id, run.id);
+
+    for (const adr of ["0005", "docs/adrs/0005-x.md", "javascript:alert(1)"]) {
+      const { status, body } = await call("PATCH", `/questions/${question.id}`, { adr });
+      expect(status).toBe(400);
+      expect(body.issues).toEqual([{ path: "adr", message: expect.any(String) }]);
+    }
+    expect((await call("GET", `/questions/${question.id}`)).body.adr).toBe(adrFile);
+    expect(await snapshot(call, question.id, run.id)).toEqual(before);
+  });
+
+  it("returns 404 for an unknown question", async () => {
+    const { call } = setup();
+    expect(await call("PATCH", "/questions/missing", { adr: adrFile })).toEqual({
+      status: 404,
+      body: { error: "question not found" },
+    });
+  });
+});

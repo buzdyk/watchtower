@@ -59,6 +59,10 @@ export const Answer = z.object({
 
 export const QuestionStatus = z.enum(["open", "answered"]);
 
+// The ADR that records a decision: the ADR file on GitHub or the PR that adds it. A URL works across
+// repos and when ADRs move. Only http and https, so the web app does not link a javascript: URL.
+export const AdrUrl = z.url({ protocol: /^https?$/, error: "an http or https URL" });
+
 export const Question = z.object({
   id: Id,
   // Null: a person posted the question through the API, without a run (ADR 0004).
@@ -71,7 +75,7 @@ export const Question = z.object({
   context: z.string(),
   status: QuestionStatus,
   answer: Answer.nullable(),
-  adr: z.string().nullable(),
+  adr: AdrUrl.nullable(),
   createdAt: Timestamp,
 });
 
@@ -128,6 +132,11 @@ export const AnswerQuestion = z
   .refine((a) => a.optionKey !== null || (a.text !== null && a.text.trim() !== ""), {
     message: "give an option or a text",
   });
+
+// Sets the ADR of a question. Null clears it. The status and the answer stay the same.
+export const UpdateQuestion = z.object({
+  adr: AdrUrl.nullable(),
+});
 
 // --- Reviews -----------------------------------------------------------------
 
@@ -686,6 +695,7 @@ export type QuestionStatus = z.infer<typeof QuestionStatus>;
 export type CreateQuestion = z.input<typeof CreateQuestion>;
 export type AnswerQuestion = z.input<typeof AnswerQuestion>;
 export type RecordDecision = z.input<typeof RecordDecision>;
+export type UpdateQuestion = z.input<typeof UpdateQuestion>;
 export type Severity = z.infer<typeof Severity>;
 export type Side = z.infer<typeof Side>;
 export type Triage = z.infer<typeof Triage>;

@@ -10,6 +10,7 @@ import {
   OpenDraft,
   SaveDraftDoc,
   SuggestIssues,
+  UpdateQuestion,
 } from "./schemas.ts";
 
 const question = {
@@ -62,6 +63,34 @@ describe("AnswerQuestion", () => {
   it("rejects an empty answer", () => {
     expect(AnswerQuestion.safeParse({}).success).toBe(false);
     expect(AnswerQuestion.safeParse({ text: "  " }).success).toBe(false);
+  });
+});
+
+describe("UpdateQuestion", () => {
+  it("accepts an http or https URL, and null", () => {
+    for (const adr of [
+      "https://github.com/buzdyk/watchtower/blob/main/docs/adrs/0005-watch-tower-is-full-typescript.md",
+      "https://github.com/buzdyk/watchtower/pull/12",
+      "http://example.com/adr",
+      null,
+    ]) {
+      expect(UpdateQuestion.safeParse({ adr }).success).toBe(true);
+    }
+  });
+
+  it("rejects an ADR number, a path and a URL that is not http or https", () => {
+    for (const adr of ["0005", "docs/adrs/0005-x.md", "javascript:alert(1)", "ftp://example.com/adr", ""]) {
+      expect(UpdateQuestion.safeParse({ adr }).success).toBe(false);
+    }
+  });
+
+  it("names the problem of a bad ADR", () => {
+    const res = UpdateQuestion.safeParse({ adr: "javascript:alert(1)" });
+    expect(res.error?.issues.map((i) => i.message)).toEqual(["an http or https URL"]);
+  });
+
+  it("needs the adr field", () => {
+    expect(UpdateQuestion.safeParse({}).success).toBe(false);
   });
 });
 
