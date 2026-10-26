@@ -64,3 +64,14 @@ export function usePolling<T>(load: () => Promise<T>, intervalMs?: number): Poll
     update,
   };
 }
+
+// The time now, in ms. It changes every intervalMs, so a relative time on the page grows also when no
+// load ends.
+export function useNow(intervalMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(timer);
+  }, [intervalMs]);
+  return now;
+}

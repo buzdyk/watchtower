@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { issueInput, questionInput, setup, startRun } from "./helpers.ts";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("issues", () => {
   it("stores every issue, open or closed, and lists them by status", async () => {
@@ -127,6 +131,25 @@ describe("issues", () => {
       issueInput({ key: "WT-3", updatedAt: "2026-10-04T23:59:59.999Z" }),
     ]);
     expect(await client.issues.cursor()).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["NS-2", "WT-9"] });
+  });
+
+  it("gives no time of the last successful sync before the first one", async () => {
+    const { client } = setup();
+    expect(await client.issues.syncStatus()).toEqual({ lastSyncAt: null });
+  });
+
+  it("stores the time of the last successful sync with its own clock, and replaces it on the next", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { client } = setup();
+    const first = { lastSyncAt: "2026-10-24T10:00:00.000Z" };
+    vi.setSystemTime(first.lastSyncAt);
+    expect(await client.issues.synced()).toEqual(first);
+    expect(await client.issues.syncStatus()).toEqual(first);
+
+    const second = { lastSyncAt: "2026-10-24T11:00:00.000Z" };
+    vi.setSystemTime(second.lastSyncAt);
+    expect(await client.issues.synced()).toEqual(second);
+    expect(await client.issues.syncStatus()).toEqual(second);
   });
 
   it("gives one synced issue by its key", async () => {

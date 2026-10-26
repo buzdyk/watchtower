@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { usePolling } from "./usePolling.ts";
+import { useNow, usePolling } from "./usePolling.ts";
 
 // A load whose promise the test settles by hand.
 function deferred<T>() {
@@ -93,5 +93,22 @@ describe("usePolling", () => {
     act(() => result.current.update(() => "local"));
     await act(async () => a.resolve("stale"));
     expect(result.current.data).toBe("local");
+  });
+});
+
+describe("useNow", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("gives the new time after each interval, and stops the clock on unmount", async () => {
+    vi.setSystemTime(new Date("2026-10-20T12:00:00.000Z"));
+    const { result, unmount } = renderHook(() => useNow(5000));
+    expect(result.current).toBe(Date.parse("2026-10-20T12:00:00.000Z"));
+
+    await act(async () => vi.advanceTimersByTime(5000));
+    expect(result.current).toBe(Date.parse("2026-10-20T12:00:05.000Z"));
+
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

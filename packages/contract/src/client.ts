@@ -171,6 +171,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       get: (key: string) => call("GET", `/issues/${id(key)}`, s.Issue),
       // Only the cursor of the sync, so that the runner does not get every row on each sync.
       cursor: () => call("GET", "/issues/cursor", s.IssueCursor),
+      // Records a sync that ended with no error. The API stamps the time.
+      synced: () => call("POST", "/issues/sync", s.IssueSyncStatus),
+      syncStatus: () => call("GET", "/issues/sync", s.IssueSyncStatus),
     },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.
