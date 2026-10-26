@@ -58,19 +58,32 @@ function useFocusAfterLeave<T>(list: T[] | undefined, idOf: (item: T) => string)
 // The open sightings wait for a decision of the user.
 export function RoutingPage() {
   const state = useOpenSightings();
-  const { focus, leave } = useFocusAfterLeave(state.data, (s) => s.id);
+  // The cards with a message that was not sent. A load does not take them out: the user closes them.
+  const [kept, setKept] = useState<Sighting[]>([]);
+  const shown = state.data && [
+    ...state.data,
+    ...kept.filter((k) => !state.data!.some((s) => s.id === k.id)),
+  ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const { focus, leave } = useFocusAfterLeave(shown, (s) => s.id);
   // A decided sighting leaves the page at once. A watch it started shows on the next load.
   const decided = (sighting: Sighting, card: HTMLElement | null) => {
     leave(sighting.id, card);
+    setKept((list) => list.filter((s) => s.id !== sighting.id));
     state.update((sightings) => sightings.filter((s) => s.id !== sighting.id));
   };
+  const keep = (sighting: Sighting) => setKept((list) => [...list.filter((s) => s.id !== sighting.id), sighting]);
   return (
-    <PageBody title="Routing" state={state} empty="No open sightings." intro={<LastSync />}>
+    <PageBody title="Routing" state={{ ...state, data: shown }} empty="No open sightings." intro={<LastSync />}>
       {(list) => (
         <ul className="stack">
           {list.map((s) => (
             <li key={s.id}>
-              <SightingCard sighting={s} focus={focus?.target === s.id ? focus : null} onDecided={decided} />
+              <SightingCard
+                sighting={s}
+                focus={focus?.target === s.id ? focus : null}
+                onDecided={decided}
+                onKeep={keep}
+              />
             </li>
           ))}
         </ul>

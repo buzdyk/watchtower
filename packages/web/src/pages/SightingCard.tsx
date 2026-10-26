@@ -9,11 +9,13 @@ import { formatDate } from "../time.ts";
 export type Focus = { target: string };
 
 // The card leaves the inbox when the user decides, and when the sighting is not open anymore. The
-// card gives its element, so that the inbox knows if the focus is in the card.
+// card gives its element, so that the inbox knows if the focus is in the card. When a decision with
+// a message was not sent, the card asks the inbox to keep it, so that the user can copy the message.
 type Props = {
   sighting: Sighting;
   focus: Focus | null;
   onDecided: (sighting: Sighting, card: HTMLElement | null) => void;
+  onKeep: (sighting: Sighting) => void;
 };
 
 const ACTIONS: { action: SightingAction; label: string; busy: string; className: string }[] = [
@@ -34,7 +36,7 @@ export const hintText = ({ answer, pDev }: SightingHint) => {
 // A new issue that waits for a decision. A reply starts a watch on the issue: the message is the first
 // user message of its scoping run. A dismiss takes the message as its reason, and it can have no message.
 // The description of the issue opens on a click. The card reads it each time it opens.
-export function SightingCard({ sighting, focus, onDecided }: Props) {
+export function SightingCard({ sighting, focus, onDecided, onKeep }: Props) {
   const client = useClient();
   const id = useId();
   const ref = useRef<HTMLElement>(null);
@@ -43,6 +45,8 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
   const [description, setDescription] = useState<Description>({ state: "loading" });
   const [pending, setPending] = useState<SightingAction | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Why the decision with a message was not sent. Then the card offers no action that sends it again.
+  const [unsent, setUnsent] = useState<string | null>(null);
   // The focus comes here after a decision on the card next to it.
   useEffect(() => {
     if (focus) ref.current?.focus();
@@ -74,9 +78,17 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
       onDecided(sighting, ref.current);
     } catch (err) {
       // 409: a decision in another tab came first. 404: the issue does not wait for work anymore.
-      // The sighting is not open, so a retry cannot work.
+      // The sighting is not open, so a retry cannot work. With no message, the card leaves the page.
+      // With a message, the card stays and keeps the message, so that the user can copy it.
       if (err instanceof ApiRequestError && (err.status === 409 || err.status === 404)) {
-        onDecided(sighting, ref.current);
+        if (!replyable) {
+          onDecided(sighting, ref.current);
+          return;
+        }
+        onKeep(sighting);
+        setUnsent(err.status === 404 ? "does not wait for a decision anymore" : "has a decision already");
+        setPending(null);
+        ref.current?.focus();
         return;
       }
       setError(err instanceof Error ? err.message : String(err));
@@ -134,27 +146,39 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
             id={`${id}-message`}
             value={message}
             onChange={(e) => setMessage(e.target.value)}
+            readOnly={unsent !== null}
             placeholder="The first message of the watch, or the reason to dismiss"
             rows={2}
           />
         </div>
+        {unsent && (
+          <p className="state-error" role="alert">
+            Your message was not sent: {sighting.issue} {unsent}. Copy the message if you need it.
+          </p>
+        )}
         {error && (
           <p className="state-error" role="alert">
             Could not decide: {error}
           </p>
         )}
         <div className="actions sighting-actions">
-          {ACTIONS.map(({ action, label, busy, className }) => (
-            <button
-              key={action}
-              type="button"
-              className={className}
-              disabled={action === "reply" && !replyable}
-              onClick={() => decide(action)}
-            >
-              {pending === action ? busy : label}
+          {unsent ? (
+            <button type="button" className="secondary" onClick={() => onDecided(sighting, ref.current)}>
+              Close
             </button>
-          ))}
+          ) : (
+            ACTIONS.map(({ action, label, busy, className }) => (
+              <button
+                key={action}
+                type="button"
+                className={className}
+                disabled={action === "reply" && !replyable}
+                onClick={() => decide(action)}
+              >
+                {pending === action ? busy : label}
+              </button>
+            ))
+          )}
         </div>
       </fieldset>
     </article>
