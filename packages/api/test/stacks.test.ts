@@ -165,14 +165,21 @@ describe("run stacks", () => {
     const { client } = setup();
     const older = await worktreeRun(client, "WT-1");
     const newer = await worktreeRun(client, "WT-2");
-    await client.runs.putStack(older.id, report());
-    await new Promise((r) => setTimeout(r, 5));
-    await client.runs.putStack(newer.id, report());
+    // The older run reports last, so the order of the reports is not the order of the runs.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-10-26T10:00:00.000Z"));
+      await client.runs.putStack(newer.id, report());
+      vi.setSystemTime(new Date("2026-10-26T10:01:00.000Z"));
+      await client.runs.putStack(older.id, report());
+    } finally {
+      vi.useRealTimers();
+    }
     await endWatch(client, older);
     await endWatch(client, newer);
 
     const stacks = await client.runs.stacks();
-    expect(stacks.map((r) => r.id)).toEqual([newer.id, older.id]);
+    expect(stacks.map((r) => r.id)).toEqual([older.id, newer.id]);
     expect(stacks[0]!.stack).toMatchObject({ project: "watchtower-wt-157" });
   });
 
