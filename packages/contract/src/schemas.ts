@@ -539,6 +539,34 @@ export const CheckoutReport = ReportCheckout.extend({ reportedAt: Timestamp });
 // that the runner does not check the checkout.
 export const CheckoutState = z.object({ report: CheckoutReport.nullable() });
 
+// --- Disk --------------------------------------------------------------------
+
+// The free space of one disk of the runner, as statfs gives it for a path on the disk.
+export const DiskSpace = z.object({
+  // A path on the disk, for example /var/lib/docker.
+  path: z.string().min(1),
+  // The bytes that the runner can use, and the size of the disk. Null when the runner could not read the disk.
+  free: z.number().int().nonnegative().nullable(),
+  size: z.number().int().nonnegative().nullable(),
+  // Why the runner could not read the disk. Null when it could.
+  error: z.string().min(1).nullable(),
+});
+
+// The last check of the disks of the runner (WT-247). Below minFree on one disk, the runner claims no run
+// and resumes no run, and held is true. A disk that the runner could not read holds no run.
+export const ReportDisk = z.object({
+  minFree: z.number().int().nonnegative(),
+  disks: z.array(DiskSpace).min(1),
+  held: z.boolean(),
+});
+
+// The API sets reportedAt with its own clock.
+export const DiskReport = ReportDisk.extend({ reportedAt: Timestamp });
+
+// Null before the first report. The runner reports once each minute, so an old report tells a reader that
+// the runner does not check the disks.
+export const DiskState = z.object({ report: DiskReport.nullable() });
+
 // --- Runner ------------------------------------------------------------------
 
 // The claim of the runner stopped: a claimed run had no readable ID, so the runner could not fail it.
@@ -933,6 +961,10 @@ export type CheckoutUpdateStatus = z.infer<typeof CheckoutUpdateStatus>;
 export type ReportCheckout = z.infer<typeof ReportCheckout>;
 export type CheckoutReport = z.infer<typeof CheckoutReport>;
 export type CheckoutState = z.infer<typeof CheckoutState>;
+export type DiskSpace = z.infer<typeof DiskSpace>;
+export type ReportDisk = z.infer<typeof ReportDisk>;
+export type DiskReport = z.infer<typeof DiskReport>;
+export type DiskState = z.infer<typeof DiskState>;
 export type ClaimStop = z.infer<typeof ClaimStop>;
 export type ReportRunner = z.infer<typeof ReportRunner>;
 export type RunnerReport = z.infer<typeof RunnerReport>;

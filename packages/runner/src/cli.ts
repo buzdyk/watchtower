@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createClient, CreateWatch } from "@watchtower/contract";
 import { createCheckout } from "./checkout.ts";
+import { createDisk, minFreeFromEnv } from "./disk.ts";
 import { createGitHub } from "./github.ts";
 import { jevFromEnv } from "./jev.ts";
 import { createLinear } from "./linear.ts";
@@ -46,6 +47,12 @@ async function serve(): Promise<void> {
   if (!token) fail("serve needs LINEAR_TOKEN. Set it to a Linear API key.");
   const maxRuns = Number(values["max-runs"] ?? 8);
   if (!Number.isInteger(maxRuns) || maxRuns < 1) fail("--max-runs must be a whole number of 1 or more.");
+  let minFree: number;
+  try {
+    minFree = minFreeFromEnv(process.env);
+  } catch (err) {
+    fail((err as Error).message);
+  }
 
   const repo = await repoRoot();
   const prBase = process.env.WATCHTOWER_PR_BASE || "main";
@@ -62,6 +69,7 @@ async function serve(): Promise<void> {
     worktrees,
     prBase,
     checkout: createCheckout({ repo, base: prBase }),
+    disk: createDisk({ minFree }),
     maxRuns,
     jev: jevFromEnv(process.env),
   });
