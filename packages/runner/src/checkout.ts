@@ -5,7 +5,8 @@ import type { ReportCheckout } from "@watchtower/contract";
 import type { ExecFn } from "./worktree.ts";
 
 // The result of one update of the primary checkout. A skip also says where HEAD is, and how many commits
-// of origin/<base> it does not have as of the last fetch: null when git could not tell.
+// of origin/<base> it does not have after the fetch of this update: null when the fetch failed or git
+// could not tell.
 export type CheckoutUpdate =
   | { status: "updated"; from: string; to: string }
   | { status: "current"; commit: string }
@@ -58,34 +59,47 @@ export function createCheckout({
     );
   }
 
+  // A fetch moves only refs, so it runs before each check, and each count is against the origin of now.
+  // Gives the error of git, or null.
+  async function fetch(): Promise<string | null> {
+    try {
+      await git(["fetch", "--quiet", "origin", base], FETCH_TIMEOUT_MS);
+      return null;
+    } catch (err) {
+      return failure(err);
+    }
+  }
+
   async function update(): Promise<CheckoutUpdate> {
+    const fetchError = await fetch();
+    const fetched = fetchError === null;
     try {
       const branch = await git(["rev-parse", "--abbrev-ref", "HEAD"]);
-      if (branch !== base) return await skipped(`the checkout is on ${branch}, not ${base}`);
+      if (branch !== base) return await skipped(`the checkout is on ${branch}, not ${base}`, fetched);
       // Untracked files stay. A fast-forward that would change one fails, and the checkout stays as it is.
-      if (await git(["status", "--porcelain", "--untracked-files=no"])) return await skipped("the checkout has uncommitted changes");
-      if (await stackUp()) return await skipped("a compose stack of the checkout is up, and new files would restart it");
-      await git(["fetch", "--quiet", "origin", base], FETCH_TIMEOUT_MS);
+      if (await git(["status", "--porcelain", "--untracked-files=no"])) return await skipped("the checkout has uncommitted changes", fetched);
+      if (await stackUp()) return await skipped("a compose stack of the checkout is up, and new files would restart it", fetched);
+      if (fetchError !== null) return await skipped(fetchError, false);
       const from = await git(["rev-parse", "HEAD"]);
       const to = await git(["rev-parse", `origin/${base}`]);
       if (from === to) return { status: "current", commit: from };
       try {
         await git(["merge-base", "--is-ancestor", from, to]);
       } catch {
-        return await skipped(`${base} has commits that origin/${base} does not have`);
+        return await skipped(`${base} has commits that origin/${base} does not have`, true);
       }
       await git(["merge", "--ff-only", "--quiet", `origin/${base}`]);
       return { status: "updated", from, to };
     } catch (err) {
-      return await skipped(failure(err));
+      return await skipped(failure(err), fetched);
     }
   }
 
-  // A skip before the fetch counts against the origin/<base> of an earlier fetch. It does not fetch, so a
-  // skip stays a skip with no network (ADR 0013). Each read that fails gives null, and the skip stays.
-  async function skipped(reason: string): Promise<CheckoutUpdate> {
+  // After a failed fetch, origin/<base> is old, so the skip has no count. Each read that fails gives null,
+  // and the skip stays.
+  async function skipped(reason: string, fetched: boolean): Promise<CheckoutUpdate> {
     const commit = await git(["rev-parse", "HEAD"]).catch(() => null);
-    const count = await git(["rev-list", "--count", `HEAD..origin/${base}`]).catch(() => null);
+    const count = fetched ? await git(["rev-list", "--count", `HEAD..origin/${base}`]).catch(() => null) : null;
     const behind = count !== null && /^\d+$/.test(count) ? Number(count) : null;
     return { status: "skipped", reason, commit, behind };
   }

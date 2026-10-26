@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout, toReport } from "../src/checkout.ts";
 import type { ExecFn } from "../src/worktree.ts";
@@ -72,22 +76,20 @@ describe("createCheckout", () => {
     expect(gitCalls().map((a) => a[0])).not.toContain("merge");
   });
 
-  it("skips a checkout on another branch, and fetches nothing", async () => {
-    const { checkout, gitCalls } = setup({ branch: "greg/wt-12" });
+  it("skips a checkout on another branch", async () => {
+    const { checkout } = setup({ branch: "greg/wt-12" });
     expect(await checkout.update()).toEqual({
       status: "skipped",
       reason: "the checkout is on greg/wt-12, not main",
       commit: OLD,
       behind: 5,
     });
-    expect(gitCalls().map((a) => a[0])).not.toContain("fetch");
   });
 
   it("skips a checkout with uncommitted changes, and reads the tracked files only", async () => {
     const { checkout, gitCalls } = setup({ status: " M README.md\n" });
     expect(await checkout.update()).toEqual({ status: "skipped", reason: "the checkout has uncommitted changes", commit: OLD, behind: 5 });
     expect(gitCalls()).toContainEqual(["status", "--porcelain", "--untracked-files=no"]);
-    expect(gitCalls().map((a) => a[0])).not.toContain("fetch");
   });
 
   it("skips while a compose stack of the checkout runs, so that no stack restarts", async () => {
@@ -98,7 +100,7 @@ describe("createCheckout", () => {
       ],
     });
     expect(await checkout.update()).toMatchObject({ status: "skipped", reason: expect.stringContaining("compose stack") });
-    expect(gitCalls().map((a) => a[0])).not.toContain("fetch");
+    expect(gitCalls().map((a) => a[0])).not.toContain("merge");
   });
 
   it("updates when only the stacks of worktrees run, or the stack of the checkout has exited", async () => {
@@ -117,14 +119,13 @@ describe("createCheckout", () => {
   });
 
   it("skips when docker cannot list the stacks", async () => {
-    const { checkout, gitCalls } = setup({ stacks: Object.assign(new Error("exit 1"), { stderr: "Cannot connect to the Docker daemon" }) });
+    const { checkout } = setup({ stacks: Object.assign(new Error("exit 1"), { stderr: "Cannot connect to the Docker daemon" }) });
     expect(await checkout.update()).toEqual({
       status: "skipped",
       reason: "docker compose ls failed: Cannot connect to the Docker daemon",
       commit: OLD,
       behind: 5,
     });
-    expect(gitCalls().map((a) => a[0])).not.toContain("fetch");
   });
 
   it("skips when main has commits that origin/main does not have, and merges nothing", async () => {
@@ -135,16 +136,32 @@ describe("createCheckout", () => {
 
   it("skips with the error of git when the fetch or the fast-forward fails", async () => {
     const fetch = setup({ fetch: Object.assign(new Error("exit 128"), { stderr: "fatal: unable to access" }) });
-    expect(await fetch.checkout.update()).toMatchObject({ status: "skipped", reason: "fatal: unable to access" });
+    expect(await fetch.checkout.update()).toEqual({ status: "skipped", reason: "fatal: unable to access", commit: OLD, behind: null });
     const merge = setup({ merge: Object.assign(new Error("exit 1"), { stderr: "error: untracked file would be overwritten" }) });
     expect(await merge.checkout.update()).toMatchObject({ status: "skipped", reason: "error: untracked file would be overwritten" });
   });
 
-  it("counts the commits of origin/main that HEAD does not have on a skip, with no fetch", async () => {
+  it("fetches before it checks, and counts the commits of origin/main that HEAD does not have on a skip", async () => {
     const { checkout, gitCalls } = setup({ status: " M README.md\n", behind: "12" });
     expect(await checkout.update()).toMatchObject({ status: "skipped", commit: OLD, behind: 12 });
     expect(gitCalls()).toContainEqual(["rev-list", "--count", "HEAD..origin/main"]);
-    expect(gitCalls().map((a) => a[0])).not.toContain("fetch");
+    const calls = gitCalls().map((a) => a[0]);
+    expect(calls[0]).toBe("fetch");
+    expect(calls.indexOf("rev-list")).toBeGreaterThan(calls.indexOf("fetch"));
+  });
+
+  it("keeps the reason of a skip when the fetch fails, and gives no count against the old origin/main", async () => {
+    const { checkout, gitCalls } = setup({
+      status: " M README.md\n",
+      fetch: Object.assign(new Error("exit 128"), { stderr: "fatal: unable to access" }),
+    });
+    expect(await checkout.update()).toEqual({ status: "skipped", reason: "the checkout has uncommitted changes", commit: OLD, behind: null });
+    expect(gitCalls().map((a) => a[0])).not.toContain("rev-list");
+  });
+
+  it("gives no count when git counts something that is not a number", async () => {
+    const { checkout } = setup({ status: " M README.md\n", behind: "warning: refname is ambiguous" });
+    expect(await checkout.update()).toMatchObject({ status: "skipped", reason: "the checkout has uncommitted changes", behind: null });
   });
 
   it("counts after the fetch when main has diverged", async () => {
@@ -164,6 +181,39 @@ describe("createCheckout", () => {
       reason: "the checkout has uncommitted changes",
       commit: OLD,
       behind: null,
+    });
+  });
+
+  it("counts against the origin of now in a real repo, also when it skips a checkout with changes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "runner-checkout-"));
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: gitEnv, stdio: "pipe" }).toString().trim();
+    const origin = join(dir, "origin.git");
+    const repo = join(dir, "repo");
+    const other = join(dir, "other");
+    git(dir, "init", "--quiet", "--bare", "--initial-branch=main", origin);
+    git(dir, "clone", "--quiet", origin, other);
+    writeFileSync(join(other, "README.md"), "first\n");
+    git(other, "add", "README.md");
+    git(other, "commit", "--quiet", "-m", "first");
+    git(other, "push", "--quiet", "origin", "HEAD:main");
+    git(dir, "clone", "--quiet", origin, repo);
+    writeFileSync(join(repo, "README.md"), "local\n");
+    for (const n of [1, 2, 3]) git(other, "commit", "--quiet", "--allow-empty", "-m", `change ${n}`);
+    git(other, "push", "--quiet", "origin", "HEAD:main");
+
+    const checkout = createCheckout({ repo, base: "main", env: gitEnv });
+    expect(await checkout.update()).toEqual({
+      status: "skipped",
+      reason: "the checkout has uncommitted changes",
+      commit: git(repo, "rev-parse", "HEAD"),
+      behind: 3,
     });
   });
 
@@ -197,6 +247,13 @@ describe("toReport", () => {
       commit: OLD,
       behind: null,
       reason: "diverged",
+    });
+  });
+
+  it("gives a skip with an empty reason a reason, since the API needs one", () => {
+    expect(toReport("main", { status: "skipped", reason: "", commit: null, behind: null })).toMatchObject({
+      status: "skipped",
+      reason: "unknown error",
     });
   });
 });

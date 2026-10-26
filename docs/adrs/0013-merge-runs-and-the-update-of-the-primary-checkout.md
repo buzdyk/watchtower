@@ -44,6 +44,10 @@ The runner fast-forwards the primary checkout to `origin/<base>`:
   `origin/<base>` does not have, or has a compose stack that runs;
 - not while a turn runs in the checkout. A turn in the checkout waits for an update that runs.
 
+Each update fetches `origin/<base>` first, also when it then skips the fast-forward. A fetch
+moves only refs. A skip says how many commits of `origin/<base>` the checkout does not have,
+as of this fetch. After a failed fetch, the skip has no count.
+
 An update moves only files. It does not restart the runner or a compose stack. A restart stays
 manual until the runner recovers the runs that a restart stops (WT-32).
 
