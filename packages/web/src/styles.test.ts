@@ -111,6 +111,16 @@ describe("the shared classes", () => {
     expect(rule(".stack")).toMatch(/gap:\s*var\(--space-2\);/);
   });
 
+  it("keep the 24px target circles of the dashboard links apart (WCAG 2.5.8)", () => {
+    // The dashboard list is also a stack. Its rule comes after the stack rule, so its gap wins.
+    expect(css.indexOf("\n.dashboard {")).toBeGreaterThan(css.indexOf("\n.stack {"));
+    const rem = (Number(/font-size:\s*([\d.]+)%/.exec(rootRule())?.[1]) / 100) * 16;
+    const lineHeight = Number(/line-height:\s*([\d.]+);/.exec(rule("body"))?.[1]);
+    const space = /gap:\s*var\(--space-(\d)\);/.exec(rule(".dashboard"))?.[1];
+    const gap = Number(new RegExp(`--space-${space}:\\s*(\\d+)px`).exec(rootRule())?.[1]);
+    expect(rem * lineHeight + gap).toBeGreaterThanOrEqual(24);
+  });
+
   it("keep a field at 16px on a touch screen, so the browser does not zoom in", () => {
     expect(css).toMatch(/@media \(pointer: coarse\)\s*\{[^}]*\.field input[^}]*font-size:\s*16px/);
   });

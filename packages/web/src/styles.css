@@ -427,6 +427,11 @@ a {
   list-style: none;
 }
 
+/* The links of the dashboard are on lines of 18px. A larger gap keeps their 24px target circles apart (WCAG 2.5.8). This rule comes after .stack, so it wins. */
+.dashboard {
+  gap: var(--space-3);
+}
+
 .card {
   padding: var(--space-3) var(--space-4);
   overflow-wrap: anywhere;
