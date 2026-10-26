@@ -98,7 +98,7 @@ export function createLinearMcp(
 // An in-process MCP server for one run. It forwards the Linear read tools to the remote server.
 // An http server config goes to Claude Code as a CLI argument, so its token would show in the process list.
 // The remote tools have JSON schemas, so the proxy sets the list and call handlers on the low-level server.
-// The arguments of the agent go to Linear masked, as the text of the watchtower tools does.
+// It masks the secret values in the arguments of the agent, keys included, before it sends them to Linear.
 // Throws when the remote server cannot list its tools or lists no read tools.
 export async function linearProxy(
   remote: LinearMcpPort,
