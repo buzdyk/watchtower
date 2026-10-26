@@ -227,8 +227,14 @@ function WatchChat({ watchId }: { watchId: string }) {
     const watch = await client.watches.setPr(watchId, { prUrl: url });
     flushSync(() => changeWatch(watch));
   };
+  // A new control when the watch goes done or opens again, so an open form and its text do not come back
+  // after Resume.
   const prControl = state.data ? (
-    <WatchPr prUrl={prUrl} onSet={state.data.watch.doneAt ? null : setPr} />
+    <WatchPr
+      key={state.data.watch.doneAt ? "done" : "open"}
+      prUrl={prUrl}
+      onSet={state.data.watch.doneAt ? null : setPr}
+    />
   ) : null;
   return (
     <section className="page" aria-labelledby="page-title">

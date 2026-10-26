@@ -2516,6 +2516,33 @@ describe("set the PR of the watch", () => {
       expect(client.watches.setPr).not.toHaveBeenCalled();
     });
   });
+
+  it("drops an open form when the watch goes done, so Resume shows Change PR and Mark done gets the focus", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const open = { ...withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })), prUrl: pr };
+    let current = open;
+    page(
+      {},
+      {
+        getWatch: async () => current,
+        reopenWatch: async () => {
+          current = open;
+          return watch({ prUrl: pr, doneAt: null });
+        },
+      },
+    );
+    await user.click(await screen.findByRole("button", { name: "Change PR" }));
+    await user.type(within(form()).getByLabelText("Pull request URL"), "x");
+    // A poll shows that the watch is done, for example from another tab.
+    current = { ...open, doneAt: "2026-10-21T12:00:00.000Z" };
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await user.click(await screen.findByRole("button", { name: "Resume" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Mark done/ })).toHaveFocus());
+    expect(screen.queryByRole("form", { name: "Set the PR" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Change PR" })).toBeInTheDocument();
+  });
 });
 
 describe("the disk hold on the watch page", () => {
