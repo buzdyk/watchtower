@@ -102,6 +102,8 @@ const STOPPED = "The runner stopped before the turn ended.";
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
 // The missed heartbeats after which a running run that no runner process runs is interrupted.
 const STALE_BEATS = 3;
+// The reason of the skip that the runner reports while a turn runs in the primary checkout.
+const TURN_IN_CHECKOUT = "a turn runs in the checkout";
 
 const SERVER = "watchtower";
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
@@ -165,6 +167,8 @@ export function createRunner({
   // so that no agent reads files that change under it.
   const inRoot = new Set<string>();
   let updating: Promise<void> | undefined;
+  // A check of the checkout during a turn there: a fetch and a count, with no fast-forward. No turn waits for it.
+  let checking: Promise<void> | undefined;
   let lastCheckoutAt = -Infinity;
   // The last result that the runner logged. A skip with the same reason logs once, not on each tick.
   let lastCheckoutLog = "";
@@ -781,29 +785,49 @@ export function createRunner({
   }
 
   // Fast-forwards the primary checkout in the background, at most once each checkoutMs. force skips the
-  // wait, for a run that starts there. At most one update at a time, and none during a turn there. A
-  // failed update leaves the checkout as it is, and the run reads it as it is.
+  // wait, for a run that starts there. At most one update at a time, and none during a turn there: then
+  // the runner only checks the checkout. A failed update leaves the checkout as it is, and the run reads
+  // it as it is.
   function updateCheckout(force = false): Promise<void> {
     if (!checkout || checkoutStopped) return Promise.resolve();
     if (updating) return updating;
-    if (inRoot.size || (!force && now() - lastCheckoutAt < checkoutMs)) return Promise.resolve();
+    if (!force && now() - lastCheckoutAt < checkoutMs) return Promise.resolve();
+    if (inRoot.size) {
+      checkCheckout(checkout);
+      return Promise.resolve();
+    }
     lastCheckoutAt = now();
-    updating = checkout
-      .update()
-      .then((result) => {
-        const line =
-          result.status === "updated"
-            ? `checkout: fast-forwarded ${worktrees.root} from ${result.from.slice(0, 7)} to ${result.to.slice(0, 7)}`
-            : result.status === "skipped"
-              ? `checkout: not updated: ${result.reason}`
-              : "";
-        if (line && line !== lastCheckoutLog) log(line);
-        lastCheckoutLog = line;
-        reportCheckout(checkout.base, result);
-      })
+    // The update starts after a check that runs, so that two fetches do not lock the same refs.
+    updating = (checking ?? Promise.resolve())
+      .then(() => checkout.update())
+      .then((result) => settleCheckout(checkout.base, result))
       .catch((err) => log(`checkout: ${err}`))
       .finally(() => (updating = undefined));
     return updating;
+  }
+
+  // During a turn in the checkout, the runner fetches and counts, and reports a skip, so that the web app
+  // does not say that the runner stopped its reports. The fetch moves only refs. The caller does not wait.
+  function checkCheckout(port: CheckoutPort): void {
+    if (checking) return;
+    lastCheckoutAt = now();
+    checking = port
+      .check(TURN_IN_CHECKOUT)
+      .then((result) => settleCheckout(port.base, result))
+      .catch((err) => log(`checkout: ${err}`))
+      .finally(() => (checking = undefined));
+  }
+
+  function settleCheckout(base: string, result: CheckoutUpdate): void {
+    const line =
+      result.status === "updated"
+        ? `checkout: fast-forwarded ${worktrees.root} from ${result.from.slice(0, 7)} to ${result.to.slice(0, 7)}`
+        : result.status === "skipped"
+          ? `checkout: not updated: ${result.reason}`
+          : "";
+    if (line && line !== lastCheckoutLog) log(line);
+    lastCheckoutLog = line;
+    reportCheckout(base, result);
   }
 
   // The web app shows the last report, so the user sees a checkout that stays old (WT-230). The reports go
@@ -844,7 +868,7 @@ export function createRunner({
     for (const controller of controllers) controller.abort();
     syncStop.abort();
     hintStop.abort();
-    await Promise.all([idle(), syncing, hinting, updating]);
+    await Promise.all([idle(), syncing, hinting, updating, checking]);
     await reporting;
   }
 

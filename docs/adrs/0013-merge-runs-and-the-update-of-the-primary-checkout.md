@@ -43,6 +43,7 @@ The runner fast-forwards the primary checkout to `origin/<base>`:
 - not when the checkout is on another branch, has changes to tracked files, has commits that
   `origin/<base>` does not have, or has a compose stack that runs;
 - not while a turn runs in the checkout. A turn in the checkout waits for an update that runs.
+  During a turn, the runner only fetches and counts, and the turn does not wait for this check.
 
 Each update fetches `origin/<base>` first, also when it then skips the fast-forward. A fetch
 moves only refs. A skip says how many commits of `origin/<base>` the checkout does not have,

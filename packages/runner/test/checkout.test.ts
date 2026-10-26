@@ -184,6 +184,27 @@ describe("createCheckout", () => {
     });
   });
 
+  it("checks with a fetch and changes no file, and gives a skip with the reason", async () => {
+    const { checkout, gitCalls } = setup({ behind: "3" });
+    expect(await checkout.check("a turn runs in the checkout")).toEqual({
+      status: "skipped",
+      reason: "a turn runs in the checkout",
+      commit: OLD,
+      behind: 3,
+    });
+    expect(gitCalls().map((a) => a[0])).toEqual(["fetch", "rev-parse", "rev-list"]);
+  });
+
+  it("keeps the reason of a check when the fetch fails, with no count", async () => {
+    const { checkout } = setup({ fetch: Object.assign(new Error("exit 128"), { stderr: "fatal: unable to access" }) });
+    expect(await checkout.check("a turn runs in the checkout")).toEqual({
+      status: "skipped",
+      reason: "a turn runs in the checkout",
+      commit: OLD,
+      behind: null,
+    });
+  });
+
   it("counts against the origin of now in a real repo, also when it skips a checkout with changes", async () => {
     const dir = mkdtempSync(join(tmpdir(), "runner-checkout-"));
     const gitEnv = {

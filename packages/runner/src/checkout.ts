@@ -17,6 +17,8 @@ export type CheckoutPort = {
   base: string;
   // Fast-forwards the primary checkout to origin/<base>, or says why it did not.
   update: () => Promise<CheckoutUpdate>;
+  // Fetches origin/<base> and reads the checkout, but changes no file. Gives a skip with the reason.
+  check: (reason: string) => Promise<CheckoutUpdate>;
 };
 
 const execFileAsync: ExecFn = promisify(execFile);
@@ -95,6 +97,10 @@ export function createCheckout({
     }
   }
 
+  async function check(reason: string): Promise<CheckoutUpdate> {
+    return skipped(reason, (await fetch()) === null);
+  }
+
   // After a failed fetch, origin/<base> is old, so the skip has no count. Each read that fails gives null,
   // and the skip stays.
   async function skipped(reason: string, fetched: boolean): Promise<CheckoutUpdate> {
@@ -104,7 +110,7 @@ export function createCheckout({
     return { status: "skipped", reason, commit, behind };
   }
 
-  return { base, update };
+  return { base, update, check };
 }
 
 // What the runner sends to the API for one update. An update or a current checkout is at origin/<base>.

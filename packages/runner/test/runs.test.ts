@@ -4,11 +4,11 @@ import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import type { Run } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import type { CheckoutUpdate } from "../src/checkout.ts";
 import type { LinearIssue } from "../src/linear.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
 import {
   deferred,
+  fakeCheckout,
   fakeClient,
   fakeGitHub,
   fakeLinear,
@@ -1013,7 +1013,6 @@ describe("merge runs", () => {
 });
 
 describe("the primary checkout", () => {
-  const fakeCheckout = () => ({ base: "main", update: vi.fn(async () => ({ status: "current" as const, commit: "3333333cccc" })) });
   const scoping = issue({ status: "Scoping" });
 
   it("updates before a scoping run starts its agent", async () => {
@@ -1067,17 +1066,106 @@ describe("the primary checkout", () => {
     expect(checkout.update).toHaveBeenCalledTimes(1);
   });
 
+  it("reports a skip, and fast-forwards nothing, while a turn runs in the checkout", async () => {
+    const checkout = fakeCheckout();
+    const gate = deferred();
+    const started = deferred();
+    const { fake, runner } = setup({
+      found: scoping,
+      checkout,
+      script: async function* () {
+        yield init("sdk-1");
+        started.resolve();
+        await gate.promise;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await started.promise;
+    checkout.update.mockClear();
+    fake.checkout.report.mockClear();
+    await runner.updateCheckout(true);
+    await vi.waitFor(() =>
+      expect(fake.checkout.report).toHaveBeenCalledWith({
+        status: "skipped",
+        base: "main",
+        commit: "3333333cccc",
+        behind: 2,
+        reason: "a turn runs in the checkout",
+      }),
+    );
+    expect(checkout.check).toHaveBeenCalledWith("a turn runs in the checkout");
+    expect(checkout.update).not.toHaveBeenCalled();
+    gate.resolve();
+    await runner.stop();
+  });
+
+  it("checks at most once in checkoutMs during a turn in the checkout", async () => {
+    const checkout = fakeCheckout();
+    const gate = deferred();
+    const started = deferred();
+    const { runner } = setup({
+      found: scoping,
+      checkout,
+      script: async function* () {
+        yield init("sdk-1");
+        started.resolve();
+        await gate.promise;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await started.promise;
+    await runner.updateCheckout(true);
+    await vi.waitFor(() => expect(checkout.check).toHaveBeenCalledTimes(1));
+    await runner.updateCheckout();
+    expect(checkout.check).toHaveBeenCalledTimes(1);
+    gate.resolve();
+    await runner.stop();
+  });
+
+  it("does not hold a turn in the checkout while a check runs", async () => {
+    const checkout = fakeCheckout();
+    const fetch = deferred();
+    checkout.check.mockImplementation(async (reason) => {
+      await fetch.promise;
+      return { status: "skipped", reason, commit: "3333333cccc", behind: 2 };
+    });
+    const gate = deferred();
+    const started = deferred();
+    const { fake, runner, calls } = setup({
+      found: scoping,
+      checkout,
+      maxRuns: 2,
+      queue: [run({ id: "r1", issue: "WT-1" })],
+      script: async function* () {
+        yield init("sdk-1");
+        started.resolve();
+        await gate.promise;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await started.promise;
+    // The second run starts while the turn of the first runs in the checkout: it starts a check, and its
+    // agent does not wait for the check.
+    fake.runs.claim.mockResolvedValueOnce(run({ id: "r2", issue: "WT-2" }));
+    await runner.claim();
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(checkout.check).toHaveBeenCalledTimes(1);
+    fetch.resolve();
+    gate.resolve();
+    await runner.stop();
+  });
+
   it("starts a turn in the checkout only after an update that runs ends", async () => {
     const pending = deferred();
     const order: string[] = [];
-    const checkout = {
-      base: "main",
-      update: vi.fn(async () => {
-        await pending.promise;
-        order.push("update");
-        return { status: "current" as const, commit: "3333333cccc" };
-      }),
-    };
+    const checkout = fakeCheckout(async () => {
+      await pending.promise;
+      order.push("update");
+      return { status: "current", commit: "3333333cccc" };
+    });
     const { fake, runner, stored } = setup({
       checkout,
       script: async function* () {
@@ -1101,15 +1189,12 @@ describe("the primary checkout", () => {
 
   it("updates at most once in checkoutMs on the serve tick, and logs a skip with the same reason once", async () => {
     const log = vi.fn();
-    const checkout = {
-      base: "main",
-      update: vi.fn(async () => ({
-        status: "skipped" as const,
-        reason: "the checkout has uncommitted changes",
-        commit: "1111111aaaa",
-        behind: 2,
-      })),
-    };
+    const checkout = fakeCheckout(async () => ({
+      status: "skipped",
+      reason: "the checkout has uncommitted changes",
+      commit: "1111111aaaa",
+      behind: 2,
+    }));
     const { runner } = setup({ checkout, log });
     await runner.updateCheckout();
     await runner.updateCheckout();
@@ -1123,7 +1208,7 @@ describe("the primary checkout", () => {
 
   it("logs a fast-forward with the short commits", async () => {
     const log = vi.fn();
-    const checkout = { base: "main", update: vi.fn(async () => ({ status: "updated" as const, from: "1111111aaaa", to: "2222222bbbb" })) };
+    const checkout = fakeCheckout(async () => ({ status: "updated", from: "1111111aaaa", to: "2222222bbbb" }));
     const { runner } = setup({ checkout, log });
     await runner.updateCheckout(true);
     expect(log).toHaveBeenCalledWith("checkout: fast-forwarded /repo from 1111111 to 2222222");
@@ -1136,7 +1221,7 @@ describe("the primary checkout", () => {
       { status: "skipped" as const, reason: "the checkout has uncommitted changes", commit: "2222222bbbb", behind: 4 },
       { status: "skipped" as const, reason: "fatal: not a git repository", commit: null, behind: null },
     ];
-    const checkout = { base: "main", update: vi.fn<() => Promise<CheckoutUpdate>>() };
+    const checkout = fakeCheckout();
     for (const r of results) checkout.update.mockResolvedValueOnce(r);
     const { fake, runner } = setup({ checkout });
     for (const _ of results) await runner.updateCheckout(true);

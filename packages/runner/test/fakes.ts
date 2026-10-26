@@ -30,6 +30,7 @@ import type {
   SaveDocumentInput,
   UploadInput,
 } from "../src/linear.ts";
+import type { CheckoutPort } from "../src/checkout.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
@@ -185,6 +186,15 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
 
 export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
   return { root: "/repo", ensureWorktree: vi.fn(async (_input: { key: string; branch: string }) => path) };
+}
+
+// A primary checkout that is current. A check gives a skip with its reason, 2 commits behind origin.
+export function fakeCheckout(update?: CheckoutPort["update"]) {
+  return {
+    base: "main",
+    update: vi.fn<CheckoutPort["update"]>(update ?? (async () => ({ status: "current", commit: "3333333cccc" }))),
+    check: vi.fn<CheckoutPort["check"]>(async (reason) => ({ status: "skipped", reason, commit: "3333333cccc", behind: 2 })),
+  };
 }
 
 export function wakeup(over: Partial<Wakeup> = {}): Wakeup {
