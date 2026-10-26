@@ -13,6 +13,7 @@ import type {
   MarkDraftDoc,
   ReportCheckout,
   ReportDisk,
+  ReportRunner,
   Message,
   PendingHint,
   Question,
@@ -316,6 +317,7 @@ export function fakeClient() {
           suggestions: [],
           messageWaits: false,
           latestRunUnstarted: false,
+          issueStatus: null,
         }),
       ),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
@@ -339,6 +341,9 @@ export function fakeClient() {
     },
     disk: {
       report: vi.fn(async (input: ReportDisk) => ({ report: { ...input, reportedAt: now } })),
+    },
+    runner: {
+      report: vi.fn(async (input: ReportRunner) => ({ report: { ...input, reportedAt: now } })),
     },
     extractions: {
       record: vi.fn(async (_input: unknown) => extraction()),

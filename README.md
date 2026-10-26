@@ -37,6 +37,8 @@ The runner fast-forwards its primary checkout to `origin/main` once each minute,
 
 Before each claim, and before it resumes a run on a wakeup, the runner reads the free space of the disks of `/var/lib/docker` and `/`. When one disk has less than `WATCHTOWER_DISK_MIN_FREE_GIB` GiB free (default 5, 0 holds no run), the runner claims no run and resumes no run. The wakeups stay pending, and the runs that run go on. A publish and the filing of an extraction go on, because they write only to Linear. A disk that the runner cannot read holds no run. `.data/runner.log` says when a hold starts and ends. The Dashboard shows the free space of each disk, why no run starts, and an error of a disk. With no report for 5 minutes, it says so. The runner does not prune the disk.
 
+When a claimed run has no readable ID, the runner stops claiming runs and tries again after 1 minute. Each stop in a row doubles the wait, up to 1 hour. The Dashboard shows the stop, its cause and the next try.
+
 Once each minute, the runner also queues a merge run for each watch whose open PR is behind `origin/main`: one run for each commit of `origin/main`, at most 2 at a time.
 
 The API token is optional. Without `WATCHTOWER_TOKEN`, the API accepts every request, and access depends on who can reach port 4800 (the devcontainer and the tailnet). To turn auth on, set `WATCHTOWER_TOKEN` in `.env`. The API, the web app proxy and the runner then use the same token.

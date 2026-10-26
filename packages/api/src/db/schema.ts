@@ -310,6 +310,16 @@ export const diskReport = sqliteTable("disk_report", {
   reportedAt: text("reported_at").notNull(),
 });
 
+// One row: the last report of the state of the claim of the runner. No row before the first report. The
+// three claim columns are all null when the runner claims runs.
+export const runnerReport = sqliteTable("runner_report", {
+  id: integer("id").primaryKey(),
+  claimStopReason: text("claim_stop_reason"),
+  claimStopSince: text("claim_stop_since"),
+  claimRetryAt: text("claim_retry_at"),
+  reportedAt: text("reported_at").notNull(),
+});
+
 // One sighting for each issue at most. A decided sighting stays, so the issue does not come back.
 export const sightings = sqliteTable(
   "sightings",

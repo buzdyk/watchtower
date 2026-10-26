@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useNavigate } from "react-router";
-import { ApiRequestError, type ScopingDraft } from "@watchtower/contract";
+import { ApiRequestError, type Run, type ScopingDraft } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
@@ -17,7 +17,7 @@ const card = () => screen.getByRole("article", { name: "Which store holds agent 
 
 const started = run({ status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:58:00.000Z" });
 
-const withRuns = (...runs: ReturnType<typeof run>[]) => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs });
+const withRuns = (...runs: ReturnType<typeof run>[]) => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, issueStatus: null as string | null, suggestions: [], runs });
 
 // The chat of watch w1 with the run r1, with these questions.
 function chat(questions: () => Promise<ReturnType<typeof question>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
@@ -185,7 +185,7 @@ describe("watch chat", () => {
 
   it("does not show the chat of the last watch after a move to another watch", async () => {
     const user = userEvent.setup();
-    const second = { ...watch({ id: "w2", issue: "WT-13" }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
+    const second = { ...watch({ id: "w2", issue: "WT-13" }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
     const client = fakeClient({
       getWatch: async (id) => (id === "w1" ? withRuns(started) : second),
       messages: async (watchId) => (watchId === "w1" ? [message({ text: "Chat of r1." })] : new Promise(() => {})),
@@ -236,7 +236,7 @@ describe("watch chat", () => {
     });
     const next = run({ id: "r2", issue: null, status: "queued", createdAt: "2026-10-20T11:00:00.000Z" });
     const client = fakeClient({
-      getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [scoping, next] }),
+      getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [scoping, next] }),
       messages: async () => [message({ text: "The runner logs each line twice." })],
     });
     renderApp(client, "/watches/w1");
@@ -501,7 +501,7 @@ describe("watch chat", () => {
 
   it("shows no message box in a watch that is done", async () => {
     const client = fakeClient({
-      getWatch: async () => ({ ...watch({ doneAt: "2026-10-20T12:00:00.000Z" }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] }),
+      getWatch: async () => ({ ...watch({ doneAt: "2026-10-20T12:00:00.000Z" }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] }),
       messages: async () => [message()],
     });
     renderApp(client, "/watches/w1");
@@ -1168,7 +1168,7 @@ describe("watch draft", () => {
   });
 
   it("has no Draft tab in a watch without an issue", async () => {
-    const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [started] }) });
+    const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [started] }) });
     renderApp(client, "/watches/w1");
     await screen.findByRole("log", { name: "Chat" });
     expect(tab("Chat")).toBeInTheDocument();
@@ -1178,7 +1178,7 @@ describe("watch draft", () => {
 
   it("moves between Chat and Extractions with the arrow keys in a watch without an issue", async () => {
     const user = userEvent.setup();
-    renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [started] }) }), "/watches/w1");
+    renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [started] }) }), "/watches/w1");
     await screen.findByRole("log", { name: "Chat" });
     await user.click(tab("Chat"));
     await user.keyboard("{ArrowRight}");
@@ -1575,7 +1575,7 @@ describe("mark a watch done", () => {
     const user = userEvent.setup();
     const failed = run({ issue: null, kind: "scoping", prompt: "Look into the logs", status: "failed" });
     const next = run({ id: "r2", issue: null, kind: "scoping", prompt: "Look into the logs", createdAt: "2026-10-20T10:10:00.000Z" });
-    let current = { ...watch({ issue: null }), messageWaits: true, latestRunUnstarted: true, suggestions: [], runs: [failed] };
+    let current = { ...watch({ issue: null }), messageWaits: true, latestRunUnstarted: true, issueStatus: null, suggestions: [], runs: [failed] };
     const client = page({
       getWatch: async () => current,
       createRun: async () => {
@@ -1776,7 +1776,7 @@ describe("mark a watch done", () => {
 
   it("shows Mark done and the question again when a poll shows that a question opened the done watch again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let current = { ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
+    let current = { ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
     let questions: ReturnType<typeof question>[] = [];
     page({ getWatch: async () => current, ofRun: async () => questions });
     await findDoneLine();
@@ -1795,7 +1795,7 @@ describe("mark a watch done", () => {
 
   it("opens a done watch again with Resume: Mark done, Hand off and the message box come back", async () => {
     const user = userEvent.setup();
-    const done = { ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [run({ status: "done" })] };
+    const done = { ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] };
     let current = done;
     const client = page({
       getWatch: async () => current,
@@ -1819,7 +1819,7 @@ describe("mark a watch done", () => {
   it("shows the error of a failed Resume and keeps the watch done", async () => {
     const user = userEvent.setup();
     page({
-      getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [run({ status: "done" })] }),
+      getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] }),
       reopenWatch: async () => Promise.reject(new Error("offline")),
     });
     await findDoneLine();
@@ -1830,46 +1830,111 @@ describe("mark a watch done", () => {
   });
 
   it("shows no Mark done button on a done watch", async () => {
-    page({ getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [run({ status: "done" })] }) });
+    page({ getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] }) });
     expect(await findDoneLine()).toHaveTextContent(`Watch done ${formatDate(doneAt)}`);
     expect(screen.queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 });
 
-describe("start dev", () => {
-  const startDev = () => screen.getByRole("button", { name: /^Start dev/ });
+describe("start dev run", () => {
+  const form = () => screen.getByRole("form", { name: "Start dev run" });
+  const startDev = () => screen.getByRole("button", { name: /^Start dev run|^Starting/ });
   const mergeMain = () => screen.getByRole("button", { name: /^Merge main/ });
-  const scoped = run({ kind: "scoping", status: "done" });
+  const scoped = (over: Partial<ReturnType<typeof withRuns>> = {}) => ({
+    ...withRuns(run({ kind: "scoping", status: "done" })),
+    issueStatus: "Todo",
+    ...over,
+  });
 
-  it("starts an implementation run in the watch, and disables the run buttons while the run is queued", async () => {
+  it("starts an implementation run with the message as its prompt, and the new run hides the form", async () => {
     const user = userEvent.setup();
     const client = fakeClient({
-      getWatch: async () => withRuns(scoped),
-      createRun: async () => run({ id: "r2", kind: "implementation", status: "queued" }),
+      getWatch: async () => scoped(),
+      startWatchRun: async () => run({ id: "r2", kind: "implementation", status: "queued", prompt: "Keep it small" }),
     });
     renderApp(client, "/watches/w1");
-    await waitFor(() => expect(startDev()).toBeEnabled());
+    await screen.findByRole("form", { name: "Start dev run" });
+    await user.type(within(form()).getByLabelText("Message (optional)"), "Keep it small");
     await user.click(startDev());
-    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "implementation" });
-    await waitFor(() => expect(startDev()).toBeDisabled());
+    expect(client.watches.startRun).toHaveBeenCalledWith("w1", { kind: "implementation", prompt: "Keep it small" });
+    await waitFor(() => expect(screen.queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument());
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
     expect(mergeMain()).toBeDisabled();
     expect(screen.getByRole("article", { name: "WT-12 implementation" })).toBeVisible();
   });
 
-  it("shows the error of the dev run when the API refuses the run", async () => {
+  it("starts the run with an empty prompt when the message is empty", async () => {
     const user = userEvent.setup();
     const client = fakeClient({
-      getWatch: async () => withRuns(scoped),
-      createRun: async () => {
-        throw new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" });
+      getWatch: async () => scoped(),
+      startWatchRun: async () => run({ id: "r2", kind: "implementation", status: "queued" }),
+    });
+    renderApp(client, "/watches/w1");
+    await screen.findByRole("form", { name: "Start dev run" });
+    await user.click(startDev());
+    expect(client.watches.startRun).toHaveBeenCalledWith("w1", { kind: "implementation", prompt: "" });
+  });
+
+  it("shows the error of the API, and keeps the form and the message", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      getWatch: async () => scoped(),
+      startWatchRun: async () => {
+        throw new ApiRequestError(409, { error: "issue WT-12 has not passed scoping: it is Scoping, not Todo" });
       },
     });
     renderApp(client, "/watches/w1");
-    await waitFor(() => expect(startDev()).toBeEnabled());
+    await screen.findByRole("form", { name: "Start dev run" });
+    await user.type(within(form()).getByLabelText("Message (optional)"), "Keep it small");
     await user.click(startDev());
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not start the dev run");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not start the dev run: issue WT-12 has not passed scoping: it is Scoping, not Todo",
+    );
     expect(startDev()).toBeEnabled();
+    expect(within(form()).getByLabelText("Message (optional)")).toHaveValue("Keep it small");
+  });
+
+  it.each(["Scoping", "In Progress", null])("is not on a watch whose issue is %s", async (issueStatus) => {
+    renderApp(fakeClient({ getWatch: async () => scoped({ issueStatus }) }), "/watches/w1");
+    await waitFor(() => expect(mergeMain()).toBeEnabled());
+    expect(screen.queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument();
+  });
+
+  it.each(["queued", "running", "waiting", "interrupted"] as const)("is not on a watch with a %s run", async (status) => {
+    renderApp(fakeClient({ getWatch: async () => scoped({ runs: [run({ kind: "scoping", status })] }) }), "/watches/w1");
+    await waitFor(() => expect(mergeMain()).toBeDisabled());
+    expect(screen.queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument();
+  });
+
+  it("is not on a done watch", async () => {
+    renderApp(fakeClient({ getWatch: async () => scoped({ doneAt: "2026-10-21T12:00:00.000Z" }) }), "/watches/w1");
+    await screen.findByRole("article", { name: /scoping$/ });
+    expect(screen.queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument();
+  });
+
+  it("is disabled while Merge main starts a run, and disables Merge main while it starts one", async () => {
+    const user = userEvent.setup();
+    const devButton = () => within(form()).getByRole("button");
+    let endMerge: (r: Run) => void = () => {};
+    let failDev: (e: Error) => void = () => {};
+    const client = fakeClient({
+      getWatch: async () => scoped(),
+      createRun: () => new Promise<Run>((resolve) => (endMerge = resolve)),
+      startWatchRun: () => new Promise<Run>((_, reject) => (failDev = reject)),
+    });
+    renderApp(client, "/watches/w1");
+    await screen.findByRole("form", { name: "Start dev run" });
+    await user.click(devButton());
+    expect(devButton()).toHaveTextContent("Starting…");
+    expect(mergeMain()).toBeDisabled();
+    failDev(new ApiRequestError(409, { error: "issue WT-12 already has a queued run" }));
+    await waitFor(() => expect(mergeMain()).toBeEnabled());
+    await user.click(mergeMain());
+    expect(devButton()).toBeDisabled();
+    expect(devButton()).toHaveTextContent("Start dev run");
+    endMerge(run({ id: "r2", kind: "merge", status: "queued" }));
+    await waitFor(() => expect(screen.queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument());
   });
 });
 
@@ -1983,6 +2048,7 @@ describe("link an issue to the watch", () => {
     ...watch({ issue: null, ...over }),
     messageWaits: false,
     latestRunUnstarted: false,
+    issueStatus: null,
     suggestions: [],
     runs: [run({ issue: null, status: "running" })],
   });

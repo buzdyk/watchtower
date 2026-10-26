@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "157eec76-ff63-4643-93ae-84738be3271b",
-  "prevId": "448478cb-56b4-46d5-95c8-32fbb8b12f6d",
+  "id": "e7ac2889-1fb7-4066-9673-7f39f1c3fa4a",
+  "prevId": "7d3a7429-6519-479e-9b75-43cf79630fb5",
   "tables": {
     "checkout_report": {
       "name": "checkout_report",
@@ -1212,6 +1212,51 @@
           "onUpdate": "no action"
         }
       },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "runner_report": {
+      "name": "runner_report",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "claim_stop_reason": {
+          "name": "claim_stop_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "claim_stop_since": {
+          "name": "claim_stop_since",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "claim_retry_at": {
+          "name": "claim_retry_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "reported_at": {
+          "name": "reported_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}

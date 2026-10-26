@@ -1,12 +1,13 @@
 import { Link } from "react-router";
 import { CheckoutLine } from "../components/CheckoutLine.tsx";
+import { ClaimLine } from "../components/ClaimLine.tsx";
 import { DiskLine } from "../components/DiskLine.tsx";
 import type { Polled } from "../usePolling.ts";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 
-// A basic start page: one line for each inbox page, the state of the primary checkout of the runner and the
-// free space of its disks.
+// A basic start page: one line for each inbox page, the state of the primary checkout of the runner, the
+// free space of its disks, and a warning when the runner stopped claiming runs.
 export function DashboardPage() {
   const sightings = useOpenSightings();
   const questions = useOpenQuestions();
@@ -30,6 +31,7 @@ export function DashboardPage() {
       </ul>
       <CheckoutLine />
       <DiskLine />
+      <ClaimLine />
     </section>
   );
 }
