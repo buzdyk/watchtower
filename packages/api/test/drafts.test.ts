@@ -92,13 +92,21 @@ describe("drafts", () => {
   });
 
   it("returns 409 for PUT, DELETE and the publish steps with a runId that is not the draft's", async () => {
-    const { call, save } = await opened();
+    const { call, client, save } = await opened();
     await save({ ref: "WT-2", action: "update" });
     expect((await save({ ref: "WT-2", action: "update" }, "t1", "other")).status).toBe(409);
     expect((await call("DELETE", "/drafts/WT-1/docs/new-a", { runId: "other" })).status).toBe(409);
     const mark = { runId: "other", step: "write" };
     expect((await call("POST", "/drafts/WT-1/docs/WT-2/publish", mark)).status).toBe(409);
-    expect((await call("POST", "/drafts/WT-1/publish/done", { runId: "other", wakeupId: "w" })).status).toBe(409);
+    // A pending wakeup, so the 409 comes from the runId and not from a publish that already ended.
+    expect((await call("POST", "/drafts/WT-1/complete")).status).toBe(202);
+    const [wakeup] = await client.wakeups.pending();
+    const end = { runId: "other", wakeupId: wakeup!.id };
+    expect((await call("POST", "/drafts/WT-1/publish/done", end)).status).toBe(409);
+    const failure = { step: "check", ref: null, error: "x", changed: [] };
+    expect((await call("POST", "/drafts/WT-1/publish/fail", { ...end, failure })).status).toBe(409);
+    expect((await client.wakeups.pending()).map((w) => w.id)).toEqual([wakeup!.id]);
+    expect(await client.drafts.get("WT-1")).toMatchObject({ publishing: true, publishFailure: null, completedAt: null });
   });
 
   it("returns 409 for the run that a reopen took the draft from", async () => {
@@ -263,6 +271,19 @@ describe("draft publish", () => {
     const res = await call("POST", "/drafts/WT-1/complete");
     expect(res).toEqual({ status: 409, body: { error: "answer the open questions of WT-1 first" } });
     expect(await client.wakeups.pending()).toEqual([]);
+  });
+
+  it("checks only the open questions of the root: also a question of a person, not one of another issue", async () => {
+    const { call, client, run, save } = await opened();
+    await save({ ref: "WT-2", action: "update" });
+    const other = await client.questions.create({ ...questionInput(run.id), issue: "WT-2" });
+    expect((await call("POST", "/drafts/WT-1/complete")).status).toBe(202);
+    for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+    expect(other.status).toBe("open");
+
+    await client.questions.create(questionInput(null));
+    const res = await call("POST", "/drafts/WT-1/complete");
+    expect(res).toEqual({ status: 409, body: { error: "answer the open questions of WT-1 first" } });
   });
 
   it("returns 404 for a root without a draft", async () => {
