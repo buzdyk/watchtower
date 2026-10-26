@@ -22,16 +22,37 @@ STOP_TIMEOUT ?= 10
 # The devcontainer CLI. Set DEVCONTAINER=devcontainer to use an installed binary in place of npx.
 DEVCONTAINER ?= npx --yes @devcontainers/cli@0.89.0
 
+# A checkout is a worktree when its .git file points into a worktrees/ dir, or its git dir is not
+# the common git dir. The .git file check also finds a worktree with a broken .git link. A submodule
+# has a .git file too, but it points into modules/. Set WORKTREE=1 or WORKTREE= to override.
+WORKTREE := $(shell { grep -qs '^gitdir: .*/worktrees/[^/]*$$' .git || \
+	[ "$$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" != \
+	"$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; } && echo 1)
+# make up in a worktree starts no runner: the agent of a run does make up in its worktree.
+# A chat runs in the primary checkout of the runner, so this does not cover it: WT-182.
+# WORKTREE_RUNNER=1 asks for one. make runner always starts one.
+UP_RUNNER := $(if $(WORKTREE),$(filter 1,$(WORKTREE_RUNNER)),1)
+
 # The runner reads the API URL and the token from its env. The port of .env wins over the
 # shell, as the project name does. The token of the shell wins, as it does for compose.
-WATCHTOWER_API_PORT := $(or $(call env,WATCHTOWER_API_PORT),8100)
+# In a worktree, the API URL of the worktree also wins over the shell: a runner of a worktree
+# never claims work from the primary api. 8100 is the port of the primary api, so a worktree
+# without WATCHTOWER_API_PORT in its .env starts no runner.
+ENV_PORT := $(call env,WATCHTOWER_API_PORT)
+WATCHTOWER_API_PORT := $(or $(ENV_PORT),8100)
+NO_RUNNER_PORT := $(if $(WORKTREE),$(if $(ENV_PORT),,1))
 WATCHTOWER_TOKEN ?= $(call env,WATCHTOWER_TOKEN)
+ifneq ($(WORKTREE),)
+WATCHTOWER_API_URL := http://localhost:$(WATCHTOWER_API_PORT)
+else
 WATCHTOWER_API_URL ?= http://localhost:$(WATCHTOWER_API_PORT)
+endif
 export WATCHTOWER_API_URL WATCHTOWER_TOKEN
 
 .PHONY: up down runner logs status worktree rebuild shell
 
 ## Start or restart the stack: stop the runner, compose up (api, web), then start the runner.
+## In a worktree, no runner starts unless WORKTREE_RUNNER=1.
 ## The runner stops first: an old runner must not claim a run from a new api that it cannot read.
 ## If compose fails, no runner runs until the next make up or make runner.
 ## --renew-anon-volumes gives each container the node_modules of the new image. Without it, a
@@ -39,14 +60,18 @@ export WATCHTOWER_API_URL WATCHTOWER_TOKEN
 up:
 	@$(stop_runner)
 	$(COMPOSE) up -d --build --renew-anon-volumes $(SERVICES)
+ifeq ($(UP_RUNNER),1)
 	@$(start_runner)
+else
+	@echo "runner: not started, this checkout is a worktree. Use make up WORKTREE_RUNNER=1 or make runner to start one."
+endif
 
 ## Stop the runner, then the compose services.
 down:
 	@$(stop_runner)
 	$(COMPOSE) stop $(SERVICES)
 
-## Restart the runner only.
+## Restart the runner only. In a worktree too, against the api of the worktree.
 runner:
 	@$(stop_runner)
 	@$(start_runner)
@@ -80,9 +105,17 @@ shell:
 
 # setsid makes the runner the leader of a new session, so a closed terminal does not stop it.
 # The session leader writes its own pid: setsid forks when it is already a process group leader.
+# env -u removes the state of make from the env of the runner. Without it, the runner gives
+# WORKTREE_RUNNER=1, DATA and ENV_FILE to the agent of a run. Then a make up of the agent in its
+# worktree starts a runner, or stops the runner of this checkout.
 define start_runner
+if [ -n "$(NO_RUNNER_PORT)" ]; then \
+	echo "runner: not started, $(ENV_FILE) has no WATCHTOWER_API_PORT. A worktree runner needs the port of the worktree api." >&2; \
+	exit 1; \
+fi; \
 mkdir -p $(DATA); \
-setsid sh -c 'echo $$$$ > $(PID); exec nohup $(RUNNER)' </dev/null >>$(LOG) 2>&1 & \
+env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -u ENV_FILE \
+	setsid sh -c 'echo $$$$ > $(PID); exec nohup $(RUNNER)' </dev/null >>$(LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(PID) ] && break; sleep 0.1; done; \
 echo "runner: $$(cat $(PID)), log in $(LOG)"
 endef
