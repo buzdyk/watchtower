@@ -424,6 +424,12 @@ a {
   list-style: none;
 }
 
+/* An item of a grid is as wide as its content by default. A wide code block then makes the page wider
+   than the screen. With no minimum width, the item is as wide as the column, and the code block scrolls. */
+.stack > * {
+  min-width: 0;
+}
+
 .card {
   padding: var(--space-4) var(--space-5);
   overflow-wrap: anywhere;
