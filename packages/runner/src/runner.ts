@@ -185,6 +185,11 @@ export function createRunner({
   let mergeStopped = false;
   // The last error of the merge check of each issue. The same error logs once, not on each check.
   const mergeErrors = new Map<string, string>();
+  // The branch of each issue that the merge check took from Linear. The branch of an issue does not change.
+  const mergeBranches = new Map<string, string>();
+  // The commits of origin/<branch> and origin/<prBase> of each issue whose branch had no open PR at the
+  // last check. GitHub gets no new question until one of the two commits moves.
+  const noOpenPr = new Map<string, string>();
   // The fetches of the runner and the updates of the checkout run one at a time, in one queue: the
   // worktrees share the refs of the repo, and two fetches at a time can fail on a ref lock.
   let fetching: Promise<unknown> = Promise.resolve();
@@ -877,12 +882,24 @@ export function createRunner({
   // True when the runner queued a merge run in the watch.
   async function queueMerge(w: InProgressWatch, issue: string, baseSha: string): Promise<boolean> {
     const root = worktrees.root;
-    const branch = w.latestRun?.branch ?? (await linear.getIssue(issue)).branch;
-    if (!(await github.head({ cwd: root, ref: `origin/${branch}` }))) return false;
+    let branch = w.latestRun?.branch ?? mergeBranches.get(issue);
+    if (!branch) {
+      branch = (await linear.getIssue(issue)).branch;
+      mergeBranches.set(issue, branch);
+    }
+    const head = await github.head({ cwd: root, ref: `origin/${branch}` });
+    if (!head) return false;
     if ((await github.behind({ cwd: root, branch, base: prBase })) === 0) return false;
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
-    if (!(await github.findOpenPr({ cwd: root, branch }))) return false;
+    // The fetch does not prune, so the branch of a merged or closed PR stays on origin.
+    const commits = `${head} ${baseSha}`;
+    if (noOpenPr.get(issue) === commits) return false;
+    if (!(await github.findOpenPr({ cwd: root, branch }))) {
+      noOpenPr.set(issue, commits);
+      return false;
+    }
+    noOpenPr.delete(issue);
     try {
       const r = await client.runs.create({ watchId: w.id, kind: "merge", baseSha });
       log(`run ${r.id}: queued a merge of origin/${prBase} at ${baseSha.slice(0, 7)} into ${branch}`);

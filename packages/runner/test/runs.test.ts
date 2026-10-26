@@ -1199,6 +1199,35 @@ describe("merge runs that the runner queues", () => {
     expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(checkout.update.mock.invocationCallOrder[0]!);
   });
 
+  it("ask GitHub for the open PR of a branch only once while the commits of the branch and of main stay", async () => {
+    const { runner, github, later } = behind([watchRow()]);
+    github.findOpenPr.mockResolvedValue(null);
+    for (let i = 0; i < 3; i++) {
+      await runner.queueMerges();
+      later();
+    }
+    expect(github.findOpenPr).toHaveBeenCalledTimes(1);
+    // The branch moves: GitHub gets the question again.
+    github.head.mockImplementation(async ({ ref }) => (ref === `origin/${branch}` ? older : MAIN_SHA));
+    later();
+    await runner.queueMerges();
+    expect(github.findOpenPr).toHaveBeenCalledTimes(2);
+    // main moves: GitHub gets the question again, so a PR that opens again gets its merge run.
+    github.head.mockImplementation(async ({ ref }) => (ref === `origin/${branch}` ? older : "c".repeat(40)));
+    later();
+    await runner.queueMerges();
+    expect(github.findOpenPr).toHaveBeenCalledTimes(3);
+  });
+
+  it("take the branch of an issue from Linear only once", async () => {
+    const { runner, linear, later } = behind([watchRow({ latestRun: run({ kind: "scoping", status: "done" }) })]);
+    for (let i = 0; i < 3; i++) {
+      await runner.queueMerges();
+      later();
+    }
+    expect(linear.getIssue).toHaveBeenCalledTimes(1);
+  });
+
   it("serve queues a merge run, and stop waits for the check that runs", async () => {
     const { fake, runner } = behind([watchRow()]);
     const stop = new AbortController();
