@@ -669,6 +669,33 @@ describe("migrations", () => {
     ]);
   });
 
+  it("open each old draft again: a scoping turn set completedAt, which now means that the publish ended", async () => {
+    const client = new Database(":memory:");
+    client.pragma("foreign_keys = ON");
+    const before = migrationsUpTo("20261026065805_run_worktree_index");
+    dirs.push(before);
+    migrate(client, before);
+
+    const at = "2026-01-01T00:00:00.000Z";
+    client.prepare(`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ?)`).run(at);
+    client
+      .prepare(
+        `INSERT INTO runs (id, watch_id, issue, kind, prompt, status, sdk_session_id, created_at, updated_at)
+         VALUES ('run1', 'w1', 'WT-1', 'scoping', '', 'done', 'sdk-1', ?, ?)`,
+      )
+      .run(at, at);
+    client
+      .prepare(`INSERT INTO drafts (root, run_id, members, completed_at, updated_at) VALUES ('WT-1', 'run1', ?, ?, ?)`)
+      .run(JSON.stringify([{ key: "WT-1", updatedAt: at }]), at, at);
+
+    migrate(client, migrationsFolder);
+    expect(client.prepare("SELECT completed_at FROM drafts").pluck().all()).toEqual([null]);
+
+    const app = createApp({ db: drizzle({ client, schema }), token: TOKEN });
+    const res = await app.request("/drafts/WT-1/complete", { method: "POST", headers: { Authorization: `Bearer ${TOKEN}` } });
+    expect(res.status).toBe(202);
+  });
+
   it("block a second active run of an issue that has an interrupted run", () => {
     const client = new Database(":memory:");
     client.pragma("foreign_keys = ON");
