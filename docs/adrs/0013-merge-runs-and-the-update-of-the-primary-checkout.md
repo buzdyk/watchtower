@@ -71,7 +71,8 @@ Rejected:
 - A checkout with local changes, or with a stack up, stays old. The runner log says why, once
   for each reason.
 - New runner code in the checkout takes effect only after a manual restart.
-- When `main` moves, each open PR whose base is `main` gets a merge run, whatever moved `main`.
+- When `main` moves, each open PR of a watch whose branch is behind `main` gets a merge run,
+  whatever moved `main`.
   WT-121 keeps only the stacked PRs (a change of the base to `main` after the base PR merges)
   and the new numbers of the migrations.
 - A change to what a merge run can push or write needs a new ADR.
