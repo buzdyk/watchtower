@@ -270,6 +270,38 @@ describe("watch chat", () => {
     expect(user.querySelector(".message-text")).toHaveTextContent("Is **this** bold?");
   });
 
+  it("shows the prompt of a run, a question and its answer as plain text", async () => {
+    const prompted = run({ ...started, prompt: "Read **the logs**." });
+    const client = fakeClient({
+      getWatch: async () => withRuns(prompted),
+      ofRun: async () => [
+        question({
+          question: "Which **store**?",
+          context: "",
+          status: "answered",
+          answer: { optionKey: null, text: "Use **SQLite**.", answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+        }),
+      ],
+    });
+    renderApp(client, "/watches/w1");
+    const log = await screen.findByRole("log", { name: "Chat" });
+    const asked = await within(log).findByRole("article", { name: "Which **store**?" });
+    expect(asked).toHaveTextContent("Use **SQLite**.");
+    expect(within(log).getByRole("article", { name: "Your message" })).toHaveTextContent("Read **the logs**.");
+    expect(log.querySelector("strong")).toBeNull();
+  });
+
+  it("shows a subagent message as Markdown", async () => {
+    const user = userEvent.setup();
+    chat(async () => [], {
+      messages: async () => [message({ id: "m1", text: "A **bold** word.", subagent: { id: "a1", label: "Grill: State" } })],
+    });
+    const log = await screen.findByRole("log", { name: "Chat" });
+    await user.click(await within(log).findByText("Grill: State · 1 message"));
+    const sub = within(log).getByRole("article", { name: "Subagent message" });
+    expect(within(sub).getByText("bold").tagName).toBe("STRONG");
+  });
+
   it("shows the messages of the user and of all runs in one timeline, in createdAt order", async () => {
     const first = run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" });
     const second = run({ id: "r2", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", createdAt: "2026-10-20T10:10:00.000Z" });
@@ -530,6 +562,15 @@ describe("watch extractions", () => {
     expect(within(filed!).getByText("filed")).toBeInTheDocument();
     expect(within(filed!).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/issues/WT-200");
     expect(within(filed!).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("shows the body of an extraction as plain text", async () => {
+    const user = userEvent.setup();
+    extractions(async () => [extraction({ body: "It stops after **one** error." })]);
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+    expect(card).toHaveTextContent("It stops after **one** error.");
+    expect(card.querySelector("strong")).toBeNull();
   });
 
   it("files with the title, body and team that the user changed, and shows it as filing", async () => {
