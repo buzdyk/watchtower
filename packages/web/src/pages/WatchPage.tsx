@@ -24,6 +24,7 @@ import { PrLink } from "../components/PrLink.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling, type Polled } from "../usePolling.ts";
+import { ActivityList } from "./Activity.tsx";
 import { DraftPanel, loadDraft } from "./Draft.tsx";
 import { ExtractionList, unfiledCount } from "./Extractions.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
@@ -47,7 +48,8 @@ type SubagentGroup = { kind: "subagent"; subagent: MessageSubagent; messages: Me
 
 // One watch in tabs. Chat: the prompts of its runs, the messages of the user and of the agent,
 // its questions and the issue lists of the agent, newest first, below the message box. A done watch has no message box. Extractions: the work
-// without a ticket that its agents recorded. Draft: the spec drafts of the epic of its issue;
+// without a ticket that its agents recorded. Activity: the tool calls and the subagents of its runs, newest
+// first. Draft: the spec drafts of the epic of its issue;
 // a watch without an issue has no draft. The key makes a new chat for each watch.
 export function WatchPage() {
   const watchId = useParams().id ?? "";
@@ -82,7 +84,7 @@ function RunRedirectTo({ runId }: { runId: string }) {
   );
 }
 
-type Tab = "chat" | "extractions" | "draft";
+type Tab = "chat" | "extractions" | "activity" | "draft";
 
 function WatchChat({ watchId }: { watchId: string }) {
   const client = useClient();
@@ -95,6 +97,7 @@ function WatchChat({ watchId }: { watchId: string }) {
     facts.current = state.data?.facts ?? null;
   });
   const extractions = usePolling(() => client.watches.extractions(watchId), REFRESH_MS);
+  const activity = usePolling(() => client.watches.activity(watchId), REFRESH_MS);
   const [tab, setTab] = useState<Tab>("chat");
   // True when the draft could not load and no earlier load gave a draft.
   const [draftFailed, setDraftFailed] = useState(false);
@@ -129,6 +132,15 @@ function WatchChat({ watchId }: { watchId: string }) {
           )}
           {/* With no count, the tab looks the same as a watch with no unfiled extractions. */}
           {!extractions.data && extractions.error && <FailedMark />}
+        </>
+      ),
+    },
+    {
+      key: "activity",
+      label: (
+        <>
+          Activity
+          {!activity.data && activity.error && <FailedMark />}
         </>
       ),
     },
@@ -308,6 +320,10 @@ function WatchChat({ watchId }: { watchId: string }) {
         {extractions.data && (
           <ExtractionList extractions={extractions.data} onChange={changed} />
         )}
+      </div>
+      <div id={`${id}-activity`} role="tabpanel" aria-labelledby={`${id}-activity-tab`} hidden={tab !== "activity"}>
+        <LoadState state={activity} />
+        {activity.data && <ActivityList activity={activity.data} runs={state.data?.watch.runs} />}
       </div>
       {issue && (
         <div id={`${id}-draft`} role="tabpanel" aria-labelledby={`${id}-draft-tab`} hidden={tab !== "draft"}>

@@ -16,6 +16,7 @@ services:
     command: pnpm --filter @watchtower/api dev
     environment:
       WATCHTOWER_TOKEN: ${WATCHTOWER_TOKEN:-}
+      WATCHTOWER_ACTIVITY_RETENTION_DAYS: ${WATCHTOWER_ACTIVITY_RETENTION_DAYS:-}
       PORT: 8100
     volumes:
       - .:/app

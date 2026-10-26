@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDuration, formatRelative } from "./time.ts";
+import { formatDuration, formatMs, formatRelative } from "./time.ts";
 
 const now = Date.parse("2026-10-23T12:00:00.000Z");
 const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString();
@@ -30,5 +30,17 @@ describe("formatDuration", () => {
 
   it("never goes below zero", () => {
     expect(formatDuration(ago(-30), now)).toBe("0s");
+  });
+});
+
+describe("formatMs", () => {
+  it.each([
+    [340, "340ms"],
+    [1200, "1.2s"],
+    [59_940, "59.9s"],
+    [59_960, "1m 0s"],
+    [125_000, "2m 5s"],
+  ])("formats %i ms as %s", (ms, text) => {
+    expect(formatMs(ms)).toBe(text);
   });
 });

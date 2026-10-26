@@ -31,3 +31,22 @@ export function formatDuration(fromIso: string, toIso: string | number = Date.no
   }
   return [...parts, `${seconds}s`].join(" ");
 }
+
+const clock = new Intl.DateTimeFormat("en", { timeStyle: "medium" });
+const day = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
+
+// The time of day with seconds, for example "9:00:05 AM". When the day is not today, the date comes
+// first, for example "Oct 20, 2026, 9:00:05 AM".
+export function formatTime(iso: string, now = Date.now()): string {
+  const date = new Date(iso);
+  const time = clock.format(date);
+  return day.format(date) === day.format(now) ? time : `${day.format(date)}, ${time}`;
+}
+
+// A length of time in milliseconds, for example "340ms", "1.2s" or "2m 5s".
+export function formatMs(ms: number): string {
+  if (ms < 1000) return `${ms}ms`;
+  // A value from 59 950 ms rounds to "60.0s": it goes to the minutes.
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`;
+  return formatDuration(new Date(0).toISOString(), Math.round(ms / 1000) * 1000);
+}

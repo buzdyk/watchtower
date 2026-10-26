@@ -45,6 +45,7 @@ import {
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./session-env.ts";
 import { createSync } from "./sync.ts";
+import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
 import type { WorktreePort } from "./worktree.ts";
 
@@ -130,6 +131,9 @@ const STOPPED = "The runner stopped before the turn ended.";
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
 // The missed heartbeats after which a running run that no runner process runs is interrupted.
 const STALE_BEATS = 3;
+// The longest time that the end of a turn waits for the activity posts. An API that does not answer does
+// not hold the status of the run.
+export const ACTIVITY_FLUSH_MS = 30_000;
 // The reason of a check while a turn runs in the primary checkout. A skip gives it after the blocker of
 // an update, or alone when no blocker stops an update.
 const TURN_IN_CHECKOUT = "a turn runs in the checkout";
@@ -751,6 +755,10 @@ export function createRunner({
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
     });
 
+    // The hooks record the tool calls, the ends of the turns and the subagents of the run. They also run for
+    // each tool call of a subagent.
+    const activity = activityLog({ client, runId: r.id, mask: (text) => masked(text, env), log });
+
     let sdkSessionId = r.sdkSessionId;
     let error: string | null = null;
     // True when the agent did not start: the handoff or merge run has no PR to work on.
@@ -805,14 +813,19 @@ export function createRunner({
           append: systemAppend(withLinear, r.issue !== null, handoff && { pr: handoff.pr, merge: handoff.merge }),
         },
         hooks: {
+          ...activity.hooks,
           // The gate also runs for each tool call of a subagent.
-          PreToolUse: [{ hooks: [pushGate(cwd, handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge } } : {})] }],
+          // The record keeps each tool call that the gate denies.
+          PreToolUse: [
+            { hooks: [activity.gate(pushGate(cwd, handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge } } : {}))] },
+          ],
           // Only a toolset with hand_back gets its hook. A handoff run has no hand_back.
           PostToolUse: [
             { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
             ...(tools.tools.some((t) => t.name === HAND_BACK)
               ? [{ matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] }]
               : []),
+            ...activity.hooks.PostToolUse,
           ],
         },
         // The SDK sends the text of a subagent only with this option. The chat shows the text of each
@@ -852,6 +865,19 @@ export function createRunner({
       clearInterval(beat);
       controllers.delete(abortController);
       inRoot.delete(r.id);
+    }
+    // The last activity of the turn is in the store before the run gets its status, or the wait ends after
+    // ACTIVITY_FLUSH_MS.
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    const flushed = await Promise.race([
+      activity.flush().then(() => true),
+      new Promise<false>((resolve) => {
+        flushTimer = setTimeout(() => resolve(false), ACTIVITY_FLUSH_MS);
+      }),
+    ]);
+    clearTimeout(flushTimer);
+    if (!flushed) {
+      log(`activity ${r.id}: ${activity.pending()} posts not sent after ${ACTIVITY_FLUSH_MS} ms. The run gets its status.`);
     }
     if (error === null && !stopped) await afterTurn?.();
 
