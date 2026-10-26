@@ -12,7 +12,8 @@ export function IssueTitlesProvider({ children }: { children: ReactNode }) {
   return <IssueTitlesContext value={titles}>{children}</IssueTitlesContext>;
 }
 
-// The title of the issue. Undefined while the list loads, or when the store has no row for the key.
+// The title of the issue. Undefined until a load of the list succeeds, or when the store has no row
+// for the key.
 export function useIssueTitle(key: string): string | undefined {
   const titles = useContext(IssueTitlesContext);
   if (!titles) throw new Error("useIssueTitle needs an IssueTitlesProvider");
