@@ -383,6 +383,47 @@ describe("setDescription", () => {
   });
 });
 
+describe("setStatus", () => {
+  const at = "2026-10-01T00:00:00.000Z";
+  // The SDK reads the issue, then its team and the states of the team. Then the update is one request.
+  // The SDK model of an issue reads reactions and sharedAccess.
+  const issue = { id: "uuid-wt-7", identifier: "WT-7", team: { id: "team-wt" }, createdAt: at, updatedAt: at };
+  const todo = { id: "state-todo", name: "Todo", createdAt: at, updatedAt: at };
+  const sdkBodies = [
+    { data: { issue: { ...issue, reactions: [], sharedAccess: { sharedWithUsers: [] } } } },
+    { data: { team: { id: "team-wt", key: "WT", createdAt: at, updatedAt: at } } },
+    { data: { team: { states: { nodes: [todo], pageInfo: { hasNextPage: false, hasPreviousPage: false } } } } },
+  ];
+
+  // A stand-in for Linear that sends the bodies in order.
+  function stubLinear(...bodies: unknown[]) {
+    const requests: { query: string; variables: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(init.body as string));
+        return new Response(JSON.stringify(bodies[requests.length - 1]), { headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    return requests;
+  }
+
+  it("moves the issue to the state of its team with the name, and returns the updatedAt after the change", async () => {
+    const requests = stubLinear(...sdkBodies, {
+      data: { issueUpdate: { success: true, issue: { updatedAt: "2026-10-07T00:00:00Z" } } },
+    });
+    expect(await createLinear("lin_api_test").setStatus("WT-7", "Todo")).toBe("2026-10-07T00:00:00.000Z");
+    expect(requests[2]!.variables).toMatchObject({ id: "team-wt", filter: { name: { eq: "Todo" } } });
+    expect(requests[3]!.query).toMatch(/issueUpdate\(id: \$id, input: \$input\)/);
+    expect(requests[3]!.variables).toEqual({ id: "uuid-wt-7", input: { stateId: "state-todo" } });
+  });
+
+  it("throws when Linear answers success but sends no issue", async () => {
+    stubLinear(...sdkBodies, { data: { issueUpdate: { success: true, issue: null } } });
+    await expect(createLinear("lin_api_test").setStatus("WT-7", "Todo")).rejects.toThrow("Linear did not move WT-7 to Todo.");
+  });
+});
+
 describe("children", () => {
   it("gets the sub-issues of the issue in one request", async () => {
     const child = {
