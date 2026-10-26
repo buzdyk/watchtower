@@ -922,6 +922,9 @@ describe("watch draft", () => {
 });
 
 describe("watch header", () => {
+  // The Linear status line by its visible text. The hidden label splits the text into more than one element.
+  const status = () => screen.queryByText((_, el) => el?.tagName === "P" && /^Linear status /.test(el.textContent ?? ""));
+
   it("shows the key, the title and the Linear status of the issue", async () => {
     const client = fakeClient({
       getWatch: async () => withRuns(started),
@@ -930,7 +933,7 @@ describe("watch header", () => {
     renderApp(client, "/watches/w1");
     const heading = await screen.findByRole("heading", { level: 1, name: "WT-12 Store the agent messages" });
     expect(within(heading).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/issues/WT-12");
-    expect(screen.getByText("In Progress", { selector: ".badge" })).toHaveTextContent("Linear status In Progress");
+    expect(status()).toHaveTextContent(/^Linear status In Progress$/);
     expect(client.issues.get).toHaveBeenCalledWith("WT-12");
   });
 
@@ -938,9 +941,86 @@ describe("watch header", () => {
     const client = fakeClient({ getWatch: async () => withRuns(started) });
     renderApp(client, "/watches/w1");
     await waitFor(() => expect(client.issues.get).toHaveBeenCalledWith("WT-12"));
+    // The 404 settles before the checks, so a failed mark would show.
+    await act(async () => {
+      await client.issues.get.mock.results[0]!.value.catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     const heading = await screen.findByRole("heading", { level: 1, name: "WT-12" });
     expect(heading).toHaveTextContent(/^WT-12$/);
-    expect(screen.queryByText(/^Linear status/)).not.toBeInTheDocument();
+    expect(status()).not.toBeInTheDocument();
+    expect(screen.queryByText("could not load")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("marks the key when the issue does not load", async () => {
+    const client = fakeClient({
+      getWatch: async () => withRuns(started),
+      getIssue: () => Promise.reject(new ApiRequestError(500, { error: "the store is down" })),
+    });
+    renderApp(client, "/watches/w1");
+    expect(await screen.findByRole("heading", { level: 1, name: "WT-12 could not load" })).toBeInTheDocument();
+    expect(status()).not.toBeInTheDocument();
+  });
+
+  it("keeps the last issue when a later load fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = false;
+    renderApp(
+      fakeClient({
+        getWatch: async () => withRuns(started),
+        getIssue: async () => {
+          if (fail) throw new ApiRequestError(500, { error: "the store is down" });
+          return issue({ key: "WT-12", title: "Store the agent messages", status: "In Progress" });
+        },
+      }),
+      "/watches/w1",
+    );
+    await screen.findByRole("heading", { level: 1, name: "WT-12 Store the agent messages" });
+    fail = true;
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(screen.getByRole("heading", { level: 1, name: "WT-12 Store the agent messages" })).toBeInTheDocument();
+    expect(status()).toHaveTextContent(/^Linear status In Progress$/);
+  });
+
+  it("shows only the key when a later load answers 404", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let synced = true;
+    renderApp(
+      fakeClient({
+        getWatch: async () => withRuns(started),
+        getIssue: async () => {
+          if (!synced) throw new ApiRequestError(404, { error: "issue not found" });
+          return issue({ key: "WT-12", title: "Store the agent messages", status: "In Progress" });
+        },
+      }),
+      "/watches/w1",
+    );
+    await screen.findByRole("heading", { level: 1, name: "WT-12 Store the agent messages" });
+    synced = false;
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^WT-12$/);
+    expect(status()).not.toBeInTheDocument();
+  });
+
+  it("shows only the new key when the issue of the watch moves to a key that is not synced", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let key = "WT-12";
+    renderApp(
+      fakeClient({
+        getWatch: async () => ({ ...withRuns(started), issue: key }),
+        getIssue: async (k) => {
+          if (k !== "WT-12") throw new ApiRequestError(404, { error: "issue not found" });
+          return issue({ key: "WT-12", title: "Store the agent messages", status: "In Progress" });
+        },
+      }),
+      "/watches/w1",
+    );
+    await screen.findByRole("heading", { level: 1, name: "WT-12 Store the agent messages" });
+    key = "NS-3";
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^NS-3$/);
+    expect(status()).not.toBeInTheDocument();
   });
 
   it("shows Watch and the date the watch started for a watch without an issue", async () => {
@@ -949,7 +1029,9 @@ describe("watch header", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Watch" })).toBeInTheDocument();
     const date = await screen.findByText(formatDate("2026-10-20T10:00:00.000Z"));
     expect(date).toHaveAttribute("dateTime", "2026-10-20T10:00:00.000Z");
-    expect(date.parentElement).toHaveTextContent(/^Started /);
+    expect(
+      screen.getByText((_, el) => el?.tagName === "P" && /^Started /.test(el.textContent ?? "")),
+    ).toHaveTextContent(`Started ${formatDate("2026-10-20T10:00:00.000Z")}`);
     expect(client.issues.get).not.toHaveBeenCalled();
   });
 
@@ -1016,7 +1098,7 @@ describe("mark a watch done", () => {
     expect(screen.queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
     // The run status does not change.
-    expect(within(screen.getByRole("article", { name: /^WT-12 / })).getByText("done", { selector: ".badge" })).toBeInTheDocument();
+    expect(within(screen.getByRole("article", { name: /^WT-12 / })).getByText("done")).toBeVisible();
   });
 
   it("moves the focus to Confirm, and Cancel moves it back to Mark done without a request", async () => {

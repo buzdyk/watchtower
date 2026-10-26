@@ -189,7 +189,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   return (
     <section className="page" aria-labelledby="page-title">
       {issue ? (
-        <IssueHeader issue={issue} />
+        <IssueHeader key={issue} issue={issue} />
       ) : (
         <header className="watch-header">
           <h1 id="page-title">Watch</h1>
@@ -281,22 +281,33 @@ function WatchChat({ watchId }: { watchId: string }) {
   );
 }
 
-// The key, the title and the Linear status of the issue. An issue that is not synced (404) shows only
-// the key. Mounted once the issue of the watch is known. A failed load keeps the last issue.
+// The key, the title and the Linear status of the issue. A 404 tells that the issue is not synced, so
+// the header shows only the key, also after an earlier load gave the issue. A failed load keeps the
+// last answer. With no answer, the key gets the failed mark. The parent gives a new header for each key.
 function IssueHeader({ issue }: { issue: string }) {
   const client = useClient();
-  const { data } = usePolling(() => client.issues.get(issue), REFRESH_MS);
+  // Null when the store has no row for the key.
+  const { data, error } = usePolling(
+    () =>
+      client.issues.get(issue).catch((err: unknown) => {
+        if (err instanceof ApiRequestError && err.status === 404) return null;
+        throw err;
+      }),
+    REFRESH_MS,
+  );
+  const shown = data && data.key === issue ? data : null;
   return (
     <header className="watch-header">
       <h1 id="page-title">
         <IssueLink issue={issue} />
-        {data && <> {data.title}</>}
+        {shown && <> {shown.title}</>}
+        {data === undefined && error && <FailedMark />}
       </h1>
-      {data && (
+      {shown && (
         <p className="card-meta">
           <span className="badge">
             <span className="visually-hidden">Linear status </span>
-            {data.status}
+            {shown.status}
           </span>
         </p>
       )}
