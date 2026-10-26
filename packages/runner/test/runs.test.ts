@@ -1395,6 +1395,21 @@ describe("the primary checkout", () => {
     ]);
   });
 
+  it("reports the reason of a skip without the secret values", async () => {
+    const checkout = fakeCheckout(async () => ({
+      status: "skipped",
+      reason: "git fetch failed: fatal: Authentication failed for token gh-secret-1",
+      commit: "1111111aaaa",
+      behind: null,
+    }));
+    const { fake, runner } = setup({ checkout, env: { GH_TOKEN: "gh-secret-1", PATH: "/bin" } });
+    await runner.updateCheckout(true);
+    await runner.stop();
+    expect(fake.checkout.report).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: "git fetch failed: fatal: Authentication failed for token [redacted]" }),
+    );
+  });
+
   it("sends the reports one after the other, so the API keeps the newest", async () => {
     const checkout = fakeCheckout();
     checkout.update

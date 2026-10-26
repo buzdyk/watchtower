@@ -885,9 +885,11 @@ export function createRunner({
   }
 
   // The web app shows the last report, so the user sees a checkout that stays old (WT-230). The reports go
-  // one after the other, so the API keeps the newest.
+  // one after the other, so the API keeps the newest. The reason is the error text of git or docker, so
+  // it leaves the runner without the secret values, as a run error does.
   function reportCheckout(base: string, result: CheckoutUpdate): void {
     const report = toReport(base, result);
+    if (report.reason) report.reason = masked(report.reason, env);
     const next: Promise<void> = (reporting ?? Promise.resolve())
       .then(() => client.checkout.report(report))
       .then(
