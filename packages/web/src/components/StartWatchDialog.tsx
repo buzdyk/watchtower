@@ -1,0 +1,86 @@
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useNavigate } from "react-router";
+import { StartWatchForm } from "../pages/StartWatchForm.tsx";
+
+const FOCUSABLE = "a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled])";
+
+// The + next to the Watches title. It opens a popup with the start form. A started watch opens its page.
+// The popup is not in a portal: in the mobile menu, a click in a portal is outside the menu and closes it.
+export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
+  const id = useId();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  const close = useCallback(() => {
+    setOpen(false);
+    buttonRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (open) dialogRef.current?.querySelector("textarea")?.focus();
+  }, [open]);
+
+  // Escape closes the popup only, not the mobile menu around it. Tab stays in the popup.
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const items = [...(dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((e) => !e.closest("[hidden]"));
+    const first = items[0];
+    const last = items.at(-1);
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first?.focus();
+    }
+  };
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="nav-add"
+        aria-label="Start a watch"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+      >
+        +
+      </button>
+      {open && (
+        <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && close()}>
+          <div
+            ref={dialogRef}
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={`${id}-title`}
+            onKeyDown={onKeyDown}
+          >
+            <div className="modal-header">
+              <h2 id={`${id}-title`}>Start a watch</h2>
+              <button type="button" className="link-button" onClick={close}>
+                Close
+              </button>
+            </div>
+            <StartWatchForm
+              onStarted={(s) => {
+                setOpen(false);
+                onNavigate?.();
+                navigate(`/watches/${encodeURIComponent(s.watch.id)}`);
+              }}
+            />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
