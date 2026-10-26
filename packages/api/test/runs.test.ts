@@ -61,7 +61,7 @@ describe("runs", () => {
     expect(body.issues.map((i: { path: string }) => i.path)).toEqual(["kind"]);
   });
 
-  it("refuses a handoff run while a run of the watch is queued, running or waiting", async () => {
+  it("refuses a handoff run while a run of the watch is queued, running, waiting or interrupted", async () => {
     const { client } = setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     const second = () => errorOf(client.runs.create({ watchId: watch.id, kind: "handoff" }));
@@ -70,6 +70,9 @@ describe("runs", () => {
     expect(await second()).toMatchObject({ status: 409 });
     await client.questions.create(questionInput(run.id));
     expect((await client.runs.get(run.id)).status).toBe("waiting");
+    expect(await second()).toMatchObject({ status: 409 });
+    await client.runs.update(run.id, { status: "running" });
+    expect((await client.runs.interrupt(run.id, "The runner stopped.")).status).toBe("interrupted");
     expect(await second()).toMatchObject({ status: 409 });
   });
 
@@ -151,7 +154,7 @@ describe("runs", () => {
     });
   });
 
-  it("allows one queued, running or waiting run per issue", async () => {
+  it("allows one queued, running, waiting or interrupted run per issue", async () => {
     const { client } = setup();
     const run = await startRun(client, "WT-1");
 
@@ -159,7 +162,7 @@ describe("runs", () => {
     expect(queued).toBeInstanceOf(ApiRequestError);
     expect(queued).toMatchObject({
       status: 409,
-      body: { error: "issue WT-1 already has a queued, running or waiting run" },
+      body: { error: "issue WT-1 already has a queued, running, waiting or interrupted run" },
     });
 
     await client.runs.claim();
@@ -168,6 +171,13 @@ describe("runs", () => {
     await client.questions.create(questionInput(run.id));
     expect((await client.runs.get(run.id)).status).toBe("waiting");
     expect(await errorOf(startRun(client, "WT-1"))).toMatchObject({ status: 409 });
+    // A run that the runner resumes after a restart is still active.
+    await client.runs.update(run.id, { status: "running" });
+    expect((await client.runs.interrupt(run.id, "The runner stopped.")).status).toBe("interrupted");
+    expect(await errorOf(startRun(client, "WT-1"))).toMatchObject({
+      status: 409,
+      body: { error: "issue WT-1 already has a queued, running, waiting or interrupted run" },
+    });
     expect((await startRun(client, "WT-2")).status).toBe("queued");
 
     await client.runs.update(run.id, { status: "failed", error: "worktree exists" });

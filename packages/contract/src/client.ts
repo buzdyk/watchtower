@@ -105,8 +105,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Newest first.
       list: (params: { issue?: string } = {}) => call("GET", `/watches${query(params)}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
-      // The user ends the watch. 409 while a run of the watch is queued, running or waiting, a question of
-      // one of its runs is open, a message waits for the agent, or an extraction is unfiled.
+      // The user ends the watch. 409 while a run of the watch is queued, running, waiting or interrupted, a
+      // question of one of its runs is open, a message waits for the agent, or an extraction is unfiled.
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
       // The user opens a done watch again. An open watch stays as it is.
       reopen: (watchId: string) => call("POST", `/watches/${id(watchId)}/reopen`, s.Watch),
@@ -148,6 +148,11 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       claim: () => callOrNull("POST", "/runs/claim", s.Run),
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
+      // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
+      // runner-restarted wakeup, or is failed after INTERRUPT_LIMIT of them in a row. 409 when the run is
+      // not running.
+      interrupt: (runId: string, reason: string) =>
+        call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason } satisfies s.InterruptRun),
       // The runner starts the agent of the run, and then beats while the agent works.
       heartbeat: (runId: string) => call("POST", `/runs/${id(runId)}/heartbeat`, s.Run),
       // The text the agent writes in the run. It goes into the chat of the watch of the run.

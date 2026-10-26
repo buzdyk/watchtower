@@ -17,6 +17,7 @@ import {
 import { useClient, type WebClient } from "../client.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
+import { Markdown } from "../components/Markdown.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling, type Polled } from "../usePolling.ts";
@@ -365,8 +366,10 @@ function DraftTab({ issue, onFailed }: { issue: string; onFailed: (failed: boole
   );
 }
 
-// As in the API: a waiting run is active, because the answer to its question resumes it.
-const isActive = (r: Run) => r.status === "queued" || r.status === "running" || r.status === "waiting";
+// As in the API: a waiting run is active, because the answer to its question resumes it. An interrupted run
+// is active, because the runner resumes it.
+const isActive = (r: Run) =>
+  r.status === "queued" || r.status === "running" || r.status === "waiting" || r.status === "interrupted";
 
 // Starts a handoff run: /handoff-pr on the open PR of the branch of the issue (ADR 0009). A branch
 // without an open PR fails the run, and the run card shows why.
@@ -394,7 +397,7 @@ function HandOff({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: 
     <div className="watch-end">
       {running && (
         <span id={`${id}-run`} className="visually-hidden">
-          A run of the watch is queued, running or waiting.
+          A run of the watch is queued, running, waiting or interrupted.
         </span>
       )}
       <button
@@ -983,7 +986,7 @@ function AgentMessage({ message }: { message: Message }) {
         <span>{message.subagent?.label ?? "Agent"}</span>
         <time dateTime={message.createdAt}>{formatDate(message.createdAt)}</time>
       </p>
-      <p className="message-text">{message.text}</p>
+      <Markdown text={message.text} />
     </article>
   );
 }

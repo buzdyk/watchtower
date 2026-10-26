@@ -59,8 +59,8 @@ export function reopenForRun(store: Store, run: { watchId: string }) {
   store.update(watches).set({ doneAt: null }).where(eq(watches.id, run.watchId)).run();
 }
 
-// The user ends the watch. A queued run would start after the end, so it blocks the same as a running
-// or waiting run. An open question blocks, because its answer resumes the run. A message that waits for
+// The user ends the watch. A queued run would start after the end, so it blocks the same as a running,
+// waiting or interrupted run. An open question blocks, because its answer resumes the run. A message that waits for
 // the agent blocks, because it resumes the run. An extraction that the runner files is still unfiled.
 // A done watch stays as it is.
 function markDone(store: Store, id: string): Watch {
@@ -71,7 +71,7 @@ function markDone(store: Store, id: string): Watch {
     .from(runs)
     .where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)))
     .get();
-  if (run) throw conflict("the watch has a queued, running or waiting run");
+  if (run) throw conflict("the watch has a queued, running, waiting or interrupted run");
   const question = store
     .select({ id: questions.id })
     .from(questions)

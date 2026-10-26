@@ -162,13 +162,13 @@ describe("issue page", () => {
     const user = userEvent.setup();
     const client = issueClient();
     client.runs.create.mockRejectedValue(
-      new ApiRequestError(409, { error: "issue WT-86 already has a queued, running or waiting run" }),
+      new ApiRequestError(409, { error: "issue WT-86 already has a queued, running, waiting or interrupted run" }),
     );
     renderApp(client, "/issues/WT-86");
     await screen.findByRole("region", { name: "Watches" });
     await user.click(screen.getByRole("button", { name: "Start dev run" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not start the dev run: issue WT-86 already has a queued, running or waiting run",
+      "Could not start the dev run: issue WT-86 already has a queued, running, waiting or interrupted run",
     );
     expect(client.watches.create).not.toHaveBeenCalled();
   });
@@ -176,12 +176,12 @@ describe("issue page", () => {
   it("shows the API message when the dev run does not start", async () => {
     const user = userEvent.setup();
     const client = issueClient();
-    client.runs.create.mockRejectedValue(new Error("the watch already has a queued, running or waiting run"));
+    client.runs.create.mockRejectedValue(new Error("the watch already has a queued, running, waiting or interrupted run"));
     renderApp(client, "/issues/WT-86");
     await screen.findByRole("region", { name: "Watches" });
     await user.click(screen.getByRole("button", { name: "Start dev run" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not start the dev run: the watch already has a queued, running or waiting run",
+      "Could not start the dev run: the watch already has a queued, running, waiting or interrupted run",
     );
     expect(screen.getByRole("button", { name: "Start dev run" })).toBeEnabled();
   });
