@@ -51,8 +51,8 @@ function AdrLink({ question, onUpdated }: { question: Question; onUpdated: (upda
   const [value, setValue] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The result of Save or Remove. The status element announces it. The form clears it, so that a second
-  // "ADR linked." is a change too, and the screen reader announces it again.
+  // The result of Save or Remove. The status element announces it. Opening the form clears it, so that a
+  // second "ADR linked." is a change too, and the screen reader announces it again.
   const [announcement, setAnnouncement] = useState("");
   // After Save, Remove or Cancel, the form goes away. The Change or Link ADR button gets the focus again.
   const focusButton = useRef(false);
