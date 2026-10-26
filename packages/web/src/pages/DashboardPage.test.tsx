@@ -116,10 +116,10 @@ describe("the primary checkout", () => {
   });
 
   it("warns with the commit and says that the count is unknown when the skip has no count", async () => {
-    const r = report({ status: "skipped", behind: null, reason: "fatal: unable to access" });
+    const r = report({ status: "skipped", behind: null, reason: "git fetch failed: fatal: unable to access" });
     renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
     expect(await status()).toHaveTextContent(
-      /^Checkout at abc1234, count behind origin\/main unknown: not updated: fatal: unable to access\.$/,
+      /^Checkout at abc1234, count behind origin\/main unknown: not updated: git fetch failed: fatal: unable to access\.$/,
     );
   });
 

@@ -142,9 +142,14 @@ describe("createCheckout", () => {
     expect(gitCalls().map((a) => a[0])).not.toContain("merge");
   });
 
-  it("skips with the error of git when the fetch or the fast-forward fails", async () => {
+  it("skips with the error of git when the fetch or the fast-forward fails, and says that the fetch failed", async () => {
     const fetch = setup({ fetch: Object.assign(new Error("exit 128"), { stderr: "fatal: unable to access" }) });
-    expect(await fetch.checkout.update()).toEqual({ status: "skipped", reason: "fatal: unable to access", commit: OLD, behind: null });
+    expect(await fetch.checkout.update()).toEqual({
+      status: "skipped",
+      reason: "git fetch failed: fatal: unable to access",
+      commit: OLD,
+      behind: null,
+    });
     const merge = setup({ merge: Object.assign(new Error("exit 1"), { stderr: "error: untracked file would be overwritten" }) });
     expect(await merge.checkout.update()).toMatchObject({ status: "skipped", reason: "error: untracked file would be overwritten" });
   });

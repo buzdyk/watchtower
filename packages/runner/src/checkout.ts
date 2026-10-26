@@ -85,7 +85,7 @@ export function createCheckout({
       if (await git(["status", "--porcelain", "--untracked-files=no"])) return await skip("the checkout has uncommitted changes");
       if (fetchError !== null) {
         if (await stackUp()) return await skip(STACK_UP);
-        return await skipped(fetchError, false);
+        return await skipped(`git fetch failed: ${fetchError}`, false);
       }
       const from = await git(["rev-parse", "HEAD"]);
       const to = await git(["rev-parse", `origin/${base}`]);
