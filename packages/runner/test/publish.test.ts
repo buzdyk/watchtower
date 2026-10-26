@@ -592,7 +592,7 @@ describe("publish of a draft", () => {
 });
 
 describe("changedIssues", () => {
-  it("takes the later of the member and the doc as the baseline", () => {
+  it("takes the later of the member and the doc as the baseline", async () => {
     const d = drafted({
       members: [
         { key: "WT-12", updatedAt: later },
@@ -601,14 +601,29 @@ describe("changedIssues", () => {
       docs: [draftDoc({ ref: "WT-12", linearUpdatedAt: read })],
     });
     const now = [issue({ key: "WT-12", updatedAt: later }), issue({ key: "WT-13", updatedAt: read })];
-    expect(changedIssues(d, now)).toEqual([]);
+    expect(await changedIssues(fakeLinear(), d, now)).toEqual([]);
   });
 
-  it("counts a child that left the epic as a change", () => {
+  it("counts a child that left the epic as a change", async () => {
     const d = drafted();
-    expect(changedIssues(d, [issue({ key: "WT-12", updatedAt: read }), issue({ key: "WT-13", updatedAt: read })])).toEqual([
+    expect(await changedIssues(fakeLinear(), d, [issue({ key: "WT-12", updatedAt: read }), issue({ key: "WT-13", updatedAt: read })])).toEqual([
       "WT-14",
     ]);
+  });
+
+  it("does not count an issue whose updatedAt moved with no edit in its history, such as for a comment", async () => {
+    const d = drafted({ members: [{ key: "WT-12", updatedAt: read }], docs: [] });
+    const linear = fakeLinear();
+    linear.editedSince.mockResolvedValue(false);
+    expect(await changedIssues(linear, d, [issue({ key: "WT-12", updatedAt: later })])).toEqual([]);
+    expect(linear.editedSince).toHaveBeenCalledWith("WT-12", read);
+  });
+
+  it("reads no history for an issue whose updatedAt did not move, or for a child that left the epic", async () => {
+    const d = drafted();
+    const linear = fakeLinear();
+    await changedIssues(linear, d, [issue({ key: "WT-12", updatedAt: read }), issue({ key: "WT-13", updatedAt: read })]);
+    expect(linear.editedSince).not.toHaveBeenCalled();
   });
 });
 
