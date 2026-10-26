@@ -505,6 +505,54 @@ describe("link an issue to a watch", () => {
   });
 });
 
+describe("set the PR of a watch", () => {
+  const pr = "https://github.com/buzdyk/watchtower/pull/9";
+
+  it("sets the PR and its time, and the watch gives it", async () => {
+    const { client } = setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    expect(watch).toMatchObject({ prUrl: null, prOpenedAt: null });
+
+    const set = await client.watches.setPr(watch.id, { prUrl: pr });
+    expect(set).toMatchObject({ id: watch.id, prUrl: pr });
+    expect(set.prOpenedAt).not.toBeNull();
+    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: pr, prOpenedAt: set.prOpenedAt });
+    expect((await client.inProgress.list())[0]).toMatchObject({ prUrl: pr });
+  });
+
+  it("keeps the time for the same PR again, and replaces the PR and its time for another", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-26T10:00:00.000Z"));
+    const { client } = setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    await client.watches.setPr(watch.id, { prUrl: pr });
+    vi.setSystemTime(new Date("2026-10-26T11:00:00.000Z"));
+    expect(await client.watches.setPr(watch.id, { prUrl: pr })).toMatchObject({ prOpenedAt: "2026-10-26T10:00:00.000Z" });
+    const other = "https://github.com/buzdyk/watchtower/pull/11";
+    expect(await client.watches.setPr(watch.id, { prUrl: other })).toMatchObject({
+      prUrl: other,
+      prOpenedAt: "2026-10-26T11:00:00.000Z",
+    });
+  });
+
+  it("sets the PR of a done watch, and the Done list gives it", async () => {
+    const { client } = setup();
+    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.done(watch.id);
+    await client.watches.setPr(watch.id, { prUrl: pr });
+    expect(await client.done.list()).toMatchObject([{ kind: "watch", watch: { id: watch.id, prUrl: pr } }]);
+  });
+
+  it("rejects a PR that is not a URL, and a watch that does not exist", async () => {
+    const { call, client } = setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const invalid = await call("POST", `/watches/${watch.id}/pr`, { prUrl: "not a url" });
+    expect(invalid.status).toBe(400);
+    expect((await call("POST", "/watches/nope/pr", { prUrl: pr })).status).toBe(404);
+  });
+});
+
 describe("start a run in a watch", () => {
   // A watch on WT-1 whose scoping run ended, with the issue in the status.
   async function scoped(status = "Todo") {

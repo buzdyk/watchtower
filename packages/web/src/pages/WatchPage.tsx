@@ -20,6 +20,7 @@ import { useClient, type WebClient } from "../client.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
 import { Markdown } from "../components/Markdown.tsx";
+import { PrLink } from "../components/PrLink.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling, type Polled } from "../usePolling.ts";
@@ -205,11 +206,19 @@ function WatchChat({ watchId }: { watchId: string }) {
       () => {},
     );
   };
+  // The PR of the watch shows in the header, not on its run cards.
+  const prUrl = state.data?.watch.prUrl ?? null;
   return (
     <section className="page" aria-labelledby="page-title">
       {/* A new header for each key, so the data of an old key does not show. */}
       {issue ? (
-        <IssueHeader key={issue} issue={issue} />
+        <IssueHeader key={issue} issue={issue}>
+          {prUrl && (
+            <p className="run-links">
+              <PrLink url={prUrl} />
+            </p>
+          )}
+        </IssueHeader>
       ) : (
         <header className="watch-header">
           <h1 id="page-title">Watch</h1>
@@ -218,6 +227,11 @@ function WatchChat({ watchId }: { watchId: string }) {
               <span>
                 Started <time dateTime={state.data.watch.createdAt}>{formatDate(state.data.watch.createdAt)}</time>
               </span>
+            </p>
+          )}
+          {prUrl && (
+            <p className="run-links">
+              <PrLink url={prUrl} />
             </p>
           )}
           {onLink && <LinkIssueForm onLink={onLink} />}
@@ -437,8 +451,9 @@ function DraftTab({ issue, onFailed }: { issue: string; onFailed: (failed: boole
 const isActive = (r: Run) =>
   r.status === "queued" || r.status === "running" || r.status === "waiting" || r.status === "interrupted";
 
-// The runs that work on the issue of the watch. A handoff run or a merge run works on the open PR of the
-// branch of the issue. A branch without an open PR fails the run, and the run card shows why.
+// The runs that work on the issue of the watch. A handoff run or a merge run works on the PR of the watch.
+// A branch with no open PR, or with an open PR that is not the PR of the watch, fails the run, and the run
+// card shows why.
 const ISSUE_RUNS = [
   // handoff: /handoff-pr on the PR (ADR 0009).
   { kind: "handoff", label: "Hand off", noun: "the handoff" },

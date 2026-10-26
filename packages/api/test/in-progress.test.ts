@@ -22,10 +22,11 @@ describe("in progress", () => {
     expect(rows[0]).toMatchObject({ issue: "WT-3", issueTitle: null, issueStatus: null });
   });
 
-  it("counts the runs, and gives the newest run with its heartbeat, and the newest pull request", async () => {
+  it("counts the runs, and gives the newest run with its heartbeat, and the pull request of the watch", async () => {
     const { client } = setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1" });
-    await client.runs.update(run.id, { status: "done", prUrl: "https://github.com/buzdyk/watchtower/pull/1" });
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.setPr(watch.id, { prUrl: "https://github.com/buzdyk/watchtower/pull/1" });
     const dev = await client.runs.create({ watchId: watch.id, kind: "implementation" });
     await client.runs.update(dev.id, { status: "running" });
     const beat = await client.runs.heartbeat(dev.id);

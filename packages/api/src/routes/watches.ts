@@ -7,6 +7,7 @@ import {
   CreateWatch,
   LinkWatch,
   SCOPED_STATUS,
+  SetWatchPr,
   StartWatchRun,
   Watch,
   isClosed,
@@ -158,6 +159,14 @@ function linkIssue(store: Store, id: string, issue: string): Watch {
   return store.update(watches).set({ issue }).where(eq(watches.id, watch.id)).returning().get();
 }
 
+// The PR of the watch. A new URL replaces the PR and its time. The same URL again writes nothing. A done watch
+// takes it too: the PR is a record of the watch, and starts no run.
+function setPr(store: Store, id: string, prUrl: string): Watch {
+  const watch = requireWatch(store, id);
+  if (watch.prUrl === prUrl) return watch;
+  return store.update(watches).set({ prUrl, prOpenedAt: now() }).where(eq(watches.id, watch.id)).returning().get();
+}
+
 export function watchRoutes(db: Db) {
   return new Hono()
     // Starts the watch and its first run in one transaction.
@@ -231,6 +240,11 @@ export function watchRoutes(db: Db) {
     .post("/:id/issue", async (c) => {
       const { issue } = await readBody(c, LinkWatch);
       const watch = db.transaction((tx) => linkIssue(tx, c.req.param("id"), issue));
+      return c.json(watch satisfies Watch);
+    })
+    .post("/:id/pr", async (c) => {
+      const { prUrl } = await readBody(c, SetWatchPr);
+      const watch = db.transaction((tx) => setPr(tx, c.req.param("id"), prUrl));
       return c.json(watch satisfies Watch);
     });
 }

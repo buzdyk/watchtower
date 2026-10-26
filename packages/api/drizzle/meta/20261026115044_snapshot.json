@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "4f3942b5-98e1-482c-b9ff-5122ce90fd09",
+  "id": "2619566b-05a1-4e9b-83bd-6cf832d8a4db",
   "prevId": "e7ac2889-1fb7-4066-9673-7f39f1c3fa4a",
   "tables": {
     "checkout_report": {
@@ -655,52 +655,6 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "issue_blockers": {
-      "name": "issue_blockers",
-      "columns": {
-        "issue": {
-          "name": "issue",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "blocker": {
-          "name": "blocker",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "closed_at": {
-          "name": "closed_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "issue_blockers_issue_blocker_pk": {
-          "columns": [
-            "issue",
-            "blocker"
-          ],
-          "name": "issue_blockers_issue_blocker_pk"
-        }
-      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
@@ -1853,6 +1807,20 @@
         },
         "done_at": {
           "name": "done_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "pr_url": {
+          "name": "pr_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "pr_opened_at": {
+          "name": "pr_opened_at",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

@@ -135,6 +135,9 @@ export const watches = sqliteTable(
     createdAt: text("created_at").notNull(),
     // Set when the user marks the watch done.
     doneAt: text("done_at"),
+    // The pull request of the watch, and when the watch got it.
+    prUrl: text("pr_url"),
+    prOpenedAt: text("pr_opened_at"),
   },
   (t) => [index("watches_issue_idx").on(t.issue)],
 );
@@ -153,6 +156,7 @@ export const runs = sqliteTable(
     status: text("status").$type<RunStatus>().notNull(),
     worktree: text("worktree"),
     branch: text("branch"),
+    // The PR that open_pr of the run opened. The watch holds the PR that the pages show.
     prUrl: text("pr_url"),
     // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
     // the run, and again when the run starts.

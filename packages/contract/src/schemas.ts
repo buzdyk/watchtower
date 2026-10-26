@@ -302,14 +302,18 @@ export const Watch = z.object({
   // When the user marked the watch done. Null while the watch is open. The run statuses do not set it.
   // A new question of a run of the watch sets it back to null.
   doneAt: Timestamp.nullable(),
+  // The pull request of the watch, and the PR that a handoff or merge run works on. Null until the watch has a PR.
+  prUrl: z.string().url().nullable(),
+  // When the watch got its PR. Null while the watch has no PR.
+  prOpenedAt: Timestamp.nullable(),
 });
 
 // --- Runs --------------------------------------------------------------------
 
 // A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
-// handoff: /handoff-pr on the open PR of the branch of the issue (ADR 0009).
-// merge: merges the base into the open PR of the branch of the issue, and pushes it (ADR 0013).
+// handoff: /handoff-pr on the PR of the watch, which must be the open PR of the branch of the issue (ADR 0009).
+// merge: merges the base into the PR of the watch, and pushes it (ADR 0013).
 export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge"]);
 // The kinds that the web app, the CLI and the runner start.
 export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge"]);
@@ -367,7 +371,8 @@ export const Run = z.object({
   status: RunStatus,
   worktree: z.string().nullable(),
   branch: z.string().nullable(),
-  // The PR that the run opened. In a handoff run: the PR that the run works on, set when the run starts.
+  // The PR that open_pr of the run opened. Null for a run that opened none. The watch holds the PR that the
+  // pages show and that a handoff or merge run works on.
   prUrl: z.string().url().nullable(),
   // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
   // the run, and again when the run starts.
@@ -422,6 +427,9 @@ export const SCOPED_STATUS = "Todo";
 
 // The body of POST /watches/:id/issue: the Linear issue of a watch that started without one.
 export const LinkWatch = z.object({ issue: IssueKey });
+
+// The body of POST /watches/:id/pr: the pull request of the watch. It replaces the PR that the watch had.
+export const SetWatchPr = z.object({ prUrl: z.string().url() });
 
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
@@ -620,8 +628,6 @@ export const InProgressWatch = Watch.extend({
   runCount: z.number().int().nonnegative(),
   // The newest run. Null for a watch with no run.
   latestRun: Run.nullable(),
-  // The pull request of the newest run that has one.
-  prUrl: z.string().url().nullable(),
   // The open questions of the runs of the watch.
   openQuestions: z.number().int().nonnegative(),
   unfiledExtractions: z.number().int().nonnegative(),
@@ -954,6 +960,7 @@ export type WakeupReason = z.infer<typeof WakeupReason>;
 export type Watch = z.infer<typeof Watch>;
 export type CreateWatch = z.input<typeof CreateWatch>;
 export type LinkWatch = z.input<typeof LinkWatch>;
+export type SetWatchPr = z.input<typeof SetWatchPr>;
 export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
 export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type StartedWatch = z.infer<typeof StartedWatch>;

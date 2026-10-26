@@ -98,6 +98,14 @@ export function prNumber(url: string): number {
   return Number(found);
 }
 
+// True when the two URLs name the same PR. The branch is in one repo, so the number names its PR: a rename
+// or a move of the repo changes the URL that gh gives, not the number.
+// A URL with no PR number names no PR but itself.
+export function samePr(a: string, b: string): boolean {
+  const number = (url: string) => /\/pull\/(\d+)/.exec(url)?.[1];
+  return a === b || (number(a) !== undefined && number(a) === number(b));
+}
+
 // Adds the run prompt (message) after the issue prompt, as the first user message.
 export function withUserMessage(prompt: string, message: string): string {
   if (!message.trim()) return prompt;

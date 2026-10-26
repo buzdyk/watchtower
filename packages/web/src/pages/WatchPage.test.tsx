@@ -1194,6 +1194,34 @@ describe("watch header", () => {
   // The Linear status line by its visible text. The hidden label splits the text into more than one element.
   const status = () => screen.queryByText((_, el) => el?.tagName === "P" && /^Linear status /.test(el.textContent ?? ""));
 
+  it("shows the PR of the watch as its number, and the run cards show no PR", async () => {
+    const pr = "https://github.com/buzdyk/watchtower/pull/9";
+    renderApp(
+      fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done", prUrl: pr })), prUrl: pr, prOpenedAt: started.createdAt }) }),
+      "/watches/w1",
+    );
+    const link = await screen.findByRole("link", { name: "Pull request #9" });
+    expect(link).toHaveTextContent(/^#9$/);
+    expect(link).toHaveAttribute("href", pr);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link.closest("header")).not.toBeNull();
+    const card = screen.getByRole("article", { name: "WT-12 handoff" });
+    expect(within(card).queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
+  });
+
+  it("shows the PR of a watch without an issue", async () => {
+    const pr = "https://github.com/buzdyk/watchtower/pull/9";
+    renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(started), issue: null, prUrl: pr }) }), "/watches/w1");
+    const link = await screen.findByRole("link", { name: "Pull request #9" });
+    expect(link.closest("header")).not.toBeNull();
+  });
+
+  it("shows no PR link when the watch has no PR", async () => {
+    renderApp(fakeClient({ getWatch: async () => withRuns(started) }), "/watches/w1");
+    await screen.findByRole("heading", { level: 1, name: "WT-12" });
+    expect(screen.queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
+  });
+
   it("shows the key, the title and the Linear status of the issue", async () => {
     const client = fakeClient({
       getWatch: async () => withRuns(started),
@@ -1981,7 +2009,7 @@ describe("start dev run", () => {
 describe("merge main", () => {
   const mergeMain = () => screen.getByRole("button", { name: /^Merge main/ });
   const handOff = () => screen.getByRole("button", { name: /^Hand off/ });
-  const ended = run({ kind: "implementation", status: "done", prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
+  const ended = run({ kind: "implementation", status: "done" });
 
   it("starts a merge run in the watch, and disables the run buttons while the run is queued", async () => {
     const user = userEvent.setup();
@@ -2033,7 +2061,7 @@ describe("merge main", () => {
 
 describe("hand off", () => {
   const handOff = () => screen.getByRole("button", { name: /^Hand off/ });
-  const ended = run({ kind: "implementation", status: "done", prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
+  const ended = run({ kind: "implementation", status: "done" });
 
   it("starts a handoff run in the watch, and disables the button while the run is queued", async () => {
     const user = userEvent.setup();

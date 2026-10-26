@@ -119,6 +119,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // issue store has no row for the key. 409 when the watch is done or has another issue, or when the
       // issue is closed or has a watch that is not done or an active run.
       link: (watchId: string, input: s.LinkWatch) => call("POST", `/watches/${id(watchId)}/issue`, s.Watch, input),
+      // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt. The same URL again keeps
+      // prOpenedAt.
+      setPr: (watchId: string, input: s.SetWatchPr) => call("POST", `/watches/${id(watchId)}/pr`, s.Watch, input),
       // A new run in the watch. 409 when the watch is done or has an active run, and for an implementation
       // run when the watch has no issue or its issue is not in Todo: it has not passed scoping.
       startRun: (watchId: string, input: s.StartWatchRun) =>

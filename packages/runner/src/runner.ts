@@ -38,6 +38,7 @@ import {
   mergePrompt,
   prNumber,
   resumePrompt,
+  samePr,
   systemAppend,
   watchScopingPrompt,
   withUserMessage,
@@ -109,7 +110,7 @@ export type StartInput = {
   // A scoping run has no worktree and no branch.
   branch: string | null;
   worktree: string | null;
-  // The open PR that a handoff run works on.
+  // The open PR of the branch that a handoff or merge run works on. The start checked that it is the PR of the watch.
   prUrl?: string;
   // The commit of origin/<base> that a merge run merges.
   baseSha?: string;
@@ -117,6 +118,10 @@ export type StartInput = {
   // then its children.
   epic?: EpicMember[];
 };
+
+// A run as the runner works on it. A handoff or merge run that the runner just started has the PR that the
+// start checked. A resumed run has none: the turn checks the PR of the watch again.
+type Working = Run & { checkedPr?: string };
 
 // interrupted: the runner stopped before the turn ended. A runner-restarted wakeup resumes the run.
 export type Outcome = "done" | "waiting" | "interrupted" | "failed";
@@ -237,7 +242,8 @@ export function createRunner({
   // The branch of each issue that the merge check took from Linear. The branch of an issue does not change.
   const mergeBranches = new Map<string, string>();
   // The commits of origin/<branch> and origin/<prBase> of each issue whose branch had no open PR at the
-  // last check. GitHub gets no new question until one of the two commits moves.
+  // last check, or an open PR that is not the PR of the watch. GitHub gets no new question, and the log no
+  // new line, until one of the two commits moves.
   const noOpenPr = new Map<string, string>();
   // The fetches of the runner and the updates and checks of the checkout run one at a time, in one queue: the
   // worktrees share the refs of the repo, and two fetches at a time can fail on a ref lock.
@@ -251,10 +257,10 @@ export function createRunner({
     { kind, prompt, cwd, branch, worktree, prUrl, baseSha, epic }: StartInput,
   ): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
-      const set = { ...(prUrl ? { prUrl } : {}), ...(baseSha ? { baseSha } : {}) };
+      const set = baseSha ? { baseSha } : {};
       await client.runs.update(claimed.id, { worktree, branch, ...set });
       await client.runs.heartbeat(claimed.id);
-      const r: Run = { ...claimed, kind, worktree, branch, ...set };
+      const r: Working = { ...claimed, kind, worktree, branch, ...set, ...(prUrl ? { checkedPr: prUrl } : {}) };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
       return run(r, prompt, cwd);
     });
@@ -275,21 +281,18 @@ export function createRunner({
       }
       const issue = await linear.getIssue(r.issue);
       if (r.kind === "handoff") {
-        // The run works on the open PR of the branch, in the worktree of the issue. The issue stays in
-        // its status.
+        // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
         const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
-        const prUrl = await github.findOpenPr({ cwd, branch: issue.branch });
-        if (!prUrl) throw new Error(`${issue.branch} has no open PR.`);
+        const prUrl = await watchPr(r.watchId, cwd, issue.branch);
         const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
         await startRun(r, { kind: "handoff", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl });
         return;
       }
       if (r.kind === "merge") {
-        // The run merges the base into the open PR of the branch, in the worktree of the issue (ADR 0013).
+        // The run merges the base into the PR of the watch, in the worktree of the issue (ADR 0013).
         // The agent has no token, so the runner fetches the base for it. The issue stays in its status.
         const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
-        const prUrl = await github.findOpenPr({ cwd, branch: issue.branch });
-        if (!prUrl) throw new Error(`${issue.branch} has no open PR.`);
+        const prUrl = await watchPr(r.watchId, cwd, issue.branch);
         await fetchOrigin(cwd);
         // The runner queues no second merge run on this commit.
         const baseSha = (await github.head({ cwd, ref: `origin/${prBase}` })) ?? undefined;
@@ -437,7 +440,7 @@ export function createRunner({
     if (r.kind !== "implementation" && r.kind !== "handoff" && r.kind !== "merge") return undefined;
     if (!r.branch || !r.worktree) return undefined;
     return {
-      run: { id: r.id, branch: r.branch, worktree: r.worktree },
+      run: { id: r.id, watchId: r.watchId, branch: r.branch, worktree: r.worktree },
       linear,
       github,
       base: prBase,
@@ -664,7 +667,7 @@ export function createRunner({
   // A turn of the agent, then the run ends done or failed, or waits. A run that asked a question is
   // waiting already: the API set it.
   async function run(
-    r: Run,
+    r: Working,
     prompt: string,
     cwd: string,
     resumeId?: string | null,
@@ -692,7 +695,7 @@ export function createRunner({
   }
 
   async function turn(
-    r: Run,
+    r: Working,
     prompt: string,
     cwd: string,
     resumeId?: string | null,
@@ -709,7 +712,8 @@ export function createRunner({
     const scoping = r.kind === "scoping";
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013).
     const onPr = r.kind === "handoff" || r.kind === "merge";
-    const handoff = onPr && r.prUrl ? { prUrl: r.prUrl, pr: prNumber(r.prUrl), merge: r.kind === "merge" } : undefined;
+    const pr = onPr ? await runPr(r, cwd) : undefined;
+    const handoff = pr && "url" in pr ? { prUrl: pr.url, pr: prNumber(pr.url), merge: r.kind === "merge" } : undefined;
     const abortController = new AbortController();
     controllers.add(abortController);
     const stopAfterQuestion: HookCallback = async () =>
@@ -749,7 +753,7 @@ export function createRunner({
 
     let sdkSessionId = r.sdkSessionId;
     let error: string | null = null;
-    // True when the agent did not start: the handoff run has no open PR.
+    // True when the agent did not start: the handoff or merge run has no PR to work on.
     let notStarted = false;
     // A turn in the primary checkout waits for an update that runs, and no update starts during the turn.
     const inCheckout = cwd === worktrees.root;
@@ -758,13 +762,10 @@ export function createRunner({
     let stopped = false;
     try {
       if (inCheckout) await updating;
-      if (onPr) {
-        const missing = await handoffPrMissing(r, cwd, Boolean(resumeId));
-        if (missing) {
-          // The agent does not start. The ack ends the wakeup, so the run does not resume again.
-          await onStart?.();
-          throw new TurnError(missing);
-        }
+      if (pr && "error" in pr) {
+        // The agent does not start. The ack ends the wakeup, so the run does not resume again.
+        await onStart?.();
+        throw new TurnError(pr.error);
       }
       // A handoff run and a merge run write to their worktree as an implementation run does.
       const implementing = r.kind === "implementation" || onPr;
@@ -912,20 +913,32 @@ export function createRunner({
     );
   }
 
-  // Null when the handoff run can start its agent: it has a PR, and on a resume the PR is still the open
-  // PR of the branch. Else the reason that the run fails.
-  async function handoffPrMissing(r: Run, cwd: string, resuming: boolean): Promise<string | null> {
-    if (!r.prUrl || !r.branch) return "A handoff run has no PR.";
-    if (!resuming) return null;
-    let open: string | null;
-    try {
-      open = await github.findOpenPr({ cwd, branch: r.branch });
-    } catch (err) {
-      return message(err);
+  // The open PR of the branch, when it is the PR of the watch. A watch with no PR takes the open PR of the
+  // branch, for example a PR that a user opened. Throws when the branch has no open PR, or another one.
+  // After a rename or a move of the repo, gh gives the PR a new URL. The run works on that URL, and the watch
+  // keeps its URL and the time of the open: GitHub redirects the old URL.
+  async function watchPr(watchId: string, cwd: string, branch: string): Promise<string> {
+    const open = await github.findOpenPr({ cwd, branch });
+    if (!open) throw new Error(`${branch} has no open PR.`);
+    const { prUrl } = await client.watches.get(watchId);
+    if (!prUrl) {
+      await client.watches.setPr(watchId, { prUrl: open });
+      return open;
     }
-    if (!open) return `${r.branch} has no open PR.`;
-    if (open !== r.prUrl) return `The open PR of ${r.branch} changed from ${r.prUrl} to ${open}. Start a new handoff run.`;
-    return null;
+    if (!samePr(open, prUrl)) throw new Error(`The open PR of ${branch} changed from ${prUrl} to ${open}.`);
+    return open;
+  }
+
+  // The PR that a handoff or merge run works on in this turn: the PR that the start checked, or on a resume
+  // the PR of the watch, checked again. Else the reason that the run fails.
+  async function runPr(r: Working, cwd: string): Promise<{ url: string } | { error: string }> {
+    if (r.checkedPr) return { url: r.checkedPr };
+    if (!r.branch) return { error: `A ${r.kind} run has no branch.` };
+    try {
+      return { url: await watchPr(r.watchId, cwd, r.branch) };
+    } catch (err) {
+      return { error: message(err) };
+    }
   }
 
   // Null when the run has a PR. Else the error of the last open_pr call, or that the agent ended without a PR.
@@ -1177,8 +1190,8 @@ export function createRunner({
     return queueing;
   }
 
-  // A watch gets a merge run when it is not done, has an issue, has no active run, and the open PR of its
-  // branch is behind origin/<prBase>. No merge run of the watch may have the commit of origin/<prBase>
+  // A watch gets a merge run when it is not done, has an issue, has no active run, and its PR is the open PR
+  // of its branch and is behind origin/<prBase>. No merge run of the watch may have the commit of origin/<prBase>
   // already: a failed merge run does not run again until the base moves. A watch with an active run gets
   // its merge run on a later check, after the run ends.
   async function checkMerges(): Promise<void> {
@@ -1225,7 +1238,10 @@ export function createRunner({
     if (noOpenPr.get(issue) === commits) return false;
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
-    if (!(await github.findOpenPr({ cwd: root, branch }))) {
+    // A merge run works on the PR of the watch. Another open PR of the branch fails the run at its start.
+    const open = await github.findOpenPr({ cwd: root, branch });
+    if (!open || !w.prUrl || !samePr(open, w.prUrl)) {
+      if (open) log(`merge check ${issue}: the open PR of ${branch} is ${open}, not the PR of the watch ${w.prUrl}`);
       noOpenPr.set(issue, commits);
       return false;
     }
