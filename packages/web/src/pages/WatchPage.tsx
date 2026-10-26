@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Link, Navigate, useParams } from "react-router";
 import {
   ApiRequestError,
@@ -15,6 +16,7 @@ import {
 } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
+import { IssueLink } from "../components/IssueLink.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling, type Polled } from "../usePolling.ts";
@@ -143,6 +145,13 @@ function WatchChat({ watchId }: { watchId: string }) {
     setTab(next);
     document.getElementById(`${id}-${next}-tab`)?.focus();
   };
+  // The Chat panel shows before the focus moves, because a hidden element cannot take the focus.
+  const showQuestion = (questionId: string) => {
+    flushSync(() => setTab("chat"));
+    document.getElementById(`${id}-question-${questionId}`)?.focus();
+  };
+  const openQuestion =
+    state.data?.entries.find((e) => e.kind === "question" && e.question.status === "open") ?? null;
   // Left and right arrows move between the tabs, and wrap at the ends.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -179,23 +188,30 @@ function WatchChat({ watchId }: { watchId: string }) {
   };
   return (
     <section className="page" aria-labelledby="page-title">
-      <h1 id="page-title">{state.data?.watch.issue ? `${state.data.watch.issue} watch` : "Watch"}</h1>
-      {state.data && (
-        <ul className="stack run-intro" aria-label="Runs">
-          {state.data.watch.runs.map((r) => (
-            <li key={r.id}>
-              <RunCard run={r} chatLink={false} />
-            </li>
-          ))}
-        </ul>
+      {issue ? (
+        <IssueHeader issue={issue} />
+      ) : (
+        <header className="watch-header">
+          <h1 id="page-title">Watch</h1>
+          {state.data && (
+            <p className="card-meta">
+              <span>
+                Started <time dateTime={state.data.watch.createdAt}>{formatDate(state.data.watch.createdAt)}</time>
+              </span>
+            </p>
+          )}
+        </header>
       )}
+      {state.data && <RunList runs={state.data.watch.runs} />}
       {state.data && (
         <HandOff watch={state.data.watch} onStarted={handedOff} />
       )}
       {state.data && (
         <MarkDone
           watch={state.data.watch}
-          openQuestion={state.data.entries.some((e) => e.kind === "question" && e.question.status === "open")}
+          openQuestion={openQuestion?.kind === "question" ? openQuestion.question.id : null}
+          questionLink={(questionId) => `#${id}-question-${questionId}`}
+          onShowQuestion={showQuestion}
           extractions={extractions.data ?? null}
           extractionsFailed={Boolean(extractions.error)}
           extractionsTab={`#${id}-extractions`}
@@ -228,6 +244,7 @@ function WatchChat({ watchId }: { watchId: string }) {
         {state.data && <FactsNote chat={state.data} />}
         {state.data && (
           <ChatLog
+            idPrefix={id}
             entries={state.data.entries}
             facts={state.data.facts}
             focusId={focusId}
@@ -261,6 +278,64 @@ function WatchChat({ watchId }: { watchId: string }) {
         </div>
       )}
     </section>
+  );
+}
+
+// The key, the title and the Linear status of the issue. An issue that is not synced (404) shows only
+// the key. Mounted once the issue of the watch is known. A failed load keeps the last issue.
+function IssueHeader({ issue }: { issue: string }) {
+  const client = useClient();
+  const { data } = usePolling(() => client.issues.get(issue), REFRESH_MS);
+  return (
+    <header className="watch-header">
+      <h1 id="page-title">
+        <IssueLink issue={issue} />
+        {data && <> {data.title}</>}
+      </h1>
+      {data && (
+        <p className="card-meta">
+          <span className="badge">
+            <span className="visually-hidden">Linear status </span>
+            {data.status}
+          </span>
+        </p>
+      )}
+    </header>
+  );
+}
+
+// The card of the latest run. The earlier runs, oldest first, show after a click, so that they do not
+// push the chat down.
+function RunList({ runs }: { runs: Run[] }) {
+  const id = useId();
+  const [expanded, setExpanded] = useState(false);
+  const latest = runs.at(-1);
+  if (!latest) return null;
+  const earlier = runs.slice(0, -1);
+  return (
+    <div className="run-intro">
+      <RunCard run={latest} chatLink={false} />
+      {earlier.length > 0 && (
+        <>
+          <button
+            type="button"
+            className="link-button"
+            aria-expanded={expanded}
+            aria-controls={`${id}-earlier`}
+            onClick={() => setExpanded((open) => !open)}
+          >
+            {plural(earlier.length, "earlier run", "earlier runs")}
+          </button>
+          <ul id={`${id}-earlier`} className="stack" aria-label="Earlier runs" hidden={!expanded}>
+            {earlier.map((r) => (
+              <li key={r.id}>
+                <RunCard run={r} chatLink={false} />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -331,8 +406,10 @@ function HandOff({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: 
 
 type MarkDoneProps = {
   watch: WatchWithRuns;
-  // True while a run of the watch has an open question.
-  openQuestion: boolean;
+  // The ID of the first open question of the runs of the watch. Null when no question is open.
+  openQuestion: string | null;
+  questionLink: (questionId: string) => string;
+  onShowQuestion: (questionId: string) => void;
   // Null until the extractions load.
   extractions: Extraction[] | null;
   // True when the extractions did not load.
@@ -345,14 +422,21 @@ type MarkDoneProps = {
 
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
 
+// "a", "a and b", "a, b and c".
+const list = (items: string[]) =>
+  items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+
 // The user ends the watch. The button is disabled while a run of the watch is queued, running or waiting, while
 // a question is open, while a message waits for the agent, while an extraction is unfiled, and until the
-// extractions load. The page tells why.
+// extractions load. One line next to the button tells why, with a link to the open question or to the
+// Extractions tab.
 // Mark done asks the user to confirm. A done watch shows when it was done, and Resume, which opens the
 // watch again for more work.
 function MarkDone({
   watch,
   openQuestion,
+  questionLink,
+  onShowQuestion,
   extractions,
   extractionsFailed,
   extractionsTab,
@@ -366,12 +450,13 @@ function MarkDone({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The element that gets the focus after the next render: the Confirm button, the Mark done button,
-  // the first reason, or the done line.
+  // the reasons, or the done line.
   const focusNext = useRef<"confirm" | "button" | "reason" | "done" | null>(null);
   const confirmGroup = useRef<HTMLDivElement>(null);
   const confirmButton = useRef<HTMLButtonElement>(null);
   const markButton = useRef<HTMLButtonElement>(null);
   const doneLine = useRef<HTMLParagraphElement>(null);
+  const reasonsLine = useRef<HTMLParagraphElement>(null);
 
   const running = watch.runs.some(isActive);
   // The latest run did not start, so a new run reads the message that waits. Null when the page cannot
@@ -390,6 +475,16 @@ function MarkDone({
     (toFile > 0 || filing > 0) && "extractions",
   ].filter((r): r is string => Boolean(r));
   const blocked = reasons.length > 0;
+  // What Mark done waits for, in the order of the reasons.
+  const waits = [
+    running && "a run to end",
+    openQuestion && "an answer to the open question",
+    watch.messageWaits && (watch.latestRunUnstarted ? "a new run to read the message" : "the reply to the message"),
+    loadFailed && "the extractions to load",
+    toFile > 0 && `${plural(toFile, "unfiled extraction", "unfiled extractions")} to be filed or dropped`,
+    filing > 0 && `the runner to file ${plural(filing, "extraction", "extractions")}`,
+  ].filter((w): w is string => Boolean(w));
+  const cannotStart = watch.messageWaits && watch.latestRunUnstarted && !running && !again && Boolean(latest?.kind);
   const disabled = sending || blocked || extractions === null;
   // The reasons change when a run ends or an extraction is filed. The error of the last Mark done is
   // then old, so it goes away.
@@ -399,7 +494,7 @@ function MarkDone({
   }, [reasonKey]);
   // A Confirm button that is shown while the button is disabled would send a request that fails.
   // When the group closes with the focus in it, or the button is disabled with the focus on it, the
-  // first reason gets the focus. The disabled button cannot keep the focus. A layout effect, so it
+  // reasons get the focus. The disabled button cannot keep the focus. A layout effect, so it
   // runs before the effect below that moves the focus.
   useLayoutEffect(() => {
     if (!disabled || sending) return;
@@ -419,7 +514,7 @@ function MarkDone({
     focusNext.current = null;
     if (target === "confirm") confirmButton.current?.focus();
     if (target === "button") markButton.current?.focus();
-    if (target === "reason" && reasons[0]) document.getElementById(`${id}-${reasons[0]}`)?.focus();
+    if (target === "reason") reasonsLine.current?.focus();
     if (target === "done") doneLine.current?.focus();
   });
 
@@ -482,22 +577,38 @@ function MarkDone({
 
   return (
     <div className="watch-end">
-      {running && (
-        <p id={`${id}-run`} className="watch-blocked" tabIndex={-1}>
-          A run of the watch is queued, running or waiting. Mark done waits for the run to end.
-        </p>
-      )}
-      {openQuestion && (
-        <p id={`${id}-question`} className="watch-blocked" tabIndex={-1}>
-          An open question waits for an answer. Answer it before you mark the watch done.
-        </p>
-      )}
-      {watch.messageWaits && (
-        <p id={`${id}-message`} className="watch-blocked" tabIndex={-1}>
-          {watch.latestRunUnstarted
-            ? "A message waits for a new run. Mark done waits for a run to read it."
-            : "A message waits for the agent. Mark done waits for the reply."}
-          {watch.latestRunUnstarted && !running && !again && latest?.kind && ` This page cannot start a ${latest.kind} run again.`}
+      {blocked && (
+        <p ref={reasonsLine} id={`${id}-reasons`} className="watch-blocked" tabIndex={-1}>
+          Mark done waits for {list(waits)}.
+          {cannotStart && ` This page cannot start a ${latest?.kind} run again.`}
+          {openQuestion && (
+            <>
+              {" "}
+              <a
+                href={questionLink(openQuestion)}
+                onClick={(event) => {
+                  event.preventDefault();
+                  onShowQuestion(openQuestion);
+                }}
+              >
+                Open the question
+              </a>
+            </>
+          )}
+          {(toFile > 0 || filing > 0) && (
+            <>
+              {" "}
+              <a
+                href={extractionsTab}
+                onClick={(event) => {
+                  event.preventDefault();
+                  onShowExtractions();
+                }}
+              >
+                Open the Extractions tab
+              </a>
+            </>
+          )}
         </p>
       )}
       {again && (
@@ -505,41 +616,11 @@ function MarkDone({
           watch={watch}
           kind={again}
           onStarted={(run) => {
-            // The button goes away when the run shows, so the first reason gets the focus.
+            // The button goes away when the run shows, so the reasons get the focus.
             focusNext.current = "reason";
             onStarted(run);
           }}
         />
-      )}
-      {loadFailed && (
-        <p id={`${id}-load`} className="watch-blocked" tabIndex={-1}>
-          Could not load the extractions. Mark done waits for them.
-        </p>
-      )}
-      {(toFile > 0 || filing > 0) && (
-        <p id={`${id}-extractions`} className="watch-blocked" tabIndex={-1}>
-          {toFile > 0 && (
-            <>
-              {plural(toFile, "unfiled extraction", "unfiled extractions")}. File or drop{" "}
-              {toFile === 1 ? "it" : "them"} before you mark the watch done.{" "}
-            </>
-          )}
-          {filing > 0 && (
-            <>
-              {plural(filing, "extraction waits", "extractions wait")} for the runner to file{" "}
-              {filing === 1 ? "it" : "them"}. Mark done waits for the runner.{" "}
-            </>
-          )}
-          <a
-            href={extractionsTab}
-            onClick={(event) => {
-              event.preventDefault();
-              onShowExtractions();
-            }}
-          >
-            Open the Extractions tab
-          </a>
-        </p>
       )}
       {confirming ? (
         <div ref={confirmGroup} className="watch-confirm" role="group" aria-labelledby={`${id}-confirm`}>
@@ -557,7 +638,7 @@ function MarkDone({
           type="button"
           className="primary"
           disabled={disabled}
-          aria-describedby={blocked ? reasons.map((r) => `${id}-${r}`).join(" ") : undefined}
+          aria-describedby={blocked ? `${id}-reasons` : undefined}
           onClick={ask}
         >
           Mark done
@@ -626,6 +707,8 @@ function LoadState({ state: { data, error, loading } }: { state: Pick<Polled<unk
 }
 
 type ChatLogProps = {
+  // The prefix of the IDs of the open questions, so that the Mark done line links to them.
+  idPrefix: string;
   entries: Entry[];
   facts: PickFacts | null;
   focusId: string | null;
@@ -633,7 +716,7 @@ type ChatLogProps = {
   onStarted: (watch: Watch) => void;
 };
 
-function ChatLog({ entries, facts, focusId, onAnswered, onStarted }: ChatLogProps) {
+function ChatLog({ idPrefix, entries, facts, focusId, onAnswered, onStarted }: ChatLogProps) {
   return (
     <div role="log" aria-label="Chat">
       {entries.length === 0 ? (
@@ -641,7 +724,12 @@ function ChatLog({ entries, facts, focusId, onAnswered, onStarted }: ChatLogProp
       ) : (
         <ol className="stack chat">
           {groupSubagents(entries).map((e) => (
-            <li key={e.kind === "subagent" ? `subagent-${e.subagent.id}` : entryKey(e)}>
+            <li
+              key={e.kind === "subagent" ? `subagent-${e.subagent.id}` : entryKey(e)}
+              {...(e.kind === "question" && e.question.status === "open"
+                ? { id: `${idPrefix}-question-${e.question.id}`, tabIndex: -1 }
+                : {})}
+            >
               {e.kind === "subagent" ? (
                 <SubagentMessages group={e} />
               ) : e.kind === "prompt" ? (

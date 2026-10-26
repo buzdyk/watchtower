@@ -61,7 +61,7 @@ describe("start form", () => {
     await user.click(start());
 
     expect(client.watches.create).toHaveBeenCalledWith({ prompt: "", issue: "WT-40" });
-    expect(await screen.findByRole("heading", { name: "WT-40 watch" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "WT-40" })).toBeInTheDocument();
   });
 
   it("starts a watch on an issue with a prompt", async () => {
@@ -179,7 +179,7 @@ describe("in progress list", () => {
     const link = within(withIssue).getByRole("link", { name: "WT-1: Sync the issues" });
     expect(link).toHaveAttribute("href", "/watches/w1");
     await user.click(link);
-    expect(await screen.findByRole("heading", { name: "WT-1 watch" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "WT-1" })).toBeInTheDocument();
   });
 
   it("shows the newest run with its heartbeat, the run count and the pull request", async () => {

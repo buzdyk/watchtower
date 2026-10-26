@@ -114,7 +114,7 @@ describe("events", () => {
     const link = await screen.findByRole("link", { name: "Answer in the chat" });
     expect(link).toHaveAttribute("href", "/watches/w1");
     await user.click(link);
-    expect(await screen.findByRole("heading", { name: "WT-12 watch" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "WT-12" })).toBeInTheDocument();
     expect(client.watches.get).toHaveBeenCalledWith("w1");
   });
 

@@ -129,6 +129,18 @@ describe("issues", () => {
     expect(await client.issues.cursor()).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["NS-2", "WT-9"] });
   });
 
+  it("gives one synced issue by its key", async () => {
+    const { client } = setup();
+    const [stored] = await client.issues.upsert([issueInput({ key: "WT-7", title: "The header" })]);
+    expect(await client.issues.get("WT-7")).toEqual(stored);
+  });
+
+  it("answers 404 for a key with no row, and 400 for a key that is not valid", async () => {
+    const { call } = setup();
+    expect((await call("GET", "/issues/WT-404")).status).toBe(404);
+    expect((await call("GET", "/issues/not-a-key")).status).toBe(400);
+  });
+
   it("rejects an issue of another team", async () => {
     const { call } = setup();
     const res = await call("PUT", "/issues", [{ ...issueInput(), key: "XX-1", team: "XX" }]);
