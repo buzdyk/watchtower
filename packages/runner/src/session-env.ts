@@ -36,3 +36,13 @@ export function masked(text: string, env: NodeJS.ProcessEnv): string {
   }
   return out;
 }
+
+// Applies the mask to each string in the value, also in nested arrays and objects.
+export function maskStrings(value: unknown, mask: (text: string) => string): any {
+  if (typeof value === "string") return mask(value);
+  if (Array.isArray(value)) return value.map((v) => maskStrings(v, mask));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskStrings(v, mask)]));
+  }
+  return value;
+}
