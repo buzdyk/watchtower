@@ -17,6 +17,7 @@ import {
   type WatchWithRuns,
 } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
+import { DiskHold } from "../components/DiskHold.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
 import { Markdown } from "../components/Markdown.tsx";
@@ -267,6 +268,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           onStarted={runStarted}
         />
       )}
+      <DiskHold done={Boolean(state.data?.watch.doneAt)} />
       <div className="tabs" role="tablist" aria-label="Watch" onKeyDown={onKeyDown}>
         {tabs.map((t) => (
           <button

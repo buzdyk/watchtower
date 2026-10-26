@@ -8,6 +8,7 @@ import { ClientProvider } from "../client.tsx";
 import { activity, draft, draftDoc, extraction, issue, message, question, run, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
+import { REFRESH_MS } from "../usePolling.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -771,7 +772,7 @@ describe("watch extractions", () => {
     await user.click(screen.getByRole("button", { name: "Drop" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("extraction is already filed");
     expect(screen.getByRole("button", { name: "Drop" })).toBeEnabled();
-    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    expect(within(screen.getByRole("article", { name: "Retry the Linear sync" })).getByRole("status")).toBeEmptyDOMElement();
   });
 
   it("moves between the tabs with the arrow keys", async () => {
@@ -2379,5 +2380,80 @@ describe("link an issue to the watch", () => {
     renderApp(fakeClient({ getWatch: async () => unlinked({ doneAt: "2026-10-20T11:00:00.000Z" }) }), "/watches/w1");
     await screen.findByRole("log", { name: "Chat" });
     expect(screen.queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
+  });
+});
+
+describe("the disk hold on the watch page", () => {
+  const GIB = 1024 ** 3;
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const disks = [
+    { path: "/var/lib/docker", free: GIB, size: 100 * GIB, error: null },
+    { path: "/", free: 2 * GIB, size: 100 * GIB, error: null },
+  ];
+  const held = (over: { held?: boolean; reportedAt?: string } = {}) => ({
+    report: { minFree: 5 * GIB, disks, held: true, reportedAt: ago(60_000), ...over },
+  });
+  const hold = () => screen.queryByText(/The disk is low/);
+  const page = async (more: Parameters<typeof fakeClient>[0]) => {
+    renderApp(fakeClient({ getWatch: async () => withRuns(started), ofRun: async () => [], ...more }), "/watches/w1");
+    await screen.findByRole("log", { name: "Chat" });
+  };
+
+  it("names the low disks and the limit, says that the runs wait, and links to the Dashboard", async () => {
+    await page({ disk: async () => held() });
+    const line = (await screen.findByText(/The disk is low/)).closest("p")!;
+    expect(line).toHaveTextContent(
+      "The disk is low: /var/lib/docker and / have less than 5.0 GiB free. No run starts or resumes, so a sent message or an answer waits until the disk has space. See the Dashboard.",
+    );
+    expect(line.closest("[role=status]")).not.toBeNull();
+    expect(within(line).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/");
+  });
+
+  it("shows no line when the runner does not hold the runs", async () => {
+    const disk = vi.fn(async () => held({ held: false }));
+    await page({ disk });
+    await waitFor(() => expect(disk).toHaveBeenCalled());
+    await act(async () => {});
+    expect(hold()).toBeNull();
+  });
+
+  it("shows no line for an old report", async () => {
+    const disk = vi.fn(async () => held({ reportedAt: ago(10 * 60_000) }));
+    await page({ disk });
+    await waitFor(() => expect(disk).toHaveBeenCalled());
+    await act(async () => {});
+    expect(hold()).toBeNull();
+  });
+
+  it("shows no line when the load fails", async () => {
+    const disk = vi.fn(async (): Promise<never> => {
+      throw new Error("down");
+    });
+    await page({ disk });
+    await waitFor(() => expect(disk).toHaveBeenCalled());
+    await act(async () => {});
+    expect(hold()).toBeNull();
+  });
+
+  it("shows no line on a done watch", async () => {
+    const disk = vi.fn(async () => held());
+    await page({
+      disk,
+      getWatch: async () => ({ ...withRuns(run({ status: "done" })), doneAt: "2026-10-20T12:00:00.000Z" }),
+    });
+    await screen.findByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""));
+    await waitFor(() => expect(disk).toHaveBeenCalled());
+    await act(async () => {});
+    expect(hold()).toBeNull();
+  });
+
+  it("removes the line when a poll clears the hold", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let state = held();
+    await page({ disk: async () => state });
+    expect(await screen.findByText(/The disk is low/)).toBeInTheDocument();
+    state = held({ held: false });
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(hold()).toBeNull();
   });
 });

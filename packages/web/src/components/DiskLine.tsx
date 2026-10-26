@@ -1,12 +1,12 @@
 import type { DiskSpace } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { amount, gib, lowDisks } from "../disk.ts";
 import { REFRESH_MS, useNow, usePolling } from "../usePolling.ts";
 import { ReportTime } from "./CheckoutLine.tsx";
 
 // The runner reports its disks at least once a minute, and at once on a change. A report this old says that
 // the runner does not check the disks.
 export const DISK_REPORT_MAX_AGE_MS = 5 * 60_000;
-const GIB = 1024 ** 3;
 
 // Below the limit on one disk, the runner claims no run and resumes no run. The line gives the free space
 // of each disk, and warns when no run starts, when the runner could not read a disk, and when the runner
@@ -44,11 +44,10 @@ export function DiskLine() {
   }
   const read = report.disks.filter((d) => d.free !== null);
   const unread = report.disks.filter((d) => d.free === null);
-  const low = read.filter((d) => d.free! < report.minFree);
   const warn = report.held || unread.length > 0;
   const state = [
     report.held
-      ? `No run starts: ${low.map((d) => d.path).join(" and ")} ${low.length === 1 ? "has" : "have"} less than ${gib(report.minFree)} free.`
+      ? `No run starts: ${lowDisks(report)}.`
       : "No disk is below the limit.",
     ...unread.map((d) => `The runner could not read ${d.path} (${d.error ?? "unknown error"}).`),
   ].join(" ");
@@ -62,12 +61,4 @@ export function DiskLine() {
 
 function describe(d: DiskSpace): string {
   return d.size === null ? `${gib(d.free!)} free on ${d.path}` : `${amount(d.free!)} of ${gib(d.size)} free on ${d.path}`;
-}
-
-function amount(bytes: number): string {
-  return (bytes / GIB).toFixed(1);
-}
-
-function gib(bytes: number): string {
-  return `${amount(bytes)} GiB`;
 }
