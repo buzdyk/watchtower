@@ -1,11 +1,11 @@
 import { Outlet } from "react-router";
+import { APP_NAME, useQuestionAlerts } from "../questionAlerts.tsx";
 import { StartDraftProvider } from "../startDraft.tsx";
 import { MobileMenu } from "./MobileMenu.tsx";
 import { NavLinks } from "./NavLinks.tsx";
 
-const APP_NAME = "Watch Tower";
-
 export function Layout() {
+  useQuestionAlerts();
   return (
     <StartDraftProvider>
       <div className="shell">
