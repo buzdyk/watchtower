@@ -134,12 +134,47 @@ describe("the primary checkout", () => {
     expect(await status()).toHaveTextContent(/^No report from the runner\.$/);
   });
 
-  it("says that no report came when the last one is 5 minutes old, with its time", async () => {
-    const r = report({ reportedAt: ago(5 * 60_000) });
+  it("shows an unknown commit when git could not read HEAD", async () => {
+    const r = report({ status: "skipped", commit: null, behind: null, reason: "fatal: not a git repository" });
+    renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
+    expect(await status()).toHaveTextContent(
+      /^Checkout at an unknown commit, count behind origin\/main unknown: not updated: fatal: not a git repository\.$/,
+    );
+  });
+
+  it("says that no report came when the last one is exactly 5 minutes old, with its time", async () => {
+    // Only the date is fake, so the age stays at 5 minutes while the page loads.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-26T12:00:00.000Z"));
+    const r = report({ reportedAt: "2026-10-26T11:55:00.000Z" });
     renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
     const p = await line();
     expect(p).toHaveTextContent("No report from the runner. Last report: 5 minutes ago.");
     expect(p).not.toHaveTextContent("abc1234");
+  });
+
+  it("shows the commit when the last report is 4 minutes and 59 seconds old", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-26T12:00:00.000Z"));
+    const r = report({ reportedAt: "2026-10-26T11:55:01.000Z" });
+    renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
+    expect(await status()).toHaveTextContent(/^Checkout at abc1234, current with origin\/main\.$/);
+  });
+
+  it("uses the time now for the age when the timers of the clock stop, as in a hidden tab", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const r = report({ reportedAt: ago(4 * 60_000) });
+    let resolve!: (state: { report: CheckoutReport }) => void;
+    let load = async () => ({ report: r });
+    renderApp(fakeClient({ checkout: () => load() }));
+    expect(await line()).toHaveTextContent("Checkout at abc1234");
+    load = () => new Promise((done) => (resolve = done));
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(screen.getByRole("status")).toHaveTextContent("Checkout at abc1234");
+    // No timer runs, so the clock stays old. The load that ends renders the line again.
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+    await act(async () => resolve({ report: r }));
+    expect(screen.getByRole("status")).toHaveTextContent(/^No report from the runner\.$/);
   });
 
   it("turns a report into no report when it grows old, also when no load ends", async () => {
