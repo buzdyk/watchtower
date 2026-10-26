@@ -387,7 +387,7 @@ describe("routing", () => {
     expect(screen.queryByText("Could not load the time of the last issue sync.")).not.toBeInTheDocument();
   });
 
-  it("does not give an age in the future when a load ends between two ticks of the clock", async () => {
+  it("does not give an age in the future when the clock stops before a load ends", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-10-20T12:00:00.000Z"));
     let end: (status: { lastSyncAt: string }) => void = () => {};
@@ -400,7 +400,7 @@ describe("routing", () => {
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByText("No successful issue sync recorded yet.")).toBeInTheDocument();
 
-    // The second load starts with the tick of the clock. The time then moves on before the load ends.
+    // The second load starts with the tick of the clock. The clock does not tick again before the load ends.
     await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
     vi.setSystemTime(new Date("2026-10-20T12:01:05.000Z"));
     await act(async () => end({ lastSyncAt: new Date().toISOString() }));

@@ -94,7 +94,8 @@ function LastSync() {
     ) : null;
   }
   const at = data.lastSyncAt;
-  // The clock can be one interval behind a load that just ended, so the age uses the later time.
+  // The timers of the clock can stop (a hidden tab, a sleep), so the age uses the later of the clock
+  // and the time now.
   const age = at ? formatRelative(at, Math.max(now, Date.now())) : null;
   return (
     <p className="last-sync">
