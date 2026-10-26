@@ -9,24 +9,26 @@ const QUESTIONS_PATH = "/inbox/questions";
 const notifications = (): typeof Notification | null =>
   typeof window !== "undefined" && "Notification" in window ? window.Notification : null;
 
-// True when the browser gave the permission, but the constructor threw. The cause is the browser, so
-// the value stays true until the page loads again.
-let cannotNotify = false;
+// What the page knows of the notifications in this session: "untried" before the first notification,
+// "shown" after one, "failed" when the constructor threw. The cause of a failure is the browser, so
+// "failed" stays until the page loads again.
+type Delivery = "untried" | "shown" | "failed";
+let delivery: Delivery = "untried";
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 };
-function markCannotNotify() {
-  if (cannotNotify) return;
-  cannotNotify = true;
+function markDelivery(value: Delivery) {
+  if (delivery === value || delivery === "failed") return;
+  delivery = value;
   for (const listener of listeners) listener();
 }
-const useCannotNotify = () => useSyncExternalStore(subscribe, () => cannotNotify);
+const useDelivery = () => useSyncExternalStore(subscribe, () => delivery);
 
-// Sets the value back to false. Only the tests use it.
-export function resetCannotNotify() {
-  cannotNotify = false;
+// Sets the value back to "untried", for the tests.
+export function resetDelivery() {
+  delivery = "untried";
 }
 
 // The count in the title. A failed load adds "?": "(?)" when no load gave data, "(2?)" when the count
@@ -68,9 +70,10 @@ export function useQuestionAlerts() {
       } catch {
         // Chrome on Android notifies only from a service worker, so the constructor throws. The title
         // still counts, and the questions page tells the user.
-        markCannotNotify();
+        markDelivery("failed");
         return;
       }
+      markDelivery("shown");
       n.onclick = () => {
         window.focus();
         void navigate(QUESTIONS_PATH);
@@ -86,26 +89,33 @@ export function useQuestionAlerts() {
 // answer of the user after the button goes.
 export function NotifyButton() {
   const api = notifications();
-  // The user can change the permission in the settings of the site, so each render reads it again. The
-  // questions page renders again after each load, so the status line shows a change after one poll.
+  // The user can change the permission in the settings of the site, so each render reads it again.
   const permission = api?.permission;
   const [, setAsked] = useState(0);
-  const cannot = useCannotNotify();
+  const delivered = useDelivery();
   const ask = async () => {
     if (!api) return;
-    await api.requestPermission();
-    setAsked((n) => n + 1);
+    try {
+      // An old Safari has only the callback form and returns undefined. Then the next load shows the
+      // answer.
+      await api.requestPermission();
+    } catch {
+      // The status line shows the permission that the browser has now.
+    } finally {
+      setAsked((n) => n + 1);
+    }
   };
   let status: string | null = null;
   // jsdom and old browsers have no isSecureContext. Then the check uses the API only.
   if (typeof window !== "undefined" && window.isSecureContext === false) {
     status = "Browser notifications need HTTPS or localhost.";
-  } else if (!api || cannot) {
+  } else if (!api || delivered === "failed") {
     status = "This browser cannot show notifications from a page.";
   } else if (permission === "denied") {
     status = "Notifications are blocked in this browser.";
   } else if (permission === "granted") {
-    status = "Notifications are on.";
+    // Chrome on Android throws at the first notification, so "on" waits for one notification.
+    status = delivered === "shown" ? "Notifications are on." : "Notifications are allowed.";
   }
   return (
     <>

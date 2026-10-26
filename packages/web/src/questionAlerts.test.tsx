@@ -2,7 +2,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Question } from "@watchtower/contract";
-import { resetCannotNotify } from "./questionAlerts.tsx";
+import { resetDelivery } from "./questionAlerts.tsx";
 import { question } from "./test/fixtures.ts";
 import { fakeClient, renderApp } from "./test/render.tsx";
 import { REFRESH_MS } from "./usePolling.ts";
@@ -32,7 +32,7 @@ beforeEach(() => {
   shown = [];
   permission = "granted";
   requestPermission.mockClear();
-  resetCannotNotify();
+  resetDelivery();
   vi.stubGlobal("Notification", FakeNotification);
 });
 
@@ -114,7 +114,7 @@ describe("question alerts", () => {
   });
 
   it.each([
-    ["granted", "Notifications are on."],
+    ["granted", "Notifications are allowed."],
     ["denied", "Notifications are blocked in this browser."],
   ] as const)("shows no button and a status line when the user already chose %s", async (choice, text) => {
     permission = choice;
@@ -124,7 +124,7 @@ describe("question alerts", () => {
   });
 
   it.each([
-    ["granted", "Notifications are on."],
+    ["granted", "Notifications are allowed."],
     ["denied", "Notifications are blocked in this browser."],
   ] as const)("tells the user the answer %s in a status line after the prompt", async (answer, text) => {
     permission = "default";
@@ -136,10 +136,35 @@ describe("question alerts", () => {
     expect(screen.queryByRole("button", NOTIFY)).toBeNull();
   });
 
+  it("says notifications are allowed until one notification shows, then says they are on", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { state, client } = polled([]);
+    renderApp(client, "/inbox/questions");
+    expect(await screen.findByRole("status")).toHaveTextContent("Notifications are allowed.");
+    state.list = [question({ id: "q1" })];
+    await tick();
+    expect(shown).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveTextContent("Notifications are on.");
+  });
+
+  it("shows the permission of the browser when the prompt rejects", async () => {
+    permission = "default";
+    requestPermission.mockImplementationOnce(async () => {
+      permission = "denied";
+      throw new Error("prompt failed");
+    });
+    renderApp(fakeClient(), "/inbox/questions");
+    await userEvent.click(await screen.findByRole("button", NOTIFY));
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent("Notifications are blocked in this browser."),
+    );
+    expect(screen.queryByRole("button", NOTIFY)).toBeNull();
+  });
+
   it("shows a change of the permission in the site settings after the next load", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     renderApp(fakeClient(), "/inbox/questions");
-    expect(await screen.findByRole("status")).toHaveTextContent("Notifications are on.");
+    expect(await screen.findByRole("status")).toHaveTextContent("Notifications are allowed.");
     permission = "denied";
     await tick();
     expect(screen.getByRole("status")).toHaveTextContent("Notifications are blocked in this browser.");
@@ -202,11 +227,16 @@ describe("question alerts", () => {
     );
     const { state, client } = polled([]);
     renderApp(client, "/inbox/questions");
-    expect(await screen.findByRole("status")).toHaveTextContent("Notifications are on.");
+    expect(await screen.findByRole("status")).toHaveTextContent("Notifications are allowed.");
     state.list = [question({ id: "q1" })];
     await tick();
     expect(document.title).toBe("(1) Watch Tower");
     expect(screen.getByRole("status")).toHaveTextContent("This browser cannot show notifications from a page.");
     expect(screen.queryByRole("button", NOTIFY)).toBeNull();
+  });
+
+  it("shows the granted status line in the test after the constructor threw", async () => {
+    renderApp(fakeClient(), "/inbox/questions");
+    expect(await screen.findByRole("status")).toHaveTextContent("Notifications are allowed.");
   });
 });
