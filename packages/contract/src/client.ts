@@ -119,8 +119,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // issue store has no row for the key. 409 when the watch is done or has another issue, or when the
       // issue is closed or has a watch that is not done or an active run.
       link: (watchId: string, input: s.LinkWatch) => call("POST", `/watches/${id(watchId)}/issue`, s.Watch, input),
-      // Sets the pull request of the watch. open_pr of a run, and a handoff or merge run on a watch with no PR,
-      // call it. The same URL again keeps prOpenedAt.
+      // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt. The same URL again keeps
+      // prOpenedAt.
       setPr: (watchId: string, input: s.SetWatchPr) => call("POST", `/watches/${id(watchId)}/pr`, s.Watch, input),
       // The chat of the watch: the messages of the user and of all its runs. Oldest first.
       messages: (watchId: string) => call("GET", `/watches/${id(watchId)}/messages`, z.array(s.Message)),

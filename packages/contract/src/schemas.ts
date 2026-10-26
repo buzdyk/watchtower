@@ -299,8 +299,7 @@ export const Watch = z.object({
   // When the user marked the watch done. Null while the watch is open. The run statuses do not set it.
   // A new question of a run of the watch sets it back to null.
   doneAt: Timestamp.nullable(),
-  // The pull request of the watch: open_pr of a run sets it, and a handoff or merge run works on it. Null
-  // until the watch has a PR.
+  // The pull request of the watch, and the PR that a handoff or merge run works on. Null until the watch has a PR.
   prUrl: z.string().url().nullable(),
   // When the watch got its PR. Null while the watch has no PR.
   prOpenedAt: Timestamp.nullable(),
