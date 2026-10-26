@@ -9,6 +9,7 @@ import {
   RecordDecision,
   RecordExtraction,
   SuggestIssues,
+  UpdateQuestion,
   type Client,
 } from "@watchtower/contract";
 import type { z } from "zod";
@@ -54,6 +55,7 @@ export const ASK_QUESTION = "ask_question";
 export const RECORD_DECISION = "record_decision";
 export const RECORD_EXTRACTION = "record_extraction";
 export const SUGGEST_ISSUES = "suggest_issues";
+export const LINK_ADR = "link_adr";
 
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 
@@ -139,6 +141,17 @@ export function createToolset({
         call(RecordExtraction, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
           const extraction = await client.extractions.record(input);
           return { extractionId: extraction.id, status: "recorded" };
+        }),
+    ),
+    // A question ID is enough, so every run gets it: also a run in a watch without an issue.
+    tool(
+      LINK_ADR,
+      "Link a decision to the ADR that records it: the URL of the ADR file on GitHub or of the PR that adds it. A new link replaces the old one. Null clears it. The run goes on.",
+      { questionId: Id, ...UpdateQuestion.shape },
+      ({ questionId, ...args }) =>
+        call(UpdateQuestion, args, async (input) => {
+          const question = await client.questions.update(questionId, input);
+          return { questionId: question.id, adr: question.adr };
         }),
     ),
     tool(

@@ -9,6 +9,7 @@ export function fakeClient(overrides: {
   open?: () => Promise<Question[]>;
   answered?: () => Promise<Question[]>;
   answer?: WebClient["questions"]["answer"];
+  update?: WebClient["questions"]["update"];
   runs?: () => Promise<Run[]>;
   getRun?: WebClient["runs"]["get"];
   createRun?: WebClient["runs"]["create"];
@@ -54,6 +55,9 @@ export function fakeClient(overrides: {
       }),
       answer: vi.fn<WebClient["questions"]["answer"]>(
         overrides.answer ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
+      update: vi.fn<WebClient["questions"]["update"]>(
+        overrides.update ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
     },
     runs: {

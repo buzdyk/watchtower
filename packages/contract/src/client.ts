@@ -85,6 +85,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       get: (questionId: string) => call("GET", `/questions/${id(questionId)}`, s.Question),
       answer: (questionId: string, input: s.AnswerQuestion) =>
         call("POST", `/questions/${id(questionId)}/answer`, s.Question, input),
+      // Links the ADR of the question, or clears it with null. A new link replaces the old one.
+      update: (questionId: string, input: s.UpdateQuestion) =>
+        call("PATCH", `/questions/${id(questionId)}`, s.Question, input),
     },
     reviews: {
       create: (input: s.CreateReview) => call("POST", "/reviews", s.Review, input),

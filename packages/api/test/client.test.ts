@@ -24,6 +24,12 @@ describe("contract client", () => {
     await client.questions.answer(question.id, { optionKey: "sqlite" });
     expect(await client.questions.list({ status: "answered", issue: "WT-16" })).toHaveLength(1);
     expect((await client.questions.get(question.id)).answer?.optionKey).toBe("sqlite");
+    const adr = "https://github.com/buzdyk/watchtower/pull/12";
+    expect(await client.questions.update(question.id, { adr })).toMatchObject({ id: question.id, adr, status: "answered" });
+    expect((await client.questions.update(question.id, { adr: null })).adr).toBeNull();
+    const invalid = await client.questions.update(question.id, { adr: "0005" }).catch((e) => e);
+    expect(invalid).toBeInstanceOf(ApiRequestError);
+    expect(invalid.status).toBe(400);
 
     const review = await client.reviews.create({
       repo: "buzdyk/rental-ledger",
