@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   CreateMessage,
   CreateSuggestion,
   CreateWatch,
+  LinkWatch,
   Watch,
+  isClosed,
   type Extraction,
   type Message,
   type StartKind,
@@ -14,8 +16,8 @@ import {
   type WatchWithRuns,
 } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { extractions, questions, runs, sightings, watches } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, validate } from "../http.ts";
+import { extractions, issues, questions, runs, sightings, watches } from "../db/schema.ts";
+import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { active, insertRun, selectRuns, toRun } from "./runs.ts";
@@ -98,6 +100,40 @@ function reopen(store: Store, id: string): Watch {
   return store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id)).returning().get();
 }
 
+// The runs of the watch take the issue. An open sighting of the issue becomes watched, as in startWatch.
+// The same issue again gives the watch as it is, also when the issue closed after the link: the
+// request writes nothing. The issue must be in the issue store and not closed.
+function linkIssue(store: Store, id: string, issue: string): Watch {
+  const watch = requireWatch(store, id);
+  if (watch.issue === issue) return watch;
+  if (watch.issue) throw conflict(`the watch already has issue ${watch.issue}`);
+  requireNotDone(watch);
+  const row = store.select().from(issues).where(eq(issues.key, issue)).get();
+  if (!row) throw new HttpError(404, { error: `issue ${issue} is not synced or does not exist` });
+  if (isClosed(row)) throw conflict(`issue ${issue} is closed`);
+  const other = store
+    .select({ id: watches.id })
+    .from(watches)
+    .where(and(eq(watches.issue, issue), isNull(watches.doneAt)))
+    .get();
+  if (other) throw conflict(`issue ${issue} already has a watch that is not done: ${other.id}`);
+  // An issue has one active run at most, also when no watch holds the issue.
+  const run = store
+    .select({ id: runs.id })
+    .from(runs)
+    .where(and(eq(runs.issue, issue), inArray(runs.status, active)))
+    .get();
+  if (run) throw conflict(`issue ${issue} already has a queued, running, waiting or interrupted run`);
+  const at = now();
+  store.update(runs).set({ issue, updatedAt: at }).where(eq(runs.watchId, watch.id)).run();
+  store
+    .update(sightings)
+    .set({ status: "watched", watchId: watch.id, decidedAt: at })
+    .where(and(eq(sightings.issue, issue), eq(sightings.status, "open")))
+    .run();
+  return store.update(watches).set({ issue }).where(eq(watches.id, watch.id)).returning().get();
+}
+
 export function watchRoutes(db: Db) {
   return new Hono()
     // Starts the watch and its first run in one transaction.
@@ -160,6 +196,11 @@ export function watchRoutes(db: Db) {
     })
     .post("/:id/reopen", (c) => {
       const watch = db.transaction((tx) => reopen(tx, c.req.param("id")));
+      return c.json(watch satisfies Watch);
+    })
+    .post("/:id/issue", async (c) => {
+      const { issue } = await readBody(c, LinkWatch);
+      const watch = db.transaction((tx) => linkIssue(tx, c.req.param("id"), issue));
       return c.json(watch satisfies Watch);
     });
 }

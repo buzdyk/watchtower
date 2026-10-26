@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import type { Issue, StartKind, Suggestion, SuggestionItem, Watch } from "@watchtower/contract";
+import { isClosed, type Issue, type StartKind, type Suggestion, type SuggestionItem, type Watch } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
@@ -26,15 +26,19 @@ const START: Record<string, { kind: StartKind; label: string }> = {
 
 type ListProps = {
   suggestion: Suggestion;
+  // The watch of the chat.
+  watchId: string;
   // Null when no load gave facts. The cards then show the key and the summary only. The chat shows the note of a
   // failed load, one for all the lists.
   facts: PickFacts | null;
   // Gets the watch that a card started.
   onStarted: (watch: Watch) => void;
+  // Links the issue to the watch of the chat. Null when that watch has an issue or is done.
+  onLink: ((issue: string) => Promise<void>) | null;
 };
 
 // An issue list of the agent, one card for each item, in the order of the agent.
-export function SuggestionList({ suggestion, facts, onStarted }: ListProps) {
+export function SuggestionList({ suggestion, watchId, facts, onStarted, onLink }: ListProps) {
   return (
     <section className="card suggestions" aria-label={`Suggested issues, ${formatDate(suggestion.createdAt)}`}>
       <p className="card-meta">
@@ -49,7 +53,9 @@ export function SuggestionList({ suggestion, facts, onStarted }: ListProps) {
               item={item}
               issue={facts?.issues.get(item.issue) ?? null}
               openWatch={facts?.openWatches.get(item.issue) ?? null}
+              chatWatchId={watchId}
               onStarted={onStarted}
+              onLink={onLink}
             />
           </li>
         ))}
@@ -63,19 +69,27 @@ type CardProps = {
   // Null when the store has no row for the key.
   issue: Issue | null;
   openWatch: Watch | null;
+  // The watch of the chat. A card of its own issue tells so and gets no link to the page that shows it.
+  chatWatchId: string;
   onStarted: (watch: Watch) => void;
+  onLink: ((issue: string) => Promise<void>) | null;
 };
 
-// A watch that is not done gets a link, not a button. onStarted makes a started watch such a watch at
-// once, on each card of the issue, so a second click starts nothing. An issue that the store does not
-// have, or whose status does not wait for work, gets no button. The link of a started watch gets the focus.
-function SuggestionCard({ item, issue, openWatch: watch, onStarted }: CardProps) {
+// A watch of the issue that is not done gets a link or a line, not a button. onStarted makes a started
+// watch such a watch at once, on each card of the issue, so a second click starts nothing. An issue that
+// the store does not have, or whose status does not wait for work, gets no start button. With Link this
+// watch, the user confirms the issue that the agent suggests: the issue links to the watch of the chat.
+// A closed issue gets no Link this watch. The link of a started watch gets the focus.
+function SuggestionCard({ item, issue, openWatch: watch, chatWatchId, onStarted, onLink }: CardProps) {
   const client = useClient();
   const link = useRef<HTMLAnchorElement>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [linking, setLinking] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [focusLink, setFocusLink] = useState(false);
   const start = issue && !watch ? START[issue.status] : undefined;
+  const linkable = onLink && issue && !isClosed(issue) && !watch ? onLink : null;
   useEffect(() => {
     if (!focusLink || !watch) return;
     link.current?.focus();
@@ -100,6 +114,18 @@ function SuggestionCard({ item, issue, openWatch: watch, onStarted }: CardProps)
     }
   };
 
+  const onLinkClick = async (linkIssue: (issue: string) => Promise<void>) => {
+    setLinking(true);
+    setLinkError(null);
+    try {
+      await linkIssue(item.issue);
+    } catch (err) {
+      setLinkError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLinking(false);
+    }
+  };
+
   return (
     <article className="card suggestion" aria-label={`${item.issue} suggestion`}>
       <p className="card-meta">
@@ -108,17 +134,30 @@ function SuggestionCard({ item, issue, openWatch: watch, onStarted }: CardProps)
         {issue && <span>{issue.status}</span>}
       </p>
       <p className="message-text">{item.summary}</p>
-      {watch && (
+      {watch && watch.id === chatWatchId && <p className="actions">This watch is on {item.issue}</p>}
+      {watch && watch.id !== chatWatchId && (
         <p className="actions">
           <Link ref={link} to={`/watches/${encodeURIComponent(watch.id)}`}>Go to the watch of {item.issue}</Link>
         </p>
       )}
-      {start && (
+      {(start || linkable) && (
         <div className="actions">
-          <button type="button" className="secondary" disabled={sending} onClick={() => onStart(start.kind)}>
-            {sending ? "Starting…" : start.label}
-          </button>
+          {start && (
+            <button type="button" className="secondary" disabled={sending || linking} onClick={() => onStart(start.kind)}>
+              {sending ? "Starting…" : start.label}
+            </button>
+          )}
+          {linkable && (
+            <button type="button" className="secondary" disabled={sending || linking} onClick={() => onLinkClick(linkable)}>
+              {linking ? "Linking…" : "Link this watch"}
+            </button>
+          )}
         </div>
+      )}
+      {linkError && linkable && (
+        <p className="state-error" role="alert">
+          Could not link the watch: {linkError}
+        </p>
       )}
       {error && !watch && (
         <p className="state-error" role="alert">

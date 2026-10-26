@@ -8,6 +8,7 @@ import type { LinearIssue } from "../src/linear.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
 import {
   deferred,
+  draft,
   fakeClient,
   fakeGitHub,
   fakeLinear,
@@ -1837,6 +1838,58 @@ describe("watches", () => {
     }
     expect(append(options)).toContain("This watch has no Linear issue");
     expect(append(options)).not.toContain("call ask_question");
+  });
+
+  it("give a run of a watch that got its issue by a link the question tools on its next turn, and no draft tools", async () => {
+    const { fake, runner, calls, stored } = setup({ queue: [unlinked()] });
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.options.allowedTools).not.toContain("mcp__watchtower__ask_question");
+    // The user linked WT-7 to the watch. The run has no draft on it.
+    fake.runs.get.mockResolvedValueOnce(stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
+    fake.drafts.get.mockRejectedValueOnce(new ApiRequestError(404, { error: "draft not found" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "This watch is on WT-7 now." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    const options = calls[1]!.options;
+    expect(options.cwd).toBe("/repo");
+    expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
+    expect(options.allowedTools).toContain("mcp__watchtower__record_decision");
+    for (const name of ["save_draft", "drop_draft", "get_draft"]) {
+      expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
+    }
+    expect(append(options)).toContain("call ask_question");
+    expect(fake.drafts.get).toHaveBeenCalledWith("WT-7");
+    expect(fake.drafts.complete).not.toHaveBeenCalled();
+  });
+
+  // The next turn of a run whose watch got WT-7 by a link, after the load of the draft of WT-7 gives this answer.
+  async function linkedTurn(answer: (get: ReturnType<typeof setup>["fake"]["drafts"]["get"]) => void) {
+    const t = setup({ queue: [unlinked()] });
+    await t.runner.claim();
+    await t.runner.idle();
+    t.fake.runs.get.mockResolvedValueOnce(t.stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
+    answer(t.fake.drafts.get);
+    t.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "This watch is on WT-7 now." })]);
+    t.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await t.runner.poll();
+    await t.runner.idle();
+    return t;
+  }
+
+  it("give a run no draft tools when another run holds the draft of the issue", async () => {
+    const { fake, calls } = await linkedTurn((get) => get.mockResolvedValueOnce(draft({ root: "WT-7", runId: "run9" })));
+    expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__ask_question");
+    expect(calls[1]!.options.allowedTools).not.toContain("mcp__watchtower__save_draft");
+    expect(fake.drafts.complete).not.toHaveBeenCalled();
+  });
+
+  it("give a run the draft tools when the draft does not load for a reason other than a 404", async () => {
+    const { calls } = await linkedTurn((get) =>
+      get.mockRejectedValueOnce(new ApiRequestError(500, { error: "database is locked" })),
+    );
+    expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__save_draft");
   });
 
   it("fail an implementation run in a watch without an issue", async () => {

@@ -403,6 +403,9 @@ export const CreateWatch = z
     path: ["prompt"],
   });
 
+// The body of POST /watches/:id/issue: the Linear issue of a watch that started without one.
+export const LinkWatch = z.object({ issue: IssueKey });
+
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
   runs: z.array(Run),
@@ -461,6 +464,13 @@ export const Issue = z.object({
   // When the API last wrote the row.
   syncedAt: Timestamp,
 });
+
+// The Linear statuses of a closed issue. An issue in another status is closed when it has a closedAt: a team can
+// name its own completed status, for example "Released".
+export const CLOSED_STATUSES = ["Done", "Canceled", "Duplicate"];
+
+export const isClosed = (issue: Pick<Issue, "status" | "closedAt">) =>
+  issue.closedAt !== null || CLOSED_STATUSES.includes(issue.status);
 
 // The API sets syncedAt.
 export const UpsertIssue = Issue.omit({ syncedAt: true }).extend({
@@ -762,6 +772,7 @@ export type AckWakeup = z.input<typeof AckWakeup>;
 export type WakeupReason = z.infer<typeof WakeupReason>;
 export type Watch = z.infer<typeof Watch>;
 export type CreateWatch = z.input<typeof CreateWatch>;
+export type LinkWatch = z.input<typeof LinkWatch>;
 export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
 export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type StartedWatch = z.infer<typeof StartedWatch>;

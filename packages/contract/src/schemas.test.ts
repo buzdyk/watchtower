@@ -7,6 +7,7 @@ import {
   CreateWatch,
   DecideSighting,
   hintAnswer,
+  isClosed,
   OpenDraft,
   SaveDraftDoc,
   SuggestIssues,
@@ -232,5 +233,13 @@ describe("SuggestIssues", () => {
   it("rejects an empty summary and a summary of more than 500 characters", () => {
     expect(SuggestIssues.safeParse({ items: [{ issue: "WT-1", summary: "" }] }).success).toBe(false);
     expect(SuggestIssues.safeParse({ items: [{ issue: "WT-1", summary: "x".repeat(501) }] }).success).toBe(false);
+  });
+});
+
+describe("isClosed", () => {
+  it("is true for a closed status or a closedAt, and false for an open status with no closedAt", () => {
+    expect(isClosed({ status: "Canceled", closedAt: null })).toBe(true);
+    expect(isClosed({ status: "Released", closedAt: "2026-10-20T10:00:00.000Z" })).toBe(true);
+    expect(isClosed({ status: "In Progress", closedAt: null })).toBe(false);
   });
 });
