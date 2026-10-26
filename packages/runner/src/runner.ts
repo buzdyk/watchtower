@@ -208,7 +208,8 @@ export function createRunner({
   // The branch of each issue that the merge check took from Linear. The branch of an issue does not change.
   const mergeBranches = new Map<string, string>();
   // The commits of origin/<branch> and origin/<prBase> of each issue whose branch had no open PR at the
-  // last check. GitHub gets no new question until one of the two commits moves.
+  // last check, or an open PR that is not the PR of the watch. GitHub gets no new question, and the log no
+  // new line, until one of the two commits moves.
   const noOpenPr = new Map<string, string>();
   // The fetches of the runner and the updates and checks of the checkout run one at a time, in one queue: the
   // worktrees share the refs of the repo, and two fetches at a time can fail on a ref lock.
@@ -1109,7 +1110,10 @@ export function createRunner({
     if (noOpenPr.get(issue) === commits) return false;
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
-    if (!(await github.findOpenPr({ cwd: root, branch }))) {
+    // A merge run works on the PR of the watch. Another open PR of the branch fails the run at its start.
+    const open = await github.findOpenPr({ cwd: root, branch });
+    if (!open || !w.prUrl || !samePr(open, w.prUrl)) {
+      if (open) log(`merge check ${issue}: the open PR of ${branch} is ${open}, not the PR of the watch ${w.prUrl}`);
       noOpenPr.set(issue, commits);
       return false;
     }

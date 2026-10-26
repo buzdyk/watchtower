@@ -1307,6 +1307,25 @@ describe("merge runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
+  it("queue no merge run when the open PR of the branch is not the PR of the watch, and log it once", async () => {
+    const lines: string[] = [];
+    const { fake, runner, github, later } = behind([watchRow({ prUrl })], { log: (line) => lines.push(line) });
+    github.findOpenPr.mockResolvedValue("https://github.com/buzdyk/watchtower/pull/11");
+    await runner.queueMerges();
+    later();
+    await runner.queueMerges();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    expect(lines.filter((l) => l.includes("pull/11"))).toEqual([
+      `merge check WT-12: the open PR of ${branch} is https://github.com/buzdyk/watchtower/pull/11, not the PR of the watch ${prUrl}`,
+    ]);
+  });
+
+  it("queue a merge run when the repo moved and the open PR of the branch is the PR of the watch", async () => {
+    const { fake, runner } = behind([watchRow({ prUrl: "https://github.com/old/watchtower/pull/9" })]);
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+  });
+
   it("queue no merge run when the branch has no open PR", async () => {
     const { fake, runner, github } = behind([watchRow()]);
     github.findOpenPr.mockResolvedValue(null);
