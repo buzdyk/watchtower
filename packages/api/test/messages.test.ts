@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setup } from "./helpers.ts";
+import { setup, TOKEN } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -221,6 +221,34 @@ describe("watch messages", () => {
     const [wakeup] = await client.wakeups.pending();
     await client.wakeups.ack(wakeup!.id);
     expect((await client.watches.get(watch.id)).messageWaits).toBe(false);
+  });
+
+  it("reads an ack body with a non-JSON content type", async () => {
+    const { app, client } = setup();
+    const { watch } = await watchWithRun(client, { status: "done", sdkSessionId: "sdk-1" });
+    await client.watches.addMessage(watch.id, { text: "One more thing." });
+    const [wakeup] = await client.wakeups.pending();
+    const res = await app.request(`/wakeups/${wakeup!.id}/ack`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "text/plain" },
+      body: JSON.stringify({ delivered: false }),
+    });
+    expect(res.status).toBe(200);
+    expect(await client.wakeups.pending()).toEqual([]);
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
+  });
+
+  it("refuses an ack with a body that is not valid", async () => {
+    const { call, client } = setup();
+    const { watch } = await watchWithRun(client, { status: "done", sdkSessionId: "sdk-1" });
+    await client.watches.addMessage(watch.id, { text: "One more thing." });
+    const [wakeup] = await client.wakeups.pending();
+    expect(await call("POST", `/wakeups/${wakeup!.id}/ack`, "{delivered")).toMatchObject({
+      status: 400,
+      body: { error: "invalid JSON" },
+    });
+    expect(await call("POST", `/wakeups/${wakeup!.id}/ack`, { delivered: "no" })).toMatchObject({ status: 400 });
+    expect((await client.wakeups.pending()).map((w) => w.id)).toEqual([wakeup!.id]);
   });
 
   it("makes no wakeup when the agent of a run that is not the latest starts", async () => {

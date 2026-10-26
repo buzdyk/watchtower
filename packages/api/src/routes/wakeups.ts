@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { AckWakeup, type Wakeup, type WakeupReason } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
 import { wakeups } from "../db/schema.ts";
-import { notFound, now, readBody } from "../http.ts";
+import { HttpError, notFound, now, validate } from "../http.ts";
 import { giveBackMessage } from "./messages.ts";
 
 const columns = {
@@ -34,12 +34,18 @@ export function wakeupRoutes(db: Db) {
       return c.json(rows satisfies Wakeup[]);
     })
     // An ack with no body delivered the wakeup. A chat message that the runner gives back waits for a
-    // run again. A second ack changes nothing.
+    // run again. A second ack changes nothing. The API reads the body as JSON for each content type: the
+    // client sends no content type with no body.
     .post("/:id/ack", async (c) => {
       const id = c.req.param("id");
-      const { delivered } = c.req.header("content-type")?.includes("json")
-        ? await readBody(c, AckWakeup)
-        : AckWakeup.parse({});
+      const text = await c.req.text();
+      let body: unknown = {};
+      try {
+        if (text.trim() !== "") body = JSON.parse(text);
+      } catch {
+        throw new HttpError(400, { error: "invalid JSON" });
+      }
+      const { delivered } = validate(AckWakeup, body);
       const row = db.transaction((tx) => {
         const acked = tx
           .update(wakeups)
