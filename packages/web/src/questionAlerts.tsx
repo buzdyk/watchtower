@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router";
 import { useOpenQuestions } from "./openQuestions.tsx";
 
@@ -9,20 +9,49 @@ const QUESTIONS_PATH = "/inbox/questions";
 const notifications = (): typeof Notification | null =>
   typeof window !== "undefined" && "Notification" in window ? window.Notification : null;
 
+// True when the browser gave the permission, but the constructor threw. The cause is the browser, so
+// the value stays true until the page loads again.
+let cannotNotify = false;
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
+function markCannotNotify() {
+  if (cannotNotify) return;
+  cannotNotify = true;
+  for (const listener of listeners) listener();
+}
+const useCannotNotify = () => useSyncExternalStore(subscribe, () => cannotNotify);
+
+// Sets the value back to false. Only the tests use it.
+export function resetCannotNotify() {
+  cannotNotify = false;
+}
+
+// The count in the title. A failed load adds "?": "(?)" when no load gave data, "(2?)" when the count
+// is from an older load.
+function titleOf(count: number | undefined, failed: boolean): string {
+  if (failed) return `(${count ?? ""}?) ${APP_NAME}`;
+  return count ? `(${count}) ${APP_NAME}` : APP_NAME;
+}
+
 // Tells the user that a run waits: the count of open questions in the document title, and a browser
 // notification for each new open question. The questions of the first load do not notify: the user
 // sees them on the page. A question that the agent auto-resolved is never open, so it does not notify.
 export function useQuestionAlerts() {
-  const { data } = useOpenQuestions();
+  const { data, error } = useOpenQuestions();
   const navigate = useNavigate();
   const seen = useRef<Set<string> | null>(null);
 
-  const count = data?.length ?? 0;
+  const title = titleOf(data?.length, error !== undefined);
   useEffect(() => {
-    document.title = count > 0 ? `(${count}) ${APP_NAME}` : APP_NAME;
-  }, [count]);
+    document.title = title;
+  }, [title]);
   useEffect(() => () => void (document.title = APP_NAME), []);
 
+  // A failed load keeps the data of the last load, so this effect does not run again and does not
+  // notify for old questions.
   useEffect(() => {
     if (!data) return;
     const first = seen.current === null;
@@ -34,10 +63,12 @@ export function useQuestionAlerts() {
     for (const q of fresh) {
       let n: Notification;
       try {
-        // The tag replaces a second notification for the same question.
+        // With the tag, a second tab replaces the notification of this question and does not add one.
         n = new api(`${q.issue} waits for an answer`, { body: q.question, tag: q.id });
       } catch {
-        // Chrome on Android notifies only from a service worker, so the constructor throws. The title still counts.
+        // Chrome on Android notifies only from a service worker, so the constructor throws. The title
+        // still counts, and the questions page tells the user.
+        markCannotNotify();
         return;
       }
       n.onclick = () => {
@@ -49,18 +80,38 @@ export function useQuestionAlerts() {
   }, [data, navigate]);
 }
 
-// Asks the browser for permission to notify. It shows only while the user has not decided: after a
-// grant or a denial, the browser keeps the choice.
+// Asks the browser for permission to notify. The button shows only while the user has not decided:
+// after a grant or a denial, the browser keeps the choice. In place of the button, a status line says
+// why notifications are on or off. The status line is a live region, so a screen reader reads the
+// answer of the user after the button goes.
 export function NotifyButton() {
   const api = notifications();
   const [permission, setPermission] = useState(api?.permission);
-  if (!api || permission !== "default") return null;
-  const ask = async () => setPermission(await api.requestPermission());
+  const cannot = useCannotNotify();
+  const ask = async () => {
+    if (api) setPermission(await api.requestPermission());
+  };
+  let status: string | null = null;
+  // jsdom and old browsers have no isSecureContext. Then the check uses the API only.
+  if (typeof window !== "undefined" && window.isSecureContext === false) {
+    status = "Browser notifications need HTTPS or localhost.";
+  } else if (!api || cannot) {
+    status = "This browser cannot show notifications from a page.";
+  } else if (permission === "denied") {
+    status = "Notifications are blocked in this browser.";
+  } else if (permission === "granted") {
+    status = "Notifications are on.";
+  }
   return (
-    <p>
-      <button type="button" className="secondary" onClick={() => void ask()}>
-        Notify me of new questions
-      </button>
-    </p>
+    <>
+      {status === null && (
+        <p>
+          <button type="button" className="secondary" onClick={() => void ask()}>
+            Notify me of new questions
+          </button>
+        </p>
+      )}
+      <p role="status">{status}</p>
+    </>
   );
 }
