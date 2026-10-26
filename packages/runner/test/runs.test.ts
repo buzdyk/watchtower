@@ -409,9 +409,14 @@ describe("claim", () => {
   });
 
   it("stops on an UnreadableRunError with a null body, as the client gives for a response cut off mid-body, and does not give the parse error as the cause", async () => {
-    const { fake, runner } = setup({ queue: [] });
+    const log = vi.fn();
+    const { fake, runner } = setup({ queue: [], log });
     fake.runs.claim.mockRejectedValueOnce(new UnreadableRunError(null, null, Run.safeParse(null).error!));
     await runner.claim();
+    expect(log).toHaveBeenCalledWith(
+      expect.stringMatching(/^claim: The claim response has no readable JSON body: it is cut off, not JSON, or null\. /),
+    );
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining("does not parse"));
     expect(fake.runner.report).toHaveBeenLastCalledWith({
       claimStop: expect.objectContaining({
         reason: "The claim response has no readable JSON body: it is cut off, not JSON, or null",

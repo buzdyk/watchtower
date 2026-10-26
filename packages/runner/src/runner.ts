@@ -358,7 +358,7 @@ export function createRunner({
       const delay = claimStop ? Math.min(claimStop.delay * 2, CLAIM_RETRY_MAX_MS) : claimRetryMs;
       const at = now();
       claimStop = { reason: brief(unparsed(err)), since: claimStop?.since ?? at, retryAt: at + delay, delay };
-      log(`claim: ${err.message} The runner stops claiming runs until ${new Date(claimStop.retryAt).toISOString()}.`);
+      log(`claim: ${claimStop.reason}. The runner stops claiming runs until ${new Date(claimStop.retryAt).toISOString()}.`);
       await reportClaim();
       return;
     }
