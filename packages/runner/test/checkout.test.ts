@@ -103,6 +103,14 @@ describe("createCheckout", () => {
     expect(gitCalls().map((a) => a[0])).not.toContain("merge");
   });
 
+  it("gives current, not a skip, when a compose stack of the checkout runs and the checkout is at origin/main", async () => {
+    const { checkout } = setup({
+      origin: OLD,
+      stacks: [{ Name: "watchtower", Status: "running(3)", ConfigFiles: "/repo/compose.yaml" }],
+    });
+    expect(await checkout.update()).toEqual({ status: "current", commit: OLD });
+  });
+
   it("updates when only the stacks of worktrees run, or the stack of the checkout has exited", async () => {
     const { checkout } = setup({
       stacks: [
