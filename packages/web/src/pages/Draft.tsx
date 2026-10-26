@@ -96,9 +96,9 @@ export function DraftPanel({ view, onChange }: { view: DraftView; onChange?: (dr
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-// What the publish does: the counts of the docs by action.
+// What the publish does: the counts of the docs by action. A doc that an earlier publish moved is done.
 export function publishSummary(docs: DraftDoc[]): string {
-  const count = (action: DraftDoc["action"]) => docs.filter((d) => d.action === action).length;
+  const count = (action: DraftDoc["action"]) => docs.filter((d) => d.action === action && d.publishedAt === null).length;
   return `${count("update")} updated, ${count("create")} created, ${count("cancel")} canceled`;
 }
 

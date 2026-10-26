@@ -910,6 +910,21 @@ describe("watch draft", () => {
     );
   });
 
+  it("counts only the docs that no earlier publish moved", async () => {
+    const user = userEvent.setup();
+    const moved = "2026-10-20T10:00:00.000Z";
+    drafted({
+      getDraft: async () =>
+        draft({ ...ready, docs: ready.docs.map((d) => (d.ref === "WT-12" ? d : { ...d, publishedAt: moved })) }),
+      ofIssue: async () => [],
+    });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const button = await publishButton();
+    expect(button).toHaveAccessibleDescription(
+      "Scoping complete publishes the epic to Linear: 1 updated, 0 created, 0 canceled. Then Linear holds the epic.",
+    );
+  });
+
   it("disables Scoping complete with the reasons while a doc has problems or a question is open", async () => {
     const user = userEvent.setup();
     const client = drafted({ getDraft: async () => epic, ofIssue: async () => [question()] });
