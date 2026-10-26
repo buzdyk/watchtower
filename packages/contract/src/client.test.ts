@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiTimeoutError, createClient, UnreadableRunError } from "./client.ts";
+import { ApiRequestError, ApiTimeoutError, createClient, UnreadableRunError } from "./client.ts";
 
 const run = {
   id: "run1",
@@ -130,5 +130,22 @@ describe("watches.create", () => {
     const err = await api.watches.create(input, { timeoutMs: 20 }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiTimeoutError);
     expect((err as ApiTimeoutError).message).toBe("the API did not answer in 0.02 s");
+  });
+
+  it("throws ApiRequestError for an error body that is not JSON, also with timeoutMs", async () => {
+    const fetch = vi.fn(async () => new Response("<html>Bad gateway</html>", { status: 502 }));
+    const api = createClient({ baseUrl: "http://api", fetch: fetch as unknown as typeof globalThis.fetch });
+    const err = await api.watches.create(input, { timeoutMs: 1000 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiRequestError);
+    expect((err as ApiRequestError).status).toBe(502);
+  });
+
+  it("throws the network error unchanged, also with timeoutMs", async () => {
+    const failure = new TypeError("fetch failed");
+    const fetch = vi.fn(async () => {
+      throw failure;
+    });
+    const api = createClient({ baseUrl: "http://api", fetch: fetch as unknown as typeof globalThis.fetch });
+    expect(await api.watches.create(input, { timeoutMs: 1000 }).catch((e: unknown) => e)).toBe(failure);
   });
 });
