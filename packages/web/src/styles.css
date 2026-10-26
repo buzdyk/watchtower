@@ -427,7 +427,6 @@ a {
   list-style: none;
 }
 
-/* A card is a flat row: a 1px border, a small radius and no shadow. */
 .card {
   padding: var(--space-3) var(--space-4);
   overflow-wrap: anywhere;
