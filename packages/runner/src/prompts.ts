@@ -14,8 +14,22 @@ const EXTRACTION_LINE = [
 const OPEN_FINDING_LINE =
   "A finding of a grill or a review that you do not fix is an extraction: call record_extraction for it. Do not put it only in the PR body.";
 
+// The lines of a handoff run on the PR with this number (ADR 0009).
+function handoffLines(pr: number): string[] {
+  return [
+    `This is a handoff run on PR #${pr}. You and each subagent write to GitHub and Linear only through the runner tools: push_branch, update_pr, upload_proof and save_proof_document.`,
+    "docs/agents/runner-tools.md maps each write of the skills to its runner tool. Nothing merges, closes or opens a PR from this run.",
+    `Only you, the main agent, ask the user, with ask_question. A subagent cannot ask: tell each subagent to stop with \`QUESTIONS — PR #${pr} <step>\` and its questions.`,
+    "Call ask_question only when no subagent still runs. The call ends the turn and stops each subagent that still runs.",
+    "After the answer, start a new subagent for that step. Give it the report of the earlier subagent and the answers.",
+    "This run has no hand_back, and the issue stays In Review. Put a gap in the spec in a question with ask_question or in record_extraction.",
+    "When an item takes its recommendation without a question, call record_decision for it.",
+  ];
+}
+
 // `issue` is false in a watch without an issue. That run has no ask_question and no record_decision.
-export function systemAppend(linear = false, issue = true): string {
+// `handoff` is the PR of a handoff run.
+export function systemAppend(linear = false, issue = true, handoff?: { pr: number }): string {
   const decide = issue
     ? [
         "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
@@ -36,8 +50,21 @@ export function systemAppend(linear = false, issue = true): string {
     "You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.",
     ...decide,
     EXTRACTION_LINE,
+    ...(handoff ? handoffLines(handoff.pr) : []),
     ...read,
   ].join("\n");
+}
+
+// The first message of a handoff run runs the skill on the PR.
+export function handoffPrompt(pr: number): string {
+  return `/handoff-pr ${pr}`;
+}
+
+// The number of the PR in a GitHub PR URL.
+export function prNumber(url: string): number {
+  const found = /\/pull\/(\d+)/.exec(url)?.[1];
+  if (!found) throw new Error(`${url} is not the URL of a GitHub PR.`);
+  return Number(found);
 }
 
 // Adds the run prompt (message) after the issue prompt, as the first user message.

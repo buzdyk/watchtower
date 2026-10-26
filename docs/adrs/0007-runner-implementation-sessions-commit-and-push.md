@@ -4,6 +4,8 @@
 
 [ADR 0011](0011-chats-run-in-the-primary-checkout.md) runs chat sessions without the push gate: a chat commits and pushes `main` when the person asks.
 
+[ADR 0012](0012-handoff-runs-and-chats-get-the-github-token.md) gives `GH_TOKEN` to the session of a handoff run and of a chat.
+
 Status: accepted
 Date: 2026-10-23
 

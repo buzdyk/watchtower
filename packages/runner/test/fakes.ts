@@ -19,7 +19,14 @@ import type {
 } from "@watchtower/contract";
 import { hintAnswer } from "@watchtower/contract";
 import { vi } from "vitest";
-import type { CreateIssueInput, IssuePage, LinearIssue, ListIssuesInput } from "../src/linear.ts";
+import type {
+  CreateIssueInput,
+  IssuePage,
+  LinearIssue,
+  ListIssuesInput,
+  SaveDocumentInput,
+  UploadInput,
+} from "../src/linear.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
@@ -149,6 +156,11 @@ export function fakeLinear(found: LinearIssue = issue()) {
       return created.get(input.id)!;
     }),
     findIssue: vi.fn(async (id: string) => created.get(id) ?? null),
+    uploadAttachment: vi.fn(async (input: UploadInput) => `https://uploads.linear.app/${input.filename}`),
+    saveDocument: vi.fn(async (input: SaveDocumentInput) => ({
+      id: input.id ?? "doc1",
+      url: `https://linear.app/vibegarage/document/${input.id ?? "doc1"}`,
+    })),
   };
 }
 
@@ -160,6 +172,10 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     openDraftPr: vi.fn(
       async (_input: { cwd: string; branch: string; base: string; title: string; body: string }) => prUrl,
     ),
+    findOpenPr: vi.fn(async (_input: { cwd: string; branch: string }): Promise<string | null> => prUrl),
+    pushHead: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
+    setPrBody: vi.fn(async (_input: { cwd: string; url: string; body: string }) => {}),
+    markPrReady: vi.fn(async (_input: { cwd: string; url: string }) => {}),
   };
 }
 

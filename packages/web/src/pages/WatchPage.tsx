@@ -139,6 +139,9 @@ function WatchChat({ watchId }: { watchId: string }) {
     selectTab(tabs[(at + step + tabs.length) % tabs.length]!.key);
   };
   const done = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
+  // The new run shows at once and disables Hand off and Mark done, so the page does not wait for the next poll.
+  const handedOff = (r: Run) =>
+    state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, r] } }));
   // A sent message can make Mark done wait for the agent. The watch tells if it does, so the page
   // does not wait for the next poll. A failed load keeps the last watch until that poll.
   const sent = (message: Message) => {
@@ -159,6 +162,9 @@ function WatchChat({ watchId }: { watchId: string }) {
             </li>
           ))}
         </ul>
+      )}
+      {state.data && (
+        <HandOff watch={state.data.watch} onStarted={handedOff} />
       )}
       {state.data && (
         <MarkDone
@@ -237,6 +243,56 @@ function DraftTab({ issue, onFailed }: { issue: string; onFailed: (failed: boole
   );
 }
 
+// As in the API: a waiting run is active, because the answer to its question resumes it.
+const isActive = (r: Run) => r.status === "queued" || r.status === "running" || r.status === "waiting";
+
+// Starts a handoff run: /handoff-pr on the open PR of the branch of the issue (ADR 0009). A branch
+// without an open PR fails the run, and the run card shows why.
+function HandOff({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: Run) => void }) {
+  const client = useClient();
+  const id = useId();
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!watch.issue || watch.doneAt) return null;
+  const running = watch.runs.some(isActive);
+
+  const start = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      onStarted(await client.runs.create({ watchId: watch.id, kind: "handoff" }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="watch-end">
+      {running && (
+        <span id={`${id}-run`} className="visually-hidden">
+          A run of the watch is queued, running or waiting.
+        </span>
+      )}
+      <button
+        type="button"
+        className="secondary"
+        disabled={sending || running}
+        aria-describedby={running ? `${id}-run` : undefined}
+        onClick={start}
+      >
+        {sending ? "Starting…" : "Hand off"}
+      </button>
+      {error && (
+        <p className="state-error" role="alert">
+          Could not start the handoff: {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 type MarkDoneProps = {
   watch: WatchWithRuns;
   // True while a run of the watch has an open question.
@@ -279,8 +335,7 @@ function MarkDone({
   const markButton = useRef<HTMLButtonElement>(null);
   const doneLine = useRef<HTMLParagraphElement>(null);
 
-  // As in the API: a waiting run is active, because the answer to its question resumes it.
-  const running = watch.runs.some((r) => r.status === "queued" || r.status === "running" || r.status === "waiting");
+  const running = watch.runs.some(isActive);
   const loadFailed = extractions === null && extractionsFailed;
   // An unfiled extraction waits for the user, or for the runner when the user filed it.
   const toFile = extractions?.filter((e) => e.status === "unfiled" && !e.filing).length ?? 0;

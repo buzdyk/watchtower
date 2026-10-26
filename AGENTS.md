@@ -6,7 +6,7 @@
   this repo: the runner works there (`WATCHTOWER_REPO`), not in this checkout.
 - Features get a worktree with `make worktree NAME=<slug>` at `.worktrees/<slug>`, on a branch off
   `origin/main`. They land on `main` through a reviewed PR. `make up` in a worktree runs its own
-  stack.
+  stack, with no runner unless `WORKTREE_RUNNER=1`. A worktree runner uses the api of the worktree.
 - Commit and push only when the user asks.
 
 ## Work tracking

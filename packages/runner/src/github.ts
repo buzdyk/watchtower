@@ -10,9 +10,19 @@ export type GitHubPort = {
   push: (input: { cwd: string; branch: string }) => Promise<void>;
   // Returns the URL of the PR. Returns the open PR of the branch when there is one.
   openDraftPr: (input: { cwd: string; branch: string; base: string; title: string; body: string }) => Promise<string>;
+  // The URL of the open PR of the branch. Null when the branch has no open PR.
+  findOpenPr: (input: { cwd: string; branch: string }) => Promise<string | null>;
+  // Pushes HEAD to the branch on origin, with no force. Git rejects a push that is not a fast-forward.
+  pushHead: (input: { cwd: string; branch: string }) => Promise<void>;
+  // Sets the body of the PR.
+  setPrBody: (input: { cwd: string; url: string; body: string }) => Promise<void>;
+  // Marks a draft PR ready for review.
+  markPrReady: (input: { cwd: string; url: string }) => Promise<void>;
 };
 
 const execFileAsync: ExecFn = promisify(execFile);
+// What gh pr view prints when the branch has no PR.
+const NO_PR = /no pull requests found/i;
 
 // The real GitHub. It runs git and gh without a shell, with GH_TOKEN from env.
 export function createGitHub({
@@ -28,14 +38,19 @@ export function createGitHub({
     }
   }
 
+  // Null only when gh finds no PR for the branch. Another failure of gh, such as a bad token, throws.
   async function openPr(cwd: string, branch: string): Promise<string | null> {
+    let stdout: string;
     try {
-      const { stdout } = await exec("gh", ["pr", "view", branch, "--json", "url,state"], { cwd, env });
-      const pr = JSON.parse(stdout) as { url?: string; state?: string };
-      return pr.state === "OPEN" && pr.url ? pr.url : null;
-    } catch {
-      return null;
+      ({ stdout } = await exec("gh", ["pr", "view", branch, "--json", "url,state"], { cwd, env }));
+    } catch (err) {
+      const stderr = (err as { stderr?: string }).stderr?.trim();
+      const text = stderr || (err instanceof Error ? err.message : String(err));
+      if (NO_PR.test(text)) return null;
+      throw new Error(`gh pr view failed: ${text}`);
     }
+    const pr = JSON.parse(stdout) as { url?: string; state?: string };
+    return pr.state === "OPEN" && pr.url ? pr.url : null;
   }
 
   return {
@@ -51,6 +66,22 @@ export function createGitHub({
 
     async push({ cwd, branch }) {
       await run("git", ["push", "-u", "origin", branch], cwd);
+    },
+
+    findOpenPr({ cwd, branch }) {
+      return openPr(cwd, branch);
+    },
+
+    async pushHead({ cwd, branch }) {
+      await run("git", ["push", "origin", `HEAD:refs/heads/${branch}`], cwd);
+    },
+
+    async setPrBody({ cwd, url, body }) {
+      await run("gh", ["pr", "edit", url, "--body", body], cwd);
+    },
+
+    async markPrReady({ cwd, url }) {
+      await run("gh", ["pr", "ready", url], cwd);
     },
 
     async openDraftPr({ cwd, branch, base, title, body }) {

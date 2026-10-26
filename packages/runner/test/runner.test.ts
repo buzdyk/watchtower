@@ -124,6 +124,24 @@ describe("startRun", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The plan has three", subagent: null });
   });
 
+  it("starts the agent without the secrets, the API URL and the make state of the runner", async () => {
+    const env = {
+      LINEAR_TOKEN: "lin_api_secret",
+      WATCHTOWER_API_URL: "http://localhost:8100",
+      WORKTREE_RUNNER: "1",
+      MAKEFLAGS: " -- WORKTREE_RUNNER=1 DATA=/tmp/x",
+      MFLAGS: "-s",
+      MAKELEVEL: "1",
+      HOME: "/home/agent",
+    };
+    const { runner, calls } = setup(async function* () {
+      yield init("sdk-1");
+      yield result();
+    }, 60_000, env);
+    expect(await runner.startRun(claimed, start)).toBe("done");
+    expect(calls[0]!.options.env).toEqual({ HOME: "/home/agent" });
+  });
+
   it("masks the runner secrets in the error when the query throws", async () => {
     const env = { LINEAR_TOKEN: "lin_api_secret" };
     const { fake, runner } = setup(async function* () {

@@ -1,0 +1,46 @@
+# 0012. Handoff runs and chats get the GitHub token
+
+Status: accepted
+Date: 2026-10-25
+
+## Context
+
+In the devcontainer, `gh` and git get their GitHub auth only from the `GH_TOKEN` env var.
+`.devcontainer/.env` sets it, and the git credential helper is `gh auth git-credential`. The
+repo is private.
+
+The runner removes `GH_TOKEN` and `GITHUB_TOKEN` from the env of each session (`SECRETS` in
+`session-env.ts`, [ADR 0007](0007-runner-implementation-sessions-commit-and-push.md)). So the
+agent of a run cannot fetch `origin` or read a PR. A handoff run
+([ADR 0009](0009-runner-handoff-sessions.md)) needs both: `/handoff-pr` merges `origin/<base>`,
+and the review lens reads the PR, its diff and its open threads with `gh`. A chat
+([ADR 0011](0011-chats-run-in-the-primary-checkout.md)) uses "the logins of the devcontainer",
+and that login is the same `GH_TOKEN`.
+
+## Decision
+
+- The session of a handoff run and the session of a chat get `GH_TOKEN` in their env.
+- Scoping and implementation runs get no GitHub token. An implementation run pushes only
+  through `open_pr`.
+- `GH_TOKEN` stays in the list of runner secrets. The runner masks its value in the text that
+  the agent writes out, as for the other secrets.
+- The push gate of ADR 0007 stays on in a handoff run, for the main agent and for each
+  subagent. A handoff run still pushes and changes its PR through the runner tools of ADR 0009.
+- Nothing merges from a handoff run. A person merges the PR after review.
+
+Rejected: a separate read-only token. It is one more secret to create and renew, for a gate
+that stays in place either way.
+
+## Consequences
+
+- The token reaches each `Bash` command of a handoff run, of each of its subagents and of a
+  chat. The gate is not a sandbox: a command that the gate does not know, such as `curl` with
+  the token, can write to GitHub.
+- A handoff run can fetch, merge the base and read its PR and threads. WT-194 builds this.
+- A chat can use `gh` for all that the token allows. ADR 0011 still applies: a change to what a
+  chat can push or merge needs a new ADR.
+
+## Related
+
+- ADRs: [0007](0007-runner-implementation-sessions-commit-and-push.md),
+  [0009](0009-runner-handoff-sessions.md), [0011](0011-chats-run-in-the-primary-checkout.md).
