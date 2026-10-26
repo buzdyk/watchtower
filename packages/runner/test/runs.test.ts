@@ -508,6 +508,49 @@ describe("implementation runs", () => {
     expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
   });
 
+  it("fail the run when the watch does not take the PR that open_pr opened, and name the PR in the tool result", async () => {
+    let text: unknown;
+    const { fake, runner, runUpdates } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        text = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    // The run as the API stores it: with the PR of the last update that set one.
+    fake.runs.get.mockImplementation(async (id: string) => {
+      const set = runUpdates().findLast(([, input]) => (input as { prUrl?: string }).prUrl);
+      return run({ id, prUrl: (set?.[1] as { prUrl?: string } | undefined)?.prUrl ?? null });
+    });
+    fake.watches.setPr.mockRejectedValueOnce(new Error("HTTP 503"));
+    await runner.claim();
+    await runner.idle();
+    const error = "The PR https://github.com/buzdyk/watchtower/pull/9 is open. HTTP 503";
+    expect(JSON.stringify(text)).toContain(error);
+    expect(runUpdates()).not.toContainEqual(["run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error }]);
+  });
+
+  it("end done when the watch takes the PR and the write to the run fails, and name the PR in the tool result", async () => {
+    let text: unknown;
+    const { fake, runner, runUpdates } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        text = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as { prUrl?: string }).prUrl) throw new Error("HTTP 503");
+      return run({ id });
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
+    expect(JSON.stringify(text)).toContain("The PR https://github.com/buzdyk/watchtower/pull/9 is open. HTTP 503");
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
   it("fail the run when the agent ends without a PR, and keep the issue in In Progress", async () => {
     const { fake, runner, linear, runUpdates } = setup({
       script: async function* () {
