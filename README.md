@@ -33,6 +33,8 @@ make shell    # open a bash shell in the devcontainer, start it when it is down
 
 The runner runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN`. The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.
 
+The runner fast-forwards its primary checkout to `origin/main` once each minute, and before a run that starts there ([ADR 0013](docs/adrs/0013-merge-runs-and-the-update-of-the-primary-checkout.md)). It skips the update when the checkout is on another branch, has changes to tracked files, has commits that `origin/main` does not have, has a compose stack up, or has a run in a turn. `.data/runner.log` says why, once for each reason. The update moves only files: it restarts neither the runner nor a stack. A restart stays manual: `make runner`.
+
 The API token is optional. Without `WATCHTOWER_TOKEN`, the API accepts every request, and access depends on who can reach port 4800 (the devcontainer and the tailnet). To turn auth on, set `WATCHTOWER_TOKEN` in `.env`. The API, the web app proxy and the runner then use the same token.
 
 Or compose only (api and web):

@@ -6,7 +6,8 @@ import { promisify } from "node:util";
 export type ExecFn = (
   file: string,
   args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv },
+  // timeout: the milliseconds after which the command stops and the call throws.
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeout?: number },
 ) => Promise<{ stdout: string; stderr: string }>;
 
 export type WorktreePort = {
