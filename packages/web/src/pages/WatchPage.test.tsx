@@ -970,6 +970,26 @@ describe("watch draft", () => {
     );
   });
 
+  it("drops the error of the last click when a poll shows a publish that waits", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let current = ready;
+    drafted({
+      getDraft: async () => current,
+      ofIssue: async () => [],
+      completeDraft: () => Promise.reject(new ApiRequestError(409, { error: "a publish of the draft waits for the runner" })),
+    });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    await user.click(await publishButton());
+    const panel = screen.getByRole("tabpanel", { name: "Draft" });
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("a publish of the draft waits for the runner");
+
+    current = draft({ ...ready, publishing: true });
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(await publishButton()).toHaveTextContent("Publishing…");
+    expect(within(panel).queryByRole("alert")).toBeNull();
+  });
+
   it("shows the issues that changed in Linear, and the step and the error of a failed publish", async () => {
     const user = userEvent.setup();
     let failure: ScopingDraft["publishFailure"] = { step: "check", ref: null, error: "x", changed: ["WT-13", "WT-14"] };
@@ -1002,6 +1022,31 @@ describe("watch draft", () => {
       ),
     ).toBeVisible();
     expect(await publishButton()).toBeEnabled();
+  });
+
+  it("reads out the failure of a publish that a poll shows", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let current = draft({ ...ready, publishing: true });
+    drafted({ getDraft: async () => current, ofIssue: async () => [] });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const panel = screen.getByRole("tabpanel", { name: "Draft" });
+    expect(await within(panel).findByRole("status")).toHaveTextContent("The runner publishes the epic to Linear.");
+
+    current = draft({ ...ready, publishFailure: { step: "write", ref: "WT-12", error: "Linear is down.", changed: [] } });
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(within(panel).getByRole("status")).toHaveTextContent(
+      "The publish stopped at step 2, write the description of WT-12: Linear is down.",
+    );
+  });
+
+  it("has no Scoping complete button when the draft is published", async () => {
+    const user = userEvent.setup();
+    drafted({ getDraft: async () => draft({ ...ready, completedAt: "2026-10-20T11:00:00.000Z" }), ofIssue: async () => [] });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const panel = screen.getByRole("tabpanel", { name: "Draft" });
+    await within(panel).findByText("scoping done");
+    expect(within(panel).queryByRole("button", { name: /Scoping complete|Publishing/ })).toBeNull();
   });
 
   it("says scoping done when the draft is complete", async () => {
