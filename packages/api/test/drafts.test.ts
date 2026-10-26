@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PublishFailure } from "@watchtower/contract";
+import { questions } from "../src/db/schema.ts";
 import { agentRun, questionInput, setup } from "./helpers.ts";
 
 const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
@@ -279,8 +280,9 @@ describe("draft publish", () => {
     expect(await client.wakeups.pending()).toEqual([]);
   });
 
-  it("checks only the open questions of the root: also a question of a person, not one of another issue", async () => {
-    const { call, client, run, save, rooted } = await opened();
+  // The API makes no question without a run, but the column allows one.
+  it("checks only the open questions of the root: also a stored question without a run, not one of another issue", async () => {
+    const { call, client, db, run, save, rooted } = await opened();
     await rooted();
     await save({ ref: "WT-2", action: "update" });
     const other = await client.questions.create({ ...questionInput(run.id), issue: "WT-2" });
@@ -288,7 +290,18 @@ describe("draft publish", () => {
     for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
     expect(other.status).toBe("open");
 
-    await client.questions.create(questionInput(null));
+    const { options, ...input } = questionInput("unused");
+    db.insert(questions)
+      .values({
+        ...input,
+        id: "00000000-0000-4000-8000-000000000001",
+        runId: null,
+        options: options.map((o) => ({ ...o, description: null })),
+        context: "",
+        status: "open",
+        createdAt: "2026-10-20T10:00:00.000Z",
+      })
+      .run();
     const res = await call("POST", "/drafts/WT-1/complete");
     expect(res).toEqual({ status: 409, body: { error: "answer the open questions of WT-1 first" } });
   });

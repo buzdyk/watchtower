@@ -2034,7 +2034,7 @@ describe("scoping runs", () => {
   it("leave the run waiting when the draft does not load, and log it", async () => {
     const logs: string[] = [];
     const { fake, runner, runUpdates } = setup({ found: issue({ status: "Scoping" }), log: (m) => logs.push(m) });
-    fake.drafts.get.mockRejectedValueOnce(new Error("HTTP 500"));
+    fake.drafts.get.mockRejectedValue(new Error("HTTP 500"));
     await runner.claim();
     await runner.idle();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
@@ -2114,7 +2114,7 @@ describe("watches", () => {
     expect(calls[0]!.options.allowedTools).not.toContain("mcp__watchtower__ask_question");
     // The user linked WT-7 to the watch. The run has no draft on it.
     fake.runs.get.mockResolvedValueOnce(stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
-    fake.drafts.get.mockRejectedValueOnce(new ApiRequestError(404, { error: "draft not found" }));
+    fake.drafts.get.mockRejectedValue(new ApiRequestError(404, { error: "draft not found" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "This watch is on WT-7 now." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -2131,7 +2131,7 @@ describe("watches", () => {
     expect(fake.drafts.complete).not.toHaveBeenCalled();
   });
 
-  // The next turn of a run whose watch got WT-7 by a link, after the load of the draft of WT-7 gives this answer.
+  // The next turn of a run whose watch got WT-7 by a link, after the loads of the draft of WT-7 give this answer.
   async function linkedTurn(answer: (get: ReturnType<typeof setup>["fake"]["drafts"]["get"]) => void) {
     const t = setup({ queue: [unlinked()] });
     await t.runner.claim();
@@ -2146,7 +2146,7 @@ describe("watches", () => {
   }
 
   it("give a run no draft tools when another run holds the draft of the issue", async () => {
-    const { fake, calls } = await linkedTurn((get) => get.mockResolvedValueOnce(draft({ root: "WT-7", runId: "run9" })));
+    const { fake, calls } = await linkedTurn((get) => get.mockResolvedValue(draft({ root: "WT-7", runId: "run9" })));
     expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__ask_question");
     expect(calls[1]!.options.allowedTools).not.toContain("mcp__watchtower__save_draft");
     expect(fake.drafts.complete).not.toHaveBeenCalled();
@@ -2154,7 +2154,7 @@ describe("watches", () => {
 
   it("give a run the draft tools when the draft does not load for a reason other than a 404", async () => {
     const { calls } = await linkedTurn((get) =>
-      get.mockRejectedValueOnce(new ApiRequestError(500, { error: "database is locked" })),
+      get.mockRejectedValue(new ApiRequestError(500, { error: "database is locked" })),
     );
     expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__save_draft");
   });
