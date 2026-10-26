@@ -188,6 +188,8 @@ describe("questions", () => {
     expect(within(orphan).getByRole("heading", { name: "Which store holds agent messages?" })).toBeInTheDocument();
     expect(within(orphan).getByRole("link", { name: "WT-12" })).toBeInTheDocument();
     expect(within(orphan).queryByRole("link", { name: /chat/i })).not.toBeInTheDocument();
+    expect(within(orphan).queryByRole("radio")).not.toBeInTheDocument();
+    expect(within(orphan).queryByRole("button", { name: "Confirm answer" })).not.toBeInTheDocument();
   });
 
   it("takes out a card on the next load when the user answered it in the chat", async () => {
