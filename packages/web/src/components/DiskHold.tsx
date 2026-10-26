@@ -19,7 +19,7 @@ export function DiskHold() {
   const held = report?.held && now - Date.parse(report.reportedAt) < DISK_REPORT_MAX_AGE_MS ? report : null;
   if (!held) return null;
   return (
-    <p className="checkout-state checkout-warn">
+    <p className="checkout-state checkout-warn disk-hold">
       Disk space is low: {lowDisks(held)}. No run starts or resumes, so a sent message or an answer waits until
       there is space again. See the <Link to="/">Dashboard</Link>.
     </p>
