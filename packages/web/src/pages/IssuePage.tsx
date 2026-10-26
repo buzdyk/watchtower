@@ -174,9 +174,9 @@ function latestRun(runs: Run[], watch: Watch): Run | null {
   return runs.find((r) => r.watchId === watch.id) ?? null;
 }
 
-// Null when the question has no run, or its run is not found.
+// Null when the run of the question is not found.
 function watchOf(data: IssueData, question: Question): string | null {
-  return (question.runId && data.watchOf.get(question.runId)) || null;
+  return data.watchOf.get(question.runId) ?? null;
 }
 
 // A question without a watch has no chat, so it gets no chat link.

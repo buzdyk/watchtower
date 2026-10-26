@@ -160,7 +160,7 @@ export function QuestionsPage() {
     const watchFor = new Map(runs.map((r) => [r.id, r.watchId] as const));
     return questions
       .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map((question) => ({ question, watchId: (question.runId && watchFor.get(question.runId)) || null }));
+      .map((question) => ({ question, watchId: watchFor.get(question.runId) ?? null }));
   }, REFRESH_MS);
   const { focus, leave } = useFocusAfterLeave(state.data, (q) => q.question.id);
   // An answered question leaves the page at once. So does a 409: the question is already answered.
@@ -268,7 +268,7 @@ export function toEvents(runs: Run[], questions: Question[], watches: Watch[]): 
     events.push({ ...base, key: `${w.id}-pr`, at: w.prOpenedAt, text: "Pull request opened.", prUrl: w.prUrl });
   }
   for (const q of questions) {
-    const base = { issue: q.issue, watchId: (q.runId && watchFor.get(q.runId)) || null, prUrl: null };
+    const base = { issue: q.issue, watchId: watchFor.get(q.runId) ?? null, prUrl: null };
     if (q.answer?.answeredBy === "agent") {
       events.push({ ...base, key: `${q.id}-decided`, at: q.answer.answeredAt, open: false, text: `Agent decided: ${q.question}` });
       continue;
