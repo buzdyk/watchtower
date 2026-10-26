@@ -34,7 +34,9 @@ export function toolSummary(tool: string, input: unknown, mask: Mask): string {
     .map((f) => (input as Record<string, unknown>)[f])
     .filter((v): v is string => typeof v === "string" && v.trim() !== "");
   const line = mask(values.join(" · ")).replace(/\s+/g, " ").trim();
-  return line.length > ACTIVITY_SUMMARY_MAX ? `${line.slice(0, ACTIVITY_SUMMARY_MAX - 1)}…` : line;
+  if (line.length <= ACTIVITY_SUMMARY_MAX) return line;
+  // The cut drops a high surrogate at its end, so that it does not keep half of a character.
+  return `${line.slice(0, ACTIVITY_SUMMARY_MAX - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
 
 // The SHA-256 of the masked JSON of the value. The store keeps the hash, not the text.

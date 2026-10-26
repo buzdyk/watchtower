@@ -46,6 +46,11 @@ describe("toolSummary", () => {
     expect(long).not.toContain("s3c");
     expect(long.endsWith("…")).toBe(true);
   });
+  it("does not cut a character in two", () => {
+    const long = toolSummary("Bash", { command: `${"x".repeat(ACTIVITY_SUMMARY_MAX - 2)}😀 tail` }, mask);
+    expect(long).toBe(`${"x".repeat(ACTIVITY_SUMMARY_MAX - 2)}…`);
+    expect(long).not.toMatch(/[\uD800-\uDFFF]/);
+  });
 });
 
 describe("toActivity", () => {
