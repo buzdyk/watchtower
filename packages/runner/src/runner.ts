@@ -761,8 +761,13 @@ export function createRunner({
     if (keepWaiting && !tools.handedBack()) {
       if (error) {
         log(`chat turn of run ${r.id}: ${error}. The run waits for its answer again.`);
-        // The user sees in the chat that the agent did not reply.
-        const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}. It still waits for your answer.`, env);
+        // The user sees in the chat that the agent did not reply. A scoping run on an issue can wait for the
+        // publish of its draft, with no question open.
+        const asking =
+          !(scoping && r.issue) ||
+          (await client.questions.list({ runId: r.id, status: "open" }).then((q) => q.length > 0, () => true));
+        const wait = asking ? " It still waits for your answer." : "";
+        const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.${wait}`, env);
         await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
       }
       return { outcome: "waiting", error: null, asked: false };

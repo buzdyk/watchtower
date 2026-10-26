@@ -373,6 +373,16 @@ describe("publish of a draft", () => {
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
+  it("says only that the agent did not reply when a chat turn of a draft run with no question fails", async () => {
+    const { fake, state, agent, publish } = setup();
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Split WT-13." })]);
+    state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
+    agent.turnFails = true;
+    await publish();
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: Claude API 500." });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+  });
+
   it("writes nothing when a new run took the draft after the click", async () => {
     const { fake, linear, state, publish } = setup();
     state.draft.runId = "run2";
