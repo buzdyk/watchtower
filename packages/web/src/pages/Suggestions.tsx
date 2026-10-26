@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import type { Issue, StartKind, Suggestion, SuggestionItem, Watch } from "@watchtower/contract";
+import { isClosed, type Issue, type StartKind, type Suggestion, type SuggestionItem, type Watch } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
@@ -84,8 +84,7 @@ function SuggestionCard({ item, issue, openWatch: watch, onStarted, onLink }: Ca
   const [linkError, setLinkError] = useState<string | null>(null);
   const [focusLink, setFocusLink] = useState(false);
   const start = issue && !watch ? START[issue.status] : undefined;
-  // Only an issue in the store that is not closed takes the watch of the chat.
-  const linkable = onLink && issue && !issue.closedAt && !watch ? onLink : null;
+  const linkable = onLink && issue && !isClosed(issue) && !watch ? onLink : null;
   useEffect(() => {
     if (!focusLink || !watch) return;
     link.current?.focus();

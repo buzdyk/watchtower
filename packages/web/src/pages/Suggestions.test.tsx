@@ -378,6 +378,13 @@ describe("suggestion cards", () => {
     expect(within(c).queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("shows no Link this watch for an issue in a closed status with no closedAt", async () => {
+    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Canceled", closedAt: null })] });
+    const c = await card("WT-20");
+    expect(await within(c).findByText("Canceled")).toBeInTheDocument();
+    expect(within(c).queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it("shows no Link this watch in a done watch", async () => {
     page([], {
       getWatch: async () => ({ ...withSuggestions(suggestion()), doneAt: "2026-10-20T11:00:00.000Z" }),

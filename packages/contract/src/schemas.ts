@@ -465,6 +465,14 @@ export const Issue = z.object({
   syncedAt: Timestamp,
 });
 
+// The Linear statuses of a closed issue. An issue in another status is closed when it has a closedAt: a team can
+// name its own completed status, for example "Released".
+export const CLOSED_STATUSES = ["Done", "Canceled", "Duplicate"];
+
+// The same rule as the done list of the API.
+export const isClosed = (issue: Pick<Issue, "status" | "closedAt">) =>
+  issue.closedAt !== null || CLOSED_STATUSES.includes(issue.status);
+
 // The API sets syncedAt.
 export const UpsertIssue = Issue.omit({ syncedAt: true }).extend({
   // The keys the issue had before it moved to another team. The API deletes their rows and does not
