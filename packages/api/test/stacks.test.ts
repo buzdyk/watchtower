@@ -86,6 +86,16 @@ describe("run stacks", () => {
     expect((await client.runs.get(run.id)).stack).toBeNull();
   });
 
+  // docker compose ps gives an empty Health for a service without a healthcheck. The runner sends null for it.
+  it("returns 400 for an empty health, and stores nothing", async () => {
+    const { call, client } = setup();
+    const run = await worktreeRun(client);
+    const services = [{ name: "api", state: "running", health: "" }];
+    const { status } = await call("PUT", `/runs/${run.id}/stack`, report({ services }));
+    expect(status).toBe(400);
+    expect((await client.runs.get(run.id)).stack).toBeNull();
+  });
+
   it.each([
     ["the report", { ...report(), action: "stop" }],
     ["a service", { ...report(), services: [{ name: "api", state: "running", health: null, action: "stop" }] }],

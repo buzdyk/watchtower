@@ -312,10 +312,12 @@ export const RunStatus = z.enum(["queued", "running", "waiting", "interrupted", 
 
 // A service of a compose stack, as docker compose ps gives it.
 export const RunStackService = z.object({
+  // The compose service name (the Service field of docker compose ps), not the container name.
   name: z.string().min(1),
   // For example running or exited.
   state: z.string().min(1),
-  health: z.string().nullable(),
+  // For example healthy or starting. Null when the service has no healthcheck.
+  health: z.string().min(1).nullable(),
 });
 
 // The last report of the compose stack of the worktree of a run (ADR 0010). The runner sends it. The api
