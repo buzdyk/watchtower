@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
@@ -206,7 +206,9 @@ describe("issue page", () => {
     renderApp(client, "/issues/WT-86");
     const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
     await user.click(within(open).getByRole("link", { name: "Answer in the chat" }));
-    await waitFor(() => expect(client.watches.get).toHaveBeenCalledWith("w1"));
+    expect(await screen.findByRole("log", { name: "Chat" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Open questions" })).not.toBeInTheDocument();
+    expect(client.watches.get).toHaveBeenCalledWith("w1");
   });
 
   it("shows an answered question with its answer and a link to the chat of its watch", async () => {
