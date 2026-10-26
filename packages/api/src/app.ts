@@ -12,6 +12,7 @@ import { issueRoutes } from "./routes/issues.ts";
 import { questionRoutes } from "./routes/questions.ts";
 import { reviewRoutes } from "./routes/reviews.ts";
 import { runRoutes } from "./routes/runs.ts";
+import { runnerRoutes } from "./routes/runner.ts";
 import { sightingRoutes } from "./routes/sightings.ts";
 import { wakeupRoutes } from "./routes/wakeups.ts";
 import { watchRoutes } from "./routes/watches.ts";
@@ -38,6 +39,7 @@ export function createApp({ db, token }: AppOptions) {
   app.route("/in-progress", inProgressRoutes(db));
   app.route("/done", doneRoutes(db));
   app.route("/checkout", checkoutRoutes(db));
+  app.route("/runner", runnerRoutes(db));
 
   app.notFound((c) => c.json({ error: "not found" }, 404));
   app.onError((err, c) => {

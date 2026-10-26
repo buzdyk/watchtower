@@ -49,6 +49,8 @@ export function fakeClient(overrides: {
   completeDraft?: WebClient["drafts"]["complete"];
   // The state of the primary checkout of the runner. Defaults to no report yet.
   checkout?: WebClient["checkout"]["get"];
+  // The state of the claim of the runner. Defaults to no report yet.
+  runner?: WebClient["runner"]["get"];
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -140,6 +142,9 @@ export function fakeClient(overrides: {
     },
     checkout: {
       get: vi.fn<WebClient["checkout"]["get"]>(overrides.checkout ?? (() => Promise.resolve({ report: null }))),
+    },
+    runner: {
+      get: vi.fn<WebClient["runner"]["get"]>(overrides.runner ?? (() => Promise.resolve({ report: null }))),
     },
   } satisfies WebClient;
 }
