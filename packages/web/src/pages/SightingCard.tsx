@@ -29,18 +29,23 @@ export const hintText = ({ answer, pDev }: SightingHint) => {
 };
 
 // A new issue that waits for a decision. The message is the first user message of the run, or the
-// reason for a dismiss.
+// reason for a dismiss. The message box opens on a click. A closed box keeps its text for the decision.
 export function SightingCard({ sighting, focus, onDecided }: Props) {
   const client = useClient();
   const id = useId();
   const ref = useRef<HTMLElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
   const [message, setMessage] = useState("");
+  const [writing, setWriting] = useState(false);
   const [pending, setPending] = useState<SightingAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The focus comes here after a decision on the card next to it.
   useEffect(() => {
     if (focus) ref.current?.focus();
   }, [focus]);
+  useEffect(() => {
+    if (writing) box.current?.focus();
+  }, [writing]);
 
   const decide = async (action: SightingAction) => {
     setPending(action);
@@ -79,9 +84,10 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
       </p>
       <fieldset className="watch-fields" disabled={pending !== null}>
         <legend className="visually-hidden">Decide on {sighting.issue}</legend>
-        <div className="field">
+        <div id={`${id}-box`} className="field" hidden={!writing}>
           <label htmlFor={`${id}-message`}>Message</label>
           <textarea
+            ref={box}
             id={`${id}-message`}
             value={message}
             onChange={(e) => setMessage(e.target.value)}
@@ -95,6 +101,15 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
           </p>
         )}
         <div className="actions sighting-actions">
+          <button
+            type="button"
+            className="link-button"
+            aria-expanded={writing}
+            aria-controls={`${id}-box`}
+            onClick={() => setWriting((open) => !open)}
+          >
+            {writing ? "Close the message" : message.trim() ? "Edit the message" : "Add a message"}
+          </button>
           {ACTIONS.map(({ action, label, busy, className }) => (
             <button key={action} type="button" className={className} onClick={() => decide(action)}>
               {pending === action ? busy : label}
