@@ -431,7 +431,7 @@ describe("routing", () => {
     expect(within(card).getByRole("link", { name: "WT-30" })).toHaveAttribute("href", "/issues/WT-30");
     expect(within(card).getByText("Show the new issues in the inbox")).toBeInTheDocument();
     expect(within(card).getByText("Todo")).toBeInTheDocument();
-    expect(card.querySelector("time")).toHaveAttribute("dateTime", sighting().createdAt);
+    expect(within(card).getByText(formatDate(sighting().createdAt))).toHaveAttribute("dateTime", sighting().createdAt);
     expect(within(card).queryByRole("textbox")).not.toBeInTheDocument();
     expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual([
       "Dismiss",
