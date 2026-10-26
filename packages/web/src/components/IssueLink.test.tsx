@@ -23,8 +23,28 @@ const synced = [issue({ key: "WT-12", title: "Store the runs" })];
 function expectTitle(card: HTMLElement, key: string, title: string) {
   const link = within(card).getByRole("link", { name: key });
   expect(link).toHaveAttribute("href", `/issues/${key}`);
-  expect(link.nextElementSibling).toHaveTextContent(title);
-  expect(link.nextElementSibling).toHaveClass("issue-title");
+  expect(link.nextElementSibling).toBe(within(card).getByText(title));
+}
+
+// No title: the time of the card comes right after the key.
+function expectNoTitle(key: HTMLElement) {
+  expect(key.nextElementSibling?.tagName).toBe("TIME");
+}
+
+// A card of the Events page shows "Store the runs" only through IssueLink. When it shows, the
+// titles are on the page.
+const anchor = () => screen.findByRole("article", { name: "WT-12 Run done." });
+async function titlesLanded() {
+  expect(await within(await anchor()).findByText("Store the runs")).toBeInTheDocument();
+}
+
+// Loads the titles on the Events page, then goes to the page through the main menu.
+async function openAfterTitles(client: ReturnType<typeof fakeClient>, link: string) {
+  const user = userEvent.setup();
+  renderApp(client, "/inbox/events");
+  await titlesLanded();
+  const menu = screen.getAllByRole("navigation", { name: "Main" })[0]!;
+  await user.click(within(menu).getByRole("link", { name: new RegExp(`^${link}`) }));
 }
 
 const answered = question({
@@ -67,41 +87,50 @@ describe("issue title next to the key", () => {
     expectTitle(decision, "WT-12", "Store the runs");
   });
 
-  it("shows the title of the issue of a filed extraction", async () => {
+  // The extraction has the title "Retry the Linear sync".
+  async function extractionCard(issueTitle: string) {
     const user = userEvent.setup();
     renderApp(
       fakeClient({
         getWatch: async () => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, runs: [run()] }),
         extractions: async () => [extraction({ status: "filed", issue: "WT-200" })],
-        issues: async () => [issue({ key: "WT-200", title: "Retry the sync" })],
+        issues: async () => [issue({ key: "WT-200", title: issueTitle }), ...synced],
       }),
       "/watches/w1",
     );
-    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
-    const card = within(screen.getByRole("tabpanel", { name: /^Extractions/ })).getByRole("article");
-    await within(card).findByText("Retry the sync");
+    // The run card shows "Store the runs" only through IssueLink.
+    await within(await screen.findByRole("article", { name: "WT-12 scoping" })).findByText("Store the runs");
+    await user.click(screen.getByRole("tab", { name: /^Extractions/ }));
+    return within(screen.getByRole("tabpanel", { name: /^Extractions/ })).getByRole("article");
+  }
+
+  it("shows the title of the issue of a filed extraction when the issue has a new title", async () => {
+    const card = await extractionCard("Retry the sync");
     expectTitle(card, "WT-200", "Retry the sync");
+    expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toBeInTheDocument();
+  });
+
+  it("shows the title one time on a filed extraction when the issue has the same title", async () => {
+    const card = await extractionCard(" Retry the Linear sync ");
+    expect(within(card).getAllByText("Retry the Linear sync")).toHaveLength(1);
+    expect(within(card).getByRole("link", { name: "WT-200" }).nextElementSibling?.tagName).toBe("TIME");
   });
 
   it("shows only the key when the store has no row for the issue", async () => {
-    const client = fakeClient({ runs: async () => [done("WT-99")], issues: async () => synced });
-    renderApp(client, "/inbox/events");
-    const card = await screen.findByRole("article");
-    await vi.waitFor(() => expect(client.issues.list).toHaveBeenCalled());
-    expect(within(card).getByRole("link", { name: "WT-99" }).nextElementSibling).not.toHaveClass("issue-title");
-    expect(card.querySelector(".issue-title")).toBeNull();
+    renderApp(fakeClient({ runs: async () => [done("WT-99"), done()], issues: async () => synced }), "/inbox/events");
+    await titlesLanded();
+    const card = screen.getByRole("article", { name: "WT-99 Run done." });
+    expectNoTitle(within(card).getByRole("link", { name: "WT-99" }));
   });
 
   it("shows No issue and no title for a run of a watch without an issue", async () => {
-    const client = fakeClient({ runs: async () => [done(null)], issues: async () => synced });
-    renderApp(client, "/inbox/events");
-    const card = await screen.findByRole("article");
-    await vi.waitFor(() => expect(client.issues.list).toHaveBeenCalled());
-    expect(within(card).getByText("No issue")).toBeInTheDocument();
-    expect(card.querySelector(".issue-title")).toBeNull();
+    renderApp(fakeClient({ runs: async () => [done(null), done()], issues: async () => synced }), "/inbox/events");
+    await titlesLanded();
+    const card = screen.getByRole("article", { name: "No issue Run done." });
+    expectNoTitle(within(card).getByText("No issue"));
   });
 
-  it("wraps a long title, so the page does not scroll to the side at phone width", async () => {
+  it("gives the title the rule that wraps a long word", async () => {
     const long = "A".repeat(300);
     renderApp(fakeClient({ runs: async () => [done()], issues: async () => [issue({ key: "WT-12", title: long })] }), "/inbox/events");
     const title = await screen.findByText(long);
@@ -129,20 +158,39 @@ describe("issue title next to the key", () => {
     expect(within(card).queryByText("Store the runs")).not.toBeInTheDocument();
   });
 
-  it("shows the title one time on a sighting and on an In progress watch", async () => {
+  describe("on a card that shows the title itself", () => {
+    // The In progress watch is for WT-13, so its title is not the title of the anchor card.
     const issues = async () => [
+      ...synced,
       issue({ key: "WT-30", title: "Show the new issues in the inbox" }),
-      issue({ key: "WT-12", title: "Sync the issues" }),
+      issue({ key: "WT-13", title: "Sync the issues" }),
+      issue({ key: "WT-40", title: "Show the done issues" }),
     ];
-    const client = fakeClient({ sightings: async () => [sighting()], inProgress: async () => [inProgressWatch()], issues });
-    const { unmount } = renderApp(client, "/inbox/routing");
-    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
-    await vi.waitFor(() => expect(client.issues.list).toHaveBeenCalled());
-    expect(within(card).getAllByText("Show the new issues in the inbox")).toHaveLength(1);
-    unmount();
+    const client = () =>
+      fakeClient({
+        runs: async () => [done()],
+        sightings: async () => [sighting()],
+        inProgress: async () => [inProgressWatch({ issue: "WT-13" })],
+        done: async () => [{ kind: "issue", issue: { ...issue(), prs: [] } }],
+        issues,
+      });
 
-    renderApp(client, "/watches");
-    const watchCard = await screen.findByRole("article", { name: "WT-12 watch" });
-    expect(within(watchCard).getAllByText("Sync the issues")).toHaveLength(1);
+    it("shows the title one time on a sighting", async () => {
+      await openAfterTitles(client(), "Routing");
+      const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+      expect(within(card).getAllByText("Show the new issues in the inbox")).toHaveLength(1);
+    });
+
+    it("shows the title one time on an In progress watch", async () => {
+      await openAfterTitles(client(), "In progress");
+      const card = await screen.findByRole("article", { name: "WT-13 watch" });
+      expect(within(card).getAllByText("Sync the issues")).toHaveLength(1);
+    });
+
+    it("shows the title one time on a closed issue of the Done page", async () => {
+      await openAfterTitles(client(), "Done");
+      const card = await screen.findByRole("article", { name: "WT-40" });
+      expect(within(card).getAllByText("Show the done issues")).toHaveLength(1);
+    });
   });
 });
