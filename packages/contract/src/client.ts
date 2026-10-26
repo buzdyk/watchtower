@@ -113,6 +113,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
       // The user opens a done watch again. An open watch stays as it is.
       reopen: (watchId: string) => call("POST", `/watches/${id(watchId)}/reopen`, s.Watch),
+      // Links the Linear issue to a watch that started without one. Its runs take the issue. 409 when the
+      // watch is done or has another issue, or when the issue has a watch that is not done.
+      link: (watchId: string, input: s.LinkWatch) => call("POST", `/watches/${id(watchId)}/issue`, s.Watch, input),
       // The chat of the watch: the messages of the user and of all its runs. Oldest first.
       messages: (watchId: string) => call("GET", `/watches/${id(watchId)}/messages`, z.array(s.Message)),
       // A user message. It resumes the latest run, now or when its agent gets an Agent SDK session.

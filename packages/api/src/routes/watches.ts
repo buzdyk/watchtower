@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   CreateMessage,
   CreateSuggestion,
   CreateWatch,
+  LinkWatch,
   Watch,
   type Extraction,
   type Message,
@@ -98,6 +99,37 @@ function reopen(store: Store, id: string): Watch {
   return store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id)).returning().get();
 }
 
+// Links the issue to a watch that started without one. The runs of the watch take the issue, so the
+// issue page shows them, and the next turn of a run gets the tools of a run on an issue. An open sighting
+// of the issue becomes watched, as in startWatch. The same issue again gives the watch as it is.
+function linkIssue(store: Store, id: string, issue: string): Watch {
+  const watch = requireWatch(store, id);
+  if (watch.issue === issue) return watch;
+  if (watch.issue) throw conflict(`the watch already has issue ${watch.issue}`);
+  requireNotDone(watch);
+  const other = store
+    .select({ id: watches.id })
+    .from(watches)
+    .where(and(eq(watches.issue, issue), isNull(watches.doneAt)))
+    .get();
+  if (other) throw conflict(`issue ${issue} already has a watch that is not done: ${other.id}`);
+  // A run from before watches can hold the issue with no open watch. Only one active run per issue.
+  const run = store
+    .select({ id: runs.id })
+    .from(runs)
+    .where(and(eq(runs.issue, issue), inArray(runs.status, active)))
+    .get();
+  if (run) throw conflict(`issue ${issue} already has a queued, running, waiting or interrupted run`);
+  const at = now();
+  store.update(runs).set({ issue, updatedAt: at }).where(eq(runs.watchId, watch.id)).run();
+  store
+    .update(sightings)
+    .set({ status: "watched", watchId: watch.id, decidedAt: at })
+    .where(and(eq(sightings.issue, issue), eq(sightings.status, "open")))
+    .run();
+  return store.update(watches).set({ issue }).where(eq(watches.id, watch.id)).returning().get();
+}
+
 export function watchRoutes(db: Db) {
   return new Hono()
     // Starts the watch and its first run in one transaction.
@@ -162,6 +194,11 @@ export function watchRoutes(db: Db) {
     })
     .post("/:id/reopen", (c) => {
       const watch = db.transaction((tx) => reopen(tx, c.req.param("id")));
+      return c.json(watch satisfies Watch);
+    })
+    .post("/:id/issue", async (c) => {
+      const { issue } = await readBody(c, LinkWatch);
+      const watch = db.transaction((tx) => linkIssue(tx, c.req.param("id"), issue));
       return c.json(watch satisfies Watch);
     });
 }
