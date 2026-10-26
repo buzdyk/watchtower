@@ -857,6 +857,21 @@ describe("watch activity", () => {
     expect(runs).toEqual(["2. implementation", "1. scoping"]);
   });
 
+  it("labels a row of a run that the watch does not list yet", async () => {
+    const user = userEvent.setup();
+    renderApp(
+      fakeClient({
+        getWatch: async () => withRuns(run({ status: "done" })),
+        activity: async () => [activity({ id: "a2", runId: "r2" }), activity({ id: "a1", runId: "r1" })],
+      }),
+      "/watches/w1",
+    );
+    await user.click(await screen.findByRole("tab", { name: "Activity" }));
+    const table = await screen.findByRole("table", { name: "Activity" });
+    const runs = within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[1]!.textContent);
+    expect(runs).toEqual(["New run r2", "1. scoping"]);
+  });
+
   it("marks the tab when the activity does not load", async () => {
     renderApp(
       fakeClient({ getWatch: async () => withRuns(started), activity: async () => Promise.reject(new Error("HTTP 500")) }),

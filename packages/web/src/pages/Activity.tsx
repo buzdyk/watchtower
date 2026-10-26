@@ -38,7 +38,7 @@ export function ActivityList({ activity, runs }: { activity: Activity[]; runs: R
                     {formatTime(a.at)}
                   </time>
                 </td>
-                {manyRuns && <td>{runLabels.get(a.runId) ?? "Run"}</td>}
+                {manyRuns && <td>{runLabels.get(a.runId) ?? unknownRun(a.runId)}</td>}
                 <td>{a.agent ? a.agent.type || "Subagent" : "Main"}</td>
                 <td>
                   {a.kind === "tool" ? (
@@ -64,4 +64,10 @@ export function ActivityList({ activity, runs }: { activity: Activity[]; runs: R
       </div>
     </>
   );
+}
+
+// The label of a run that the watch does not list yet: the poll of the watch can come after the poll of
+// the activity.
+function unknownRun(runId: string): string {
+  return `New run ${runId.slice(0, 8)}`;
 }
