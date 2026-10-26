@@ -1199,6 +1199,28 @@ describe("merge runs that the runner queues", () => {
     expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(checkout.update.mock.invocationCallOrder[0]!);
   });
 
+  it("serve queues a merge run, and stop waits for the check that runs", async () => {
+    const { fake, runner } = behind([watchRow()]);
+    const stop = new AbortController();
+    const serving = runner.serve(stop.signal);
+    await vi.waitFor(() =>
+      expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA }),
+    );
+    stop.abort();
+    await serving;
+
+    const pending = deferred();
+    const slow = behind([watchRow()]);
+    slow.github.fetch.mockImplementationOnce(() => pending.promise);
+    void slow.runner.queueMerges();
+    let stopped = false;
+    const stopping = slow.runner.stop().then(() => (stopped = true));
+    await new Promise((r) => setImmediate(r));
+    expect(stopped).toBe(false);
+    pending.resolve();
+    await stopping;
+  });
+
   it("queue nothing after stop", async () => {
     const { runner, github } = behind([watchRow()]);
     await runner.stop();
