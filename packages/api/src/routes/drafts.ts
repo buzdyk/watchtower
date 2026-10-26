@@ -86,6 +86,14 @@ function requireOwnDraft(store: Store, root: string, runId: string): DraftRow {
   return draft;
 }
 
+// requireOwnDraft, and 409 when the publish ended: Linear holds the epic, and a change of the draft
+// reaches Linear only after a new scoping run opens the draft.
+function requireOpenDraft(store: Store, root: string, runId: string): DraftRow {
+  const draft = requireOwnDraft(store, root, runId);
+  if (draft.completedAt) throw conflict("the draft is published: Linear holds the epic");
+  return draft;
+}
+
 // The later of two Linear timestamps. Null when both are null.
 function later(a: string | null, b: string | null): string | null {
   if (a === null || b === null) return a ?? b;
@@ -174,7 +182,7 @@ export function draftRoutes(db: Db) {
       const { runId, turn, ...input } = await readBody(c, SaveDraftDocRequest);
       if (input.ref !== c.req.param("ref")) throw invalid("ref", "the ref of the body must be the ref of the path");
       const draft = db.transaction((tx) => {
-        const draft = requireOwnDraft(tx, root, runId);
+        const draft = requireOpenDraft(tx, root, runId);
         const member = draft.members.find((m) => m.key === input.ref);
         if (input.action !== "create" && !member) throw invalid("ref", `${input.ref} is not in the epic`);
         if (input.action === "cancel" && input.ref === root) throw invalid("ref", "the root cannot be canceled");
@@ -222,7 +230,7 @@ export function draftRoutes(db: Db) {
       const ref = c.req.param("ref");
       const { runId } = await readBody(c, DraftRun);
       const draft = db.transaction((tx) => {
-        requireOwnDraft(tx, root, runId);
+        requireOpenDraft(tx, root, runId);
         if (!NewRef.safeParse(ref).success) throw invalid("ref", 'only a "new-" ref can be dropped; cancel an issue');
         const docs = docRows(tx, root);
         if (!docs.some((d) => d.ref === ref)) throw notFound("draft doc");

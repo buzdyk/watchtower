@@ -298,6 +298,15 @@ describe("draft publish", () => {
     expect(res).toEqual({ status: 409, body: { error: "the draft is published: Linear holds the epic" } });
   });
 
+  it("returns 409 for a save and a drop after the publish ended", async () => {
+    const { call, run, save, publish } = await opened();
+    await save({ ref: "new-a", action: "create" });
+    await publish();
+    const published = { status: 409, body: { error: "the draft is published: Linear holds the epic" } };
+    expect(await save({ ref: "WT-2", action: "update" })).toEqual(published);
+    expect(await call("DELETE", "/drafts/WT-1/docs/new-a", { runId: run.id })).toEqual(published);
+  });
+
   it("returns 409 while a publish waits for the runner", async () => {
     const { call } = await opened();
     expect((await call("POST", "/drafts/WT-1/complete")).status).toBe(202);
