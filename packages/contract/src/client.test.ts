@@ -114,4 +114,21 @@ describe("watches.create", () => {
     expect((err as ApiTimeoutError).message).toBe("the API did not answer in 0.02 s");
     expect(fetch.mock.calls[0]![1]?.signal?.aborted).toBe(true);
   });
+
+  it("throws ApiTimeoutError when the body stops halfway", async () => {
+    // A fetch that sends the headers and the start of the body, then stops. The body fails when the signal aborts.
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"watch":'));
+          init?.signal?.addEventListener("abort", () => controller.error(init.signal!.reason));
+        },
+      });
+      return new Response(stream, { status: 201 });
+    });
+    const api = createClient({ baseUrl: "http://api", fetch: fetch as unknown as typeof globalThis.fetch });
+    const err = await api.watches.create(input, { timeoutMs: 20 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiTimeoutError);
+    expect((err as ApiTimeoutError).message).toBe("the API did not answer in 0.02 s");
+  });
 });
