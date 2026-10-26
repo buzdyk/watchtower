@@ -695,7 +695,7 @@ export const Sighting = z.object({
   id: Id,
   issue: IssueKey,
   status: SightingStatus,
-  // The message of the decision: the first user message of the run, or the reason for a dismiss.
+  // The message of the decision: the reply, which is the first user message of the run, or the reason for a dismiss.
   message: z.string().nullable(),
   // The watch that the decision started.
   watchId: Id.nullable(),
@@ -709,18 +709,30 @@ export const Sighting = z.object({
   hint: SightingHint.nullable(),
 });
 
-// "scoping" and "implementation" start a watch with a run of that kind.
-export const SightingAction = z.enum(["dismiss", "scoping", "implementation"]);
+// A reply starts a watch on the issue with a scoping run. A dev run is a later decision on the watch.
+export const SightingAction = z.enum(["dismiss", "reply"]);
 
-export const DecideSighting = z.object({
-  action: SightingAction,
-  // An empty message is stored as null.
-  message: z
-    .string()
-    .nullable()
-    .default(null)
-    .transform((m) => (m && m.trim() ? m : null)),
-});
+const replyNeedsMessage = "a reply needs a message";
+
+export const DecideSighting = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("dismiss"),
+    // The reason for the dismiss. A blank message is stored as null.
+    message: z
+      .string()
+      .nullable()
+      .default(null)
+      .transform((m) => (m && m.trim() ? m : null)),
+  }),
+  z.object({
+    action: z.literal("reply"),
+    // The message of a reply is the first user message of the run. It is not blank. A missing or null
+    // message gets the same error as a blank message. Another value gets the type error of zod.
+    message: z
+      .string({ error: (issue) => (issue.input == null ? replyNeedsMessage : undefined) })
+      .refine((m) => m.trim() !== "", { error: replyNeedsMessage }),
+  }),
+]);
 
 // --- Drafts ------------------------------------------------------------------
 

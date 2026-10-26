@@ -59,19 +59,55 @@ function useFocusAfterLeave<T>(list: T[] | undefined, idOf: (item: T) => string)
 // The open sightings wait for a decision of the user.
 export function RoutingPage() {
   const state = useOpenSightings();
-  const { focus, leave } = useFocusAfterLeave(state.data, (s) => s.id);
+  // The cards with a message that was not sent. A load does not take them out: the user closes them.
+  const [kept, setKept] = useState<Sighting[]>([]);
+  // The cards with a message in the box and no decision in flight. When a load does not have the
+  // sighting, the card stays with the message, so that the user can copy it. The user closes it.
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, Sighting>>(new Map());
+  // The order of the last list on the page. Sightings with the same createdAt keep this order, so a
+  // kept card does not move when a load does not have it. A new sighting goes first among them, as in
+  // the api.
+  const order = useRef<string[]>([]);
+  const place = (s: Sighting) => order.current.indexOf(s.id);
+  const open = new Set(state.data?.map((s) => s.id));
+  const shown = state.data && [
+    ...state.data,
+    ...[...kept, ...drafts.values()].filter((k, at, all) => !open.has(k.id) && all.findIndex((o) => o.id === k.id) === at),
+  ].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || place(a) - place(b));
+  useLayoutEffect(() => {
+    if (shown) order.current = shown.map((s) => s.id);
+  });
+  const { focus, leave } = useFocusAfterLeave(shown, (s) => s.id);
+  const draft = (sighting: Sighting, held: boolean) =>
+    setDrafts((map) => {
+      if (map.has(sighting.id) === held) return map;
+      const next = new Map(map);
+      if (held) next.set(sighting.id, sighting);
+      else next.delete(sighting.id);
+      return next;
+    });
   // A decided sighting leaves the page at once. A watch it started shows on the next load.
   const decided = (sighting: Sighting, card: HTMLElement | null) => {
     leave(sighting.id, card);
+    setKept((list) => list.filter((s) => s.id !== sighting.id));
+    draft(sighting, false);
     state.update((sightings) => sightings.filter((s) => s.id !== sighting.id));
   };
+  const keep = (sighting: Sighting) => setKept((list) => [...list.filter((s) => s.id !== sighting.id), sighting]);
   return (
-    <PageBody title="Routing" state={state} empty="No open sightings." intro={<LastSync />}>
+    <PageBody title="Routing" state={{ ...state, data: shown }} empty="No open sightings." intro={<LastSync />}>
       {(list) => (
         <ul className="stack">
           {list.map((s) => (
             <li key={s.id}>
-              <SightingCard sighting={s} focus={focus?.target === s.id ? focus : null} onDecided={decided} />
+              <SightingCard
+                sighting={s}
+                open={open.has(s.id)}
+                focus={focus?.target === s.id ? focus : null}
+                onDecided={decided}
+                onKeep={keep}
+                onDraft={draft}
+              />
             </li>
           ))}
         </ul>
