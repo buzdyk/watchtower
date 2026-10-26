@@ -1,9 +1,14 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { issue, question, run, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
+import { REFRESH_MS } from "../usePolling.ts";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const panel = (name: RegExp | string) => screen.getByRole("tabpanel", { name });
 // The header of the page, not the one of the layout.
@@ -20,7 +25,7 @@ const answered = question({
   answer: { optionKey: null, text: "Use 8100.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z" },
 });
 
-// w2 is the newest watch of the issue. Its latest run, r2, is running. w1 has the run r1 of the questions.
+// w2 is the newest watch of the issue. Its latest run, r3, is running. w1 has the run r1 of the questions.
 function issueClient() {
   return fakeClient({
     open: async () => [question({ issue: "WT-86", runId: "r1" })],
@@ -57,7 +62,7 @@ describe("issue page header", () => {
     const client = fakeClient();
     renderApp(client, "/issues/WT-86");
     await waitFor(() => expect(client.issues.get).toHaveBeenCalledWith("WT-86"));
-    // The 404 settles before the checks, so a failed mark would show.
+    // The 404 settles before the checks, so a wrong failed mark has time to show.
     await act(async () => {
       await client.issues.get.mock.results[0]!.value.catch(() => {});
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -128,7 +133,7 @@ describe("issue page tabs", () => {
   });
 
   it("keeps the selected tab when a poll brings an open question", async () => {
-    const user = userEvent.setup();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     let open = false;
     renderApp(
       fakeClient({ open: async () => (open ? [question({ issue: "WT-86" })] : []) }),
@@ -136,8 +141,10 @@ describe("issue page tabs", () => {
     );
     expect(await screen.findByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "true");
     open = true;
-    await user.click(screen.getByRole("tab", { name: "Answers" }));
-    await user.click(screen.getByRole("tab", { name: "Watches" }));
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    const questions = screen.getByRole("tab", { name: /^Questions/ });
+    await waitFor(() => expect(questions).toHaveTextContent(/^Questions 1 open$/));
+    expect(questions).toHaveAttribute("aria-selected", "false");
     expect(screen.getByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "true");
   });
 
