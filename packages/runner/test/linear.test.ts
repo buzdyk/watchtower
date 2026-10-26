@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createLinear, LinearLastingError } from "../src/linear.ts";
+import { createLinear, LinearDeletedIdError, LinearLastingError } from "../src/linear.ts";
 
 const node = {
   identifier: "WT-5",
@@ -152,6 +152,15 @@ describe("createIssue", () => {
     });
   });
 
+  it("creates the issue under the parent", async () => {
+    const requests = stubLinear(lookup([]), { data: { issue: { id: "uuid-wt-5" } } }, {
+      data: { issueCreate: { success: true, issue: { identifier: "WT-200" } } },
+    });
+    expect(await createLinear("lin_api_test").createIssue({ ...input, parent: "WT-5" })).toBe("WT-200");
+    expect(requests[1]!.variables).toEqual({ key: "WT-5" });
+    expect(requests[2]!.variables.input).toMatchObject({ parentId: "uuid-wt-5", stateId: "state-backlog" });
+  });
+
   it("returns the key of the issue with the id, and creates no issue", async () => {
     const requests = stubLinear(lookup([{ identifier: "WT-200", trashed: false }]));
     expect(await createLinear("lin_api_test").createIssue(input)).toBe("WT-200");
@@ -159,9 +168,10 @@ describe("createIssue", () => {
     expect(requests.some((r) => r.query.includes("issueCreate"))).toBe(false);
   });
 
-  it("throws a lasting error and creates no issue when the issue with the id is deleted", async () => {
+  it("throws a lasting error of the deleted id and creates no issue when the issue with the id is deleted", async () => {
     const requests = stubLinear(lookup([{ identifier: "WT-200", trashed: true }]));
     const err = await createLinear("lin_api_test").createIssue(input).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LinearDeletedIdError);
     expect(err).toBeInstanceOf(LinearLastingError);
     expect(err).toHaveProperty(
       "message",
@@ -297,6 +307,125 @@ describe("createIssue", () => {
       stubLinear({ errors: [{ message: "Rate limited", extensions: { type: "ratelimited" } }] });
       await expect(createLinear("lin_api_test").findIssue(input.id)).rejects.toThrow("Linear could not look up the issue");
     });
+  });
+});
+
+describe("setBlockedBy", () => {
+  // Sends the bodies in order, as Linear would.
+  function stubLinear(...bodies: unknown[]) {
+    const requests: { query: string; variables: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(init.body as string));
+        return new Response(JSON.stringify(bodies[requests.length - 1]), {
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+    return requests;
+  }
+  const blockers = (nodes: unknown[], pageInfo = { hasNextPage: false, endCursor: null as string | null }) => ({
+    data: { issue: { id: "uuid-wt-7", updatedAt: "2026-10-06T00:00:00.000Z", inverseRelations: { nodes, pageInfo } } },
+  });
+
+  it("reads every page of the relations, and makes no relation that a later page has", async () => {
+    const requests = stubLinear(
+      blockers([{ type: "related", issue: { identifier: "WT-6" } }], { hasNextPage: true, endCursor: "c2" }),
+      blockers([{ type: "blocks", issue: { identifier: "WT-5" } }]),
+    );
+    expect(await createLinear("lin_api_test").setBlockedBy("WT-7", ["WT-5"])).toBe("2026-10-06T00:00:00.000Z");
+    expect(requests.map((r) => r.variables)).toEqual([
+      { key: "WT-7", after: null },
+      { key: "WT-7", after: "c2" },
+    ]);
+  });
+
+  it("makes each blocker that has no blocks relation block the issue", async () => {
+    const requests = stubLinear(
+      blockers([
+        { type: "blocks", issue: { identifier: "WT-5" } },
+        { type: "related", issue: { identifier: "WT-6" } },
+      ]),
+      { data: { issue: { id: "uuid-wt-6" } } },
+      { data: { issueRelationCreate: { success: true, issueRelation: { relatedIssue: { updatedAt: "2026-10-07T00:00:00.000Z" } } } } },
+    );
+    // The updatedAt of WT-7 after the new relation.
+    expect(await createLinear("lin_api_test").setBlockedBy("WT-7", ["WT-5", "WT-6"])).toBe("2026-10-07T00:00:00.000Z");
+    expect(requests).toHaveLength(3);
+    expect(requests[1]!.variables).toEqual({ key: "WT-6" });
+    expect(requests[2]!.variables).toEqual({
+      input: { issueId: "uuid-wt-6", relatedIssueId: "uuid-wt-7", type: "blocks" },
+    });
+  });
+
+  it("throws when Linear does not make the relation", async () => {
+    stubLinear(blockers([]), { data: { issue: { id: "uuid-wt-6" } } }, {
+      data: { issueRelationCreate: { success: false } },
+    });
+    await expect(createLinear("lin_api_test").setBlockedBy("WT-7", ["WT-6"])).rejects.toThrow(
+      "Linear did not make WT-6 block WT-7.",
+    );
+  });
+});
+
+describe("setDescription", () => {
+  it("changes the description and the title, and returns the updatedAt of the issue after the change", async () => {
+    const bodies = [
+      { data: { issue: { id: "uuid-wt-7" } } },
+      { data: { issueUpdate: { success: true, issue: { updatedAt: "2026-10-07T00:00:00.000Z" } } } },
+    ];
+    const requests: { query: string; variables: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(init.body as string));
+        return new Response(JSON.stringify(bodies[requests.length - 1]), { headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    expect(await createLinear("lin_api_test").setDescription("WT-7", "## What", "Ship it")).toBe("2026-10-07T00:00:00.000Z");
+    expect(requests[1]!.variables).toEqual({ id: "uuid-wt-7", input: { description: "## What", title: "Ship it" } });
+  });
+});
+
+describe("setStatus", () => {
+  const at = "2026-10-01T00:00:00.000Z";
+  // The SDK reads the issue, then its team and the states of the team. Then the update is one request.
+  // The SDK model of an issue reads reactions and sharedAccess.
+  const issue = { id: "uuid-wt-7", identifier: "WT-7", team: { id: "team-wt" }, createdAt: at, updatedAt: at };
+  const todo = { id: "state-todo", name: "Todo", createdAt: at, updatedAt: at };
+  const sdkBodies = [
+    { data: { issue: { ...issue, reactions: [], sharedAccess: { sharedWithUsers: [] } } } },
+    { data: { team: { id: "team-wt", key: "WT", createdAt: at, updatedAt: at } } },
+    { data: { team: { states: { nodes: [todo], pageInfo: { hasNextPage: false, hasPreviousPage: false } } } } },
+  ];
+
+  // A stand-in for Linear that sends the bodies in order.
+  function stubLinear(...bodies: unknown[]) {
+    const requests: { query: string; variables: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(init.body as string));
+        return new Response(JSON.stringify(bodies[requests.length - 1]), { headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    return requests;
+  }
+
+  it("moves the issue to the state of its team with the name, and returns the updatedAt after the change", async () => {
+    const requests = stubLinear(...sdkBodies, {
+      data: { issueUpdate: { success: true, issue: { updatedAt: "2026-10-07T00:00:00Z" } } },
+    });
+    expect(await createLinear("lin_api_test").setStatus("WT-7", "Todo")).toBe("2026-10-07T00:00:00.000Z");
+    expect(requests[2]!.variables).toMatchObject({ id: "team-wt", filter: { name: { eq: "Todo" } } });
+    expect(requests[3]!.query).toMatch(/issueUpdate\(id: \$id, input: \$input\)/);
+    expect(requests[3]!.variables).toEqual({ id: "uuid-wt-7", input: { stateId: "state-todo" } });
+  });
+
+  it("throws when Linear answers success but sends no issue", async () => {
+    stubLinear(...sdkBodies, { data: { issueUpdate: { success: true, issue: null } } });
+    await expect(createLinear("lin_api_test").setStatus("WT-7", "Todo")).rejects.toThrow("Linear did not move WT-7 to Todo.");
   });
 });
 

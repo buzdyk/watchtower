@@ -425,7 +425,7 @@ describe("routing", () => {
     const cards = await screen.findAllByRole("article");
     expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual(["WT-30 New issue"]);
     const card = cards[0]!;
-    expect(within(card).getByText("needs decision")).toBeInTheDocument();
+    expect(within(card).queryByText("needs decision")).not.toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "WT-30" })).toHaveAttribute("href", "/issues/WT-30");
     expect(within(card).getByText("Show the new issues in the inbox")).toBeInTheDocument();
     expect(within(card).getByText("Todo")).toBeInTheDocument();
@@ -434,8 +434,8 @@ describe("routing", () => {
     expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual([
       "Add a message",
       "Dismiss",
-      "Start scoping",
-      "Start dev run",
+      "Scope",
+      "Dev",
     ]);
     expect(within(card).getByRole("button", { name: "Add a message" })).toHaveAttribute("aria-expanded", "false");
     expect(within(card).queryByText(/hint|dev \d|scoping \d/i)).not.toBeInTheDocument();
@@ -443,8 +443,8 @@ describe("routing", () => {
   });
 
   it.each<[string, SightingAction, string]>([
-    ["Start scoping", "scoping", "watched"],
-    ["Start dev run", "implementation", "watched"],
+    ["Scope", "scoping", "watched"],
+    ["Dev", "implementation", "watched"],
     ["Dismiss", "dismiss", "dismissed"],
   ])("sends %s with the message and takes the sighting out of the page", async (label, action, status) => {
     const user = userEvent.setup();
@@ -485,7 +485,7 @@ describe("routing", () => {
 
     const card = await screen.findByRole("article", { name: "WT-30 New issue" });
     expect(within(card).queryByRole("textbox")).not.toBeInTheDocument();
-    await user.click(within(card).getByRole("button", { name: "Start dev run" }));
+    await user.click(within(card).getByRole("button", { name: "Dev" }));
     expect(client.sightings.decide).toHaveBeenCalledWith("si1", { action: "implementation", message: null });
   });
 
@@ -504,7 +504,7 @@ describe("routing", () => {
     expect(within(card).getByRole("textbox", { name: "Message" })).toHaveValue("Look at the API.");
     await user.click(within(card).getByRole("button", { name: "Close the message" }));
 
-    await user.click(within(card).getByRole("button", { name: "Start scoping" }));
+    await user.click(within(card).getByRole("button", { name: "Scope" }));
     expect(client.sightings.decide).toHaveBeenCalledWith("si1", { action: "scoping", message: "Look at the API." });
   });
 
@@ -526,9 +526,9 @@ describe("routing", () => {
     renderApp(client, "/inbox/routing");
 
     const card = await screen.findByRole("article", { name: "WT-30 New issue" });
-    await user.click(within(card).getByRole("button", { name: "Start dev run" }));
+    await user.click(within(card).getByRole("button", { name: "Dev" }));
     expect(await within(card).findByRole("alert")).toHaveTextContent("Could not decide: the store is locked");
-    expect(within(card).getByRole("button", { name: "Start dev run" })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "Dev" })).toBeEnabled();
   });
 
   it.each([
@@ -542,7 +542,7 @@ describe("routing", () => {
     });
     renderApp(client, "/inbox/routing");
 
-    await user.click(await screen.findByRole("button", { name: "Start scoping" }));
+    await user.click(await screen.findByRole("button", { name: "Scope" }));
     expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -554,7 +554,7 @@ describe("routing", () => {
 
     const card = await screen.findByRole("article", { name: "WT-30 New issue" });
     await user.click(within(card).getByRole("button", { name: "Add a message" }));
-    await user.click(within(card).getByRole("button", { name: "Start dev run" }));
+    await user.click(within(card).getByRole("button", { name: "Dev" }));
     expect(within(card).getByRole("button", { name: "Starting…" })).toBeDisabled();
     expect(within(card).getByRole("button", { name: "Dismiss" })).toBeDisabled();
     expect(within(card).getByRole("textbox", { name: "Message" })).toBeDisabled();
@@ -613,8 +613,8 @@ describe("routing", () => {
     expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual([
       "Add a message",
       "Dismiss",
-      "Start scoping",
-      "Start dev run",
+      "Scope",
+      "Dev",
     ]);
   });
 

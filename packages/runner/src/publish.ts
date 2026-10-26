@@ -1,0 +1,218 @@
+import { createHash } from "node:crypto";
+import {
+  Team,
+  type Client,
+  type DocPublishStep,
+  type DraftDoc,
+  type PublishStep,
+  type ScopingDraft,
+  type Wakeup,
+} from "@watchtower/contract";
+import { LinearDeletedIdError, type LinearIssue, type LinearPort } from "./linear.ts";
+
+// A new child starts in Backlog. Step 4 moves it to Todo with the other docs.
+const NEW_STATUS = "Backlog";
+const READY_STATUS = "Todo";
+const CANCELED_STATUS = "Canceled";
+// Step 4 moves an issue to Todo only from these statuses. An issue in Todo, In Progress or a later status
+// keeps it: the publish does not move work back.
+const SCOPED_FROM = new Set([NEW_STATUS, "Scoping"]);
+
+// Linear reads the issue as a UUID v4. A retry of step 1 gets the same id, so Linear makes no second
+// issue when it created the issue and the runner lost the response. The id has no run: a doc ref of the
+// root is one issue in Linear, also after a later run takes the draft.
+export function publishId(root: string, ref: string): string {
+  const hex = createHash("sha256").update(`draft:${root}:${ref}`).digest("hex").slice(0, 32).split("");
+  hex[12] = "4";
+  hex[16] = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
+  const h = hex.join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+// The epic as Linear has it now: the root first, then its children.
+export async function readEpic(linear: LinearPort, root: string): Promise<LinearIssue[]> {
+  const [issue, children] = await Promise.all([linear.getIssue(root), linear.children(root)]);
+  return [issue, ...children];
+}
+
+const later = (a: string, b: string | null) => (b !== null && Date.parse(b) > Date.parse(a) ? b : a);
+
+// The issues that changed in Linear after the run read them, and the children that came into the epic
+// or left it. An issue that this publish wrote is not checked: its own write changed its updatedAt.
+export function changedIssues(draft: ScopingDraft, epic: LinearIssue[]): string[] {
+  const current = new Map(epic.map((i) => [i.key, i.updatedAt]));
+  const docs = new Map(draft.docs.map((d) => [d.ref, d]));
+  const members = new Set(draft.members.map((m) => m.key));
+  const created = new Set(draft.docs.flatMap((d) => (d.linearKey ? [d.linearKey] : [])));
+  const changed: string[] = [];
+  for (const m of draft.members) {
+    // A member can be the issue that step 1 made for a "new-" doc: that doc holds the writes to it.
+    const doc = docs.get(m.key) ?? draft.docs.find((d) => d.linearKey === m.key);
+    if (doc && (doc.writtenAt !== null || doc.publishedAt !== null)) continue;
+    // A kept doc of an earlier run has an older linearUpdatedAt than the member that the run read.
+    const baseline = later(m.updatedAt, doc?.linearUpdatedAt ?? null);
+    const now = current.get(m.key);
+    if (now === undefined || Date.parse(now) > Date.parse(baseline)) changed.push(m.key);
+  }
+  for (const { key } of epic.slice(1)) if (!members.has(key) && !created.has(key)) changed.push(key);
+  return changed;
+}
+
+export class PublishError extends Error {
+  constructor(
+    readonly step: PublishStep,
+    readonly ref: string | null,
+    cause: unknown,
+    readonly changed: string[] = [],
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause));
+  }
+}
+
+// Publishes the draft of a scoping-complete wakeup to Linear, with no model call (WT-77). Each step
+// stores its result on the doc, so a retry skips the steps that are done. Throws a PublishError with the
+// step that failed. Nothing is written when an issue changed in Linear after the run read it.
+export async function publishDraft(client: Client, linear: LinearPort, wakeup: Wakeup): Promise<void> {
+  const root = wakeup.refId;
+  let draft = await client.drafts.get(root);
+  const { runId } = draft;
+  // A new scoping run of the root took the draft after the click. Its turn can change the docs.
+  if (runId !== wakeup.runId) {
+    throw new PublishError("check", null, `Another run took the draft of ${root} after the click. Publish again.`);
+  }
+  const step = async <T>(name: PublishStep, ref: string | null, task: () => Promise<T>): Promise<T> => {
+    try {
+      return await task();
+    } catch (err) {
+      throw err instanceof PublishError ? err : new PublishError(name, ref, err);
+    }
+  };
+  // linearUpdatedAt: the updatedAt of the issue after the write of the step.
+  type Out = { linearKey?: string; linearUpdatedAt?: string };
+  const mark = async (doc: DraftDoc, name: DocPublishStep, out: Out = {}) => {
+    draft = await client.drafts.markDoc(root, doc.ref, { runId, step: name, ...out });
+  };
+
+  // The agent did not read the changes of the last check yet: a turn that ends with no error clears them.
+  // This check is first, so that no other failure replaces the list of changes.
+  const unread = draft.publishFailure?.changed ?? [];
+  if (unread.length) {
+    throw new PublishError("check", null, `${unread.join(", ")} changed in Linear after the run read the epic.`, unread);
+  }
+
+  // The API checked the problems and the questions at the click. A turn that ended after the click can have
+  // saved a doc with problems or asked a question.
+  const withProblems = draft.docs.filter((d) => d.problems.length > 0).map((d) => d.ref);
+  if (withProblems.length) throw new PublishError("check", null, `${withProblems.join(", ")} has problems.`);
+  const open = await step("check", null, () => client.questions.list({ issue: root, status: "open" }));
+  if (open.length) throw new PublishError("check", null, `${root} has an open question.`);
+
+  // A create that Linear did but the API did not store: the key goes on the doc, so the drift check does
+  // not count the new child as a change of someone else, and step 1 skips the doc.
+  for (const doc of draft.docs.filter((d) => d.action === "create" && d.linearKey === null)) {
+    const key = await step("check", null, () => linear.findIssue(publishId(root, doc.ref)));
+    if (key) await step("create", doc.ref, () => mark(doc, "create", { linearKey: key }));
+  }
+
+  // A root without a doc stores no step: its move is done when Linear has it in a status other than Backlog
+  // or Scoping, for example Todo after the move, or In Progress. When no Linear write is left, the check has
+  // nothing to protect, and the move of the root by this publish would count as drift.
+  let team: Team | undefined;
+  let epic: LinearIssue[] = [];
+  let moveRoot = false;
+  const docsLeft = draft.docs.some((d) => d.publishedAt === null);
+  const rootDoc = draft.docs.some((d) => d.ref === root);
+  if (docsLeft || !rootDoc) {
+    epic = await step("check", null, () => readEpic(linear, root));
+    moveRoot = !rootDoc && SCOPED_FROM.has(epic[0]!.status);
+    if (docsLeft || moveRoot) {
+      const changed = changedIssues(draft, epic);
+      if (changed.length) {
+        throw new PublishError("check", null, `${changed.join(", ")} changed in Linear after the run read the epic.`, changed);
+      }
+      team = await step("check", null, async () => Team.parse(epic[0]!.team));
+    }
+  }
+
+  // 1. A new child under the root, with its title and spec.
+  for (const doc of draft.docs.filter((d) => d.action === "create" && d.linearKey === null)) {
+    await step("create", doc.ref, async () => {
+      const key = await linear
+        .createIssue({
+          id: publishId(root, doc.ref),
+          team: team!,
+          title: doc.title,
+          description: doc.markdown,
+          status: NEW_STATUS,
+          parent: root,
+        })
+        .catch((err: unknown) => {
+          // The id comes from the ref, so each click fails again. A new ref gets a new id.
+          if (!(err instanceof LinearDeletedIdError)) throw err;
+          throw new Error(`${err.message} Save the doc of ${doc.ref} under a new ref, then drop ${doc.ref}.`);
+        });
+      await mark(doc, "create", { linearKey: key });
+      // The create wrote the title and the spec.
+      await mark(doc, "write");
+    });
+  }
+  // The issue of a ref: the issue that step 1 made for a "new-" doc, also when the doc is a cancel now.
+  const keyOf = (ref: string) => draft.docs.find((d) => d.ref === ref)?.linearKey ?? ref;
+
+  // 2. The spec of each doc. A cancel has no spec, so the description of the issue stays.
+  for (const doc of draft.docs.filter((d) => d.action !== "cancel" && d.writtenAt === null)) {
+    await step("write", doc.ref, async () => {
+      const title = doc.action === "create" ? doc.title : undefined;
+      const linearUpdatedAt = await linear.setDescription(keyOf(doc.ref), doc.markdown, title);
+      await mark(doc, "write", { linearUpdatedAt });
+    });
+  }
+
+  // 3. blockedBy as Linear relations.
+  for (const doc of draft.docs.filter((d) => d.action !== "cancel" && d.relatedAt === null)) {
+    await step("relate", doc.ref, async () => {
+      if (!doc.blockedBy.length) return mark(doc, "relate");
+      const linearUpdatedAt = await linear.setBlockedBy(keyOf(doc.ref), doc.blockedBy.map(keyOf));
+      await mark(doc, "relate", { linearUpdatedAt });
+    });
+  }
+
+  // 4. Canceled for a cancel, Todo for the other docs in Backlog or Scoping. The root leaves Scoping also
+  // without a doc. The check read the status of each issue. An issue that step 1 made is in Backlog.
+  const statusOf = (key: string) => epic.find((i) => i.key === key)?.status ?? NEW_STATUS;
+  for (const doc of draft.docs.filter((d) => d.publishedAt === null)) {
+    await step("move", doc.ref, async () => {
+      const key = keyOf(doc.ref);
+      if (doc.action !== "cancel" && !SCOPED_FROM.has(statusOf(key))) return mark(doc, "move");
+      const status = doc.action === "cancel" ? CANCELED_STATUS : READY_STATUS;
+      const linearUpdatedAt = await linear.setStatus(key, status);
+      await mark(doc, "move", { linearUpdatedAt });
+    });
+  }
+  if (moveRoot) await step("move", root, () => linear.setStatus(root, READY_STATUS));
+
+  // 5. The run ends done, then completedAt and the ack. When the ack fails, the wakeup stays, and the
+  // next poll finds every step done.
+  await step("complete", null, async () => {
+    await client.runs.update(runId, { status: "done", error: null });
+    await client.drafts.published(root, { runId, wakeupId: wakeup.id });
+  });
+}
+
+// The first message of the agent after a publish found changes in Linear: the issues as Linear has
+// them now. left: the members that are no longer in the epic.
+export function changedSection(changed: LinearIssue[], left: string[]): string[] {
+  return [
+    "The publish to Linear stopped: these issues changed in Linear after you read the epic. Read them, and save the docs again where the change matters. Then tell the user that the draft is ready to publish again.",
+    "",
+    ...changed.flatMap((i) => [
+      `Issue: ${i.key} ${i.title}`,
+      `Status: ${i.status}`,
+      "",
+      i.description.trim() || "The issue has no description.",
+      "",
+    ]),
+    ...left.map((key) => `${key} is no longer a child of the epic. The draft drops its doc.`),
+    ...(left.length ? [""] : []),
+  ];
+}

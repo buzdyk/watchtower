@@ -175,7 +175,8 @@ describe("SaveDraftDoc", () => {
     ["create", "new-retry-the-sync", true],
     ["create", "WT-12", false],
     ["update", "new-retry", false],
-    ["cancel", "new-retry", false],
+    // The API refuses it when the doc has no linearKey.
+    ["cancel", "new-retry", true],
   ])("%s with the ref %s: %s", (action, ref, ok) => {
     expect(SaveDraftDoc.safeParse({ ...doc, action, ref }).success).toBe(ok);
   });

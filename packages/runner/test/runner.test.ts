@@ -6,6 +6,7 @@ import { createRunner } from "../src/runner.ts";
 import {
   assistant,
   deferred,
+  draft,
   extraction,
   fakeClient,
   fakeGitHub,
@@ -39,6 +40,9 @@ function openQuestion(fake: ReturnType<typeof fakeClient>["fake"]) {
 
 function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}) {
   const { fake, client } = fakeClient();
+  // The draft of WT-12 is published, so a turn of the scoping run ends it done. The tests of the draft
+  // publish give a draft that is not published.
+  fake.drafts.get.mockResolvedValue(draft({ completedAt: claimed.createdAt }));
   const q = fakeQuery(script);
   const linear = fakeLinear();
   const worktrees = fakeWorktrees();
@@ -414,7 +418,8 @@ describe("startRun", () => {
     await vi.waitFor(() => expect(fake.runs.heartbeat.mock.calls.length).toBeGreaterThan(1));
     expect(calls).toHaveLength(0);
     linearUp.resolve();
-    expect(await run).toBe("done");
+    // The draft of the scoping run is not published.
+    expect(await run).toBe("waiting");
     expect(calls[0]!.options.mcpServers).toHaveProperty("linear");
   });
 });

@@ -1,19 +1,24 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   checkSpec,
   DraftRun,
+  FailPublish,
+  FinishPublish,
   IssueKey,
+  MarkDraftDoc,
   NewRef,
   OpenDraft,
   SaveDraftDocRequest,
+  type DocPublishStep,
   type DraftDoc,
   type ScopingDraft,
 } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { draftDocs, drafts } from "../db/schema.ts";
+import { draftDocs, drafts, questions, runs, wakeups } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
-import { requireRun } from "./runs.ts";
+import { active, requireRun } from "./runs.ts";
+import { addWakeup } from "./wakeups.ts";
 
 type DraftRow = typeof drafts.$inferSelect;
 type DocRow = typeof draftDocs.$inferSelect;
@@ -29,8 +34,68 @@ function docRows(store: Store, root: string): DocRow[] {
   return store.select().from(draftDocs).where(eq(draftDocs.root, root)).orderBy(asc(sql`rowid`)).all();
 }
 
+// True while a scoping-complete wakeup of the root waits for the runner.
+function publishing(store: Store, root: string): boolean {
+  const row = store
+    .select({ id: wakeups.id })
+    .from(wakeups)
+    .where(and(eq(wakeups.reason, "scoping-complete"), eq(wakeups.refId, root), isNull(wakeups.ackedAt)))
+    .get();
+  return row !== undefined;
+}
+
 function toDraft(store: Store, row: DraftRow): ScopingDraft {
-  return { ...row, docs: docRows(store, row.root).map(toDoc) };
+  return { ...row, docs: docRows(store, row.root).map(toDoc), publishing: publishing(store, row.root) };
+}
+
+// The issues of a draft: its members, the issue of each doc of an issue key, and the issue that the publish
+// made for a "new-" doc.
+function issuesOf(store: Store, row: DraftRow): Set<string> {
+  const docs = docRows(store, row.root).flatMap((d) => [NewRef.safeParse(d.ref).success ? null : d.ref, d.linearKey]);
+  return new Set([...row.members.map((m) => m.key), ...docs.filter((key): key is string => key !== null)]);
+}
+
+// Throws 409 when an issue of the draft is the root of another draft that is not published and whose run is
+// active. The publish of the parent first would move the child to Todo and write its spec, and the draft of
+// the child would then write the child again. The child can publish first: its publish changes only its own
+// issues. A draft whose run is done or failed does not block. It blocks again when its run becomes active
+// again, or when a new scoping run on the child opens the draft again.
+function requireNoChildDraft(store: Store, row: DraftRow) {
+  const own = issuesOf(store, row);
+  const child = store
+    .select({ root: drafts.root })
+    .from(drafts)
+    .innerJoin(runs, eq(runs.id, drafts.runId))
+    .where(and(ne(drafts.root, row.root), isNull(drafts.completedAt), inArray(runs.status, active)))
+    .all()
+    .find((other) => own.has(other.root));
+  if (child) throw conflict(`${child.root} has its own draft that is not published: publish it first`);
+}
+
+// The column of a doc that stores the result of each publish step.
+const STEP_COLUMN = {
+  create: "linearKey",
+  write: "writtenAt",
+  relate: "relatedAt",
+  move: "publishedAt",
+} as const satisfies Record<DocPublishStep, keyof DocRow>;
+
+// Acks the scoping-complete wakeup of the publish. 409 when it is acked: the publish ended.
+function endPublish(store: Store, root: string, wakeupId: string) {
+  const acked = store
+    .update(wakeups)
+    .set({ ackedAt: now() })
+    .where(
+      and(
+        eq(wakeups.id, wakeupId),
+        eq(wakeups.reason, "scoping-complete"),
+        eq(wakeups.refId, root),
+        isNull(wakeups.ackedAt),
+      ),
+    )
+    .returning({ id: wakeups.id })
+    .get();
+  if (!acked) throw conflict("the publish of the wakeup already ended");
 }
 
 function findDraft(store: Store, root: string): DraftRow | undefined {
@@ -43,6 +108,20 @@ function requireOwnDraft(store: Store, root: string, runId: string): DraftRow {
   if (!draft) throw notFound("draft");
   if (draft.runId !== runId) throw conflict("the draft belongs to another run");
   return draft;
+}
+
+// requireOwnDraft, and 409 when the publish ended: Linear holds the epic, and a change of the draft
+// reaches Linear only after a new scoping run opens the draft.
+function requireOpenDraft(store: Store, root: string, runId: string): DraftRow {
+  const draft = requireOwnDraft(store, root, runId);
+  if (draft.completedAt) throw conflict("the draft is published: Linear holds the epic");
+  return draft;
+}
+
+// The later of two Linear timestamps. Null when both are null.
+function later(a: string | null, b: string | null): string | null {
+  if (a === null || b === null) return a ?? b;
+  return Date.parse(b) > Date.parse(a) ? b : a;
 }
 
 function rootParam(value: string): string {
@@ -70,12 +149,13 @@ function findCycle(edges: Map<string, string[]>): string[] | null {
   return null;
 }
 
-// Deletes the "update" and "cancel" docs of issues that are not in the members, and removes
+// Deletes the docs of issue keys that are not in the members, and removes
 // the refs that are not in the draft from the blockedBy of the other docs.
 function pruneLeftMembers(store: Store, root: string, members: string[]) {
   const keys = new Set(members);
   const docs = docRows(store, root);
-  const left = docs.filter((d) => d.action !== "create" && !keys.has(d.ref));
+  // A "new-" doc stays: also a cancel of the issue that the publish made for it.
+  const left = docs.filter((d) => !NewRef.safeParse(d.ref).success && !keys.has(d.ref));
   for (const doc of left) {
     store.delete(draftDocs).where(and(eq(draftDocs.root, root), eq(draftDocs.ref, doc.ref))).run();
   }
@@ -102,10 +182,17 @@ export function draftRoutes(db: Db) {
       const draft = db.transaction((tx) => {
         requireRun(tx, runId);
         const at = now();
+        // A new run reads the epic at its start, so its open clears the failure. The run of the draft opens
+        // it again before the turn that reads the changes: the failure stays until that turn ends.
+        const before = findDraft(tx, root);
+        const publishFailure = before?.runId === runId ? before.publishFailure : null;
         const row = tx
           .insert(drafts)
-          .values({ root, runId, members, completedAt: null, updatedAt: at })
-          .onConflictDoUpdate({ target: drafts.root, set: { runId, members, completedAt: null, updatedAt: at } })
+          .values({ root, runId, members, completedAt: null, updatedAt: at, publishFailure })
+          .onConflictDoUpdate({
+            target: drafts.root,
+            set: { runId, members, completedAt: null, updatedAt: at, publishFailure },
+          })
           .returning()
           .get();
         pruneLeftMembers(tx, root, members.map((m) => m.key));
@@ -124,12 +211,24 @@ export function draftRoutes(db: Db) {
       const { runId, turn, ...input } = await readBody(c, SaveDraftDocRequest);
       if (input.ref !== c.req.param("ref")) throw invalid("ref", "the ref of the body must be the ref of the path");
       const draft = db.transaction((tx) => {
-        const draft = requireOwnDraft(tx, root, runId);
+        const draft = requireOpenDraft(tx, root, runId);
+        const docs = docRows(tx, root);
+        const existing = docs.find((d) => d.ref === input.ref);
         const member = draft.members.find((m) => m.key === input.ref);
-        if (input.action !== "create" && !member) throw invalid("ref", `${input.ref} is not in the epic`);
+        if (NewRef.safeParse(input.ref).success) {
+          // A cancel of a proposed child moves the issue that the publish made for it. With no issue, a drop
+          // removes the child.
+          if (input.action === "cancel" && !existing?.linearKey) {
+            throw invalid("ref", `${input.ref} is not in Linear: drop it`);
+          }
+        } else if (!member) {
+          throw invalid("ref", `${input.ref} is not in the epic`);
+        }
         if (input.action === "cancel" && input.ref === root) throw invalid("ref", "the root cannot be canceled");
 
-        const docs = docRows(tx, root);
+        // The issue that the publish made for a "new-" doc: a second doc of its key would write it twice.
+        const holder = docs.find((d) => NewRef.safeParse(d.ref).success && d.linearKey === input.ref);
+        if (holder) throw invalid("ref", `${input.ref} is the issue of ${holder.ref}: save ${holder.ref}`);
         const known = new Set([...draft.members.map((m) => m.key), ...docs.map((d) => d.ref), input.ref]);
         const unknown = input.blockedBy.filter((ref) => !known.has(ref));
         if (unknown.length) throw invalid("blockedBy", `not in the draft: ${unknown.join(", ")}`);
@@ -138,7 +237,6 @@ export function draftRoutes(db: Db) {
         const cycle = findCycle(edges);
         if (cycle) throw invalid("blockedBy", `a cycle: ${cycle.join(" -> ")}`);
 
-        const existing = docs.find((d) => d.ref === input.ref);
         // A cancel has no spec.
         const markdown = input.action === "cancel" ? "" : input.markdown;
         const values = {
@@ -147,13 +245,18 @@ export function draftRoutes(db: Db) {
           markdown,
           blockedBy: input.blockedBy,
           problems: input.action === "cancel" ? [] : checkSpec(markdown),
-          linearUpdatedAt: member?.updatedAt ?? null,
+          // A write of the publish to the issue is later than the read of the run.
+          linearUpdatedAt: later(member?.updatedAt ?? null, existing?.linearUpdatedAt ?? null),
           // The markdown from before the first save of this turn.
           previous: existing ? (existing.turn === turn ? existing.previous : existing.markdown) : null,
           turn,
+          // The next publish writes the doc again. A created issue keeps its key.
+          writtenAt: null,
+          relatedAt: null,
+          publishedAt: null,
         };
         tx.insert(draftDocs)
-          .values({ root, ref: input.ref, linearKey: null, publishedAt: null, ...values })
+          .values({ root, ref: input.ref, linearKey: null, ...values })
           .onConflictDoUpdate({ target: [draftDocs.root, draftDocs.ref], set: values })
           .run();
         const row = tx.update(drafts).set({ updatedAt: now() }).where(eq(drafts.root, root)).returning().get();
@@ -161,16 +264,20 @@ export function draftRoutes(db: Db) {
       });
       return c.json(draft satisfies ScopingDraft);
     })
-    // Drops a proposed child. An issue of the epic gets a "cancel" doc instead.
+    // Drops a proposed child. An issue of the epic, and a proposed child that the publish made in Linear, get a
+    // "cancel" doc instead.
     .delete("/:root/docs/:ref", async (c) => {
       const root = rootParam(c.req.param("root"));
       const ref = c.req.param("ref");
       const { runId } = await readBody(c, DraftRun);
       const draft = db.transaction((tx) => {
-        requireOwnDraft(tx, root, runId);
+        requireOpenDraft(tx, root, runId);
         if (!NewRef.safeParse(ref).success) throw invalid("ref", 'only a "new-" ref can be dropped; cancel an issue');
         const docs = docRows(tx, root);
-        if (!docs.some((d) => d.ref === ref)) throw notFound("draft doc");
+        const doc = docs.find((d) => d.ref === ref);
+        if (!doc) throw notFound("draft doc");
+        // A drop leaves the issue in Linear. A cancel moves it to Canceled.
+        if (doc.linearKey) throw conflict(`${doc.linearKey} is in Linear: save ${ref} with the action cancel`);
         const blocked = docs.filter((d) => d.blockedBy.includes(ref)).map((d) => d.ref);
         if (blocked.length) throw invalid("ref", `${ref} blocks ${blocked.join(", ")}`);
         tx.delete(draftDocs).where(and(eq(draftDocs.root, root), eq(draftDocs.ref, ref))).run();
@@ -179,13 +286,97 @@ export function draftRoutes(db: Db) {
       });
       return c.json(draft satisfies ScopingDraft);
     })
-    .post("/:root/complete", async (c) => {
+    // The user publishes the draft to Linear. The runner does the publish, with no model call.
+    .post("/:root/complete", (c) => {
+      const root = rootParam(c.req.param("root"));
+      const draft = db.transaction((tx) => {
+        const draft = findDraft(tx, root);
+        if (!draft) throw notFound("draft");
+        if (draft.completedAt) throw conflict("the draft is published: Linear holds the epic");
+        if (publishing(tx, root)) throw conflict("a publish of the draft waits for the runner");
+        const docs = docRows(tx, root);
+        // An issue leaves Scoping only with a spec in its description (ADR 0003).
+        if (!docs.some((d) => d.ref === root)) throw conflict(`ask the agent for the spec of ${root} first`);
+        const withProblems = docs.filter((d) => d.problems.length > 0);
+        if (withProblems.length) {
+          throw new HttpError(409, {
+            error: `fix the problems of ${withProblems.map((d) => d.ref).join(", ")}`,
+            issues: withProblems.flatMap((d) => d.problems.map((message) => ({ path: d.ref, message }))),
+          });
+        }
+        // The questions of the run carry the issue, as do the questions that a person posted on it.
+        const open = tx
+          .select({ id: questions.id })
+          .from(questions)
+          .where(and(eq(questions.issue, root), eq(questions.status, "open")))
+          .all();
+        if (open.length) throw conflict(`answer the open questions of ${root} first`);
+        requireNoChildDraft(tx, draft);
+        // The changes that the agent did not read yet stay: the publish stops on them again.
+        const publishFailure = draft.publishFailure?.changed.length ? draft.publishFailure : null;
+        const row = tx.update(drafts).set({ publishFailure }).where(eq(drafts.root, root)).returning().get();
+        addWakeup(tx, { reason: "scoping-complete", runId: draft.runId, refId: root });
+        return toDraft(tx, row);
+      });
+      return c.json(draft satisfies ScopingDraft, 202);
+    })
+    // The runner stores the result of a publish step on the doc.
+    .post("/:root/docs/:ref/publish", async (c) => {
+      const root = rootParam(c.req.param("root"));
+      const ref = c.req.param("ref");
+      const { runId, step, linearKey, linearUpdatedAt } = await readBody(c, MarkDraftDoc);
+      const draft = db.transaction((tx) => {
+        requireOwnDraft(tx, root, runId);
+        const value = step === "create" ? linearKey! : now();
+        const doc = tx
+          .update(draftDocs)
+          .set({ [STEP_COLUMN[step]]: value, ...(linearUpdatedAt ? { linearUpdatedAt } : {}) })
+          .where(and(eq(draftDocs.root, root), eq(draftDocs.ref, ref)))
+          .returning({ ref: draftDocs.ref })
+          .get();
+        if (!doc) throw notFound("draft doc");
+        return toDraft(tx, findDraft(tx, root)!);
+      });
+      return c.json(draft satisfies ScopingDraft);
+    })
+    // The publish stopped: the runner stores why and acks the wakeup. A new publish goes on from the step.
+    .post("/:root/publish/fail", async (c) => {
+      const root = rootParam(c.req.param("root"));
+      const { runId, wakeupId, failure } = await readBody(c, FailPublish);
+      const draft = db.transaction((tx) => {
+        requireOwnDraft(tx, root, runId);
+        endPublish(tx, root, wakeupId);
+        const row = tx.update(drafts).set({ publishFailure: failure }).where(eq(drafts.root, root)).returning().get();
+        return toDraft(tx, row);
+      });
+      return c.json(draft satisfies ScopingDraft);
+    })
+    // The agent ended a turn that read the changes that stopped the publish. The next publish checks the
+    // epic against the members of that turn.
+    .post("/:root/publish/read", async (c) => {
       const root = rootParam(c.req.param("root"));
       const { runId } = await readBody(c, DraftRun);
       const draft = db.transaction((tx) => {
         requireOwnDraft(tx, root, runId);
+        const row = tx.update(drafts).set({ publishFailure: null }).where(eq(drafts.root, root)).returning().get();
+        return toDraft(tx, row);
+      });
+      return c.json(draft satisfies ScopingDraft);
+    })
+    // Step 5 of the publish: completedAt, and the ack of the wakeup.
+    .post("/:root/publish/done", async (c) => {
+      const root = rootParam(c.req.param("root"));
+      const { runId, wakeupId } = await readBody(c, FinishPublish);
+      const draft = db.transaction((tx) => {
+        requireOwnDraft(tx, root, runId);
+        endPublish(tx, root, wakeupId);
         const at = now();
-        const row = tx.update(drafts).set({ completedAt: at, updatedAt: at }).where(eq(drafts.root, root)).returning().get();
+        const row = tx
+          .update(drafts)
+          .set({ completedAt: at, updatedAt: at, publishFailure: null })
+          .where(eq(drafts.root, root))
+          .returning()
+          .get();
         return toDraft(tx, row);
       });
       return c.json(draft satisfies ScopingDraft);

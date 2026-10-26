@@ -233,9 +233,10 @@ describe("claim", () => {
     await second.runner.poll();
     await second.runner.idle();
     expect(second.calls[0]!.options.resume).toBe("sdk-1");
+    // The answer is in. The run then waits for the publish of its draft.
     expect(second.runUpdates()).toEqual([
       ["run1", { status: "running", error: null }],
-      ["run1", { status: "done" }],
+      ["run1", { status: "waiting" }],
     ]);
   });
 
@@ -550,7 +551,7 @@ describe("implementation runs", () => {
 
   it("end done when the PR opens and the move to In Review fails", async () => {
     const { runner, linear, runUpdates } = setup();
-    linear.setStatus.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Linear 500"));
+    linear.setStatus.mockResolvedValueOnce("2026-10-22T09:00:00.000Z").mockRejectedValueOnce(new Error("Linear 500"));
     await runner.claim();
     await runner.idle();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
@@ -1750,7 +1751,7 @@ describe("the primary checkout", () => {
 });
 
 describe("scoping runs", () => {
-  it("run in the repo root without a worktree or a branch, and keep the status", async () => {
+  it("run in the repo root without a worktree or a branch, keep the status, and wait for the publish", async () => {
     const { fake, runner, calls, linear, worktrees, runUpdates } = setup({
       found: issue({ status: "Scoping" }),
       queue: [run()],
@@ -1764,7 +1765,7 @@ describe("scoping runs", () => {
     expect(runUpdates()).toEqual([
       ["run1", { worktree: null, branch: null }],
       ["run1", { sdkSessionId: "sdk-1" }],
-      ["run1", { status: "done" }],
+      ["run1", { status: "waiting" }],
     ]);
   });
 
@@ -1968,7 +1969,7 @@ describe("scoping runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "HTTP 500" }]);
   });
 
-  it("go on after save_draft, keep the issue in Scoping, and complete the draft when the run ends done", async () => {
+  it("go on after save_draft, keep the issue in Scoping, and wait for the publish when the turn ends", async () => {
     const { fake, runner, linear, runUpdates } = setup({
       found: issue({ status: "Scoping" }),
       script: async function* ({ options, call }) {
@@ -1976,20 +1977,29 @@ describe("scoping runs", () => {
         const res = await call("save_draft", { ref: "WT-12", action: "update", title: "Store the runs", markdown: spec });
         expect(res).not.toMatchObject({ isError: true });
         expect(options.hooks!.PostToolUse!.map((m) => m.matcher)).not.toContain("mcp__watchtower__save_draft");
-        expect(fake.drafts.complete).not.toHaveBeenCalled();
         yield result();
       },
     });
     await runner.claim();
     await runner.idle();
     expect(fake.drafts.save).toHaveBeenCalledWith("WT-12", expect.objectContaining({ ref: "WT-12", runId: "run1" }));
-    expect(fake.drafts.complete).toHaveBeenCalledWith("WT-12", { runId: "run1" });
+    // Only the user publishes the draft.
+    expect(fake.drafts.complete).not.toHaveBeenCalled();
+    expect(fake.drafts.published).not.toHaveBeenCalled();
     expect(linear.setDescription).not.toHaveBeenCalled();
     expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
+  });
+
+  it("end a turn after the publish done", async () => {
+    const { fake, runner, runUpdates } = setup({ found: issue({ status: "Scoping" }) });
+    fake.drafts.get.mockResolvedValue(draft({ completedAt: "2026-10-22T10:00:00.000Z" }));
+    await runner.claim();
+    await runner.idle();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
-  it("do not complete the draft when the run fails or waits for an answer", async () => {
+  it("do not publish the draft when the run fails or waits for an answer", async () => {
     const failed = setup({
       found: issue({ status: "Scoping" }),
       script: async function* () {
@@ -2021,14 +2031,14 @@ describe("scoping runs", () => {
     expect(waiting.fake.drafts.complete).not.toHaveBeenCalled();
   });
 
-  it("end the run done when the draft does not complete, and log it", async () => {
+  it("leave the run waiting when the draft does not load, and log it", async () => {
     const logs: string[] = [];
     const { fake, runner, runUpdates } = setup({ found: issue({ status: "Scoping" }), log: (m) => logs.push(m) });
-    fake.drafts.complete.mockRejectedValueOnce(new Error("the draft belongs to another run"));
+    fake.drafts.get.mockRejectedValue(new Error("HTTP 500"));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
-    expect(logs).toEqual(["complete draft WT-12: Error: the draft belongs to another run"]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
+    expect(logs).toEqual(["read draft WT-12: Error: HTTP 500"]);
   });
 
   it("get the draft tools again after a restart, in the repo root, with a new turn for each query call", async () => {
@@ -2104,7 +2114,7 @@ describe("watches", () => {
     expect(calls[0]!.options.allowedTools).not.toContain("mcp__watchtower__ask_question");
     // The user linked WT-7 to the watch. The run has no draft on it.
     fake.runs.get.mockResolvedValueOnce(stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
-    fake.drafts.get.mockRejectedValueOnce(new ApiRequestError(404, { error: "draft not found" }));
+    fake.drafts.get.mockRejectedValue(new ApiRequestError(404, { error: "draft not found" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "This watch is on WT-7 now." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -2121,7 +2131,7 @@ describe("watches", () => {
     expect(fake.drafts.complete).not.toHaveBeenCalled();
   });
 
-  // The next turn of a run whose watch got WT-7 by a link, after the load of the draft of WT-7 gives this answer.
+  // The next turn of a run whose watch got WT-7 by a link, after the loads of the draft of WT-7 give this answer.
   async function linkedTurn(answer: (get: ReturnType<typeof setup>["fake"]["drafts"]["get"]) => void) {
     const t = setup({ queue: [unlinked()] });
     await t.runner.claim();
@@ -2136,7 +2146,7 @@ describe("watches", () => {
   }
 
   it("give a run no draft tools when another run holds the draft of the issue", async () => {
-    const { fake, calls } = await linkedTurn((get) => get.mockResolvedValueOnce(draft({ root: "WT-7", runId: "run9" })));
+    const { fake, calls } = await linkedTurn((get) => get.mockResolvedValue(draft({ root: "WT-7", runId: "run9" })));
     expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__ask_question");
     expect(calls[1]!.options.allowedTools).not.toContain("mcp__watchtower__save_draft");
     expect(fake.drafts.complete).not.toHaveBeenCalled();
@@ -2144,7 +2154,7 @@ describe("watches", () => {
 
   it("give a run the draft tools when the draft does not load for a reason other than a 404", async () => {
     const { calls } = await linkedTurn((get) =>
-      get.mockRejectedValueOnce(new ApiRequestError(500, { error: "database is locked" })),
+      get.mockRejectedValue(new ApiRequestError(500, { error: "database is locked" })),
     );
     expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__save_draft");
   });

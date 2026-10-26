@@ -20,7 +20,8 @@ export function Decision({ question, headingLevel = 2, onUpdated, links }: Props
   return (
     <article className="card" aria-label={question.question}>
       <p className="card-meta">
-        <IssueLink issue={question.issue} withTitle />
+        {/* The issue page is the one page with decisions, and its heading shows the title. */}
+        <IssueLink issue={question.issue} />
         {answer && (
           <time dateTime={answer.answeredAt}>{formatDate(answer.answeredAt)}</time>
         )}

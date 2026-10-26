@@ -153,6 +153,8 @@ export function draftDoc(overrides: Partial<DraftDoc> = {}): DraftDoc {
     blockedBy: [],
     problems: [],
     linearKey: null,
+    writtenAt: null,
+    relatedAt: null,
     publishedAt: null,
     previous: null,
     linearUpdatedAt: "2026-10-20T09:00:00.000Z",
@@ -168,6 +170,8 @@ export function draft(overrides: Partial<ScopingDraft> = {}): ScopingDraft {
     docs: [],
     completedAt: null,
     updatedAt: "2026-10-20T10:03:00.000Z",
+    publishing: false,
+    publishFailure: null,
     ...overrides,
   });
 }

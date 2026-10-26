@@ -77,9 +77,9 @@ describe("suggestion cards", () => {
     const list = await within(log).findByRole("region", { name: /^Suggested issues/ });
     const entries = within(log).getAllByRole("listitem").filter((li) => li.parentElement?.parentElement === log);
     expect(entries.map((li) => li.textContent)).toEqual([
-      expect.stringContaining("Before the list."),
-      expect.stringContaining("Suggested issues"),
       expect.stringContaining("After the list."),
+      expect.stringContaining("Suggested issues"),
+      expect.stringContaining("Before the list."),
     ]);
     const cards = within(list).getAllByRole("article");
     expect(cards.map((a) => a.getAttribute("aria-label"))).toEqual(["WT-20 suggestion", "WT-7 suggestion"]);
@@ -181,12 +181,12 @@ describe("suggestion cards", () => {
     expect(within(c).queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it("names each list with its time", async () => {
+  it("names each list with its time, newest first", async () => {
     page(twoLists);
     const lists = await screen.findAllByRole("region", { name: /^Suggested issues/ });
     expect(lists.map((l) => l.getAttribute("aria-label"))).toEqual([
-      `Suggested issues, ${formatDate("2026-10-20T10:01:00.000Z")}`,
       `Suggested issues, ${formatDate("2026-10-20T10:03:00.000Z")}`,
+      `Suggested issues, ${formatDate("2026-10-20T10:01:00.000Z")}`,
     ]);
   });
 
