@@ -346,6 +346,7 @@ export function fakeClient() {
       markDoc: vi.fn(async (_root: string, _ref: string, _input: MarkDraftDoc) => draft()),
       failPublish: vi.fn(async (_root: string, input: FailPublish) => draft({ publishFailure: input.failure })),
       published: vi.fn(async (_root: string, _input: FinishPublish) => draft({ completedAt: now })),
+      readChanges: vi.fn(async (_root: string, _input: { runId: string }) => draft()),
     },
     sightings: {
       pendingHints: vi.fn(async (): Promise<PendingHint[]> => []),

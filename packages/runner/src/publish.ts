@@ -89,6 +89,13 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
     draft = await client.drafts.markDoc(root, doc.ref, { runId, step: name, ...out });
   };
 
+  // The agent did not read the changes of the last check yet: a turn that ends with no error clears them.
+  // This check is first, so that no other failure replaces the list of changes.
+  const unread = draft.publishFailure?.changed ?? [];
+  if (unread.length) {
+    throw new PublishError("check", null, `${unread.join(", ")} changed in Linear after the run read the epic.`, unread);
+  }
+
   // The API checked the problems and the questions at the click. A turn that ended after the click can have
   // saved a doc with problems or asked a question.
   const withProblems = draft.docs.filter((d) => d.problems.length > 0).map((d) => d.ref);

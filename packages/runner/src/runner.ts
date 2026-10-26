@@ -496,10 +496,11 @@ export function createRunner({
     return run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, wakeup.reason === "chat-reply", failed, afterTurn);
   }
 
-  // A publish found issues that changed in Linear. The runner reads the epic again and gives the agent the
-  // changed issues before the message. afterTurn opens the draft with the new members, which clears the
-  // failure. The runner calls it only after a turn without an error: until the agent read the changes, the
-  // next publish finds them again. When the read fails, the agent gets the message only.
+  // A publish found issues that changed in Linear. The runner reads the epic again, opens the draft with the
+  // new members, and gives the agent the changed issues before the message. Thus save_draft accepts a child
+  // that came into the epic. The failure stays on the draft, and the publish stops on it. afterTurn clears
+  // it. The runner calls afterTurn only after a turn with no error that was not stopped. When the read or
+  // the open fails, the agent gets the message only.
   async function withChangedIssues(
     root: string,
     runId: string,
@@ -518,10 +519,11 @@ export function createRunner({
       const members = epic.map((i) => ({ key: i.key, updatedAt: i.updatedAt }));
       const keys = new Set(epic.map((i) => i.key));
       const left = changed.filter((key) => !keys.has(key));
+      await client.drafts.open(root, { runId, members });
       return {
         prompt: [...changedSection(epic.filter((i) => changed.includes(i.key)), left), prompt].join("\n"),
         afterTurn: async () => {
-          await client.drafts.open(root, { runId, members }).catch((err) => log(`open draft ${root}: ${err}`));
+          await client.drafts.readChanges(root, { runId }).catch((err) => log(`clear the changes of ${root}: ${err}`));
         },
       };
     } catch (err) {

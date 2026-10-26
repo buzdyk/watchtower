@@ -329,7 +329,8 @@ export const drafts = sqliteTable("drafts", {
   members: text("members", { mode: "json" }).$type<EpicMember[]>().notNull(),
   completedAt: text("completed_at"),
   updatedAt: text("updated_at").notNull(),
-  // Why the last publish stopped. A new publish and a reopen clear it.
+  // Why the last publish stopped. A new publish and the open of a new run clear it. The changes of a check
+  // stay until a turn of the run reads them.
   publishFailure: text("publish_failure", { mode: "json" }).$type<PublishFailure>(),
 });
 

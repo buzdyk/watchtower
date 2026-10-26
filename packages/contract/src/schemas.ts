@@ -690,7 +690,8 @@ export const PublishFailure = z.object({
   ref: DraftRef.nullable(),
   error: z.string().min(1),
   // check: the issues that changed in Linear after the run read them. The runner gives them to the
-  // agent with the next user message.
+  // agent with the next user message. Until a turn of the agent ends with no error, the failure stays,
+  // and each publish stops on these issues.
   changed: z.array(IssueKey),
 });
 

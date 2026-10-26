@@ -234,6 +234,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The runner stores why the publish stopped, and acks the wakeup.
       failPublish: (root: string, input: s.FailPublish) =>
         call("POST", `/drafts/${id(root)}/publish/fail`, s.ScopingDraft, input),
+      // The agent read the changes that stopped the publish: clears the failure.
+      readChanges: (root: string, input: s.DraftRun) =>
+        call("POST", `/drafts/${id(root)}/publish/read`, s.ScopingDraft, input),
       // The runner sets completedAt, and acks the wakeup.
       published: (root: string, input: s.FinishPublish) =>
         call("POST", `/drafts/${id(root)}/publish/done`, s.ScopingDraft, input),

@@ -354,8 +354,8 @@ describe("draft publish", () => {
     expect((await client.drafts.get("WT-1")).docs[0]).toMatchObject({ linearUpdatedAt: written, writtenAt: null });
   });
 
-  it("stores a failure and acks the wakeup; a new click clears it, and a reopen clears it", async () => {
-    const { call, client, run } = await opened();
+  it("stores a failure and acks the wakeup; a new click clears it, and a reopen of a later run clears it", async () => {
+    const { call, client, run, later } = await opened();
     await client.drafts.complete("WT-1");
     const [wakeup] = await client.wakeups.pending();
     const failure: PublishFailure = { step: "relate", ref: "WT-2", error: "Linear is down", changed: [] };
@@ -368,7 +368,20 @@ describe("draft publish", () => {
     expect((await client.drafts.complete("WT-1")).publishFailure).toBeNull();
     const [next] = await client.wakeups.pending();
     await client.drafts.failPublish("WT-1", { runId: run.id, wakeupId: next!.id, failure });
-    expect((await client.drafts.open("WT-1", { runId: run.id, members })).publishFailure).toBeNull();
+    const after = await later();
+    expect((await client.drafts.open("WT-1", { runId: after.id, members })).publishFailure).toBeNull();
+  });
+
+  it("keeps the changes of a check through a click and a reopen of the same run, until the run read them", async () => {
+    const { call, client, run } = await opened();
+    await client.drafts.complete("WT-1");
+    const [wakeup] = await client.wakeups.pending();
+    const failure: PublishFailure = { step: "check", ref: null, error: "WT-2 changed.", changed: ["WT-2"] };
+    await client.drafts.failPublish("WT-1", { runId: run.id, wakeupId: wakeup!.id, failure });
+    expect((await client.drafts.open("WT-1", { runId: run.id, members })).publishFailure).toEqual(failure);
+    expect((await client.drafts.complete("WT-1")).publishFailure).toEqual(failure);
+    expect((await call("POST", "/drafts/WT-1/publish/read", { runId: "other" })).status).toBe(409);
+    expect((await client.drafts.readChanges("WT-1", { runId: run.id })).publishFailure).toBeNull();
   });
 
   it("sets completedAt and acks the wakeup at step 5", async () => {

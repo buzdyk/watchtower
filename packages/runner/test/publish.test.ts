@@ -46,10 +46,13 @@ const STEP_COLUMN = { create: "linearKey", write: "writtenAt", relate: "relatedA
 function setup(start: ScopingDraft = drafted(), env: NodeJS.ProcessEnv = {}) {
   const { fake, client } = fakeClient();
   const linear = fakeLinear();
-  // turnFails: the next agent turn throws.
-  const agent = { turnFails: false };
-  const { query, toolset, calls } = fakeQuery(async function* () {
+  // turnFails: the next agent turn throws. onTurn: the tool calls of the agent in its turn.
+  const agent: { turnFails: boolean; onTurn?: (call: (name: string, args: Record<string, unknown>) => Promise<unknown>) => Promise<void> } = {
+    turnFails: false,
+  };
+  const { query, toolset, calls } = fakeQuery(async function* ({ call }) {
     yield init("sdk-1");
+    await agent.onTurn?.(call);
     if (agent.turnFails) throw new Error("Claude API 500");
     yield result();
   });
@@ -103,9 +106,24 @@ function setup(start: ScopingDraft = drafted(), env: NodeJS.ProcessEnv = {}) {
     state.draft.publishFailure = null;
     return structuredClone(state.draft);
   });
+  // As the API: the run of the draft keeps the failure, and a new run clears it.
   fake.drafts.open.mockImplementation(async (_root, input) => {
+    if (input.runId !== state.draft.runId) state.draft.publishFailure = null;
+    state.draft.runId = input.runId;
     state.draft.members = input.members;
+    return structuredClone(state.draft);
+  });
+  fake.drafts.readChanges.mockImplementation(async () => {
     state.draft.publishFailure = null;
+    return structuredClone(state.draft);
+  });
+  // As the API: an update or a cancel needs a member.
+  fake.drafts.save.mockImplementation(async (_root, input) => {
+    if (input.action !== "create" && !state.draft.members.some((m) => m.key === input.ref)) {
+      throw new ApiRequestError(400, { error: "validation failed", issues: [{ path: "ref", message: `${input.ref} is not in the epic` }] });
+    }
+    const doc = draftDoc({ ref: input.ref, action: input.action, title: input.title, markdown: input.markdown ?? "" });
+    state.draft.docs = [...state.draft.docs.filter((d) => d.ref !== input.ref), doc];
     return structuredClone(state.draft);
   });
   const runner = createRunner({
@@ -118,9 +136,10 @@ function setup(start: ScopingDraft = drafted(), env: NodeJS.ProcessEnv = {}) {
     env,
     log: (line) => logs.push(line),
   });
-  // The user clicks "Scoping complete" again.
+  // The user clicks "Scoping complete" again. As the API, the click keeps the changes that the agent did not
+  // read yet.
   const click = (id: string) => {
-    state.draft.publishFailure = null;
+    if (!state.draft.publishFailure?.changed.length) state.draft.publishFailure = null;
     state.pending = [wakeup({ id, reason: "scoping-complete", runId: state.draft.runId, refId: "WT-12" })];
   };
   const publish = async () => {
@@ -363,7 +382,7 @@ describe("publish of a draft", () => {
     state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
     agent.turnFails = true;
     await publish();
-    expect(fake.drafts.open).not.toHaveBeenCalled();
+    expect(fake.drafts.readChanges).not.toHaveBeenCalled();
 
     click("w3");
     await publish();
@@ -371,6 +390,24 @@ describe("publish of a draft", () => {
     expect(linear.createIssue).not.toHaveBeenCalled();
     expect(linear.setDescription).not.toHaveBeenCalled();
     expect(linear.setStatus).not.toHaveBeenCalled();
+  });
+
+  it("accepts a save of a child that came into the epic in the chat turn after the publish stopped on it", async () => {
+    const { fake, state, issues, agent, click, publish } = setup();
+    issues.set("WT-15", issue({ key: "WT-15", title: "Log the runs", updatedAt: read }));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "check", changed: ["WT-15"] });
+
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "WT-15 is new. Write its spec." })]);
+    state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
+    let saved: unknown;
+    agent.onTurn = async (call) => {
+      saved = await call("save_draft", { ref: "WT-15", action: "update", title: "Log the runs", markdown: spec });
+    };
+    await publish();
+    expect(saved).toEqual({ content: [{ type: "text", text: JSON.stringify({ ref: "WT-15", status: "saved" }) }] });
+    expect(state.draft.docs.map((d) => d.ref)).toContain("WT-15");
+    expect(state.draft.publishFailure).toBeNull();
   });
 
   it("says only that the agent did not reply when a chat turn of a draft run with no question fails", async () => {

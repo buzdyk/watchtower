@@ -157,12 +157,16 @@ export function draftRoutes(db: Db) {
       const draft = db.transaction((tx) => {
         requireRun(tx, runId);
         const at = now();
+        // A new run reads the epic at its start, so its open clears the failure. The run of the draft opens
+        // it again before the turn that reads the changes: the failure stays until that turn ends.
+        const before = findDraft(tx, root);
+        const publishFailure = before?.runId === runId ? before.publishFailure : null;
         const row = tx
           .insert(drafts)
-          .values({ root, runId, members, completedAt: null, updatedAt: at, publishFailure: null })
+          .values({ root, runId, members, completedAt: null, updatedAt: at, publishFailure })
           .onConflictDoUpdate({
             target: drafts.root,
-            set: { runId, members, completedAt: null, updatedAt: at, publishFailure: null },
+            set: { runId, members, completedAt: null, updatedAt: at, publishFailure },
           })
           .returning()
           .get();
@@ -264,7 +268,9 @@ export function draftRoutes(db: Db) {
           .where(and(eq(questions.issue, root), eq(questions.status, "open")))
           .all();
         if (open.length) throw conflict(`answer the open questions of ${root} first`);
-        const row = tx.update(drafts).set({ publishFailure: null }).where(eq(drafts.root, root)).returning().get();
+        // The changes that the agent did not read yet stay: the publish stops on them again.
+        const publishFailure = draft.publishFailure?.changed.length ? draft.publishFailure : null;
+        const row = tx.update(drafts).set({ publishFailure }).where(eq(drafts.root, root)).returning().get();
         addWakeup(tx, { reason: "scoping-complete", runId: draft.runId, refId: root });
         return toDraft(tx, row);
       });
@@ -297,6 +303,18 @@ export function draftRoutes(db: Db) {
         requireOwnDraft(tx, root, runId);
         endPublish(tx, root, wakeupId);
         const row = tx.update(drafts).set({ publishFailure: failure }).where(eq(drafts.root, root)).returning().get();
+        return toDraft(tx, row);
+      });
+      return c.json(draft satisfies ScopingDraft);
+    })
+    // The agent ended a turn that read the changes that stopped the publish. The next publish checks the
+    // epic against the members of that turn.
+    .post("/:root/publish/read", async (c) => {
+      const root = rootParam(c.req.param("root"));
+      const { runId } = await readBody(c, DraftRun);
+      const draft = db.transaction((tx) => {
+        requireOwnDraft(tx, root, runId);
+        const row = tx.update(drafts).set({ publishFailure: null }).where(eq(drafts.root, root)).returning().get();
         return toDraft(tx, row);
       });
       return c.json(draft satisfies ScopingDraft);
