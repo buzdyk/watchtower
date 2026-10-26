@@ -75,8 +75,14 @@ describe("the shared classes", () => {
   });
 
   it("keep the 24px target circle of the link button after the title clear of the next target (WCAG 2.5.8)", () => {
-    // The link button is 0.875rem at a line height of 1.4, at the 13px base size. The first option comes next with no gap.
-    const height = 0.875 * 13 * 1.4;
+    // The link button gets the line height of the body through "font: inherit". The first option comes next with no gap.
+    const button = rule("button.link-button");
+    expect(button).toMatch(/font:\s*inherit;/);
+    const rem = (Number(/font-size:\s*([\d.]+)%/.exec(rootRule())?.[1]) / 100) * 16;
+    const size = Number(/font-size:\s*([\d.]+)rem;/.exec(button)?.[1]);
+    const lineHeight = Number(/line-height:\s*([\d.]+);/.exec(rule("body"))?.[1]);
+    const height = size * rem * lineHeight;
+    expect(height).toBeGreaterThan(0);
     const space = /margin-bottom:\s*var\(--space-(\d)\);/.exec(rule(".card-meta + .card-title + .link-button"))?.[1];
     const gap = Number(new RegExp(`--space-${space}:\\s*(\\d+)px`).exec(rootRule())?.[1]);
     expect(height / 2 + gap).toBeGreaterThanOrEqual(12);
