@@ -796,6 +796,17 @@ describe("handoff runs", () => {
     ]);
   });
 
+  it("work on the PR of the watch when the repo moved, on the URL that gh gives, and keep the URL of the watch", async () => {
+    const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/old/watchtower/pull/9" }));
+    github.findOpenPr.mockResolvedValueOnce(prUrl);
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(fake.watches.setPr).not.toHaveBeenCalled();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
   it("fail when the branch has no open PR, and start no agent", async () => {
     const { runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
     github.findOpenPr.mockResolvedValueOnce(null);
@@ -1200,6 +1211,17 @@ describe("merge runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR." }]);
+  });
+
+  it("fail a resume of a merge run that has no branch, and start no agent", async () => {
+    const { fake, runner, calls, stored, runUpdates } = setup();
+    fake.runs.get.mockResolvedValue(stored({ kind: "merge", branch: null, worktree: "/repo/.worktrees/wt-12" }));
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "A merge run has no branch." }]);
   });
 });
 

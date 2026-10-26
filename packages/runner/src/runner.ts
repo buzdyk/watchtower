@@ -96,7 +96,7 @@ export type StartInput = {
   // A scoping run has no worktree and no branch.
   branch: string | null;
   worktree: string | null;
-  // The PR of the watch that a handoff or merge run works on. The start checked that it is the open PR of the branch.
+  // The open PR of the branch that a handoff or merge run works on. The start checked that it is the PR of the watch.
   prUrl?: string;
   // The commit of origin/<base> that a merge run merges.
   baseSha?: string;
@@ -849,8 +849,10 @@ export function createRunner({
     );
   }
 
-  // The PR of the watch, when it is still the open PR of the branch. A watch with no PR takes the open PR of
-  // the branch, for example a PR that a user opened. Throws when the branch has no open PR, or another one.
+  // The open PR of the branch, when it is the PR of the watch. A watch with no PR takes the open PR of the
+  // branch, for example a PR that a user opened. Throws when the branch has no open PR, or another one.
+  // After a rename or a move of the repo, gh gives the PR a new URL. The run works on that URL, and the watch
+  // keeps its URL and the time of the open: GitHub redirects the old URL.
   async function watchPr(watchId: string, cwd: string, branch: string): Promise<string> {
     const open = await github.findOpenPr({ cwd, branch });
     if (!open) throw new Error(`${branch} has no open PR.`);
@@ -859,15 +861,15 @@ export function createRunner({
       await client.watches.setPr(watchId, { prUrl: open });
       return open;
     }
-    if (open !== prUrl) throw new Error(`The open PR of ${branch} changed from ${prUrl} to ${open}.`);
-    return prUrl;
+    if (!samePr(open, prUrl)) throw new Error(`The open PR of ${branch} changed from ${prUrl} to ${open}.`);
+    return open;
   }
 
   // The PR that a handoff or merge run works on in this turn: the PR that the start checked, or on a resume
   // the PR of the watch, checked again. Else the reason that the run fails.
   async function runPr(r: Working, cwd: string): Promise<{ url: string } | { error: string }> {
     if (r.checkedPr) return { url: r.checkedPr };
-    if (!r.branch) return { error: "A handoff run has no branch." };
+    if (!r.branch) return { error: `A ${r.kind} run has no branch.` };
     try {
       return { url: await watchPr(r.watchId, cwd, r.branch) };
     } catch (err) {
@@ -1152,6 +1154,12 @@ export function createRunner({
   }
 
   return { startRun, poll, claim, serve, idle, stop, updateCheckout, queueMerges };
+}
+
+// True when the two URLs name the same PR. The branch is in one repo, so the number names its PR: a rename
+// or a move of the repo changes the URL that gh gives, not the number.
+function samePr(a: string, b: string): boolean {
+  return a === b || prNumber(a) === prNumber(b);
 }
 
 function resultError(message: Extract<SDKMessage, { type: "result" }>): string | null {
