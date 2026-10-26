@@ -218,6 +218,11 @@ describe("createIssue", () => {
     ["a 403", 403, {}],
     ["a token without write access", 200, { errors: [{ message: "Forbidden", extensions: { type: "forbidden" } }] }],
     ["input that Linear rejects", 200, { errors: [{ message: "Bad title", extensions: { type: "invalid input" } }] }],
+    [
+      "a workspace over the issue limit of its plan",
+      200,
+      { errors: [{ message: "Usage limit exceeded", extensions: { type: "usage limit exceeded" } }] },
+    ],
   ])("throws a lasting error for %s", async (_name, status, body) => {
     vi.stubGlobal(
       "fetch",
