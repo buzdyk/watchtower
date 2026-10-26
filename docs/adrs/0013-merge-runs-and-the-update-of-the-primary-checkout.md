@@ -26,10 +26,13 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the PR of
 
 - The user starts it from the watch page ("Merge main"), or with `cli run <key> --kind merge`.
   The watch needs an issue, and the branch of the issue needs an open PR. The open PR must be
-  the PR of the watch. A watch with no PR takes the open PR of the branch. Else the run fails.
+  the PR of the watch. A watch with no PR takes the open PR of the branch. The base of the PR
+  must be `main`. Else the run fails before the fetch and the agent.
 - The runner also queues it once each minute when the PR of the watch is the open PR of the
-  branch, the PR is behind `origin/main`, and the watch has no active run: one run for each
-  commit of `origin/main`, at most 2 at a time.
+  branch, the base of the PR is `main`, the PR is behind `origin/main`, and the watch has no
+  active run: one run for each commit of `origin/main`, at most 2 at a time.
+- A stacked PR has the branch of another PR as its base. A merge of `main` into it adds the
+  commits of `main` to its diff, so it gets no merge run. Its retarget is out of this ADR.
 - The run runs in the worktree of the issue, on the branch of the PR.
 - The runner fetches `origin` in the worktree before the agent starts. The agent has no token.
 - The agent has `Read`, `Glob`, `Grep`, `Edit`, `Write` and `Bash`, the `watchtower` tools,
@@ -81,4 +84,4 @@ Rejected:
 
 - ADRs: [0007](0007-runner-implementation-sessions-commit-and-push.md),
   [0009](0009-runner-handoff-sessions.md), [0011](0011-chats-run-in-the-primary-checkout.md).
-- Issues: WT-113, WT-228, WT-121, WT-32.
+- Issues: WT-113, WT-228, WT-234, WT-120, WT-121, WT-32.
