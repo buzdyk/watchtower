@@ -53,7 +53,7 @@ describe("Linear proxy", () => {
     expect(remote.callTool).not.toHaveBeenCalled();
   });
 
-  it("aborts the remote call when the run cancels the call", async () => {
+  it("aborts the remote call when the agent cancels the call", async () => {
     const remote = fakeRemote();
     let received: AbortSignal | undefined;
     remote.callTool.mockImplementation(
@@ -72,7 +72,7 @@ describe("Linear proxy", () => {
     await vi.waitFor(() => expect(received!.aborted).toBe(true));
   });
 
-  it("gives the run the instructions of the remote server", async () => {
+  it("gives the agent the instructions of the remote server", async () => {
     const { client } = await connect(fakeRemote(REMOTE, "Use get_issue with the issue key."));
     expect(client.getInstructions()).toBe("Use get_issue with the issue key.");
   });
