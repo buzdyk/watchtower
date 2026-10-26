@@ -406,6 +406,11 @@ a {
   font-size: 0.875rem;
 }
 
+/* Under the title of a page, the line comes before the list. */
+.page h1 + .checkout-state {
+  margin: 0 0 var(--space-4);
+}
+
 .checkout-state.checkout-warn {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius);

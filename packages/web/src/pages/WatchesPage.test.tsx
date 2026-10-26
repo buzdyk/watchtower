@@ -354,6 +354,43 @@ describe("watches in progress", () => {
     renderApp(fakeClient({ inProgress: () => Promise.reject(new Error("HTTP 500")) }), "/watches");
     expect(await screen.findByText("Could not load: HTTP 500")).toBeInTheDocument();
   });
+
+  describe("the primary checkout", () => {
+    const checkout = async () => ({
+      report: {
+        status: "skipped" as const,
+        base: "main",
+        commit: "abc1234def5678",
+        behind: 3,
+        reason: "the checkout has uncommitted changes",
+        reportedAt: new Date().toISOString(),
+      },
+    });
+    const behind = "Checkout behind origin/main by 3 commits: not updated: the checkout has uncommitted changes.";
+
+    it("shows the state of the checkout on the Scoping page, under the title", async () => {
+      renderApp(fakeClient({ checkout }), "/watches/scoping");
+      const page = screen.getByRole("region", { name: "Scoping" });
+      expect(await within(page).findByText(/^Checkout behind/)).toHaveTextContent(behind);
+    });
+
+    it("shows the state of the checkout on the Chats page", async () => {
+      renderApp(fakeClient({ checkout }), "/watches/chats");
+      const page = screen.getByRole("region", { name: "Chats" });
+      expect(await within(page).findByText(/^Checkout behind/)).toHaveTextContent(behind);
+    });
+
+    it("does not show the checkout on the Dev and Handoff pages, which run in worktrees", async () => {
+      for (const stage of ["dev", "handoff"]) {
+        const client = fakeClient({ checkout, inProgress: async () => [inProgressWatch()] });
+        const { unmount } = renderApp(client, `/watches/${stage}`);
+        await screen.findByText(`No watches in ${stage}.`);
+        expect(screen.queryByText(/Checkout/)).not.toBeInTheDocument();
+        expect(client.checkout.get).not.toHaveBeenCalled();
+        unmount();
+      }
+    });
+  });
 });
 
 describe("done list", () => {
