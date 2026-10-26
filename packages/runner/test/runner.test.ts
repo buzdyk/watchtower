@@ -81,6 +81,15 @@ describe("startRun", () => {
     expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
   });
 
+  it("asks the SDK for the text of each subagent", async () => {
+    const { runner, calls } = setup(async function* () {
+      yield init("sdk-1");
+      yield result();
+    });
+    expect(await runner.startRun(claimed, start)).toBe("done");
+    expect(calls[0]!.options.forwardSubagentText).toBe(true);
+  });
+
   it("posts the text of each assistant message and skips messages without text", async () => {
     const { fake, runner } = setup(async function* () {
       yield init("sdk-1");
