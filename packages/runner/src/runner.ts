@@ -173,10 +173,9 @@ export function createRunner({
   const blocked = new Set<string>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();
-  // Set when a claimed run has no readable ID: the runner cannot fail it, so it stops claiming. Else each
-  // claim sets one more run running for good. The cause can be short, for example a response cut off
-  // mid-body, so the runner claims again after a wait. delay: the wait of this stop. A claim that gives a
-  // readable run or no run clears it.
+  // Set when a claimed run has no readable ID: the runner cannot fail it, so it stops claiming. Else each claim
+  // sets one more run running for good. The cause can go away (a response cut off mid-body), so the runner
+  // claims again after a wait. delay: the wait of this stop. A readable run or no run clears it.
   let claimStop: { reason: string; since: number; retryAt: number; delay: number } | null = null;
   // The state of the claim that the API has, as JSON. Undefined before the first report that succeeded,
   // so that the first claim of a new runner clears a stop of the last one.

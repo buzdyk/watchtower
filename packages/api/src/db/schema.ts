@@ -301,7 +301,7 @@ export const checkoutReport = sqliteTable("checkout_report", {
 });
 
 // One row: the last report of the state of the claim of the runner. No row before the first report. The
-// three claim_stop columns are all null when the runner claims runs.
+// three claim columns are all null when the runner claims runs.
 export const runnerReport = sqliteTable("runner_report", {
   id: integer("id").primaryKey(),
   claimStopReason: text("claim_stop_reason"),
