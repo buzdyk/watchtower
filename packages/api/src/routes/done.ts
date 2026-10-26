@@ -1,8 +1,8 @@
-import { and, desc, inArray, isNotNull, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, notInArray, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { CLOSED_STATUSES, DoneQuery, type DoneRow } from "@watchtower/contract";
 import type { Db } from "../db/index.ts";
-import { issues, watches } from "../db/schema.ts";
+import { issues, runs, watches } from "../db/schema.ts";
 import { validate } from "../http.ts";
 
 // An issue in a closed status can have no closedAt. It then sorts by its updatedAt.
@@ -16,11 +16,14 @@ export function doneRoutes(db: Db) {
   // for the first limit rows.
   return new Hono().get("/", (c) => {
     const { limit } = validate(DoneQuery, c.req.query());
+    // The title facts of a watch, as on the In progress rows: the title of its issue, and the prompt of its first run.
+    const prompt = sql<string>`coalesce((select ${runs.prompt} from ${runs} where ${runs.watchId} = ${watches.id} order by ${runs.createdAt}, ${runs}.rowid limit 1), '')`;
     const done = db
-      .select()
+      .select({ watch: watches, issueTitle: issues.title, prompt })
       .from(watches)
+      .leftJoin(issues, eq(issues.key, watches.issue))
       .where(isNotNull(watches.doneAt))
-      .orderBy(desc(watches.doneAt), desc(sql`rowid`))
+      .orderBy(desc(watches.doneAt), desc(sql`${watches}.rowid`))
       .limit(limit)
       .all();
     // NOT IN with a null in the list matches no row, so the watches without an issue stay out of it.
@@ -40,7 +43,7 @@ export function doneRoutes(db: Db) {
       .limit(limit)
       .all();
     const rows: DoneRow[] = [
-      ...done.map((watch) => ({ kind: "watch" as const, watch })),
+      ...done.map(({ watch, issueTitle, prompt }) => ({ kind: "watch" as const, watch: { ...watch, issueTitle, prompt } })),
       ...closed.map((issue) => ({ kind: "issue" as const, issue })),
     ];
     return c.json(rows.toSorted((a, b) => at(b).localeCompare(at(a))).slice(0, limit) satisfies DoneRow[]);

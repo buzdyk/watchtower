@@ -702,6 +702,8 @@ export const InProgressWatch = Watch.extend({
   // The prompt of the first run. A watch without an issue has no other title.
   prompt: z.string(),
   runCount: z.number().int().nonnegative(),
+  // The runs of the watch with status "done".
+  doneRuns: z.number().int().nonnegative(),
   // The newest run. Null for a watch with no run.
   latestRun: Run.nullable(),
   // The open questions of the runs of the watch.
@@ -717,8 +719,11 @@ export const InProgressWatch = Watch.extend({
 // the fields that the list shows, not the description.
 export const DoneIssue = Issue.pick({ key: true, title: true, status: true, prs: true, closedAt: true, updatedAt: true });
 
+// A done watch, with the same title facts as InProgressWatch.
+export const DoneWatch = Watch.extend({ issueTitle: z.string().nullable(), prompt: z.string() });
+
 export const DoneRow = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("watch"), watch: Watch }),
+  z.object({ kind: z.literal("watch"), watch: DoneWatch }),
   z.object({ kind: z.literal("issue"), issue: DoneIssue }),
 ]);
 
@@ -1048,6 +1053,7 @@ export type LinkWatch = z.input<typeof LinkWatch>;
 export type SetWatchPr = z.input<typeof SetWatchPr>;
 export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
 export type InProgressWatch = z.infer<typeof InProgressWatch>;
+export type DoneWatch = z.infer<typeof DoneWatch>;
 export type StartedWatch = z.infer<typeof StartedWatch>;
 export type Run = z.infer<typeof Run>;
 export type RunStackService = z.infer<typeof RunStackService>;

@@ -34,6 +34,8 @@ describe("in progress", () => {
     const [row] = await client.inProgress.list();
     expect(row).toMatchObject({
       runCount: 2,
+      // Only the runs with status done: the running run is not done.
+      doneRuns: 1,
       prUrl: "https://github.com/buzdyk/watchtower/pull/1",
       latestRun: { id: dev.id, status: "running", lastHeartbeatAt: beat.lastHeartbeatAt },
     });
@@ -43,7 +45,7 @@ describe("in progress", () => {
     const { client } = setup();
     await client.watches.create({ issue: "WT-1" });
     const [row] = await client.inProgress.list();
-    expect(row).toMatchObject({ runCount: 1, prUrl: null, latestRun: { status: "queued", lastHeartbeatAt: null } });
+    expect(row).toMatchObject({ runCount: 1, doneRuns: 0, prUrl: null, latestRun: { status: "queued", lastHeartbeatAt: null } });
   });
 
   it("counts the open questions and the unfiled extractions, and tells when a message waits", async () => {

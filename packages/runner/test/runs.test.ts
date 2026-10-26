@@ -1471,6 +1471,7 @@ describe("merge runs that the runner queues", () => {
     issueStatus: "In Review",
     prompt: "",
     runCount: 1,
+    doneRuns: 0,
     latestRun: run({ kind: "implementation", status: "done", branch }),
     prUrl,
     openQuestions: 0,
