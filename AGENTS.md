@@ -7,6 +7,8 @@
 - Features get a worktree with `make worktree NAME=<slug>` at `.worktrees/<slug>`, on a branch off
   `origin/main`. They land on `main` through a reviewed PR. `make up` in a worktree runs its own
   stack, with no runner unless `WORKTREE_RUNNER=1`. A worktree runner uses the api of the worktree.
+  In a run of the runner (`WATCHTOWER_RUN` is set), no runner starts: prove or verify a runner
+  change with its tests, and say so in the proof.
 - Commit and push only when the user asks.
 
 ## Work tracking

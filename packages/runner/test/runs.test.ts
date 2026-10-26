@@ -292,7 +292,7 @@ describe("implementation runs", () => {
     );
     expect(options.permissionMode).toBe("bypassPermissions");
     expect(options.allowDangerouslySkipPermissions).toBe(true);
-    expect(options.env).toEqual({ PATH: "/bin", HOME: "/home/greg" });
+    expect(options.env).toEqual({ PATH: "/bin", HOME: "/home/greg", WATCHTOWER_RUN: "1" });
     const gate = options.hooks!.PreToolUse![0]!;
     expect(gate.matcher).toBeUndefined();
     const decision = await gate.hooks[0]!(
@@ -932,7 +932,7 @@ describe("scoping runs", () => {
     ]) {
       expect(options.allowedTools).not.toContain(name);
     }
-    expect(options.env).toEqual({ PATH: "/bin" });
+    expect(options.env).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1" });
   });
 
   it("get the scoping prompt with the steps and the template", async () => {
@@ -1317,7 +1317,7 @@ describe("Linear access", () => {
     const sent = Object.fromEntries(Object.entries(mcpServers!).filter(([, c]) => !("instance" in c)));
     expect(JSON.stringify({ ...rest, mcpServers: sent })).not.toContain("lin-secret");
     expect(options.allowedTools).toContain("mcp__linear");
-    expect(options.env).toEqual({ PATH: "/bin" });
+    expect(options.env).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1" });
     expect(append(options)).toContain("Linear is read-only for you.");
     expect(await read(options, "mcp__linear__get_issue")).toEqual({});
     expect(await read(options, "mcp__linear__save_issue")).toMatchObject({

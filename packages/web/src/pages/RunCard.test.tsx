@@ -2,16 +2,23 @@ import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Run } from "@watchtower/contract";
+import { ClientProvider } from "../client.tsx";
+import { IssueTitlesProvider } from "../issueTitles.tsx";
 import { run } from "../test/fixtures.ts";
+import { fakeClient } from "../test/render.tsx";
 import { RunCard } from "./RunCard.tsx";
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
 function card(r: Run, chatLink?: boolean) {
   render(
-    <MemoryRouter>
-      <RunCard run={r} chatLink={chatLink} />
-    </MemoryRouter>,
+    <ClientProvider client={fakeClient()}>
+      <IssueTitlesProvider>
+        <MemoryRouter>
+          <RunCard run={r} chatLink={chatLink} />
+        </MemoryRouter>
+      </IssueTitlesProvider>
+    </ClientProvider>,
   );
   return screen.getByRole("article");
 }

@@ -76,7 +76,7 @@ export function QuestionCard({
       tabIndex={focus === undefined ? undefined : -1}
     >
       <p className="card-meta">
-        <IssueLink issue={question.issue} />
+        <IssueLink issue={question.issue} withTitle />
         {collapsible && <time dateTime={question.createdAt}>{formatDate(question.createdAt)}</time>}
       </p>
       <Heading id={`${id}-q`} className="card-title">

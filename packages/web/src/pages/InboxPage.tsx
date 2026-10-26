@@ -160,7 +160,7 @@ function EventCard({ event }: { event: Event }) {
   return (
     <article className="card event" aria-label={`${event.issue ?? "No issue"} ${event.text}`}>
       <p className="card-meta">
-        <IssueLink issue={event.issue} />
+        <IssueLink issue={event.issue} withTitle />
         <time dateTime={event.at}>{formatDate(event.at)}</time>
         {event.open && <span className="badge badge-waiting">needs answer</span>}
       </p>
