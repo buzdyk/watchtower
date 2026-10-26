@@ -291,21 +291,32 @@ describe("watch chat", () => {
     const log = await screen.findByRole("log", { name: "Chat" });
     await within(log).findByText("Thanks.");
 
-    const items = within(log).getAllByRole("listitem").filter((li) => li.parentElement?.classList.contains("chat"));
-    const text = (li: HTMLElement) => li.querySelector("summary")?.textContent ?? li.querySelector(".message-text")?.textContent;
-    expect(items.map(text)).toEqual([
-      "I start the grills.",
-      "Grill: State · 2 messages",
-      "Grill: Naming · 1 message",
-      "The grills are done.",
-      "Thanks.",
-    ]);
-    const group = within(log).getByText("Grill: State · 2 messages").closest("details")!;
-    expect(group).not.toHaveAttribute("open");
-    expect([...group.querySelectorAll(".message-text")].map((p) => p.textContent)).toEqual(["State 1.", "State 2."]);
-    expect(within(group).getAllByRole("article", { hidden: true, name: "Subagent message" })).toHaveLength(2);
-    expect(within(log).getByText("The grills are done.").closest("details")).toBeNull();
-    expect(within(log).getByText("The grills are done.").closest("article")).toHaveAccessibleName("Agent message");
+    // The items of the chat list, not the items of the list in a group.
+    const list = within(log).getAllByRole("list")[0]!;
+    const items = within(list).getAllByRole("listitem", { hidden: true }).filter((li) => li.parentElement === list);
+    const expected = [
+      { article: "Agent message", text: "I start the grills." },
+      { group: "Grill: State · 2 messages" },
+      { group: "Grill: Naming · 1 message" },
+      { article: "Agent message", text: "The grills are done." },
+      { article: "Your message", text: "Thanks." },
+    ];
+    expect(items).toHaveLength(expected.length);
+    items.forEach((li, i) => {
+      const e = expected[i]!;
+      if (e.group) {
+        expect(within(li).getByRole("group")).toContainElement(within(li).getByText(e.group));
+      } else {
+        expect(within(li).queryByRole("group")).toBeNull();
+        expect(within(li).getByRole("article", { name: e.article })).toContainElement(within(li).getByText(e.text!));
+      }
+    });
+    const group = within(items[1]!).getByRole("group");
+    expect(within(group).getByText("State 1.")).not.toBeVisible();
+    const inGroup = within(group).getAllByRole("article", { hidden: true, name: "Subagent message" });
+    expect(inGroup).toHaveLength(2);
+    expect(inGroup[0]).toHaveTextContent("State 1.");
+    expect(inGroup[1]).toHaveTextContent("State 2.");
   });
 
   it("keeps a subagent group in its place and its open or closed state when a poll adds a message", async () => {
