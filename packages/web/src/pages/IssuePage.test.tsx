@@ -92,8 +92,8 @@ describe("issue page header", () => {
     const link = await within(header()).findByRole("link", { name: /^Watch started / });
     expect(link).toHaveAttribute("href", "/watches/w2");
     expect(link.parentElement).toHaveTextContent(/^Watch started .+ Latest run running$/);
-    // The run badge describes the link, so a screen reader that moves from link to link hears it. jsdom
-    // drops the space at the end of the hidden label.
+    // The run badge describes the link, so a screen reader that moves from link to link hears it. The test
+    // library trims the text of each element, so it drops the space at the end of the hidden label.
     expect(link).toHaveAccessibleDescription(/^Latest run ?running$/);
     expect(within(header()).getByRole("button", { name: "Start dev run" })).toBeInTheDocument();
   });
@@ -185,7 +185,7 @@ describe("issue page tabs", () => {
     expect(rows[1]).toHaveTextContent(/^Watch started [^]*\d (AM|PM)$/);
     expect(rows[2]).toHaveTextContent(/^Watch started .+ Latest run done done$/);
     // The badges are outside the link, so the underline of the link ends at the date. They describe the link.
-    // jsdom drops the space at the end of the hidden label.
+    // The test library trims the text of each element, so it drops the space at the end of the hidden label.
     const link = within(rows[2]!).getByRole("link");
     expect(link).not.toHaveTextContent(/done/);
     expect(link).toHaveAccessibleDescription(/^Latest run ?done done$/);
