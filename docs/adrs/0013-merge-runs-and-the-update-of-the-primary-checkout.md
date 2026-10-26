@@ -45,7 +45,9 @@ The runner fast-forwards the primary checkout to `origin/<base>`:
 - not while a turn runs in the checkout. A turn in the checkout waits for an update that runs.
   During a turn, the runner only fetches and counts, and the turn does not wait for this check.
   The check gives current when the checkout is on `<base>` at `origin/<base>`, with no changes
-  to tracked files. Else it gives a skip.
+  to tracked files. Else it gives a skip. The reason of the skip is the blocker of an update,
+  such as another branch or changes to tracked files, with the turn in brackets. When no blocker
+  stops an update, the reason is the turn.
 
 Each update fetches `origin/<base>` first, also when it then skips the fast-forward. A fetch
 moves only refs. A skip says how many commits of `origin/<base>` the checkout does not have,
