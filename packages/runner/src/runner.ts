@@ -154,6 +154,10 @@ export function createRunner({
   // Set when a claimed run has no readable ID: the runner cannot fail it, so it stops claiming until a
   // restart. Else each claim sets one more run running for good.
   let claimStopped = false;
+  // Run ID to the error of each claimed run that this runner cannot read and did not fail yet: the PATCH
+  // failed. Nothing else ends such a run. The API does not claim a running run again, and interruptStale
+  // skips a run with no heartbeat. Each claim tries the PATCH again.
+  const unfailed = new Map<string, string>();
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
   const issueSync = createSync({ client, linear });
@@ -261,6 +265,7 @@ export function createRunner({
   }
 
   async function claim(): Promise<void> {
+    await failUnfailed();
     while (!claimStopped && working.size < maxRuns) {
       let r: Run | null;
       try {
@@ -304,7 +309,21 @@ export function createRunner({
         ? `This runner does not know the kind ${raw.kind}. Restart the runner.`
         : err.message;
     log(`claim: ${err.message}`);
-    await client.runs.failUnreadable(err.runId, error);
+    unfailed.set(err.runId, error);
+    await failUnfailed();
+  }
+
+  // Fails each unreadable run in unfailed. A run stays there until its PATCH succeeds. A failed PATCH does
+  // not stop the others or the claim of the readable runs.
+  async function failUnfailed(): Promise<void> {
+    for (const [runId, error] of unfailed) {
+      try {
+        await client.runs.failUnreadable(runId, error);
+        unfailed.delete(runId);
+      } catch (err) {
+        log(`run ${runId}: the runner cannot fail the unreadable run. The next claim tries again: ${err}`);
+      }
+    }
   }
 
   // The issue tools need an implementation, a handoff or a merge run with a branch and a worktree.

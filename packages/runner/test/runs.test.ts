@@ -291,6 +291,21 @@ describe("claim", () => {
     expect(fake.runs.update).toHaveBeenCalledWith("run2", { status: "done" });
   });
 
+  it("retries failing an unreadable run on the next tick when the PATCH fails", async () => {
+    const log = vi.fn();
+    const { fake, runner } = setup({ queue: [], log });
+    fake.runs.claim.mockRejectedValueOnce(unreadable({ kind: "deploy" }));
+    fake.runs.failUnreadable.mockRejectedValueOnce(new Error("503"));
+    await runner.claim();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("run run1: the runner cannot fail the unreadable run."));
+    await runner.claim();
+    const failed = ["run1", "This runner does not know the kind deploy. Restart the runner."];
+    expect(fake.runs.failUnreadable.mock.calls).toEqual([failed, failed]);
+    await runner.claim();
+    expect(fake.runs.failUnreadable).toHaveBeenCalledTimes(2);
+    expect(fake.runs.claim).toHaveBeenCalledTimes(3);
+  });
+
   it("fails a run that does not parse with the parse error", async () => {
     const { fake, runner } = setup({ queue: [] });
     const err = unreadable({ kind: 7 });
