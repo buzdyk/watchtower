@@ -42,6 +42,7 @@ export function inProgressRoutes(db: Db) {
         issueStatus,
         prompt: list[0]?.prompt ?? "",
         runCount: list.length,
+        doneRuns: list.filter((r) => r.status === "done").length,
         latestRun: latest ? withStack(db, latest) : null,
         openQuestions: asked?.count ?? 0,
         unfiledExtractions: unfiled?.count ?? 0,

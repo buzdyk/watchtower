@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow, type InProgressWatch, type Watch } from "@watchtower/contract";
+import { DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow, type DoneWatch, type InProgressWatch, type Run } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { CheckoutLine } from "../components/CheckoutLine.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -10,7 +10,7 @@ import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
 import { RunHeartbeat } from "./RunCard.tsx";
 
-type WatchRow = { kind: "watch"; watch: Watch };
+type WatchRow = { kind: "watch"; watch: DoneWatch };
 
 // The Done list changes seldom, so the Done page polls less often than the other pages.
 const DONE_REFRESH_MS = 30_000;
@@ -131,14 +131,43 @@ export function DonePage() {
 
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
 
+// The facts that give a watch its title. A row of the In progress list and a done watch both have them.
+type TitleFacts = Pick<InProgressWatch, "issue" | "issueTitle" | "prompt">;
+
 // The first line of the prompt is the title of a watch without an issue title.
-function titleOf(watch: InProgressWatch): string {
+function titleOf(watch: TitleFacts): string {
   if (watch.issueTitle) return watch.issueTitle;
   const line = watch.prompt.trim().split("\n")[0];
   return line || (watch.issue ? "Not synced from Linear yet" : "No prompt");
 }
 
-// What the watch is, what its newest run does, and what it waits for from the user.
+// The title line of a watch row. It links to the watch.
+function TitleLine({ watch }: { watch: TitleFacts & { id: string } }) {
+  const name = watch.issue ?? "No issue";
+  return (
+    <h2 className="card-title">
+      <Link to={`/watches/${encodeURIComponent(watch.id)}`}>
+        <span className="visually-hidden">{name}:</span> {titleOf(watch)}
+      </Link>
+    </h2>
+  );
+}
+
+// The done runs of all runs, like the checks count of a GitHub PR. The color follows the status of the newest run.
+function RunCount({ watch, run }: { watch: InProgressWatch; run: Run }) {
+  return (
+    <span className={`run-count run-count-${run.status}`}>
+      <span aria-hidden="true">
+        {watch.doneRuns}/{watch.runCount}
+      </span>
+      <span className="visually-hidden">
+        {watch.doneRuns} of {watch.runCount} runs done, latest run {run.status}
+      </span>
+    </span>
+  );
+}
+
+// One header line and one title line: what the watch is, how its runs go, and what it waits for from the user.
 function InProgressCard({ watch }: { watch: InProgressWatch }) {
   const run = watch.latestRun;
   const name = watch.issue ?? "No issue";
@@ -147,32 +176,18 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
       <p className="card-meta">
         <IssueLink issue={watch.issue} />
         {watch.issueStatus && (
-          <span className="badge">
+          <span>
             <span className="visually-hidden">Linear status </span>
             {watch.issueStatus}
           </span>
         )}
-        {run && (
-          <>
-            <span>{run.kind ?? "from status"}</span>
-            <span className={`badge badge-${run.status}`}>
-              <span className="visually-hidden">Latest run </span>
-              {run.status}
-            </span>
-          </>
-        )}
+        {run && <RunCount watch={watch} run={run} />}
         {run && <RunHeartbeat run={run} />}
-      </p>
-      <h2 className="card-title">
-        <Link to={`/watches/${encodeURIComponent(watch.id)}`}>
-          <span className="visually-hidden">{name}:</span> {titleOf(watch)}
-        </Link>
-      </h2>
-      <p className="card-meta">
-        <span>{plural(watch.runCount, "run", "runs")}</span>
         <span>
-          Started <time dateTime={watch.createdAt}>{formatDate(watch.createdAt)}</time>
+          <span className="visually-hidden">Started </span>
+          <time dateTime={watch.createdAt}>{formatDate(watch.createdAt)}</time>
         </span>
+        {watch.prUrl && <PrLink url={watch.prUrl} />}
         {watch.openQuestions > 0 && (
           <span className="badge badge-waiting">{plural(watch.openQuestions, "open question", "open questions")}</span>
         )}
@@ -183,12 +198,8 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
         )}
         {watch.messageWaits && <span className="badge">message waits for the agent</span>}
       </p>
+      <TitleLine watch={watch} />
       {run?.status === "failed" && run.error && <p className="run-error">{run.error}</p>}
-      {watch.prUrl && (
-        <p className="run-links">
-          <PrLink url={watch.prUrl} />
-        </p>
-      )}
     </article>
   );
 }
@@ -198,14 +209,14 @@ function WatchCard({ row: { watch } }: { row: WatchRow }) {
     <article className="card" aria-label={`${watch.issue ?? "No issue"} watch`}>
       <p className="card-meta">
         <IssueLink issue={watch.issue} />
-      </p>
-      <p className="run-links">
+        {watch.doneAt && (
+          <span>
+            Done <time dateTime={watch.doneAt}>{formatDate(watch.doneAt)}</time>
+          </span>
+        )}
         {watch.prUrl && <PrLink url={watch.prUrl} />}
-        <Link to={`/watches/${encodeURIComponent(watch.id)}`}>
-          <span className="visually-hidden">{watch.issue ?? "No issue"}</span> Watch started{" "}
-          <time dateTime={watch.createdAt}>{formatDate(watch.createdAt)}</time>
-        </Link>
       </p>
+      <TitleLine watch={watch} />
     </article>
   );
 }
