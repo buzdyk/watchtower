@@ -99,9 +99,8 @@ function reopen(store: Store, id: string): Watch {
   return store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id)).returning().get();
 }
 
-// Links the issue to a watch that started without one. The runs of the watch take the issue, so the
-// issue page shows them, and the next turn of a run gets the tools of a run on an issue. An open sighting
-// of the issue becomes watched, as in startWatch. The same issue again gives the watch as it is.
+// The runs of the watch take the issue. An open sighting of the issue becomes watched, as in startWatch.
+// The same issue again gives the watch as it is.
 function linkIssue(store: Store, id: string, issue: string): Watch {
   const watch = requireWatch(store, id);
   if (watch.issue === issue) return watch;
@@ -113,7 +112,7 @@ function linkIssue(store: Store, id: string, issue: string): Watch {
     .where(and(eq(watches.issue, issue), isNull(watches.doneAt)))
     .get();
   if (other) throw conflict(`issue ${issue} already has a watch that is not done: ${other.id}`);
-  // A run from before watches can hold the issue with no open watch. Only one active run per issue.
+  // An issue has one active run at most, also when no watch holds the issue.
   const run = store
     .select({ id: runs.id })
     .from(runs)

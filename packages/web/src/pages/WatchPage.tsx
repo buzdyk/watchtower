@@ -183,7 +183,6 @@ function WatchChat({ watchId }: { watchId: string }) {
       () => {},
     );
   };
-  // Only an open watch without an issue takes a link.
   const onLink = state.data && !state.data.watch.issue && !state.data.watch.doneAt ? linkIssue : null;
   // The new run shows at once. The watch then tells what waits, as after a sent message.
   const runStarted = (run: Run) => {
@@ -337,9 +336,7 @@ function IssueHeader({ issue }: { issue: string }) {
   );
 }
 
-// The user links a Linear issue to a watch that started without one. The runs of the watch take the
-// issue, and the next turn of the agent gets ask_question and record_decision. A 409 tells that the issue
-// has a watch that is not done.
+// The user links a Linear issue to a watch that started without one. The form shows the error of the API as it is.
 function LinkIssueForm({ onLink }: { onLink: (issue: string) => Promise<void> }) {
   const id = useId();
   const [key, setKey] = useState("");

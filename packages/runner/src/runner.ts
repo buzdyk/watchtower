@@ -603,7 +603,7 @@ export function createRunner({
       work: workFor(r),
       ...(handoff ? { handoff: { prUrl: handoff.prUrl, secrets: secretValues(env), merge: handoff.merge } } : {}),
       mask: (text) => masked(text, env),
-      // A scoping run in a watch without an issue has no draft. Each query call is a new turn.
+      // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
     });
 
@@ -754,9 +754,8 @@ export function createRunner({
     return { outcome: "done", error: null, asked: false };
   }
 
-  // A scoping run whose watch got its issue by a link started without a draft, so it gets no draft
-  // tools. A draft that another run holds is not the draft of the run. A failed load other than a 404
-  // gives the draft tools: their calls then tell the error to the agent.
+  // True when the run holds the draft of the issue. A failed load other than a 404 gives true: the
+  // draft tools then tell the error to the agent.
   async function holdsDraft(root: string, runId: string): Promise<boolean> {
     return client.drafts.get(root).then(
       (draft) => draft.runId === runId,
