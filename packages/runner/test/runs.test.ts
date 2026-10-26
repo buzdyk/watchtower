@@ -8,6 +8,7 @@ import type { LinearIssue } from "../src/linear.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
 import {
   deferred,
+  draft,
   fakeClient,
   fakeGitHub,
   fakeLinear,
@@ -1861,6 +1862,34 @@ describe("watches", () => {
     expect(append(options)).toContain("call ask_question");
     expect(fake.drafts.get).toHaveBeenCalledWith("WT-7");
     expect(fake.drafts.complete).not.toHaveBeenCalled();
+  });
+
+  // The next turn of a run whose watch got WT-7 by a link, after the load of the draft of WT-7 gives this answer.
+  async function linkedTurn(answer: (get: ReturnType<typeof setup>["fake"]["drafts"]["get"]) => void) {
+    const t = setup({ queue: [unlinked()] });
+    await t.runner.claim();
+    await t.runner.idle();
+    t.fake.runs.get.mockResolvedValueOnce(t.stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
+    answer(t.fake.drafts.get);
+    t.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "This watch is on WT-7 now." })]);
+    t.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await t.runner.poll();
+    await t.runner.idle();
+    return t;
+  }
+
+  it("give a run no draft tools when another run holds the draft of the issue", async () => {
+    const { fake, calls } = await linkedTurn((get) => get.mockResolvedValueOnce(draft({ root: "WT-7", runId: "run9" })));
+    expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__ask_question");
+    expect(calls[1]!.options.allowedTools).not.toContain("mcp__watchtower__save_draft");
+    expect(fake.drafts.complete).not.toHaveBeenCalled();
+  });
+
+  it("give a run the draft tools when the draft does not load for a reason other than a 404", async () => {
+    const { calls } = await linkedTurn((get) =>
+      get.mockRejectedValueOnce(new ApiRequestError(500, { error: "database is locked" })),
+    );
+    expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__save_draft");
   });
 
   it("fail an implementation run in a watch without an issue", async () => {
