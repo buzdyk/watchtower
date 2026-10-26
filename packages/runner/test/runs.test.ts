@@ -1234,6 +1234,26 @@ describe("the primary checkout", () => {
     ]);
   });
 
+  it("sends the reports one after the other, so the API keeps the newest", async () => {
+    const checkout = fakeCheckout();
+    checkout.update
+      .mockResolvedValueOnce({ status: "current", commit: "1111111aaaa" })
+      .mockResolvedValueOnce({ status: "current", commit: "2222222bbbb" });
+    const { fake, runner } = setup({ checkout });
+    const api = deferred();
+    fake.checkout.report.mockImplementationOnce(async (input) => {
+      await api.promise;
+      return { report: { ...input, reportedAt: "2026-10-26T00:00:00.000Z" } };
+    });
+    await runner.updateCheckout(true);
+    await runner.updateCheckout(true);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(fake.checkout.report).toHaveBeenCalledTimes(1);
+    api.resolve();
+    await runner.stop();
+    expect(fake.checkout.report.mock.calls.map(([input]) => input.commit)).toEqual(["1111111aaaa", "2222222bbbb"]);
+  });
+
   it("logs a report that fails, and goes on", async () => {
     const log = vi.fn();
     const checkout = fakeCheckout();
