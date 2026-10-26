@@ -42,6 +42,8 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
   }, [pathname]);
 
   // Escape closes the popup only, not the mobile menu around it. Tab stays in the popup.
+  // A click on a spot that cannot have the focus, such as the title or a disabled button, moves the focus to the popup.
+  // Then Tab goes to the first item and Shift+Tab to the last item.
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
       event.stopPropagation();
@@ -52,7 +54,10 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
     const items = [...(dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((e) => !e.closest("[hidden]"));
     const first = items[0];
     const last = items.at(-1);
-    if (event.shiftKey && document.activeElement === first) {
+    if (document.activeElement === dialogRef.current) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    } else if (event.shiftKey && document.activeElement === first) {
       event.preventDefault();
       last?.focus();
     } else if (!event.shiftKey && document.activeElement === last) {
@@ -82,6 +87,7 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
             role="dialog"
             aria-modal="true"
             aria-labelledby={`${id}-title`}
+            tabIndex={-1}
             onKeyDown={onKeyDown}
           >
             <div className="modal-header">

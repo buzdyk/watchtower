@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow } from "@watchtower/contract";
@@ -276,6 +276,14 @@ describe("start popup", () => {
     close.focus();
     await user.tab({ shift: true });
     expect(start()).toHaveFocus();
+    // After a click on the title, the popup has the focus. Tab goes to the first item, Shift+Tab to the last item.
+    const title = within(screen.getByRole("dialog")).getByRole("heading", { name: "Start a watch" });
+    await user.click(title);
+    await user.tab();
+    expect(close).toHaveFocus();
+    await user.click(title);
+    await user.tab({ shift: true });
+    expect(start()).toHaveFocus();
   });
 
   it("keeps the focus in the popup on Tab while the watch starts", async () => {
@@ -366,6 +374,51 @@ describe("start popup", () => {
     expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
     await openForm(user);
     expect(promptBox()).toHaveValue("");
+  });
+
+  it("closes on Escape after a click on the title or on Starting…, and the mobile menu stays open", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ createWatch: () => new Promise(() => {}) });
+    renderApp(client, "/watches/dev");
+    // A click on a spot that cannot have the focus moves the focus to the popup, so the popup gets Escape.
+    await openForm(user);
+    await user.click(within(screen.getByRole("dialog")).getByRole("heading", { name: "Start a watch" }));
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await openForm(user);
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    await user.click(screen.getByRole("button", { name: "Starting…" }));
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    // In the mobile menu, Escape closes the popup and not the menu.
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    const menu = screen.getByRole("navigation", { name: "Menu" });
+    await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("heading", { name: "Start a watch" }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Menu" })).toBeVisible();
+    await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
+    await user.click(screen.getByRole("button", { name: "Starting…" }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Menu" })).toBeVisible();
+  });
+
+  it("closes the popup when the mobile menu closes", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient(), "/watches/dev");
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    await user.click(within(screen.getByRole("navigation", { name: "Menu" })).getByRole("button", { name: "Start a watch" }));
+    // An Escape that the popup does not get closes the menu. The popup must not stay open in the hidden menu.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { hidden: true })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("starts a watch from the mobile menu, and closes the popup and the menu", async () => {
