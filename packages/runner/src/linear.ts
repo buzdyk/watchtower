@@ -4,11 +4,12 @@ import {
   InvalidInputLinearError,
   LinearClient,
   LinearGraphQLClient,
+  UsageLimitExceededLinearError,
 } from "@linear/sdk";
 import { Team, type UpsertIssue } from "@watchtower/contract";
 
 // An error that a retry does not fix: the token has no access, Linear rejects the input or has no
-// team or status for it, or the issue with the id is deleted.
+// team or status for it, the workspace has no issues left on its plan, or the issue with the id is deleted.
 export class LinearLastingError extends Error {}
 
 // createIssue found a deleted issue with the id. Linear keeps a deleted issue and its id, and creates no
@@ -21,7 +22,8 @@ export class LinearDeletedIdError extends LinearLastingError {}
 const lasting = (err: unknown) =>
   (err instanceof AuthenticationLinearError && (err.errors?.[0] !== undefined || err.status === 401)) ||
   err instanceof ForbiddenLinearError ||
-  err instanceof InvalidInputLinearError;
+  err instanceof InvalidInputLinearError ||
+  err instanceof UsageLimitExceededLinearError;
 
 export type LinearIssue = {
   key: string;

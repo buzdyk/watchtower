@@ -115,6 +115,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
       // The user opens a done watch again. An open watch stays as it is.
       reopen: (watchId: string) => call("POST", `/watches/${id(watchId)}/reopen`, s.Watch),
+      // Links the Linear issue to a watch that started without one. Its runs take the issue. 404 when the
+      // issue store has no row for the key. 409 when the watch is done or has another issue, or when the
+      // issue is closed or has a watch that is not done or an active run.
+      link: (watchId: string, input: s.LinkWatch) => call("POST", `/watches/${id(watchId)}/issue`, s.Watch, input),
       // The chat of the watch: the messages of the user and of all its runs. Oldest first.
       messages: (watchId: string) => call("GET", `/watches/${id(watchId)}/messages`, z.array(s.Message)),
       // A user message. It resumes the latest run, now or when its agent gets an Agent SDK session.
@@ -195,6 +199,12 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Records a sync that ended with no error. The API stamps the time.
       synced: () => call("POST", "/issues/sync", s.IssueSyncStatus),
       syncStatus: () => call("GET", "/issues/sync", s.IssueSyncStatus),
+    },
+    checkout: {
+      // The runner reports the result of each update of its primary checkout. The API keeps only the
+      // last report, and stamps the time.
+      report: (input: s.ReportCheckout) => call("PUT", "/checkout", s.CheckoutState, input),
+      get: () => call("GET", "/checkout", s.CheckoutState),
     },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.

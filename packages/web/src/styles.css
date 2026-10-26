@@ -371,21 +371,6 @@ a {
   font-weight: 650;
 }
 
-.page-links {
-  margin: calc(-1 * var(--space-4)) 0 var(--space-5);
-  font-size: 0.875rem;
-}
-
-.page-part + .page-part {
-  margin-top: var(--space-6);
-}
-
-.page-part h2 {
-  margin: 0 0 var(--space-3);
-  font-size: 1.1rem;
-  font-weight: 600;
-}
-
 .state {
   padding: var(--space-5);
   margin: 0;
@@ -398,6 +383,24 @@ a {
 
 .state-error {
   color: var(--danger);
+}
+
+.checkout-state {
+  margin: var(--space-4) 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* Under the title of a page, the line comes before the list. */
+.page h1 + .checkout-state {
+  margin: 0 0 var(--space-4);
+}
+
+.checkout-state.checkout-warn {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  color: var(--warn-text);
+  background: var(--warn-soft);
 }
 
 .last-sync {
@@ -707,8 +710,13 @@ button.link-button {
   border: 0;
 }
 
-button.link-button:hover {
+button.link-button:hover:not(:disabled) {
   color: var(--text);
+}
+
+button.link-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .field input,
@@ -739,9 +747,10 @@ button.link-button:hover {
   color: var(--danger);
 }
 
+/* The message box is above the chat, so the space is below it. */
 .message-form,
 .message-unsent {
-  margin-top: var(--space-4);
+  margin-bottom: var(--space-4);
 }
 
 .run-form .state-error,
@@ -884,12 +893,22 @@ button.link-button:hover {
   box-shadow: none;
 }
 
+/* The current watch and Start dev run on one line. An error goes on a line of its own. */
 .issue-actions {
-  margin-bottom: var(--space-5);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.issue-actions .card-meta {
+  margin: 0;
 }
 
 .issue-actions .state-error {
-  margin: var(--space-3) 0 0;
+  flex-basis: 100%;
+  margin: 0;
 }
 
 /* Watch tabs */
@@ -1004,6 +1023,11 @@ button.link-button:hover {
 .sighting-actions {
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+/* The message toggle is first in the row. The auto margin keeps it at the left and the actions at the right. */
+.sighting-actions > .link-button {
+  margin-right: auto;
 }
 
 button.secondary {

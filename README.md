@@ -33,7 +33,9 @@ make shell    # open a bash shell in the devcontainer, start it when it is down
 
 The runner runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN`. The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.
 
-The runner fast-forwards its primary checkout to `origin/main` once each minute, and before a run that starts there ([ADR 0013](docs/adrs/0013-merge-runs-and-the-update-of-the-primary-checkout.md)). It skips the update when the checkout is on another branch, has changes to tracked files, has commits that `origin/main` does not have, has a compose stack up, or has a run in a turn. `.data/runner.log` says why, once for each reason. The update moves only files: it restarts neither the runner nor a stack. A restart stays manual: `make runner`.
+The runner fast-forwards its primary checkout to `origin/main` once each minute, and before a run that starts there ([ADR 0013](docs/adrs/0013-merge-runs-and-the-update-of-the-primary-checkout.md)). It skips the update when the checkout is on another branch, has changes to tracked files, has commits that `origin/main` does not have, has a compose stack up, or has a run in a turn. `.data/runner.log` says why, once for each reason. The runner also reports each update to the api. The Dashboard, Scoping and Chats pages show the commit of the checkout, or how far it is behind `origin/main` and why the runner did not update it. With no report for 5 minutes, they say so. The update moves only files: it restarts neither the runner nor a stack. A restart stays manual: `make runner`.
+
+Once each minute, the runner also queues a merge run for each watch whose open PR is behind `origin/main`: one run for each commit of `origin/main`, at most 2 at a time.
 
 The API token is optional. Without `WATCHTOWER_TOKEN`, the API accepts every request, and access depends on who can reach port 4800 (the devcontainer and the tailnet). To turn auth on, set `WATCHTOWER_TOKEN` in `.env`. The API, the web app proxy and the runner then use the same token.
 
@@ -60,7 +62,7 @@ pnpm dev:runner serve                    # claim runs, and resume runs on answer
 pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; the key is optional
 ```
 
-A person can post a question on an issue without a run. Send `POST /questions` with `"runId": null`. Answer it on `/issues/<key>`. The inbox links there. No run resumes on the answer. The next scoping run on the issue reads it. Agents use the `watchtower` tools, not the API ([ADR 0004](docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)).
+Agents post questions through the `watchtower` tools, not the API ([ADR 0004](docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)). Each question belongs to a run. The user answers it in the inbox or in the chat of its watch.
 
 CI (`.github/workflows/ci.yml`) runs on every PR and on every push to `main`. The check `CI / Watch Tower` runs `pnpm install --frozen-lockfile`, `pnpm -r typecheck` and `pnpm test` (Node 22, pnpm 12). A failed test makes the check red.
 

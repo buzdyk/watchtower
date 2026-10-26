@@ -11,6 +11,8 @@ const run = {
   worktree: null,
   branch: null,
   prUrl: null,
+  baseSha: null,
+  stack: null,
   error: null,
   sdkSessionId: null,
   lastHeartbeatAt: null,

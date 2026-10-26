@@ -2,13 +2,14 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, Run, UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, type InProgressWatch, Run, UnreadableRunError } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import type { LinearIssue } from "../src/linear.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
 import {
   deferred,
   draft,
+  fakeCheckout,
   fakeClient,
   fakeGitHub,
   fakeLinear,
@@ -16,10 +17,12 @@ import {
   fakeWorktrees,
   init,
   issue,
+  MAIN_SHA,
   message,
   question,
   result,
   run,
+  settled,
   wakeup,
   type Script,
 } from "./fakes.ts";
@@ -40,6 +43,9 @@ function setup({
   linearToken,
   linearMcp,
   checkout,
+  checkoutMs,
+  maxMergeRuns,
+  now,
   log = () => {},
 }: {
   script?: Script;
@@ -50,6 +56,9 @@ function setup({
   linearToken?: string;
   linearMcp?: RunnerDeps["linearMcp"];
   checkout?: RunnerDeps["checkout"];
+  checkoutMs?: number;
+  maxMergeRuns?: number;
+  now?: () => number;
   log?: (message: string) => void;
 } = {}) {
   const { fake, client } = fakeClient();
@@ -70,6 +79,9 @@ function setup({
     linearToken,
     linearMcp,
     checkout,
+    checkoutMs,
+    maxMergeRuns,
+    now,
     log,
   });
   const runUpdates = () => fake.runs.update.mock.calls;
@@ -987,8 +999,10 @@ describe("merge runs", () => {
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     expect(runUpdates()[0]).toEqual([
       "run1",
-      { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", prUrl },
+      { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", prUrl, baseSha: MAIN_SHA },
     ]);
+    expect(github.head).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", ref: "origin/main" });
+    expect(github.head.mock.invocationCallOrder[0]).toBeGreaterThan(github.fetch.mock.invocationCallOrder[0]!);
     // The agent ends: the run is done, and the issue keeps its status.
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
     expect(linear.setStatus).not.toHaveBeenCalled();
@@ -1091,8 +1105,283 @@ describe("merge runs", () => {
   });
 });
 
+describe("merge runs that the runner queues", () => {
+  const branch = "greg/wt-12-store-the-runs";
+  const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+  const older = "b".repeat(40);
+  const watchRow = (over: Partial<InProgressWatch> = {}): InProgressWatch => ({
+    id: "w1",
+    issue: "WT-12",
+    createdAt: run().createdAt,
+    doneAt: null,
+    issueTitle: "Store the runs",
+    issueStatus: "In Review",
+    prompt: "",
+    runCount: 1,
+    latestRun: run({ kind: "implementation", status: "done", branch, prUrl }),
+    prUrl,
+    openQuestions: 0,
+    unfiledExtractions: 0,
+    messageWaits: false,
+    ...over,
+  });
+  // A runner with a clock that the test moves, and open PRs that are behind main.
+  function behind(rows: InProgressWatch[], over: Parameters<typeof setup>[0] = {}) {
+    let at = 0;
+    const ctx = setup({ queue: [], now: () => at, ...over });
+    ctx.fake.inProgress.list.mockResolvedValue(rows);
+    ctx.github.behind.mockResolvedValue(3);
+    const later = () => (at += 60_000);
+    return { ...ctx, later };
+  }
+  const runsOf = async (fake: ReturnType<typeof fakeClient>["fake"], runs: Run[]) =>
+    fake.watches.get.mockResolvedValue({ ...(await fake.watches.get("w1")), runs });
+
+  it("queue a merge run on the commit of origin/main when the open PR of the watch is behind it", async () => {
+    const { fake, runner, github } = behind([watchRow()]);
+    await runner.queueMerges();
+    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo" });
+    expect(github.head).toHaveBeenCalledWith({ cwd: "/repo", ref: "origin/main" });
+    expect(github.behind).toHaveBeenCalledWith({ cwd: "/repo", branch, base: "main" });
+    expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo", branch });
+    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+  });
+
+  it("queue no merge run when the PR is up to date with main", async () => {
+    const { fake, runner, github } = behind([watchRow()]);
+    github.behind.mockResolvedValue(0);
+    await runner.queueMerges();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("queue no merge run while the watch has an active run, and queue it on a later check after the run ends", async () => {
+    for (const status of ["queued", "running", "waiting", "interrupted"] as const) {
+      const { fake, runner, later } = behind([watchRow({ latestRun: run({ kind: "handoff", status, branch, prUrl }) })]);
+      await runner.queueMerges();
+      expect(fake.runs.create).not.toHaveBeenCalled();
+      fake.inProgress.list.mockResolvedValue([watchRow({ latestRun: run({ kind: "handoff", status: "done", branch, prUrl }) })]);
+      later();
+      await runner.queueMerges();
+      expect(fake.runs.create).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("queue no second merge run on a commit that a merge run of the watch has, also a failed one", async () => {
+    const { fake, runner, later } = behind([watchRow()]);
+    const failed = run({ kind: "merge", status: "failed", baseSha: MAIN_SHA });
+    await runsOf(fake, [failed, run({ kind: "handoff", status: "done" })]);
+    await runner.queueMerges();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    // main moves: the merge run of the older commit does not count.
+    await runsOf(fake, [{ ...failed, baseSha: older }]);
+    later();
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+  });
+
+  it("queue no merge run in a watch without an issue or without a PR", async () => {
+    const { fake, runner, github } = behind([watchRow({ id: "w2", issue: null }), watchRow({ id: "w3", prUrl: null })]);
+    await runner.queueMerges();
+    expect(github.behind).not.toHaveBeenCalled();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("queue no merge run when the branch has no open PR", async () => {
+    const { fake, runner, github } = behind([watchRow()]);
+    github.findOpenPr.mockResolvedValue(null);
+    await runner.queueMerges();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("take the branch from Linear when the latest run has none, and queue nothing when origin has no such branch", async () => {
+    const { fake, runner, github, linear, later } = behind([watchRow({ latestRun: run({ kind: "scoping", status: "done" }) })]);
+    await runner.queueMerges();
+    expect(linear.getIssue).toHaveBeenCalledWith("WT-12");
+    expect(github.behind).toHaveBeenCalledWith({ cwd: "/repo", branch, base: "main" });
+    expect(fake.runs.create).toHaveBeenCalledTimes(1);
+    github.head.mockImplementation(async ({ ref }) => (ref === `origin/${branch}` ? null : MAIN_SHA));
+    later();
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("queue no more merge runs than maxMergeRuns are active, oldest watch first", async () => {
+    const active = watchRow({ id: "w0", issue: "WT-10", latestRun: run({ kind: "merge", status: "running", branch: "b0" }) });
+    // Newest first, as the In progress list gives them.
+    const rows = [watchRow({ id: "w3", issue: "WT-13" }), watchRow({ id: "w2", issue: "WT-11" }), active];
+    const { fake, runner, later } = behind(rows, { maxMergeRuns: 2 });
+    await runner.queueMerges();
+    expect(fake.runs.create.mock.calls).toEqual([[{ watchId: "w2", kind: "merge", baseSha: MAIN_SHA }]]);
+    fake.inProgress.list.mockResolvedValue([rows[0]!, watchRow({ id: "w2", latestRun: run({ kind: "merge", status: "queued" }) }), active]);
+    later();
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("queue no merge run with maxMergeRuns 0, and check at most once in mergeMs", async () => {
+    const off = behind([watchRow()], { maxMergeRuns: 0 });
+    await off.runner.queueMerges();
+    expect(off.github.fetch).not.toHaveBeenCalled();
+    const { runner, github, later } = behind([watchRow()]);
+    await runner.queueMerges();
+    await runner.queueMerges();
+    expect(github.fetch).toHaveBeenCalledTimes(1);
+    later();
+    await runner.queueMerges();
+    expect(github.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("go on with the other watches when a check fails, and take a 409 of the API as no run", async () => {
+    const log = vi.fn();
+    const rows = [watchRow({ id: "w3", issue: "WT-13" }), watchRow({ id: "w2", issue: "WT-11" })];
+    const { fake, runner, github, later } = behind(rows, { log });
+    const failure = new Error("git rev-list failed: bad revision");
+    github.behind.mockRejectedValueOnce(failure);
+    fake.runs.create.mockRejectedValueOnce(
+      new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" }),
+    );
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls).toEqual([["merge check WT-11: Error: git rev-list failed: bad revision"]]);
+    // The same error on the next check does not log again.
+    github.behind.mockRejectedValueOnce(failure);
+    later();
+    await runner.queueMerges();
+    expect(log.mock.calls.filter(([line]) => String(line).startsWith("merge check"))).toHaveLength(1);
+  });
+
+  it("start the fetch of a merge run only after the fetch of a check ends", async () => {
+    const pending = deferred();
+    const { fake, runner, github, calls } = behind([watchRow()]);
+    fake.runs.claim.mockResolvedValueOnce(run({ kind: "merge" }));
+    github.fetch.mockImplementationOnce(() => pending.promise);
+    const check = runner.queueMerges();
+    await runner.claim();
+    // The merge run asks for the open PR just before its fetch. The fetch waits for the end of the macrotask.
+    await vi.waitFor(() => expect(github.findOpenPr).toHaveBeenCalled());
+    await new Promise((r) => setImmediate(r));
+    expect(github.fetch).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(0);
+    pending.resolve();
+    await check;
+    await runner.idle();
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("start an update of the checkout only after the fetch of a check ends", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout();
+    const { runner, github } = behind([watchRow()], { checkout });
+    github.fetch.mockImplementationOnce(() => pending.promise);
+    const check = runner.queueMerges();
+    const update = runner.updateCheckout(true);
+    await new Promise((r) => setImmediate(r));
+    expect(checkout.update).not.toHaveBeenCalled();
+    pending.resolve();
+    await Promise.all([check, update]);
+    expect(checkout.update).toHaveBeenCalledTimes(1);
+    expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(checkout.update.mock.invocationCallOrder[0]!);
+  });
+
+  it("do not update the checkout after stop when the update waits for a fetch", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout();
+    const { runner, github } = behind([watchRow()], { checkout });
+    github.fetch.mockImplementationOnce(() => pending.promise);
+    void runner.queueMerges();
+    void runner.updateCheckout(true);
+    const stopping = runner.stop();
+    pending.resolve();
+    await stopping;
+    expect(checkout.update).not.toHaveBeenCalled();
+  });
+
+  it("ask GitHub for the open PR of a branch only once while the commits of the branch and of main stay", async () => {
+    const { runner, github, later } = behind([watchRow()]);
+    github.findOpenPr.mockResolvedValue(null);
+    for (let i = 0; i < 3; i++) {
+      await runner.queueMerges();
+      later();
+    }
+    expect(github.findOpenPr).toHaveBeenCalledTimes(1);
+    // The branch moves: GitHub gets the question again.
+    github.head.mockImplementation(async ({ ref }) => (ref === `origin/${branch}` ? older : MAIN_SHA));
+    later();
+    await runner.queueMerges();
+    expect(github.findOpenPr).toHaveBeenCalledTimes(2);
+    // main moves: GitHub gets the question again, so a PR that opens again gets its merge run.
+    github.head.mockImplementation(async ({ ref }) => (ref === `origin/${branch}` ? older : "c".repeat(40)));
+    later();
+    await runner.queueMerges();
+    expect(github.findOpenPr).toHaveBeenCalledTimes(3);
+  });
+
+  it("ask the API for the runs of a watch only once while its branch has no open PR and the commits stay", async () => {
+    const { fake, runner, github, later } = behind([watchRow()]);
+    github.findOpenPr.mockResolvedValue(null);
+    await runner.queueMerges();
+    expect(fake.watches.get).toHaveBeenCalledTimes(1);
+    later();
+    await runner.queueMerges();
+    expect(fake.watches.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("forget an issue that leaves the In progress list, and ask GitHub again when it comes back", async () => {
+    const { fake, runner, github, later } = behind([watchRow()]);
+    github.findOpenPr.mockResolvedValue(null);
+    await runner.queueMerges();
+    expect(github.findOpenPr).toHaveBeenCalledTimes(1);
+    fake.inProgress.list.mockResolvedValue([]);
+    later();
+    await runner.queueMerges();
+    // The issue comes back with the same commits of its branch and of main.
+    fake.inProgress.list.mockResolvedValue([watchRow()]);
+    later();
+    await runner.queueMerges();
+    expect(github.findOpenPr).toHaveBeenCalledTimes(2);
+  });
+
+  it("take the branch of an issue from Linear only once", async () => {
+    const { runner, linear, later } = behind([watchRow({ latestRun: run({ kind: "scoping", status: "done" }) })]);
+    for (let i = 0; i < 3; i++) {
+      await runner.queueMerges();
+      later();
+    }
+    expect(linear.getIssue).toHaveBeenCalledTimes(1);
+  });
+
+  it("serve queues a merge run, and stop waits for the check that runs", async () => {
+    const { fake, runner } = behind([watchRow()]);
+    const stop = new AbortController();
+    const serving = runner.serve(stop.signal);
+    await vi.waitFor(() =>
+      expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA }),
+    );
+    stop.abort();
+    await serving;
+
+    const pending = deferred();
+    const slow = behind([watchRow()]);
+    slow.github.fetch.mockImplementationOnce(() => pending.promise);
+    void slow.runner.queueMerges();
+    let stopped = false;
+    const stopping = slow.runner.stop().then(() => (stopped = true));
+    await new Promise((r) => setImmediate(r));
+    expect(stopped).toBe(false);
+    pending.resolve();
+    await stopping;
+  });
+
+  it("queue nothing after stop", async () => {
+    const { runner, github } = behind([watchRow()]);
+    await runner.stop();
+    await runner.queueMerges();
+    expect(github.fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe("the primary checkout", () => {
-  const fakeCheckout = () => ({ update: vi.fn(async () => ({ status: "current" as const })) });
   const scoping = issue({ status: "Scoping" });
 
   it("updates before a scoping run starts its agent", async () => {
@@ -1146,16 +1435,183 @@ describe("the primary checkout", () => {
     expect(checkout.update).toHaveBeenCalledTimes(1);
   });
 
+  it("reports a skip, and fast-forwards nothing, while a turn runs in the checkout", async () => {
+    const checkout = fakeCheckout();
+    const gate = deferred();
+    const started = deferred();
+    const { fake, runner } = setup({
+      found: scoping,
+      checkout,
+      script: async function* () {
+        yield init("sdk-1");
+        started.resolve();
+        await gate.promise;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await started.promise;
+    checkout.update.mockClear();
+    fake.checkout.report.mockClear();
+    await runner.updateCheckout(true);
+    await vi.waitFor(() =>
+      expect(fake.checkout.report).toHaveBeenCalledWith({
+        status: "skipped",
+        base: "main",
+        commit: "3333333cccc",
+        behind: 2,
+        reason: "a turn runs in the checkout",
+      }),
+    );
+    expect(checkout.check).toHaveBeenCalledWith("a turn runs in the checkout");
+    expect(checkout.update).not.toHaveBeenCalled();
+    gate.resolve();
+    await runner.stop();
+  });
+
+  it("checks at most once in checkoutMs during a turn in the checkout", async () => {
+    const checkout = fakeCheckout();
+    const gate = deferred();
+    const started = deferred();
+    let clock = 1_000_000;
+    const { fake, runner } = setup({
+      found: scoping,
+      checkout,
+      checkoutMs: 60_000,
+      now: () => clock,
+      script: async function* () {
+        yield init("sdk-1");
+        started.resolve();
+        await gate.promise;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await started.promise;
+    // The update before the run is older than checkoutMs, so the serve tick checks the checkout.
+    clock += 60_000;
+    await runner.updateCheckout();
+    await vi.waitFor(() => expect(checkout.check).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "a turn runs in the checkout" })));
+    await settled();
+    await runner.updateCheckout();
+    await settled();
+    expect(checkout.check).toHaveBeenCalledTimes(1);
+    gate.resolve();
+    await runner.stop();
+  });
+
+  it("starts the update only after a check that runs ends", async () => {
+    const checkout = fakeCheckout();
+    const fetch = deferred();
+    checkout.check.mockImplementation(async (reason) => {
+      await fetch.promise;
+      return { status: "skipped", reason, commit: "3333333cccc", behind: 2 };
+    });
+    const gate = deferred();
+    const started = deferred();
+    const { runner } = setup({
+      found: scoping,
+      checkout,
+      script: async function* () {
+        yield init("sdk-1");
+        started.resolve();
+        await gate.promise;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await started.promise;
+    await runner.updateCheckout(true);
+    expect(checkout.check).toHaveBeenCalledTimes(1);
+    gate.resolve();
+    await runner.idle();
+    checkout.update.mockClear();
+    const update = runner.updateCheckout(true);
+    await settled();
+    expect(checkout.update).not.toHaveBeenCalled();
+    fetch.resolve();
+    await update;
+    expect(checkout.update).toHaveBeenCalledTimes(1);
+    await runner.stop();
+  });
+
+  it("stop waits for a check that runs", async () => {
+    const checkout = fakeCheckout();
+    const fetch = deferred();
+    checkout.check.mockImplementation(async (reason) => {
+      await fetch.promise;
+      return { status: "skipped", reason, commit: "3333333cccc", behind: 2 };
+    });
+    const gate = deferred();
+    const started = deferred();
+    const { fake, runner } = setup({
+      found: scoping,
+      checkout,
+      script: async function* () {
+        yield init("sdk-1");
+        started.resolve();
+        await gate.promise;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await started.promise;
+    await runner.updateCheckout(true);
+    expect(checkout.check).toHaveBeenCalledTimes(1);
+    fake.checkout.report.mockClear();
+    gate.resolve();
+    let stopped = false;
+    const stop = runner.stop().then(() => (stopped = true));
+    await settled();
+    expect(stopped).toBe(false);
+    fetch.resolve();
+    await stop;
+    expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "a turn runs in the checkout" }));
+  });
+
+  it("does not hold a turn in the checkout while a check runs", async () => {
+    const checkout = fakeCheckout();
+    const fetch = deferred();
+    checkout.check.mockImplementation(async (reason) => {
+      await fetch.promise;
+      return { status: "skipped", reason, commit: "3333333cccc", behind: 2 };
+    });
+    const gate = deferred();
+    const started = deferred();
+    const { fake, runner, calls } = setup({
+      found: scoping,
+      checkout,
+      maxRuns: 2,
+      queue: [run({ id: "r1", issue: "WT-1" })],
+      script: async function* () {
+        yield init("sdk-1");
+        started.resolve();
+        await gate.promise;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await started.promise;
+    // The second run starts while the turn of the first runs in the checkout: it starts a check, and its
+    // agent does not wait for the check.
+    fake.runs.claim.mockResolvedValueOnce(run({ id: "r2", issue: "WT-2" }));
+    await runner.claim();
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(checkout.check).toHaveBeenCalledTimes(1);
+    fetch.resolve();
+    gate.resolve();
+    await runner.stop();
+  });
+
   it("starts a turn in the checkout only after an update that runs ends", async () => {
     const pending = deferred();
     const order: string[] = [];
-    const checkout = {
-      update: vi.fn(async () => {
-        await pending.promise;
-        order.push("update");
-        return { status: "current" as const };
-      }),
-    };
+    const checkout = fakeCheckout(async () => {
+      await pending.promise;
+      order.push("update");
+      return { status: "current", commit: "3333333cccc" };
+    });
     const { fake, runner, stored } = setup({
       checkout,
       script: async function* () {
@@ -1169,7 +1625,7 @@ describe("the primary checkout", () => {
     await runner.poll();
     // The turn has started: a resume beats at once. Its agent waits for the update.
     await vi.waitFor(() => expect(fake.runs.heartbeat).toHaveBeenCalled());
-    await new Promise((r) => setTimeout(r, 10));
+    await settled();
     expect(order).toEqual([]);
     pending.resolve();
     await update;
@@ -1179,7 +1635,12 @@ describe("the primary checkout", () => {
 
   it("updates at most once in checkoutMs on the serve tick, and logs a skip with the same reason once", async () => {
     const log = vi.fn();
-    const checkout = { update: vi.fn(async () => ({ status: "skipped" as const, reason: "the checkout has uncommitted changes" })) };
+    const checkout = fakeCheckout(async () => ({
+      status: "skipped",
+      reason: "the checkout has uncommitted changes",
+      commit: "1111111aaaa",
+      behind: 2,
+    }));
     const { runner } = setup({ checkout, log });
     await runner.updateCheckout();
     await runner.updateCheckout();
@@ -1193,10 +1654,91 @@ describe("the primary checkout", () => {
 
   it("logs a fast-forward with the short commits", async () => {
     const log = vi.fn();
-    const checkout = { update: vi.fn(async () => ({ status: "updated" as const, from: "1111111aaaa", to: "2222222bbbb" })) };
+    const checkout = fakeCheckout(async () => ({ status: "updated", from: "1111111aaaa", to: "2222222bbbb" }));
     const { runner } = setup({ checkout, log });
     await runner.updateCheckout(true);
     expect(log).toHaveBeenCalledWith("checkout: fast-forwarded /repo from 1111111 to 2222222");
+  });
+
+  it("reports each update to the API, a skip too, with the base, the commit and the count", async () => {
+    const results = [
+      { status: "updated" as const, from: "1111111aaaa", to: "2222222bbbb" },
+      { status: "current" as const, commit: "2222222bbbb" },
+      { status: "skipped" as const, reason: "the checkout has uncommitted changes", commit: "2222222bbbb", behind: 4 },
+      { status: "skipped" as const, reason: "fatal: not a git repository", commit: null, behind: null },
+    ];
+    const checkout = fakeCheckout();
+    for (const r of results) checkout.update.mockResolvedValueOnce(r);
+    const { fake, runner } = setup({ checkout });
+    for (const _ of results) await runner.updateCheckout(true);
+    await runner.stop();
+    expect(fake.checkout.report.mock.calls.map(([input]) => input)).toEqual([
+      { status: "updated", base: "main", commit: "2222222bbbb", behind: 0, reason: null },
+      { status: "current", base: "main", commit: "2222222bbbb", behind: 0, reason: null },
+      { status: "skipped", base: "main", commit: "2222222bbbb", behind: 4, reason: "the checkout has uncommitted changes" },
+      { status: "skipped", base: "main", commit: null, behind: null, reason: "fatal: not a git repository" },
+    ]);
+  });
+
+  it("reports the reason of a skip without the secret values", async () => {
+    const checkout = fakeCheckout(async () => ({
+      status: "skipped",
+      reason: "git fetch failed: fatal: Authentication failed for token gh-secret-1",
+      commit: "1111111aaaa",
+      behind: null,
+    }));
+    const { fake, runner } = setup({ checkout, env: { GH_TOKEN: "gh-secret-1", PATH: "/bin" } });
+    await runner.updateCheckout(true);
+    await runner.stop();
+    expect(fake.checkout.report).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: "git fetch failed: fatal: Authentication failed for token [redacted]" }),
+    );
+  });
+
+  it("sends the reports one after the other, so the API keeps the newest", async () => {
+    const checkout = fakeCheckout();
+    checkout.update
+      .mockResolvedValueOnce({ status: "current", commit: "1111111aaaa" })
+      .mockResolvedValueOnce({ status: "current", commit: "2222222bbbb" });
+    const { fake, runner } = setup({ checkout });
+    const api = deferred();
+    fake.checkout.report.mockImplementationOnce(async (input) => {
+      await api.promise;
+      return { report: { ...input, reportedAt: "2026-10-26T00:00:00.000Z" } };
+    });
+    await runner.updateCheckout(true);
+    await runner.updateCheckout(true);
+    await settled();
+    expect(fake.checkout.report).toHaveBeenCalledTimes(1);
+    api.resolve();
+    await runner.stop();
+    expect(fake.checkout.report.mock.calls.map(([input]) => input.commit)).toEqual(["1111111aaaa", "2222222bbbb"]);
+  });
+
+  it("logs a report that fails, and goes on", async () => {
+    const log = vi.fn();
+    const checkout = fakeCheckout();
+    const { fake, runner } = setup({ checkout, log });
+    fake.checkout.report.mockRejectedValueOnce(new Error("The API is down"));
+    await runner.updateCheckout(true);
+    await runner.updateCheckout(true);
+    await runner.stop();
+    expect(log).toHaveBeenCalledWith("checkout: report failed: Error: The API is down");
+    expect(fake.checkout.report).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not hold a turn in the checkout while a report waits for the API", async () => {
+    const checkout = fakeCheckout();
+    const { fake, runner, calls } = setup({ found: scoping, checkout });
+    const api = deferred();
+    fake.checkout.report.mockImplementationOnce(async (input) => {
+      await api.promise;
+      return { report: { ...input, reportedAt: "2026-10-26T00:00:00.000Z" } };
+    });
+    await runner.claim();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    api.resolve();
+    await runner.idle();
   });
 
   it("does not update after stop", async () => {
@@ -1563,6 +2105,58 @@ describe("watches", () => {
     }
     expect(append(options)).toContain("This watch has no Linear issue");
     expect(append(options)).not.toContain("call ask_question");
+  });
+
+  it("give a run of a watch that got its issue by a link the question tools on its next turn, and no draft tools", async () => {
+    const { fake, runner, calls, stored } = setup({ queue: [unlinked()] });
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.options.allowedTools).not.toContain("mcp__watchtower__ask_question");
+    // The user linked WT-7 to the watch. The run has no draft on it.
+    fake.runs.get.mockResolvedValueOnce(stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
+    fake.drafts.get.mockRejectedValueOnce(new ApiRequestError(404, { error: "draft not found" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "This watch is on WT-7 now." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    const options = calls[1]!.options;
+    expect(options.cwd).toBe("/repo");
+    expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
+    expect(options.allowedTools).toContain("mcp__watchtower__record_decision");
+    for (const name of ["save_draft", "drop_draft", "get_draft"]) {
+      expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
+    }
+    expect(append(options)).toContain("call ask_question");
+    expect(fake.drafts.get).toHaveBeenCalledWith("WT-7");
+    expect(fake.drafts.complete).not.toHaveBeenCalled();
+  });
+
+  // The next turn of a run whose watch got WT-7 by a link, after the load of the draft of WT-7 gives this answer.
+  async function linkedTurn(answer: (get: ReturnType<typeof setup>["fake"]["drafts"]["get"]) => void) {
+    const t = setup({ queue: [unlinked()] });
+    await t.runner.claim();
+    await t.runner.idle();
+    t.fake.runs.get.mockResolvedValueOnce(t.stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
+    answer(t.fake.drafts.get);
+    t.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "This watch is on WT-7 now." })]);
+    t.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await t.runner.poll();
+    await t.runner.idle();
+    return t;
+  }
+
+  it("give a run no draft tools when another run holds the draft of the issue", async () => {
+    const { fake, calls } = await linkedTurn((get) => get.mockResolvedValueOnce(draft({ root: "WT-7", runId: "run9" })));
+    expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__ask_question");
+    expect(calls[1]!.options.allowedTools).not.toContain("mcp__watchtower__save_draft");
+    expect(fake.drafts.complete).not.toHaveBeenCalled();
+  });
+
+  it("give a run the draft tools when the draft does not load for a reason other than a 404", async () => {
+    const { calls } = await linkedTurn((get) =>
+      get.mockRejectedValueOnce(new ApiRequestError(500, { error: "database is locked" })),
+    );
+    expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__save_draft");
   });
 
   it("fail an implementation run in a watch without an issue", async () => {

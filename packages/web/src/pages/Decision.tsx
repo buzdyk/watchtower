@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiRequestError, type Question } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -9,16 +9,19 @@ type Props = {
   headingLevel?: 2 | 3;
   // The question that the API returns after the ADR changes.
   onUpdated: (updated: Question) => void;
+  // Links below the facts, for example to the chat of the watch.
+  links?: ReactNode;
 };
 
-export function Decision({ question, headingLevel = 2, onUpdated }: Props) {
+export function Decision({ question, headingLevel = 2, onUpdated, links }: Props) {
   const Heading = `h${headingLevel}` as const;
   const { answer } = question;
   const option = question.options.find((o) => o.key === answer?.optionKey);
   return (
     <article className="card" aria-label={question.question}>
       <p className="card-meta">
-        <IssueLink issue={question.issue} withTitle />
+        {/* The issue page is the one page with decisions, and its heading shows the title. */}
+        <IssueLink issue={question.issue} />
         {answer && (
           <time dateTime={answer.answeredAt}>{formatDate(answer.answeredAt)}</time>
         )}
@@ -39,6 +42,7 @@ export function Decision({ question, headingLevel = 2, onUpdated }: Props) {
           <AdrLink question={question} onUpdated={onUpdated} />
         </dd>
       </dl>
+      {links && <p className="run-links">{links}</p>}
     </article>
   );
 }

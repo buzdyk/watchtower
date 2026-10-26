@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow } from "@watchtower/contract";
@@ -159,6 +159,86 @@ describe("start form", () => {
 });
 
 describe("start popup", () => {
+  it("shows the + on /watches and no form", async () => {
+    renderApp(fakeClient(), "/watches");
+    expect(await screen.findByRole("heading", { name: "Scoping" })).toBeInTheDocument();
+    expect(plus()).toBeVisible();
+    expect(screen.queryByRole("form", { name: "Start a watch" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a typed prompt after Close, Escape and a click outside, and empties it when the watch starts", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
+    onWatchPage(client, null);
+    renderApp(client, "/watches/dev");
+    await openForm(user);
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(plus()).toHaveFocus();
+    await openForm(user);
+    expect(promptBox()).toHaveValue("Look into the logs");
+    await user.keyboard("{Escape}");
+    await openForm(user);
+    expect(promptBox()).toHaveValue("Look into the logs");
+    await user.click(screen.getByRole("dialog").parentElement!);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    // The prompt stays when the user goes to another page.
+    await user.click(screen.getByRole("link", { name: "Chats" }));
+    await openForm(user);
+    expect(promptBox()).toHaveValue("Look into the logs");
+    await user.click(start());
+    expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    await openForm(user);
+    expect(promptBox()).toHaveValue("");
+  });
+
+  it("shows Starting… in a popup that opens again while the watch starts, and sends the prompt once", async () => {
+    const user = userEvent.setup();
+    let resolve: (value: ReturnType<typeof started>) => void = () => {};
+    const client = fakeClient({ createWatch: () => new Promise((r) => (resolve = r)) });
+    onWatchPage(client, null);
+    renderApp(client, "/watches/dev");
+    await openForm(user);
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    await openForm(user);
+    expect(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
+    expect(promptBox()).toBeDisabled();
+    expect(promptBox()).toHaveValue("Look into the logs");
+    // The prompt box is disabled, so the focus goes to Close, and Escape closes the popup.
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await openForm(user);
+    await user.click(screen.getByRole("button", { name: "Starting…" }));
+    expect(client.watches.create).toHaveBeenCalledTimes(1);
+    await act(async () => resolve(started(null, "Look into the logs")));
+    expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    await openForm(user);
+    expect(start()).toBeEnabled();
+    expect(promptBox()).toHaveValue("");
+  });
+
+  it("shares the prompt between the mobile menu and the side menu", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient(), "/watches/dev");
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    const menu = screen.getByRole("navigation", { name: "Menu" });
+    await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
+    await user.type(promptBox(), "Look into the logs");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    expect(screen.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
+    await openForm(user);
+    expect(promptBox()).toHaveValue("Look into the logs");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    await user.click(within(screen.getByRole("navigation", { name: "Menu" })).getByRole("button", { name: "Start a watch" }));
+    expect(promptBox()).toHaveValue("Look into the logs");
+  });
+
   it("opens from the + of the nav with the focus on the prompt, and closes on Escape with the focus back on the +", async () => {
     const user = userEvent.setup();
     renderApp(fakeClient(), "/watches/dev");
@@ -196,6 +276,149 @@ describe("start popup", () => {
     close.focus();
     await user.tab({ shift: true });
     expect(start()).toHaveFocus();
+    // After a click on the title, the popup has the focus. Tab goes to the first item, Shift+Tab to the last item.
+    const title = within(screen.getByRole("dialog")).getByRole("heading", { name: "Start a watch" });
+    await user.click(title);
+    await user.tab();
+    expect(close).toHaveFocus();
+    await user.click(title);
+    await user.tab({ shift: true });
+    expect(start()).toHaveFocus();
+  });
+
+  it("keeps the focus in the popup on Tab while the watch starts", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ createWatch: () => new Promise(() => {}) });
+    renderApp(client, "/watches/dev");
+    await openForm(user);
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    await openForm(user);
+    const close = within(screen.getByRole("dialog")).getByRole("button", { name: "Close" });
+    expect(close).toHaveFocus();
+    // The fields are disabled, so Close is the only item that can have the focus.
+    await user.tab();
+    expect(close).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(close).toHaveFocus();
+  });
+
+  it("closes a popup from the other menu when the watch that starts opens its page", async () => {
+    const user = userEvent.setup();
+    let resolve: (value: ReturnType<typeof started>) => void = () => {};
+    const client = fakeClient({ createWatch: () => new Promise((r) => (resolve = r)) });
+    onWatchPage(client, null);
+    renderApp(client, "/watches/dev");
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    await user.click(within(screen.getByRole("navigation", { name: "Menu" })).getByRole("button", { name: "Start a watch" }));
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    expect(screen.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
+    await openForm(user);
+    expect(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
+    await act(async () => resolve(started(null, "Look into the logs")));
+    expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("moves the focus to Close when the watch starts, so that Escape closes the popup", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ createWatch: () => new Promise(() => {}) });
+    renderApp(client, "/watches/dev");
+    await openForm(user);
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    expect(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
+    // A browser moves the focus from a disabled button to the page, so the popup moves it to Close.
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("shows the error of a start that fails after the popup closed, and removes it when the user starts again", async () => {
+    const user = userEvent.setup();
+    let reject: (reason: Error) => void = () => {};
+    const create = vi.fn(() => new Promise<ReturnType<typeof started>>((_, r) => (reject = r)));
+    const client = fakeClient({ createWatch: create });
+    renderApp(client, "/watches/dev");
+    await openForm(user);
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    await act(async () => reject(new Error("The runner is down")));
+    await openForm(user);
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not start the watch: The runner is down");
+    expect(start()).toBeEnabled();
+    expect(promptBox()).toHaveValue("Look into the logs");
+    await user.click(start());
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("opens the page of a watch that starts after the popup closed, also from another page, and empties the prompt", async () => {
+    const user = userEvent.setup();
+    let resolve: (value: ReturnType<typeof started>) => void = () => {};
+    const client = fakeClient({ createWatch: () => new Promise((r) => (resolve = r)) });
+    onWatchPage(client, null);
+    renderApp(client, "/watches/dev");
+    await openForm(user);
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("link", { name: "Chats" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Chats" })).toBeInTheDocument();
+    await act(async () => resolve(started(null, "Look into the logs")));
+    expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    await openForm(user);
+    expect(promptBox()).toHaveValue("");
+  });
+
+  it("closes on Escape after a click on the title or on Starting…, and the mobile menu stays open", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ createWatch: () => new Promise(() => {}) });
+    renderApp(client, "/watches/dev");
+    // A click on a spot that cannot have the focus moves the focus to the popup, so the popup gets Escape.
+    await openForm(user);
+    await user.click(within(screen.getByRole("dialog")).getByRole("heading", { name: "Start a watch" }));
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await openForm(user);
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    await user.click(screen.getByRole("button", { name: "Starting…" }));
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    // In the mobile menu, Escape closes the popup and not the menu.
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    const menu = screen.getByRole("navigation", { name: "Menu" });
+    await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("heading", { name: "Start a watch" }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Menu" })).toBeVisible();
+    await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
+    await user.click(screen.getByRole("button", { name: "Starting…" }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Menu" })).toBeVisible();
+  });
+
+  it("closes the popup when the mobile menu closes", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient(), "/watches/dev");
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    await user.click(within(screen.getByRole("navigation", { name: "Menu" })).getByRole("button", { name: "Start a watch" }));
+    // An Escape that the popup does not get closes the menu. The popup must not stay open in the hidden menu.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { hidden: true })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("starts a watch from the mobile menu, and closes the popup and the menu", async () => {
@@ -211,7 +434,7 @@ describe("start popup", () => {
     // Escape closes the popup only.
     expect(screen.getByRole("navigation", { name: "Menu" })).toBeVisible();
     await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
-    await user.type(promptBox(), "Look into the logs");
+    expect(promptBox()).toHaveValue("Look into the logs");
     await user.click(start());
     expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -353,6 +576,43 @@ describe("watches in progress", () => {
   it("shows the error state", async () => {
     renderApp(fakeClient({ inProgress: () => Promise.reject(new Error("HTTP 500")) }), "/watches");
     expect(await screen.findByText("Could not load: HTTP 500")).toBeInTheDocument();
+  });
+
+  describe("the primary checkout", () => {
+    const checkout = async () => ({
+      report: {
+        status: "skipped" as const,
+        base: "main",
+        commit: "abc1234def5678",
+        behind: 3,
+        reason: "the checkout has uncommitted changes",
+        reportedAt: new Date().toISOString(),
+      },
+    });
+    const behind = "Checkout behind origin/main by 3 commits: not updated: the checkout has uncommitted changes.";
+
+    it("shows the state of the checkout on the Scoping page, under the title", async () => {
+      renderApp(fakeClient({ checkout }), "/watches/scoping");
+      const page = screen.getByRole("region", { name: "Scoping" });
+      expect(await within(page).findByText(/^Checkout behind/)).toHaveTextContent(behind);
+    });
+
+    it("shows the state of the checkout on the Chats page", async () => {
+      renderApp(fakeClient({ checkout }), "/watches/chats");
+      const page = screen.getByRole("region", { name: "Chats" });
+      expect(await within(page).findByText(/^Checkout behind/)).toHaveTextContent(behind);
+    });
+
+    it("does not show the checkout on the Dev and Handoff pages, which run in worktrees", async () => {
+      for (const stage of ["dev", "handoff"]) {
+        const client = fakeClient({ checkout, inProgress: async () => [inProgressWatch()] });
+        const { unmount } = renderApp(client, `/watches/${stage}`);
+        await screen.findByText(`No watches in ${stage}.`);
+        expect(screen.queryByText(/Checkout/)).not.toBeInTheDocument();
+        expect(client.checkout.get).not.toHaveBeenCalled();
+        unmount();
+      }
+    });
   });
 });
 

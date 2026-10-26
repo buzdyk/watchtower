@@ -6,10 +6,12 @@ import type {
   Extraction,
   FailPublish,
   FinishPublish,
+  InProgressWatch,
   Issue,
   IssueCursor,
   IssueSyncStatus,
   MarkDraftDoc,
+  ReportCheckout,
   Message,
   PendingHint,
   Question,
@@ -33,10 +35,13 @@ import type {
   SaveDocumentInput,
   UploadInput,
 } from "../src/linear.ts";
+import type { CheckoutPort } from "../src/checkout.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
 const now = "2026-10-23T10:00:00.000Z";
+// The commit of origin/main in the fake GitHub.
+export const MAIN_SHA = "a".repeat(40);
 
 export function question(over: Partial<Question> = {}): Question {
   return {
@@ -110,6 +115,7 @@ export function run(over: Partial<Run> = {}): Run {
     worktree: null,
     branch: null,
     prUrl: null,
+    baseSha: null,
     error: null,
     sdkSessionId: null,
     lastHeartbeatAt: null,
@@ -178,6 +184,8 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     ahead: vi.fn(async (_input: { cwd: string; base: string }) => 2),
     push: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
     fetch: vi.fn(async (_input: { cwd: string }) => {}),
+    head: vi.fn(async (_input: { cwd: string; ref: string }): Promise<string | null> => MAIN_SHA),
+    behind: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => 0),
     openDraftPr: vi.fn(
       async (_input: { cwd: string; branch: string; base: string; title: string; body: string }) => prUrl,
     ),
@@ -190,6 +198,15 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
 
 export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
   return { root: "/repo", ensureWorktree: vi.fn(async (_input: { key: string; branch: string }) => path) };
+}
+
+// A primary checkout that is current. A check gives a skip with its reason, 2 commits behind origin.
+export function fakeCheckout(update?: CheckoutPort["update"]) {
+  return {
+    base: "main",
+    update: vi.fn<CheckoutPort["update"]>(update ?? (async () => ({ status: "current", commit: "3333333cccc" }))),
+    check: vi.fn<CheckoutPort["check"]>(async (reason) => ({ status: "skipped", reason, commit: "3333333cccc", behind: 2 })),
+  };
 }
 
 export function wakeup(over: Partial<Wakeup> = {}): Wakeup {
@@ -273,6 +290,9 @@ export function fakeClient() {
       list: vi.fn(async (_params?: { status?: string }): Promise<Run[]> => []),
       get: vi.fn(async (id: string) => run({ id })),
       claim: vi.fn(async (): Promise<Run | null> => null),
+      create: vi.fn(async (input: { watchId: string; kind: string; baseSha?: string | null }) =>
+        run({ id: "run9", watchId: input.watchId, kind: "merge", status: "queued", baseSha: input.baseSha ?? null }),
+      ),
       update: vi.fn(async (id: string, _input: unknown) => run({ id })),
       failUnreadable: vi.fn(async (_id: string, _error: string): Promise<void> => {}),
       heartbeat: vi.fn(async (id: string) => run({ id, lastHeartbeatAt: now })),
@@ -280,6 +300,9 @@ export function fakeClient() {
       addMessage: vi.fn(async (runId: string, input: { text: string }) =>
         message({ author: "agent", runId, text: input.text }),
       ),
+    },
+    inProgress: {
+      list: vi.fn(async (): Promise<InProgressWatch[]> => []),
     },
     watches: {
       get: vi.fn(
@@ -309,6 +332,9 @@ export function fakeClient() {
       upsert: vi.fn(async (issues: UpsertIssue[]): Promise<Issue[]> => issues.map((i) => ({ ...i, syncedAt: now }))),
       cursor: vi.fn(async (): Promise<IssueCursor> => ({ at: null, keys: [] })),
       synced: vi.fn(async (): Promise<IssueSyncStatus> => ({ lastSyncAt: now })),
+    },
+    checkout: {
+      report: vi.fn(async (input: ReportCheckout) => ({ report: { ...input, reportedAt: now } })),
     },
     extractions: {
       record: vi.fn(async (_input: unknown) => extraction()),
@@ -412,4 +438,10 @@ export function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>((r) => (resolve = r));
   return { promise, resolve };
+}
+
+// Resolves after each promise that can settle now has settled: Node runs all microtasks before an
+// immediate. A test awaits it before it asserts that something did not happen, with no wait on a clock.
+export function settled(): Promise<void> {
+  return new Promise((r) => setImmediate(r));
 }

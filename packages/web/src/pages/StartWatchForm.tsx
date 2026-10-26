@@ -2,20 +2,26 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, CreateWatch, type StartedWatch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 
-type Props = { onStarted: (started: StartedWatch) => void };
+// The parent holds the prompt, "sending" and the error of the API, so that they can outlive the form.
+type Props = {
+  prompt: string;
+  onPromptChange: (prompt: string) => void;
+  sending: boolean;
+  onSendingChange: (sending: boolean) => void;
+  error: string | null;
+  onErrorChange: (error: string | null) => void;
+  onStarted: (started: StartedWatch) => void;
+};
 
 type Errors = { prompt?: string; issue?: string };
 
 // Starts a watch with a scoping run. The issue key is optional, under "Advanced ›".
-export function StartWatchForm({ onStarted }: Props) {
+export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChange, error, onErrorChange, onStarted }: Props) {
   const client = useClient();
   const id = useId();
-  const [prompt, setPrompt] = useState("");
   const [key, setKey] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
-  const [error, setError] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const keyRef = useRef<HTMLInputElement>(null);
 
@@ -30,25 +36,25 @@ export function StartWatchForm({ onStarted }: Props) {
     // A closed "Advanced ›" sends no issue key.
     const issue = advanced ? key.trim().toUpperCase() : "";
     const parsed = CreateWatch.safeParse({ prompt, issue: issue || null });
-    setError(null);
+    onErrorChange(null);
     if (!parsed.success) {
       const found = fieldErrors(parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
       setErrors(found);
       return;
     }
     setErrors({});
-    setSending(true);
+    onSendingChange(true);
     try {
       const started = await client.watches.create({ prompt: parsed.data.prompt, issue: parsed.data.issue });
-      setPrompt("");
+      onPromptChange("");
       setKey("");
       onStarted(started);
     } catch (err) {
       const found = err instanceof ApiRequestError && err.status === 400 ? fieldErrors(err.body?.issues ?? []) : {};
       if (found.prompt || found.issue) setErrors(found);
-      else setError(err instanceof Error ? err.message : String(err));
+      else onErrorChange(err instanceof Error ? err.message : String(err));
     } finally {
-      setSending(false);
+      onSendingChange(false);
     }
   };
 
@@ -62,7 +68,7 @@ export function StartWatchForm({ onStarted }: Props) {
             ref={promptRef}
             id={`${id}-prompt`}
             value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
+            onChange={(e) => onPromptChange(e.target.value)}
             placeholder="What should the agent look into?"
             rows={3}
             aria-invalid={errors.prompt ? true : undefined}

@@ -65,7 +65,7 @@ export const AdrUrl = z.url({ protocol: /^https?$/, error: "an http or https URL
 
 export const Question = z.object({
   id: Id,
-  // Null: a person posted the question through the API, without a run (ADR 0004).
+  // Null: a question without a run. CreateQuestion requires a run, but the column allows null.
   runId: Id.nullable(),
   issue: IssueKey,
   question: z.string(),
@@ -81,8 +81,8 @@ export const Question = z.object({
 
 export const CreateQuestion = z
   .object({
-    // Required, so a missing or misspelled key does not make a question without a run.
-    runId: Id.nullable(),
+    // A question without a run has no chat to answer it in, so the run is required.
+    runId: Id,
     issue: IssueKey,
     question: z.string().min(1),
     options: z.array(QuestionOption).min(2),
@@ -308,8 +308,11 @@ export const Watch = z.object({
 // handoff: /handoff-pr on the open PR of the branch of the issue (ADR 0009).
 // merge: merges the base into the open PR of the branch of the issue, and pushes it (ADR 0013).
 export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge"]);
-// The kinds that the web app and the CLI start.
+// The kinds that the web app, the CLI and the runner start.
 export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge"]);
+// A full git commit hash.
+export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
+
 // waiting: the agent asked a question and waits for the answer.
 // interrupted: the runner stopped before the turn ended. A runner-restarted wakeup resumes the run.
 export const RunStatus = z.enum(["queued", "running", "waiting", "interrupted", "done", "failed"]);
@@ -363,6 +366,9 @@ export const Run = z.object({
   branch: z.string().nullable(),
   // The PR that the run opened. In a handoff run: the PR that the run works on, set when the run starts.
   prUrl: z.string().url().nullable(),
+  // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
+  // the run, and again when the run starts.
+  baseSha: Sha.nullable(),
   error: z.string().nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
   sdkSessionId: z.string().nullable(),
@@ -376,11 +382,18 @@ export const Run = z.object({
   stack: RunStack.nullable(),
 });
 
-export const CreateRun = z.object({
-  watchId: Id,
-  kind: StartKind,
-  prompt: z.string().default(""),
-});
+export const CreateRun = z
+  .object({
+    watchId: Id,
+    kind: StartKind,
+    prompt: z.string().default(""),
+    // The commit of origin/<base> when the runner queued the merge run. Only a merge run has it.
+    baseSha: Sha.nullable().default(null),
+  })
+  .refine((r) => r.baseSha === null || r.kind === "merge", {
+    message: "only a merge run has a base commit",
+    path: ["baseSha"],
+  });
 
 // Starts a watch and its first run, a scoping run unless kind says otherwise.
 export const CreateWatch = z
@@ -393,6 +406,9 @@ export const CreateWatch = z
     message: "write a prompt, or give an issue key",
     path: ["prompt"],
   });
+
+// The body of POST /watches/:id/issue: the Linear issue of a watch that started without one.
+export const LinkWatch = z.object({ issue: IssueKey });
 
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
@@ -415,6 +431,7 @@ export const UpdateRun = z
     worktree: z.string().nullable(),
     branch: z.string().nullable(),
     prUrl: z.string().url().nullable(),
+    baseSha: Sha.nullable(),
     error: z.string().nullable(),
     sdkSessionId: z.string().nullable(),
   })
@@ -452,6 +469,13 @@ export const Issue = z.object({
   syncedAt: Timestamp,
 });
 
+// The Linear statuses of a closed issue. An issue in another status is closed when it has a closedAt: a team can
+// name its own completed status, for example "Released".
+export const CLOSED_STATUSES = ["Done", "Canceled", "Duplicate"];
+
+export const isClosed = (issue: Pick<Issue, "status" | "closedAt">) =>
+  issue.closedAt !== null || CLOSED_STATUSES.includes(issue.status);
+
 // The API sets syncedAt.
 export const UpsertIssue = Issue.omit({ syncedAt: true }).extend({
   // The keys the issue had before it moved to another team. The API deletes their rows and does not
@@ -468,6 +492,32 @@ export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(Is
 // When the last issue sync ended with no error. Null before the first such sync. When every sync
 // fails, the time stays old, so a reader can see that the copy is stale.
 export const IssueSyncStatus = z.object({ lastSyncAt: Timestamp.nullable() });
+
+// --- Checkout ----------------------------------------------------------------
+
+// The result of the last update of the primary checkout of the runner (ADR 0013). updated and current
+// leave the checkout at origin/<base>. skipped leaves it as it is, and reason says why.
+export const CheckoutUpdateStatus = z.enum(["updated", "current", "skipped"]);
+
+export const ReportCheckout = z.object({
+  status: CheckoutUpdateStatus,
+  // The branch that the checkout follows, for example main.
+  base: z.string().min(1),
+  // HEAD of the checkout after the update. Null when git could not read it.
+  commit: z.string().min(1).nullable(),
+  // The commits of origin/<base> that HEAD does not have, as of the fetch of this update. Null when the
+  // fetch failed or git could not count them.
+  behind: z.number().int().nonnegative().nullable(),
+  // Why the update was skipped. Null when it was not.
+  reason: z.string().min(1).nullable(),
+});
+
+// The API sets reportedAt with its own clock.
+export const CheckoutReport = ReportCheckout.extend({ reportedAt: Timestamp });
+
+// Null before the first report. The runner reports after each update, so an old report tells a reader
+// that the runner does not check the checkout.
+export const CheckoutState = z.object({ report: CheckoutReport.nullable() });
 
 // --- In progress -------------------------------------------------------------
 
@@ -802,6 +852,7 @@ export type AckWakeup = z.input<typeof AckWakeup>;
 export type WakeupReason = z.infer<typeof WakeupReason>;
 export type Watch = z.infer<typeof Watch>;
 export type CreateWatch = z.input<typeof CreateWatch>;
+export type LinkWatch = z.input<typeof LinkWatch>;
 export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
 export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type StartedWatch = z.infer<typeof StartedWatch>;
@@ -821,6 +872,10 @@ export type Issue = z.infer<typeof Issue>;
 export type UpsertIssue = z.input<typeof UpsertIssue>;
 export type IssueCursor = z.infer<typeof IssueCursor>;
 export type IssueSyncStatus = z.infer<typeof IssueSyncStatus>;
+export type CheckoutUpdateStatus = z.infer<typeof CheckoutUpdateStatus>;
+export type ReportCheckout = z.infer<typeof ReportCheckout>;
+export type CheckoutReport = z.infer<typeof CheckoutReport>;
+export type CheckoutState = z.infer<typeof CheckoutState>;
 export type DoneIssue = z.infer<typeof DoneIssue>;
 export type DoneRow = z.infer<typeof DoneRow>;
 export type Extraction = z.infer<typeof Extraction>;

@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { index, integer, type AnySQLiteColumn, primaryKey, real, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type {
+  CheckoutUpdateStatus,
   DraftAction,
   EpicMember,
   ExtractionStatus,
@@ -152,6 +153,9 @@ export const runs = sqliteTable(
     worktree: text("worktree"),
     branch: text("branch"),
     prUrl: text("pr_url"),
+    // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
+    // the run, and again when the run starts.
+    baseSha: text("base_sha"),
     error: text("error"),
     summary: text("summary"),
     sdkSessionId: text("sdk_session_id"),
@@ -283,6 +287,17 @@ export const issueSync = sqliteTable("issue_sync", {
 export const issueSyncStatus = sqliteTable("issue_sync_status", {
   id: integer("id").primaryKey(),
   lastSyncAt: text("last_sync_at").notNull(),
+});
+
+// One row: the last report of the update of the primary checkout of the runner. No row before the first report.
+export const checkoutReport = sqliteTable("checkout_report", {
+  id: integer("id").primaryKey(),
+  status: text("status").$type<CheckoutUpdateStatus>().notNull(),
+  base: text("base").notNull(),
+  commit: text("commit"),
+  behind: integer("behind"),
+  reason: text("reason"),
+  reportedAt: text("reported_at").notNull(),
 });
 
 // One sighting for each issue at most. A decided sighting stays, so the issue does not come back.

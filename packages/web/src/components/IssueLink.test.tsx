@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { extraction, inProgressWatch, issue, question, run, sighting, watch } from "../test/fixtures.ts";
@@ -80,11 +80,22 @@ describe("issue title next to the key", () => {
     expectTitle(questionCard, "WT-12", "Store the runs");
   });
 
-  it("shows the title on a decision", async () => {
-    renderApp(fakeClient({ answered: async () => [answered], issues: async () => synced }), "/issues/WT-12");
+  it("shows the title in the heading of the issue page, not on its decisions", async () => {
+    const client = fakeClient({
+      answered: async () => [answered],
+      issues: async () => synced,
+      getIssue: async () => issue({ key: "WT-12", title: "Store the runs" }),
+    });
+    renderApp(client, "/issues/WT-12");
+    expect(await screen.findByRole("heading", { level: 1, name: /Store the runs/ })).toBeInTheDocument();
+    // The answered questions are in the Answers tab.
+    await userEvent.click(await screen.findByRole("tab", { name: "Answers" }));
     const decision = await screen.findByRole("article", { name: "Which store holds agent messages?" });
-    await within(decision).findByText("Store the runs");
-    expectTitle(decision, "WT-12", "Store the runs");
+    // The titles are loaded, so a title would show by now.
+    await waitFor(() => expect(client.issues.list).toHaveBeenCalled());
+    await act(async () => {});
+    expectNoTitle(within(decision).getByRole("link", { name: "WT-12" }));
+    expect(within(decision).queryByText("Store the runs")).not.toBeInTheDocument();
   });
 
   // The extraction has the title "Retry the Linear sync".
