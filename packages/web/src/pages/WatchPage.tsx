@@ -344,6 +344,14 @@ function LinkIssueForm({ onLink }: { onLink: (issue: string) => Promise<void> })
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  // The disabled form drops the focus while the link goes out. After a failed link, the focus goes back to
+  // the key when the form is enabled again, for a retry.
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!refocus.current || sending) return;
+    refocus.current = false;
+    input.current?.focus();
+  });
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -360,6 +368,7 @@ function LinkIssueForm({ onLink }: { onLink: (issue: string) => Promise<void> })
       await onLink(parsed.data.issue);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      refocus.current = true;
     } finally {
       setSending(false);
     }

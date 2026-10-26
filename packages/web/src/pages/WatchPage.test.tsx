@@ -1810,7 +1810,7 @@ describe("link an issue to the watch", () => {
     expect(client.watches.link).not.toHaveBeenCalled();
   });
 
-  it("shows the error of a link that the API refuses, and keeps the form", async () => {
+  it("shows the error of a link that the API refuses, keeps the form, and gives the key the focus for a retry", async () => {
     const user = userEvent.setup();
     renderApp(
       fakeClient({
@@ -1827,6 +1827,7 @@ describe("link an issue to the watch", () => {
       "Could not link the issue: issue WT-7 already has a watch that is not done: w5",
     );
     expect(within(f).getByRole("button", { name: "Link issue" })).toBeEnabled();
+    await waitFor(() => expect(within(f).getByLabelText("Issue key")).toHaveFocus());
   });
 
   it("shows no link form in a watch with an issue or in a done watch", async () => {
