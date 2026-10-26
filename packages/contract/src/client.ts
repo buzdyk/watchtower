@@ -151,7 +151,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The runner starts the agent of the run, and then beats while the agent works.
       heartbeat: (runId: string) => call("POST", `/runs/${id(runId)}/heartbeat`, s.Run),
       // The text the agent writes in the run. It goes into the chat of the watch of the run.
-      addMessage: (runId: string, input: s.CreateMessage) =>
+      addMessage: (runId: string, input: s.CreateAgentMessage) =>
         call("POST", `/runs/${id(runId)}/messages`, s.Message, input),
     },
     issues: {

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
-  CreateMessage,
+  CreateAgentMessage,
   CreateRun,
   Run,
   UpdateRun,
@@ -141,10 +141,11 @@ export function runRoutes(db: Db) {
     })
     // The text of the agent goes into the chat of the watch of the run.
     .post("/:id/messages", async (c) => {
-      const input = await readBody(c, CreateMessage);
+      const input = await readBody(c, CreateAgentMessage);
       const row = db.transaction((tx) => {
         const run = requireRun(tx, c.req.param("id"));
-        return insertMessage(tx, { watchId: run.watchId, author: "agent", runId: run.id, text: input.text });
+        const { text, subagent } = input;
+        return insertMessage(tx, { watchId: run.watchId, author: "agent", runId: run.id, text, subagent });
       });
       return c.json(row satisfies Message, 201);
     });

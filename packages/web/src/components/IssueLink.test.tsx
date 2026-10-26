@@ -67,7 +67,7 @@ describe("issue title next to the key", () => {
   it("shows the title on the run card and the question card of the watch chat", async () => {
     renderApp(
       fakeClient({
-        getWatch: async () => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, runs: [run()] }),
+        getWatch: async () => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [run()] }),
         ofRun: async () => [question()],
         issues: async () => synced,
       }),
@@ -92,7 +92,7 @@ describe("issue title next to the key", () => {
     const user = userEvent.setup();
     renderApp(
       fakeClient({
-        getWatch: async () => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, runs: [run()] }),
+        getWatch: async () => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [run()] }),
         extractions: async () => [extraction({ status: "filed", issue: "WT-200" })],
         issues: async () => [issue({ key: "WT-200", title: issueTitle }), ...synced],
       }),

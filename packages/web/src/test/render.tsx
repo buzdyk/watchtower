@@ -30,7 +30,7 @@ export function fakeClient(overrides: {
   ofIssue?: WebClient["questions"]["list"];
   sightings?: () => Promise<Sighting[]>;
   decide?: WebClient["sightings"]["decide"];
-  // The synced issues.
+  // The synced issues, for the suggestion cards and the titles next to the issue keys.
   issues?: WebClient["issues"]["list"];
   // The rows of the In progress page.
   inProgress?: WebClient["inProgress"]["list"];
@@ -38,8 +38,6 @@ export function fakeClient(overrides: {
   done?: WebClient["done"]["list"];
   // Defaults to a 404: the issue has no draft.
   getDraft?: WebClient["drafts"]["get"];
-  // The synced issues, for the titles next to the issue keys.
-  issues?: WebClient["issues"]["list"];
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -108,9 +106,6 @@ export function fakeClient(overrides: {
       get: vi.fn<WebClient["drafts"]["get"]>(
         overrides.getDraft ?? (() => Promise.reject(new ApiRequestError(404, { error: "draft not found" }))),
       ),
-    },
-    issues: {
-      list: vi.fn<WebClient["issues"]["list"]>(overrides.issues ?? (() => Promise.resolve([]))),
     },
   } satisfies WebClient;
 }

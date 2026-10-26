@@ -653,6 +653,20 @@ button.link-button:hover {
   border-color: var(--accent);
 }
 
+.subagent > summary {
+  font-size: 0.875rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.subagent-messages {
+  margin-top: var(--space-4);
+}
+
+.subagent-messages .card {
+  box-shadow: none;
+}
+
 .issue-actions {
   margin-bottom: var(--space-5);
 }

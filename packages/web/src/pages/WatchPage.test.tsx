@@ -274,6 +274,85 @@ describe("watch chat", () => {
     ]);
   });
 
+  it("shows the messages of each subagent in one collapsed group, at the place of its first message", async () => {
+    const state = { id: "a1", label: "Grill: State" };
+    const naming = { id: "a2", label: "Grill: Naming" };
+    const at = (minute: number) => `2026-10-20T10:${String(minute).padStart(2, "0")}:00.000Z`;
+    chat(async () => [], {
+      messages: async () => [
+        message({ id: "m1", text: "I start the grills.", createdAt: at(1) }),
+        message({ id: "m2", text: "State 1.", subagent: state, createdAt: at(2) }),
+        message({ id: "m3", text: "Naming 1.", subagent: naming, createdAt: at(3) }),
+        message({ id: "m4", text: "State 2.", subagent: state, createdAt: at(4) }),
+        message({ id: "m5", text: "The grills are done.", createdAt: at(5) }),
+        message({ id: "m6", author: "user", runId: null, text: "Thanks.", createdAt: at(6) }),
+      ],
+    });
+    const log = await screen.findByRole("log", { name: "Chat" });
+    await within(log).findByText("Thanks.");
+
+    // The items of the chat list, not the items of the list in a group.
+    const list = within(log).getAllByRole("list")[0]!;
+    const items = within(list).getAllByRole("listitem", { hidden: true }).filter((li) => li.parentElement === list);
+    const expected = [
+      { article: "Agent message", text: "I start the grills." },
+      { group: "Grill: State · 2 messages" },
+      { group: "Grill: Naming · 1 message" },
+      { article: "Agent message", text: "The grills are done." },
+      { article: "Your message", text: "Thanks." },
+    ];
+    expect(items).toHaveLength(expected.length);
+    items.forEach((li, i) => {
+      const e = expected[i]!;
+      if (e.group) {
+        expect(within(li).getByRole("group")).toContainElement(within(li).getByText(e.group));
+      } else {
+        expect(within(li).queryByRole("group")).toBeNull();
+        expect(within(li).getByRole("article", { name: e.article })).toContainElement(within(li).getByText(e.text!));
+      }
+    });
+    const group = within(items[1]!).getByRole("group");
+    expect(within(group).getByText("State 1.")).not.toBeVisible();
+    const inGroup = within(group).getAllByRole("article", { hidden: true, name: "Subagent message" });
+    expect(inGroup).toHaveLength(2);
+    expect(inGroup[0]).toHaveTextContent("State 1.");
+    expect(inGroup[1]).toHaveTextContent("State 2.");
+  });
+
+  it("keeps a subagent group in its place and its open or closed state when a poll adds a message", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const state = { id: "a1", label: "Grill: State" };
+    const naming = { id: "a2", label: "Grill: Naming" };
+    const at = (minute: number) => `2026-10-20T10:${String(minute).padStart(2, "0")}:00.000Z`;
+    let messages = [
+      message({ id: "m1", text: "State 1.", subagent: state, createdAt: at(1) }),
+      message({ id: "m2", text: "Naming 1.", subagent: naming, createdAt: at(2) }),
+    ];
+    chat(async () => [], { messages: async () => messages });
+    const log = await screen.findByRole("log", { name: "Chat" });
+    await user.click(await within(log).findByText("Grill: State · 1 message"));
+    const [opened, closed] = within(log).getAllByRole("group");
+    expect(within(opened!).getByText("State 1.")).toBeVisible();
+    expect(within(closed!).getByText("Naming 1.")).not.toBeVisible();
+
+    messages = [
+      ...messages,
+      message({ id: "m3", text: "Naming 2.", subagent: naming, createdAt: at(3) }),
+      message({ id: "m4", text: "State 2.", subagent: state, createdAt: at(4) }),
+    ];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    const groups = within(log).getAllByRole("group");
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toBe(opened);
+    expect(groups[0]).toContainElement(within(log).getByText("Grill: State · 2 messages"));
+    expect(groups[1]).toContainElement(within(log).getByText("Grill: Naming · 2 messages"));
+    expect(within(groups[0]!).getByText("State 1.")).toBeVisible();
+    expect(within(groups[0]!).getByText("State 2.")).toBeVisible();
+    expect(within(groups[1]!).getByText("Naming 1.")).not.toBeVisible();
+    expect(within(groups[1]!).getByText("Naming 2.")).not.toBeVisible();
+  });
+
   it("sends a message and shows it in the chat", async () => {
     const user = userEvent.setup();
     const sent = message({ id: "m9", author: "user", runId: null, text: "Use SQLite.", createdAt: "2026-10-20T10:30:00.000Z" });

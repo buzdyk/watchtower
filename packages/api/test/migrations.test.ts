@@ -408,6 +408,33 @@ describe("migrations", () => {
     expect(indexes.map((i) => i.name)).toContain("messages_watch_idx");
   });
 
+  it("read an old message with no subagent", async () => {
+    const client = new Database(":memory:");
+    const before = migrationsUpTo("20261026023535_wakeup_delivered");
+    dirs.push(before);
+    migrate(client, before);
+    const at = "2026-01-01T00:00:00.000Z";
+    client.prepare(`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ?)`).run(at);
+    client
+      .prepare(`INSERT INTO runs (id, watch_id, issue, status, created_at, updated_at) VALUES ('run1', 'w1', 'WT-1', 'done', ?, ?)`)
+      .run(at, at);
+    client
+      .prepare(`INSERT INTO messages (id, watch_id, author, run_id, text, created_at) VALUES ('m1', 'w1', 'agent', 'run1', 'Hi.', ?)`)
+      .run(at);
+
+    migrate(client, migrationsFolder);
+
+    const app = createApp({ db: drizzle({ client, schema }), token: TOKEN });
+    const api = createClient({
+      baseUrl: "http://watchtower.test",
+      token: TOKEN,
+      fetch: (input, init) => Promise.resolve(app.request(input instanceof Request ? input : String(input), init)),
+    });
+    expect(await api.watches.messages("w1")).toEqual([
+      { id: "m1", watchId: "w1", author: "agent", runId: "run1", text: "Hi.", subagent: null, createdAt: at },
+    ]);
+  });
+
   it("merge the sessions into their runs, and point each reference to the run", async () => {
     const client = new Database(":memory:");
     client.pragma("foreign_keys = ON");
@@ -493,7 +520,7 @@ describe("migrations", () => {
          VALUES ('e1', 'w2', 'run2', 'Retry', '', 'WT', 'unfiled', ?)`,
       )
       .run(at);
-    const messagesBefore = client.prepare("SELECT * FROM messages ORDER BY id").all();
+    const messagesBefore = client.prepare("SELECT id, watch_id, author, run_id, text, created_at FROM messages ORDER BY id").all();
 
     const logged: string[] = [];
     migrate(client, migrationsFolder, (line) => logged.push(line));
@@ -540,7 +567,7 @@ describe("migrations", () => {
       { id: "q4", run_id: null, status: "open" },
       { id: "q5", run_id: "s3", status: "answered" },
     ]);
-    expect(client.prepare("SELECT * FROM messages ORDER BY id").all()).toEqual(messagesBefore);
+    expect(client.prepare("SELECT id, watch_id, author, run_id, text, created_at FROM messages ORDER BY id").all()).toEqual(messagesBefore);
     expect(client.prepare("SELECT id, run_id, reason, ref_id, acked_at FROM wakeups ORDER BY id").all()).toEqual([
       { id: "k1", run_id: "run1", reason: "chat-reply", ref_id: "m2", acked_at: null },
       { id: "k2", run_id: "run2", reason: "question-answered", ref_id: "q2", acked_at: at },

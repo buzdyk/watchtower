@@ -122,6 +122,7 @@ export function message(over: Partial<Message> = {}): Message {
     author: "user",
     runId: null,
     text: "Use SQLite.",
+    subagent: null,
     createdAt: now,
     ...over,
   };
@@ -353,8 +354,9 @@ export function init(sdkSessionId: string): SDKMessage {
   return { type: "system", subtype: "init", session_id: sdkSessionId } as SDKMessage;
 }
 
-export function assistant(content: unknown[]): SDKMessage {
-  return { type: "assistant", message: { content }, session_id: "sdk-1" } as SDKMessage;
+// A message of the main agent, or of the subagent that the Agent call `parent` started.
+export function assistant(content: unknown[], parent: string | null = null): SDKMessage {
+  return { type: "assistant", message: { content }, parent_tool_use_id: parent, session_id: "sdk-1" } as SDKMessage;
 }
 
 export function result(over: Record<string, unknown> = {}): SDKMessage {

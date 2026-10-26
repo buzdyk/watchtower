@@ -6,6 +6,7 @@ import {
   StartKind,
   type Extraction,
   type Message,
+  type MessageSubagent,
   type Question,
   type Run,
   type Suggestion,
@@ -34,6 +35,9 @@ type Entry =
 // A failed load keeps the last facts. factsFailed: the last load of the facts failed. Only a watch with a
 // suggestion loads them.
 type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null; factsFailed: boolean };
+
+// The messages of one subagent, oldest first.
+type SubagentGroup = { kind: "subagent"; subagent: MessageSubagent; messages: Message[] };
 
 // One watch in tabs. Chat: the prompts of its runs, the messages of the user and of the agent,
 // its questions and the issue lists of the agent, oldest first. A done watch has no message box. Extractions: the work
@@ -636,9 +640,11 @@ function ChatLog({ entries, facts, focusId, onAnswered, onStarted }: ChatLogProp
         <p className="state">No messages yet.</p>
       ) : (
         <ol className="stack chat">
-          {entries.map((e) => (
-            <li key={entryKey(e)}>
-              {e.kind === "prompt" ? (
+          {groupSubagents(entries).map((e) => (
+            <li key={e.kind === "subagent" ? `subagent-${e.subagent.id}` : entryKey(e)}>
+              {e.kind === "subagent" ? (
+                <SubagentMessages group={e} />
+              ) : e.kind === "prompt" ? (
                 <UserMessage text={e.run.prompt} createdAt={e.run.createdAt} />
               ) : e.kind === "suggestion" ? (
                 <SuggestionList suggestion={e.suggestion} facts={facts} onStarted={onStarted} />
@@ -659,6 +665,29 @@ function ChatLog({ entries, facts, focusId, onAnswered, onStarted }: ChatLogProp
       )}
     </div>
   );
+}
+
+// The messages of each subagent go into one group, at the place of the first message of the subagent.
+// The other entries stay as they are.
+function groupSubagents(entries: Entry[]): (Entry | SubagentGroup)[] {
+  const items: (Entry | SubagentGroup)[] = [];
+  const groups = new Map<string, SubagentGroup>();
+  for (const e of entries) {
+    const subagent = e.kind === "message" ? e.message.subagent : null;
+    if (e.kind !== "message" || !subagent) {
+      items.push(e);
+      continue;
+    }
+    const group = groups.get(subagent.id);
+    if (group) {
+      group.messages.push(e.message);
+    } else {
+      const added: SubagentGroup = { kind: "subagent", subagent, messages: [e.message] };
+      groups.set(subagent.id, added);
+      items.push(added);
+    }
+  }
+  return items;
 }
 
 // One note above the chat for all the lists, when the last load of the facts failed. Only a watch with a suggestion
@@ -829,11 +858,29 @@ function MessageBox({ watchId, done, unstarted, onSent }: MessageBoxProps) {
   );
 }
 
+// Collapsed at first. The key of its list item keeps the element, so a poll keeps it open or closed.
+function SubagentMessages({ group: { subagent, messages } }: { group: SubagentGroup }) {
+  return (
+    <details className="card subagent">
+      <summary>
+        {subagent.label} · {plural(messages.length, "message", "messages")}
+      </summary>
+      <ol className="stack subagent-messages">
+        {messages.map((m) => (
+          <li key={m.id}>
+            <AgentMessage message={m} />
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
 function AgentMessage({ message }: { message: Message }) {
   return (
-    <article className="card message" aria-label="Agent message">
+    <article className="card message" aria-label={message.subagent ? "Subagent message" : "Agent message"}>
       <p className="card-meta">
-        <span>Agent</span>
+        <span>{message.subagent?.label ?? "Agent"}</span>
         <time dateTime={message.createdAt}>{formatDate(message.createdAt)}</time>
       </p>
       <p className="message-text">{message.text}</p>
