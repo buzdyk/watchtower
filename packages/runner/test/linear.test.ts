@@ -334,3 +334,89 @@ describe("children", () => {
     await expect(createLinear("lin_api_test").children("WT-5")).rejects.toThrow("Linear sent no issue WT-5.");
   });
 });
+
+// A stand-in for Linear and the upload store. A GraphQL request gets the next body; a PUT gets the status.
+function stubRoutes(bodies: unknown[], putStatus = 200) {
+  const graphql: { query: string; variables: Record<string, unknown> }[] = [];
+  const puts: { url: string; init: RequestInit }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: RequestInit) => {
+      if (init.method === "PUT") {
+        puts.push({ url, init });
+        return new Response(null, { status: putStatus });
+      }
+      graphql.push(JSON.parse(init.body as string));
+      return new Response(JSON.stringify(bodies[graphql.length - 1]), { headers: { "Content-Type": "application/json" } });
+    }),
+  );
+  return { graphql, puts };
+}
+
+describe("uploadAttachment", () => {
+  const prepared = {
+    data: {
+      fileUpload: {
+        success: true,
+        uploadFile: {
+          uploadUrl: "https://storage.example/put?sig=1",
+          assetUrl: "https://uploads.linear.app/a/shot.png",
+          headers: [{ key: "x-goog-meta-Key", value: "v1" }],
+        },
+      },
+    },
+  };
+  const input = { issue: "WT-5", filename: "shot.png", contentType: "image/png", data: new Uint8Array([1, 2, 3]), title: "shot" };
+
+  it("prepares the upload, PUTs the bytes with the signed headers and attaches the asset URL to the issue", async () => {
+    const { graphql, puts } = stubRoutes([prepared, { data: { attachmentCreate: { success: true } } }]);
+    expect(await createLinear("lin_api_test").uploadAttachment(input)).toBe("https://uploads.linear.app/a/shot.png");
+    expect(graphql[0]!.variables).toEqual({ contentType: "image/png", filename: "shot.png", size: 3 });
+    expect(puts).toHaveLength(1);
+    expect(puts[0]!.url).toBe("https://storage.example/put?sig=1");
+    const headers = new Headers(puts[0]!.init.headers);
+    expect(headers.get("x-goog-meta-key")).toBe("v1");
+    expect(headers.get("content-type")).toBe("image/png");
+    expect(graphql[1]!.variables).toEqual({
+      input: { issueId: "WT-5", url: "https://uploads.linear.app/a/shot.png", title: "shot" },
+    });
+  });
+
+  it("throws and attaches nothing when the PUT fails", async () => {
+    const { graphql } = stubRoutes([prepared], 403);
+    await expect(createLinear("lin_api_test").uploadAttachment(input)).rejects.toThrow(
+      "Linear could not store shot.png: HTTP 403.",
+    );
+    expect(graphql).toHaveLength(1);
+  });
+});
+
+describe("saveDocument", () => {
+  const issueId = { data: { issue: { id: "issue-uuid" } } };
+  const saved = (op: string) => ({ data: { [op]: { success: true, document: { id: "doc1", url: "https://linear.app/d/doc1" } } } });
+
+  it("creates a document on the issue", async () => {
+    const { graphql } = stubRoutes([issueId, saved("documentCreate")]);
+    const res = await createLinear("lin_api_test").saveDocument({ issue: "WT-5", title: "WT-5 proof", content: "# Proof" });
+    expect(res).toEqual({ id: "doc1", url: "https://linear.app/d/doc1" });
+    expect(graphql[0]!.variables).toEqual({ key: "WT-5" });
+    expect(graphql[1]!.variables).toEqual({ input: { title: "WT-5 proof", content: "# Proof", issueId: "issue-uuid" } });
+  });
+
+  it("updates a document of the issue by id", async () => {
+    const doc = { data: { document: { id: "doc1", issue: { id: "issue-uuid" } } } };
+    const { graphql } = stubRoutes([issueId, doc, saved("documentUpdate")]);
+    const res = await createLinear("lin_api_test").saveDocument({ issue: "WT-5", title: "T", content: "C", id: "doc1" });
+    expect(res.id).toBe("doc1");
+    expect(graphql[2]!.variables).toEqual({ id: "doc1", input: { title: "T", content: "C" } });
+  });
+
+  it("refuses to update a document of another issue", async () => {
+    const doc = { data: { document: { id: "doc9", issue: { id: "other-uuid" } } } };
+    const { graphql } = stubRoutes([issueId, doc]);
+    await expect(
+      createLinear("lin_api_test").saveDocument({ issue: "WT-5", title: "T", content: "C", id: "doc9" }),
+    ).rejects.toThrow("The document doc9 is not a document of WT-5.");
+    expect(graphql).toHaveLength(2);
+  });
+});

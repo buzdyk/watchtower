@@ -110,6 +110,10 @@ describe("CreateWatch", () => {
   it("does not start a review run", () => {
     expect(CreateWatch.safeParse({ issue: "WT-12", kind: "review" }).success).toBe(false);
   });
+
+  it("starts a handoff run", () => {
+    expect(CreateWatch.parse({ issue: "WT-12", kind: "handoff" })).toEqual({ prompt: "", issue: "WT-12", kind: "handoff" });
+  });
 });
 
 describe("DecideSighting", () => {

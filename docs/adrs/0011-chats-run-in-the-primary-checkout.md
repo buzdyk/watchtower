@@ -1,5 +1,7 @@
 # 0011. Chats run in the primary checkout of the runner
 
+[ADR 0012](0012-handoff-runs-and-chats-get-the-github-token.md) gives `GH_TOKEN` to the session of a chat. `SECRETS` still masks it.
+
 Status: accepted
 Date: 2026-10-25
 
