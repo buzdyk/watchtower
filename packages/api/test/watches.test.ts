@@ -315,6 +315,35 @@ describe("mark a watch done", () => {
     expect(got.runs.map((r) => r.status)).toEqual(["done", "failed"]);
   });
 
+  it("opens a done watch again on reopen, and the watch takes runs and messages again", async () => {
+    const { client, watch, run } = await withRun();
+    await client.runs.update(run.id, { status: "done" });
+    expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
+    expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "handoff" }))).toMatchObject({ status: 409 });
+
+    const reopened = await client.watches.reopen(watch.id);
+    expect(reopened).toMatchObject({ id: watch.id, doneAt: null });
+    const got = await client.watches.get(watch.id);
+    expect(got.doneAt).toBeNull();
+    // The runs stay as they are.
+    expect(got.runs.map((r) => r.status)).toEqual(["done"]);
+    expect((await client.watches.addMessage(watch.id, { text: "One more thing" })).text).toBe("One more thing");
+    expect((await client.runs.create({ watchId: watch.id, kind: "handoff" })).watchId).toBe(watch.id);
+  });
+
+  it("keeps an open watch as it is on reopen", async () => {
+    const { client, watch } = await withRun();
+    expect((await client.watches.reopen(watch.id)).doneAt).toBeNull();
+  });
+
+  it("returns 404 for an unknown watch on reopen", async () => {
+    const { client } = setup();
+    expect(await errorOf(client.watches.reopen("missing"))).toMatchObject({
+      status: 404,
+      body: { error: "watch not found" },
+    });
+  });
+
   it("returns 404 for an unknown watch", async () => {
     const { client } = setup();
     expect(await errorOf(client.watches.done("missing"))).toMatchObject({

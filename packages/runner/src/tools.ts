@@ -8,6 +8,7 @@ import {
   Id,
   RecordDecision,
   RecordExtraction,
+  SuggestIssues,
   type Client,
 } from "@watchtower/contract";
 import type { z } from "zod";
@@ -20,9 +21,13 @@ import { createScopingTools, type ScopingToolContext } from "./scoping-tools.ts"
 export type ToolContext = {
   client: Client;
   runId: string;
+  watchId: string;
   // Null in a watch without an issue. Questions and decisions belong to an issue, so that
-  // run gets no ask_question and no record_decision.
+  // run gets no ask_question and no record_decision. Only that run gets suggest_issues.
   issue: string | null;
+  // True when the run has the Linear read tools. The agent reads Linear for the list of
+  // suggest_issues, so a run without them gets no suggest_issues.
+  readsLinear?: boolean;
   // Gets a comment for each recorded decision.
   linear?: LinearPort;
   // Only an implementation or a handoff run with a branch and a worktree gets the issue tools.
@@ -48,6 +53,7 @@ export type Toolset = {
 export const ASK_QUESTION = "ask_question";
 export const RECORD_DECISION = "record_decision";
 export const RECORD_EXTRACTION = "record_extraction";
+export const SUGGEST_ISSUES = "suggest_issues";
 
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 
@@ -68,7 +74,9 @@ export function toolCallId(extra: unknown): string | undefined {
 export function createToolset({
   client,
   runId,
+  watchId,
   issue,
+  readsLinear = false,
   linear,
   work,
   handoff,
@@ -109,7 +117,19 @@ export function createToolset({
     return [askQuestion, recordDecision];
   };
 
-  const tools: SdkMcpToolDefinition<any>[] = issue ? questionTools(issue) : [];
+  // The user of a watch without an issue asks which issues to pick up. The list shows as cards in the chat.
+  const suggestIssues = tool(
+    SUGGEST_ISSUES,
+    "Send a list of Linear issues that fit the ask of the user. Each item is an issue key and a summary of one or two sentences: why the issue fits. The watch page shows the list as cards with a button that starts a watch. The run goes on.",
+    SuggestIssues.shape,
+    (args, extra) =>
+      call(SuggestIssues, args, async ({ items }) => {
+        const suggestion = await client.watches.suggest(watchId, { runId, items, toolCallId: toolCallId(extra) });
+        return { suggestionId: suggestion.id, status: "shown to the user" };
+      }),
+  );
+
+  const tools: SdkMcpToolDefinition<any>[] = issue ? questionTools(issue) : readsLinear ? [suggestIssues] : [];
   tools.push(
     tool(
       RECORD_EXTRACTION,

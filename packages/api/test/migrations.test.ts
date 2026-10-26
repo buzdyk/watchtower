@@ -583,7 +583,7 @@ describe("migrations", () => {
   it("give back a chat message that the runner acked on a run with no SDK session ID", async () => {
     const client = new Database(":memory:");
     client.pragma("foreign_keys = ON");
-    const before = migrationsUpTo("20261025122427_merge_sessions_into_runs");
+    const before = migrationsUpTo("20261025162651_suggestions");
     dirs.push(before);
     migrate(client, before);
 

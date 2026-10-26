@@ -9,7 +9,7 @@ export function Decision({ question, headingLevel = 2 }: { question: Question; h
   return (
     <article className="card" aria-label={question.question}>
       <p className="card-meta">
-        <IssueLink issue={question.issue} />
+        <IssueLink issue={question.issue} withTitle />
         {answer && (
           <time dateTime={answer.answeredAt}>{formatDate(answer.answeredAt)}</time>
         )}

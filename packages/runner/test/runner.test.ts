@@ -123,7 +123,7 @@ describe("startRun", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The plan has three" });
   });
 
-  it("starts the agent without the secrets, the API URL and the make state of the runner", async () => {
+  it("starts the agent without the secrets, the API URL and the make state of the runner, with the run marker", async () => {
     const env = {
       LINEAR_TOKEN: "lin_api_secret",
       WATCHTOWER_API_URL: "http://localhost:8100",
@@ -132,13 +132,14 @@ describe("startRun", () => {
       MFLAGS: "-s",
       MAKELEVEL: "1",
       HOME: "/home/agent",
+      WATCHTOWER_RUN: "",
     };
     const { runner, calls } = setup(async function* () {
       yield init("sdk-1");
       yield result();
     }, 60_000, env);
     expect(await runner.startRun(claimed, start)).toBe("done");
-    expect(calls[0]!.options.env).toEqual({ HOME: "/home/agent" });
+    expect(calls[0]!.options.env).toEqual({ HOME: "/home/agent", WATCHTOWER_RUN: "1" });
   });
 
   it("masks the runner secrets in the error when the query throws", async () => {
@@ -174,6 +175,59 @@ describe("startRun", () => {
     }, 60_000, env);
     expect(await runner.startRun(claimed, start)).toBe("done");
     expect(fake.extractions.record).toHaveBeenCalledWith(expect.objectContaining({ title: "Rotate [redacted]" }));
+  });
+
+  // A runner with a Linear MCP server. listTools fails when `up` is false, so the run has no Linear tools.
+  function withLinear(script: Script, up = true) {
+    const { fake, client } = fakeClient();
+    const { query, toolset, calls } = fakeQuery(script);
+    const listTools = async () => {
+      if (!up) throw new Error("Linear is down");
+      return [{ name: "get_issue", inputSchema: { type: "object" as const } }];
+    };
+    const runner = createRunner({
+      client,
+      query,
+      toolset,
+      linear: fakeLinear(),
+      github: fakeGitHub(),
+      worktrees: fakeWorktrees(),
+      linearToken: "lin",
+      linearMcp: () => ({ listTools, instructions: async () => undefined, callTool: vi.fn() }),
+      log: () => {},
+    });
+    return { fake, runner, calls };
+  }
+
+  it("gives the tools of a watch without an issue the watch of the run, so suggest_issues stores the list there", async () => {
+    const items = [{ issue: "WT-20", summary: "It unblocks the proofs in runs." }];
+    const { fake, runner, calls } = withLinear(async function* ({ call }) {
+      yield init("sdk-1");
+      await call("suggest_issues", { items });
+      yield result();
+    });
+    const loose = run({ id: "run7", watchId: "w7", issue: null });
+    expect(await runner.startRun(loose, { ...start, prompt: "Which issues next?" })).toBe("done");
+    expect(fake.watches.suggest).toHaveBeenCalledWith("w7", expect.objectContaining({ runId: "run7", items }));
+    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__suggest_issues");
+    expect(calls[0]!.options.systemPrompt).toMatchObject({ append: expect.stringContaining("call suggest_issues") });
+  });
+
+  // The agent reads Linear for the list, so a run without the Linear tools gets no suggest_issues.
+  it("gives no suggest_issues to a run in a watch without an issue when it has no Linear tools", async () => {
+    const script: Script = async function* ({ tools }) {
+      expect(tools.tools.map((t) => t.name)).not.toContain("suggest_issues");
+      yield init("sdk-1");
+      yield result();
+    };
+    const loose = run({ id: "run7", watchId: "w7", issue: null });
+    for (const { runner, calls } of [setup(script), withLinear(script, false)]) {
+      expect(await runner.startRun(loose, { ...start, prompt: "Which issues next?" })).toBe("done");
+      const options = calls[0]!.options;
+      expect(options.mcpServers).not.toHaveProperty("linear");
+      expect(options.allowedTools).not.toContain("mcp__watchtower__suggest_issues");
+      expect(options.systemPrompt).toMatchObject({ append: expect.not.stringContaining("suggest_issues") });
+    }
   });
 
   it("goes on when a message cannot be posted", async () => {
@@ -786,6 +840,7 @@ describe("wakeups", () => {
       createdAt: "2026-10-23T10:00:00.000Z",
       doneAt: "2026-10-23T11:00:00.000Z",
       runs: [],
+      suggestions: [],
       messageWaits: false,
       latestRunUnstarted: false,
     }));

@@ -221,6 +221,38 @@ export const Wakeup = z.object({
 // session, its watch is done, or a later run of the watch exists. The message then waits for a run again.
 export const AckWakeup = z.object({ delivered: z.boolean().default(true) });
 
+// --- Suggestions -----------------------------------------------------------
+
+// The input of the watchtower tool suggest_issues.
+export const SuggestIssues = z.object({
+  items: z
+    .array(
+      z.object({
+        issue: IssueKey,
+        // Why the issue fits the ask of the user. One or two sentences.
+        summary: z.string().min(1).max(500),
+      }),
+    )
+    .min(1)
+    .max(50),
+});
+
+// A stored list, in the timeline of the watch at its createdAt.
+export const Suggestion = z.object({
+  id: Id,
+  watchId: Id,
+  runId: Id,
+  items: SuggestIssues.shape.items,
+  createdAt: Timestamp,
+});
+
+// The body of POST /watches/:id/suggestions. The run must be a run of the watch.
+export const CreateSuggestion = SuggestIssues.extend({
+  runId: Id,
+  // As in CreateQuestion.
+  toolCallId: z.string().min(1).optional(),
+});
+
 // --- Watches -----------------------------------------------------------------
 
 // A watch holds all the work on one topic or ticket: its chat, its runs and its extractions.
@@ -291,6 +323,8 @@ export const CreateWatch = z
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
   runs: z.array(Run),
+  // The issue lists of the agent. Oldest first.
+  suggestions: z.array(Suggestion),
   // True while a user message waits for the agent: no agent read it yet. Mark done waits for the reply.
   messageWaits: z.boolean(),
   // True when the latest run ended before its agent started: it has no Agent SDK session ID. No agent
@@ -652,6 +686,10 @@ export type RecordExtraction = z.input<typeof RecordExtraction>;
 export type FileExtraction = z.input<typeof FileExtraction>;
 export type LinkExtraction = z.input<typeof LinkExtraction>;
 export type FailExtraction = z.input<typeof FailExtraction>;
+export type SuggestIssues = z.input<typeof SuggestIssues>;
+export type Suggestion = z.infer<typeof Suggestion>;
+export type SuggestionItem = Suggestion["items"][number];
+export type CreateSuggestion = z.input<typeof CreateSuggestion>;
 export type SightingStatus = z.infer<typeof SightingStatus>;
 export type Sighting = z.infer<typeof Sighting>;
 export type SightingAction = z.infer<typeof SightingAction>;

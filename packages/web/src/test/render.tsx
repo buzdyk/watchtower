@@ -16,6 +16,7 @@ export function fakeClient(overrides: {
   getWatch?: WebClient["watches"]["get"];
   createWatch?: WebClient["watches"]["create"];
   doneWatch?: WebClient["watches"]["done"];
+  reopenWatch?: WebClient["watches"]["reopen"];
   messages?: WebClient["watches"]["messages"];
   addMessage?: WebClient["watches"]["addMessage"];
   extractions?: () => Promise<Extraction[]>;
@@ -29,12 +30,16 @@ export function fakeClient(overrides: {
   ofIssue?: WebClient["questions"]["list"];
   sightings?: () => Promise<Sighting[]>;
   decide?: WebClient["sightings"]["decide"];
+  // The synced issues.
+  issues?: WebClient["issues"]["list"];
   // The rows of the In progress page.
   inProgress?: WebClient["inProgress"]["list"];
   // The rows of the Done page.
   done?: WebClient["done"]["list"];
   // Defaults to a 404: the issue has no draft.
   getDraft?: WebClient["drafts"]["get"];
+  // The synced issues, for the titles next to the issue keys.
+  issues?: WebClient["issues"]["list"];
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -68,6 +73,9 @@ export function fakeClient(overrides: {
       done: vi.fn<WebClient["watches"]["done"]>(
         overrides.doneWatch ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
+      reopen: vi.fn<WebClient["watches"]["reopen"]>(
+        overrides.reopenWatch ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
       messages: vi.fn<WebClient["watches"]["messages"]>(overrides.messages ?? (() => Promise.resolve([]))),
       addMessage: vi.fn<WebClient["watches"]["addMessage"]>(
         overrides.addMessage ?? (() => Promise.reject(new Error("not stubbed"))),
@@ -87,6 +95,9 @@ export function fakeClient(overrides: {
         overrides.decide ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
     },
+    issues: {
+      list: vi.fn<WebClient["issues"]["list"]>(overrides.issues ?? (() => Promise.resolve([]))),
+    },
     inProgress: {
       list: vi.fn<WebClient["inProgress"]["list"]>(overrides.inProgress ?? (() => Promise.resolve([]))),
     },
@@ -97,6 +108,9 @@ export function fakeClient(overrides: {
       get: vi.fn<WebClient["drafts"]["get"]>(
         overrides.getDraft ?? (() => Promise.reject(new ApiRequestError(404, { error: "draft not found" }))),
       ),
+    },
+    issues: {
+      list: vi.fn<WebClient["issues"]["list"]>(overrides.issues ?? (() => Promise.resolve([]))),
     },
   } satisfies WebClient;
 }

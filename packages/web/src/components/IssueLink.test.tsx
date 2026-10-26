@@ -1,0 +1,196 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { act, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { extraction, inProgressWatch, issue, question, run, sighting, watch } from "../test/fixtures.ts";
+import { fakeClient, renderApp } from "../test/render.tsx";
+import { REFRESH_MS } from "../usePolling.ts";
+
+// Vitest gives an empty string for a CSS import, so the test reads the file.
+const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+// A done run is an event of the Events page.
+const done = (issue: string | null = "WT-12") => run({ issue, status: "done", updatedAt: "2026-10-20T12:00:00.000Z" });
+
+const synced = [issue({ key: "WT-12", title: "Store the runs" })];
+
+// The title shows right after the link of the key.
+function expectTitle(card: HTMLElement, key: string, title: string) {
+  const link = within(card).getByRole("link", { name: key });
+  expect(link).toHaveAttribute("href", `/issues/${key}`);
+  expect(link.nextElementSibling).toBe(within(card).getByText(title));
+}
+
+// No title: the time of the card comes right after the key.
+function expectNoTitle(key: HTMLElement) {
+  expect(key.nextElementSibling?.tagName).toBe("TIME");
+}
+
+// A card of the Events page shows "Store the runs" only through IssueLink. When it shows, the
+// titles are on the page.
+const anchor = () => screen.findByRole("article", { name: "WT-12 Run done." });
+async function titlesLanded() {
+  expect(await within(await anchor()).findByText("Store the runs")).toBeInTheDocument();
+}
+
+// Loads the titles on the Events page, then goes to the page through the main menu.
+async function openAfterTitles(client: ReturnType<typeof fakeClient>, link: string) {
+  const user = userEvent.setup();
+  renderApp(client, "/inbox/events");
+  await titlesLanded();
+  const menu = screen.getAllByRole("navigation", { name: "Main" })[0]!;
+  await user.click(within(menu).getByRole("link", { name: new RegExp(`^${link}`) }));
+}
+
+const answered = question({
+  status: "answered",
+  answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T11:00:00.000Z" },
+});
+
+describe("issue title next to the key", () => {
+  it("shows the title on the run and the question events of the Events page", async () => {
+    renderApp(
+      fakeClient({ runs: async () => [done()], all: async () => [question()], issues: async () => synced }),
+      "/inbox/events",
+    );
+    const cards = await screen.findAllByRole("article");
+    expect(cards).toHaveLength(2);
+    await screen.findAllByText("Store the runs");
+    for (const card of cards) expectTitle(card, "WT-12", "Store the runs");
+  });
+
+  it("shows the title on the run card and the question card of the watch chat", async () => {
+    renderApp(
+      fakeClient({
+        getWatch: async () => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, runs: [run()] }),
+        ofRun: async () => [question()],
+        issues: async () => synced,
+      }),
+      "/watches/w1",
+    );
+    const questionCard = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    const runCard = screen.getByRole("article", { name: "WT-12 scoping" });
+    await within(runCard).findByText("Store the runs");
+    expectTitle(runCard, "WT-12", "Store the runs");
+    expectTitle(questionCard, "WT-12", "Store the runs");
+  });
+
+  it("shows the title on a decision", async () => {
+    renderApp(fakeClient({ answered: async () => [answered], issues: async () => synced }), "/issues/WT-12");
+    const decision = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    await within(decision).findByText("Store the runs");
+    expectTitle(decision, "WT-12", "Store the runs");
+  });
+
+  // The extraction has the title "Retry the Linear sync".
+  async function extractionCard(issueTitle: string) {
+    const user = userEvent.setup();
+    renderApp(
+      fakeClient({
+        getWatch: async () => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, runs: [run()] }),
+        extractions: async () => [extraction({ status: "filed", issue: "WT-200" })],
+        issues: async () => [issue({ key: "WT-200", title: issueTitle }), ...synced],
+      }),
+      "/watches/w1",
+    );
+    // The run card shows "Store the runs" only through IssueLink.
+    await within(await screen.findByRole("article", { name: "WT-12 scoping" })).findByText("Store the runs");
+    await user.click(screen.getByRole("tab", { name: /^Extractions/ }));
+    return within(screen.getByRole("tabpanel", { name: /^Extractions/ })).getByRole("article");
+  }
+
+  it("shows the title of the issue of a filed extraction when the issue has a new title", async () => {
+    const card = await extractionCard("Retry the sync");
+    expectTitle(card, "WT-200", "Retry the sync");
+    expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toBeInTheDocument();
+  });
+
+  it("shows the title one time on a filed extraction when the issue has the same title", async () => {
+    const card = await extractionCard(" Retry the Linear sync ");
+    expect(within(card).getAllByText("Retry the Linear sync")).toHaveLength(1);
+    expect(within(card).getByRole("link", { name: "WT-200" }).nextElementSibling?.tagName).toBe("TIME");
+  });
+
+  it("shows only the key when the store has no row for the issue", async () => {
+    renderApp(fakeClient({ runs: async () => [done("WT-99"), done()], issues: async () => synced }), "/inbox/events");
+    await titlesLanded();
+    const card = screen.getByRole("article", { name: "WT-99 Run done." });
+    expectNoTitle(within(card).getByRole("link", { name: "WT-99" }));
+  });
+
+  it("shows No issue and no title for a run of a watch without an issue", async () => {
+    renderApp(fakeClient({ runs: async () => [done(null), done()], issues: async () => synced }), "/inbox/events");
+    await titlesLanded();
+    const card = screen.getByRole("article", { name: "No issue Run done." });
+    expectNoTitle(within(card).getByText("No issue"));
+  });
+
+  it("gives the title the rule that wraps a long word", async () => {
+    const long = "A".repeat(300);
+    renderApp(fakeClient({ runs: async () => [done()], issues: async () => [issue({ key: "WT-12", title: long })] }), "/inbox/events");
+    const title = await screen.findByText(long);
+    expect(title).toHaveClass("issue-title");
+    // jsdom does no layout: the rule of the class is what wraps a word longer than the card.
+    const rule = /\.issue-title\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(rule).toMatch(/min-width:\s*0/);
+    expect(css).toMatch(/\.card-meta\s*\{[^}]*flex-wrap:\s*wrap/);
+  });
+
+  it("shows the new title after the next poll when the title changes in Linear", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let title = "Store the runs";
+    renderApp(
+      fakeClient({ runs: async () => [done()], issues: async () => [issue({ key: "WT-12", title })] }),
+      "/inbox/events",
+    );
+    const card = await screen.findByRole("article");
+    await within(card).findByText("Store the runs");
+
+    title = "Store the runs in SQLite";
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expectTitle(card, "WT-12", "Store the runs in SQLite");
+    expect(within(card).queryByText("Store the runs")).not.toBeInTheDocument();
+  });
+
+  describe("on a card that shows the title itself", () => {
+    // The In progress watch is for WT-13, so its title is not the title of the anchor card.
+    const issues = async () => [
+      ...synced,
+      issue({ key: "WT-30", title: "Show the new issues in the inbox" }),
+      issue({ key: "WT-13", title: "Sync the issues" }),
+      issue({ key: "WT-40", title: "Show the done issues" }),
+    ];
+    const client = () =>
+      fakeClient({
+        runs: async () => [done()],
+        sightings: async () => [sighting()],
+        inProgress: async () => [inProgressWatch({ issue: "WT-13" })],
+        done: async () => [{ kind: "issue", issue: { ...issue(), prs: [] } }],
+        issues,
+      });
+
+    it("shows the title one time on a sighting", async () => {
+      await openAfterTitles(client(), "Routing");
+      const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+      expect(within(card).getAllByText("Show the new issues in the inbox")).toHaveLength(1);
+    });
+
+    it("shows the title one time on an In progress watch", async () => {
+      await openAfterTitles(client(), "In progress");
+      const card = await screen.findByRole("article", { name: "WT-13 watch" });
+      expect(within(card).getAllByText("Sync the issues")).toHaveLength(1);
+    });
+
+    it("shows the title one time on a closed issue of the Done page", async () => {
+      await openAfterTitles(client(), "Done");
+      const card = await screen.findByRole("article", { name: "WT-40" });
+      expect(within(card).getAllByText("Show the done issues")).toHaveLength(1);
+    });
+  });
+});
