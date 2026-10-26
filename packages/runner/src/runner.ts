@@ -24,6 +24,7 @@ import type { JevPort } from "./jev.ts";
 import { HAND_BACK } from "./issue-tools.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
+import { changedSection, PublishError, publishDraft, readEpic } from "./publish.ts";
 import {
   chatReplyPrompt,
   handoffPrompt,
@@ -381,16 +382,22 @@ export function createRunner({
     // again. A waiting run can have an answer whose wakeup is not done yet. A running run can have an
     // open question: the runner can stop after the status update and before the ack.
     // The runner can also stop in such a chat turn: the restart turn then leaves the run waiting too.
-    const keepWaiting =
-      (wakeup.reason === "chat-reply" || wakeup.reason === "runner-restarted") &&
-      (r.status === "waiting" || (await client.questions.list({ runId: r.id, status: "open" })).length > 0);
+    // A scoping run on an issue waits for the publish of its draft, not for an answer (WT-77): its turn
+    // leaves it waiting anyway.
+    const draftRun = r.kind === "scoping" && r.issue !== null;
+    const chatOrRestart = wakeup.reason === "chat-reply" || wakeup.reason === "runner-restarted";
+    const asked = chatOrRestart && (await client.questions.list({ runId: r.id, status: "open" })).length > 0;
+    const keepWaiting = chatOrRestart && (r.status === "waiting" || asked);
+    // A waiting run without an open question waits for an answer whose wakeup is not done yet, or for the
+    // publish of its draft.
+    const questionOpen = asked || (keepWaiting && !draftRun);
     let prompt: string;
     if (wakeup.reason === "chat-reply") {
       const text = (await client.watches.messages(r.watchId)).find((m) => m.id === wakeup.refId)?.text;
       if (text === undefined) throw new Error(`No message ${wakeup.refId} in watch ${r.watchId}.`);
-      prompt = chatReplyPrompt(text, keepWaiting);
+      prompt = chatReplyPrompt(text, questionOpen);
     } else {
-      prompt = await resumePrompt(client, wakeup, keepWaiting);
+      prompt = await resumePrompt(client, wakeup, questionOpen);
     }
     // The run runs again for the turn, so the page shows the agent at work. 409 when the watch is done or
     // another run of it is active: the run stays as it is, and the agent does not resume.
@@ -420,6 +427,7 @@ export function createRunner({
       }
     }
     blocked.delete(wakeup.id);
+    if (wakeup.reason === "chat-reply" && draftRun) prompt = await withChangedIssues(r.issue!, r.id, prompt);
     // A chat turn on a failed implementation run that opens no PR and does not hand back leaves the run
     // failed, with its earlier error.
     const failed = wakeup.reason === "chat-reply" && r.status === "failed" ? { error: r.error } : undefined;
@@ -430,6 +438,51 @@ export function createRunner({
       if (wakeup.reason === "question-answered") await logAnswer(wakeup.refId);
     };
     return run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, wakeup.reason === "chat-reply", failed);
+  }
+
+  // A publish found issues that changed in Linear. The runner reads the epic again, opens the draft with
+  // the new members, which clears the failure, and gives the agent the changed issues before the message.
+  // When that fails, the agent gets the message only, and the next publish finds the changes again.
+  async function withChangedIssues(root: string, runId: string, prompt: string): Promise<string> {
+    try {
+      const draft = await client.drafts.get(root).catch((err) => {
+        if (err instanceof ApiRequestError && err.status === 404) return null;
+        throw err;
+      });
+      const changed = draft?.publishFailure?.changed ?? [];
+      if (!draft || draft.runId !== runId || changed.length === 0) return prompt;
+      const epic = await readEpic(linear, root);
+      await client.drafts.open(root, { runId, members: epic.map((i) => ({ key: i.key, updatedAt: i.updatedAt })) });
+      const keys = new Set(epic.map((i) => i.key));
+      const left = changed.filter((key) => !keys.has(key));
+      return [...changedSection(epic.filter((i) => changed.includes(i.key)), left), prompt].join("\n");
+    } catch (err) {
+      log(`read the changed issues of ${root}: ${err}`);
+      return prompt;
+    }
+  }
+
+  // Publishes the draft of a scoping-complete wakeup to Linear, with no model call (WT-77). On success the
+  // run is done. When a step fails or an issue changed in Linear, the API stores why and acks the wakeup:
+  // the run stays waiting, and a new click goes on from that step. When that report fails, the wakeup
+  // stays pending, and the next poll goes on from the step.
+  async function publish(wakeup: Wakeup): Promise<Outcome> {
+    try {
+      await publishDraft(client, linear, wakeup);
+      return "done";
+    } catch (err) {
+      if (!(err instanceof PublishError)) {
+        // The draft is gone: no publish can end the wakeup.
+        if (err instanceof ApiRequestError && err.status === 404) await client.wakeups.ack(wakeup.id);
+        throw err;
+      }
+      const error = brief(masked(err.message, env), "The publish failed with no error text.");
+      log(`publish ${wakeup.refId}: ${err.step}${err.ref ? ` ${err.ref}` : ""}: ${error}`);
+      const failure = { step: err.step, ref: err.ref, error, changed: err.changed };
+      const draft = await client.drafts.get(wakeup.refId);
+      await client.drafts.failPublish(wakeup.refId, { runId: draft.runId, wakeupId: wakeup.id, failure });
+      return "waiting";
+    }
   }
 
   async function logAnswer(questionId: string): Promise<void> {
@@ -661,11 +714,14 @@ export function createRunner({
     // An implementation run ends with a PR or a hand back. An earlier turn can have opened the PR.
     if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, chat);
     if (error && !tools.handedBack()) return { outcome: "failed", error, asked: false };
-    // The issue stays in Scoping. The publish writes the draft to Linear (WT-77).
+    // The issue stays in Scoping, and the run waits for the user to publish the draft (WT-77). The publish
+    // ends the run done. A turn after the publish leaves the run done.
     if (scoping && r.issue) {
-      await client.drafts
-        .complete(r.issue, { runId: r.id })
-        .catch((err) => log(`complete draft ${r.issue}: ${err}`));
+      const draft = await client.drafts.get(r.issue).catch((err) => {
+        log(`read draft ${r.issue}: ${err}`);
+        return null;
+      });
+      if (!draft?.completedAt) return { outcome: "waiting", error: null, asked: false };
     }
     return { outcome: "done", error: null, asked: false };
   }
@@ -721,6 +777,12 @@ export function createRunner({
     // turn then resumes a run that has no work to continue.
     const restarted = (w: Wakeup) => w.reason === "runner-restarted";
     for (const wakeup of [...pending.filter(restarted), ...pending.filter((w) => !restarted(w))]) {
+      if (wakeup.reason === "scoping-complete") {
+        // No agent turn and no publish of the run at the same time.
+        if (active.has(wakeup.runId)) continue;
+        exclusive(wakeup.runId, () => publish(wakeup)).catch((err) => log(`publish ${wakeup.refId}: ${err}`));
+        continue;
+      }
       if (wakeup.reason === "file-extraction") {
         if (filing.has(wakeup.id)) continue;
         const task = fileExtraction(wakeup)
@@ -886,9 +948,9 @@ const BRIEF_MAX = 500;
 // The first line of the text that is not blank, with a maximum of BRIEF_MAX characters. A 5xx page
 // from a proxy can put a long HTML body into the error. The card and the status element show the
 // error, so it stays short.
-function brief(text: string): string {
+function brief(text: string, empty = "The filing failed with no error text."): string {
   const line = text.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
-  if (line === "") return "The filing failed with no error text.";
+  if (line === "") return empty;
   return line.length > BRIEF_MAX ? `${line.slice(0, BRIEF_MAX - 1)}…` : line;
 }
 

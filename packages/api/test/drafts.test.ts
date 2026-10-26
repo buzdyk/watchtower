@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { agentRun, setup } from "./helpers.ts";
+import type { PublishFailure } from "@watchtower/contract";
+import { agentRun, questionInput, setup } from "./helpers.ts";
 
 const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
 const members = [
@@ -20,7 +21,13 @@ async function opened() {
     await t.client.runs.update(run.id, { status: "done" });
     return agentRun(t.client, "WT-1");
   };
-  return { ...t, run, draft, save, later };
+  // The publish of the user, then the runner ends it with step 5.
+  const publish = async (runId = run.id) => {
+    await t.client.drafts.complete("WT-1");
+    const [wakeup] = await t.client.wakeups.pending();
+    return t.client.drafts.published("WT-1", { runId, wakeupId: wakeup!.id });
+  };
+  return { ...t, run, draft, save, later, publish };
 }
 
 describe("drafts", () => {
@@ -31,9 +38,9 @@ describe("drafts", () => {
   });
 
   it("reopens a draft of an earlier run: new run and members, docs kept, completedAt cleared", async () => {
-    const { client, run, save, later } = await opened();
+    const { client, save, later, publish } = await opened();
     await save({ ref: "WT-2", action: "update" });
-    await client.drafts.complete("WT-1", { runId: run.id });
+    expect((await publish()).completedAt).not.toBeNull();
     const next = await later();
     const reopened = await client.drafts.open("WT-1", { runId: next.id, members: members.slice(0, 2) });
     expect(reopened).toMatchObject({ runId: next.id, members: members.slice(0, 2), completedAt: null });
@@ -84,11 +91,14 @@ describe("drafts", () => {
     expect((await call("DELETE", "/drafts/WT-9/docs/new-a", { runId: run.id })).status).toBe(404);
   });
 
-  it("returns 409 for PUT, DELETE and complete with a runId that is not the draft's", async () => {
+  it("returns 409 for PUT, DELETE and the publish steps with a runId that is not the draft's", async () => {
     const { call, save } = await opened();
+    await save({ ref: "WT-2", action: "update" });
     expect((await save({ ref: "WT-2", action: "update" }, "t1", "other")).status).toBe(409);
     expect((await call("DELETE", "/drafts/WT-1/docs/new-a", { runId: "other" })).status).toBe(409);
-    expect((await call("POST", "/drafts/WT-1/complete", { runId: "other" })).status).toBe(409);
+    const mark = { runId: "other", step: "write" };
+    expect((await call("POST", "/drafts/WT-1/docs/WT-2/publish", mark)).status).toBe(409);
+    expect((await call("POST", "/drafts/WT-1/publish/done", { runId: "other", wakeupId: "w" })).status).toBe(409);
   });
 
   it("returns 409 for the run that a reopen took the draft from", async () => {
@@ -96,7 +106,7 @@ describe("drafts", () => {
     const next = await later();
     await client.drafts.open("WT-1", { runId: next.id, members });
     expect((await save({ ref: "WT-2", action: "update" }, "t1", run.id)).status).toBe(409);
-    expect((await call("POST", "/drafts/WT-1/complete", { runId: run.id })).status).toBe(409);
+    expect((await call("POST", "/drafts/WT-1/publish/done", { runId: run.id, wakeupId: "w" })).status).toBe(409);
     expect((await save({ ref: "WT-2", action: "update" }, "t1", next.id)).status).toBe(200);
   });
 
@@ -113,6 +123,8 @@ describe("drafts", () => {
         blockedBy: [],
         problems: [],
         linearKey: null,
+        writtenAt: null,
+        relatedAt: null,
         publishedAt: null,
         previous: null,
         linearUpdatedAt: members[1]!.updatedAt,
@@ -212,15 +224,118 @@ describe("drafts", () => {
     expect(res.body.issues[0].message).toBe("new-a blocks WT-2");
   });
 
-  it("completes the draft", async () => {
-    const { client, run } = await opened();
-    const draft = await client.drafts.complete("WT-1", { runId: run.id });
-    expect(draft.completedAt).not.toBeNull();
-  });
 
   it("returns 404 for an open with an unknown run", async () => {
     const { call } = setup();
     const res = await call("POST", "/drafts/WT-1", { runId: "missing", members });
     expect(res).toEqual({ status: 404, body: { error: "run not found" } });
+  });
+});
+
+// POST /drafts/{root}/complete: the user publishes the draft. The runner does the steps (WT-77).
+describe("draft publish", () => {
+  it("returns 202 and makes a scoping-complete wakeup for the run of the draft", async () => {
+    const { call, client, run, save } = await opened();
+    await save({ ref: "WT-2", action: "update" });
+    const res = await call("POST", "/drafts/WT-1/complete");
+    expect(res.status).toBe(202);
+    expect(res.body).toMatchObject({ root: "WT-1", publishing: true, completedAt: null, publishFailure: null });
+    expect(await client.wakeups.pending()).toMatchObject([{ reason: "scoping-complete", runId: run.id, refId: "WT-1" }]);
+    expect((await client.drafts.get("WT-1")).publishing).toBe(true);
+  });
+
+  it("returns 409 with the refs and their problems when a doc has problems", async () => {
+    const { call, client, save } = await opened();
+    await save({ ref: "WT-2", action: "update" });
+    await save({ ref: "new-a", action: "create", markdown: "## What\nOnly this." });
+    const res = await call("POST", "/drafts/WT-1/complete");
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("fix the problems of new-a");
+    expect(res.body.issues.length).toBeGreaterThan(0);
+    expect(res.body.issues.every((i: { path: string }) => i.path === "new-a")).toBe(true);
+    expect(await client.wakeups.pending()).toEqual([]);
+  });
+
+  it("returns 409 while a question of the issue is open", async () => {
+    const { call, client, run, save } = await opened();
+    await save({ ref: "WT-2", action: "update" });
+    await client.questions.create(questionInput(run.id));
+    const res = await call("POST", "/drafts/WT-1/complete");
+    expect(res).toEqual({ status: 409, body: { error: "answer the open questions of WT-1 first" } });
+    expect(await client.wakeups.pending()).toEqual([]);
+  });
+
+  it("returns 404 for a root without a draft", async () => {
+    const { call } = await opened();
+    expect(await call("POST", "/drafts/WT-9/complete")).toEqual({ status: 404, body: { error: "draft not found" } });
+  });
+
+  it("returns 409 when completedAt is set", async () => {
+    const { call, publish } = await opened();
+    await publish();
+    const res = await call("POST", "/drafts/WT-1/complete");
+    expect(res).toEqual({ status: 409, body: { error: "the draft is published: Linear holds the epic" } });
+  });
+
+  it("returns 409 while a publish waits for the runner", async () => {
+    const { call } = await opened();
+    expect((await call("POST", "/drafts/WT-1/complete")).status).toBe(202);
+    expect((await call("POST", "/drafts/WT-1/complete")).status).toBe(409);
+  });
+
+  it("stores the result of each step on the doc", async () => {
+    const { client, run, save } = await opened();
+    await save({ ref: "new-a", action: "create" });
+    await client.drafts.markDoc("WT-1", "new-a", { runId: run.id, step: "create", linearKey: "WT-40" });
+    for (const step of ["write", "relate", "move"] as const) {
+      await client.drafts.markDoc("WT-1", "new-a", { runId: run.id, step });
+    }
+    const [doc] = (await client.drafts.get("WT-1")).docs;
+    expect(doc).toMatchObject({ linearKey: "WT-40" });
+    expect([doc!.writtenAt, doc!.relatedAt, doc!.publishedAt].every((t) => t !== null)).toBe(true);
+  });
+
+  it("returns 400 for a create step without linearKey, and 404 for a ref that is not in the draft", async () => {
+    const { call, run, save } = await opened();
+    await save({ ref: "new-a", action: "create" });
+    expect((await call("POST", "/drafts/WT-1/docs/new-a/publish", { runId: run.id, step: "create" })).status).toBe(400);
+    const res = await call("POST", "/drafts/WT-1/docs/new-b/publish", { runId: run.id, step: "write" });
+    expect(res.status).toBe(404);
+  });
+
+  it("clears the written, related and published steps on a save, and keeps the created issue", async () => {
+    const { client, run, save } = await opened();
+    await save({ ref: "new-a", action: "create" });
+    await client.drafts.markDoc("WT-1", "new-a", { runId: run.id, step: "create", linearKey: "WT-40" });
+    await client.drafts.markDoc("WT-1", "new-a", { runId: run.id, step: "write" });
+    await client.drafts.markDoc("WT-1", "new-a", { runId: run.id, step: "move" });
+    await save({ ref: "new-a", action: "create", title: "Another title" });
+    const [doc] = (await client.drafts.get("WT-1")).docs;
+    expect(doc).toMatchObject({ linearKey: "WT-40", writtenAt: null, relatedAt: null, publishedAt: null });
+  });
+
+  it("stores a failure and acks the wakeup; a new click clears it, and a reopen clears it", async () => {
+    const { call, client, run } = await opened();
+    await client.drafts.complete("WT-1");
+    const [wakeup] = await client.wakeups.pending();
+    const failure: PublishFailure = { step: "relate", ref: "WT-2", error: "Linear is down", changed: [] };
+    const failed = await client.drafts.failPublish("WT-1", { runId: run.id, wakeupId: wakeup!.id, failure });
+    expect(failed).toMatchObject({ publishing: false, publishFailure: failure, completedAt: null });
+    expect(await client.wakeups.pending()).toEqual([]);
+    // The wakeup is acked: a second report gets 409.
+    const again = await call("POST", "/drafts/WT-1/publish/fail", { runId: run.id, wakeupId: wakeup!.id, failure });
+    expect(again.status).toBe(409);
+    expect((await client.drafts.complete("WT-1")).publishFailure).toBeNull();
+    const [next] = await client.wakeups.pending();
+    await client.drafts.failPublish("WT-1", { runId: run.id, wakeupId: next!.id, failure });
+    expect((await client.drafts.open("WT-1", { runId: run.id, members })).publishFailure).toBeNull();
+  });
+
+  it("sets completedAt and acks the wakeup at step 5", async () => {
+    const { client, publish } = await opened();
+    const done = await publish();
+    expect(done).toMatchObject({ publishing: false, publishFailure: null });
+    expect(done.completedAt).not.toBeNull();
+    expect(await client.wakeups.pending()).toEqual([]);
   });
 });

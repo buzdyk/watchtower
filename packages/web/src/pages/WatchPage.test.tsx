@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useNavigate } from "react-router";
-import { ApiRequestError } from "@watchtower/contract";
+import { ApiRequestError, type ScopingDraft } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
@@ -887,6 +887,121 @@ describe("watch draft", () => {
       expect(within(region).getByRole("heading", { level: 2 }).id).toBe(region.getAttribute("aria-labelledby"));
       expect(within(region).queryByRole("list", { name })).toBeNull();
     }
+  });
+
+  // The draft without the problems of new-retry.
+  const ready = draft({
+    ...epic,
+    docs: epic.docs.map((d) => ({ ...d, problems: [] })),
+  });
+  const publishButton = async () =>
+    within(screen.getByRole("tabpanel", { name: "Draft" })).findByRole("button", { name: /Scoping complete|Publishing/ });
+
+  it("sums up the publish: the counts of updated, created and canceled docs", async () => {
+    const user = userEvent.setup();
+    drafted({
+      getDraft: async () =>
+        draft({ ...ready, docs: [...ready.docs, draftDoc({ ref: "WT-14", title: "Another" })] }),
+    });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const button = await publishButton();
+    expect(button).toHaveAccessibleDescription(
+      "Scoping complete publishes the epic to Linear: 2 updated, 1 created, 1 canceled. Then Linear holds the epic.",
+    );
+  });
+
+  it("disables Scoping complete with the reasons while a doc has problems or a question is open", async () => {
+    const user = userEvent.setup();
+    const client = drafted({ getDraft: async () => epic, ofIssue: async () => [question()] });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const button = await publishButton();
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(
+      expect.stringContaining("Scoping complete waits: fix the problems of new-retry; answer 1 open question."),
+    );
+    await user.click(button);
+    expect(client.drafts.complete).not.toHaveBeenCalled();
+  });
+
+  it("disables Scoping complete with one reason: a question is open", async () => {
+    const user = userEvent.setup();
+    drafted({ getDraft: async () => ready, ofIssue: async () => [question(), question({ id: "q2" })] });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const button = await publishButton();
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(expect.stringContaining("Scoping complete waits: answer 2 open questions."));
+  });
+
+  it("publishes the draft on a click of the enabled button, then shows that the runner publishes", async () => {
+    const user = userEvent.setup();
+    const client = drafted({
+      getDraft: async () => ready,
+      ofIssue: async () => [],
+      completeDraft: async () => ({ ...ready, publishing: true }),
+    });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const button = await publishButton();
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAccessibleDescription(expect.stringContaining("waits"));
+    await user.click(button);
+    expect(client.drafts.complete).toHaveBeenCalledWith("WT-12");
+    expect(await publishButton()).toHaveTextContent("Publishing…");
+    expect(await publishButton()).toBeDisabled();
+    expect(within(screen.getByRole("tabpanel", { name: "Draft" })).getByText("The runner publishes the epic to Linear.")).toHaveAttribute("role", "status");
+  });
+
+  it("shows the error of a refused publish with the refs and their problems", async () => {
+    const user = userEvent.setup();
+    drafted({
+      getDraft: async () => ready,
+      ofIssue: async () => [],
+      completeDraft: () =>
+        Promise.reject(
+          new ApiRequestError(409, {
+            error: "fix the problems of WT-12",
+            issues: [{ path: "WT-12", message: "The spec has no Done when section." }],
+          }),
+        ),
+    });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    await user.click(await publishButton());
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not publish the draft: fix the problems of WT-12. WT-12: The spec has no Done when section.",
+    );
+  });
+
+  it("shows the issues that changed in Linear, and the step and the error of a failed publish", async () => {
+    const user = userEvent.setup();
+    let failure: ScopingDraft["publishFailure"] = { step: "check", ref: null, error: "x", changed: ["WT-13", "WT-14"] };
+    drafted({ getDraft: async () => draft({ ...ready, publishFailure: failure }), ofIssue: async () => [] });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const panel = screen.getByRole("tabpanel", { name: "Draft" });
+    expect(
+      await within(panel).findByText(
+        "The publish wrote nothing: WT-13 and WT-14 changed in Linear after the run read the epic. The agent reads the changes with your next message.",
+      ),
+    ).toBeVisible();
+
+    cleanup();
+    failure = { step: "check", ref: null, error: "WT-12 has an open question.", changed: [] };
+    drafted({ getDraft: async () => draft({ ...ready, publishFailure: failure }), ofIssue: async () => [] });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    expect(
+      await within(screen.getByRole("tabpanel", { name: "Draft" })).findByText(
+        "The publish wrote nothing: WT-12 has an open question.",
+      ),
+    ).toBeVisible();
+
+    cleanup();
+    failure = { step: "relate", ref: "new-retry", error: "Linear is down.", changed: [] };
+    drafted({ getDraft: async () => draft({ ...ready, publishFailure: failure }), ofIssue: async () => [] });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    expect(
+      await within(screen.getByRole("tabpanel", { name: "Draft" })).findByText(
+        "The publish stopped at step 3, set the blockers of new-retry: Linear is down. Scoping complete goes on from that step.",
+      ),
+    ).toBeVisible();
+    expect(await publishButton()).toBeEnabled();
   });
 
   it("says scoping done when the draft is complete", async () => {

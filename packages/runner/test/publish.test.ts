@@ -1,0 +1,308 @@
+import type { DraftDoc, MarkDraftDoc, ScopingDraft } from "@watchtower/contract";
+import { describe, expect, it } from "vitest";
+import type { LinearIssue } from "../src/linear.ts";
+import { changedIssues, publishId } from "../src/publish.ts";
+import { createRunner } from "../src/runner.ts";
+import {
+  draft,
+  draftDoc,
+  fakeClient,
+  fakeGitHub,
+  fakeLinear,
+  fakeQuery,
+  fakeWorktrees,
+  init,
+  issue,
+  message,
+  question,
+  result,
+  run,
+  wakeup,
+} from "./fakes.ts";
+
+const read = "2026-10-22T09:00:00.000Z";
+const later = "2026-10-23T09:00:00.000Z";
+const spec = "## What\nStore the runs.";
+
+// The epic WT-12 with the children WT-13 and WT-14, as the run read it.
+const epic = () => [issue({ key: "WT-12", status: "Scoping" }), issue({ key: "WT-13" }), issue({ key: "WT-14" })];
+
+// The draft: WT-12 updated, WT-13 canceled, new-a created and blocked by WT-14, WT-14 has no doc.
+function drafted(over: Partial<ScopingDraft> = {}): ScopingDraft {
+  return draft({
+    members: epic().map((i) => ({ key: i.key, updatedAt: read })),
+    docs: [
+      draftDoc({ ref: "WT-12", markdown: spec }),
+      draftDoc({ ref: "WT-13", action: "cancel", title: "Old", markdown: "", linearUpdatedAt: read }),
+      draftDoc({ ref: "new-a", action: "create", title: "Retry", markdown: spec, blockedBy: ["WT-14"], linearUpdatedAt: null }),
+    ],
+    ...over,
+  });
+}
+
+const STEP_COLUMN = { create: "linearKey", write: "writtenAt", relate: "relatedAt", move: "publishedAt" } as const;
+
+// A runner with a draft store and a Linear that keep their state, as the API and Linear would.
+function setup(start: ScopingDraft = drafted()) {
+  const { fake, client } = fakeClient();
+  const linear = fakeLinear();
+  const { query, toolset, calls } = fakeQuery(async function* () {
+    yield init("sdk-1");
+    yield result();
+  });
+  const logs: string[] = [];
+  const state = { draft: structuredClone(start), pending: [wakeup({ id: "w1", reason: "scoping-complete", refId: "WT-12" })] };
+  // Linear: the issues of the epic. A write changes updatedAt, as in Linear.
+  const issues = new Map<string, LinearIssue>(epic().map((i) => [i.key, { ...i, updatedAt: read }]));
+  const touch = (key: string) => {
+    const found = issues.get(key);
+    if (found) issues.set(key, { ...found, updatedAt: new Date(Date.parse(later) + issues.size).toISOString() });
+  };
+  linear.getIssue.mockImplementation(async (key) => issues.get(key)!);
+  linear.children.mockImplementation(async () => [...issues.values()].filter((i) => i.key !== "WT-12"));
+  linear.setDescription.mockImplementation(async (key) => touch(key));
+  linear.setStatus.mockImplementation(async (key) => touch(key));
+  linear.setBlockedBy.mockImplementation(async (key) => touch(key));
+  linear.createIssue.mockImplementation(async (input) => {
+    if (!linear.created.has(input.id)) {
+      const key = `WT-${200 + linear.created.size}`;
+      linear.created.set(input.id, key);
+      issues.set(key, issue({ key, title: input.title, description: input.description, updatedAt: later }));
+    }
+    return linear.created.get(input.id)!;
+  });
+
+  fake.wakeups.pending.mockImplementation(async () => state.pending);
+  fake.wakeups.ack.mockImplementation(async (id: string) => {
+    state.pending = state.pending.filter((w) => w.id !== id);
+    return wakeup({ id });
+  });
+  fake.runs.get.mockResolvedValue(run({ kind: "scoping", status: "waiting", sdkSessionId: "sdk-1" }));
+  fake.drafts.get.mockImplementation(async () => structuredClone(state.draft));
+  fake.drafts.markDoc.mockImplementation(async (_root: string, ref: string, input: MarkDraftDoc) => {
+    const doc = state.draft.docs.find((d) => d.ref === ref)!;
+    (doc as Record<keyof DraftDoc, unknown>)[STEP_COLUMN[input.step]] = input.linearKey ?? later;
+    return structuredClone(state.draft);
+  });
+  fake.drafts.failPublish.mockImplementation(async (_root, input) => {
+    state.pending = state.pending.filter((w) => w.id !== input.wakeupId);
+    state.draft.publishFailure = input.failure;
+    return structuredClone(state.draft);
+  });
+  fake.drafts.published.mockImplementation(async (_root, input) => {
+    state.pending = state.pending.filter((w) => w.id !== input.wakeupId);
+    state.draft.completedAt = later;
+    state.draft.publishFailure = null;
+    return structuredClone(state.draft);
+  });
+  fake.drafts.open.mockImplementation(async (_root, input) => {
+    state.draft.members = input.members;
+    state.draft.publishFailure = null;
+    return structuredClone(state.draft);
+  });
+  const runner = createRunner({
+    client,
+    query,
+    toolset,
+    linear,
+    github: fakeGitHub(),
+    worktrees: fakeWorktrees(),
+    log: (line) => logs.push(line),
+  });
+  // The user clicks "Scoping complete" again.
+  const click = (id: string) => {
+    state.draft.publishFailure = null;
+    state.pending = [wakeup({ id, reason: "scoping-complete", refId: "WT-12" })];
+  };
+  const publish = async () => {
+    await runner.poll();
+    await runner.idle();
+  };
+  return { fake, linear, calls, logs, state, issues, runner, click, publish };
+}
+
+describe("publish of a draft", () => {
+  it("creates, writes, relates and moves each doc in order, then ends the run done, with no model call", async () => {
+    const { fake, linear, calls, state, publish } = setup();
+    await publish();
+    expect(calls).toHaveLength(0);
+    expect(linear.createIssue).toHaveBeenCalledTimes(1);
+    expect(linear.createIssue).toHaveBeenCalledWith({
+      id: publishId("WT-12", "new-a", "run1"),
+      team: "WT",
+      title: "Retry",
+      description: spec,
+      status: "Backlog",
+      parent: "WT-12",
+    });
+    // The create wrote the spec of new-a, and a cancel has no spec.
+    expect(linear.setDescription.mock.calls).toEqual([["WT-12", spec, undefined]]);
+    expect(linear.setBlockedBy.mock.calls).toEqual([["WT-200", ["WT-14"]]]);
+    expect(linear.setStatus.mock.calls).toEqual([
+      ["WT-12", "Todo"],
+      ["WT-13", "Canceled"],
+      ["WT-200", "Todo"],
+    ]);
+    expect(state.draft.docs.find((d) => d.ref === "new-a")?.linearKey).toBe("WT-200");
+    expect(state.draft.docs.every((d) => d.publishedAt !== null)).toBe(true);
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", error: null });
+    expect(fake.drafts.published).toHaveBeenCalledWith("WT-12", { runId: "run1", wakeupId: "w1" });
+    expect(state.draft.completedAt).not.toBeNull();
+    expect(state.pending).toEqual([]);
+  });
+
+  it("moves the root to Todo when it has no doc", async () => {
+    const { linear, publish } = setup(drafted({ docs: [draftDoc({ ref: "WT-14" })] }));
+    await publish();
+    expect(linear.setStatus.mock.calls).toEqual([
+      ["WT-14", "Todo"],
+      ["WT-12", "Todo"],
+    ]);
+  });
+
+  it("goes on from step 3 after a failure there: no second issue, each description written once", async () => {
+    const { fake, linear, state, click, publish } = setup();
+    linear.setBlockedBy.mockRejectedValueOnce(new Error("Linear could not make WT-14 block WT-200: HTTP 503"));
+    await publish();
+    expect(state.draft.publishFailure).toEqual({
+      step: "relate",
+      ref: "new-a",
+      error: "Linear could not make WT-14 block WT-200: HTTP 503",
+      changed: [],
+    });
+    expect(state.pending).toEqual([]);
+    expect(state.draft.completedAt).toBeNull();
+    // The run stays waiting.
+    expect(fake.runs.update).not.toHaveBeenCalled();
+    expect(linear.setStatus).not.toHaveBeenCalled();
+
+    click("w2");
+    await publish();
+    // The publish wrote WT-12 and new-a, so their new updatedAt is not a change of someone else.
+    expect(state.draft.publishFailure).toBeNull();
+    expect(linear.createIssue).toHaveBeenCalledTimes(1);
+    expect(linear.setDescription).toHaveBeenCalledTimes(1);
+    expect(linear.setBlockedBy).toHaveBeenCalledTimes(2);
+    expect(state.draft.completedAt).not.toBeNull();
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", error: null });
+  });
+
+  it("writes nothing when an issue changed in Linear after the run read it", async () => {
+    const { fake, linear, state, issues, publish } = setup();
+    issues.set("WT-13", { ...issues.get("WT-13")!, updatedAt: later });
+    await publish();
+    expect(state.draft.publishFailure).toEqual({
+      step: "check",
+      ref: null,
+      error: "WT-13 changed in Linear after the run read the epic.",
+      changed: ["WT-13"],
+    });
+    expect(linear.createIssue).not.toHaveBeenCalled();
+    expect(linear.setDescription).not.toHaveBeenCalled();
+    expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(fake.runs.update).not.toHaveBeenCalled();
+    expect(state.pending).toEqual([]);
+  });
+
+  it("writes nothing when a turn after the click saved a doc with problems or asked a question", async () => {
+    const problems = setup(drafted({ docs: [draftDoc({ ref: "WT-12", problems: ["The spec has no Scope."] })] }));
+    await problems.publish();
+    expect(problems.state.draft.publishFailure).toMatchObject({ step: "check", error: "WT-12 has problems." });
+    expect(problems.linear.setStatus).not.toHaveBeenCalled();
+
+    const asked = setup();
+    asked.fake.questions.list.mockResolvedValue([question({ status: "open", answer: null })]);
+    await asked.publish();
+    expect(asked.state.draft.publishFailure).toMatchObject({ step: "check", error: "WT-12 has an open question." });
+    expect(asked.linear.createIssue).not.toHaveBeenCalled();
+  });
+
+  it("counts a child that came into the epic in Linear as a change", async () => {
+    const { state, issues, publish } = setup();
+    issues.set("WT-15", issue({ key: "WT-15", updatedAt: read }));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "check", changed: ["WT-15"] });
+  });
+
+  it("gives the changed issues to the agent with the next user message, with the members read again", async () => {
+    const { fake, state, issues, calls, click, publish } = setup();
+    issues.set("WT-13", { ...issues.get("WT-13")!, title: "Old, now with a new scope", updatedAt: later });
+    await publish();
+    expect(state.draft.publishFailure?.changed).toEqual(["WT-13"]);
+
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Look at WT-13 again." })]);
+    state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
+    await publish();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.prompt).toContain("these issues changed in Linear after you read the epic");
+    expect(calls[0]!.prompt).toContain("Issue: WT-13 Old, now with a new scope");
+    expect(calls[0]!.prompt).toContain("Look at WT-13 again.");
+    expect(fake.drafts.open).toHaveBeenCalledWith("WT-12", {
+      runId: "run1",
+      members: [
+        { key: "WT-12", updatedAt: read },
+        { key: "WT-13", updatedAt: later },
+        { key: "WT-14", updatedAt: read },
+      ],
+    });
+    // The draft is not published, so the run waits again.
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+
+    // The members are new: the next publish finds no change.
+    click("w3");
+    await publish();
+    expect(state.draft.completedAt).not.toBeNull();
+  });
+
+  it("waits while a turn of the run is active", async () => {
+    const { fake, linear, state, runner } = setup();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.runs.update.mockImplementationOnce(async () => {
+      await gate;
+      return run();
+    });
+    const publishWakeup = state.pending[0]!;
+    state.pending = [wakeup({ id: "w0", reason: "chat-reply", refId: "m1" })];
+    await runner.poll();
+    state.pending = [publishWakeup];
+    await runner.poll();
+    expect(linear.getIssue).not.toHaveBeenCalled();
+    release();
+    await runner.idle();
+    await runner.poll();
+    await runner.idle();
+    expect(state.draft.completedAt).not.toBeNull();
+  });
+});
+
+describe("changedIssues", () => {
+  it("takes the later of the member and the doc as the baseline", () => {
+    const d = drafted({
+      members: [
+        { key: "WT-12", updatedAt: later },
+        { key: "WT-13", updatedAt: read },
+      ],
+      docs: [draftDoc({ ref: "WT-12", linearUpdatedAt: read })],
+    });
+    const now = [issue({ key: "WT-12", updatedAt: later }), issue({ key: "WT-13", updatedAt: read })];
+    expect(changedIssues(d, now)).toEqual([]);
+  });
+
+  it("counts a child that left the epic as a change", () => {
+    const d = drafted();
+    expect(changedIssues(d, [issue({ key: "WT-12", updatedAt: read }), issue({ key: "WT-13", updatedAt: read })])).toEqual([
+      "WT-14",
+    ]);
+  });
+});
+
+describe("publishId", () => {
+  it("gives the same UUID v4 for the same doc of the same run", () => {
+    const id = publishId("WT-12", "new-a", "run1");
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(publishId("WT-12", "new-a", "run1")).toBe(id);
+    expect(publishId("WT-12", "new-b", "run1")).not.toBe(id);
+  });
+});

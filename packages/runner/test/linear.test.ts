@@ -152,6 +152,15 @@ describe("createIssue", () => {
     });
   });
 
+  it("creates the issue under the parent", async () => {
+    const requests = stubLinear(lookup([]), { data: { issue: { id: "uuid-wt-5" } } }, {
+      data: { issueCreate: { success: true, issue: { identifier: "WT-200" } } },
+    });
+    expect(await createLinear("lin_api_test").createIssue({ ...input, parent: "WT-5" })).toBe("WT-200");
+    expect(requests[1]!.variables).toEqual({ key: "WT-5" });
+    expect(requests[2]!.variables.input).toMatchObject({ parentId: "uuid-wt-5", stateId: "state-backlog" });
+  });
+
   it("returns the key of the issue with the id, and creates no issue", async () => {
     const requests = stubLinear(lookup([{ identifier: "WT-200", trashed: false }]));
     expect(await createLinear("lin_api_test").createIssue(input)).toBe("WT-200");
@@ -292,6 +301,50 @@ describe("createIssue", () => {
       stubLinear({ errors: [{ message: "Rate limited", extensions: { type: "ratelimited" } }] });
       await expect(createLinear("lin_api_test").findIssue(input.id)).rejects.toThrow("Linear could not look up the issue");
     });
+  });
+});
+
+describe("setBlockedBy", () => {
+  // Sends the bodies in order, as Linear would.
+  function stubLinear(...bodies: unknown[]) {
+    const requests: { query: string; variables: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(init.body as string));
+        return new Response(JSON.stringify(bodies[requests.length - 1]), {
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+    return requests;
+  }
+  const blockers = (nodes: unknown[]) => ({ data: { issue: { id: "uuid-wt-7", inverseRelations: { nodes } } } });
+
+  it("makes each blocker that has no blocks relation block the issue", async () => {
+    const requests = stubLinear(
+      blockers([
+        { type: "blocks", issue: { identifier: "WT-5" } },
+        { type: "related", issue: { identifier: "WT-6" } },
+      ]),
+      { data: { issue: { id: "uuid-wt-6" } } },
+      { data: { issueRelationCreate: { success: true } } },
+    );
+    await createLinear("lin_api_test").setBlockedBy("WT-7", ["WT-5", "WT-6"]);
+    expect(requests).toHaveLength(3);
+    expect(requests[1]!.variables).toEqual({ key: "WT-6" });
+    expect(requests[2]!.variables).toEqual({
+      input: { issueId: "uuid-wt-6", relatedIssueId: "uuid-wt-7", type: "blocks" },
+    });
+  });
+
+  it("throws when Linear does not make the relation", async () => {
+    stubLinear(blockers([]), { data: { issue: { id: "uuid-wt-6" } } }, {
+      data: { issueRelationCreate: { success: false } },
+    });
+    await expect(createLinear("lin_api_test").setBlockedBy("WT-7", ["WT-6"])).rejects.toThrow(
+      "Linear did not make WT-6 block WT-7.",
+    );
   });
 });
 

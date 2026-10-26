@@ -11,7 +11,7 @@ export type WebClient = {
   issues: Pick<Client["issues"], "list" | "get" | "syncStatus">;
   inProgress: Pick<Client["inProgress"], "list">;
   done: Pick<Client["done"], "list">;
-  drafts: Pick<Client["drafts"], "get">;
+  drafts: Pick<Client["drafts"], "get" | "complete">;
 };
 
 const ClientContext = createContext<WebClient | null>(null);

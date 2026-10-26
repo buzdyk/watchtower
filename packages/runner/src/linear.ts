@@ -52,6 +52,8 @@ export type CreateIssueInput = {
   description: string;
   // The name of the workflow state of the team, for example "Backlog".
   status: string;
+  // The key of the parent issue. Undefined: no parent.
+  parent?: string;
 };
 
 export type UploadInput = {
@@ -80,12 +82,14 @@ export type LinearPort = {
   // Moves the issue to the workflow state of its team with this name.
   setStatus: (key: string, stateName: string) => Promise<void>;
   comment: (key: string, body: string) => Promise<void>;
-  // Replaces the description of the issue with this Markdown.
-  setDescription: (key: string, markdown: string) => Promise<void>;
+  // Replaces the description of the issue with this Markdown, and the title when it is given.
+  setDescription: (key: string, markdown: string, title?: string) => Promise<void>;
   // Creates the issue in the workflow state of the team with this name. Returns the key of the issue.
   // When Linear has an issue with the id, returns its key and creates no issue.
   // Throws LinearLastingError when a retry does not fix the error, for example when that issue is deleted.
   createIssue: (input: CreateIssueInput) => Promise<string>;
+  // Makes each issue of blockers block the issue. A relation that exists stays, and no relation is removed.
+  setBlockedBy: (key: string, blockers: string[]) => Promise<void>;
   // The key of the issue with the id, also when it is archived. Null when Linear has no issue with the
   // id, or that issue is deleted.
   findIssue: (id: string) => Promise<string | null>;
@@ -221,6 +225,28 @@ const ISSUE_ID_QUERY = `
 `;
 
 type IssueIdData = { issue: { id: string } | null };
+
+// The issues that block the issue: the "blocks" relations of other issues to it.
+const BLOCKERS_QUERY = `
+  query WatchtowerBlockers($key: String!) {
+    issue(id: $key) {
+      id
+      inverseRelations(first: 250) { nodes { type issue { identifier } } }
+    }
+  }
+`;
+
+type BlockersData = {
+  issue: { id: string; inverseRelations: { nodes: { type: string; issue: { identifier: string } }[] } } | null;
+};
+
+const RELATION_CREATE_MUTATION = `
+  mutation WatchtowerRelationCreate($input: IssueRelationCreateInput!) {
+    issueRelationCreate(input: $input) { success }
+  }
+`;
+
+type RelationCreateData = { issueRelationCreate: { success: boolean } };
 
 const DOCUMENT_ISSUE_QUERY = `
   query WatchtowerDocumentIssue($id: String!) {
@@ -378,13 +404,13 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       if (!res.success) throw new Error(`Linear did not add the comment to ${key}.`);
     },
 
-    async setDescription(key, markdown) {
+    async setDescription(key, markdown, title) {
       const found = await issue(key);
-      const res = await sdk.updateIssue(found.id, { description: markdown });
+      const res = await sdk.updateIssue(found.id, { description: markdown, ...(title !== undefined ? { title } : {}) });
       if (!res.success) throw new Error(`Linear did not change the description of ${key}.`);
     },
 
-    async createIssue({ id, team: teamKey, title, description, status }) {
+    async createIssue({ id, team: teamKey, title, description, status, parent }) {
       // A retry after Linear created the issue finds it here. A failed lookup throws, so that no
       // second issue is created.
       const found = await request<CreateLookupData>(
@@ -406,11 +432,34 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       if (!team) throw new LinearLastingError(`Linear has no team ${teamKey}.`);
       const state = team.states.nodes[0];
       if (!state) throw new LinearLastingError(`Linear team ${teamKey} has no status "${status}".`);
-      const input = { id, teamId: team.id, title, description, stateId: state.id };
+      let parentId: string | undefined;
+      if (parent) {
+        parentId = (await request<IssueIdData>(ISSUE_ID_QUERY, { key: parent }, `get ${parent}`))?.issue?.id;
+        if (!parentId) throw new Error(`Linear sent no issue ${parent}.`);
+      }
+      const input = { id, teamId: team.id, title, description, stateId: state.id, ...(parentId ? { parentId } : {}) };
       const res = await request<IssueCreateData>(ISSUE_CREATE_MUTATION, { input }, `create the issue "${title}"`);
       const created = res?.issueCreate.success ? res.issueCreate.issue : null;
       if (!created) throw new Error(`Linear did not create the issue "${title}" in ${teamKey}.`);
       return created.identifier;
+    },
+
+    async setBlockedBy(key, blockers) {
+      const data = await request<BlockersData>(BLOCKERS_QUERY, { key }, `get the blockers of ${key}`);
+      if (!data?.issue) throw new Error(`Linear sent no issue ${key}.`);
+      const blocked = data.issue;
+      const have = new Set(blocked.inverseRelations.nodes.filter((r) => r.type === "blocks").map((r) => r.issue.identifier));
+      for (const blocker of blockers.filter((b) => !have.has(b))) {
+        const from = (await request<IssueIdData>(ISSUE_ID_QUERY, { key: blocker }, `get ${blocker}`))?.issue;
+        if (!from) throw new Error(`Linear sent no issue ${blocker}.`);
+        const input = { issueId: from.id, relatedIssueId: blocked.id, type: "blocks" };
+        const res = await request<RelationCreateData>(
+          RELATION_CREATE_MUTATION,
+          { input },
+          `make ${blocker} block ${key}`,
+        );
+        if (!res?.issueRelationCreate.success) throw new Error(`Linear did not make ${blocker} block ${key}.`);
+      }
     },
 
     async findIssue(id) {

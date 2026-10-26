@@ -204,9 +204,18 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Drops a proposed child.
       drop: (root: string, ref: string, input: s.DraftRun) =>
         call("DELETE", `/drafts/${id(root)}/docs/${id(ref)}`, s.ScopingDraft, input),
-      // Sets completedAt of the draft.
-      complete: (root: string, input: s.DraftRun) =>
-        call("POST", `/drafts/${id(root)}/complete`, s.ScopingDraft, input),
+      // The user publishes the draft to Linear: makes a scoping-complete wakeup, answers 202. 409 when a
+      // doc has problems, a question of the issue is open, the draft is complete or a publish waits.
+      complete: (root: string) => call("POST", `/drafts/${id(root)}/complete`, s.ScopingDraft),
+      // The runner stores the result of a publish step on the doc.
+      markDoc: (root: string, ref: string, input: s.MarkDraftDoc) =>
+        call("POST", `/drafts/${id(root)}/docs/${id(ref)}/publish`, s.ScopingDraft, input),
+      // The runner stores why the publish stopped, and acks the wakeup.
+      failPublish: (root: string, input: s.FailPublish) =>
+        call("POST", `/drafts/${id(root)}/publish/fail`, s.ScopingDraft, input),
+      // The runner sets completedAt, and acks the wakeup.
+      published: (root: string, input: s.FinishPublish) =>
+        call("POST", `/drafts/${id(root)}/publish/done`, s.ScopingDraft, input),
     },
     wakeups: {
       pending: () => call("GET", "/wakeups", z.array(s.Wakeup)),

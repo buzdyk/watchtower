@@ -1,19 +1,24 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   checkSpec,
   DraftRun,
+  FailPublish,
+  FinishPublish,
   IssueKey,
+  MarkDraftDoc,
   NewRef,
   OpenDraft,
   SaveDraftDocRequest,
+  type DocPublishStep,
   type DraftDoc,
   type ScopingDraft,
 } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { draftDocs, drafts } from "../db/schema.ts";
+import { draftDocs, drafts, questions, wakeups } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { requireRun } from "./runs.ts";
+import { addWakeup } from "./wakeups.ts";
 
 type DraftRow = typeof drafts.$inferSelect;
 type DocRow = typeof draftDocs.$inferSelect;
@@ -29,8 +34,44 @@ function docRows(store: Store, root: string): DocRow[] {
   return store.select().from(draftDocs).where(eq(draftDocs.root, root)).orderBy(asc(sql`rowid`)).all();
 }
 
+// True while a scoping-complete wakeup of the root waits for the runner.
+function publishing(store: Store, root: string): boolean {
+  const row = store
+    .select({ id: wakeups.id })
+    .from(wakeups)
+    .where(and(eq(wakeups.reason, "scoping-complete"), eq(wakeups.refId, root), isNull(wakeups.ackedAt)))
+    .get();
+  return row !== undefined;
+}
+
 function toDraft(store: Store, row: DraftRow): ScopingDraft {
-  return { ...row, docs: docRows(store, row.root).map(toDoc) };
+  return { ...row, docs: docRows(store, row.root).map(toDoc), publishing: publishing(store, row.root) };
+}
+
+// The column of a doc that stores the result of each publish step.
+const STEP_COLUMN = {
+  create: "linearKey",
+  write: "writtenAt",
+  relate: "relatedAt",
+  move: "publishedAt",
+} as const satisfies Record<DocPublishStep, keyof DocRow>;
+
+// Acks the scoping-complete wakeup of the publish. 409 when it is acked: the publish ended.
+function endPublish(store: Store, root: string, wakeupId: string) {
+  const acked = store
+    .update(wakeups)
+    .set({ ackedAt: now() })
+    .where(
+      and(
+        eq(wakeups.id, wakeupId),
+        eq(wakeups.reason, "scoping-complete"),
+        eq(wakeups.refId, root),
+        isNull(wakeups.ackedAt),
+      ),
+    )
+    .returning({ id: wakeups.id })
+    .get();
+  if (!acked) throw conflict("the publish of the wakeup already ended");
 }
 
 function findDraft(store: Store, root: string): DraftRow | undefined {
@@ -104,8 +145,11 @@ export function draftRoutes(db: Db) {
         const at = now();
         const row = tx
           .insert(drafts)
-          .values({ root, runId, members, completedAt: null, updatedAt: at })
-          .onConflictDoUpdate({ target: drafts.root, set: { runId, members, completedAt: null, updatedAt: at } })
+          .values({ root, runId, members, completedAt: null, updatedAt: at, publishFailure: null })
+          .onConflictDoUpdate({
+            target: drafts.root,
+            set: { runId, members, completedAt: null, updatedAt: at, publishFailure: null },
+          })
           .returning()
           .get();
         pruneLeftMembers(tx, root, members.map((m) => m.key));
@@ -151,9 +195,13 @@ export function draftRoutes(db: Db) {
           // The markdown from before the first save of this turn.
           previous: existing ? (existing.turn === turn ? existing.previous : existing.markdown) : null,
           turn,
+          // The next publish writes the doc again. A created issue keeps its key.
+          writtenAt: null,
+          relatedAt: null,
+          publishedAt: null,
         };
         tx.insert(draftDocs)
-          .values({ root, ref: input.ref, linearKey: null, publishedAt: null, ...values })
+          .values({ root, ref: input.ref, linearKey: null, ...values })
           .onConflictDoUpdate({ target: [draftDocs.root, draftDocs.ref], set: values })
           .run();
         const row = tx.update(drafts).set({ updatedAt: now() }).where(eq(drafts.root, root)).returning().get();
@@ -179,13 +227,79 @@ export function draftRoutes(db: Db) {
       });
       return c.json(draft satisfies ScopingDraft);
     })
-    .post("/:root/complete", async (c) => {
+    // The user publishes the draft to Linear (WT-77). The runner does the publish, with no model call.
+    .post("/:root/complete", (c) => {
       const root = rootParam(c.req.param("root"));
-      const { runId } = await readBody(c, DraftRun);
+      const draft = db.transaction((tx) => {
+        const draft = findDraft(tx, root);
+        if (!draft) throw notFound("draft");
+        if (draft.completedAt) throw conflict("the draft is published: Linear holds the epic");
+        if (publishing(tx, root)) throw conflict("a publish of the draft waits for the runner");
+        const withProblems = docRows(tx, root).filter((d) => d.problems.length > 0);
+        if (withProblems.length) {
+          throw new HttpError(409, {
+            error: `fix the problems of ${withProblems.map((d) => d.ref).join(", ")}`,
+            issues: withProblems.flatMap((d) => d.problems.map((message) => ({ path: d.ref, message }))),
+          });
+        }
+        // The questions of the run carry the issue, as do the questions that a person posted on it.
+        const open = tx
+          .select({ id: questions.id })
+          .from(questions)
+          .where(and(eq(questions.issue, root), eq(questions.status, "open")))
+          .all();
+        if (open.length) throw conflict(`answer the open questions of ${root} first`);
+        const row = tx.update(drafts).set({ publishFailure: null }).where(eq(drafts.root, root)).returning().get();
+        addWakeup(tx, { reason: "scoping-complete", runId: draft.runId, refId: root });
+        return toDraft(tx, row);
+      });
+      return c.json(draft satisfies ScopingDraft, 202);
+    })
+    // The runner stores the result of a publish step on the doc.
+    .post("/:root/docs/:ref/publish", async (c) => {
+      const root = rootParam(c.req.param("root"));
+      const ref = c.req.param("ref");
+      const { runId, step, linearKey } = await readBody(c, MarkDraftDoc);
       const draft = db.transaction((tx) => {
         requireOwnDraft(tx, root, runId);
+        const value = step === "create" ? linearKey! : now();
+        const doc = tx
+          .update(draftDocs)
+          .set({ [STEP_COLUMN[step]]: value })
+          .where(and(eq(draftDocs.root, root), eq(draftDocs.ref, ref)))
+          .returning({ ref: draftDocs.ref })
+          .get();
+        if (!doc) throw notFound("draft doc");
+        return toDraft(tx, findDraft(tx, root)!);
+      });
+      return c.json(draft satisfies ScopingDraft);
+    })
+    // The publish stopped: the runner stores why and acks the wakeup. A new publish goes on from the step.
+    .post("/:root/publish/fail", async (c) => {
+      const root = rootParam(c.req.param("root"));
+      const { runId, wakeupId, failure } = await readBody(c, FailPublish);
+      const draft = db.transaction((tx) => {
+        requireOwnDraft(tx, root, runId);
+        endPublish(tx, root, wakeupId);
+        const row = tx.update(drafts).set({ publishFailure: failure }).where(eq(drafts.root, root)).returning().get();
+        return toDraft(tx, row);
+      });
+      return c.json(draft satisfies ScopingDraft);
+    })
+    // Step 5 of the publish: completedAt, and the ack of the wakeup.
+    .post("/:root/publish/done", async (c) => {
+      const root = rootParam(c.req.param("root"));
+      const { runId, wakeupId } = await readBody(c, FinishPublish);
+      const draft = db.transaction((tx) => {
+        requireOwnDraft(tx, root, runId);
+        endPublish(tx, root, wakeupId);
         const at = now();
-        const row = tx.update(drafts).set({ completedAt: at, updatedAt: at }).where(eq(drafts.root, root)).returning().get();
+        const row = tx
+          .update(drafts)
+          .set({ completedAt: at, updatedAt: at, publishFailure: null })
+          .where(eq(drafts.root, root))
+          .returning()
+          .get();
         return toDraft(tx, row);
       });
       return c.json(draft satisfies ScopingDraft);

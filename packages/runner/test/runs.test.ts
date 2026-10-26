@@ -8,6 +8,7 @@ import type { LinearIssue } from "../src/linear.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
 import {
   deferred,
+  draft,
   fakeClient,
   fakeGitHub,
   fakeLinear,
@@ -220,9 +221,10 @@ describe("claim", () => {
     await second.runner.poll();
     await second.runner.idle();
     expect(second.calls[0]!.options.resume).toBe("sdk-1");
+    // The answer is in. The run then waits for the publish of its draft.
     expect(second.runUpdates()).toEqual([
       ["run1", { status: "running", error: null }],
-      ["run1", { status: "done" }],
+      ["run1", { status: "waiting" }],
     ]);
   });
 
@@ -1129,7 +1131,7 @@ describe("the primary checkout", () => {
 });
 
 describe("scoping runs", () => {
-  it("run in the repo root without a worktree or a branch, and keep the status", async () => {
+  it("run in the repo root without a worktree or a branch, keep the status, and wait for the publish", async () => {
     const { fake, runner, calls, linear, worktrees, runUpdates } = setup({
       found: issue({ status: "Scoping" }),
       queue: [run()],
@@ -1143,7 +1145,7 @@ describe("scoping runs", () => {
     expect(runUpdates()).toEqual([
       ["run1", { worktree: null, branch: null }],
       ["run1", { sdkSessionId: "sdk-1" }],
-      ["run1", { status: "done" }],
+      ["run1", { status: "waiting" }],
     ]);
   });
 
@@ -1347,7 +1349,7 @@ describe("scoping runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "HTTP 500" }]);
   });
 
-  it("go on after save_draft, keep the issue in Scoping, and complete the draft when the run ends done", async () => {
+  it("go on after save_draft, keep the issue in Scoping, and wait for the publish when the turn ends", async () => {
     const { fake, runner, linear, runUpdates } = setup({
       found: issue({ status: "Scoping" }),
       script: async function* ({ options, call }) {
@@ -1355,20 +1357,29 @@ describe("scoping runs", () => {
         const res = await call("save_draft", { ref: "WT-12", action: "update", title: "Store the runs", markdown: spec });
         expect(res).not.toMatchObject({ isError: true });
         expect(options.hooks!.PostToolUse!.map((m) => m.matcher)).not.toContain("mcp__watchtower__save_draft");
-        expect(fake.drafts.complete).not.toHaveBeenCalled();
         yield result();
       },
     });
     await runner.claim();
     await runner.idle();
     expect(fake.drafts.save).toHaveBeenCalledWith("WT-12", expect.objectContaining({ ref: "WT-12", runId: "run1" }));
-    expect(fake.drafts.complete).toHaveBeenCalledWith("WT-12", { runId: "run1" });
+    // Only the user publishes the draft (WT-77).
+    expect(fake.drafts.complete).not.toHaveBeenCalled();
+    expect(fake.drafts.published).not.toHaveBeenCalled();
     expect(linear.setDescription).not.toHaveBeenCalled();
     expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
+  });
+
+  it("end a turn after the publish done", async () => {
+    const { fake, runner, runUpdates } = setup({ found: issue({ status: "Scoping" }) });
+    fake.drafts.get.mockResolvedValue(draft({ completedAt: "2026-10-22T10:00:00.000Z" }));
+    await runner.claim();
+    await runner.idle();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
-  it("do not complete the draft when the run fails or waits for an answer", async () => {
+  it("do not publish the draft when the run fails or waits for an answer", async () => {
     const failed = setup({
       found: issue({ status: "Scoping" }),
       script: async function* () {
@@ -1400,14 +1411,14 @@ describe("scoping runs", () => {
     expect(waiting.fake.drafts.complete).not.toHaveBeenCalled();
   });
 
-  it("end the run done when the draft does not complete, and log it", async () => {
+  it("leave the run waiting when the draft does not load, and log it", async () => {
     const logs: string[] = [];
     const { fake, runner, runUpdates } = setup({ found: issue({ status: "Scoping" }), log: (m) => logs.push(m) });
-    fake.drafts.complete.mockRejectedValueOnce(new Error("the draft belongs to another run"));
+    fake.drafts.get.mockRejectedValueOnce(new Error("HTTP 500"));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
-    expect(logs).toEqual(["complete draft WT-12: Error: the draft belongs to another run"]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
+    expect(logs).toEqual(["read draft WT-12: Error: HTTP 500"]);
   });
 
   it("get the draft tools again after a restart, in the repo root, with a new turn for each query call", async () => {
