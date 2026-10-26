@@ -292,6 +292,21 @@ describe("run stacks", () => {
 
       expect(await client.runs.stacks()).toEqual([]);
     });
+
+    // For each report, the query looks for a later run of the worktree. Without an index on runs.worktree,
+    // SQLite scans all the runs for each report.
+    it("finds the later runs of a worktree through the index on runs.worktree", async () => {
+      const { call, db } = setup();
+      const prepare = vi.spyOn(db.$client, "prepare");
+      expect((await call("GET", "/runs/stacks")).status).toBe(200);
+      const query = prepare.mock.calls.map(([source]) => source).find((source) => source.includes('"later"'));
+      prepare.mockRestore();
+      expect(query).toBeDefined();
+
+      const plan = db.$client.prepare(`EXPLAIN QUERY PLAN ${query}`).all() as { detail: string }[];
+      const later = plan.map((step) => step.detail).filter((detail) => /\blater\b/.test(detail));
+      expect(later).toEqual([expect.stringMatching(/^SEARCH later USING (COVERING )?INDEX runs_worktree_idx \(worktree=\?\)/)]);
+    });
   });
 
   // SQLite takes at most 32766 parameters in one statement.
