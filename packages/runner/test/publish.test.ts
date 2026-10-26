@@ -392,6 +392,33 @@ describe("publish of a draft", () => {
     expect(linear.setDescription.mock.calls.filter(([key]) => key === "WT-200")).toHaveLength(1);
   });
 
+  it("writes nothing when the issue of a cancel started in Linear, also with no edit in its history", async () => {
+    const { fake, linear, state, issues, publish } = setup();
+    issues.set("WT-13", { ...issues.get("WT-13")!, status: "In Progress", updatedAt: later });
+    linear.editedSince.mockResolvedValue(false);
+    await publish();
+    expect(state.draft.publishFailure).toEqual({
+      step: "check",
+      ref: "WT-13",
+      error:
+        "WT-13 is In Progress in Linear, and a cancel moves only an issue in Backlog, Scoping or Todo. Tell the agent to keep WT-13, or move it back in Linear.",
+      changed: [],
+    });
+    expect(linear.createIssue).not.toHaveBeenCalled();
+    expect(linear.setDescription).not.toHaveBeenCalled();
+    expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(fake.runs.update).not.toHaveBeenCalled();
+  });
+
+  it("cancels an issue in Todo", async () => {
+    const { linear, state, issues, publish } = setup();
+    issues.set("WT-13", { ...issues.get("WT-13")!, status: "Todo", updatedAt: later });
+    linear.editedSince.mockResolvedValue(false);
+    await publish();
+    expect(state.draft.publishFailure).toBeNull();
+    expect(linear.setStatus).toHaveBeenCalledWith("WT-13", "Canceled");
+  });
+
   it("writes nothing when an issue changed in Linear after the run read it", async () => {
     const { fake, linear, state, issues, publish } = setup();
     issues.set("WT-13", { ...issues.get("WT-13")!, updatedAt: later });

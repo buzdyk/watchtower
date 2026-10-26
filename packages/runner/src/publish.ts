@@ -17,6 +17,8 @@ const CANCELED_STATUS = "Canceled";
 // Step 4 moves an issue to Todo only from these statuses. An issue in Todo, In Progress or a later status
 // keeps it: the publish does not move work back.
 const SCOPED_FROM = new Set([NEW_STATUS, "Scoping"]);
+// A cancel moves an issue to Canceled only from these statuses. Work that started does not get canceled.
+const CANCEL_FROM = new Set([NEW_STATUS, "Scoping", "Todo"]);
 
 // Linear reads the issue as a UUID v4. A retry of step 1 gets the same id, so Linear makes no second
 // issue when it created the issue and the runner lost the response. The id has no run: a doc ref of the
@@ -144,6 +146,18 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
         throw new PublishError("check", null, `${changed.join(", ")} changed in Linear after the run read the epic.`, changed);
       }
       team = await step("check", null, async () => Team.parse(epic[0]!.team));
+    }
+    // The history check does not count a new status, so someone can start an issue during the run.
+    for (const doc of draft.docs.filter((d) => d.action === "cancel" && d.publishedAt === null)) {
+      const key = doc.linearKey ?? doc.ref;
+      const status = epic.find((i) => i.key === key)?.status;
+      if (status !== undefined && status !== CANCELED_STATUS && !CANCEL_FROM.has(status)) {
+        throw new PublishError(
+          "check",
+          doc.ref,
+          `${key} is ${status} in Linear, and a cancel moves only an issue in Backlog, Scoping or Todo. Tell the agent to keep ${key}, or move it back in Linear.`,
+        );
+      }
     }
   }
 
