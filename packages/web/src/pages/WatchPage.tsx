@@ -437,7 +437,7 @@ function DraftTab({ issue, onFailed }: { issue: string; onFailed: (failed: boole
 const isActive = (r: Run) =>
   r.status === "queued" || r.status === "running" || r.status === "waiting" || r.status === "interrupted";
 
-// The runs that work on the issue of the watch. Start dev run builds the issue. A handoff run or a merge run works on the open PR of the
+// The runs that work on the issue of the watch. A handoff run or a merge run works on the open PR of the
 // branch of the issue. A branch without an open PR fails the run, and the run card shows why.
 const ISSUE_RUNS = [
   // handoff: /handoff-pr on the PR (ADR 0009).
