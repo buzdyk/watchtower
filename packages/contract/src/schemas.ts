@@ -65,7 +65,7 @@ export const AdrUrl = z.url({ protocol: /^https?$/, error: "an http or https URL
 
 export const Question = z.object({
   id: Id,
-  // Null: a person posted the question through the API, without a run (ADR 0004).
+  // Null: a question without a run. The API no longer makes one (CreateQuestion), but the column allows it.
   runId: Id.nullable(),
   issue: IssueKey,
   question: z.string(),
@@ -81,8 +81,8 @@ export const Question = z.object({
 
 export const CreateQuestion = z
   .object({
-    // Required, so a missing or misspelled key does not make a question without a run.
-    runId: Id.nullable(),
+    // A question without a run has no chat to answer it in, so the run is required.
+    runId: Id,
     issue: IssueKey,
     question: z.string().min(1),
     options: z.array(QuestionOption).min(2),

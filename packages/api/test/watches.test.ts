@@ -223,8 +223,7 @@ describe("mark a watch done", () => {
     });
     expect((await client.watches.get(watch.id)).doneAt).toBeNull();
 
-    // A question without a run, and an open question of a run in another watch, do not block.
-    await client.questions.create({ ...questionInput(null) });
+    // An open question of a run in another watch does not block.
     const otherRun = await agentRun(client, "WT-2");
     await client.questions.create({ ...questionInput(otherRun.id), issue: "WT-2" });
     await client.questions.answer(question.id, { optionKey: "a", text: null });
@@ -299,10 +298,6 @@ describe("mark a watch done", () => {
     const { recommendation: _, ...decision } = questionInput(run.id);
     await client.questions.record({ ...decision, runId: run.id, pick: "a", reason: "Small" });
     expect((await client.watches.get(watch.id)).doneAt).not.toBeNull();
-    // A question without a run is in no watch.
-    await client.questions.create(questionInput(null));
-    expect((await client.watches.get(watch.id)).doneAt).not.toBeNull();
-
     const question = await client.questions.create(questionInput(run.id));
     expect(question.status).toBe("open");
     expect((await client.watches.get(watch.id)).doneAt).toBeNull();

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
+import { questions } from "../src/db/schema.ts";
 import { agentRun, questionInput, setup } from "./helpers.ts";
 
 async function withRun() {
@@ -59,11 +60,12 @@ describe("questions", () => {
     });
   });
 
-  it("creates a question without a run and changes no run", async () => {
+  it("rejects a question with a null run and stores nothing", async () => {
     const { call, run } = await withRun();
     const { status, body } = await call("POST", "/questions", { ...questionInput(run.id), runId: null });
-    expect(status).toBe(201);
-    expect(body).toMatchObject({ runId: null, status: "open", answer: null });
+    expect(status).toBe(400);
+    expect(body.issues).toEqual([{ path: "runId", message: expect.any(String) }]);
+    expect((await call("GET", "/questions")).body).toEqual([]);
     expect((await call("GET", `/runs/${run.id}`)).body.status).toBe("running");
   });
 
@@ -75,22 +77,28 @@ describe("questions", () => {
     expect(body.issues).toEqual([{ path: "runId", message: expect.any(String) }]);
   });
 
-  it("answers a question without a run and makes no wakeup", async () => {
-    const { call } = setup();
-    const question = (await call("POST", "/questions", { ...questionInput("unused"), runId: null })).body;
-    const { status, body } = await call("POST", `/questions/${question.id}/answer`, { optionKey: "b", text: "Scale" });
+  // The API makes no question without a run, but the column allows one.
+  it("answers a stored question without a run and makes no wakeup", async () => {
+    const { call, db } = setup();
+    const id = "00000000-0000-4000-8000-000000000001";
+    const options = questionInput("unused").options.map((o) => ({ ...o, description: null }));
+    db.insert(questions)
+      .values({
+        id,
+        runId: null,
+        issue: "WT-1",
+        question: "Which store?",
+        options,
+        recommendation: "a",
+        context: "",
+        status: "open",
+        createdAt: "2026-10-20T10:00:00.000Z",
+      })
+      .run();
+    const { status, body } = await call("POST", `/questions/${id}/answer`, { optionKey: "b", text: "Scale" });
     expect(status).toBe(200);
     expect(body).toMatchObject({ runId: null, status: "answered", answer: { optionKey: "b", text: "Scale" } });
     expect((await call("GET", "/wakeups")).body).toEqual([]);
-  });
-
-  it("lists the questions of an issue with and without a run", async () => {
-    const { client } = setup();
-    const run = await agentRun(client, "WT-86");
-    const withRun = await client.questions.create({ ...questionInput(run.id), issue: "WT-86" });
-    const without = await client.questions.create({ ...questionInput(run.id), issue: "WT-86", runId: null });
-    await client.questions.create({ ...questionInput(run.id), issue: "WT-1", runId: null });
-    expect((await client.questions.list({ issue: "WT-86" })).map((q) => q.id)).toEqual([without.id, withRun.id]);
   });
 
   it("rejects a recommendation that is not an option", async () => {

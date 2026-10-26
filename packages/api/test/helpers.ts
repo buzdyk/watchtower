@@ -37,7 +37,7 @@ export async function agentRun(client: Client, issue: string | null = "WT-1"): P
   return client.runs.heartbeat(run.id);
 }
 
-export const questionInput = (runId: string | null) => ({
+export const questionInput = (runId: string) => ({
   runId,
   issue: "WT-1",
   question: "Which store?",

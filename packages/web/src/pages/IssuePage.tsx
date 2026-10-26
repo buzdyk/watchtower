@@ -3,12 +3,10 @@ import { Link, useNavigate, useParams } from "react-router";
 import { ApiRequestError, IssueKey, type Question, type Run, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { issueUrl } from "../components/IssueLink.tsx";
-import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
 import { Decision, newestFirst } from "./Decision.tsx";
 import { NotFoundPage } from "./NotFoundPage.tsx";
-import { QuestionCard } from "./QuestionCard.tsx";
 import { RunCard } from "./RunCard.tsx";
 
 // The key resets the page state, so a move to another issue does not show the data of the last one.
@@ -22,7 +20,6 @@ type IssueData = { open: Question[]; answered: Question[]; runs: Run[]; watches:
 
 export function IssuePage({ issue }: { issue: string }) {
   const client = useClient();
-  const inbox = useOpenQuestions();
   const state = usePolling(async (): Promise<IssueData> => {
     const [open, answered, runs, watches] = await Promise.all([
       client.questions.list({ status: "open", issue }),
@@ -33,15 +30,12 @@ export function IssuePage({ issue }: { issue: string }) {
     return { open, answered: newestFirst(answered), runs, watches };
   }, REFRESH_MS);
   const { data, error, loading } = state;
-
-  // The answered question moves to the answered list now, before the next poll.
-  const move = (answered: Question) => {
-    state.update((d) => ({
-      ...d,
-      open: d.open.filter((q) => q.id !== answered.id),
-      answered: newestFirst([answered, ...d.answered.filter((q) => q.id !== answered.id)]),
-    }));
-    inbox.update((list) => list.filter((q) => q.id !== answered.id));
+  // The chat of a question is on the watch page of its run. A question without a run has no chat,
+  // so it gets no link.
+  const watchFor = new Map(data?.runs.map((r) => [r.id, r.watchId] as const));
+  const chatLink = (q: Question, label: string) => {
+    const watchId = q.runId && watchFor.get(q.runId);
+    return watchId ? <Link to={`/watches/${encodeURIComponent(watchId)}`}>{label}</Link> : null;
   };
 
   // The new ADR shows now, before the next poll.
@@ -70,10 +64,17 @@ export function IssuePage({ issue }: { issue: string }) {
             {(w) => <WatchItem watch={w} />}
           </Part>
           <Part title="Open questions" items={data.open} empty="No open questions on this issue.">
-            {(q) => <QuestionCard question={q} onAnswered={move} headingLevel={3} />}
+            {(q) => <OpenQuestion question={q} link={chatLink(q, "Answer in the chat")} />}
           </Part>
           <Part title="Answered questions" items={data.answered} empty="No answered questions on this issue.">
-            {(q) => <Decision question={q} headingLevel={3} onUpdated={replace} />}
+            {(q) => (
+              <Decision
+                question={q}
+                headingLevel={3}
+                onUpdated={replace}
+                links={chatLink(q, "Open chat")}
+              />
+            )}
           </Part>
           <Part title="Runs" items={data.runs} empty="No runs on this issue.">
             {(r) => <RunCard run={r} />}
@@ -81,6 +82,16 @@ export function IssuePage({ issue }: { issue: string }) {
         </>
       )}
     </section>
+  );
+}
+
+// The user answers a question only in the chat of its watch, so the issue page shows no form.
+function OpenQuestion({ question, link }: { question: Question; link: ReactNode }) {
+  return (
+    <article className="card" aria-label={question.question}>
+      <h3 className="card-title">{question.question}</h3>
+      {link && <p className="run-links">{link}</p>}
+    </article>
   );
 }
 
