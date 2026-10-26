@@ -747,9 +747,10 @@ button.link-button:disabled {
   color: var(--danger);
 }
 
+/* The message box is above the chat, so the space is below it. */
 .message-form,
 .message-unsent {
-  margin-top: var(--space-4);
+  margin-bottom: var(--space-4);
 }
 
 .run-form .state-error,
