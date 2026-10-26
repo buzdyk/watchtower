@@ -202,7 +202,13 @@ describe("startRun", () => {
       yield assistant([{ type: "tool_use", id: "a3", name: "Agent", input: { prompt: "x" } }]);
       yield assistant([{ type: "tool_use", id: "a4", name: "Agent", input: { description: "Grill lin_api_secret" } }]);
       // The parallel subagents interleave.
-      yield assistant([{ type: "text", text: "State 1." }], "a1");
+      // The SDK sends the thinking of each agent too. The chat does not show it.
+      yield assistant([{ type: "thinking", thinking: "Main thinking.", signature: "s1" }]);
+      yield assistant([
+        { type: "thinking", thinking: "State thinking.", signature: "s2" },
+        { type: "text", text: "State 1." },
+      ], "a1");
+      yield assistant([{ type: "thinking", thinking: "Review thinking.", signature: "s3" }], "a2");
       yield assistant([{ type: "text", text: "Review 1." }], "a2");
       yield assistant([{ type: "text", text: "State 2." }], "a1");
       yield assistant([{ type: "text", text: "Plain." }], "a3");
@@ -227,6 +233,7 @@ describe("startRun", () => {
       ["run1", { text: "Nested 1.", subagent: { id: "a5", label: "Nested" } }],
       ["run1", { text: "All grills are done.", subagent: null }],
     ]);
+    expect(JSON.stringify(fake.runs.addMessage.mock.calls)).not.toContain("thinking");
   });
 
   it("goes on when a message cannot be posted", async () => {
