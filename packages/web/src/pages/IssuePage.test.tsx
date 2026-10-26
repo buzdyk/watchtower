@@ -205,10 +205,14 @@ describe("issue page tabs", () => {
     expect(client.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-86" });
   });
 
-  it("shows an open question with no run in the list, with no chat link", async () => {
-    renderApp(fakeClient({ open: async () => [question({ issue: "WT-86", runId: "r404" })] }), "/issues/WT-86");
+  it.each([
+    ["no run", null],
+    ["a run that is not in the list", "r404"],
+  ])("links an open question with %s to the inbox, with no chat link", async (_, runId) => {
+    renderApp(fakeClient({ open: async () => [question({ issue: "WT-86", runId })] }), "/issues/WT-86");
     const card = await screen.findByRole("article", { name: "Which store holds agent messages?" });
-    expect(within(card).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "Answer in the inbox" })).toHaveAttribute("href", "/inbox/questions");
+    expect(within(card).queryByRole("link", { name: "Answer in the chat" })).not.toBeInTheDocument();
   });
 
   it("shows the answered questions newest first, with a link to the watch chat", async () => {

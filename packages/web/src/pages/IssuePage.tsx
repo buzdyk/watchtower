@@ -157,22 +157,25 @@ function watchOf(runs: Run[], question: Question): string | null {
   return runs.find((r) => r.id === question.runId)?.watchId ?? null;
 }
 
-// A question without a watch has no chat, so it gets no link.
+// A question without a watch has no chat, so it gets no chat link.
 function ChatLink({ watchId, children }: { watchId: string | null; children: ReactNode }) {
   if (!watchId) return null;
   return <Link to={`/watches/${encodeURIComponent(watchId)}`}>{children}</Link>;
 }
 
-// The user answers the question in the chat of its watch.
+// The user answers the question in the chat of its watch. A question without a watch has no chat, so
+// it links to the inbox, which answers every open question. The page shows no answer form.
 function OpenQuestion({ question, watchId }: { question: Question; watchId: string | null }) {
   return (
     <article className="card" aria-label={question.question}>
       <h2 className="card-title">{question.question}</h2>
-      {watchId && (
-        <p className="run-links">
+      <p className="run-links">
+        {watchId ? (
           <ChatLink watchId={watchId}>Answer in the chat</ChatLink>
-        </p>
-      )}
+        ) : (
+          <Link to="/inbox/questions">Answer in the inbox</Link>
+        )}
+      </p>
     </article>
   );
 }
