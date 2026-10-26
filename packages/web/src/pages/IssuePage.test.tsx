@@ -359,6 +359,22 @@ describe("ADR of a decision", () => {
     expect(within(card).getByRole("status")).toHaveTextContent("ADR removed.");
   });
 
+  it("announces a second link again: the status is empty while the form is open", async () => {
+    const user = userEvent.setup();
+    renderApp(adrClient(null), "/issues/WT-86");
+    const card = await decisionCard();
+    for (const adr of [adrFile, adrPr]) {
+      await user.click(within(card).getByRole("button", { name: /^(Link ADR|Change)$/ }));
+      expect(within(card).getByRole("status")).toHaveTextContent(/^$/);
+      const field = within(card).getByRole("textbox", { name: "ADR URL" });
+      await user.clear(field);
+      await user.type(field, adr);
+      await user.click(within(card).getByRole("button", { name: "Save" }));
+      await within(card).findByRole("button", { name: "Change" });
+      expect(within(card).getByRole("status")).toHaveTextContent("ADR linked.");
+    }
+  });
+
   it("sets the ADR of a decision without one", async () => {
     const user = userEvent.setup();
     const client = adrClient(null);
