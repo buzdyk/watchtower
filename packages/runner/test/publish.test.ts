@@ -64,7 +64,11 @@ function setup(start: ScopingDraft = drafted()) {
   linear.getIssue.mockImplementation(async (key) => issues.get(key)!);
   linear.children.mockImplementation(async () => [...issues.values()].filter((i) => i.key !== "WT-12"));
   linear.setDescription.mockImplementation(async (key) => touch(key));
-  linear.setStatus.mockImplementation(async (key) => touch(key));
+  linear.setStatus.mockImplementation(async (key, status) => {
+    touch(key);
+    const found = issues.get(key);
+    if (found) issues.set(key, { ...found, status });
+  });
   linear.setBlockedBy.mockImplementation(async (key) => touch(key));
   linear.createIssue.mockImplementation(async (input) => {
     if (!linear.created.has(input.id)) {
@@ -161,6 +165,31 @@ describe("publish of a draft", () => {
       ["WT-14", "Todo"],
       ["WT-12", "Todo"],
     ]);
+  });
+
+  it("moves the root once, with no false drift, when step 5 fails after the move of a root with no doc", async () => {
+    const { fake, linear, state, click, publish } = setup(drafted({ docs: [draftDoc({ ref: "WT-14" })] }));
+    fake.drafts.published.mockRejectedValueOnce(new Error("HTTP 503"));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "complete" });
+
+    click("w2");
+    await publish();
+    expect(state.draft.publishFailure).toBeNull();
+    expect(state.draft.completedAt).not.toBeNull();
+    expect(linear.setStatus.mock.calls).toEqual([
+      ["WT-14", "Todo"],
+      ["WT-12", "Todo"],
+    ]);
+  });
+
+  it("writes nothing when the root changed in Linear and the draft has no doc", async () => {
+    const { fake, linear, state, issues, publish } = setup(drafted({ docs: [] }));
+    issues.set("WT-12", { ...issues.get("WT-12")!, updatedAt: later });
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "check", changed: ["WT-12"] });
+    expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(fake.runs.update).not.toHaveBeenCalled();
   });
 
   it("goes on from step 3 after a failure there: no second issue, each description written once", async () => {

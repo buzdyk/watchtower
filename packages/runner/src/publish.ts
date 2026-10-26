@@ -96,16 +96,22 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
     if (key) await step("create", doc.ref, () => mark(doc, "create", key));
   }
 
-  // Once every doc is published, only the root and step 5 are left, and the drift check has nothing to
-  // protect. The move of the root would else count as drift.
+  // A root without a doc stores no step: its move is done when Linear has it in Todo. When no Linear write
+  // is left, the check has nothing to protect, and the move of the root by this publish would count as drift.
   let team: Team | undefined;
-  if (draft.docs.some((d) => d.publishedAt === null)) {
+  let moveRoot = false;
+  const docsLeft = draft.docs.some((d) => d.publishedAt === null);
+  const rootDoc = draft.docs.some((d) => d.ref === root);
+  if (docsLeft || !rootDoc) {
     const epic = await step("check", null, () => readEpic(linear, root));
-    const changed = changedIssues(draft, epic);
-    if (changed.length) {
-      throw new PublishError("check", null, `${changed.join(", ")} changed in Linear after the run read the epic.`, changed);
+    moveRoot = !rootDoc && epic[0]!.status !== READY_STATUS;
+    if (docsLeft || moveRoot) {
+      const changed = changedIssues(draft, epic);
+      if (changed.length) {
+        throw new PublishError("check", null, `${changed.join(", ")} changed in Linear after the run read the epic.`, changed);
+      }
+      team = await step("check", null, async () => Team.parse(epic[0]!.team));
     }
-    team = await step("check", null, async () => Team.parse(epic[0]!.team));
   }
 
   // 1. A new child under the root, with its title and spec.
@@ -149,9 +155,7 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
       await mark(doc, "move");
     });
   }
-  if (!draft.docs.some((d) => d.ref === root)) {
-    await step("move", root, () => linear.setStatus(root, READY_STATUS));
-  }
+  if (moveRoot) await step("move", root, () => linear.setStatus(root, READY_STATUS));
 
   // 5. The run ends done, then completedAt and the ack. When the ack fails, the wakeup stays, and the
   // next poll finds every step done.
