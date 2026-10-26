@@ -662,7 +662,7 @@ export const DraftDoc = z.object({
   problems: z.array(z.string()),
   // The steps of the publish. A retry skips the steps that are done. A save clears writtenAt,
   // relatedAt and publishedAt, and keeps linearKey.
-  // Step 1, "create" only: the issue that the publish made.
+  // Step 1, a "new-" ref only: the issue that the publish made. A "cancel" of the ref keeps it.
   linearKey: IssueKey.nullable(),
   // Step 2: the publish wrote the description, and the title of a "create" doc.
   writtenAt: Timestamp.nullable(),
@@ -731,11 +731,16 @@ const draftDocShape = {
     .default([]),
 };
 
-// A proposed child is created. An issue is updated or canceled.
+// A proposed child is created. An issue is updated or canceled. A proposed child that the publish made in
+// Linear can also be canceled: the API checks that its doc has a linearKey.
 const refFitsAction = (d: { ref: string; action: DraftAction }) =>
-  d.action === "create" ? NewRef.safeParse(d.ref).success : IssueKey.safeParse(d.ref).success;
+  d.action === "create"
+    ? NewRef.safeParse(d.ref).success
+    : d.action === "update"
+      ? IssueKey.safeParse(d.ref).success
+      : DraftRef.safeParse(d.ref).success;
 const refFitsActionMessage = {
-  message: 'use a "new-<slug>" ref for create, and an issue key for update and cancel',
+  message: 'use a "new-<slug>" ref for create, an issue key for update, and either for cancel',
   path: ["ref"],
 };
 

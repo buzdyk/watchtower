@@ -48,10 +48,10 @@ function toDraft(store: Store, row: DraftRow): ScopingDraft {
   return { ...row, docs: docRows(store, row.root).map(toDoc), publishing: publishing(store, row.root) };
 }
 
-// The issues of a draft: its members, the issue of each "update" and "cancel" doc, and the issue that the
-// publish made for a "create" doc.
+// The issues of a draft: its members, the issue of each doc of an issue key, and the issue that the publish
+// made for a "new-" doc.
 function issuesOf(store: Store, row: DraftRow): Set<string> {
-  const docs = docRows(store, row.root).flatMap((d) => [d.action === "create" ? null : d.ref, d.linearKey]);
+  const docs = docRows(store, row.root).flatMap((d) => [NewRef.safeParse(d.ref).success ? null : d.ref, d.linearKey]);
   return new Set([...row.members.map((m) => m.key), ...docs.filter((key): key is string => key !== null)]);
 }
 
@@ -146,12 +146,13 @@ function findCycle(edges: Map<string, string[]>): string[] | null {
   return null;
 }
 
-// Deletes the "update" and "cancel" docs of issues that are not in the members, and removes
+// Deletes the docs of issue keys that are not in the members, and removes
 // the refs that are not in the draft from the blockedBy of the other docs.
 function pruneLeftMembers(store: Store, root: string, members: string[]) {
   const keys = new Set(members);
   const docs = docRows(store, root);
-  const left = docs.filter((d) => d.action !== "create" && !keys.has(d.ref));
+  // A "new-" doc stays: also a cancel of the issue that the publish made for it.
+  const left = docs.filter((d) => !NewRef.safeParse(d.ref).success && !keys.has(d.ref));
   for (const doc of left) {
     store.delete(draftDocs).where(and(eq(draftDocs.root, root), eq(draftDocs.ref, doc.ref))).run();
   }
@@ -208,16 +209,23 @@ export function draftRoutes(db: Db) {
       if (input.ref !== c.req.param("ref")) throw invalid("ref", "the ref of the body must be the ref of the path");
       const draft = db.transaction((tx) => {
         const draft = requireOpenDraft(tx, root, runId);
+        const docs = docRows(tx, root);
+        const existing = docs.find((d) => d.ref === input.ref);
         const member = draft.members.find((m) => m.key === input.ref);
-        if (input.action !== "create" && !member) throw invalid("ref", `${input.ref} is not in the epic`);
+        if (NewRef.safeParse(input.ref).success) {
+          // A cancel of a proposed child moves the issue that the publish made for it. With no issue, a drop
+          // removes the child.
+          if (input.action === "cancel" && !existing?.linearKey) {
+            throw invalid("ref", `${input.ref} is not in Linear: drop it`);
+          }
+        } else if (!member) {
+          throw invalid("ref", `${input.ref} is not in the epic`);
+        }
         if (input.action === "cancel" && input.ref === root) throw invalid("ref", "the root cannot be canceled");
 
-        const docs = docRows(tx, root);
-        // The issue that the publish made for a "create" doc: an update of its key would write it twice.
-        const holder = docs.find((d) => d.action === "create" && d.linearKey === input.ref);
-        if (input.action === "update" && holder) {
-          throw invalid("ref", `${input.ref} is the issue of ${holder.ref}: save ${holder.ref}`);
-        }
+        // The issue that the publish made for a "new-" doc: a second doc of its key would write it twice.
+        const holder = docs.find((d) => NewRef.safeParse(d.ref).success && d.linearKey === input.ref);
+        if (holder) throw invalid("ref", `${input.ref} is the issue of ${holder.ref}: save ${holder.ref}`);
         const known = new Set([...draft.members.map((m) => m.key), ...docs.map((d) => d.ref), input.ref]);
         const unknown = input.blockedBy.filter((ref) => !known.has(ref));
         if (unknown.length) throw invalid("blockedBy", `not in the draft: ${unknown.join(", ")}`);
@@ -226,7 +234,6 @@ export function draftRoutes(db: Db) {
         const cycle = findCycle(edges);
         if (cycle) throw invalid("blockedBy", `a cycle: ${cycle.join(" -> ")}`);
 
-        const existing = docs.find((d) => d.ref === input.ref);
         // A cancel has no spec.
         const markdown = input.action === "cancel" ? "" : input.markdown;
         const values = {
@@ -254,7 +261,8 @@ export function draftRoutes(db: Db) {
       });
       return c.json(draft satisfies ScopingDraft);
     })
-    // Drops a proposed child. An issue of the epic gets a "cancel" doc instead.
+    // Drops a proposed child. An issue of the epic, and a proposed child that the publish made in Linear, get a
+    // "cancel" doc instead.
     .delete("/:root/docs/:ref", async (c) => {
       const root = rootParam(c.req.param("root"));
       const ref = c.req.param("ref");
@@ -263,7 +271,10 @@ export function draftRoutes(db: Db) {
         requireOpenDraft(tx, root, runId);
         if (!NewRef.safeParse(ref).success) throw invalid("ref", 'only a "new-" ref can be dropped; cancel an issue');
         const docs = docRows(tx, root);
-        if (!docs.some((d) => d.ref === ref)) throw notFound("draft doc");
+        const doc = docs.find((d) => d.ref === ref);
+        if (!doc) throw notFound("draft doc");
+        // A drop leaves the issue in Linear. A cancel moves it to Canceled.
+        if (doc.linearKey) throw conflict(`${doc.linearKey} is in Linear: save ${ref} with the action cancel`);
         const blocked = docs.filter((d) => d.blockedBy.includes(ref)).map((d) => d.ref);
         if (blocked.length) throw invalid("ref", `${ref} blocks ${blocked.join(", ")}`);
         tx.delete(draftDocs).where(and(eq(draftDocs.root, root), eq(draftDocs.ref, ref))).run();

@@ -174,7 +174,6 @@ describe("drafts", () => {
   it.each([
     ["create with an issue key", { ref: "WT-2", action: "create" }],
     ["update with a new- ref", { ref: "new-a", action: "update" }],
-    ["cancel with a new- ref", { ref: "new-a", action: "cancel" }],
     ["update of a key that is not in the epic", { ref: "WT-9", action: "update" }],
     ["cancel of a key that is not in the epic", { ref: "WT-9", action: "cancel" }],
     ["cancel of the root", { ref: "WT-1", action: "cancel" }],
@@ -403,17 +402,53 @@ describe("draft publish", () => {
     expect(doc).toMatchObject({ linearKey: "WT-40", writtenAt: null, relatedAt: null, publishedAt: null });
   });
 
-  it("returns 400 for an update of the issue that the publish made for a create doc", async () => {
+  it.each(["update", "cancel"])("returns 400 for the action %s on the issue that the publish made for a create doc", async (action) => {
     const { client, run, save } = await opened();
     await save({ ref: "new-a", action: "create" });
     await client.drafts.markDoc("WT-1", "new-a", { runId: run.id, step: "create", linearKey: "WT-200" });
     // A chat turn after a drift reads the epic with the new child.
     const at = "2026-10-25T10:00:00.000Z";
     await client.drafts.open("WT-1", { runId: run.id, members: [...members, { key: "WT-200", updatedAt: at }] });
-    const res = await save({ ref: "WT-200", action: "update" });
+    const res = await save({ ref: "WT-200", action });
     expect(res.status).toBe(400);
     expect(res.body.issues[0].message).toBe("WT-200 is the issue of new-a: save new-a");
     expect((await client.drafts.get("WT-1")).docs.map((d) => d.ref)).toEqual(["new-a"]);
+  });
+
+  // A proposed child that the publish made in Linear as WT-200.
+  async function created() {
+    const t = await opened();
+    await t.save({ ref: "new-a", action: "create" });
+    await t.client.drafts.markDoc("WT-1", "new-a", { runId: t.run.id, step: "create", linearKey: "WT-200" });
+    return t;
+  }
+
+  it("returns 409 for a drop of a proposed child that is in Linear", async () => {
+    const { call, client, run } = await created();
+    const res = await call("DELETE", "/drafts/WT-1/docs/new-a", { runId: run.id });
+    expect(res).toEqual({ status: 409, body: { error: "WT-200 is in Linear: save new-a with the action cancel" } });
+    expect((await client.drafts.get("WT-1")).docs.map((d) => d.ref)).toEqual(["new-a"]);
+  });
+
+  it("saves a cancel of a proposed child that is in Linear, and keeps its key through a reopen", async () => {
+    const { client, run, save } = await created();
+    const res = await save({ ref: "new-a", action: "cancel", markdown: "" });
+    expect(res.status).toBe(200);
+    expect(res.body.docs).toMatchObject([{ ref: "new-a", action: "cancel", markdown: "", linearKey: "WT-200" }]);
+    await client.drafts.open("WT-1", { runId: run.id, members });
+    expect((await client.drafts.get("WT-1")).docs).toMatchObject([{ ref: "new-a", action: "cancel", linearKey: "WT-200" }]);
+  });
+
+  it("returns 400 for a cancel of a proposed child that is not in Linear", async () => {
+    const { client, save } = await opened();
+    await save({ ref: "new-a", action: "create" });
+    const res = await save({ ref: "new-a", action: "cancel", markdown: "" });
+    expect(res.status).toBe(400);
+    expect(res.body.issues[0].message).toBe("new-a is not in Linear: drop it");
+    expect((await save({ ref: "new-b", action: "cancel", markdown: "" })).body.issues[0].message).toBe(
+      "new-b is not in Linear: drop it",
+    );
+    expect((await client.drafts.get("WT-1")).docs).toMatchObject([{ ref: "new-a", action: "create" }]);
   });
 
   it("keeps the updatedAt of a write of the publish as linearUpdatedAt when the doc is saved again", async () => {

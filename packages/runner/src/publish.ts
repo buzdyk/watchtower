@@ -149,6 +149,7 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
       await mark(doc, "write");
     });
   }
+  // The issue of a ref: the issue that step 1 made for a "new-" doc, also when the doc is a cancel now.
   const keyOf = (ref: string) => draft.docs.find((d) => d.ref === ref)?.linearKey ?? ref;
 
   // 2. The spec of each doc. A cancel has no spec, so the description of the issue stays.

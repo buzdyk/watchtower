@@ -121,12 +121,17 @@ function setup(start: ScopingDraft = drafted(), env: NodeJS.ProcessEnv = {}) {
     state.draft.publishFailure = null;
     return structuredClone(state.draft);
   });
-  // As the API: an update or a cancel needs a member.
+  // As the API: an issue key needs a member, a cancel of a "new-" ref needs its issue, and a save keeps
+  // the issue that the publish made.
   fake.drafts.save.mockImplementation(async (_root, input) => {
-    if (input.action !== "create" && !state.draft.members.some((m) => m.key === input.ref)) {
-      throw new ApiRequestError(400, { error: "validation failed", issues: [{ path: "ref", message: `${input.ref} is not in the epic` }] });
+    const linearKey = state.draft.docs.find((d) => d.ref === input.ref)?.linearKey ?? null;
+    const refused = input.ref.startsWith("new-")
+      ? input.action === "cancel" && !linearKey && `${input.ref} is not in Linear: drop it`
+      : !state.draft.members.some((m) => m.key === input.ref) && `${input.ref} is not in the epic`;
+    if (refused) {
+      throw new ApiRequestError(400, { error: "validation failed", issues: [{ path: "ref", message: refused }] });
     }
-    const doc = draftDoc({ ref: input.ref, action: input.action, title: input.title, markdown: input.markdown ?? "" });
+    const doc = draftDoc({ ref: input.ref, action: input.action, title: input.title, markdown: input.markdown ?? "", linearKey });
     state.draft.docs = [...state.draft.docs.filter((d) => d.ref !== input.ref), doc];
     return structuredClone(state.draft);
   });
@@ -304,6 +309,26 @@ describe("publish of a draft", () => {
     expect(state.draft.publishFailure).toBeNull();
     expect(linear.createIssue).toHaveBeenCalledTimes(1);
     expect(state.draft.docs.find((d) => d.ref === "new-a")?.linearKey).toBe("WT-200");
+  });
+
+  it("moves the issue of a create doc that is saved as cancel to Canceled, and creates nothing", async () => {
+    // An earlier publish made new-a in Linear as WT-200. Then the agent saved new-a as cancel.
+    const start = drafted();
+    start.docs[2] = draftDoc({ ref: "new-a", action: "cancel", title: "Retry", markdown: "", linearKey: "WT-200", linearUpdatedAt: null });
+    const { linear, state, issues, publish } = setup(start);
+    issues.set("WT-200", issue({ key: "WT-200", title: "Retry", updatedAt: later }));
+    await publish();
+    expect(state.draft.publishFailure).toBeNull();
+    expect(linear.findIssue).not.toHaveBeenCalled();
+    expect(linear.createIssue).not.toHaveBeenCalled();
+    expect(linear.setDescription.mock.calls).toEqual([["WT-12", spec, undefined]]);
+    expect(linear.setBlockedBy).not.toHaveBeenCalled();
+    expect(linear.setStatus.mock.calls).toEqual([
+      ["WT-12", "Todo"],
+      ["WT-13", "Canceled"],
+      ["WT-200", "Canceled"],
+    ]);
+    expect(state.draft.completedAt).not.toBeNull();
   });
 
   it("does not read its own write as a change when the agent saves a written doc again", async () => {
