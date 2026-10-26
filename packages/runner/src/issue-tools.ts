@@ -3,10 +3,13 @@ import type { Client, Question } from "@watchtower/contract";
 import { z } from "zod";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
+import { samePr } from "./prompts.ts";
 
 // The run of the agent. The runner supplies it. The model never sees it.
 export type RunContext = {
   id: string;
+  // The watch of the run. It holds the PR.
+  watchId: string;
   branch: string;
   worktree: string;
 };
@@ -57,7 +60,9 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = f
       "Push the branch of this worktree and open a draft PR for the issue. Commit all changes first. The issue moves to In Review.",
       { title: z.string().min(1), body: z.string() },
       async ({ title, body }) => {
+        // The PR that gh opened, and whether the watch holds it.
         let opened: string | undefined;
+        let held = false;
         const result = await run(async () => {
           const dirty = await github.uncommitted({ cwd: r.worktree });
           if (dirty.length) {
@@ -81,14 +86,25 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = f
               .filter(Boolean)
               .join("\n\n"),
           });
-          await client.runs.update(r.id, { prUrl });
           opened = prUrl;
+          // The watch holds the PR. The run keeps the record that it opened the PR. The watch comes first: a run
+          // with a PR ends done, so a failed write to the watch must leave the run with no PR. For a PR that the
+          // watch has, with a new URL after a move of the repo, the watch keeps its URL and time.
+          const current = (await client.watches.get(r.watchId)).prUrl;
+          if (!current || !samePr(current, prUrl)) await client.watches.setPr(r.watchId, { prUrl });
+          held = true;
+          await client.runs.update(r.id, { prUrl });
           await linear.setStatus(issue, "In Review");
           return { prUrl };
         });
-        // A PR that opened counts, also when the status change after it failed.
-        pr = opened ? { url: opened } : { error: errorText(result) };
-        return result;
+        // An error after the open names the PR, so the agent knows that the PR is open.
+        const named: CallToolResult =
+          opened && result.isError
+            ? { ...result, content: [{ type: "text", text: `The PR ${opened} is open. ${errorText(result)}` }] }
+            : result;
+        // A PR that the watch holds counts, also when a write after it failed.
+        pr = held && opened ? { url: opened } : { error: errorText(named) };
+        return named;
       },
     ),
     tool("comment", "Add a comment to the Linear issue.", { body: z.string().min(1) }, ({ body }) =>

@@ -22,12 +22,14 @@ has no recovery of the runs that a restart stops (WT-32).
 
 ## Decision
 
-A run has the kind `merge`. It merges `origin/main` into the branch of the open PR of the issue.
+A run has the kind `merge`. It merges `origin/main` into the branch of the PR of the watch.
 
 - The user starts it from the watch page ("Merge main"), or with `cli run <key> --kind merge`.
-  The watch needs an issue, and the branch of the issue needs an open PR. Else the run fails.
-- The runner also queues it once each minute when the open PR is behind `origin/main` and the
-  watch has no active run: one run for each commit of `origin/main`, at most 2 at a time.
+  The watch needs an issue, and the branch of the issue needs an open PR. The open PR must be
+  the PR of the watch. A watch with no PR takes the open PR of the branch. Else the run fails.
+- The runner also queues it once each minute when the PR of the watch is the open PR of the
+  branch, the PR is behind `origin/main`, and the watch has no active run: one run for each
+  commit of `origin/main`, at most 2 at a time.
 - The run runs in the worktree of the issue, on the branch of the PR.
 - The runner fetches `origin` in the worktree before the agent starts. The agent has no token.
 - The agent has `Read`, `Glob`, `Grep`, `Edit`, `Write` and `Bash`, the `watchtower` tools,

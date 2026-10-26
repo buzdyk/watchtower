@@ -5,6 +5,7 @@ import { useClient } from "../client.tsx";
 import { CheckoutLine } from "../components/CheckoutLine.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
+import { PrLink } from "../components/PrLink.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
 import { RunHeartbeat } from "./RunCard.tsx";
@@ -185,9 +186,7 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
       {run?.status === "failed" && run.error && <p className="run-error">{run.error}</p>}
       {watch.prUrl && (
         <p className="run-links">
-          <a href={watch.prUrl} target="_blank" rel="noreferrer">
-            Pull request
-          </a>
+          <PrLink url={watch.prUrl} />
         </p>
       )}
     </article>
@@ -201,6 +200,7 @@ function WatchCard({ row: { watch } }: { row: WatchRow }) {
         <IssueLink issue={watch.issue} />
       </p>
       <p className="run-links">
+        {watch.prUrl && <PrLink url={watch.prUrl} />}
         <Link to={`/watches/${encodeURIComponent(watch.id)}`}>
           <span className="visually-hidden">{watch.issue ?? "No issue"}</span> Watch started{" "}
           <time dateTime={watch.createdAt}>{formatDate(watch.createdAt)}</time>

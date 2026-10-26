@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import type { Question, Run, Sighting } from "@watchtower/contract";
+import type { Question, Run, Sighting, Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { NotifyButton } from "../questionAlerts.tsx";
@@ -12,7 +12,7 @@ import { REFRESH_MS, useNow, usePolling } from "../usePolling.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
 
-// One thing that happened in a run, built from the runs and the questions.
+// One thing that happened in a watch, built from the runs, the questions and the watches.
 type Event = {
   key: string;
   at: string;
@@ -200,8 +200,8 @@ function QuestionLink({ watchId }: { watchId: string }) {
 export function EventsPage() {
   const client = useClient();
   const state = usePolling(async (): Promise<Event[]> => {
-    const [runs, questions] = await Promise.all([client.runs.list(), client.questions.list()]);
-    return toEvents(runs, questions);
+    const [runs, questions, watches] = await Promise.all([client.runs.list(), client.questions.list(), client.watches.list()]);
+    return toEvents(runs, questions, watches);
   }, REFRESH_MS);
   return (
     <PageBody title="Events" state={state} empty="Nothing happened yet.">
@@ -248,20 +248,24 @@ function EventCard({ event }: { event: Event }) {
   );
 }
 
-export function toEvents(runs: Run[], questions: Question[]): Event[] {
+export function toEvents(runs: Run[], questions: Question[], watches: Watch[]): Event[] {
   const watchFor = new Map(runs.map((r) => [r.id, r.watchId] as const));
   const events: Event[] = [];
   for (const r of runs) {
     const base = { issue: r.issue, open: false, watchId: r.watchId, prUrl: null };
     if (r.claimedAt) events.push({ ...base, key: `${r.id}-started`, at: r.claimedAt, text: "Run started." });
     if (r.status === "done") {
-      events.push({ ...base, key: `${r.id}-done`, at: r.updatedAt, text: "Run done.", prUrl: r.prUrl });
+      events.push({ ...base, key: `${r.id}-done`, at: r.updatedAt, text: "Run done." });
     } else if (r.status === "failed") {
       const text = r.error ? `Run failed: ${r.error}` : "Run failed.";
-      events.push({ ...base, key: `${r.id}-failed`, at: r.updatedAt, text, prUrl: r.prUrl });
-    } else if (r.prUrl) {
-      events.push({ ...base, key: `${r.id}-pr`, at: r.updatedAt, text: "Pull request opened.", prUrl: r.prUrl });
+      events.push({ ...base, key: `${r.id}-failed`, at: r.updatedAt, text });
     }
+  }
+  // The PR belongs to the watch.
+  for (const w of watches) {
+    if (!w.prUrl || !w.prOpenedAt) continue;
+    const base = { issue: w.issue, open: false, watchId: w.id };
+    events.push({ ...base, key: `${w.id}-pr`, at: w.prOpenedAt, text: "Pull request opened.", prUrl: w.prUrl });
   }
   for (const q of questions) {
     const base = { issue: q.issue, watchId: (q.runId && watchFor.get(q.runId)) || null, prUrl: null };

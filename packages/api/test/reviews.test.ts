@@ -7,10 +7,8 @@ import { agentRun, answerInput, findingInput, reviewInput, setup } from "./helpe
 // No route starts a review run yet, so the test writes it to the store.
 async function withReview() {
   const ctx = setup();
-  const author = await ctx.client.runs.update((await agentRun(ctx.client)).id, {
-    status: "done",
-    prUrl: "https://github.com/buzdyk/rental-ledger/pull/7",
-  });
+  const author = await ctx.client.runs.update((await agentRun(ctx.client)).id, { status: "done" });
+  await ctx.client.watches.setPr(author.watchId, { prUrl: "https://github.com/buzdyk/rental-ledger/pull/7" });
   const at = new Date().toISOString();
   const reviewer = ctx.db
     .insert(runs)

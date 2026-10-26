@@ -315,7 +315,7 @@ function issueSetup() {
   const { fake, client } = fakeClient();
   const linear = fakeLinear();
   const github = fakeGitHub();
-  const run = { id: "run1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12" };
+  const run = { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12" };
   const toolset = createToolset({
     client,
     runId: "run1",
@@ -345,7 +345,7 @@ describe("issue tools", () => {
     expect(shape("hand_back")).toEqual(["gap"]);
   });
 
-  it("open_pr pushes the run branch, opens a draft PR, sets prUrl and moves the issue to In Review", async () => {
+  it("open_pr pushes the run branch, opens a draft PR, sets the PR of the run and of the watch, and moves the issue to In Review", async () => {
     const { fake, linear, github, call } = issueSetup();
     const res = await call("open_pr", { title: "Store the runs", body: "Adds a table.", branch: "evil" });
     expect(res.isError).toBeUndefined();
@@ -359,6 +359,7 @@ describe("issue tools", () => {
       body: "Adds a table.\n\nLinear: [WT-12](https://linear.app/vibegarage/issue/WT-12)",
     });
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "In Review");
     expect(JSON.parse(text(res))).toEqual({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
   });
@@ -580,7 +581,7 @@ describe("secret masking", () => {
     const { fake, client } = fakeClient();
     const linear = fakeLinear();
     const github = fakeGitHub();
-    const run = { id: "run1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12" };
+    const run = { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12" };
     const toolset = createToolset({
       client,
       runId: "run1",
