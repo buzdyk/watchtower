@@ -13,7 +13,7 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
-  const { prompt, setPrompt, sending, setSending } = useStartDraft();
+  const { prompt, setPrompt, sending, setSending, error, setError } = useStartDraft();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -95,6 +95,8 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
               onPromptChange={setPrompt}
               sending={sending}
               onSendingChange={setSending}
+              error={error}
+              onErrorChange={setError}
               onStarted={(s) => {
                 setOpen(false);
                 onNavigate?.();

@@ -330,6 +330,26 @@ describe("start popup", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("shows the error of a start that fails after the popup closed, and removes it when the user starts again", async () => {
+    const user = userEvent.setup();
+    let reject: (reason: Error) => void = () => {};
+    const create = vi.fn(() => new Promise<ReturnType<typeof started>>((_, r) => (reject = r)));
+    const client = fakeClient({ createWatch: create });
+    renderApp(client, "/watches/dev");
+    await openForm(user);
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    await act(async () => reject(new Error("The runner is down")));
+    await openForm(user);
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not start the watch: The runner is down");
+    expect(start()).toBeEnabled();
+    expect(promptBox()).toHaveValue("Look into the logs");
+    await user.click(start());
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("starts a watch from the mobile menu, and closes the popup and the menu", async () => {
     const user = userEvent.setup();
     const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });

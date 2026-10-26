@@ -5,16 +5,20 @@ type Draft = {
   setPrompt: (prompt: string) => void;
   sending: boolean;
   setSending: (sending: boolean) => void;
+  error: string | null;
+  setError: (error: string | null) => void;
 };
 
 // The prompt of the Start watch popup. It stays when the popup or the mobile menu closes, until the page closes.
 // "sending" is true while the API starts the watch, so that a popup that opens again cannot send the prompt again.
+// "error" is the error of the API when a start fails. A popup that opens again shows it, also when the start failed after a close.
 const StartDraftContext = createContext<Draft | null>(null);
 
 export function StartDraftProvider({ children }: { children: ReactNode }) {
   const [prompt, setPrompt] = useState("");
   const [sending, setSending] = useState(false);
-  return <StartDraftContext value={{ prompt, setPrompt, sending, setSending }}>{children}</StartDraftContext>;
+  const [error, setError] = useState<string | null>(null);
+  return <StartDraftContext value={{ prompt, setPrompt, sending, setSending, error, setError }}>{children}</StartDraftContext>;
 }
 
 export function useStartDraft(): Draft {

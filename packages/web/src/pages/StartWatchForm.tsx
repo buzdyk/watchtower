@@ -2,25 +2,26 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, CreateWatch, type StartedWatch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 
-// The parent holds the prompt and "sending", so that they can outlive the form.
+// The parent holds the prompt, "sending" and the error of the API, so that they can outlive the form.
 type Props = {
   prompt: string;
   onPromptChange: (prompt: string) => void;
   sending: boolean;
   onSendingChange: (sending: boolean) => void;
+  error: string | null;
+  onErrorChange: (error: string | null) => void;
   onStarted: (started: StartedWatch) => void;
 };
 
 type Errors = { prompt?: string; issue?: string };
 
 // Starts a watch with a scoping run. The issue key is optional, under "Advanced ›".
-export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChange, onStarted }: Props) {
+export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChange, error, onErrorChange, onStarted }: Props) {
   const client = useClient();
   const id = useId();
   const [key, setKey] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
-  const [error, setError] = useState<string | null>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const keyRef = useRef<HTMLInputElement>(null);
 
@@ -35,7 +36,7 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
     // A closed "Advanced ›" sends no issue key.
     const issue = advanced ? key.trim().toUpperCase() : "";
     const parsed = CreateWatch.safeParse({ prompt, issue: issue || null });
-    setError(null);
+    onErrorChange(null);
     if (!parsed.success) {
       const found = fieldErrors(parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
       setErrors(found);
@@ -51,7 +52,7 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
     } catch (err) {
       const found = err instanceof ApiRequestError && err.status === 400 ? fieldErrors(err.body?.issues ?? []) : {};
       if (found.prompt || found.issue) setErrors(found);
-      else setError(err instanceof Error ? err.message : String(err));
+      else onErrorChange(err instanceof Error ? err.message : String(err));
     } finally {
       onSendingChange(false);
     }
