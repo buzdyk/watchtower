@@ -552,13 +552,17 @@ describe("set the PR of a watch", () => {
     expect((await call("POST", "/watches/nope/pr", { prUrl: pr })).status).toBe(404);
   });
 
-  // The runner compares PRs by their /pull/<n> part, so any other URL makes each run fail again.
+  // The runner compares PRs by their /pull/<n> part, so any other URL makes each run fail.
   it.each([
     ["a branch URL", "https://github.com/buzdyk/watchtower/tree/wt-372"],
     ["a repo URL", "https://github.com/buzdyk/watchtower"],
     ["a PR URL with a path after the number", "https://github.com/buzdyk/watchtower/pull/9/files"],
     ["a PR URL of another host", "https://gitlab.com/buzdyk/watchtower/pull/9"],
     ["a PR URL over http", "http://github.com/buzdyk/watchtower/pull/9"],
+    ["a PR number with a leading zero", "https://github.com/buzdyk/watchtower/pull/09"],
+    ["PR number 0", "https://github.com/buzdyk/watchtower/pull/0"],
+    ["text before a PR URL", "see https://github.com/buzdyk/watchtower/pull/9"],
+    ["a PR URL with an extra path segment", "https://github.com/buzdyk/watchtower/tree/main/pull/9"],
   ])("rejects %s with a 400 and keeps the PR", async (_, url) => {
     const { call, client } = setup();
     const { watch } = await client.watches.create({ issue: "WT-1" });
