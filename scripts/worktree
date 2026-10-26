@@ -68,6 +68,9 @@ if [[ -n "$other" && ! -d "$other" ]]; then
   # use the branch.
   git worktree prune
   other=$(worktree_of_branch)
+  # git worktree prune keeps the entry of a locked worktree.
+  [[ -z "$other" || -d "$other" ]] ||
+    fail "the branch $BRANCH is checked out in $other, a locked worktree that is missing. Run git worktree unlock $other and git worktree prune, then run make worktree again."
 fi
 if [[ -n "$other" ]]; then
   # Use only a worktree under .worktrees/. The primary checkout, or a worktree of a user in

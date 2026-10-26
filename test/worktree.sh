@@ -156,6 +156,16 @@ rm -rf "$tmp/gone"
 out=$(mw NAME=split-gone 2>&1); rc=$?
 check "a branch in a deleted worktree: a new worktree on the branch" \
   '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/split-gone" branch --show-current)" = split-gone ]'
+# A locked worktree that was deleted without git: git worktree prune keeps its entry. The
+# script fails with a message, and does not report the missing directory.
+git -C "$repo" worktree add -q -b locked-gone "$tmp/lk-gone" main
+git -C "$repo" worktree lock "$tmp/lk-gone"
+rm -rf "$tmp/lk-gone"
+out=$(mw NAME=locked-gone 2>&1); rc=$?
+check "a branch in a locked worktree that is missing: exit 1, a message, no WORKTREE=" \
+  '[ $rc -ne 0 ] && [[ $out == *"checked out in $tmp/lk-gone, a locked worktree that is missing"* ]] && [[ $out != *WORKTREE=* ]] && [ ! -e "$repo/.worktrees/locked-gone" ]'
+git -C "$repo" worktree unlock "$tmp/lk-gone"
+git -C "$repo" worktree prune
 
 # A branch on origin only: git makes a tracking branch.
 git clone -q "$tmp/origin.git" "$tmp/other" 2>/dev/null
