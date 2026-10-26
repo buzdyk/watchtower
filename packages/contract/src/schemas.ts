@@ -519,6 +519,31 @@ export const CheckoutReport = ReportCheckout.extend({ reportedAt: Timestamp });
 // that the runner does not check the checkout.
 export const CheckoutState = z.object({ report: CheckoutReport.nullable() });
 
+// --- Runner ------------------------------------------------------------------
+
+// The claim of the runner stopped: a claimed run had no readable ID, so the runner could not fail it.
+// Each claim then sets one more run running for good, so the runner waits before it claims again.
+// Queued runs wait until then.
+export const ClaimStop = z.object({
+  // The error of the claim that stopped it.
+  reason: z.string().min(1),
+  // The first stop of this series, by the clock of the runner. A retry that stops again keeps it.
+  since: Timestamp,
+  // When the runner claims again, by the clock of the runner.
+  retryAt: Timestamp,
+});
+
+export const ReportRunner = z.object({
+  // Null when the runner claims runs.
+  claimStop: ClaimStop.nullable(),
+});
+
+// The API sets reportedAt with its own clock.
+export const RunnerReport = ReportRunner.extend({ reportedAt: Timestamp });
+
+// Null before the first report. The runner reports when it starts and when its claim stops or starts again.
+export const RunnerState = z.object({ report: RunnerReport.nullable() });
+
 // --- In progress -------------------------------------------------------------
 
 // A row of the In progress list: a watch that is not done, and the facts that tell the user what it is
@@ -876,6 +901,10 @@ export type CheckoutUpdateStatus = z.infer<typeof CheckoutUpdateStatus>;
 export type ReportCheckout = z.infer<typeof ReportCheckout>;
 export type CheckoutReport = z.infer<typeof CheckoutReport>;
 export type CheckoutState = z.infer<typeof CheckoutState>;
+export type ClaimStop = z.infer<typeof ClaimStop>;
+export type ReportRunner = z.infer<typeof ReportRunner>;
+export type RunnerReport = z.infer<typeof RunnerReport>;
+export type RunnerState = z.infer<typeof RunnerState>;
 export type DoneIssue = z.infer<typeof DoneIssue>;
 export type DoneRow = z.infer<typeof DoneRow>;
 export type Extraction = z.infer<typeof Extraction>;

@@ -206,6 +206,12 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       report: (input: s.ReportCheckout) => call("PUT", "/checkout", s.CheckoutState, input),
       get: () => call("GET", "/checkout", s.CheckoutState),
     },
+    runner: {
+      // The runner reports the state of its claim when it starts and when the state changes. The API keeps
+      // only the last report, and stamps the time.
+      report: (input: s.ReportRunner) => call("PUT", "/runner", s.RunnerState, input),
+      get: () => call("GET", "/runner", s.RunnerState),
+    },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.
       list: () => call("GET", "/in-progress", z.array(s.InProgressWatch)),

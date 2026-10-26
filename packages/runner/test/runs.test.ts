@@ -346,15 +346,115 @@ describe("claim", () => {
     expect(err.message).toContain("prUrl");
   });
 
-  it("stops claiming until a restart when the claimed run has no readable ID", async () => {
+  it("stops claiming when the claimed run has no readable ID, and reports the stop and its cause", async () => {
     const log = vi.fn();
-    const { fake, runner } = setup({ queue: [], log });
+    let clock = Date.parse("2026-10-26T09:00:00.000Z");
+    const { fake, runner } = setup({ queue: [], log, now: () => clock });
     fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7, kind: "deploy" }));
     await runner.claim();
     expect(fake.runs.failUnreadable).not.toHaveBeenCalled();
-    expect(log).toHaveBeenCalledWith(expect.stringContaining("The runner stops claiming runs until a restart."));
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining("The runner stops claiming runs until 2026-10-26T09:01:00.000Z."),
+    );
+    // The first claim reports that the runner claims. The stop reports again, with the cause on one line.
+    expect(fake.runner.report.mock.calls).toEqual([
+      [{ claimStop: null }],
+      [
+        {
+          claimStop: {
+            reason: expect.stringMatching(/^The claimed run without an ID does not parse: id: .+; kind: .+$/),
+            since: "2026-10-26T09:00:00.000Z",
+            retryAt: "2026-10-26T09:01:00.000Z",
+          },
+        },
+      ],
+    ]);
+    clock += 59_999;
     await runner.claim();
     expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+    // No change: no new report.
+    expect(fake.runner.report).toHaveBeenCalledTimes(2);
+  });
+
+  it("claims again after the wait, doubles the wait on each stop in a row, and clears the stop on a readable claim", async () => {
+    const log = vi.fn();
+    let clock = Date.parse("2026-10-26T09:00:00.000Z");
+    const { fake, runner } = setup({ queue: [], log, now: () => clock });
+    fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 })).mockRejectedValueOnce(unreadable({ id: 7 }));
+    await runner.claim();
+    clock += 60_000;
+    await runner.claim();
+    expect(fake.runs.claim).toHaveBeenCalledTimes(2);
+    expect(fake.runner.report).toHaveBeenLastCalledWith({
+      claimStop: expect.objectContaining({ since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:03:00.000Z" }),
+    });
+    clock += 119_999;
+    await runner.claim();
+    expect(fake.runs.claim).toHaveBeenCalledTimes(2);
+
+    clock += 1;
+    fake.runs.claim.mockResolvedValueOnce(run({ id: "run2" }));
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.update).toHaveBeenCalledWith("run2", { status: "done" });
+    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null });
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("The runner claims runs again."));
+
+    // A new stop starts from the first wait, with a new since.
+    fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
+    await runner.claim();
+    const since = new Date(clock).toISOString();
+    const retryAt = new Date(clock + 60_000).toISOString();
+    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: expect.objectContaining({ since, retryAt }) });
+  });
+
+  it("stops on a claim whose body the client read as null, as a response cut off mid-body", async () => {
+    const { fake, runner } = setup({ queue: [] });
+    fake.runs.claim.mockRejectedValueOnce(new UnreadableRunError(null, null, Run.safeParse(null).error!));
+    await runner.claim();
+    expect(fake.runner.report).toHaveBeenLastCalledWith({
+      claimStop: expect.objectContaining({
+        reason: expect.stringMatching(/^The claimed run without an ID does not parse: [^;]*null[^;]*$/),
+      }),
+    });
+  });
+
+  it("clears the stop when the claim after the wait gives no run", async () => {
+    let clock = 0;
+    const { fake, runner } = setup({ queue: [], now: () => clock });
+    fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
+    await runner.claim();
+    clock = 60_000;
+    await runner.claim();
+    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null });
+    await runner.claim();
+    expect(fake.runs.claim).toHaveBeenCalledTimes(3);
+  });
+
+  it("caps the wait at one hour", async () => {
+    let clock = 0;
+    const { fake, runner } = setup({ queue: [], now: () => clock });
+    fake.runs.claim.mockRejectedValue(unreadable({ id: 7 }));
+    // Waits of 1, 2, 4, 8, 16 and 32 minutes, then one hour. Each claim comes one hour after the last.
+    for (let i = 0; i < 9; i++) {
+      if (i > 0) clock += 60 * 60_000;
+      await runner.claim();
+    }
+    expect(fake.runs.claim).toHaveBeenCalledTimes(9);
+    const last = fake.runner.report.mock.calls.at(-1)![0].claimStop!;
+    expect(Date.parse(last.retryAt) - clock).toBe(60 * 60_000);
+  });
+
+  it("tries the report again on the next claim when it fails, and claims on", async () => {
+    const log = vi.fn();
+    const { fake, runner } = setup({ queue: [], log });
+    fake.runner.report.mockRejectedValueOnce(new Error("503"));
+    await runner.claim();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("the runner cannot report the state of its claim"));
+    expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+    await runner.claim();
+    await runner.claim();
+    expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null }], [{ claimStop: null }]]);
   });
 
   it("serve claims runs until it stops", async () => {

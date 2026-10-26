@@ -1,5 +1,5 @@
 import { act, screen, within } from "@testing-library/react";
-import type { CheckoutReport } from "@watchtower/contract";
+import type { CheckoutReport, RunnerReport } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { question, sighting } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
@@ -214,5 +214,47 @@ describe("the primary checkout", () => {
 
     renderApp(fakeClient({ checkout: down }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the state of the checkout.");
+  });
+});
+
+describe("the claim of the runner", () => {
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const reason = "The claimed run without an ID does not parse: id: Invalid input: expected string, received number";
+  const stopped = (retryIn: number): RunnerReport => ({
+    claimStop: { reason, since: at(-5 * 60_000), retryAt: at(retryIn) },
+    reportedAt: at(-5 * 60_000),
+  });
+
+  it("warns with the cause, the time of the stop and the time of the next try", async () => {
+    const report = stopped(3 * 60_000);
+    renderApp(fakeClient({ runner: async () => ({ report }) }));
+    const status = await screen.findByText(/stopped claiming runs/);
+    expect(status).toHaveTextContent(`The runner stopped claiming runs: ${reason}. Queued runs wait.`);
+    const p = status.closest("p")!;
+    expect(p).toHaveTextContent("Stopped 5 minutes ago. Next try in 3 minutes.");
+    expect(within(p).getByText("in 3 minutes")).toHaveAttribute("dateTime", report.claimStop!.retryAt);
+    expect(within(p).getByText("5 minutes ago")).toHaveAttribute("title", formatDate(report.claimStop!.since));
+  });
+
+  it("says that the next try was due when its time has passed", async () => {
+    renderApp(fakeClient({ runner: async () => ({ report: stopped(-2 * 60_000) }) }));
+    expect((await screen.findByText(/stopped claiming runs/)).closest("p")).toHaveTextContent(
+      "Next try was due 2 minutes ago.",
+    );
+  });
+
+  it("shows nothing while the runner claims runs, before the first report, or when the load fails", async () => {
+    for (const runner of [
+      async () => ({ report: { claimStop: null, reportedAt: at(0) } }),
+      async () => ({ report: null }),
+      down,
+    ]) {
+      const client = fakeClient({ runner });
+      const { unmount } = renderApp(client);
+      await vi.waitFor(() => expect(client.runner.get).toHaveBeenCalled());
+      await act(async () => {});
+      expect(screen.queryByText(/stopped claiming runs/)).toBeNull();
+      unmount();
+    }
   });
 });
