@@ -44,6 +44,11 @@ export function IssuePage({ issue }: { issue: string }) {
     inbox.update((list) => list.filter((q) => q.id !== answered.id));
   };
 
+  // The new ADR shows now, before the next poll.
+  const replace = (updated: Question) => {
+    state.update((d) => ({ ...d, answered: d.answered.map((q) => (q.id === updated.id ? updated : q)) }));
+  };
+
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title">{issue}</h1>
@@ -68,7 +73,7 @@ export function IssuePage({ issue }: { issue: string }) {
             {(q) => <QuestionCard question={q} onAnswered={move} headingLevel={3} />}
           </Part>
           <Part title="Answered questions" items={data.answered} empty="No answered questions on this issue.">
-            {(q) => <Decision question={q} headingLevel={3} />}
+            {(q) => <Decision question={q} headingLevel={3} onUpdated={replace} />}
           </Part>
           <Part title="Runs" items={data.runs} empty="No runs on this issue.">
             {(r) => <RunCard run={r} />}

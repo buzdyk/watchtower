@@ -548,6 +548,22 @@ button.primary:disabled {
   margin: 0;
 }
 
+.adr {
+  overflow-wrap: anywhere;
+}
+
+.adr-none {
+  color: var(--muted);
+}
+
+.adr-form .actions {
+  margin-top: var(--space-2);
+}
+
+.adr-form .state-error {
+  margin: var(--space-2) 0 0;
+}
+
 /* Runs */
 
 .run-form,

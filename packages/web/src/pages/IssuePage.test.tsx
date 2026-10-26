@@ -293,3 +293,98 @@ describe("issue page", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
   });
 });
+
+describe("ADR of a decision", () => {
+  const adrFile = "https://github.com/buzdyk/watchtower/blob/main/docs/adrs/0005-watch-tower-is-full-typescript.md";
+  const adrPr = "https://github.com/buzdyk/watchtower/pull/12";
+
+  function adrClient(adr: string | null) {
+    let current = { ...answered, adr };
+    return fakeClient({
+      answered: async () => [current],
+      update: async (id, input) => {
+        current = { ...current, id, adr: input.adr };
+        return current;
+      },
+    });
+  }
+
+  const decisionCard = async () => screen.findByRole("article", { name: "Which port?" });
+
+  it("shows the ADR as a link that opens in a new tab, with the URL as href", async () => {
+    renderApp(adrClient(adrFile), "/issues/WT-86");
+    const link = within(await decisionCard()).getByRole("link", { name: "0005-watch-tower-is-full-typescript.md" });
+    expect(link).toHaveAttribute("href", adrFile);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noreferrer");
+  });
+
+  it("shows a PR link as PR and its number", async () => {
+    renderApp(adrClient(adrPr), "/issues/WT-86");
+    expect(within(await decisionCard()).getByRole("link", { name: "PR #12" })).toHaveAttribute("href", adrPr);
+  });
+
+  it("sets the ADR of a decision without one", async () => {
+    const user = userEvent.setup();
+    const client = adrClient(null);
+    renderApp(client, "/issues/WT-86");
+    const card = await decisionCard();
+    expect(card).toHaveTextContent("ADRNone");
+    await user.click(within(card).getByRole("button", { name: "Link ADR" }));
+    await user.type(within(card).getByRole("textbox", { name: "ADR URL" }), adrPr);
+    await user.click(within(card).getByRole("button", { name: "Save" }));
+
+    expect(client.questions.update).toHaveBeenCalledWith("q2", { adr: adrPr });
+    expect(await within(card).findByRole("link", { name: "PR #12" })).toHaveAttribute("href", adrPr);
+    expect(within(card).queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("changes the ADR", async () => {
+    const user = userEvent.setup();
+    const client = adrClient(adrFile);
+    renderApp(client, "/issues/WT-86");
+    const card = await decisionCard();
+    await user.click(within(card).getByRole("button", { name: "Change" }));
+    const field = within(card).getByRole("textbox", { name: "ADR URL" });
+    expect(field).toHaveValue(adrFile);
+    await user.clear(field);
+    await user.type(field, adrPr);
+    await user.click(within(card).getByRole("button", { name: "Save" }));
+
+    expect(client.questions.update).toHaveBeenCalledWith("q2", { adr: adrPr });
+    expect(await within(card).findByRole("link", { name: "PR #12" })).toBeInTheDocument();
+  });
+
+  it("clears the ADR", async () => {
+    const user = userEvent.setup();
+    const client = adrClient(adrFile);
+    renderApp(client, "/issues/WT-86");
+    const card = await decisionCard();
+    await user.click(within(card).getByRole("button", { name: "Change" }));
+    await user.click(within(card).getByRole("button", { name: "Remove" }));
+
+    expect(client.questions.update).toHaveBeenCalledWith("q2", { adr: null });
+    expect(await within(card).findByRole("button", { name: "Link ADR" })).toBeInTheDocument();
+    expect(within(card).queryByRole("link", { name: /0005/ })).not.toBeInTheDocument();
+  });
+
+  it("shows the 400 error and keeps the field open", async () => {
+    const user = userEvent.setup();
+    const client = adrClient(null);
+    client.questions.update.mockRejectedValue(
+      new ApiRequestError(400, { error: "validation failed", issues: [{ path: "adr", message: "an http or https URL" }] }),
+    );
+    renderApp(client, "/issues/WT-86");
+    const card = await decisionCard();
+    await user.click(within(card).getByRole("button", { name: "Link ADR" }));
+    const field = within(card).getByRole("textbox", { name: "ADR URL" });
+    await user.type(field, "0005");
+    await user.click(within(card).getByRole("button", { name: "Save" }));
+
+    expect(client.questions.update).toHaveBeenCalledWith("q2", { adr: "0005" });
+    expect(await within(card).findByRole("alert")).toHaveTextContent("Could not save the ADR: adr: an http or https URL");
+    expect(field).toHaveValue("0005");
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(within(card).getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+});
