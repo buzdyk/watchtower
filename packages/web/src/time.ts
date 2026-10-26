@@ -33,10 +33,14 @@ export function formatDuration(fromIso: string, toIso: string | number = Date.no
 }
 
 const clock = new Intl.DateTimeFormat("en", { timeStyle: "medium" });
+const day = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
 
-// The time of day with seconds, for example "9:00:05 AM".
-export function formatTime(iso: string): string {
-  return clock.format(new Date(iso));
+// The time of day with seconds, for example "9:00:05 AM". When the day is not today, the date comes
+// first, for example "Oct 20, 2026, 9:00:05 AM".
+export function formatTime(iso: string, now = Date.now()): string {
+  const date = new Date(iso);
+  const time = clock.format(date);
+  return day.format(date) === day.format(now) ? time : `${day.format(date)}, ${time}`;
 }
 
 // The time that a tool ran, for example "340ms", "1.2s" or "2m 5s".

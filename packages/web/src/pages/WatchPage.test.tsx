@@ -872,6 +872,29 @@ describe("watch activity", () => {
     expect(runs).toEqual(["New run r2", "1. scoping"]);
   });
 
+  it("shows the date of a row that is not from today", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-21T12:00:00.000Z"));
+    const user = userEvent.setup();
+    renderApp(
+      fakeClient({
+        getWatch: async () => withRuns(started),
+        activity: async () => [
+          activity({ id: "a3", at: "2026-10-21T12:00:00.000Z" }),
+          activity({ id: "a2", at: "2026-10-20T12:00:00.000Z" }),
+          activity({ id: "a1", at: "2026-10-19T12:00:00.000Z" }),
+        ],
+      }),
+      "/watches/w1",
+    );
+    await user.click(await screen.findByRole("tab", { name: "Activity" }));
+    const table = await screen.findByRole("table", { name: "Activity" });
+    const times = within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[0]!.textContent);
+    expect(times[0]).not.toMatch(/Oct/);
+    expect(times[1]).toMatch(/^Oct 20, 2026, /);
+    expect(times[2]).toMatch(/^Oct 19, 2026, /);
+  });
+
   it("says that the list shows only the newest events when it is full", async () => {
     const user = userEvent.setup();
     const list = Array.from({ length: ACTIVITY_LIST_LIMIT }, (_, i) => activity({ id: `a${i}` }));
