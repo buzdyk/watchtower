@@ -38,8 +38,7 @@ export function masked(text: string, env: NodeJS.ProcessEnv): string {
 }
 
 // Applies the mask to each string in the value, also in nested arrays and objects.
-// It also masks the keys of an object. The Linear proxy does not check the arguments against a schema,
-// so a key can hold a secret value.
+// It also masks the keys of an object: when no schema sets the keys, a key can hold a secret value.
 export function maskStrings(value: unknown, mask: (text: string) => string): any {
   if (typeof value === "string") return mask(value);
   if (Array.isArray(value)) return value.map((v) => maskStrings(v, mask));
