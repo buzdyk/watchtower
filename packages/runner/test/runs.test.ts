@@ -1270,7 +1270,7 @@ describe("merge runs that the runner queues", () => {
 
   it("start an update of the checkout only after the fetch of a check ends", async () => {
     const pending = deferred();
-    const checkout = { update: vi.fn(async () => ({ status: "current" as const })) };
+    const checkout = fakeCheckout();
     const { runner, github } = behind([watchRow()], { checkout });
     github.fetch.mockImplementationOnce(() => pending.promise);
     const check = runner.queueMerges();
@@ -1285,7 +1285,7 @@ describe("merge runs that the runner queues", () => {
 
   it("do not update the checkout after stop when the update waits for a fetch", async () => {
     const pending = deferred();
-    const checkout = { update: vi.fn(async () => ({ status: "current" as const })) };
+    const checkout = fakeCheckout();
     const { runner, github } = behind([watchRow()], { checkout });
     github.fetch.mockImplementationOnce(() => pending.promise);
     void runner.queueMerges();
