@@ -579,4 +579,56 @@ describe("migrations", () => {
     expect(run).toMatchObject({ status: "waiting", sdkSessionId: "sdk-1", lastHeartbeatAt: later });
     expect((await api.watches.messages("w1")).map((m) => m.id)).toEqual(["m1", "m2"]);
   });
+
+  it("give back a chat message that the runner acked on a run with no SDK session ID", async () => {
+    const client = new Database(":memory:");
+    client.pragma("foreign_keys = ON");
+    const before = migrationsUpTo("20261025122427_merge_sessions_into_runs");
+    dirs.push(before);
+    migrate(client, before);
+
+    const at = "2026-01-01T00:00:00.000Z";
+    const later = "2026-01-02T00:00:00.000Z";
+    client.prepare(`INSERT INTO watches (id, issue, created_at) VALUES ('w1', NULL, ?), ('w2', NULL, ?)`).run(at, at);
+    const addRun = client.prepare(
+      `INSERT INTO runs (id, watch_id, issue, kind, prompt, status, sdk_session_id, created_at, updated_at)
+       VALUES (?, ?, NULL, 'scoping', 'Look into the logs', ?, ?, ?, ?)`,
+    );
+    // The run failed before its agent got a session. The runner acked the wakeup of the message.
+    addRun.run("run1", "w1", "failed", null, at, at);
+    // The agent of the run read the message.
+    addRun.run("run2", "w2", "done", "sdk-2", at, at);
+    const addMessage = client.prepare(
+      `INSERT INTO messages (id, watch_id, author, run_id, text, created_at) VALUES (?, ?, 'user', NULL, 'And the API.', ?)`,
+    );
+    addMessage.run("m1", "w1", later);
+    addMessage.run("m2", "w2", later);
+    const addWakeup = client.prepare(
+      `INSERT INTO wakeups (id, run_id, reason, ref_id, created_at, acked_at) VALUES (?, ?, 'chat-reply', ?, ?, ?)`,
+    );
+    addWakeup.run("k1", "run1", "m1", later, later);
+    addWakeup.run("k2", "run2", "m2", later, later);
+
+    migrate(client, migrationsFolder);
+    expect(client.prepare("SELECT id, delivered FROM wakeups ORDER BY id").all()).toEqual([
+      { id: "k1", delivered: 0 },
+      { id: "k2", delivered: 1 },
+    ]);
+
+    const app = createApp({ db: drizzle({ client, schema }), token: TOKEN });
+    const api = createClient({
+      baseUrl: "http://watchtower.test",
+      token: TOKEN,
+      fetch: (input, init) => Promise.resolve(app.request(input instanceof Request ? input : String(input), init)),
+    });
+    expect((await api.watches.get("w1")).messageWaits).toBe(true);
+    expect((await api.watches.get("w2")).messageWaits).toBe(false);
+    // A new run gets the message when its agent gets a session.
+    const next = await api.runs.create({ watchId: "w1", kind: "scoping", prompt: "Look into the logs" });
+    await api.runs.update(next.id, { status: "running" });
+    await api.runs.update(next.id, { sdkSessionId: "sdk-3" });
+    expect(await api.wakeups.pending()).toEqual([
+      expect.objectContaining({ reason: "chat-reply", runId: next.id, refId: "m1" }),
+    ]);
+  });
 });
