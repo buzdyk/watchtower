@@ -18,7 +18,8 @@ export type CheckoutPort = {
   // Fast-forwards the primary checkout to origin/<base>, or says why it did not.
   update: () => Promise<CheckoutUpdate>;
   // Fetches origin/<base> and reads the checkout, but changes no file. Gives current when the checkout is
-  // on <base> at origin/<base> with no local changes, else a skip with the reason.
+  // on <base> at origin/<base> with no local changes, else a skip. The reason of the skip is the blocker
+  // of an update with the reason of the check in brackets, or only the reason of the check.
   check: (reason: string) => Promise<CheckoutUpdate>;
 };
 
@@ -79,10 +80,8 @@ export function createCheckout({
     // A skip after a failed fetch has no count, so its reason also gives the error of the fetch.
     const skip = (reason: string) => skipped(fetchError === null ? reason : withFetchError(reason, fetchError), fetchError === null);
     try {
-      const branch = await git(["rev-parse", "--abbrev-ref", "HEAD"]);
-      if (branch !== base) return await skip(`the checkout is on ${branch}, not ${base}`);
-      // Untracked files stay. A fast-forward that would change one fails, and the checkout stays as it is.
-      if (await git(["status", "--porcelain", "--untracked-files=no"])) return await skip("the checkout has uncommitted changes");
+      const blocked = await blocker();
+      if (blocked !== null) return await skip(blocked);
       if (fetchError !== null) {
         if (await stackUp()) return await skip(STACK_UP);
         return await skipped(`git fetch failed: ${fetchError}`, false);
@@ -104,23 +103,33 @@ export function createCheckout({
     }
   }
 
+  // The reason that an update cannot fast-forward the checkout as it is, or null. Untracked files stay.
+  // A fast-forward that would change one fails, and the checkout stays as it is.
+  async function blocker(): Promise<string | null> {
+    const branch = await git(["rev-parse", "--abbrev-ref", "HEAD"]);
+    if (branch !== base) return `the checkout is on ${branch}, not ${base}`;
+    if (await git(["status", "--porcelain", "--untracked-files=no"])) return "the checkout has uncommitted changes";
+    return null;
+  }
+
   // A checkout on its base, with no local changes and at origin/<base> after the fetch, is current. Else
-  // the check gives a skip with the reason.
+  // the check gives a skip. The reason of the skip gives the blocker of an update first, with the reason
+  // of the check in brackets, and only the reason of the check when no blocker stops an update.
   async function check(reason: string): Promise<CheckoutUpdate> {
     const fetchError = await fetch();
-    if (fetchError !== null) return skipped(withFetchError(reason, fetchError), false);
+    let blocked: string | null = null;
     try {
-      if (
-        (await git(["rev-parse", "--abbrev-ref", "HEAD"])) === base &&
-        !(await git(["status", "--porcelain", "--untracked-files=no"]))
-      ) {
+      blocked = await blocker();
+      if (blocked === null && fetchError === null) {
         const head = await git(["rev-parse", "HEAD"]);
         if (head === (await git(["rev-parse", `origin/${base}`]))) return { status: "current", commit: head };
       }
     } catch {
-      // A read that fails gives no current checkout, and the skip stays.
+      // A read that fails gives no current checkout, and the skip keeps the reason of the check.
     }
-    return skipped(reason, true);
+    const full = blocked === null ? reason : `${blocked} (${reason})`;
+    if (fetchError !== null) return skipped(withFetchError(full, fetchError), false);
+    return skipped(full, true);
   }
 
   // After a failed fetch, origin/<base> is old, so the skip has no count. Each read that fails gives null,

@@ -236,7 +236,7 @@ describe("createCheckout", () => {
     const branch = setup({ origin: OLD, branch: "greg/wt-12", behind: "0" });
     expect(await branch.checkout.check("a turn runs in the checkout")).toEqual({
       status: "skipped",
-      reason: "a turn runs in the checkout",
+      reason: "the checkout is on greg/wt-12, not main (a turn runs in the checkout)",
       commit: OLD,
       behind: 0,
     });
@@ -247,6 +247,39 @@ describe("createCheckout", () => {
   it("gives a skip when a check finds the checkout on another branch with no missing commits", async () => {
     const { checkout } = setup({ branch: "greg/wt-12", behind: "0" });
     expect(await checkout.check("a turn runs in the checkout")).toMatchObject({ status: "skipped", behind: 0 });
+  });
+
+  it("gives the branch of the checkout and the reason of the check when a check finds the checkout on another branch", async () => {
+    const { checkout } = setup({ branch: "greg/wt-12", behind: "3" });
+    expect(await checkout.check("a turn runs in the checkout")).toEqual({
+      status: "skipped",
+      reason: "the checkout is on greg/wt-12, not main (a turn runs in the checkout)",
+      commit: OLD,
+      behind: 3,
+    });
+  });
+
+  it("gives the local changes and the reason of the check when a check finds a checkout with uncommitted changes", async () => {
+    const { checkout } = setup({ status: " M README.md\n", behind: "3" });
+    expect(await checkout.check("a turn runs in the checkout")).toEqual({
+      status: "skipped",
+      reason: "the checkout has uncommitted changes (a turn runs in the checkout)",
+      commit: OLD,
+      behind: 3,
+    });
+  });
+
+  it("gives the local changes, the reason of the check and the error of the fetch when the fetch of a check fails", async () => {
+    const { checkout } = setup({
+      status: " M README.md\n",
+      fetch: Object.assign(new Error("exit 128"), { stderr: "fatal: unable to access" }),
+    });
+    expect(await checkout.check("a turn runs in the checkout")).toEqual({
+      status: "skipped",
+      reason: "the checkout has uncommitted changes (a turn runs in the checkout); git fetch failed: fatal: unable to access",
+      commit: OLD,
+      behind: null,
+    });
   });
 
   it("keeps the reason of a check when the fetch fails, adds the error of the fetch, and gives no count", async () => {

@@ -103,7 +103,8 @@ const STOPPED = "The runner stopped before the turn ended.";
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
 // The missed heartbeats after which a running run that no runner process runs is interrupted.
 const STALE_BEATS = 3;
-// The reason of the skip that the runner reports while a turn runs in the primary checkout.
+// The reason of a check while a turn runs in the primary checkout. A skip gives it after the blocker of
+// an update, or alone when no blocker stops an update.
 const TURN_IN_CHECKOUT = "a turn runs in the checkout";
 
 const SERVER = "watchtower";
