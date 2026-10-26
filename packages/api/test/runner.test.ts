@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { RunnerState } from "@watchtower/contract";
 import { setup } from "./helpers.ts";
 
 const stopped = {
@@ -16,12 +17,20 @@ describe("runner", () => {
   });
 
   it("stores the last report with the time of the API, and replaces it on the next", async () => {
-    const { client } = setup();
-    const first = await client.runner.report(stopped);
+    const { call, client } = setup();
+    const before = Date.now();
+    // A reportedAt in the body does not set the time.
+    const put = await call("PUT", "/runner", { ...stopped, reportedAt: "2000-01-01T00:00:00.000Z" });
+    const after = Date.now();
+    expect(put.status).toBe(200);
+    const first = put.body as RunnerState;
     expect(first).toEqual({ report: { ...stopped, reportedAt: expect.any(String) } });
-    expect(Date.parse(first.report!.reportedAt)).toBeLessThanOrEqual(Date.now());
+    expect(first.report!.reportedAt).not.toBe("2000-01-01T00:00:00.000Z");
+    expect(Date.parse(first.report!.reportedAt)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(first.report!.reportedAt)).toBeLessThanOrEqual(after);
     expect(await client.runner.get()).toEqual(first);
 
+    // The wait makes the time of the next report later than the first.
     await new Promise((resolve) => setTimeout(resolve, 5));
     const second = await client.runner.report({ claimStop: null });
     expect(second.report).toEqual({ claimStop: null, reportedAt: expect.any(String) });
