@@ -50,10 +50,11 @@ describe("Markdown", () => {
     expect(screen.getByText("new").tagName).toBe("EM");
   });
 
-  it("puts the rule that removes the gap at the edges of a message after the rule for the gap", () => {
+  it("puts the rule that removes the gap at the edges of a message and of a quote after the rule for the gap", () => {
     // The two rules have the same specificity, so the rule that comes later in the file applies.
     const gap = css.indexOf(".message-markdown :is(p, ul, ol, pre, blockquote, .markdown-table) {");
-    const edges = /\.message-markdown > :last-child,\s*\.message-markdown > :last-child > :last-child\s*\{\s*margin-bottom:\s*0;/;
+    const edges =
+      /\.message-markdown > :last-child,\s*\.message-markdown > :last-child > :last-child,\s*\.message-markdown blockquote > :last-child\s*\{\s*margin-bottom:\s*0;/;
     const first = /\.message-markdown > :first-child\s*\{\s*margin-top:\s*0;/;
     expect(gap).toBeGreaterThan(-1);
     expect(edges.exec(css)?.index).toBeGreaterThan(gap);

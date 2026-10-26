@@ -689,13 +689,14 @@ button.link-button:hover {
 
 /* The first and the last block of a message have no gap at the edge of the card. These rules come
    after the rule for the gap, which has the same specificity. The footnotes are in a section, so the
-   last block of the last block also has no gap. */
+   last block of the last block also has no gap. The last block of a quote has no gap at its border. */
 .message-markdown > :first-child {
   margin-top: 0;
 }
 
 .message-markdown > :last-child,
-.message-markdown > :last-child > :last-child {
+.message-markdown > :last-child > :last-child,
+.message-markdown blockquote > :last-child {
   margin-bottom: 0;
 }
 
