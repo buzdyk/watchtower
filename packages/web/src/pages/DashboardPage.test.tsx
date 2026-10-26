@@ -243,18 +243,44 @@ describe("the claim of the runner", () => {
     );
   });
 
-  it("shows nothing while the runner claims runs, before the first report, or when the load fails", async () => {
+  it("shows nothing while the runner claims runs, or before the first report", async () => {
     for (const runner of [
       async () => ({ report: { claimStop: null, reportedAt: at(0) } }),
       async () => ({ report: null }),
-      down,
     ]) {
       const client = fakeClient({ runner });
       const { unmount } = renderApp(client);
       await vi.waitFor(() => expect(client.runner.get).toHaveBeenCalled());
       await act(async () => {});
       expect(screen.queryByText(/stopped claiming runs/)).toBeNull();
+      expect(screen.queryByText(/state of the claim/)).toBeNull();
       unmount();
     }
+  });
+
+  it("warns when the state of the claim does not load", async () => {
+    const report: CheckoutReport = {
+      status: "current",
+      base: "main",
+      commit: "abc1234def5678",
+      behind: 0,
+      reason: null,
+      reportedAt: at(0),
+    };
+    renderApp(fakeClient({ checkout: async () => ({ report }), runner: down }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Could not load the state of the claim of the runner\.$/);
+    expect(screen.getByRole("status")).toHaveTextContent("Checkout at abc1234, current with origin/main.");
+  });
+
+  it("keeps the stop and says that it could not refresh when a refresh fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let load: () => Promise<{ report: RunnerReport }> = async () => ({ report: stopped(3 * 60_000) });
+    renderApp(fakeClient({ runner: () => load() }));
+    expect((await screen.findByText(/stopped claiming runs/)).closest("p")).not.toHaveTextContent("Could not refresh.");
+    load = down;
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    const p = screen.getByText(/stopped claiming runs/).closest("p")!;
+    expect(p).toHaveTextContent(`The runner stopped claiming runs: ${reason}. Queued runs wait.`);
+    expect(p).toHaveTextContent(/Next try in 3 minutes\. Could not refresh\.$/);
   });
 });

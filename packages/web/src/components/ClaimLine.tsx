@@ -2,14 +2,21 @@ import { useClient } from "../client.tsx";
 import { formatDate, formatRelative } from "../time.ts";
 import { REFRESH_MS, useNow, usePolling } from "../usePolling.ts";
 
-// The runner stops claiming runs when a claimed run has no readable ID, and claims again after a wait.
-// Queued runs wait until then. The line shows only while the claim is stopped: a failed load shows
-// nothing, since the line of the checkout already says when the api does not answer.
+// The line shows while the claim of the runner is stopped. A failed first load alerts, so that it does
+// not look like a runner that claims runs. A failed refresh keeps the last stop on the line, and says
+// that the line did not refresh.
 export function ClaimLine() {
   const client = useClient();
-  const { data } = usePolling(() => client.runner.get(), REFRESH_MS);
+  const { data, error } = usePolling(() => client.runner.get(), REFRESH_MS);
   const clock = useNow(REFRESH_MS);
-  const stop = data?.report?.claimStop;
+  if (!data) {
+    return error ? (
+      <p className="checkout-state checkout-warn" role="alert">
+        Could not load the state of the claim of the runner.
+      </p>
+    ) : null;
+  }
+  const stop = data.report?.claimStop;
   if (!stop) return null;
   // The timers of the clock can stop (a hidden tab, a sleep), so the time uses the later of the clock
   // and the time now.
@@ -19,6 +26,7 @@ export function ClaimLine() {
     <p className="checkout-state checkout-warn">
       <span role="status">The runner stopped claiming runs: {stop.reason}. Queued runs wait.</span> Stopped{" "}
       <Time iso={stop.since} now={now} />. {due} <Time iso={stop.retryAt} now={now} />.
+      {error && " Could not refresh."}
     </p>
   );
 }
