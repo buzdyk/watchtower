@@ -77,6 +77,14 @@ describe("Markdown", () => {
     expect(screen.getByRole("link", { name: "https://example.com" })).toHaveAttribute("href", "https://example.com");
   });
 
+  it("shows a reference link with no text as the URL of its definition", () => {
+    show("A [][Docs] B\n\n[docs]: https://example.com/docs\n[docs]: https://example.com/other");
+    expect(screen.getByRole("link", { name: "https://example.com/docs" })).toHaveAttribute(
+      "href",
+      "https://example.com/docs",
+    );
+  });
+
   it("shows an image in a link as its alt text, with no link in the link", () => {
     const box = show("[![badge](https://img.example/b.png)](https://example.com) [![](https://img.example/c.png)](https://example.com/c)");
     expect(box.querySelector("a a")).toBeNull();

@@ -93,20 +93,30 @@ function textOf(node: Node): string {
 }
 
 // A link cannot hold a link. An image in a link becomes its alt text, or its URL when it has no alt text.
-// A link with no text shows its URL.
+// A link with no text shows its URL. The URL of a reference link is the URL of its definition.
 function linkText() {
   const asText = (node: Node): Node =>
     node.type === "image" || node.type === "imageReference"
       ? { type: "text", value: node.alt || node.url || node.identifier || "" }
       : { ...node, children: node.children?.map(asText) };
+  const definitions = new Map<string, string>();
+  const define = (node: Node) => {
+    if (node.type === "definition" && node.identifier && node.url && !definitions.has(node.identifier))
+      definitions.set(node.identifier, node.url);
+    node.children?.forEach(define);
+  };
   const walk = (node: Node) => {
     if (node.type === "link" || node.type === "linkReference") {
       node.children = node.children?.map(asText);
-      if (node.type === "link" && node.url && textOf(node) === "") node.children = [{ type: "text", value: node.url }];
+      const url = node.type === "link" ? node.url : definitions.get(node.identifier ?? "");
+      if (url && textOf(node) === "") node.children = [{ type: "text", value: url }];
     }
     node.children?.forEach(walk);
   };
-  return walk;
+  return (tree: Node) => {
+    define(tree);
+    walk(tree);
+  };
 }
 
 // The footnote label keeps its id, with the prefix of the message. Two messages then have no id in common.
