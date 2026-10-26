@@ -469,6 +469,20 @@ describe("routing", () => {
     expect(client.sightings.decide).not.toHaveBeenCalled();
   });
 
+  it("says why Reply is disabled through the description of the box and of the Reply button", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient({ sightings: async () => [sighting()] }), "/inbox/routing");
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    const box = within(card).getByRole("textbox", { name: "Reply" });
+    expect(box).toHaveAccessibleDescription(/write a message to reply/i);
+    expect(within(card).getByRole("button", { name: "Reply" })).toHaveAccessibleDescription(/write a message to reply/i);
+
+    await user.type(box, "Look.");
+    expect(within(card).queryByText(/write a message to reply/i)).not.toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Reply" })).toBeEnabled();
+  });
+
   it("dismisses with the message as the reason, and takes the sighting out of the page", async () => {
     const user = userEvent.setup();
     const client = fakeClient({ sightings: async () => [sighting()], decide: async () => sighting({ status: "dismissed" }) });

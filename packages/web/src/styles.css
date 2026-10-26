@@ -1032,6 +1032,11 @@ button.link-button:disabled {
   font-size: 0.875rem;
 }
 
+.sighting-field-note {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
 .sighting-description {
   margin: var(--space-2) 0 var(--space-3);
   padding: var(--space-3);

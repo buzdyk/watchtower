@@ -65,6 +65,9 @@ export function SightingCard({ sighting, focus, onDecided, onKeep }: Props) {
   }, [reading, client, sighting.issue]);
 
   const replyable = message.trim() !== "";
+  // The note tells why Reply is disabled. The box and the Reply button refer to it.
+  const needsMessage = !replyable && unsent === null;
+  const noteId = needsMessage ? `${id}-note` : undefined;
 
   const decide = async (action: SightingAction) => {
     setPending(action);
@@ -147,9 +150,15 @@ export function SightingCard({ sighting, focus, onDecided, onKeep }: Props) {
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             readOnly={unsent !== null}
+            aria-describedby={noteId}
             placeholder="The first message of the watch, or the reason to dismiss"
             rows={2}
           />
+          {needsMessage && (
+            <span id={noteId} className="sighting-field-note">
+              Write a message to reply.
+            </span>
+          )}
         </div>
         {unsent && (
           <p className="state-error" role="alert">
@@ -173,6 +182,7 @@ export function SightingCard({ sighting, focus, onDecided, onKeep }: Props) {
                 type="button"
                 className={className}
                 disabled={action === "reply" && !replyable}
+                aria-describedby={action === "reply" ? noteId : undefined}
                 onClick={() => decide(action)}
               >
                 {pending === action ? busy : label}
