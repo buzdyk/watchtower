@@ -510,7 +510,7 @@ describe("watches in progress", () => {
     expect(await screen.findByText("No watches in handoff.")).toBeInTheDocument();
   });
 
-  it("shows the newest run with its heartbeat, the run count and the pull request of the watch", async () => {
+  it("shows on one header line the key, the Linear status, the run count, the heartbeat, the start date and the PR", async () => {
     const latestRun = run({
       kind: "implementation",
       status: "running",
@@ -519,26 +519,55 @@ describe("watches in progress", () => {
     renderApp(
       fakeClient({
         inProgress: async () => [
-          inProgressWatch({ runCount: 3, latestRun, prUrl: "https://github.com/buzdyk/watchtower/pull/7" }),
+          inProgressWatch({ runCount: 5, doneRuns: 3, latestRun, prUrl: "https://github.com/buzdyk/watchtower/pull/7" }),
         ],
       }),
       "/watches/dev",
     );
     const card = await screen.findByRole("article");
-    expect(card).toHaveTextContent("implementation");
-    expect(card).toHaveTextContent("Latest run running");
-    expect(within(card).getByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
-    expect(card).toHaveTextContent("3 runs");
-    const pr = within(card).getByRole("link", { name: "Pull request #7" });
+    const header = card.querySelector("p.card-meta") as HTMLElement;
+    expect(card.querySelectorAll("p.card-meta")).toHaveLength(1);
+    expect(within(header).getByRole("link", { name: "WT-12" })).toBeInTheDocument();
+    expect(header).toHaveTextContent("Linear status In Progress");
+    expect(within(header).getByText("3/5")).toHaveAttribute("aria-hidden", "true");
+    expect(within(header).getByText("3 of 5 runs done, latest run running")).toHaveClass("visually-hidden");
+    expect(header.querySelector(".run-count")).toHaveClass("run-count-running");
+    expect(within(header).getByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
+    expect(header.querySelector("time")).toHaveAttribute("dateTime", inProgressWatch().createdAt);
+    const pr = within(header).getByRole("link", { name: "Pull request #7" });
     expect(pr).toHaveAttribute("href", "https://github.com/buzdyk/watchtower/pull/7");
     expect(pr).toHaveTextContent(/^#7$/);
+    // No run kind and no run status badge.
+    expect(card).not.toHaveTextContent("implementation");
+    expect(card.querySelector(".badge-running")).toBeNull();
+    expect(card).not.toHaveTextContent(/\d+ runs?\b(?! done)/);
+  });
+
+  it.each([
+    ["running", "run-count-running"],
+    ["waiting", "run-count-waiting"],
+    ["failed", "run-count-failed"],
+    ["done", "run-count-done"],
+    ["queued", "run-count-queued"],
+    ["interrupted", "run-count-interrupted"],
+  ] as const)("colors the run count by the status of the newest run: %s", async (status, className) => {
+    renderApp(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ status }) })] }), "/watches");
+    const card = await screen.findByRole("article");
+    expect(card.querySelector(".run-count")).toHaveClass(className);
+  });
+
+  it("shows no run count for a watch with no run", async () => {
+    renderApp(fakeClient({ inProgress: async () => [inProgressWatch({ runCount: 0, latestRun: null })] }), "/watches");
+    const card = await screen.findByRole("article");
+    expect(card.querySelector(".run-count")).toBeNull();
+    expect(card).not.toHaveTextContent(/runs done/);
   });
 
   it("shows the error of a failed newest run", async () => {
     const latestRun = run({ status: "failed", error: "no worktree" });
-    renderApp(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun })] }), "/watches");
+    renderApp(fakeClient({ inProgress: async () => [inProgressWatch({ runCount: 1, doneRuns: 0, latestRun })] }), "/watches");
     const card = await screen.findByRole("article");
-    expect(card).toHaveTextContent("Latest run failed");
+    expect(card).toHaveTextContent("0 of 1 runs done, latest run failed");
     expect(card).toHaveTextContent("no worktree");
     expect(within(card).queryByRole("img")).not.toBeInTheDocument();
   });
@@ -558,7 +587,8 @@ describe("watches in progress", () => {
     expect(waiting).toHaveTextContent("1 unfiled extraction");
     expect(waiting).toHaveTextContent("message waits for the agent");
     expect(idle).not.toHaveTextContent(/open question|unfiled|message waits/);
-    expect(idle).toHaveTextContent("1 run");
+    // The badges are on the header line.
+    expect(waiting.querySelectorAll("p.card-meta .badge")).toHaveLength(3);
   });
 
   it("refreshes every 5 seconds", async () => {
@@ -620,7 +650,10 @@ describe("done list", () => {
     const { key, title, status, prs, closedAt, updatedAt } = issue(over);
     return { kind: "issue", issue: { key, title, status, prs, closedAt, updatedAt } };
   };
-  const watchRow = (over: Parameters<typeof watch>[0]): DoneRow => ({ kind: "watch", watch: watch(over) });
+  const watchRow = (over: Parameters<typeof watch>[0], title: { issueTitle?: string | null; prompt?: string } = {}): DoneRow => ({
+    kind: "watch",
+    watch: { ...watch(over), issueTitle: null, prompt: "", ...title },
+  });
 
   it("shows the rows of the API in its order: done watches and closed issues", async () => {
     const client = fakeClient({
@@ -640,9 +673,29 @@ describe("done list", () => {
 
     const [, doneWatch, noIssue] = cards as HTMLElement[];
     expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
-    expect(within(doneWatch!).getByRole("link", { name: /^WT-2 watch started/i })).toHaveAttribute("href", "/watches/w2");
+    expect(within(doneWatch!).getByRole("link", { name: "WT-2: Not synced from Linear yet" })).toHaveAttribute("href", "/watches/w2");
     expect(noIssueText(noIssue!).closest("a")).toBeNull();
     expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+  });
+
+  it("shows the key, the done date and the title of a done watch, with the title one time", async () => {
+    renderApp(
+      fakeClient({
+        done: async () => [
+          watchRow({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z" }, { issueTitle: "Store the runs", prompt: "x" }),
+          watchRow({ id: "w1", issue: null, doneAt: "2026-10-20T10:00:00.000Z" }, { prompt: "Look at the logs\nThe runner stops." }),
+        ],
+        issues: async () => [issue({ key: "WT-2", title: "Store the runs" })],
+      }),
+      "/watches/done",
+    );
+    const [withIssue, chat] = (await screen.findAllByRole("article")) as [HTMLElement, HTMLElement];
+    const header = withIssue.querySelector("p.card-meta") as HTMLElement;
+    expect(header).toHaveTextContent(/^WT-2Done /);
+    expect(header.querySelector("time")).toHaveAttribute("dateTime", "2026-10-20T12:00:00.000Z");
+    expect(within(withIssue).getByRole("link", { name: "WT-2: Store the runs" })).toHaveAttribute("href", "/watches/w2");
+    expect(within(withIssue).getAllByText("Store the runs")).toHaveLength(1);
+    expect(within(chat).getByRole("link", { name: "No issue: Look at the logs" })).toHaveAttribute("href", "/watches/w1");
   });
 
   it("shows the PR of a done watch as its number", async () => {
