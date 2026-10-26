@@ -65,8 +65,8 @@ a permission prompt. The deny rules of the settings and the hooks of the setting
 
 Rejected:
 
-- Give the run of a chat `GH_TOKEN` and `LINEAR_TOKEN`. The runner keeps its tokens for its own tools
-  (ADR 0007).
+- Give the run of a chat `GH_TOKEN` and `LINEAR_TOKEN`. The runner keeps its tokens for its own
+  tools (ADR 0007).
 - A chat next to the watch without an issue, as a separate thing. The two would have the same
   messages and extractions.
 - Ask the person in the web app for each permission prompt. Each tool call would wait for the
