@@ -955,6 +955,16 @@ describe("handoff runs", () => {
     expect(github.findOpenPr).toHaveBeenCalledTimes(1);
   });
 
+  it("run /handoff-pr on a stacked PR, whose base is not main", async () => {
+    const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
+    withPr(fake);
+    github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11" });
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
   it("give a watch with no PR the open PR of the branch, and work on it", async () => {
     const { fake, runner, calls } = setup({ queue: [handoffRun()], found: inReview });
     await runner.claim();
@@ -966,7 +976,7 @@ describe("handoff runs", () => {
   it("fail when the open PR of the branch is not the PR of the watch, and start no agent", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
     withPr(fake);
-    github.findOpenPr.mockResolvedValueOnce("https://github.com/buzdyk/watchtower/pull/11");
+    github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main" });
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
@@ -993,7 +1003,7 @@ describe("handoff runs", () => {
       },
     });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/old/watchtower/pull/9" }));
-    github.findOpenPr.mockResolvedValueOnce(prUrl);
+    github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "main" });
     await runner.claim();
     await runner.idle();
     expect(calls[0]!.prompt).toBe("/handoff-pr 9");
@@ -1196,7 +1206,7 @@ describe("handoff runs", () => {
 
   it("fail a resume of a handoff run whose branch has another open PR, and start no agent", async () => {
     const { runner, calls, github, runUpdates } = resumeHandoff({});
-    github.findOpenPr.mockResolvedValueOnce("https://github.com/buzdyk/watchtower/pull/11");
+    github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main" });
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
@@ -1389,7 +1399,7 @@ describe("merge runs", () => {
   it("fail when the open PR of the branch is not the PR of the watch, and fetch nothing and start no agent", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
-    github.findOpenPr.mockResolvedValueOnce("https://github.com/buzdyk/watchtower/pull/11");
+    github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main" });
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
@@ -1414,6 +1424,25 @@ describe("merge runs", () => {
     expect(calls).toHaveLength(0);
     expect(github.fetch).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR." }]]);
+  });
+
+  it("fail a merge run on a PR whose base is not main, before the fetch and the agent", async () => {
+    const { fake, runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+    github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11" });
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(github.fetch).not.toHaveBeenCalled();
+    expect(runUpdates()).toEqual([
+      [
+        "run1",
+        {
+          status: "failed",
+          error: `The base of ${prUrl} is greg/wt-11, not main. A merge of main would add its commits to the diff.`,
+        },
+      ],
+    ]);
   });
 
   it("fail with the error of git when the fetch fails, and start no agent", async () => {
@@ -1543,7 +1572,7 @@ describe("merge runs that the runner queues", () => {
   it("queue no merge run when the open PR of the branch is not the PR of the watch, and log it once", async () => {
     const lines: string[] = [];
     const { fake, runner, github, later } = behind([watchRow({ prUrl })], { log: (line) => lines.push(line) });
-    github.findOpenPr.mockResolvedValue("https://github.com/buzdyk/watchtower/pull/11");
+    github.findOpenPr.mockResolvedValue({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main" });
     await runner.queueMerges();
     later();
     await runner.queueMerges();
@@ -1551,6 +1580,31 @@ describe("merge runs that the runner queues", () => {
     expect(lines.filter((l) => l.includes("pull/11"))).toEqual([
       `merge check WT-12: the open PR of ${branch} is https://github.com/buzdyk/watchtower/pull/11, not the PR of the watch ${prUrl}`,
     ]);
+  });
+
+  it("queue no merge run on a PR whose base is not main, log it once, and ask GitHub again only when a commit moves", async () => {
+    const lines: string[] = [];
+    const { fake, runner, github, later } = behind([watchRow()], { log: (line) => lines.push(line) });
+    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "greg/wt-11" });
+    await runner.queueMerges();
+    later();
+    await runner.queueMerges();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    expect(github.findOpenPr).toHaveBeenCalledTimes(1);
+    expect(lines.filter((l) => l.startsWith("merge check"))).toEqual([
+      `merge check WT-12: the base of ${prUrl} is greg/wt-11, not main`,
+    ]);
+    // The branch moves: GitHub gets the question again.
+    github.head.mockImplementation(async ({ ref }) => (ref === `origin/${branch}` ? older : MAIN_SHA));
+    later();
+    await runner.queueMerges();
+    expect(github.findOpenPr).toHaveBeenCalledTimes(2);
+    // main moves: GitHub gets the question again.
+    github.head.mockImplementation(async ({ ref }) => (ref === `origin/${branch}` ? older : "c".repeat(40)));
+    later();
+    await runner.queueMerges();
+    expect(github.findOpenPr).toHaveBeenCalledTimes(3);
+    expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
   it("queue a merge run when the repo moved and the open PR of the branch is the PR of the watch", async () => {

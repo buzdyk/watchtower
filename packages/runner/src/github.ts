@@ -16,8 +16,8 @@ export type GitHubPort = {
   behind: (input: { cwd: string; branch: string; base: string }) => Promise<number>;
   // Returns the URL of the PR. Returns the open PR of the branch when there is one.
   openDraftPr: (input: { cwd: string; branch: string; base: string; title: string; body: string }) => Promise<string>;
-  // The URL of the open PR of the branch. Null when the branch has no open PR.
-  findOpenPr: (input: { cwd: string; branch: string }) => Promise<string | null>;
+  // The open PR of the branch and its base branch (baseRefName). Null when the branch has no open PR.
+  findOpenPr: (input: { cwd: string; branch: string }) => Promise<{ url: string; base: string } | null>;
   // Pushes HEAD to the branch on origin, with no force. Git rejects a push that is not a fast-forward.
   pushHead: (input: { cwd: string; branch: string }) => Promise<void>;
   // Sets the body of the PR.
@@ -56,18 +56,18 @@ export function createGitHub({
   }
 
   // Null only when gh finds no PR for the branch. Another failure of gh, such as a bad token, throws.
-  async function openPr(cwd: string, branch: string): Promise<string | null> {
+  async function openPr(cwd: string, branch: string): Promise<{ url: string; base: string } | null> {
     let stdout: string;
     try {
-      ({ stdout } = await exec("gh", ["pr", "view", branch, "--json", "url,state"], { cwd, env }));
+      ({ stdout } = await exec("gh", ["pr", "view", branch, "--json", "url,state,baseRefName"], { cwd, env }));
     } catch (err) {
       const stderr = (err as { stderr?: string }).stderr?.trim();
       const text = stderr || (err instanceof Error ? err.message : String(err));
       if (NO_PR.test(text)) return null;
       throw new Error(`gh pr view failed: ${text}`);
     }
-    const pr = JSON.parse(stdout) as { url?: string; state?: string };
-    return pr.state === "OPEN" && pr.url ? pr.url : null;
+    const pr = JSON.parse(stdout) as { url?: string; state?: string; baseRefName?: string };
+    return pr.state === "OPEN" && pr.url ? { url: pr.url, base: pr.baseRefName ?? "" } : null;
   }
 
   return {
@@ -127,7 +127,7 @@ export function createGitHub({
 
     async openDraftPr({ cwd, branch, base, title, body }) {
       const existing = await openPr(cwd, branch);
-      if (existing) return existing;
+      if (existing) return existing.url;
       const out = await run(
         "gh",
         ["pr", "create", "--draft", "--base", base, "--head", branch, "--title", title, "--body", body],

@@ -93,10 +93,10 @@ describe("createGitHub", () => {
     expect(exec).toHaveBeenCalledWith("git", ["rev-list", "--count", "origin/greg/wt-12..origin/main"], { cwd: "/repo", env });
   });
 
-  it("finds the open PR of the branch, and null for a closed PR or none", async () => {
-    expect(await setup({ stdout: '{"url":"https://github.com/o/r/pull/4","state":"OPEN"}' }).github.findOpenPr(pr)).toBe(
-      "https://github.com/o/r/pull/4",
-    );
+  it("finds the open PR of the branch with its base, and null for a closed PR or none", async () => {
+    const open = setup({ stdout: '{"url":"https://github.com/o/r/pull/4","state":"OPEN","baseRefName":"greg/wt-11"}' });
+    expect(await open.github.findOpenPr(pr)).toEqual({ url: "https://github.com/o/r/pull/4", base: "greg/wt-11" });
+    expect(open.exec).toHaveBeenCalledWith("gh", ["pr", "view", "greg/wt-12", "--json", "url,state,baseRefName"], { cwd: "/wt", env });
     expect(await setup({ stdout: '{"url":"https://github.com/o/r/pull/4","state":"MERGED"}' }).github.findOpenPr(pr)).toBeNull();
     expect(await setup(new Error("no pull requests found")).github.findOpenPr(pr)).toBeNull();
   });
