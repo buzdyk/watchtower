@@ -44,7 +44,7 @@ export function IssuePage({ issue }: { issue: string }) {
     // failure fails the load.
     const listed = new Set(runs.map((r) => r.id));
     const missing = [...new Set([...open, ...answered].map((q) => q.runId))].filter(
-      (id): id is string => !!id && !listed.has(id) && !known.current.watchOf.has(id) && !known.current.gone.has(id),
+      (id) => !listed.has(id) && !known.current.watchOf.has(id) && !known.current.gone.has(id),
     );
     await Promise.all(
       missing.map(async (id) => {

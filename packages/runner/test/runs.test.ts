@@ -2196,7 +2196,7 @@ describe("scoping runs", () => {
     for (const heading of ["## What", "## Contract", "## Scope", "## Done when", "## Open"]) expect(prompt).toContain(heading);
   });
 
-  it("get no questions of the issue in the prompt, and list none to build it", async () => {
+  it("list no questions of the issue to build the scoping prompt", async () => {
     const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run()] });
     await runner.claim();
     await runner.idle();

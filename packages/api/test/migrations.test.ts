@@ -779,15 +779,20 @@ describe("migrations", () => {
     addQuestion.run("q1", "Which store?", "open", null, null, null, null, null, "call-1", at);
     addQuestion.run("q2", "Which port?", "answered", "b", "Use 8100.", "agent", at, "https://github.com/buzdyk/watchtower/pull/1", null, at);
     const rowsBefore = client.prepare("SELECT * FROM questions ORDER BY id").all();
-    const indexesBefore = client.prepare("SELECT name FROM pragma_index_list('questions') ORDER BY name").all();
+    const indexesBefore = client.prepare("SELECT name, \"unique\" FROM pragma_index_list('questions') ORDER BY name").all();
 
     const logged: string[] = [];
     migrate(client, migrationsFolder, (line) => logged.push(line));
 
     expect(client.prepare("SELECT * FROM questions ORDER BY id").all()).toEqual(rowsBefore);
-    expect(client.prepare("SELECT name FROM pragma_index_list('questions') ORDER BY name").all()).toEqual(indexesBefore);
-    expect(indexesBefore.map((i) => (i as { name: string }).name)).toEqual(
-      expect.arrayContaining(["questions_tool_call_idx", "questions_status_idx", "questions_issue_idx", "questions_run_idx"]),
+    expect(client.prepare("SELECT name, \"unique\" FROM pragma_index_list('questions') ORDER BY name").all()).toEqual(indexesBefore);
+    expect(indexesBefore).toEqual(
+      expect.arrayContaining([
+        { name: "questions_tool_call_idx", unique: 1 },
+        { name: "questions_status_idx", unique: 0 },
+        { name: "questions_issue_idx", unique: 0 },
+        { name: "questions_run_idx", unique: 0 },
+      ]),
     );
     expect(client.prepare("SELECT \"notnull\" FROM pragma_table_info('questions') WHERE name = 'run_id'").pluck().get()).toBe(1);
     expect(client.prepare("SELECT \"table\", \"from\", \"to\" FROM pragma_foreign_key_list('questions')").all()).toEqual([
