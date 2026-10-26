@@ -990,6 +990,11 @@ button.link-button:hover {
   gap: var(--space-2);
 }
 
+/* The message toggle is first in the row. The auto margin keeps it at the left and the actions at the right. */
+.sighting-actions > .link-button {
+  margin-right: auto;
+}
+
 button.secondary {
   padding: var(--space-2) var(--space-4);
   font: inherit;

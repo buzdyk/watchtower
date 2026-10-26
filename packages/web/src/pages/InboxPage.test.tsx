@@ -434,10 +434,10 @@ describe("routing", () => {
     expect(within(card).getByText(formatDate(sighting().createdAt))).toHaveAttribute("dateTime", sighting().createdAt);
     expect(within(card).queryByRole("textbox")).not.toBeInTheDocument();
     expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Add a message",
       "Dismiss",
       "Start scoping",
       "Start dev run",
-      "Add a message",
     ]);
     expect(within(card).getByRole("button", { name: "Add a message" })).toHaveAttribute("aria-expanded", "false");
     expect(within(card).queryByText(/hint|dev \d|scoping \d/i)).not.toBeInTheDocument();
@@ -560,6 +560,7 @@ describe("routing", () => {
     expect(within(card).getByRole("button", { name: "Starting…" })).toBeDisabled();
     expect(within(card).getByRole("button", { name: "Dismiss" })).toBeDisabled();
     expect(within(card).getByRole("textbox", { name: "Message" })).toBeDisabled();
+    expect(within(card).getByRole("button", { name: "Close the message" })).toBeDisabled();
   });
 
   it.each([
@@ -612,10 +613,10 @@ describe("routing", () => {
 
     const group = await screen.findByRole("group", { name: "Decide on WT-30" });
     expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Add a message",
       "Dismiss",
       "Start scoping",
       "Start dev run",
-      "Add a message",
     ]);
   });
 

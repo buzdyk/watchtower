@@ -101,11 +101,6 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
           </p>
         )}
         <div className="actions sighting-actions">
-          {ACTIONS.map(({ action, label, busy, className }) => (
-            <button key={action} type="button" className={className} onClick={() => decide(action)}>
-              {pending === action ? busy : label}
-            </button>
-          ))}
           <button
             type="button"
             className="link-button"
@@ -115,6 +110,11 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
           >
             {writing ? "Close the message" : message.trim() ? "Edit the message" : "Add a message"}
           </button>
+          {ACTIONS.map(({ action, label, busy, className }) => (
+            <button key={action} type="button" className={className} onClick={() => decide(action)}>
+              {pending === action ? busy : label}
+            </button>
+          ))}
         </div>
       </fieldset>
     </article>
