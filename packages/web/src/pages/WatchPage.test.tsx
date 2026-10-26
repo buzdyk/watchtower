@@ -332,8 +332,9 @@ describe("watch chat", () => {
     chat(async () => [], { messages: async () => messages });
     const log = await screen.findByRole("log", { name: "Chat" });
     await user.click(await within(log).findByText("Grill: State · 1 message"));
-    const opened = within(log).getByText("Grill: State · 1 message").closest("details")!;
-    expect(opened).toHaveAttribute("open");
+    const [opened, closed] = within(log).getAllByRole("group");
+    expect(within(opened!).getByText("State 1.")).toBeVisible();
+    expect(within(closed!).getByText("Naming 1.")).not.toBeVisible();
 
     messages = [
       ...messages,
@@ -341,11 +342,15 @@ describe("watch chat", () => {
       message({ id: "m4", text: "State 2.", subagent: state, createdAt: at(4) }),
     ];
     await act(() => vi.advanceTimersByTimeAsync(5000));
-    const summaries = [...log.querySelectorAll("summary")].map((s) => s.textContent);
-    expect(summaries).toEqual(["Grill: State · 2 messages", "Grill: Naming · 2 messages"]);
-    expect(within(log).getByText("Grill: State · 2 messages").closest("details")).toBe(opened);
-    expect(opened).toHaveAttribute("open");
-    expect(within(log).getByText("Grill: Naming · 2 messages").closest("details")).not.toHaveAttribute("open");
+    const groups = within(log).getAllByRole("group");
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toBe(opened);
+    expect(groups[0]).toContainElement(within(log).getByText("Grill: State · 2 messages"));
+    expect(groups[1]).toContainElement(within(log).getByText("Grill: Naming · 2 messages"));
+    expect(within(groups[0]!).getByText("State 1.")).toBeVisible();
+    expect(within(groups[0]!).getByText("State 2.")).toBeVisible();
+    expect(within(groups[1]!).getByText("Naming 1.")).not.toBeVisible();
+    expect(within(groups[1]!).getByText("Naming 2.")).not.toBeVisible();
   });
 
   it("sends a message and shows it in the chat", async () => {
