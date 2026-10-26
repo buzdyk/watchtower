@@ -34,6 +34,7 @@ import {
   mergePrompt,
   prNumber,
   resumePrompt,
+  samePr,
   systemAppend,
   watchScopingPrompt,
   withUserMessage,
@@ -690,7 +691,7 @@ export function createRunner({
 
     let sdkSessionId = r.sdkSessionId;
     let error: string | null = null;
-    // True when the agent did not start: the handoff run has no open PR.
+    // True when the agent did not start: the handoff or merge run has no PR to work on.
     let notStarted = false;
     // A turn in the primary checkout waits for an update that runs, and no update starts during the turn.
     const inCheckout = cwd === worktrees.root;
@@ -1062,8 +1063,8 @@ export function createRunner({
     return queueing;
   }
 
-  // A watch gets a merge run when it is not done, has an issue, has no active run, and the open PR of its
-  // branch is behind origin/<prBase>. No merge run of the watch may have the commit of origin/<prBase>
+  // A watch gets a merge run when it is not done, has an issue, has no active run, and its PR is the open PR
+  // of its branch and is behind origin/<prBase>. No merge run of the watch may have the commit of origin/<prBase>
   // already: a failed merge run does not run again until the base moves. A watch with an active run gets
   // its merge run on a later check, after the run ends.
   async function checkMerges(): Promise<void> {
@@ -1158,12 +1159,6 @@ export function createRunner({
   }
 
   return { startRun, poll, claim, serve, idle, stop, updateCheckout, queueMerges };
-}
-
-// True when the two URLs name the same PR. The branch is in one repo, so the number names its PR: a rename
-// or a move of the repo changes the URL that gh gives, not the number.
-function samePr(a: string, b: string): boolean {
-  return a === b || prNumber(a) === prNumber(b);
 }
 
 function resultError(message: Extract<SDKMessage, { type: "result" }>): string | null {

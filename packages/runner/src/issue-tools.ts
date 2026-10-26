@@ -3,6 +3,7 @@ import type { Client, Question } from "@watchtower/contract";
 import { z } from "zod";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
+import { samePr } from "./prompts.ts";
 
 // The run of the agent. The runner supplies it. The model never sees it.
 export type RunContext = {
@@ -87,8 +88,10 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = f
           });
           opened = prUrl;
           // The watch holds the PR. The run keeps the record that it opened the PR. The watch comes first: a run
-          // with a PR ends done, so a failed write to the watch must leave the run with no PR.
-          await client.watches.setPr(r.watchId, { prUrl });
+          // with a PR ends done, so a failed write to the watch must leave the run with no PR. For a PR that the
+          // watch has, with a new URL after a move of the repo, the watch keeps its URL and time.
+          const current = (await client.watches.get(r.watchId)).prUrl;
+          if (!current || !samePr(current, prUrl)) await client.watches.setPr(r.watchId, { prUrl });
           held = true;
           await client.runs.update(r.id, { prUrl });
           await linear.setStatus(issue, "In Review");
