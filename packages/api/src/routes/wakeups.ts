@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import type { Wakeup, WakeupReason } from "@watchtower/contract";
+import { AckWakeup, type Wakeup, type WakeupReason } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
 import { wakeups } from "../db/schema.ts";
-import { notFound, now } from "../http.ts";
+import { HttpError, notFound, now, validate } from "../http.ts";
+import { giveBackMessage } from "./messages.ts";
 
 const columns = {
   id: wakeups.id,
@@ -32,13 +33,27 @@ export function wakeupRoutes(db: Db) {
         .all();
       return c.json(rows satisfies Wakeup[]);
     })
-    .post("/:id/ack", (c) => {
+    // An ack with no body delivered the wakeup. A chat message that the runner gives back waits for a
+    // run again. A second ack changes nothing. The API reads the body as JSON for each content type: the
+    // client sends no content type with no body.
+    .post("/:id/ack", async (c) => {
       const id = c.req.param("id");
+      const text = await c.req.text();
+      let body: unknown = {};
+      try {
+        if (text.trim() !== "") body = JSON.parse(text);
+      } catch {
+        throw new HttpError(400, { error: "invalid JSON" });
+      }
+      const { delivered } = validate(AckWakeup, body);
       const row = db.transaction((tx) => {
-        tx.update(wakeups)
-          .set({ ackedAt: now() })
+        const acked = tx
+          .update(wakeups)
+          .set({ ackedAt: now(), delivered })
           .where(and(eq(wakeups.id, id), isNull(wakeups.ackedAt)))
-          .run();
+          .returning()
+          .get();
+        if (acked && !delivered && acked.reason === "chat-reply") giveBackMessage(tx, acked, acked.refId);
         return tx.select(columns).from(wakeups).where(eq(wakeups.id, id)).get();
       });
       if (!row) throw notFound("wakeup");

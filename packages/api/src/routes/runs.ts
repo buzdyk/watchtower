@@ -14,7 +14,7 @@ import {
 import type { Db, Store } from "../db/index.ts";
 import { runs } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
-import { insertMessage, wakeForEarlyMessages } from "./messages.ts";
+import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { requireNotDone, requireWatch } from "./watches.ts";
 
 // A waiting run is active: the answer to its question resumes it.
@@ -114,28 +114,28 @@ export function runRoutes(db: Db) {
           requireNotDone(requireWatch(tx, run.watchId));
           requireNoActiveRun(tx, run, run.id);
         }
-        return tx
+        const row = tx
           .update(runs)
           .set({ ...input, updatedAt: now() })
           .where(eq(runs.id, run.id))
           .returning()
           .get();
+        // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
+        // watch that waits then gets a chat-reply wakeup for the run.
+        if (!run.sdkSessionId && row.sdkSessionId) wakeForWaitingMessages(tx, row);
+        return row;
       });
       return c.json(row satisfies Run);
     })
-    // The first heartbeat tells that the runner started the agent. Each user message of the watch that
-    // came before it then gets a chat-reply wakeup for the run.
     .post("/:id/heartbeat", (c) => {
       const row = db.transaction((tx) => {
         const run = requireRun(tx, c.req.param("id"));
-        const row = tx
+        return tx
           .update(runs)
           .set({ lastHeartbeatAt: now() })
           .where(eq(runs.id, run.id))
           .returning()
           .get();
-        if (run.lastHeartbeatAt === null) wakeForEarlyMessages(tx, row);
-        return row;
       });
       return c.json(row satisfies Run);
     })

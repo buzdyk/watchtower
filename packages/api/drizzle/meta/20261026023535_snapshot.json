@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "869e6456-0798-41e1-845f-9a3bfbf8f329",
+  "id": "e3fe934b-04e4-4d19-9857-d984dc45f33b",
   "prevId": "81dd0777-e199-446a-86b3-67457cd74e0d",
   "tables": {
     "draft_docs": {
@@ -703,20 +703,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "subagent_id": {
-          "name": "subagent_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "subagent_label": {
-          "name": "subagent_label",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         },
         "created_at": {
@@ -1469,6 +1455,14 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "delivered": {
+          "name": "delivered",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": true
         }
       },
       "indexes": {

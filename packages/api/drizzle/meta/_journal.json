@@ -131,8 +131,15 @@
     {
       "idx": 18,
       "version": "6",
-      "when": 1792982169759,
-      "tag": "20261026023609_message_subagent",
+      "when": 1792982135291,
+      "tag": "20261026023535_wakeup_delivered",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1792982327573,
+      "tag": "20261026023847_message_subagent",
       "breakpoints": true
     }
   ]

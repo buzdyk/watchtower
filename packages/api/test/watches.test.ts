@@ -253,10 +253,11 @@ describe("mark a watch done", () => {
       body: { error: "a message waits for the agent" },
     });
 
-    // A new run reads the message: it gets the wakeup when its agent starts, and the runner acks it.
+    // A new run reads the message: it gets the wakeup when its agent gets a session, and the runner acks it.
     const next = await client.runs.create({ watchId: watch.id, kind: "scoping" });
     await client.runs.update(next.id, { status: "running" });
     await client.runs.heartbeat(next.id);
+    await client.runs.update(next.id, { sdkSessionId: "sdk-1" });
     const [wakeup] = await client.wakeups.pending();
     await client.wakeups.ack(wakeup!.id);
     await client.runs.update(next.id, { status: "done" });

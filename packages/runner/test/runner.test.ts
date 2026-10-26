@@ -554,7 +554,7 @@ describe("wakeups", () => {
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "No Agent SDK session to resume." });
   });
 
-  it("only acks a chat reply to a run that has no SDK session ID, and keeps its error", async () => {
+  it("gives back a chat reply to a run that has no SDK session ID, and keeps its error", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();
     });
@@ -564,7 +564,7 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
     expect(fake.runs.update).not.toHaveBeenCalled();
   });
 
@@ -779,19 +779,78 @@ describe("wakeups", () => {
     expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is.", subagent: null });
   });
 
-  it("acks a chat reply and resumes no run when the watch is done", async () => {
+  it("gives back a chat reply and resumes no run when the watch is done", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();
     });
     fake.runs.get.mockResolvedValue(stored({ status: "done" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.watches.get.mockImplementationOnce(async (id: string) => ({
+      id,
+      issue: "WT-12",
+      createdAt: "2026-10-23T10:00:00.000Z",
+      doneAt: "2026-10-23T11:00:00.000Z",
+      runs: [],
+      messageWaits: false,
+      latestRunUnstarted: false,
+    }));
     fake.runs.update.mockRejectedValueOnce(new ApiRequestError(409, { error: "the watch is done" }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
     expect(fake.runs.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a chat-reply wakeup pending while another run of the issue is active", async () => {
+    const { fake, runner, calls, logs } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "done" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more thing." })]);
+    const conflict = new ApiRequestError(409, { error: "issue WT-12 already has a queued, running or waiting run" });
+    fake.runs.update.mockRejectedValueOnce(conflict).mockRejectedValueOnce(conflict);
+    fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    expect(logs.filter((l) => l.includes("resumes when the other run ends"))).toHaveLength(1);
+
+    // The other run ended: the next poll resumes the run with the message.
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.resume).toBe("sdk-1");
+    expect(calls[0]!.prompt).toContain("One more thing.");
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+  });
+
+  it("gives a chat-reply wakeup back when a later run of the watch is active", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "done" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.watches.get.mockImplementationOnce(async (id: string) => ({
+      id,
+      issue: "WT-12",
+      createdAt: "2026-10-23T10:00:00.000Z",
+      doneAt: null,
+      runs: [run({ id: "run1", status: "done", sdkSessionId: "sdk-1" }), run({ id: "run2", status: "queued" })],
+      messageWaits: true,
+      latestRunUnstarted: false,
+    }));
+    const conflict = new ApiRequestError(409, { error: "the watch already has a queued, running or waiting run" });
+    fake.runs.update.mockRejectedValueOnce(conflict);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
   });
 
   it("keeps the wakeup of an answer pending when another run is active, and logs it once", async () => {

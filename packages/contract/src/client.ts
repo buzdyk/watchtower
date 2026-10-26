@@ -112,7 +112,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       reopen: (watchId: string) => call("POST", `/watches/${id(watchId)}/reopen`, s.Watch),
       // The chat of the watch: the messages of the user and of all its runs. Oldest first.
       messages: (watchId: string) => call("GET", `/watches/${id(watchId)}/messages`, z.array(s.Message)),
-      // A user message. It resumes the latest run, now or when its agent starts.
+      // A user message. It resumes the latest run, now or when its agent gets an Agent SDK session.
       // 409 when the watch is done.
       addMessage: (watchId: string, input: s.CreateMessage) =>
         call("POST", `/watches/${id(watchId)}/messages`, s.Message, input),
@@ -196,7 +196,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     },
     wakeups: {
       pending: () => call("GET", "/wakeups", z.array(s.Wakeup)),
-      ack: (wakeupId: string) => call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup),
+      ack: (wakeupId: string, input?: s.AckWakeup) => call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup, input),
     },
   };
 }
