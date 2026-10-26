@@ -226,8 +226,14 @@ function issueHeader(issue: LinearIssue): string[] {
   ];
 }
 
-// A question-answered or review-answered wakeup. The runner builds the chat-reply prompt from the message.
+// The first message of a resume after the runner stopped before the turn ended.
+export const RESTART_PROMPT =
+  "The runner restarted before your last turn ended. Check the state of the worktree, then continue the work.";
+
+// A question-answered, review-answered or runner-restarted wakeup. The runner builds the chat-reply prompt
+// from the message.
 export async function resumePrompt(client: Client, wakeup: Wakeup): Promise<string> {
+  if (wakeup.reason === "runner-restarted") return RESTART_PROMPT;
   if (wakeup.reason === "question-answered") {
     return questionPrompt(await client.questions.get(wakeup.refId));
   }

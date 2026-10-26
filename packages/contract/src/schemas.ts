@@ -220,14 +220,21 @@ export const CreateReview = z.object({
 // finding has an answer, or a user message in the chat of the watch (chat-reply). The runner reads
 // pending wakeups and resumes the run.
 // A file-extraction wakeup resumes no run: the runner files the extraction to Linear.
-export const WakeupReason = z.enum(["question-answered", "review-answered", "file-extraction", "chat-reply"]);
+// runner-restarted: the runner stopped before the turn of the run ended. Its refId is the run ID.
+export const WakeupReason = z.enum([
+  "question-answered",
+  "review-answered",
+  "file-extraction",
+  "chat-reply",
+  "runner-restarted",
+]);
 
 export const Wakeup = z.object({
   id: Id,
   // file-extraction: the run that recorded the extraction.
   runId: Id,
   reason: WakeupReason,
-  // The answered question, the answered review, the extraction to file or the user message.
+  // The answered question, the answered review, the extraction to file, the user message or the run.
   refId: Id,
   createdAt: Timestamp,
 });
@@ -290,7 +297,8 @@ export const RunKind = z.enum(["scoping", "implementation", "review", "handoff"]
 // The kinds that the web app and the CLI start.
 export const StartKind = z.enum(["scoping", "implementation", "handoff"]);
 // waiting: the agent asked a question and waits for the answer.
-export const RunStatus = z.enum(["queued", "running", "waiting", "done", "failed"]);
+// interrupted: the runner stopped before the turn ended. A runner-restarted wakeup resumes the run.
+export const RunStatus = z.enum(["queued", "running", "waiting", "interrupted", "done", "failed"]);
 
 export const Run = z.object({
   id: Id,
@@ -359,6 +367,12 @@ export const UpdateRun = z
     sdkSessionId: z.string().nullable(),
   })
   .partial();
+
+// The runner stopped before the turn of a running run ended. reason: why, for the error of the run.
+export const InterruptRun = z.object({ reason: z.string().trim().min(1) });
+
+// The most runner-restarted wakeups in a row for one run. The next interrupt fails the run.
+export const INTERRUPT_LIMIT = 3;
 
 // --- Issues ----------------------------------------------------------------
 
@@ -690,6 +704,7 @@ export type StartKind = z.infer<typeof StartKind>;
 export type RunStatus = z.infer<typeof RunStatus>;
 export type CreateRun = z.input<typeof CreateRun>;
 export type UpdateRun = z.input<typeof UpdateRun>;
+export type InterruptRun = z.input<typeof InterruptRun>;
 export type Team = z.infer<typeof Team>;
 export type IssuePr = z.infer<typeof IssuePr>;
 export type Issue = z.infer<typeof Issue>;

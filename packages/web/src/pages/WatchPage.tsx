@@ -279,8 +279,10 @@ function DraftTab({ issue, onFailed }: { issue: string; onFailed: (failed: boole
   );
 }
 
-// As in the API: a waiting run is active, because the answer to its question resumes it.
-const isActive = (r: Run) => r.status === "queued" || r.status === "running" || r.status === "waiting";
+// As in the API: a waiting run is active, because the answer to its question resumes it. An interrupted run
+// is active, because the runner resumes it.
+const isActive = (r: Run) =>
+  r.status === "queued" || r.status === "running" || r.status === "waiting" || r.status === "interrupted";
 
 // Starts a handoff run: /handoff-pr on the open PR of the branch of the issue (ADR 0009). A branch
 // without an open PR fails the run, and the run card shows why.

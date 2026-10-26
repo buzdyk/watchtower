@@ -241,11 +241,12 @@ export function fakeClient() {
       answer: vi.fn(async () => review().findings[0]!),
     },
     runs: {
-      list: vi.fn(async (): Promise<Run[]> => []),
+      list: vi.fn(async (_params?: { status?: string }): Promise<Run[]> => []),
       get: vi.fn(async (id: string) => run({ id })),
       claim: vi.fn(async (): Promise<Run | null> => null),
       update: vi.fn(async (id: string, _input: unknown) => run({ id })),
       heartbeat: vi.fn(async (id: string) => run({ id, lastHeartbeatAt: now })),
+      interrupt: vi.fn(async (id: string, reason: string) => run({ id, status: "interrupted", error: reason })),
       addMessage: vi.fn(async (runId: string, input: { text: string }) =>
         message({ author: "agent", runId, text: input.text }),
       ),
@@ -323,7 +324,7 @@ export function fakeClient() {
     },
     wakeups: {
       pending: vi.fn(async (): Promise<Wakeup[]> => []),
-      ack: vi.fn(async () => ({ ...wakeup() })),
+      ack: vi.fn(async (_id: string, _input?: { delivered?: boolean }) => ({ ...wakeup() })),
     },
   };
   return { fake, client: fake as unknown as Client };

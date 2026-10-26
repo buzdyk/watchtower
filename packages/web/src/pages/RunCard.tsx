@@ -70,6 +70,8 @@ function elapsed(run: Run): string {
       return `Running for ${formatDuration(from)}`;
     case "waiting":
       return "Waiting for an answer";
+    case "interrupted":
+      return "Interrupted. The runner resumes it.";
     case "done":
       return `Ran for ${formatDuration(from, run.updatedAt)}`;
     case "failed":

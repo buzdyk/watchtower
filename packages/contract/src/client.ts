@@ -148,6 +148,11 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       claim: () => callOrNull("POST", "/runs/claim", s.Run),
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
+      // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
+      // runner-restarted wakeup, or is failed after INTERRUPT_LIMIT of them in a row. 409 when the run is
+      // not running.
+      interrupt: (runId: string, reason: string) =>
+        call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason } satisfies s.InterruptRun),
       // The runner starts the agent of the run, and then beats while the agent works.
       heartbeat: (runId: string) => call("POST", `/runs/${id(runId)}/heartbeat`, s.Run),
       // The text the agent writes in the run. It goes into the chat of the watch of the run.

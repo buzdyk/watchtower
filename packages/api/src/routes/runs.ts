@@ -4,6 +4,8 @@ import { Hono } from "hono";
 import {
   CreateAgentMessage,
   CreateRun,
+  INTERRUPT_LIMIT,
+  InterruptRun,
   Run,
   UpdateRun,
   type Message,
@@ -12,13 +14,15 @@ import {
   type Watch,
 } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { runs } from "../db/schema.ts";
+import { runs, wakeups } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
+import { addWakeup } from "./wakeups.ts";
 import { requireNotDone, requireWatch } from "./watches.ts";
 
-// A waiting run is active: the answer to its question resumes it.
-export const active: RunStatus[] = ["queued", "running", "waiting"];
+// A waiting run is active: the answer to its question resumes it. An interrupted run is active: its
+// runner-restarted wakeup resumes it.
+export const active: RunStatus[] = ["queued", "running", "waiting", "interrupted"];
 
 const ListQuery = Run.pick({ issue: true, status: true }).partial();
 
@@ -40,6 +44,20 @@ function requireNoActiveRun(store: Store, run: { watchId: string; issue: string 
     throw conflict(`issue ${run.issue} already has a queued, running or waiting run`);
   }
   if (taken(runs.watchId, run.watchId)) throw conflict("the watch already has a queued, running or waiting run");
+}
+
+// The runner-restarted wakeups of the run since its last other wakeup. A file-extraction wakeup resumes no
+// run, so it does not count. A run that waits again got there through an answer or a chat message, and
+// each of them makes a wakeup.
+function interruptsInARow(store: Store, runId: string): number {
+  const reasons = store
+    .select({ reason: wakeups.reason })
+    .from(wakeups)
+    .where(and(eq(wakeups.runId, runId), ne(wakeups.reason, "file-extraction")))
+    .orderBy(desc(wakeups.createdAt), desc(sql`rowid`))
+    .all();
+  const other = reasons.findIndex((w) => w.reason !== "runner-restarted");
+  return other === -1 ? reasons.length : other;
 }
 
 // Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run.
@@ -124,6 +142,28 @@ export function runRoutes(db: Db) {
         // watch that waits then gets a chat-reply wakeup for the run.
         if (!run.sdkSessionId && row.sdkSessionId) wakeForWaitingMessages(tx, row);
         return row;
+      });
+      return c.json(row satisfies Run);
+    })
+    // The runner stopped before the turn of the run ended. The run is interrupted and gets a wakeup, so a
+    // poll resumes it, or it fails after INTERRUPT_LIMIT interrupts in a row, so that a run that stops the
+    // runner each time does not loop.
+    .post("/:id/interrupt", async (c) => {
+      const { reason } = await readBody(c, InterruptRun);
+      const row = db.transaction((tx) => {
+        const run = requireRun(tx, c.req.param("id"));
+        if (run.status !== "running") throw conflict(`only a running run can be interrupted; the run is ${run.status}`);
+        if (interruptsInARow(tx, run.id) >= INTERRUPT_LIMIT) {
+          const error = `Interrupted ${INTERRUPT_LIMIT} times in a row.`;
+          return tx.update(runs).set({ status: "failed", error, updatedAt: now() }).where(eq(runs.id, run.id)).returning().get();
+        }
+        addWakeup(tx, { reason: "runner-restarted", runId: run.id, refId: run.id });
+        return tx
+          .update(runs)
+          .set({ status: "interrupted", error: reason, updatedAt: now() })
+          .where(eq(runs.id, run.id))
+          .returning()
+          .get();
       });
       return c.json(row satisfies Run);
     })

@@ -89,7 +89,13 @@ export type StartInput = {
   epic?: EpicMember[];
 };
 
-export type Outcome = "done" | "waiting" | "failed";
+// interrupted: the runner stopped before the turn ended. A runner-restarted wakeup resumes the run.
+export type Outcome = "done" | "waiting" | "interrupted" | "failed";
+
+const STOPPED = "The runner stopped before the run ended.";
+const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
+// The missed heartbeats after which a running run that no runner process runs is interrupted.
+const STALE_BEATS = 3;
 
 const SERVER = "watchtower";
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
@@ -134,6 +140,8 @@ export function createRunner({
   // IDs of the answer and chat-reply wakeups whose run cannot run now: another run is active. The runner
   // logged them.
   const blocked = new Set<string>();
+  // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
+  const claimedIds = new Set<string>();
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
   const issueSync = createSync({ client, linear });
@@ -230,9 +238,13 @@ export function createRunner({
         });
         continue;
       }
+      claimedIds.add(r.id);
       const task = work(r)
         .catch((err) => log(`run ${r.id}: ${err}`))
-        .finally(() => working.delete(key));
+        .finally(() => {
+          working.delete(key);
+          claimedIds.delete(r.id);
+        });
       working.set(key, task);
     }
   }
@@ -329,8 +341,9 @@ export function createRunner({
     // A chat message to a run that waits for an answer: after the turn, the run waits for the answer
     // again. A waiting run can have an answer whose wakeup is not done yet. A running run can have an
     // open question: the runner can stop after the status update and before the ack.
+    // The runner can also stop in such a chat turn: the restart turn then leaves the run waiting too.
     const keepWaiting =
-      wakeup.reason === "chat-reply" &&
+      (wakeup.reason === "chat-reply" || wakeup.reason === "runner-restarted") &&
       (r.status === "waiting" || (await client.questions.list({ runId: r.id, status: "open" })).length > 0);
     let prompt: string;
     if (wakeup.reason === "chat-reply") {
@@ -402,6 +415,15 @@ export function createRunner({
     failed?: { error: string | null },
   ): Promise<Outcome> {
     const { outcome, error, asked } = await turn(r, prompt, cwd, resumeId, onStart, keepWaiting, chat, failed);
+    if (outcome === "interrupted") {
+      // The API sets the run interrupted with a runner-restarted wakeup, or failed after too many in a row.
+      // When the call fails, the run stays running, and the heartbeat check of the next runner finds it.
+      const stored = await client.runs.interrupt(r.id, error ?? STOPPED).catch((err) => {
+        log(`interrupt run ${r.id}: ${err}`);
+        return null;
+      });
+      return stored?.status === "failed" ? "failed" : outcome;
+    }
     if (!asked) {
       const update = outcome === "failed" ? { status: outcome, error } : { status: outcome };
       await client.runs.update(r.id, update).catch((err) => log(`end run ${r.id}: ${err}`));
@@ -464,6 +486,8 @@ export function createRunner({
     let error: string | null = null;
     // True when the agent did not start: the handoff run has no open PR.
     let notStarted = false;
+    // True when stop() aborted the query.
+    let stopped = false;
     try {
       if (r.kind === "handoff") {
         const missing = await handoffPrMissing(r, cwd, Boolean(resumeId));
@@ -550,7 +574,8 @@ export function createRunner({
         }
       }
     } catch (err) {
-      if (abortController.signal.aborted) error = "The runner stopped before the run ended.";
+      stopped = abortController.signal.aborted;
+      if (stopped) error = STOPPED;
       else error = masked(err instanceof TurnError ? err.message : String(err), env);
       notStarted = err instanceof TurnError;
     } finally {
@@ -558,7 +583,9 @@ export function createRunner({
       controllers.delete(abortController);
     }
 
-    if (tools.asked() && !abortController.signal.aborted) return { outcome: "waiting", error: null, asked: true };
+    // The API set the run waiting when the agent asked, so a stop after the question is a normal pause.
+    if (tools.asked()) return { outcome: "waiting", error: null, asked: true };
+    if (stopped) return { outcome: "interrupted", error, asked: false };
     // The question of the agent is still open, so the run waits for its answer again, also after a
     // failed chat turn: the answer resumes it. The draft is not complete. A hand back ends the run.
     if (keepWaiting && !tools.handedBack()) {
@@ -654,6 +681,24 @@ export function createRunner({
       }
       if (active.has(wakeup.runId)) continue;
       exclusive(wakeup.runId, () => resume(wakeup)).catch((err) => log(`resume ${wakeup.runId}: ${err}`));
+    }
+    await interruptStale().catch((err) => log(`heartbeat check: ${err}`));
+  }
+
+  // A crash leaves a run running with no agent at work. When no process of this runner runs it and its
+  // last heartbeat is older than STALE_BEATS heartbeats, the runner interrupts it, so a poll resumes it.
+  // A run with no heartbeat has not started its agent yet: another runner can be at work on it.
+  async function interruptStale(): Promise<void> {
+    for (const r of await client.runs.list({ status: "running" })) {
+      if (active.has(r.id) || claimedIds.has(r.id) || r.lastHeartbeatAt === null) continue;
+      if (now() - Date.parse(r.lastHeartbeatAt) <= STALE_BEATS * heartbeatMs) continue;
+      try {
+        await client.runs.interrupt(r.id, NO_HEARTBEAT);
+        log(`run ${r.id}: ${NO_HEARTBEAT}`);
+      } catch (err) {
+        // 409: the run is not running any more, for example since its runner ended it.
+        if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
+      }
     }
   }
 

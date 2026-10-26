@@ -1,6 +1,6 @@
 import type { HookCallback, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError } from "@watchtower/contract";
+import { ApiRequestError, type Client } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
 import { createRunner } from "../src/runner.ts";
 import {
@@ -1247,20 +1247,197 @@ describe("wakeups", () => {
     expect(linear.createIssue).toHaveBeenCalledTimes(1);
   });
 
-  it("stop aborts a running query and marks the run failed", async () => {
+});
+
+// The query of a script that waits until stop() aborts it.
+const untilAborted = (options: { abortController?: AbortController }) =>
+  new Promise((_, reject) =>
+    options.abortController!.signal.addEventListener("abort", () => reject(new Error("aborted"))),
+  );
+
+const STOPPED = "The runner stopped before the run ended.";
+
+describe("restarts", () => {
+  it("stop aborts a running query and interrupts the run", async () => {
     const { fake, runner } = setup(async function* ({ options }) {
       yield init("sdk-1");
-      await new Promise((_, reject) =>
-        options.abortController!.signal.addEventListener("abort", () => reject(new Error("aborted"))),
-      );
+      await untilAborted(options);
     });
     const run = runner.startRun(claimed, start);
     await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" }));
     await runner.stop();
-    expect(await run).toBe("failed");
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", {
-      status: "failed",
-      error: "The runner stopped before the run ended.",
+    expect(await run).toBe("interrupted");
+    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", STOPPED);
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.anything() }));
+  });
+
+  it("leaves the run waiting and does not interrupt it when stop comes after ask_question", async () => {
+    const { fake, runner } = setup(async function* ({ options, call }) {
+      yield init("sdk-1");
+      await call("ask_question", {
+        question: "SQLite or Postgres?",
+        options: [
+          { key: "a", label: "SQLite" },
+          { key: "b", label: "Postgres" },
+        ],
+        recommendation: "a",
+      });
+      await untilAborted(options);
     });
+    const run = runner.startRun(claimed, start);
+    await vi.waitFor(() => expect(fake.questions.create).toHaveBeenCalled());
+    await runner.stop();
+    expect(await run).toBe("waiting");
+    expect(fake.runs.interrupt).not.toHaveBeenCalled();
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.anything() }));
+  });
+
+  it("ends failed when the API fails the run at the interrupt limit", async () => {
+    const { fake, runner } = setup(async function* ({ options }) {
+      yield init("sdk-1");
+      await untilAborted(options);
+    });
+    fake.runs.interrupt.mockResolvedValueOnce(run({ status: "failed", error: "Interrupted 3 times in a row." }));
+    const started = runner.startRun(claimed, start);
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" }));
+    await runner.stop();
+    expect(await started).toBe("failed");
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.anything() }));
+  });
+
+  it("resumes an interrupted run with its SDK session ID and the restart prompt, and acks the wakeup on start", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield init("sdk-1");
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "interrupted", error: STOPPED }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.resume).toBe("sdk-1");
+    expect(calls[0]!.prompt).toBe(
+      "The runner restarted before your last turn ended. Check the state of the worktree, then continue the work.",
+    );
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+    expect(fake.runs.update.mock.calls).toEqual([
+      ["run1", { status: "running", error: null }],
+      ["run1", { status: "done" }],
+    ]);
+  });
+
+  it("leaves the run waiting after the restart turn when its question is open", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      yield result();
+    });
+    openQuestion(fake);
+    fake.runs.get.mockResolvedValue(stored({ status: "interrupted", error: STOPPED }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+  });
+
+  it("fails an interrupted run that has no SDK session ID to resume", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "interrupted", sdkSessionId: null }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "No Agent SDK session to resume." });
+  });
+
+  it("interrupts a running run of no process here whose heartbeat is older than 3 heartbeats", async () => {
+    const { fake, runner, clock } = setup(async function* () {
+      yield result();
+    }, 1_000);
+    const at = new Date(0).toISOString();
+    fake.runs.list.mockResolvedValue([
+      run({ id: "stale", lastHeartbeatAt: at }),
+      run({ id: "unstarted", lastHeartbeatAt: null }),
+    ]);
+    clock.now = 3_000;
+    await runner.poll();
+    expect(fake.runs.list).toHaveBeenCalledWith({ status: "running" });
+    expect(fake.runs.interrupt).not.toHaveBeenCalled();
+    clock.now = 3_001;
+    await runner.poll();
+    expect(fake.runs.interrupt.mock.calls).toEqual([
+      ["stale", "No heartbeat. The runner stopped without a clean shutdown."],
+    ]);
+  });
+
+  it("does not interrupt a run that this process runs, and goes on after a 409", async () => {
+    const gate = deferred();
+    const { fake, runner, clock, logs } = setup(async function* () {
+      yield init("sdk-1");
+      await gate.promise;
+      yield result();
+    }, 1_000);
+    const at = new Date(0).toISOString();
+    const started = runner.startRun(claimed, start);
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" }));
+    fake.runs.list.mockResolvedValue([run({ id: "run1", lastHeartbeatAt: at }), run({ id: "ended", lastHeartbeatAt: at })]);
+    fake.runs.interrupt.mockRejectedValueOnce(new ApiRequestError(409, { error: "only a running run can be interrupted" }));
+    clock.now = 60_000;
+    await runner.poll();
+    expect(fake.runs.interrupt.mock.calls).toEqual([["ended", "No heartbeat. The runner stopped without a clean shutdown."]]);
+    expect(logs).toEqual([]);
+    gate.resolve();
+    await started;
+  });
+
+  it("resumes the same SDK session with the restart prompt in a new runner after a stop", async () => {
+    // One store for both runners: the run and the wakeups that the API keeps.
+    let current = stored({ status: "running", sdkSessionId: null });
+    const pending: ReturnType<typeof wakeup>[] = [];
+    const first = setup(async function* ({ options }) {
+      yield init("sdk-7");
+      await untilAborted(options);
+    });
+    const { fake } = first;
+    fake.runs.get.mockImplementation(async () => current);
+    fake.runs.update.mockImplementation(async (_id: string, input: unknown) => (current = { ...current, ...(input as object) }));
+    fake.runs.interrupt.mockImplementation(async (id: string, reason: string) => {
+      pending.push(wakeup({ id: "wr", reason: "runner-restarted", refId: id }));
+      return (current = { ...current, status: "interrupted", error: reason });
+    });
+    fake.wakeups.pending.mockImplementation(async () => [...pending]);
+    fake.wakeups.ack.mockImplementation(async (id: string) => {
+      const i = pending.findIndex((w) => w.id === id);
+      return pending.splice(i, 1)[0]!;
+    });
+
+    const started = first.runner.startRun(claimed, start);
+    await vi.waitFor(() => expect(current.sdkSessionId).toBe("sdk-7"));
+    await first.runner.stop();
+    expect(await started).toBe("interrupted");
+    expect(current.status).toBe("interrupted");
+
+    const second = fakeQuery(async function* () {
+      yield init("sdk-7");
+      yield result();
+    });
+    const runner = createRunner({
+      client: fake as unknown as Client,
+      query: second.query,
+      toolset: second.toolset,
+      linear: fakeLinear(),
+      github: fakeGitHub(),
+      worktrees: fakeWorktrees(),
+      log: () => {},
+    });
+    await runner.poll();
+    await runner.idle();
+    expect(second.calls).toHaveLength(1);
+    expect(second.calls[0]!.options.resume).toBe("sdk-7");
+    expect(second.calls[0]!.prompt).toMatch(/^The runner restarted before your last turn ended\./);
+    expect(pending).toEqual([]);
+    expect(current).toMatchObject({ status: "done", error: null });
   });
 });

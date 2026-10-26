@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+import { ApiRequestError, type Client } from "@watchtower/contract";
+import { agentRun, questionInput, setup } from "./helpers.ts";
+
+const REASON = "The runner stopped before the run ended.";
+
+const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
+
+// Interrupts the running run, then resumes it as the runner does: the ack and the status update.
+async function interruptAndResume(client: Client, runId: string) {
+  const run = await client.runs.interrupt(runId, REASON);
+  expect(run.status).toBe("interrupted");
+  const pending = (await client.wakeups.pending()).filter((w) => w.runId === runId);
+  for (const w of pending) await client.wakeups.ack(w.id);
+  await client.runs.update(runId, { status: "running", error: null });
+}
+
+describe("interrupt", () => {
+  it("sets a running run interrupted with the reason and adds a runner-restarted wakeup on the run", async () => {
+    const { call, client } = setup();
+    const run = await agentRun(client);
+    const { status, body } = await call("POST", `/runs/${run.id}/interrupt`, { reason: REASON });
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ id: run.id, status: "interrupted", error: REASON });
+    expect(await client.wakeups.pending()).toEqual([
+      expect.objectContaining({ runId: run.id, reason: "runner-restarted", refId: run.id }),
+    ]);
+  });
+
+  it("keeps the watch busy while the run is interrupted", async () => {
+    const { client } = setup();
+    const run = await agentRun(client);
+    await client.runs.interrupt(run.id, REASON);
+    const err = await errorOf(client.watches.done(run.watchId));
+    expect(err).toBeInstanceOf(ApiRequestError);
+    expect((err as ApiRequestError).status).toBe(409);
+  });
+
+  it(`fails the run with no wakeup at the fourth interrupt in a row`, async () => {
+    const { client } = setup();
+    const run = await agentRun(client);
+    for (let i = 0; i < 3; i++) await interruptAndResume(client, run.id);
+    const failed = await client.runs.interrupt(run.id, REASON);
+    expect(failed).toMatchObject({ status: "failed", error: "Interrupted 3 times in a row." });
+    expect(await client.wakeups.pending()).toEqual([]);
+  });
+
+  it("counts again from 0 after an answer wakes the run", async () => {
+    const { client } = setup();
+    const run = await agentRun(client);
+    for (let i = 0; i < 3; i++) await interruptAndResume(client, run.id);
+    // The run asks, so it waits. The answer wakes it.
+    const q = await client.questions.create(questionInput(run.id));
+    expect((await client.runs.get(run.id)).status).toBe("waiting");
+    await client.questions.answer(q.id, { optionKey: "a" });
+    for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+    await client.runs.update(run.id, { status: "running", error: null });
+
+    for (let i = 0; i < 3; i++) await interruptAndResume(client, run.id);
+    expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
+  });
+
+  it("does not count a file-extraction wakeup of the run as a reset", async () => {
+    const { client } = setup();
+    const run = await agentRun(client);
+    for (let i = 0; i < 3; i++) {
+      await interruptAndResume(client, run.id);
+      const e = await client.extractions.record({ runId: run.id, title: `Work ${i}`, team: "WT" });
+      await client.extractions.file(e.id);
+    }
+    expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
+  });
+
+  it.each(["done", "failed", "waiting"] as const)("returns 409 for a %s run and changes nothing", async (status) => {
+    const { call, client } = setup();
+    const run = await agentRun(client);
+    await client.runs.update(run.id, { status });
+    const before = await client.runs.get(run.id);
+    const res = await call("POST", `/runs/${run.id}/interrupt`, { reason: REASON });
+    expect(res.status).toBe(409);
+    expect(await client.runs.get(run.id)).toEqual(before);
+    expect(await client.wakeups.pending()).toEqual([]);
+  });
+
+  it("returns 400 without a reason and 404 for an unknown run", async () => {
+    const { call, client } = setup();
+    const run = await agentRun(client);
+    expect((await call("POST", `/runs/${run.id}/interrupt`, { reason: " " })).status).toBe(400);
+    expect((await call("POST", "/runs/nope/interrupt", { reason: REASON })).status).toBe(404);
+  });
+});

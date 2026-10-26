@@ -434,6 +434,7 @@ a {
 }
 
 .badge-waiting,
+.badge-interrupted,
 .badge-queued {
   color: var(--warn-text);
   background: var(--warn-soft);
