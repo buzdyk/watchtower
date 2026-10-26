@@ -29,10 +29,10 @@ the asking agent back to work.
 - Each run has a chat page. The page shows the agent's messages and its questions in one
   timeline. The user answers a question in the chat, and the answered question stays in the
   timeline.
-- The inbox has three pages. Routing shows the open sightings. Questions shows the open
-  questions. Events shows the events of all runs: questions, decisions, run status and PRs.
-  Each event of a run links to its run chat. The user answers a question that has no run on the
-  page of its issue.
+- The inbox has three pages. Routing shows the open sightings. Questions shows each open
+  question with its options and its recommendation. The user answers it there, in the run chat,
+  or on the page of its issue. Events shows the events of all runs: questions, decisions, run
+  status and PRs. Each event of a run links to its run chat.
 - The start page of the web app is a dashboard. It shows the number of open sightings and open
   questions, and links to each inbox page.
 - The agent writes the resulting spec into the Linear issue. Decisions at ground-rule level are

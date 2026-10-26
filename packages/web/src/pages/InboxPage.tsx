@@ -2,11 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Question, Run, Sighting } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
+import { QuestionCard } from "./QuestionCard.tsx";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
 
 // One thing that happened in a run, built from the runs and the questions.
@@ -22,34 +24,44 @@ type Event = {
   prUrl: string | null;
 };
 
-// The open sightings wait for a decision of the user.
-export function RoutingPage() {
-  const state = useOpenSightings();
-  // The sighting that gets the focus after a decision, or "title" for the page title. Each decision
-  // makes a new object, so the focus moves also when the target is the same as before.
+// Moves the focus when a card leaves a list page. The focus goes to the next card, or to the
+// previous card when the card was the last, or to the page title when no card is left. `focus`
+// names the card that gets the focus, or "title" for the page title. Each move makes a new object,
+// so the focus moves also when the target is the same as before.
+//
+// A load can change the list while an action is in flight. The next card comes from the latest
+// list. The focus moves only when it is in the leaving card or on the page body: the user can be in
+// another card while the action is in flight. When a load took the card out before the action
+// ended, the focus does not move. Call `leave` before the card goes out of the list.
+function useFocusAfterLeave<T>(list: T[] | undefined, idOf: (item: T) => string) {
   const [focus, setFocus] = useState<Focus | null>(null);
   useEffect(() => {
     if (focus?.target === "title") document.getElementById("page-title")?.focus();
   }, [focus]);
-  // A load can change the list while a decision is in flight. The next sighting comes from the latest list.
-  const latest = useRef(state.data);
+  const latest = useRef(list);
   useLayoutEffect(() => {
-    latest.current = state.data;
-  }, [state.data]);
-  // A decided sighting leaves the page at once. A watch it started shows on the next load. The
-  // focus goes to the next sighting, or to the page title when no sighting is left. The focus moves
-  // only when it is in the decided card or on the page body: the user can be in another card while
-  // the decision is in flight. When a load took the card out before the decision ended, the focus
-  // does not move.
-  const decided = (sighting: Sighting, card: HTMLElement | null) => {
+    latest.current = list;
+  }, [list]);
+  const leave = (id: string, card: HTMLElement | null) => {
     const open = latest.current ?? [];
-    const at = open.findIndex((s) => s.id === sighting.id);
+    const at = open.findIndex((item) => idOf(item) === id);
     const active = document.activeElement;
     const inCard = active === null || active === document.body || (card?.contains(active) ?? false);
     if (at !== -1 && inCard) {
       const next = open[at + 1] ?? open[at - 1];
-      setFocus({ target: next ? next.id : "title" });
+      setFocus({ target: next ? idOf(next) : "title" });
     }
+  };
+  return { focus, leave };
+}
+
+// The open sightings wait for a decision of the user.
+export function RoutingPage() {
+  const state = useOpenSightings();
+  const { focus, leave } = useFocusAfterLeave(state.data, (s) => s.id);
+  // A decided sighting leaves the page at once. A watch it started shows on the next load.
+  const decided = (sighting: Sighting, card: HTMLElement | null) => {
+    leave(sighting.id, card);
     state.update((sightings) => sightings.filter((s) => s.id !== sighting.id));
   };
   return (
@@ -67,18 +79,55 @@ export function RoutingPage() {
   );
 }
 
-// The open questions. The runs give the watch of each question, for the link to its chat.
+// An open question with the watch of its run. The chat of the run is on the watch page.
+type OpenQuestion = { question: Question; watchId: string | null };
+
+// The open questions, newest first. The user answers each one in its card. The runs give the watch
+// of each question, for the link to its chat.
 export function QuestionsPage() {
   const client = useClient();
-  const state = usePolling(async (): Promise<Event[]> => {
+  const shared = useOpenQuestions();
+  const state = usePolling(async (): Promise<OpenQuestion[]> => {
     const [runs, questions] = await Promise.all([client.runs.list(), client.questions.list({ status: "open" })]);
-    return toEvents(runs, questions).filter((e) => e.open);
+    const watchFor = new Map(runs.map((r) => [r.id, r.watchId] as const));
+    return questions
+      .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((question) => ({ question, watchId: (question.runId && watchFor.get(question.runId)) || null }));
   }, REFRESH_MS);
+  const { focus, leave } = useFocusAfterLeave(state.data, (q) => q.question.id);
+  // An answered question leaves the page at once. So does a 409: the question is already answered.
+  const gone = (question: Question, card: HTMLElement | null) => {
+    leave(question.id, card);
+    state.update((list) => list.filter((q) => q.question.id !== question.id));
+    shared.update((list) => list.filter((q) => q.id !== question.id));
+  };
   return (
     <PageBody title="Questions" state={state} empty="No open questions.">
-      {(list) => <EventList events={list} />}
+      {(list) => (
+        <ul className="stack">
+          {list.map(({ question, watchId }) => (
+            <li key={question.id}>
+              <QuestionCard
+                question={question}
+                collapsible
+                onAnswered={gone}
+                onGone={gone}
+                focus={focus?.target === question.id ? focus : null}
+                links={<QuestionLink question={question} watchId={watchId} />}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
     </PageBody>
   );
+}
+
+// The chat of the watch is a second place to answer. A question without a run has no chat: the
+// link goes to its issue page.
+function QuestionLink({ question, watchId }: OpenQuestion) {
+  if (watchId) return <Link to={`/watches/${encodeURIComponent(watchId)}`}>Open chat</Link>;
+  return <Link to={`/issues/${encodeURIComponent(question.issue)}`}>Open issue page</Link>;
 }
 
 // The feed: the run lines and the question lines. Open questions go first.
