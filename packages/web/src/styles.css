@@ -707,8 +707,13 @@ button.link-button {
   border: 0;
 }
 
-button.link-button:hover {
+button.link-button:hover:not(:disabled) {
   color: var(--text);
+}
+
+button.link-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .field input,
