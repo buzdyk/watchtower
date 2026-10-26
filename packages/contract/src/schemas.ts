@@ -357,9 +357,10 @@ export const WatchWithRuns = Watch.extend({
 
 export const StartedWatch = z.object({ watch: Watch, run: Run });
 
+// No interrupted: only POST /runs/:id/interrupt sets it, with the runner-restarted wakeup that resumes the run.
 export const UpdateRun = z
   .object({
-    status: RunStatus,
+    status: RunStatus.exclude(["interrupted"]),
     worktree: z.string().nullable(),
     branch: z.string().nullable(),
     prUrl: z.string().url().nullable(),

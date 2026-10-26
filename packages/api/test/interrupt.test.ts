@@ -82,6 +82,16 @@ describe("interrupt", () => {
     expect(await client.wakeups.pending()).toEqual([]);
   });
 
+  it("refuses PATCH with status interrupted and changes nothing, as only the interrupt adds the wakeup", async () => {
+    const { call, client } = setup();
+    const run = await agentRun(client);
+    const before = await client.runs.get(run.id);
+    const res = await call("PATCH", `/runs/${run.id}`, { status: "interrupted" });
+    expect(res.status).toBe(400);
+    expect(await client.runs.get(run.id)).toEqual(before);
+    expect(await client.wakeups.pending()).toEqual([]);
+  });
+
   it("returns 400 without a reason and 404 for an unknown run", async () => {
     const { call, client } = setup();
     const run = await agentRun(client);
