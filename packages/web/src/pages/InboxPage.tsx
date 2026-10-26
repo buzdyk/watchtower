@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Question, Run, Sighting, Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { DiskHold } from "../components/DiskHold.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { NotifyButton } from "../questionAlerts.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
@@ -170,7 +171,19 @@ export function QuestionsPage() {
     shared.update((list) => list.filter((q) => q.id !== question.id));
   };
   return (
-    <PageBody title="Questions" state={state} empty="No open questions." intro={<NotifyButton />}>
+    <PageBody
+      title="Questions"
+      state={state}
+      empty="No open questions."
+      intro={
+        <>
+          <NotifyButton />
+          {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
+              The hold polls the disks only while the page has an open question: with none, no answer waits. */}
+          <div role="status">{state.data && state.data.length > 0 && <DiskHold />}</div>
+        </>
+      }
+    >
       {(list) => (
         <ul className="stack">
           {list.map(({ question, watchId }) => (
