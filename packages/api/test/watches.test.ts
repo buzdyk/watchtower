@@ -1,4 +1,6 @@
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { runs } from "../src/db/schema.ts";
 import { agentRun, issueInput, questionInput, setup } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
@@ -408,6 +410,23 @@ describe("link an issue to a watch", () => {
 
     await client.watches.done(first.watch.id);
     expect(await client.watches.link(watch.id, { issue: "WT-7" })).toMatchObject({ issue: "WT-7" });
+  });
+
+  it("returns 409 when the issue has an active run and no open watch", async () => {
+    const { client, db } = setup();
+    const first = await client.watches.create({ issue: "WT-7" });
+    await client.runs.update(first.run.id, { status: "done" });
+    await client.watches.done(first.watch.id);
+    // A run from before watches: it is active, and its watch is done.
+    db.update(runs).set({ status: "running" }).where(eq(runs.id, first.run.id)).run();
+    const { watch, run } = await client.watches.create({ prompt: "Explore" });
+
+    expect(await errorOf(client.watches.link(watch.id, { issue: "WT-7" }))).toMatchObject({
+      status: 409,
+      body: { error: "issue WT-7 already has a queued, running, waiting or interrupted run" },
+    });
+    expect(await client.runs.get(run.id)).toMatchObject({ issue: null });
+    expect((await client.watches.get(watch.id)).issue).toBeNull();
   });
 
   it("returns 409 when the watch is done", async () => {
