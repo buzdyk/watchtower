@@ -2464,6 +2464,18 @@ describe("set the PR of the watch", () => {
       expect(screen.getByRole("button", { name: "Change PR" })).toHaveFocus();
     });
 
+    it("saves a first PR from Set PR and gives Change PR the focus", async () => {
+      const user = userEvent.setup();
+      const client = page(base, { setWatchPr: async (_id, input) => watch({ ...base, prUrl: input.prUrl }) });
+      await user.click(await screen.findByRole("button", { name: "Set PR" }));
+      await user.type(within(form()).getByLabelText("Pull request URL"), pr);
+      await user.click(within(form()).getByRole("button", { name: "Save" }));
+      expect(client.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: pr });
+      expect(await screen.findByRole("link", { name: "Pull request #9" })).toBeInTheDocument();
+      expect(screen.queryByRole("form", { name: "Set the PR" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Change PR" })).toHaveFocus();
+    });
+
     it("does not send a URL that is not a GitHub pull request URL", async () => {
       const user = userEvent.setup();
       const client = page(base);
