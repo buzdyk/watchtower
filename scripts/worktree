@@ -20,9 +20,10 @@
 # An existing branch is never put on $BASE again.
 #
 # An existing .worktrees/$NAME is not changed: the script exits 0. When $BRANCH is checked out
-# in another worktree, the script uses that worktree and does not change it: git allows one
-# worktree for each branch. A run that fails removes the worktree that it added, and the
-# branch that it made, so the next run starts again.
+# in a worktree under .worktrees/, the script uses that worktree and does not change it: git
+# allows one worktree for each branch. When $BRANCH is checked out in the primary checkout or
+# in a worktree outside .worktrees/, the script fails. A run that fails removes the worktree
+# that it added, and the branch that it made, so the next run starts again.
 #
 # Output: on success, the last line is WORKTREE=<absolute path of the worktree to use>.
 set -euo pipefail
@@ -68,6 +69,13 @@ if [[ -n "$other" && ! -d "$other" ]]; then
   other=$(worktree_of_branch)
 fi
 if [[ -n "$other" ]]; then
+  # Use only a worktree under .worktrees/. The primary checkout, or a worktree of a user in
+  # another directory, is not a worktree for a feature or a run. Compare the real paths, with the
+  # slash, so that .worktreesfoo/ is not .worktrees/.
+  other_real=$(cd "$other" && pwd -P)
+  root_real=$(pwd -P)
+  [[ "$other_real/" == "$root_real/.worktrees/"?* ]] ||
+    fail "the branch $BRANCH is checked out in $other, which is not a worktree under .worktrees/. Check out another branch there, then run make worktree again."
   echo "The branch $BRANCH is checked out in $other: the script uses that worktree, no change."
   echo "WORKTREE=$other"
   exit 0

@@ -122,6 +122,22 @@ before=$(cat "$repo/.worktrees/behind/.env")
 out=$(cd "$repo" && NAME=wt-7 BRANCH=behind make --no-print-directory worktree 2>&1); rc=$?
 check "a branch in another worktree: exit 0, WORKTREE=<that path>, no new worktree" \
   '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/behind" ] && [ ! -e "$repo/.worktrees/wt-7" ] && [ "$(cat "$repo/.worktrees/behind/.env")" = "$before" ]'
+# The branch is checked out in the primary checkout, or in a worktree that is not under
+# .worktrees/: the script refuses. It does not use that checkout and makes no worktree.
+out=$(cd "$repo" && NAME=wt-9 BRANCH=main make --no-print-directory worktree 2>&1); rc=$?
+check "a branch in the primary checkout: exit 1, a message, no WORKTREE=, no new worktree" \
+  '[ $rc -ne 0 ] && [[ $out == *"checked out in $repo"*"another branch"* ]] && [[ $out != *WORKTREE=* ]] && [ ! -e "$repo/.worktrees/wt-9" ]'
+git -C "$repo" worktree add -q -b outside "$tmp/outside" main
+out=$(cd "$repo" && NAME=wt-10 BRANCH=outside make --no-print-directory worktree 2>&1); rc=$?
+check "a branch in a worktree outside .worktrees/: exit 1, no WORKTREE=, no new worktree" \
+  '[ $rc -ne 0 ] && [[ $out == *"checked out in $tmp/outside"* ]] && [[ $out != *WORKTREE=* ]] && [ ! -e "$repo/.worktrees/wt-10" ]'
+# A directory whose name starts with .worktrees is not .worktrees/.
+git -C "$repo" worktree add -q -b prefix-trap "$repo/.worktreesfoo" main
+out=$(cd "$repo" && NAME=wt-11 BRANCH=prefix-trap make --no-print-directory worktree 2>&1); rc=$?
+check "a branch in .worktreesfoo/: exit 1, no WORKTREE=, no new worktree" \
+  '[ $rc -ne 0 ] && [[ $out != *WORKTREE=* ]] && [ ! -e "$repo/.worktrees/wt-11" ]'
+git -C "$repo" worktree remove --force "$tmp/outside"
+git -C "$repo" worktree remove --force "$repo/.worktreesfoo"
 # A worktree that was deleted without git: its entry is pruned, and a new worktree is made.
 git -C "$repo" worktree add -q -b split-gone "$tmp/gone" main
 rm -rf "$tmp/gone"

@@ -14,7 +14,8 @@ export type WorktreePort = {
   // The main checkout. Scoping runs run here.
   root: string;
   // Returns the absolute path of the worktree for the issue. Creates it when it is missing.
-  // When a worktree of another name has the branch checked out, returns that worktree.
+  // When a worktree under .worktrees/ of another name has the branch checked out, returns that
+  // worktree. When the primary checkout or a worktree outside .worktrees/ has it, throws.
   ensureWorktree: (input: { key: string; branch: string }) => Promise<string>;
 };
 
