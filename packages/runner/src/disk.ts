@@ -11,7 +11,7 @@ export type DiskPort = {
 };
 
 // Docker keeps its images, containers and volumes in /var/lib/docker. The repo, the worktrees and the
-// Agent SDK sessions are on the disk of /. In the devcontainer, the two are different disks.
+// Agent SDK sessions are on the disk of /. The two can be different disks.
 export const DISK_PATHS = ["/var/lib/docker", "/"];
 export const GIB = 1024 ** 3;
 export const MIN_FREE_ENV = "WATCHTOWER_DISK_MIN_FREE_GIB";
@@ -42,14 +42,17 @@ export function lowDisks(disks: DiskSpace[], minFree: number): DiskSpace[] {
   return disks.filter((d) => d.free !== null && d.free < minFree);
 }
 
-// The limit in bytes, from WATCHTOWER_DISK_MIN_FREE_GIB. 0 turns the check off. Throws on a value that
-// is not a number of 0 or more.
+// The limit in bytes, from WATCHTOWER_DISK_MIN_FREE_GIB. 0 holds no run. Throws on a value that is not a
+// number of 0 or more, and on a value with more bytes than a safe integer, which the report cannot carry.
 export function minFreeFromEnv(env: NodeJS.ProcessEnv): number {
   const value = env[MIN_FREE_ENV]?.trim();
   if (!value) return DEFAULT_MIN_FREE_GIB * GIB;
   const gib = Number(value);
-  if (!Number.isFinite(gib) || gib < 0) throw new Error(`${MIN_FREE_ENV} must be a number of GiB, 0 or more.`);
-  return Math.round(gib * GIB);
+  const bytes = Math.round(gib * GIB);
+  if (!Number.isFinite(gib) || gib < 0 || !Number.isSafeInteger(bytes)) {
+    throw new Error(`${MIN_FREE_ENV} must be a number of GiB, 0 or more.`);
+  }
+  return bytes;
 }
 
 export function formatGib(bytes: number): string {

@@ -1,8 +1,10 @@
-import type { DiskSpace } from "@watchtower/contract";
+import { type DiskSpace, ReportDisk } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { createDisk, type DiskPort, GIB, lowDisks, minFreeFromEnv } from "../src/disk.ts";
 import { createRunner } from "../src/runner.ts";
 import {
+  draft,
+  draftDoc,
   extraction,
   fakeClient,
   fakeGitHub,
@@ -69,16 +71,23 @@ describe("minFreeFromEnv", () => {
     expect(minFreeFromEnv({ WATCHTOWER_DISK_MIN_FREE_GIB: " " })).toBe(5 * GIB);
   });
 
-  it("reads GiB, also a part of one, and 0 turns the check off", () => {
+  it("reads GiB, also a part of one, and 0", () => {
     expect(minFreeFromEnv({ WATCHTOWER_DISK_MIN_FREE_GIB: "20" })).toBe(20 * GIB);
     expect(minFreeFromEnv({ WATCHTOWER_DISK_MIN_FREE_GIB: "0.5" })).toBe(GIB / 2);
     expect(minFreeFromEnv({ WATCHTOWER_DISK_MIN_FREE_GIB: "0" })).toBe(0);
   });
 
-  it.each(["-1", "five", "5GB", "Infinity"])("rejects %s", (value) => {
+  it.each(["-1", "five", "5GB", "Infinity", "1e7", "1e300"])("rejects %s", (value) => {
     expect(() => minFreeFromEnv({ WATCHTOWER_DISK_MIN_FREE_GIB: value })).toThrow(
       "WATCHTOWER_DISK_MIN_FREE_GIB must be a number of GiB, 0 or more.",
     );
+  });
+
+  it("gives a limit that the report accepts, also the largest limit", () => {
+    const largest = Math.floor(Number.MAX_SAFE_INTEGER / GIB);
+    const minFree = minFreeFromEnv({ WATCHTOWER_DISK_MIN_FREE_GIB: String(largest) });
+    expect(() => ReportDisk.parse({ minFree, disks: roomy, held: false })).not.toThrow();
+    expect(() => minFreeFromEnv({ WATCHTOWER_DISK_MIN_FREE_GIB: String(largest + 1) })).toThrow();
   });
 });
 
@@ -207,7 +216,7 @@ describe("the disks of the runner", () => {
     await runner.stop();
     expect(logs.filter((l) => l.startsWith("disk:"))).toEqual([
       expect.stringContaining("/var/lib/docker has 2.0 GiB free"),
-      "disk: the disks have space again. Runs start again.",
+      "disk: no disk is below the limit. Runs start again.",
     ]);
   });
 
@@ -238,5 +247,48 @@ describe("the disks of the runner", () => {
     await runner.stop();
     expect(fake.runs.claim).toHaveBeenCalled();
     expect(logs).toEqual(["disk: report failed: Error: api down"]);
+  });
+
+  it("does not say that a disk has space when the low disk becomes one that it cannot read", async () => {
+    let disks = full;
+    const { runner, logs } = setup(async () => disks);
+    await runner.claim();
+    disks = [space("/var/lib/docker", null, "EIO: i/o error"), space("/", 30 * GIB)];
+    await runner.claim();
+    await runner.stop();
+    expect(logs).toEqual([
+      expect.stringContaining("/var/lib/docker has 2.0 GiB free"),
+      "disk: no disk is below the limit. Runs start again.",
+      "disk: cannot read /var/lib/docker: EIO: i/o error",
+    ]);
+  });
+
+  it("reports a hold again on the next check when its report failed", async () => {
+    let disks = roomy;
+    const { fake, runner, clock, logs } = setup(async () => disks);
+    await runner.claim();
+    disks = full;
+    fake.disk.report.mockRejectedValueOnce(new Error("api down"));
+    await runner.claim();
+    await runner.idle();
+    expect(fake.disk.report).toHaveBeenCalledTimes(2);
+    clock.now = 1000;
+    await runner.claim();
+    await runner.stop();
+    expect(fake.disk.report).toHaveBeenCalledTimes(3);
+    expect(fake.disk.report).toHaveBeenLastCalledWith({ minFree: MIN_FREE, disks: full, held: true });
+    expect(logs.filter((l) => l.includes("claims no run"))).toHaveLength(1);
+  });
+
+  it("publishes a scoping-complete wakeup while a disk is low", async () => {
+    const { fake, runner, disk } = setup(full);
+    fake.drafts.get.mockResolvedValue(draft({ docs: [draftDoc({ publishedAt: "2026-10-22T09:00:00.000Z" })] }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w9", reason: "scoping-complete", refId: "WT-12" })]);
+    await runner.poll();
+    await runner.idle();
+    await runner.stop();
+    expect(disk.check).not.toHaveBeenCalled();
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", error: null });
+    expect(fake.drafts.published).toHaveBeenCalledExactlyOnceWith("WT-12", { runId: "run1", wakeupId: "w9" });
   });
 });

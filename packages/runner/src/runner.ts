@@ -81,7 +81,7 @@ export type RunnerDeps = {
   checkout?: CheckoutPort;
   // The least time between two updates of the primary checkout. A run that starts there updates it first.
   checkoutMs?: number;
-  // Reads the free space of the disks before each claim, and before a poll resumes a run (WT-247). Below its
+  // Reads the free space of the disks before each claim, and before a poll resumes a run. Below its
   // limit, the runner claims no run and resumes no run. Without it, the runner does not check the disks.
   disk?: DiskPort;
   // The most time between two reports of the disks to the API. A change of the hold reports at once.
@@ -206,7 +206,7 @@ export function createRunner({
   let checkoutStopped = false;
   // The reports of the updates to the API. A turn in the checkout does not wait for them.
   let reporting: Promise<void> | undefined;
-  // A check of the disks that runs. The claim and the poll of one tick share it.
+  // A check of the disks that runs. Calls that come while it runs share it.
   let diskChecking: Promise<boolean> | undefined;
   let lastDiskReportAt = -Infinity;
   // The low disks and the read errors of the last report. A change logs once and reports at once.
@@ -1080,7 +1080,7 @@ export function createRunner({
         const each = low.map((d) => `${d.path} has ${formatGib(d.free!)} free`).join(", ");
         log(`disk: ${each}, less than ${formatGib(port.minFree)}. The runner claims no run and resumes no run until the disk has space.`);
       } else if (lastDiskHeld) {
-        log("disk: the disks have space again. Runs start again.");
+        log("disk: no disk is below the limit. Runs start again.");
       }
       for (const e of errors) log(`disk: ${e}`);
     }
@@ -1088,18 +1088,23 @@ export function createRunner({
     if (state !== lastDiskState || now() - lastDiskReportAt >= diskReportMs) {
       lastDiskState = state;
       lastDiskReportAt = now();
-      reportDisk({ minFree: port.minFree, disks, held });
+      reportDisk({ minFree: port.minFree, disks, held }, state);
     }
     return held;
   }
 
-  // The web app shows the last report (WT-247). The reports go one after the other, so the API keeps the newest.
-  function reportDisk(report: ReportDisk): void {
+  // The web app shows the last report. The reports go one after the other, so the API keeps the newest.
+  // When a report fails and no later check changed the state, the next check reports again, so that the
+  // web app does not show an old hold for diskReportMs. The state stays, so the next check logs nothing again.
+  function reportDisk(report: ReportDisk, state: string): void {
     const next: Promise<void> = (diskReporting ?? Promise.resolve())
       .then(() => client.disk.report(report))
       .then(
         () => undefined,
-        (err) => log(`disk: report failed: ${err}`),
+        (err) => {
+          log(`disk: report failed: ${err}`);
+          if (lastDiskState === state) lastDiskReportAt = -Infinity;
+        },
       )
       .finally(() => {
         if (diskReporting === next) diskReporting = undefined;
