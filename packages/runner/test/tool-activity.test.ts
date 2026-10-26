@@ -39,8 +39,26 @@ describe("toolSummary", () => {
     expect(toolSummary("Bash", null, mask)).toBe("");
   });
 
-  it("puts a command on one line and cuts it after the mask", () => {
-    expect(toolSummary("Bash", { command: "a\n  b" }, mask)).toBe("a b");
+  it("keeps only the first line of a command", () => {
+    expect(toolSummary("Bash", { command: "a  b\n  c" }, mask)).toBe("a b");
+    expect(toolSummary("Bash", { command: "echo s3cret\nrm -rf x" }, mask)).toBe("echo [redacted]");
+  });
+
+  it("does not show the body of a heredoc", () => {
+    const summary = toolSummary("Bash", { command: "cat > f <<'EOF'\nKEY=v\nEOF" }, mask);
+    expect(summary).toBe("cat > f");
+    expect(summary).not.toContain("KEY=v");
+    expect(toolSummary("Bash", { command: "cat <<EOF > f KEY=v" }, mask)).toBe("cat");
+  });
+
+  it("drops the credentials, the query and the fragment of a URL", () => {
+    expect(toolSummary("WebFetch", { url: "https://u:p@h/x?token=t#f", prompt: "p" }, mask)).toBe("https://h/x");
+    expect(toolSummary("WebFetch", { url: "https://u:s3cret@h/x?k=s3cret" }, mask)).toBe("https://h/x");
+    expect(toolSummary("WebFetch", { url: "https://u:p@h:99999/x?token=t#f" }, mask)).toBe("https://h:99999/x");
+    expect(toolSummary("WebFetch", { url: "//u:p@h:99999/x?token=t#f" }, mask)).toBe("//h:99999/x");
+  });
+
+  it("cuts a long summary after the mask", () => {
     const long = toolSummary("Bash", { command: `${"x".repeat(ACTIVITY_SUMMARY_MAX - 4)}s3cret` }, mask);
     expect(long).toHaveLength(ACTIVITY_SUMMARY_MAX);
     expect(long).not.toContain("s3c");

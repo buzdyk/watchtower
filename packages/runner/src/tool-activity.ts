@@ -6,7 +6,8 @@ import { ACTIVITY_SUMMARY_MAX, type ActivityAgent, type Client, type CreateActiv
 // hooks of the Agent SDK give it.
 
 // The input fields that the summary of a tool call shows. A tool that is not here gets no summary: the
-// input hash still tells two calls apart. The summary never holds the contents of a file.
+// input hash still tells two calls apart. The summary never holds the contents of a file. The summary of
+// a command is its first line, before a heredoc. A URL loses its credentials, its query and its fragment.
 const SUMMARY_FIELDS: Record<string, string[]> = {
   Bash: ["command"],
   Read: ["file_path"],
@@ -26,17 +27,48 @@ const SUMMARY_FIELDS: Record<string, string[]> = {
 type Mask = (text: string) => string;
 
 // The summary of the input of a tool call: the string values of its summary fields on one line, masked,
-// then cut to ACTIVITY_SUMMARY_MAX. The mask comes before the cut, so that a cut does not leave a part of a secret.
+// then cut to ACTIVITY_SUMMARY_MAX. The mask comes before each cut, so that a cut does not leave a part of a secret.
 export function toolSummary(tool: string, input: unknown, mask: Mask): string {
   const fields = SUMMARY_FIELDS[tool];
   if (!fields || input === null || typeof input !== "object") return "";
   const values = fields
     .map((f) => (input as Record<string, unknown>)[f])
-    .filter((v): v is string => typeof v === "string" && v.trim() !== "");
-  const line = mask(values.join(" · ")).replace(/\s+/g, " ").trim();
+    .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+    .map((v) => {
+      const text = mask(v);
+      if (tool === "Bash") return firstLine(text);
+      if (tool === "WebFetch") return bareUrl(text);
+      return text;
+    })
+    .filter((v) => v !== "");
+  const line = values.join(" · ").replace(/\s+/g, " ").trim();
   if (line.length <= ACTIVITY_SUMMARY_MAX) return line;
   // The cut drops a high surrogate at its end, so that it does not keep half of a character.
   return `${line.slice(0, ACTIVITY_SUMMARY_MAX - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
+}
+
+// The first line of a command, before a heredoc. The lines after it can hold the contents of a file.
+function firstLine(command: string): string {
+  const end = command.search(/\n|<</);
+  return (end === -1 ? command : command.slice(0, end)).trimEnd();
+}
+
+// The URL without its credentials, its query and its fragment. They can hold a token.
+function bareUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    if (u.host) return `${u.protocol}//${u.host}${u.pathname}`;
+  } catch {
+    // The text below cuts a URL that does not parse.
+  }
+  // A URL that does not parse, or has no host: cut it at the query or the fragment, and drop the credentials.
+  const cut = url.split(/[?#]/, 1)[0]!;
+  const scheme = cut.match(/^([A-Za-z][A-Za-z0-9+.-]*:)?\/\//)?.[0] ?? "";
+  const rest = cut.slice(scheme.length);
+  const slash = rest.indexOf("/");
+  const authority = slash === -1 ? rest : rest.slice(0, slash);
+  const path = slash === -1 ? "" : rest.slice(slash);
+  return `${scheme}${authority.slice(authority.lastIndexOf("@") + 1)}${path}`;
 }
 
 // The SHA-256 of the masked JSON of the value. The store keeps the hash, not the text.
