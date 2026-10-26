@@ -2452,33 +2452,45 @@ describe("the disk hold on the watch page", () => {
     expect(hold()).toBeInTheDocument();
   });
 
-  it("shows no line before the watch loads", async () => {
+  it("polls no disk report and shows no line before the watch loads", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     render({ disk, getWatch: () => new Promise<never>(() => {}) });
-    await waitFor(() => expect(disk).toHaveBeenCalled());
-    await act(async () => {});
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(disk).not.toHaveBeenCalled();
     expect(hold()).toBeNull();
   });
 
-  it("shows no line when the watch does not load", async () => {
+  it("polls no disk report and shows no line when the watch does not load", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     render({ disk, getWatch: () => Promise.reject(new Error("watch not found")) });
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: watch not found");
-    await waitFor(() => expect(disk).toHaveBeenCalled());
-    await act(async () => {});
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(disk).not.toHaveBeenCalled();
     expect(hold()).toBeNull();
   });
 
-  it("shows no line on a done watch", async () => {
+  it("polls no disk report and shows no line on a done watch", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     await page({
       disk,
       getWatch: async () => ({ ...withRuns(run({ status: "done" })), doneAt: "2026-10-20T12:00:00.000Z" }),
     });
     await screen.findByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""));
-    await waitFor(() => expect(disk).toHaveBeenCalled());
-    await act(async () => {});
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(disk).not.toHaveBeenCalled();
     expect(hold()).toBeNull();
+  });
+
+  it("shows the line in a status that is in the page before the hold starts", async () => {
+    let resolve: (value: ReturnType<typeof held>) => void = () => {};
+    await page({ disk: () => new Promise((r) => (resolve = r)) });
+    const before = screen.queryAllByRole("status");
+    await act(async () => resolve(held()));
+    const line = (await screen.findByText(/Disk space is low/)).closest("p")!;
+    expect(before).toContain(line.closest("[role=status]"));
   });
 
   it("removes the line when a poll clears the hold", async () => {

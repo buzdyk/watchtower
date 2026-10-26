@@ -268,7 +268,9 @@ function WatchChat({ watchId }: { watchId: string }) {
           onStarted={runStarted}
         />
       )}
-      <DiskHold done={state.data ? Boolean(state.data.watch.doneAt) : null} />
+      {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
+          The hold polls the disks only after the watch loads, and not on a done watch. */}
+      <div role="status">{state.data && !state.data.watch.doneAt && <DiskHold />}</div>
       <div className="tabs" role="tablist" aria-label="Watch" onKeyDown={onKeyDown}>
         {tabs.map((t) => (
           <button
