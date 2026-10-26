@@ -61,8 +61,9 @@ function moved(draft: ScopingDraft, epic: LinearIssue[]): { key: string; since: 
 }
 
 // The issues that changed in Linear after the run read them, and the children that came into the epic
-// or left it. An issue whose updatedAt moved counts only when its history has an edit after the read:
-// the comments of the run, such as a logged answer, move the updatedAt too.
+// or left it. An issue whose updatedAt moved counts only when its history has an edit of the title or the
+// description after the read: the comments of the run, such as a logged answer, move the updatedAt too. An edit
+// of the title or the description moves the updatedAt, so an edit before the read is never after the baseline.
 export async function changedIssues(linear: LinearPort, draft: ScopingDraft, epic: LinearIssue[]): Promise<string[]> {
   const found = await Promise.all(
     moved(draft, epic).map(async ({ key, since }) => (since === null || (await linear.editedSince(key, since)) ? key : null)),

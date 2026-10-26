@@ -103,9 +103,10 @@ export type LinearPort = {
   // after the move.
   setStatus: (key: string, stateName: string) => Promise<string>;
   comment: (key: string, body: string) => Promise<void>;
-  // True when the history of the issue has an edit after the time: of the title, the description, the
-  // status, the parent, the team or the relations, or an archive or a delete. A comment moves the
-  // updatedAt of an issue but is no edit.
+  // True when the history of the issue has an edit after the time: of the title or the description, the
+  // two fields that a publish writes over, or an archive or a delete. A comment moves the updatedAt of an
+  // issue but is no edit. Other changes are no edit either: a publish does not write over them. An example
+  // is the entry that Linear makes when a blocker of the issue is done.
   editedSince: (key: string, since: string) => Promise<boolean>;
   // Replaces the description of the issue with this Markdown, and the title when it is given. Returns the
   // updatedAt of the issue after the change.
@@ -321,8 +322,7 @@ const HISTORY_QUERY = `
     issue(id: $key) {
       history(first: 100, after: $after) {
         nodes {
-          createdAt updatedDescription fromTitle toTitle fromStateId toStateId fromParentId toParentId
-          fromTeamId toTeamId archived trashed relationChanges { identifier }
+          createdAt updatedDescription fromTitle toTitle archived trashed
         }
         pageInfo { hasNextPage endCursor }
       }
@@ -335,15 +335,8 @@ type HistoryEntry = {
   updatedDescription: boolean | null;
   fromTitle: string | null;
   toTitle: string | null;
-  fromStateId: string | null;
-  toStateId: string | null;
-  fromParentId: string | null;
-  toParentId: string | null;
-  fromTeamId: string | null;
-  toTeamId: string | null;
   archived: boolean | null;
   trashed: boolean | null;
-  relationChanges: { identifier: string }[] | null;
 };
 
 type HistoryData = {
@@ -353,16 +346,7 @@ type HistoryData = {
 };
 
 const isEdit = (e: HistoryEntry) =>
-  Boolean(
-    e.updatedDescription ||
-      e.fromTitle !== e.toTitle ||
-      e.fromStateId !== e.toStateId ||
-      e.fromParentId !== e.toParentId ||
-      e.fromTeamId !== e.toTeamId ||
-      e.archived ||
-      e.trashed ||
-      e.relationChanges?.length,
-  );
+  Boolean(e.updatedDescription || e.fromTitle !== e.toTitle || e.archived || e.trashed);
 
 // The issues that block the issue: the "blocks" relations of other issues to it. One page for each request.
 const BLOCKERS_QUERY = `
