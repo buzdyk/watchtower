@@ -252,6 +252,24 @@ describe("watch chat", () => {
     expect(client.watches.messages).toHaveBeenCalledTimes(1);
   });
 
+  it("shows an agent message as Markdown and a user message as plain text", async () => {
+    chat(async () => [], {
+      messages: async () => [
+        message({ id: "m1", text: "See **WT-7**: https://linear.app/vibegarage/issue/WT-7", createdAt: "2026-10-20T10:01:00.000Z" }),
+        message({ id: "m2", author: "user", runId: null, text: "Is **this** bold?", createdAt: "2026-10-20T10:02:00.000Z" }),
+      ],
+    });
+    const agent = await screen.findByRole("article", { name: "Agent message" });
+    expect(within(agent).getByText("WT-7").tagName).toBe("STRONG");
+    expect(within(agent).getByRole("link", { name: "https://linear.app/vibegarage/issue/WT-7" })).toHaveAttribute(
+      "href",
+      "/issues/WT-7",
+    );
+    const user = screen.getByRole("article", { name: "Your message" });
+    expect(user.querySelector("strong")).toBeNull();
+    expect(user.querySelector(".message-text")).toHaveTextContent("Is **this** bold?");
+  });
+
   it("shows the messages of the user and of all runs in one timeline, in createdAt order", async () => {
     const first = run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" });
     const second = run({ id: "r2", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", createdAt: "2026-10-20T10:10:00.000Z" });
@@ -267,7 +285,7 @@ describe("watch chat", () => {
     const log = await screen.findByRole("log", { name: "Chat" });
     await within(log).findByText("Second run.");
     const items = within(log).getAllByRole("article");
-    expect(items.map((a) => [a.getAttribute("aria-label"), a.querySelector(".message-text")?.textContent])).toEqual([
+    expect(items.map((a) => [a.getAttribute("aria-label"), a.querySelector(".message-text, .message-markdown")?.textContent])).toEqual([
       ["Agent message", "First run."],
       ["Your message", "Go on."],
       ["Agent message", "Second run."],
