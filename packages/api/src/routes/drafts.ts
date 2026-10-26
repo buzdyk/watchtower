@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   checkSpec,
@@ -46,6 +46,27 @@ function publishing(store: Store, root: string): boolean {
 
 function toDraft(store: Store, row: DraftRow): ScopingDraft {
   return { ...row, docs: docRows(store, row.root).map(toDoc), publishing: publishing(store, row.root) };
+}
+
+// The issues of a draft: its members, the issue of each "update" and "cancel" doc, and the issue that the
+// publish made for a "create" doc.
+function issuesOf(store: Store, row: DraftRow): Set<string> {
+  const docs = docRows(store, row.root).flatMap((d) => [d.action === "create" ? null : d.ref, d.linearKey]);
+  return new Set([...row.members.map((m) => m.key), ...docs.filter((key): key is string => key !== null)]);
+}
+
+// Throws 409 when an issue of the draft is the root of another draft that is not published. The publish of
+// the parent first would move the child to Todo and write its spec, and the draft of the child would then
+// write the child again. The child can publish first: its publish changes only its own issues.
+function requireNoChildDraft(store: Store, row: DraftRow) {
+  const own = issuesOf(store, row);
+  const child = store
+    .select({ root: drafts.root })
+    .from(drafts)
+    .where(and(ne(drafts.root, row.root), isNull(drafts.completedAt)))
+    .all()
+    .find((other) => own.has(other.root));
+  if (child) throw conflict(`${child.root} has its own draft that is not published: publish it first`);
 }
 
 // The column of a doc that stores the result of each publish step.
@@ -276,6 +297,7 @@ export function draftRoutes(db: Db) {
           .where(and(eq(questions.issue, root), eq(questions.status, "open")))
           .all();
         if (open.length) throw conflict(`answer the open questions of ${root} first`);
+        requireNoChildDraft(tx, draft);
         // The changes that the agent did not read yet stay: the publish stops on them again.
         const publishFailure = draft.publishFailure?.changed.length ? draft.publishFailure : null;
         const row = tx.update(drafts).set({ publishFailure }).where(eq(drafts.root, root)).returning().get();

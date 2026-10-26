@@ -302,6 +302,48 @@ describe("draft publish", () => {
     expect(await client.wakeups.pending()).toEqual([]);
   });
 
+  // A draft of the child WT-2 of WT-1, with the spec of WT-2, that is not published.
+  async function childDraft(t: Awaited<ReturnType<typeof opened>>) {
+    const run = await agentRun(t.client, "WT-2");
+    await t.client.drafts.open("WT-2", { runId: run.id, members: [members[1]!] });
+    const doc = { runId: run.id, turn: "t1", ref: "WT-2", action: "update", title: "T", markdown: spec };
+    expect((await t.call("PUT", "/drafts/WT-2/docs/WT-2", doc)).status).toBe(200);
+    // The publish of the child, then the runner ends it with step 5.
+    const publish = async () => {
+      expect((await t.call("POST", "/drafts/WT-2/complete")).status).toBe(202);
+      const wakeup = (await t.client.wakeups.pending()).find((w) => w.refId === "WT-2");
+      await t.client.drafts.published("WT-2", { runId: run.id, wakeupId: wakeup!.id });
+    };
+    return { publish };
+  }
+
+  it("returns 409 for the parent while a child has its own draft that is not published", async () => {
+    const t = await opened();
+    await t.rooted();
+    await childDraft(t);
+    const res = await t.call("POST", "/drafts/WT-1/complete");
+    expect(res).toEqual({
+      status: 409,
+      body: { error: "WT-2 has its own draft that is not published: publish it first" },
+    });
+    expect((await t.client.wakeups.pending()).filter((w) => w.refId === "WT-1")).toEqual([]);
+  });
+
+  it("returns 202 for the child while the draft of its parent is not published", async () => {
+    const t = await opened();
+    await t.rooted();
+    await childDraft(t);
+    expect((await t.call("POST", "/drafts/WT-2/complete")).status).toBe(202);
+  });
+
+  it("returns 202 for the parent after the draft of the child is published", async () => {
+    const t = await opened();
+    await t.rooted();
+    const child = await childDraft(t);
+    await child.publish();
+    expect((await t.call("POST", "/drafts/WT-1/complete")).status).toBe(202);
+  });
+
   it("returns 404 for a root without a draft", async () => {
     const { call } = await opened();
     expect(await call("POST", "/drafts/WT-9/complete")).toEqual({ status: 404, body: { error: "draft not found" } });
