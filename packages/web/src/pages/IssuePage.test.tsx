@@ -1,9 +1,14 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { question, run, watch } from "../test/fixtures.ts";
+import { REFRESH_MS } from "../usePolling.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const part = (name: string) => screen.getByRole("region", { name });
 
@@ -252,6 +257,37 @@ describe("issue page", () => {
     const card = screen.getByRole("article", { name: "Which port?" });
     expect(within(card).queryByRole("link", { name: /chat|issue page/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("gets a run that is not found, or that is found, by its ID only once over two polls", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const client = fakeClient({
+      open: async () => [question({ issue: "WT-86", runId: "r1" })],
+      answered: async () => [{ ...answered, runId: "r-gone" }],
+      getRun: async (id) => {
+        if (id === "r-gone") throw new ApiRequestError(404, { error: "run not found" });
+        return run({ id, watchId: "w1", issue: "WT-12", status: "running" });
+      },
+    });
+    renderApp(client, "/issues/WT-86");
+    const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    // Two polls of the page, each with a list of the open and of the answered questions.
+    expect(client.questions.list.mock.calls.filter(([p]) => p?.issue === "WT-86")).toHaveLength(4);
+    expect(client.runs.get).toHaveBeenCalledTimes(2);
+    expect(client.runs.get).toHaveBeenCalledWith("r1");
+    expect(client.runs.get).toHaveBeenCalledWith("r-gone");
+    expect(within(open).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
+    const card = screen.getByRole("article", { name: "Which port?" });
+    expect(within(card).queryByRole("link", { name: /chat/ })).not.toBeInTheDocument();
+  });
+
+  it("does not get by its ID a run of a question that is in the runs of the issue", async () => {
+    const client = issueClient();
+    renderApp(client, "/issues/WT-86");
+    const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    expect(within(open).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(client.runs.get).not.toHaveBeenCalled();
   });
 
   it("shows the error state when the run of a question does not load", async () => {

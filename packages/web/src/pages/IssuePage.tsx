@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ApiRequestError, IssueKey, type Question, type Run, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
@@ -21,6 +21,10 @@ type IssueData = { open: Question[]; answered: Question[]; runs: Run[]; watches:
 
 export function IssuePage({ issue }: { issue: string }) {
   const client = useClient();
+  // The watch of a run does not change. So the page keeps the watch of each run that it got by ID,
+  // and the IDs of the runs that are not found, and gets only the other runs on the next poll.
+  // IssueRoute keys the page by the issue, so a new issue starts with no runs.
+  const known = useRef({ watchOf: new Map<string, string>(), gone: new Set<string>() });
   const state = usePolling(async (): Promise<IssueData> => {
     const [open, answered, runs, watches] = await Promise.all([
       client.questions.list({ status: "open", issue }),
@@ -33,17 +37,19 @@ export function IssuePage({ issue }: { issue: string }) {
     // failure fails the load.
     const listed = new Set(runs.map((r) => r.id));
     const missing = [...new Set([...open, ...answered].map((q) => q.runId))].filter(
-      (id): id is string => !!id && !listed.has(id),
+      (id): id is string => !!id && !listed.has(id) && !known.current.watchOf.has(id) && !known.current.gone.has(id),
     );
-    const others = await Promise.all(
-      missing.map((id) =>
-        client.runs.get(id).catch((err: unknown) => {
-          if (err instanceof ApiRequestError && err.status === 404) return null;
-          throw err;
-        }),
-      ),
+    await Promise.all(
+      missing.map(async (id) => {
+        try {
+          known.current.watchOf.set(id, (await client.runs.get(id)).watchId);
+        } catch (err) {
+          if (!(err instanceof ApiRequestError && err.status === 404)) throw err;
+          known.current.gone.add(id);
+        }
+      }),
     );
-    const watchOf = new Map([...runs, ...others.filter((r) => r !== null)].map((r) => [r.id, r.watchId] as const));
+    const watchOf = new Map([...known.current.watchOf, ...runs.map((r) => [r.id, r.watchId] as const)]);
     return { open, answered: newestFirst(answered), runs, watches, watchOf };
   }, REFRESH_MS);
   const { data, error, loading } = state;
@@ -101,7 +107,8 @@ export function IssuePage({ issue }: { issue: string }) {
   );
 }
 
-// The user answers a question only in the chat of its watch, so the issue page shows no form.
+// The issue page links an open question to the chat of its watch. The user answers in the chat or in
+// the inbox, so the issue page shows no form.
 function OpenQuestion({ question, link }: { question: Question; link: ReactNode }) {
   return (
     <article className="card" aria-label={question.question}>
