@@ -39,9 +39,8 @@ function latestRun(store: Store, watchId: string) {
 }
 
 // A user message resumes the latest run through a chat-reply wakeup when its agent has an Agent SDK
-// session. Before that, a run that fails would get the wakeup and could not resume. Otherwise the
-// latest run gets the wakeup when its agent gets a session. A message that waits from earlier goes to
-// the run too: a run that could not run gave it back.
+// session: before that, a run that fails could not resume. Otherwise the run gets it when its agent
+// gets a session. A message that waits from earlier goes to the run too.
 export function addUserMessage(store: Store, watchId: string, text: string): Message {
   const message = insertMessage(store, { watchId, author: "user", runId: null, text });
   const latest = latestRun(store, watchId);
@@ -49,10 +48,8 @@ export function addUserMessage(store: Store, watchId: string, text: string): Mes
   return message;
 }
 
-// The agent of a run got its Agent SDK session, or a run gave a message back. Each user message of the
-// watch that waits gets a chat-reply wakeup for the run: the user sent it before the agent had a
-// session, or a run gave it back. Only the latest run gets the messages: the messages after a later
-// run go to that run.
+// Each user message of the watch that waits gets a chat-reply wakeup for the run. Only the latest run
+// gets the messages: the messages after a later run go to that run.
 export function wakeForWaitingMessages(store: Store, run: { id: string; watchId: string }) {
   if (latestRun(store, run.watchId)?.id !== run.id) return;
   for (const message of unwokenMessages(store, run.watchId).all()) addWakeup(store, { reason: "chat-reply", runId: run.id, refId: message.id });
@@ -102,8 +99,8 @@ export function latestRunUnstarted(store: Store, watchId: string): boolean {
   return latest !== undefined && (latest.status === "done" || latest.status === "failed") && !latest.sdkSessionId;
 }
 
-// True while a user message waits for the agent: a chat-reply wakeup of a run of the watch has no
-// ack, or a message has no wakeup yet. A run with a session reads that message.
+// True while a user message waits for the agent: a chat-reply wakeup has no ack, or a message has no
+// wakeup that waits or that the agent read.
 export function messageWaits(store: Store, watchId: string): boolean {
   if (unwokenMessages(store, watchId).get()) return true;
   const waiting = store
