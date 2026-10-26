@@ -6,6 +6,9 @@ import { z } from "zod";
 export const Id = z.string().min(1);
 export const Timestamp = z.string().datetime();
 export const IssueKey = z.string().regex(/^[A-Z]+-\d+$/, "Linear issue key, for example WT-12");
+// The key of a blocker. The blocker can be in a team that Watch Tower does not store, and the key of
+// such a team can have a digit, for example AB2-3. Only an IssueKey has an issue page.
+export const BlockerKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue key, for example AB2-3");
 
 // --- Messages ----------------------------------------------------------------
 
@@ -452,7 +455,7 @@ export const IssuePr = z.object({ url: z.string().url(), title: z.string() });
 // An issue that blocks another one: the "blocks" relation of Linear. The blocker can be in a team that
 // Watch Tower does not store, so the relation keeps its key, its status and its closedAt.
 export const IssueBlocker = z.object({
-  key: IssueKey,
+  key: BlockerKey,
   // The name of the workflow state of the blocker, for example "In Progress".
   status: z.string(),
   // When the blocker was completed or canceled.

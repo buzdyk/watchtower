@@ -232,10 +232,34 @@ describe("issues", () => {
     expect((await client.issues.get("WT-1")).blockers.map((b) => b.key)).toEqual(["WT-2", "WT-11"]);
   });
 
+  it("sorts a blocker with a digit in the team key by team, then by number", async () => {
+    const { client } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" })]);
+    const blocker = (key: string) => ({ key, status: "Todo", closedAt: null });
+
+    const stored = await client.issues.setBlockers([
+      { issue: "WT-1", blocker: blocker("AB2-11") },
+      { issue: "WT-1", blocker: blocker("WT-2") },
+      { issue: "WT-1", blocker: blocker("AB2-3") },
+      { issue: "WT-1", blocker: blocker("AB-5") },
+    ]);
+
+    const sorted = ["AB-5", "AB2-3", "AB2-11", "WT-2"];
+    expect(stored.map((r) => r.blocker.key)).toEqual(sorted);
+    expect((await client.issues.get("WT-1")).blockers.map((b) => b.key)).toEqual(sorted);
+  });
+
   it("rejects a relation with a key that is not valid", async () => {
     const { call } = setup();
-    const res = await call("PUT", "/issues/blockers", [{ issue: "WT-1", blocker: { key: "AB2-3", status: "Todo", closedAt: null } }]);
-    expect(res.status).toBe(400);
+    const blocker = { key: "AB2-3", status: "Todo", closedAt: null };
+    for (const body of [
+      [{ issue: "WT-1", blocker: { ...blocker, key: "2B-3" } }],
+      [{ issue: "WT-1", blocker: { ...blocker, key: "ab-3" } }],
+      // The blocked issue is an issue of the teams, so it has an IssueKey.
+      [{ issue: "AB2-3", blocker }],
+    ]) {
+      expect((await call("PUT", "/issues/blockers", body)).status).toBe(400);
+    }
   });
 
   it("rejects an issue of another team", async () => {
