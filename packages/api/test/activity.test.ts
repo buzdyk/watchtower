@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CreateActivity } from "@watchtower/contract";
+import { parseRetentionDays } from "../src/routes/activity.ts";
 import { agentRun, setup } from "./helpers.ts";
 
 afterEach(() => {
@@ -130,5 +131,21 @@ describe("run activity", () => {
     vi.setSystemTime(new Date("2026-10-01T01:00:00.000Z"));
     await client.runs.addActivity(run.id, toolCall({ tool: "Day 30" }));
     expect((await client.runs.activity(run.id)).map((a) => a.tool).sort()).toEqual(["Day 29", "Day 30"]);
+  });
+});
+
+describe("parseRetentionDays", () => {
+  it("is undefined when the value is not set", () => {
+    expect(parseRetentionDays(undefined)).toBeUndefined();
+    expect(parseRetentionDays("")).toBeUndefined();
+  });
+
+  it("parses a number of days", () => {
+    expect(parseRetentionDays("7")).toBe(7);
+    expect(parseRetentionDays("36500")).toBe(36_500);
+  });
+
+  it.each(["0", "-1", "abc", "1e9", "36501"])("stops the start for %j", (value) => {
+    expect(() => parseRetentionDays(value)).toThrow(/WATCHTOWER_ACTIVITY_RETENTION_DAYS/);
   });
 });

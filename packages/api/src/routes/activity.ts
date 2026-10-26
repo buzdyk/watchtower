@@ -8,7 +8,25 @@ import { now } from "../http.ts";
 // The API keeps an activity row for this many days, when WATCHTOWER_ACTIVITY_RETENTION_DAYS is not set.
 export const ACTIVITY_RETENTION_DAYS = 30;
 
+// The maximum retention limit, 100 years. A larger limit puts the cutoff before the first valid date.
+export const ACTIVITY_RETENTION_MAX_DAYS = 36_500;
+
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Parses WATCHTOWER_ACTIVITY_RETENTION_DAYS. Undefined when the value is not set: the API then keeps
+// ACTIVITY_RETENTION_DAYS. A value that is not a positive number, or is more than
+// ACTIVITY_RETENTION_MAX_DAYS, stops the start. Thus a typo does not delete all the activity, and does
+// not make each insert fail.
+export function parseRetentionDays(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim() === "") return undefined;
+  const days = Number(value);
+  if (!Number.isFinite(days) || days <= 0 || days > ACTIVITY_RETENTION_MAX_DAYS) {
+    throw new Error(
+      `WATCHTOWER_ACTIVITY_RETENTION_DAYS must be a number of days from more than 0 to ${ACTIVITY_RETENTION_MAX_DAYS}, not "${value}".`,
+    );
+  }
+  return days;
+}
 
 // The time before which an activity row is older than the retention limit.
 function cutoff(retentionDays: number, nowMs = Date.now()): string {
