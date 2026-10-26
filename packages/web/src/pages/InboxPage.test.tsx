@@ -419,7 +419,7 @@ describe("routing", () => {
     expect(await screen.findByRole("article", { name: "WT-30 New issue" })).toBeInTheDocument();
   });
 
-  it("shows only the open sightings, with the message box, the three actions and no hint", async () => {
+  it("shows only the open sightings, with the three actions, no message box and no hint", async () => {
     const runs = [run({ status: "done", updatedAt: "2026-10-20T12:00:00.000Z" })];
     const client = fakeClient({ sightings: async () => [sighting()], runs: async () => runs, open: async () => [question()] });
     renderApp(client, "/inbox/routing");
@@ -431,12 +431,15 @@ describe("routing", () => {
     expect(within(card).getByRole("link", { name: "WT-30" })).toHaveAttribute("href", "/issues/WT-30");
     expect(within(card).getByText("Show the new issues in the inbox")).toBeInTheDocument();
     expect(within(card).getByText("Todo")).toBeInTheDocument();
-    expect(within(card).getByRole("textbox", { name: "Message" })).toHaveValue("");
+    expect(card.querySelector("time")).toHaveAttribute("dateTime", sighting().createdAt);
+    expect(within(card).queryByRole("textbox")).not.toBeInTheDocument();
     expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual([
       "Dismiss",
       "Start scoping",
       "Start dev run",
+      "Add a message",
     ]);
+    expect(within(card).getByRole("button", { name: "Add a message" })).toHaveAttribute("aria-expanded", "false");
     expect(within(card).queryByText(/hint|dev \d|scoping \d/i)).not.toBeInTheDocument();
     expect(client.sightings.list).toHaveBeenCalledWith({ status: "open" });
   });
@@ -455,11 +458,56 @@ describe("routing", () => {
     renderApp(client, "/inbox/routing");
 
     const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    await user.click(within(card).getByRole("button", { name: "Add a message" }));
     await user.type(within(card).getByRole("textbox", { name: "Message" }), "Look at the API.");
     await user.click(within(card).getByRole("button", { name: label }));
 
     expect(client.sightings.decide).toHaveBeenCalledWith("si1", { action, message: "Look at the API." });
     expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
+  });
+
+  it("opens the message box on the card and gives it the focus on a click", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient({ sightings: async () => [sighting(), sighting({ id: "si2", issue: "WT-31" })] }), "/inbox/routing");
+
+    const first = await screen.findByRole("article", { name: "WT-30 New issue" });
+    const second = screen.getByRole("article", { name: "WT-31 New issue" });
+    await user.click(within(first).getByRole("button", { name: "Add a message" }));
+
+    const box = within(first).getByRole("textbox", { name: "Message" });
+    expect(box).toHaveFocus();
+    expect(within(first).getByRole("button", { name: "Close the message" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(second).queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("sends no message when the user decides with the message box closed", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ sightings: async () => [sighting()], decide: async () => sighting({ status: "watched" }) });
+    renderApp(client, "/inbox/routing");
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    expect(within(card).queryByRole("textbox")).not.toBeInTheDocument();
+    await user.click(within(card).getByRole("button", { name: "Start dev run" }));
+    expect(client.sightings.decide).toHaveBeenCalledWith("si1", { action: "implementation", message: null });
+  });
+
+  it("keeps the text of a closed message box and sends it with the decision", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ sightings: async () => [sighting()], decide: async () => sighting({ status: "watched" }) });
+    renderApp(client, "/inbox/routing");
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    await user.click(within(card).getByRole("button", { name: "Add a message" }));
+    await user.type(within(card).getByRole("textbox", { name: "Message" }), "Look at the API.");
+    await user.click(within(card).getByRole("button", { name: "Close the message" }));
+    expect(within(card).queryByRole("textbox")).not.toBeInTheDocument();
+
+    await user.click(within(card).getByRole("button", { name: "Edit the message" }));
+    expect(within(card).getByRole("textbox", { name: "Message" })).toHaveValue("Look at the API.");
+    await user.click(within(card).getByRole("button", { name: "Close the message" }));
+
+    await user.click(within(card).getByRole("button", { name: "Start scoping" }));
+    expect(client.sightings.decide).toHaveBeenCalledWith("si1", { action: "scoping", message: "Look at the API." });
   });
 
   it("sends no message when the box is empty", async () => {
@@ -507,6 +555,7 @@ describe("routing", () => {
     renderApp(client, "/inbox/routing");
 
     const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    await user.click(within(card).getByRole("button", { name: "Add a message" }));
     await user.click(within(card).getByRole("button", { name: "Start dev run" }));
     expect(within(card).getByRole("button", { name: "Starting…" })).toBeDisabled();
     expect(within(card).getByRole("button", { name: "Dismiss" })).toBeDisabled();
@@ -566,6 +615,7 @@ describe("routing", () => {
       "Dismiss",
       "Start scoping",
       "Start dev run",
+      "Add a message",
     ]);
   });
 
@@ -621,8 +671,8 @@ describe("routing", () => {
     const first = await screen.findByRole("article", { name: "WT-30 New issue" });
     await user.click(within(first).getByRole("button", { name: "Dismiss" }));
     const second = screen.getByRole("article", { name: "WT-31 New issue" });
+    await user.click(within(second).getByRole("button", { name: "Add a message" }));
     const box = within(second).getByRole("textbox", { name: "Message" });
-    await user.click(box);
     expect(box).toHaveFocus();
 
     await act(async () => answer(sighting({ status: "dismissed" })));
