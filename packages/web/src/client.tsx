@@ -5,7 +5,7 @@ import type { Client } from "@watchtower/contract";
 export type WebClient = {
   questions: Pick<Client["questions"], "list" | "answer" | "update">;
   runs: Pick<Client["runs"], "create" | "list" | "get">;
-  watches: Pick<Client["watches"], "create" | "list" | "get" | "extractions" | "done" | "reopen" | "link" | "messages" | "addMessage" | "startRun">;
+  watches: Pick<Client["watches"], "create" | "list" | "get" | "extractions" | "done" | "reopen" | "link" | "messages" | "addMessage" | "activity" | "startRun">;
   extractions: Pick<Client["extractions"], "file" | "drop">;
   sightings: Pick<Client["sightings"], "list" | "decide">;
   issues: Pick<Client["issues"], "list" | "get" | "syncStatus">;

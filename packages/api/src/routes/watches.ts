@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
+  ActivityListQuery,
   CreateMessage,
   CreateSuggestion,
   CreateWatch,
@@ -11,6 +12,7 @@ import {
   StartWatchRun,
   Watch,
   isClosed,
+  type Activity,
   type Extraction,
   type Message,
   type Run,
@@ -22,6 +24,7 @@ import {
 import type { Db, Store } from "../db/index.ts";
 import { extractions, issues, questions, runs, sightings, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { active, insertRun, selectRuns, toRun } from "./runs.ts";
@@ -167,7 +170,12 @@ function setPr(store: Store, id: string, prUrl: string): Watch {
   return store.update(watches).set({ prUrl, prOpenedAt: now() }).where(eq(watches.id, watch.id)).returning().get();
 }
 
-export function watchRoutes(db: Db) {
+export type WatchRouteOptions = {
+  // The API lists an activity row for this many days.
+  activityRetentionDays?: number;
+};
+
+export function watchRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_DAYS }: WatchRouteOptions = {}) {
   return new Hono()
     // Starts the watch and its first run in one transaction.
     .post("/", async (c) => {
@@ -199,6 +207,12 @@ export function watchRoutes(db: Db) {
         latestRunUnstarted: latestRunUnstarted(db, watch.id),
         issueStatus: issueStatus(db, watch.issue),
       } satisfies WatchWithRuns);
+    })
+    // The activity of all the runs of the watch, newest first.
+    .get("/:id/activity", (c) => {
+      const { limit } = validate(ActivityListQuery, c.req.query());
+      const watch = requireWatch(db, c.req.param("id"));
+      return c.json(listWatchActivity(db, watch.id, limit, activityRetentionDays) satisfies Activity[]);
     })
     .post("/:id/runs", async (c) => {
       const input = await readBody(c, StartWatchRun);

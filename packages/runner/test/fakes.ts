@@ -1,5 +1,6 @@
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
+  Activity,
   Client,
   CreateSightingHint,
   DraftDoc,
@@ -27,7 +28,7 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { hintAnswer } from "@watchtower/contract";
+import { CreateActivity, hintAnswer } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
@@ -319,6 +320,12 @@ export function fakeClient() {
       addMessage: vi.fn(async (runId: string, input: { text: string }) =>
         message({ author: "agent", runId, text: input.text }),
       ),
+      addActivity: vi.fn(async (runId: string, input: CreateActivity): Promise<Activity> => ({
+        ...CreateActivity.parse(input),
+        id: "a1",
+        runId,
+        createdAt: now,
+      })),
     },
     inProgress: {
       list: vi.fn(async (): Promise<InProgressWatch[]> => []),

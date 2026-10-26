@@ -19,9 +19,11 @@ import { wakeupRoutes } from "./routes/wakeups.ts";
 import { watchRoutes } from "./routes/watches.ts";
 
 // Without a token, the API accepts every request. Access is then limited by who can reach it.
-export type AppOptions = { db: Db; token?: string };
+// activityRetentionDays: the API lists an activity row for this many days. The next activity that comes
+// in after that deletes the row.
+export type AppOptions = { db: Db; token?: string; activityRetentionDays?: number };
 
-export function createApp({ db, token }: AppOptions) {
+export function createApp({ db, token, activityRetentionDays }: AppOptions) {
   const app = new Hono();
 
   app.get("/health", (c) => c.json({ ok: true }));
@@ -31,8 +33,8 @@ export function createApp({ db, token }: AppOptions) {
   app.route("/reviews", reviewRoutes(db));
   app.route("/findings", findingRoutes(db));
   app.route("/wakeups", wakeupRoutes(db));
-  app.route("/watches", watchRoutes(db));
-  app.route("/runs", runRoutes(db));
+  app.route("/watches", watchRoutes(db, { activityRetentionDays }));
+  app.route("/runs", runRoutes(db, { activityRetentionDays }));
   app.route("/issues", issueRoutes(db));
   app.route("/extractions", extractionRoutes(db));
   app.route("/sightings", sightingRoutes(db));

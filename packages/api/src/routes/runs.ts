@@ -3,6 +3,8 @@ import { and, asc, desc, eq, gt, inArray, isNotNull, ne, notExists, notInArray, 
 import { alias } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
 import {
+  ActivityListQuery,
+  CreateActivity,
   CreateAgentMessage,
   CreateRun,
   INTERRUPT_LIMIT,
@@ -10,6 +12,7 @@ import {
   PutRunStack,
   Run,
   UpdateRun,
+  type Activity,
   type Message,
   type RunStack,
   type RunStatus,
@@ -19,6 +22,7 @@ import {
 import type { Db, Store } from "../db/index.ts";
 import { runStacks, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { addWakeup } from "./wakeups.ts";
 import { requireNotDone, requireWatch } from "./watches.ts";
@@ -130,7 +134,12 @@ export function insertRun(store: Store, watch: Watch, kind: StartKind, prompt: s
   return { ...row, stack: null };
 }
 
-export function runRoutes(db: Db) {
+export type RunRouteOptions = {
+  // The API lists an activity row for this many days, and deletes it after that.
+  activityRetentionDays?: number;
+};
+
+export function runRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_DAYS }: RunRouteOptions = {}) {
   return new Hono()
     .post("/", async (c) => {
       const input = await readBody(c, CreateRun);
@@ -264,5 +273,20 @@ export function runRoutes(db: Db) {
         return insertMessage(tx, { watchId: run.watchId, author: "agent", runId: run.id, text, subagent });
       });
       return c.json(row satisfies Message, 201);
+    })
+    // The runner records what the agent of the run does. A run in each status takes it: the runner can
+    // send the last activity of a turn after the run ended.
+    .post("/:id/activity", async (c) => {
+      const input = await readBody(c, CreateActivity);
+      const row = db.transaction((tx) => {
+        const run = requireRun(tx, c.req.param("id"));
+        return insertActivity(tx, run.id, input, activityRetentionDays);
+      });
+      return c.json(row satisfies Activity, 201);
+    })
+    .get("/:id/activity", (c) => {
+      const { limit } = validate(ActivityListQuery, c.req.query());
+      const run = requireRun(db, c.req.param("id"));
+      return c.json(listRunActivity(db, run.id, limit, activityRetentionDays) satisfies Activity[]);
     });
 }

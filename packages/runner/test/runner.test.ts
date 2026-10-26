@@ -2,7 +2,7 @@ import type { HookCallback, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type Client } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
-import { createRunner } from "../src/runner.ts";
+import { ACTIVITY_FLUSH_MS, createRunner } from "../src/runner.ts";
 import {
   assistant,
   deferred,
@@ -111,6 +111,134 @@ describe("startRun", () => {
       text: "Reading the spec.\n\nFound the route.",
       subagent: null,
     });
+  });
+
+  it("records each tool call, end of a turn and subagent of the run, masked, before the run ends", async () => {
+    const signal = new AbortController().signal;
+    const fire = (hook: HookCallback | undefined, input: Record<string, unknown>) =>
+      hook!({ session_id: "sdk-1", transcript_path: "/t", cwd: "/repo", ...input } as never, undefined, { signal });
+    const { fake, runner } = setup(
+      async function* ({ options }) {
+        yield init("sdk-1");
+        const hooks = options.hooks!;
+        // The recorder is the last PostToolUse matcher, with no matcher string: it sees each tool.
+        const post = hooks.PostToolUse!.at(-1)!;
+        expect(post.matcher).toBeUndefined();
+        await fire(post.hooks[0], {
+          hook_event_name: "PostToolUse",
+          tool_name: "Bash",
+          tool_input: { command: "echo gh-secret-123" },
+          tool_response: { stdout: "gh-secret-123" },
+          tool_use_id: "toolu_1",
+          duration_ms: 40,
+        });
+        const agent = { agent_id: "agent-1", agent_type: "Explore" };
+        await fire(hooks.SubagentStart![0]!.hooks[0], { hook_event_name: "SubagentStart", ...agent });
+        await fire(hooks.PostToolUseFailure![0]!.hooks[0], {
+          hook_event_name: "PostToolUseFailure",
+          tool_name: "Read",
+          tool_input: { file_path: "/repo/missing.ts" },
+          tool_use_id: "toolu_2",
+          error: "ENOENT",
+          ...agent,
+        });
+        await fire(hooks.SubagentStop![0]!.hooks[0], { hook_event_name: "SubagentStop", stop_hook_active: false, agent_transcript_path: "/t2", ...agent });
+        await fire(hooks.Stop![0]!.hooks[0], { hook_event_name: "Stop", stop_hook_active: false });
+        yield result();
+      },
+      60_000,
+      { GH_TOKEN: "gh-secret-123" },
+    );
+    // Each post ends after a delay, so a status that does not wait for the posts sees fewer than 5.
+    const addActivity = fake.runs.addActivity.getMockImplementation()!;
+    let finished = 0;
+    fake.runs.addActivity.mockImplementation(async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const stored = await addActivity(...args);
+      finished += 1;
+      return stored;
+    });
+    let postedBeforeEnd = 0;
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as { status?: string }).status) postedBeforeEnd = finished;
+      return run({ id });
+    });
+
+    expect(await runner.startRun(claimed, start)).toBe("done");
+    const posted = fake.runs.addActivity.mock.calls;
+    expect(posted.map(([runId, a]) => [runId, a.kind, a.tool ?? null, a.status ?? null])).toEqual([
+      ["run1", "tool", "Bash", "ok"],
+      ["run1", "subagent-start", null, null],
+      ["run1", "tool", "Read", "error"],
+      ["run1", "subagent-stop", null, null],
+      ["run1", "stop", null, null],
+    ]);
+    expect(posted[0]![1]).toMatchObject({ summary: "echo [redacted]", durationMs: 40, agent: null });
+    expect(posted[2]![1]).toMatchObject({ summary: "/repo/missing.ts", agent: { id: "agent-1", type: "Explore" } });
+    expect(JSON.stringify(posted)).not.toContain("gh-secret-123");
+    expect(postedBeforeEnd).toBe(5);
+  });
+
+  it("gives the run its status after ACTIVITY_FLUSH_MS when an activity post does not end", async () => {
+    const signal = new AbortController().signal;
+    const { fake, runner, logs } = setup(async function* ({ options }) {
+      yield init("sdk-1");
+      const record = options.hooks!.Stop![0]!.hooks[0]!;
+      await record({ session_id: "sdk-1", transcript_path: "/t", cwd: "/repo", hook_event_name: "Stop", stop_hook_active: false } as never, undefined, { signal });
+      yield result();
+    });
+    // The API never answers the post.
+    fake.runs.addActivity.mockImplementation(() => new Promise(() => {}));
+    vi.useFakeTimers();
+    try {
+      let outcome: string | undefined;
+      const started = runner.startRun(claimed, start).then((o) => (outcome = o));
+      await vi.advanceTimersByTimeAsync(ACTIVITY_FLUSH_MS - 1);
+      expect(outcome).toBeUndefined();
+      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", { status: "done" });
+      await vi.advanceTimersByTimeAsync(1);
+      await started;
+      expect(outcome).toBe("done");
+      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
+      expect(logs).toContain(`activity run1: 1 posts not sent after ${ACTIVITY_FLUSH_MS} ms. The run gets its status.`);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("records a tool call that the push gate denies, and the gate still denies it", async () => {
+    const signal = new AbortController().signal;
+    let output: unknown;
+    const { fake, runner } = setup(async function* ({ options }) {
+      yield init("sdk-1");
+      const gate = options.hooks!.PreToolUse![0]!.hooks[0]!;
+      const pre = { session_id: "sdk-1", transcript_path: "/t", cwd: "/repo", hook_event_name: "PreToolUse" };
+      output = await gate(
+        { ...pre, tool_name: "Bash", tool_input: { command: "git push origin main" }, tool_use_id: "toolu_9" } as never,
+        "toolu_9",
+        { signal },
+      );
+      // The gate allows a read, and the record keeps no row for it: its PostToolUse hook records it.
+      await gate({ ...pre, tool_name: "Read", tool_input: { file_path: "/repo/a.ts" }, tool_use_id: "toolu_10" } as never, "toolu_10", { signal });
+      yield result();
+    });
+    expect(await runner.startRun(claimed, start)).toBe("done");
+    expect(output).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    expect(fake.runs.addActivity.mock.calls).toEqual([
+      [
+        "run1",
+        expect.objectContaining({
+          kind: "tool",
+          tool: "Bash",
+          summary: "git push origin main",
+          status: "denied",
+          durationMs: null,
+          inputHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+          toolUseId: "toolu_9",
+          agent: null,
+        }),
+      ],
+    ]);
   });
 
   it("does not post an API error from the SDK as an agent message", async () => {

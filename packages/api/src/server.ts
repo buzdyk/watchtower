@@ -4,16 +4,18 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createApp } from "./app.ts";
 import { openDb } from "./db/index.ts";
+import { parseRetentionDays } from "./routes/activity.ts";
 
 const token = process.env.WATCHTOWER_TOKEN || undefined;
 
 const defaultDb = fileURLToPath(new URL("../../../.data/watchtower.db", import.meta.url));
 const dbPath = resolve(process.env.WATCHTOWER_DB ?? defaultDb);
 const port = Number(process.env.PORT ?? 8100);
+const activityRetentionDays = parseRetentionDays(process.env.WATCHTOWER_ACTIVITY_RETENTION_DAYS);
 
 mkdirSync(dirname(dbPath), { recursive: true });
 const db = openDb(dbPath);
-const server = serve({ fetch: createApp({ db, token }).fetch, port }, (info) => {
+const server = serve({ fetch: createApp({ db, token, activityRetentionDays }).fetch, port }, (info) => {
   console.log(`Watch Tower API on http://localhost:${info.port} (store: ${dbPath}, auth: ${token ? "token" : "off"})`);
 });
 
