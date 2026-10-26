@@ -17,7 +17,7 @@ A watch without an issue gets a scoping session from the runner. The session run
 `worktrees.root`, the primary checkout of the runner (`WATCHTOWER_REPO`, a clone on `main`). It
 has only `Read`, `Glob` and `Grep`, the `watchtower` tools and the Linear read proxy. It loads
 no user or project settings (`strictMcpConfig`), and the push gate of
-[ADR 0007](0007-runner-implementation-sessions-commit-and-push.md) applies. The scoping sessions
+[ADR 0007](0007-runner-implementation-runs-commit-and-push.md) applies. The scoping sessions
 of issues also read `worktrees.root`.
 
 The runner gives a session none of its tokens (`SECRETS` in `session-env.ts`). The devcontainer
@@ -44,7 +44,7 @@ A chat session runs in `worktrees.root`, on `main`. It loads the setup of a norm
 session: the user, project and local settings, `AGENTS.md`, the repo skills, and the MCP servers
 of `.mcp.json`, which include Linear. It has the default Claude Code tools and the `watchtower`
 tools. It has no `Agent` tool, so a chat has no subagents.
-[ADR 0009](0009-runner-handoff-sessions.md) stays as it is.
+[ADR 0009](0009-runner-handoff-runs.md) stays as it is.
 
 A chat session has no push gate. The runner still gives it no token, and `SECRETS` stays as it
 is. The session uses the logins of the devcontainer: `gh` for GitHub, and the OAuth login for the
@@ -91,5 +91,5 @@ Rejected:
 ## Related
 
 - ADRs: [0004](0004-watch-tower-owns-the-agent-message-store-and-api.md),
-  [0007](0007-runner-implementation-sessions-commit-and-push.md),
-  [0009](0009-runner-handoff-sessions.md).
+  [0007](0007-runner-implementation-runs-commit-and-push.md),
+  [0009](0009-runner-handoff-runs.md).
