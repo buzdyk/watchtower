@@ -149,9 +149,18 @@ describe("startRun", () => {
       60_000,
       { GH_TOKEN: "gh-secret-123" },
     );
+    // Each post ends after a delay, so a status that does not wait for the posts sees fewer than 5.
+    const addActivity = fake.runs.addActivity.getMockImplementation()!;
+    let finished = 0;
+    fake.runs.addActivity.mockImplementation(async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const stored = await addActivity(...args);
+      finished += 1;
+      return stored;
+    });
     let postedBeforeEnd = 0;
     fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
-      if ((input as { status?: string }).status) postedBeforeEnd = fake.runs.addActivity.mock.calls.length;
+      if ((input as { status?: string }).status) postedBeforeEnd = finished;
       return run({ id });
     });
 
