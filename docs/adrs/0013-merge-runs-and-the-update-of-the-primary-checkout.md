@@ -30,7 +30,10 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the open 
   issue and an open PR, and has no active run, when `origin/<branch>` is behind `origin/main`.
   Each move of `main` counts, not only a conflict that GitHub shows.
 - The run keeps the commit of `origin/main` that it merges. The runner queues one merge run for
-  each watch and each commit of `origin/main`, also when that run failed.
+  each watch and each commit of `origin/main`, also when that run failed. A run that the runner
+  queues gets its commit when the runner queues it, so a run that fails before its agent starts
+  also keeps its commit. The PR then gets its next merge run when `main` moves again, or when
+  the user starts one.
 - The runner queues no merge run while 2 merge runs are active.
 - The run runs in the worktree of the issue, on the branch of the PR.
 - The runner fetches `origin` in the worktree before the agent starts. The agent has no token.
@@ -68,7 +71,9 @@ Rejected:
 - A checkout with local changes, or with a stack up, stays old. The runner log says why, once
   for each reason.
 - New runner code in the checkout takes effect only after a manual restart.
-- WT-121 tracks the re-merge after a PR merges.
+- When `main` moves, each open PR whose base is `main` gets a merge run, whatever moved `main`.
+  WT-121 keeps only the stacked PRs (a change of the base to `main` after the base PR merges)
+  and the new numbers of the migrations.
 - A change to what a merge run can push or write needs a new ADR.
 
 ## Related
