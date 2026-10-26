@@ -12,6 +12,7 @@ const run = {
   branch: null,
   prUrl: null,
   baseSha: null,
+  stack: null,
   error: null,
   sdkSessionId: null,
   lastHeartbeatAt: null,
