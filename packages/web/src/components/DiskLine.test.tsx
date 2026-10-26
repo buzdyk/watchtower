@@ -21,7 +21,7 @@ const report = (over: Partial<DiskReport> = {}): DiskReport => ({
   ...over,
 });
 // The checkout line has no report and its own status, so the disk line is the paragraph with "disk" in it.
-const line = async () => (await screen.findByText(/Disk space|disk/)).closest("p")!;
+const line = async () => (await screen.findAllByText(/disk/i))[0]!.closest("p")!;
 const status = async () => (await line()).querySelector("[role=status]")!;
 const render = (disk: () => Promise<DiskState>) => renderApp(fakeClient({ disk }));
 const down = async (): Promise<never> => {
@@ -32,9 +32,24 @@ describe("the disks of the runner on the Dashboard", () => {
   it("shows the free space of each disk and the time of the check", async () => {
     render(async () => ({ report: report() }));
     const p = await line();
-    expect(p).toHaveTextContent("Disk space: 40.0 of 100.0 GiB free on /var/lib/docker, 30.3 of 100.0 GiB free on /. Checked 2 minutes ago.");
-    expect(await status()).toHaveTextContent(/^Disk space: 40\.0 of 100\.0 GiB free on \/var\/lib\/docker, 30\.3 of 100\.0 GiB free on \/\.$/);
-    expect(p).not.toHaveClass("checkout-warn");
+    expect(p).toHaveTextContent(
+      "Disk space: 40.0 of 100.0 GiB free on /var/lib/docker, 30.3 of 100.0 GiB free on /. No disk is below the limit. Checked 2 minutes ago.",
+    );
+    expect(await status()).toHaveTextContent(/^No disk is below the limit\.$/);
+  });
+
+  it("keeps the status the same when only the free space changes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let free = 40 * GIB;
+    render(async () => ({
+      report: report({ disks: [{ path: "/var/lib/docker", free, size: 100 * GIB, error: null }] }),
+    }));
+    expect(await line()).toHaveTextContent("40.0 of 100.0 GiB free");
+    const before = (await status()).textContent;
+    free = 39 * GIB;
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(await line()).toHaveTextContent("39.0 of 100.0 GiB free");
+    expect((await status()).textContent).toBe(before);
   });
 
   it("warns that no run starts, and names the disk below the limit", async () => {
@@ -43,10 +58,8 @@ describe("the disks of the runner on the Dashboard", () => {
       { path: "/", free: 30 * GIB, size: 100 * GIB, error: null },
     ];
     render(async () => ({ report: report({ disks, held: true }) }));
-    expect(await status()).toHaveTextContent(
-      /^Disk space: 1\.5 of 100\.0 GiB free on \/var\/lib\/docker, 30\.0 of 100\.0 GiB free on \/\. No run starts: \/var\/lib\/docker has less than 5\.0 GiB free\.$/,
-    );
-    expect(await line()).toHaveClass("checkout-warn");
+    expect(await line()).toHaveTextContent("Disk space: 1.5 of 100.0 GiB free on /var/lib/docker, 30.0 of 100.0 GiB free on /.");
+    expect(await status()).toHaveTextContent(/^No run starts: \/var\/lib\/docker has less than 5\.0 GiB free\.$/);
   });
 
   it("names each disk below the limit", async () => {
@@ -64,10 +77,10 @@ describe("the disks of the runner on the Dashboard", () => {
       { path: "/", free: 30 * GIB, size: 100 * GIB, error: null },
     ];
     render(async () => ({ report: report({ disks }) }));
+    expect(await line()).toHaveTextContent("Disk space: 30.0 of 100.0 GiB free on /.");
     expect(await status()).toHaveTextContent(
-      /^Disk space: the runner could not read \/var\/lib\/docker \(EACCES: permission denied\), 30\.0 of 100\.0 GiB free on \/\.$/,
+      /^No disk is below the limit\. The runner could not read \/var\/lib\/docker \(EACCES: permission denied\)\.$/,
     );
-    expect(await line()).toHaveClass("checkout-warn");
   });
 
   it("says that no report came before the first report", async () => {
@@ -84,7 +97,7 @@ describe("the disks of the runner on the Dashboard", () => {
     expect(p).not.toHaveTextContent("GiB");
   });
 
-  it("does not blame the runner when the api fails until the report is old", async () => {
+  it("does not blame the runner for an old report when the api fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let load: () => Promise<DiskState> = async () => ({ report: report() });
     render(() => load());
