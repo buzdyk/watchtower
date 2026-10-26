@@ -84,7 +84,8 @@ export type RunnerDeps = {
   // Reads the free space of the disks before each claim, and before a poll resumes a run. Below its
   // limit, the runner claims no run and resumes no run. Without it, the runner does not check the disks.
   disk?: DiskPort;
-  // The most time between two reports of the disks to the API. A change of the hold reports at once.
+  // The most time between two reports of the disks to the API. A change of the low disks or of the read
+  // errors reports at once.
   diskReportMs?: number;
   // The least time between two checks for open PRs that are behind origin/<prBase>.
   mergeMs?: number;

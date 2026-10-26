@@ -51,7 +51,7 @@ describe("createDisk", () => {
     ]);
   });
 
-  it("reads the real disks of / by default", async () => {
+  it("reads the real disk of / with the statfs of node", async () => {
     const [root] = await createDisk({ minFree: 0, paths: ["/"] }).check();
     expect(root!.error).toBeNull();
     expect(root!.size).toBeGreaterThan(0);
