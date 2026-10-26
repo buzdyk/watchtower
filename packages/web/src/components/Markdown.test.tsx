@@ -87,6 +87,28 @@ describe("Markdown", () => {
     expect(rule(".message-markdown .task-list-item")).toMatch(/list-style:\s*none/);
   });
 
+  it("gives no children key to a node with no children", () => {
+    show("x");
+    const props = vi.mocked(ReactMarkdown).mock.calls.at(-1)![0];
+    const plugin = (name: string) =>
+      props.remarkPlugins!.find((p) => typeof p === "function" && p.name === name) as () => (tree: object) => void;
+    const leaf = { type: "thematicBreak" };
+    const text = { type: "text", value: "a" };
+    const tree = {
+      type: "root",
+      children: [leaf, { type: "paragraph", children: [{ type: "link", url: "https://example.com", children: [text] }] }],
+    };
+    plugin("htmlAsText")()(tree);
+    plugin("linkText")()(tree);
+    const nodes: object[] = [];
+    const collect = (node: { children?: object[] }) => {
+      nodes.push(node);
+      node.children?.forEach(collect);
+    };
+    collect(tree);
+    expect(nodes.filter((node) => "children" in node && !Array.isArray(node.children))).toEqual([]);
+  });
+
   it("shows a list and an ordered list", () => {
     const box = show("- one\n- two\n\n1. first\n2. second");
     expect([...box.querySelectorAll("ul > li")].map((li) => li.textContent)).toEqual(["one", "two"]);
@@ -153,6 +175,12 @@ describe("Markdown", () => {
       ["badge", "https://example.com"],
       ["https://img.example/c.png", "https://example.com/c"],
     ]);
+  });
+
+  it("shows an image reference with no alt text in a link as the URL of its definition", () => {
+    show("[![][logo]](https://example.com)\n\n[logo]: https://img.example/logo.png");
+    expect(screen.getByRole("link")).toHaveTextContent(/^https:\/\/img\.example\/logo\.png$/);
+    expect(screen.getByRole("link")).toHaveAttribute("href", "https://example.com");
   });
 
   it("shows a link with a different scheme as text", () => {

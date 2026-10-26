@@ -79,7 +79,8 @@ const blockParents = new Set(["root", "blockquote", "listItem", "footnoteDefinit
 // A block of HTML becomes a paragraph.
 function htmlAsText() {
   const walk = (node: Node) => {
-    node.children = node.children?.map((child) => {
+    if (!node.children) return node;
+    node.children = node.children.map((child) => {
       if (child.type !== "html") return walk(child);
       const text = { type: "text", value: child.value };
       return blockParents.has(node.type) ? { type: "paragraph", children: [text] } : text;
@@ -104,13 +105,16 @@ function textOf(node: Node): string {
 }
 
 // A link cannot hold a link. An image in a link becomes its alt text, or its URL when it has no alt text.
-// A link with no text shows its URL. The URL of a reference link is the URL of its definition.
+// A link with no text shows its URL. The URL of a reference link or of an image reference is the URL
+// of its definition.
 function linkText() {
-  const asText = (node: Node): Node =>
-    node.type === "image" || node.type === "imageReference"
-      ? { type: "text", value: node.alt || node.url || node.identifier || "" }
-      : { ...node, children: node.children?.map(asText) };
   const definitions = new Map<string, string>();
+  const urlOf = (node: Node) => (node.type.endsWith("Reference") ? definitions.get(node.identifier ?? "") : node.url);
+  const asText = (node: Node): Node => {
+    if (node.type === "image" || node.type === "imageReference")
+      return { type: "text", value: node.alt || urlOf(node) || node.identifier || "" };
+    return node.children ? { ...node, children: node.children.map(asText) } : node;
+  };
   const define = (node: Node) => {
     if (node.type === "definition" && node.identifier && node.url && !definitions.has(node.identifier))
       definitions.set(node.identifier, node.url);
@@ -119,7 +123,7 @@ function linkText() {
   const walk = (node: Node) => {
     if (node.type === "link" || node.type === "linkReference") {
       node.children = node.children?.map(asText);
-      const url = node.type === "link" ? node.url : definitions.get(node.identifier ?? "");
+      const url = urlOf(node);
       if (url && textOf(node) === "") node.children = [{ type: "text", value: url }];
     }
     node.children?.forEach(walk);
