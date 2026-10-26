@@ -480,7 +480,10 @@ export function createRunner({
       }
     }
     blocked.delete(wakeup.id);
-    if (wakeup.reason === "chat-reply" && draftRun) prompt = await withChangedIssues(r.issue!, r.id, prompt);
+    let afterTurn: (() => Promise<void>) | undefined;
+    if (wakeup.reason === "chat-reply" && draftRun) {
+      ({ prompt, afterTurn } = await withChangedIssues(r.issue!, r.id, prompt));
+    }
     // A chat turn on a failed implementation run that opens no PR and does not hand back leaves the run
     // failed, with its earlier error.
     const failed = wakeup.reason === "chat-reply" && r.status === "failed" ? { error: r.error } : undefined;
@@ -490,28 +493,38 @@ export function createRunner({
       // After the ack, so that a resume that runs again does not log the answer again.
       if (wakeup.reason === "question-answered") await logAnswer(wakeup.refId);
     };
-    return run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, wakeup.reason === "chat-reply", failed);
+    return run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, wakeup.reason === "chat-reply", failed, afterTurn);
   }
 
-  // A publish found issues that changed in Linear. The runner reads the epic again, opens the draft with
-  // the new members, which clears the failure, and gives the agent the changed issues before the message.
-  // When that fails, the agent gets the message only, and the next publish finds the changes again.
-  async function withChangedIssues(root: string, runId: string, prompt: string): Promise<string> {
+  // A publish found issues that changed in Linear. The runner reads the epic again and gives the agent the
+  // changed issues before the message. afterTurn opens the draft with the new members, which clears the
+  // failure. The runner calls it only after a turn without an error: until the agent read the changes, the
+  // next publish finds them again. When the read fails, the agent gets the message only.
+  async function withChangedIssues(
+    root: string,
+    runId: string,
+    prompt: string,
+  ): Promise<{ prompt: string; afterTurn?: () => Promise<void> }> {
     try {
       const draft = await client.drafts.get(root).catch((err) => {
         if (err instanceof ApiRequestError && err.status === 404) return null;
         throw err;
       });
       const changed = draft?.publishFailure?.changed ?? [];
-      if (!draft || draft.runId !== runId || changed.length === 0) return prompt;
+      if (!draft || draft.runId !== runId || changed.length === 0) return { prompt };
       const epic = await readEpic(linear, root);
-      await client.drafts.open(root, { runId, members: epic.map((i) => ({ key: i.key, updatedAt: i.updatedAt })) });
+      const members = epic.map((i) => ({ key: i.key, updatedAt: i.updatedAt }));
       const keys = new Set(epic.map((i) => i.key));
       const left = changed.filter((key) => !keys.has(key));
-      return [...changedSection(epic.filter((i) => changed.includes(i.key)), left), prompt].join("\n");
+      return {
+        prompt: [...changedSection(epic.filter((i) => changed.includes(i.key)), left), prompt].join("\n"),
+        afterTurn: async () => {
+          await client.drafts.open(root, { runId, members }).catch((err) => log(`open draft ${root}: ${err}`));
+        },
+      };
     } catch (err) {
       log(`read the changed issues of ${root}: ${err}`);
-      return prompt;
+      return { prompt };
     }
   }
 
@@ -558,8 +571,9 @@ export function createRunner({
     keepWaiting = false,
     chat = false,
     failed?: { error: string | null },
+    afterTurn?: () => Promise<void>,
   ): Promise<Outcome> {
-    const { outcome, error, asked } = await turn(r, prompt, cwd, resumeId, onStart, keepWaiting, chat, failed);
+    const { outcome, error, asked } = await turn(r, prompt, cwd, resumeId, onStart, keepWaiting, chat, failed, afterTurn);
     if (outcome === "interrupted") {
       // The API sets the run interrupted with a runner-restarted wakeup, or failed after too many in a row.
       // When the call fails, the run stays running, and the heartbeat check of the next runner finds it.
@@ -588,6 +602,8 @@ export function createRunner({
     chat = false,
     // The error of the run before a chat turn on a failed run. Undefined when the run was not failed.
     failed?: { error: string | null },
+    // Runs after the agent ends the turn without an error, before the run gets its status.
+    afterTurn?: () => Promise<void>,
   ): Promise<{ outcome: Outcome; error: string | null; asked: boolean }> {
     const scoping = r.kind === "scoping";
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013).
@@ -734,6 +750,7 @@ export function createRunner({
       controllers.delete(abortController);
       inRoot.delete(r.id);
     }
+    if (error === null && !stopped) await afterTurn?.();
 
     // The API set the run waiting when the agent asked, so a stop after the question is a normal pause.
     if (tools.asked()) return { outcome: "waiting", error: null, asked: true };

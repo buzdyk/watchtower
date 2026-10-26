@@ -46,8 +46,11 @@ const STEP_COLUMN = { create: "linearKey", write: "writtenAt", relate: "relatedA
 function setup(start: ScopingDraft = drafted()) {
   const { fake, client } = fakeClient();
   const linear = fakeLinear();
+  // turnFails: the next agent turn throws.
+  const agent = { turnFails: false };
   const { query, toolset, calls } = fakeQuery(async function* () {
     yield init("sdk-1");
+    if (agent.turnFails) throw new Error("Claude API 500");
     yield result();
   });
   const logs: string[] = [];
@@ -118,7 +121,7 @@ function setup(start: ScopingDraft = drafted()) {
     await runner.poll();
     await runner.idle();
   };
-  return { fake, linear, calls, logs, state, issues, runner, click, publish };
+  return { fake, linear, calls, logs, state, issues, agent, runner, click, publish };
 }
 
 describe("publish of a draft", () => {
@@ -284,6 +287,26 @@ describe("publish of a draft", () => {
     click("w3");
     await publish();
     expect(state.draft.completedAt).not.toBeNull();
+  });
+
+  it("finds the changes again after a chat turn that failed", async () => {
+    const { fake, linear, state, issues, agent, click, publish } = setup();
+    issues.set("WT-13", { ...issues.get("WT-13")!, updatedAt: later });
+    await publish();
+    expect(state.draft.publishFailure?.changed).toEqual(["WT-13"]);
+
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Look at WT-13 again." })]);
+    state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
+    agent.turnFails = true;
+    await publish();
+    expect(fake.drafts.open).not.toHaveBeenCalled();
+
+    click("w3");
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "check", changed: ["WT-13"] });
+    expect(linear.createIssue).not.toHaveBeenCalled();
+    expect(linear.setDescription).not.toHaveBeenCalled();
+    expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
   it("waits while a turn of the run is active", async () => {
