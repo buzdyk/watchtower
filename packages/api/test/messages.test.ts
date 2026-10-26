@@ -1,4 +1,6 @@
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { wakeups } from "../src/db/schema.ts";
 import { setup, TOKEN } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
@@ -61,11 +63,22 @@ describe("watch messages", () => {
     expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
 
     await client.runs.update(run.id, { sdkSessionId: "sdk-1" });
-    // The same session ID again makes no second wakeup.
-    await client.runs.update(run.id, { sdkSessionId: "sdk-1" });
     expect(await client.wakeups.pending()).toEqual([
       expect.objectContaining({ reason: "chat-reply", runId: run.id, refId: message.id }),
     ]);
+  });
+
+  it("makes no new wakeup for a returned message when its run sets its session ID again", async () => {
+    const { client } = setup();
+    const { watch, run } = await watchWithRun(client, { status: "done", sdkSessionId: "sdk-1" });
+    await client.watches.addMessage(watch.id, { text: "One more thing." });
+    const [wakeup] = await client.wakeups.pending();
+    await client.wakeups.ack(wakeup!.id, { delivered: false });
+
+    // Only the first session ID of the run gives it the messages that wait.
+    await client.runs.update(run.id, { sdkSessionId: "sdk-1b" });
+    expect(await client.wakeups.pending()).toEqual([]);
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
   });
 
   it("keeps a message that waits when the run fails before its agent gets an SDK session ID", async () => {
@@ -165,17 +178,22 @@ describe("watch messages", () => {
   });
 
   it("keeps a message that the runner gives back waiting, and gives it to the next run with a session", async () => {
-    const { call, client } = setup();
-    const { watch, run } = await watchWithRun(client, { status: "done", sdkSessionId: "sdk-1" });
+    const { call, client, db } = setup();
+    const { watch } = await watchWithRun(client, { status: "done", sdkSessionId: "sdk-1" });
     const message = await client.watches.addMessage(watch.id, { text: "One more thing." });
     const [wakeup] = await client.wakeups.pending();
+    const stored = () => db.select().from(wakeups).where(eq(wakeups.id, wakeup!.id)).get();
 
     // The run could not run again. The message does not go to the same run again.
     expect(await call("POST", `/wakeups/${wakeup!.id}/ack`, { delivered: false })).toMatchObject({ status: 200 });
     expect(await client.wakeups.pending()).toEqual([]);
     expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
-    // A second ack does not give the message back again.
-    await client.wakeups.ack(wakeup!.id, { delivered: false });
+    // A second ack changes nothing: the message still waits.
+    const first = stored();
+    await client.wakeups.ack(wakeup!.id);
+    expect(stored()).toEqual(first);
+    expect(first).toMatchObject({ delivered: false });
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
 
     const next = await client.runs.create({ watchId: watch.id, kind: "implementation" });
     await start(client, next.id);
@@ -183,7 +201,6 @@ describe("watch messages", () => {
     expect(await client.wakeups.pending()).toEqual([
       expect.objectContaining({ reason: "chat-reply", runId: next.id, refId: message.id }),
     ]);
-    expect(run.id).not.toBe(next.id);
   });
 
   it("gives a message that the runner gives back to the latest run when it has a session", async () => {
