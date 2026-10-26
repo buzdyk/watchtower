@@ -42,6 +42,7 @@ export function formatTime(iso: string): string {
 // The time that a tool ran, for example "340ms", "1.2s" or "2m 5s".
 export function formatMs(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  return formatDuration(new Date(0).toISOString(), ms);
+  // A value from 59 950 ms rounds to "60.0s": it goes to the minutes.
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`;
+  return formatDuration(new Date(0).toISOString(), Math.round(ms / 1000) * 1000);
 }

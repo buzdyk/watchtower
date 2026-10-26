@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useNavigate } from "react-router";
-import { ApiRequestError, type ScopingDraft } from "@watchtower/contract";
+import { ACTIVITY_LIST_LIMIT, ApiRequestError, type ScopingDraft } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
@@ -870,6 +870,14 @@ describe("watch activity", () => {
     const table = await screen.findByRole("table", { name: "Activity" });
     const runs = within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[1]!.textContent);
     expect(runs).toEqual(["New run r2", "1. scoping"]);
+  });
+
+  it("says that the list shows only the newest events when it is full", async () => {
+    const user = userEvent.setup();
+    const list = Array.from({ length: ACTIVITY_LIST_LIMIT }, (_, i) => activity({ id: `a${i}` }));
+    renderApp(fakeClient({ getWatch: async () => withRuns(started), activity: async () => list }), "/watches/w1");
+    await user.click(await screen.findByRole("tab", { name: "Activity" }));
+    expect(await screen.findByText(`The newest ${ACTIVITY_LIST_LIMIT} events.`)).toBeInTheDocument();
   });
 
   it("marks the tab when the activity does not load", async () => {
