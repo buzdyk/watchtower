@@ -137,7 +137,7 @@ describe("issues", () => {
 
   it("answers 404 for a key with no row, and 400 for a key that is not valid", async () => {
     const { call } = setup();
-    expect((await call("GET", "/issues/WT-404")).status).toBe(404);
+    expect(await call("GET", "/issues/WT-404")).toEqual({ status: 404, body: { error: "issue not found" } });
     expect((await call("GET", "/issues/not-a-key")).status).toBe(400);
   });
 
