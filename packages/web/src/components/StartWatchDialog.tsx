@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
 import { StartWatchForm } from "../pages/StartWatchForm.tsx";
+import { useStartDraft } from "../startDraft.tsx";
 
 const FOCUSABLE = "a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled])";
 
 // The + next to the Watches title. It opens a popup with the start form. A started watch opens its page.
+// A typed prompt stays after the popup closes.
 // The popup is not in a portal: in the mobile menu, a click in a portal is outside the menu and closes it.
 export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
   const id = useId();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const { prompt, setPrompt } = useStartDraft();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -72,6 +75,8 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
               </button>
             </div>
             <StartWatchForm
+              prompt={prompt}
+              onPromptChange={setPrompt}
               onStarted={(s) => {
                 setOpen(false);
                 onNavigate?.();

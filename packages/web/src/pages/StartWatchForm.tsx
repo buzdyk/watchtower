@@ -2,15 +2,15 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, CreateWatch, type StartedWatch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 
-type Props = { onStarted: (started: StartedWatch) => void };
+// The parent holds the prompt, so that a typed prompt can outlive the form.
+type Props = { prompt: string; onPromptChange: (prompt: string) => void; onStarted: (started: StartedWatch) => void };
 
 type Errors = { prompt?: string; issue?: string };
 
 // Starts a watch with a scoping run. The issue key is optional, under "Advanced ›".
-export function StartWatchForm({ onStarted }: Props) {
+export function StartWatchForm({ prompt, onPromptChange, onStarted }: Props) {
   const client = useClient();
   const id = useId();
-  const [prompt, setPrompt] = useState("");
   const [key, setKey] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
@@ -40,7 +40,7 @@ export function StartWatchForm({ onStarted }: Props) {
     setSending(true);
     try {
       const started = await client.watches.create({ prompt: parsed.data.prompt, issue: parsed.data.issue });
-      setPrompt("");
+      onPromptChange("");
       setKey("");
       onStarted(started);
     } catch (err) {
@@ -62,7 +62,7 @@ export function StartWatchForm({ onStarted }: Props) {
             ref={promptRef}
             id={`${id}-prompt`}
             value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
+            onChange={(e) => onPromptChange(e.target.value)}
             placeholder="What should the agent look into?"
             rows={3}
             aria-invalid={errors.prompt ? true : undefined}

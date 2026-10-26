@@ -159,6 +159,39 @@ describe("start form", () => {
 });
 
 describe("start popup", () => {
+  it("shows the + on /watches and no form", async () => {
+    renderApp(fakeClient(), "/watches");
+    expect(await screen.findByRole("heading", { name: "Scoping" })).toBeInTheDocument();
+    expect(plus()).toBeVisible();
+    expect(screen.queryByRole("form", { name: "Start a watch" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a typed prompt after Close, Escape and a click outside, and empties it when the watch starts", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
+    onWatchPage(client, null);
+    renderApp(client, "/watches/dev");
+    await openForm(user);
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(plus()).toHaveFocus();
+    await openForm(user);
+    expect(promptBox()).toHaveValue("Look into the logs");
+    await user.keyboard("{Escape}");
+    await openForm(user);
+    expect(promptBox()).toHaveValue("Look into the logs");
+    await user.click(screen.getByRole("dialog").parentElement!);
+    // The prompt stays when the user goes to another page.
+    await user.click(screen.getByRole("link", { name: "Chats" }));
+    await openForm(user);
+    expect(promptBox()).toHaveValue("Look into the logs");
+    await user.click(start());
+    expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    await openForm(user);
+    expect(promptBox()).toHaveValue("");
+  });
+
   it("opens from the + of the nav with the focus on the prompt, and closes on Escape with the focus back on the +", async () => {
     const user = userEvent.setup();
     renderApp(fakeClient(), "/watches/dev");
@@ -211,7 +244,7 @@ describe("start popup", () => {
     // Escape closes the popup only.
     expect(screen.getByRole("navigation", { name: "Menu" })).toBeVisible();
     await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
-    await user.type(promptBox(), "Look into the logs");
+    expect(promptBox()).toHaveValue("Look into the logs");
     await user.click(start());
     expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
