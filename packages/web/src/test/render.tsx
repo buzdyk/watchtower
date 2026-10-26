@@ -32,6 +32,8 @@ export function fakeClient(overrides: {
   decide?: WebClient["sightings"]["decide"];
   // The synced issues, for the suggestion cards and the titles next to the issue keys.
   issues?: WebClient["issues"]["list"];
+  // One synced issue. Defaults to a 404: the store has no row for the key.
+  getIssue?: WebClient["issues"]["get"];
   // The rows of the In progress page.
   inProgress?: WebClient["inProgress"]["list"];
   // The rows of the Done page.
@@ -95,6 +97,9 @@ export function fakeClient(overrides: {
     },
     issues: {
       list: vi.fn<WebClient["issues"]["list"]>(overrides.issues ?? (() => Promise.resolve([]))),
+      get: vi.fn<WebClient["issues"]["get"]>(
+        overrides.getIssue ?? (() => Promise.reject(new ApiRequestError(404, { error: "issue not found" }))),
+      ),
     },
     inProgress: {
       list: vi.fn<WebClient["inProgress"]["list"]>(overrides.inProgress ?? (() => Promise.resolve([]))),

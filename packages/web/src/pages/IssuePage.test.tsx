@@ -94,7 +94,7 @@ describe("issue page", () => {
 
     expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w2", kind: "implementation" });
     expect(client.watches.create).not.toHaveBeenCalled();
-    expect(await screen.findByRole("heading", { name: "WT-86 watch" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
     expect(client.watches.get).toHaveBeenCalledWith("w2");
   });
 
@@ -113,7 +113,7 @@ describe("issue page", () => {
 
     expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-86", kind: "implementation" });
     expect(client.runs.create).not.toHaveBeenCalled();
-    expect(await screen.findByRole("heading", { name: "WT-86 watch" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
   });
 
   it("starts a dev run in a new watch when the newest watch of the issue is done", async () => {
@@ -132,7 +132,7 @@ describe("issue page", () => {
 
     expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-86", kind: "implementation" });
     expect(client.runs.create).not.toHaveBeenCalled();
-    expect(await screen.findByRole("heading", { name: "WT-86 watch" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
     expect(client.watches.get).toHaveBeenCalledWith("w9");
   });
 
@@ -152,7 +152,7 @@ describe("issue page", () => {
     await user.click(screen.getByRole("button", { name: "Start dev run" }));
 
     expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w2", kind: "implementation" });
-    expect(await screen.findByRole("heading", { name: "WT-86 watch" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
     expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-86", kind: "implementation" });
     expect(client.watches.get).toHaveBeenCalledWith("w9");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
