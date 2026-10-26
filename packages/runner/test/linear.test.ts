@@ -43,7 +43,7 @@ describe("listBlockings", () => {
     data: { issueRelations: { nodes, pageInfo } },
   });
 
-  it("keeps the blocks relations to an issue of the teams, with a blocker of any team", async () => {
+  it("keeps the blocks relations to an issue of the teams, with a blocker of any team, also with a digit in the team key", async () => {
     const requests = stubFetch(
       relations(
         [
@@ -64,7 +64,10 @@ describe("listBlockings", () => {
     expect(requests[0]!.body.variables).toEqual({ after: "c1" });
     expect(requests[0]!.body.query).toContain("issueRelations");
     expect(res).toEqual({
-      blockings: [{ issue: "WT-5", blocker: { key: "OPS-7", status: "Canceled", closedAt: "2026-10-03T00:00:00.000Z" } }],
+      blockings: [
+        { issue: "WT-5", blocker: { key: "OPS-7", status: "Canceled", closedAt: "2026-10-03T00:00:00.000Z" } },
+        { issue: "WT-5", blocker: { key: "AB2-3", status: "Canceled", closedAt: "2026-10-03T00:00:00.000Z" } },
+      ],
       next: "c2",
     });
   });

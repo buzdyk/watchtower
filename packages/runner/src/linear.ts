@@ -6,7 +6,7 @@ import {
   LinearGraphQLClient,
   UsageLimitExceededLinearError,
 } from "@linear/sdk";
-import { type IssueBlocking, IssueKey, Team, type UpsertIssue } from "@watchtower/contract";
+import { BlockerKey, type IssueBlocking, IssueKey, Team, type UpsertIssue } from "@watchtower/contract";
 
 // An error that a retry does not fix: the token has no access, Linear rejects the input or has no
 // team or status for it, the workspace has no issues left on its plan, or the issue with the id is deleted.
@@ -179,13 +179,13 @@ type RelationsData = {
   issueRelations: { nodes: RelationNode[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
 };
 
-// The relation when the blocker blocks an issue of the teams. A deleted issue has no relation, and the API
-// rejects a key that is not an IssueKey, for example AB2-3.
+// The relation when the blocker blocks an issue of the teams. A deleted issue has no relation. The blocker
+// key can have a digit in the team, for example AB2-3, and the blocked issue has an IssueKey.
 export function toBlocking(node: RelationNode, teams: readonly Team[]): IssueBlocking | null {
   const { type, issue: from, relatedIssue: to } = node;
   if (type !== "blocks" || !from || !to || from.trashed || to.trashed) return null;
   if (!teams.some((t) => t === to.team?.key)) return null;
-  if (!IssueKey.safeParse(from.identifier).success || !IssueKey.safeParse(to.identifier).success) return null;
+  if (!BlockerKey.safeParse(from.identifier).success || !IssueKey.safeParse(to.identifier).success) return null;
   return {
     issue: to.identifier,
     blocker: {
