@@ -108,6 +108,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The user ends the watch. 409 while a run of the watch is queued, running or waiting, a question of
       // one of its runs is open, a message waits for the agent, or an extraction is unfiled.
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
+      // The user opens a done watch again. An open watch stays as it is.
+      reopen: (watchId: string) => call("POST", `/watches/${id(watchId)}/reopen`, s.Watch),
       // The chat of the watch: the messages of the user and of all its runs. Oldest first.
       messages: (watchId: string) => call("GET", `/watches/${id(watchId)}/messages`, z.array(s.Message)),
       // A user message. It resumes the latest run, now or when its agent starts.

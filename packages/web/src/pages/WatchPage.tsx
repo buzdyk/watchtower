@@ -151,7 +151,7 @@ function WatchChat({ watchId }: { watchId: string }) {
       if (!chat.facts || !watch.issue) return chat;
       return { ...chat, facts: { ...chat.facts, openWatches: new Map(chat.facts.openWatches).set(watch.issue, watch) } };
     });
-  const done = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
+  const changeWatch = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
   // The new run shows at once and disables Hand off and Mark done, so the page does not wait for the next poll.
   const handedOff = (r: Run) =>
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, r] } }));
@@ -187,7 +187,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           extractionsFailed={Boolean(extractions.error)}
           extractionsTab={`#${id}-extractions`}
           onShowExtractions={() => selectTab("extractions")}
-          onDone={done}
+          onChange={changeWatch}
         />
       )}
       <div className="tabs" role="tablist" aria-label="Watch" onKeyDown={onKeyDown}>
@@ -325,7 +325,7 @@ type MarkDoneProps = {
   extractionsFailed: boolean;
   extractionsTab: string;
   onShowExtractions: () => void;
-  onDone: (watch: Watch) => void;
+  onChange: (watch: Watch) => void;
 };
 
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
@@ -333,8 +333,8 @@ const plural = (count: number, one: string, more: string) => `${count} ${count =
 // The user ends the watch. The button is disabled while a run of the watch is queued, running or waiting, while
 // a question is open, while a message waits for the agent, while an extraction is unfiled, and until the
 // extractions load. The page tells why.
-// Mark done asks the user to confirm, because the user cannot reopen a done watch. A done watch shows when
-// it was done, and no button.
+// Mark done asks the user to confirm. A done watch shows when it was done, and Resume, which opens the
+// watch again for more work.
 function MarkDone({
   watch,
   openQuestion,
@@ -342,7 +342,7 @@ function MarkDone({
   extractionsFailed,
   extractionsTab,
   onShowExtractions,
-  onDone,
+  onChange,
 }: MarkDoneProps) {
   const client = useClient();
   const id = useId();
@@ -404,11 +404,34 @@ function MarkDone({
   });
 
   if (watch.doneAt) {
+    const resume = async () => {
+      setSending(true);
+      setError(null);
+      try {
+        const changed = await client.watches.reopen(watch.id);
+        focusNext.current = "button";
+        onChange(changed);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSending(false);
+      }
+    };
     return (
-      <p ref={doneLine} className="watch-done" tabIndex={-1}>
-        Watch <span className="badge badge-done">done</span>{" "}
-        <time dateTime={watch.doneAt}>{formatDate(watch.doneAt)}</time>
-      </p>
+      <div className="watch-end">
+        <p ref={doneLine} className="watch-done" tabIndex={-1}>
+          Watch <span className="badge badge-done">done</span>{" "}
+          <time dateTime={watch.doneAt}>{formatDate(watch.doneAt)}</time>
+        </p>
+        <button type="button" className="secondary" disabled={sending} onClick={resume}>
+          {sending ? "Resuming…" : "Resume"}
+        </button>
+        {error && (
+          <p className="state-error" role="alert">
+            Could not resume the watch: {error}
+          </p>
+        )}
+      </div>
     );
   }
 
@@ -427,7 +450,7 @@ function MarkDone({
     try {
       const changed = await client.watches.done(watch.id);
       focusNext.current = "done";
-      onDone(changed);
+      onChange(changed);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setConfirming(false);
@@ -488,7 +511,7 @@ function MarkDone({
       )}
       {confirming ? (
         <div ref={confirmGroup} className="watch-confirm" role="group" aria-labelledby={`${id}-confirm`}>
-          <p id={`${id}-confirm`}>Mark this watch done? You can't reopen it.</p>
+          <p id={`${id}-confirm`}>Mark this watch done? Resume opens it again.</p>
           <button ref={confirmButton} type="button" className="primary" disabled={sending} onClick={markDone}>
             {sending ? "Marking done…" : "Confirm"}
           </button>

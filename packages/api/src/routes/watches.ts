@@ -90,6 +90,14 @@ function markDone(store: Store, id: string): Watch {
   return store.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id)).returning().get();
 }
 
+// The user opens a done watch again, to start more runs or send more messages in it. The runs stay as
+// they are. An open watch stays as it is.
+function reopen(store: Store, id: string): Watch {
+  const watch = requireWatch(store, id);
+  if (!watch.doneAt) return watch;
+  return store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id)).returning().get();
+}
+
 export function watchRoutes(db: Db) {
   return new Hono()
     // Starts the watch and its first run in one transaction.
@@ -150,6 +158,10 @@ export function watchRoutes(db: Db) {
     })
     .post("/:id/done", (c) => {
       const watch = db.transaction((tx) => markDone(tx, c.req.param("id")));
+      return c.json(watch satisfies Watch);
+    })
+    .post("/:id/reopen", (c) => {
+      const watch = db.transaction((tx) => reopen(tx, c.req.param("id")));
       return c.json(watch satisfies Watch);
     });
 }
