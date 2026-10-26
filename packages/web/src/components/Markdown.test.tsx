@@ -162,6 +162,8 @@ describe("Markdown", () => {
     expect(rule(".markdown-table")).toMatch(/max-width:\s*100%/);
     // The items of the chat do not grow to the width of the table.
     expect(css).toMatch(/\.chat > li,\s*\.subagent-messages > li\s*\{[^}]*min-width:\s*0/);
+    // Above 768px the page is a grid of the sidebar and the content. The content does not grow to the width of the table.
+    expect(css).toMatch(/@media \(min-width: 768px\)[\s\S]*\.content\s*\{[^}]*min-width:\s*0/);
   });
 
   it("shows inline code and a code block that keeps its spaces", () => {

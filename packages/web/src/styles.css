@@ -198,8 +198,11 @@ a {
     font-size: 1.1rem;
   }
 
+  /* A grid item grows to the width of its content. With no minimum width, a wide table or code block
+     in a message does not make the page scroll to the side between 768px and the full width. */
   .content {
     width: 100%;
+    min-width: 0;
     padding: var(--space-6) var(--space-5);
   }
 }
