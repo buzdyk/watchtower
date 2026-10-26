@@ -2121,6 +2121,98 @@ describe("the primary checkout", () => {
     await runner.updateCheckout(true);
     expect(checkout.update).not.toHaveBeenCalled();
   });
+
+  // The fetch of a merge run waits in the queue of the fetches behind a fetch of the checkout (WT-356). The
+  // checkout fetch ends with a result or with an error: the merge run fetches after it in both cases.
+  describe.each([
+    { end: "ends", fail: false },
+    { end: "fails", fail: true },
+  ])("a merge run while a fetch of the checkout runs and then $end", ({ fail }) => {
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+    const mergeRun = run({ id: "r2", kind: "merge" });
+
+    // A checkout fetch that settles only when the test lets it go.
+    function held() {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      const settle = async () => {
+        await gate;
+        if (fail) throw new Error("git fetch failed: cannot lock ref");
+      };
+      return { release, settle };
+    }
+
+    // The merge run asks for the open PR just before its fetch. The fetch waits for the end of the macrotask.
+    async function expectNoFetch(s: ReturnType<typeof setup>, agents: number) {
+      await vi.waitFor(() => expect(s.github.findOpenPr).toHaveBeenCalled());
+      await settled();
+      expect(s.github.fetch).not.toHaveBeenCalled();
+      expect(s.calls).toHaveLength(agents);
+    }
+
+    it("fetches in its worktree and starts its agent only after an update of the checkout settles", async () => {
+      const fetch = held();
+      const checkout = fakeCheckout(async () => {
+        await fetch.settle();
+        return { status: "current", commit: "3333333cccc" };
+      });
+      const s = setup({ queue: [mergeRun], found: issue({ status: "In Review" }), checkout });
+      s.fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+      const update = s.runner.updateCheckout(true);
+      await s.runner.claim();
+      await expectNoFetch(s, 0);
+      fetch.release();
+      await update;
+      await s.runner.idle();
+      expect(checkout.update).toHaveBeenCalledTimes(1);
+      expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo/.worktrees/wt-12" }]]);
+      expect(checkout.update.mock.invocationCallOrder[0]).toBeLessThan(s.github.fetch.mock.invocationCallOrder[0]!);
+      expect(s.calls).toHaveLength(1);
+      expect(s.calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
+    });
+
+    it("fetches in its worktree and starts its agent only after a check of the checkout during a turn settles", async () => {
+      const fetch = held();
+      const checkout = fakeCheckout();
+      checkout.check.mockImplementation(async (reason) => {
+        await fetch.settle();
+        return { status: "skipped", reason, commit: "3333333cccc", behind: 2 };
+      });
+      const gate = deferred();
+      const started = deferred();
+      const s = setup({
+        found: scoping,
+        checkout,
+        maxRuns: 2,
+        queue: [run({ id: "r1", issue: "WT-1" })],
+        script: async function* ({ options }) {
+          yield init("sdk-1");
+          // Only the scoping run holds its turn in the checkout.
+          if (options.cwd === "/repo") {
+            started.resolve();
+            await gate.promise;
+          }
+          yield result();
+        },
+      });
+      s.fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+      await s.runner.claim();
+      await started.promise;
+      // The turn runs in the checkout: the update of the checkout is a check.
+      await s.runner.updateCheckout(true);
+      expect(checkout.check).toHaveBeenCalledTimes(1);
+      s.fake.runs.claim.mockResolvedValueOnce(mergeRun);
+      await s.runner.claim();
+      await expectNoFetch(s, 1);
+      fetch.release();
+      await vi.waitFor(() => expect(s.calls).toHaveLength(2));
+      expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo/.worktrees/wt-12" }]]);
+      expect(checkout.check.mock.invocationCallOrder[0]).toBeLessThan(s.github.fetch.mock.invocationCallOrder[0]!);
+      expect(s.calls[1]!.options.cwd).toBe("/repo/.worktrees/wt-12");
+      gate.resolve();
+      await s.runner.stop();
+    });
+  });
 });
 
 describe("scoping runs", () => {
