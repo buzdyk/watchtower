@@ -223,20 +223,25 @@ function StartDevRun({ issue }: { issue: string }) {
   );
 }
 
-// The done badge is outside the link, so the underline of the link ends at the date. The badge describes
-// the link, so a screen reader that moves from link to link still hears "done". run: the latest run of
-// the watch, null when the watch has no run.
+// The badges are outside the link, so the underline of the link ends at the date. The badges describe
+// the link, so a screen reader that moves from link to link still hears the run status and "done".
+// run: the latest run of the watch. Every watch has a run, but the page reads the runs and the watches
+// at the same time, so the runs can be from before a new watch. Then run is null, and the next poll
+// shows the run.
 function WatchItem({ watch, run }: { watch: Watch; run: Run | null }) {
-  const badge = useId();
+  const id = useId();
+  const runBadge = `${id}-run`;
+  const doneBadge = `${id}-done`;
+  const describedBy = [run && runBadge, watch.doneAt && doneBadge].filter(Boolean).join(" ") || undefined;
   return (
     <>
-      <Link to={`/watches/${encodeURIComponent(watch.id)}`} aria-describedby={watch.doneAt ? badge : undefined}>
+      <Link to={`/watches/${encodeURIComponent(watch.id)}`} aria-describedby={describedBy}>
         Watch started <time dateTime={watch.createdAt}>{formatDate(watch.createdAt)}</time>
       </Link>
       {run && (
         <>
           {" "}
-          <span className={`badge badge-${run.status}`}>
+          <span id={runBadge} className={`badge badge-${run.status}`}>
             <span className="visually-hidden">Latest run </span>
             {run.status}
           </span>
@@ -245,7 +250,7 @@ function WatchItem({ watch, run }: { watch: Watch; run: Run | null }) {
       {watch.doneAt && (
         <>
           {" "}
-          <span id={badge} className="badge badge-done">
+          <span id={doneBadge} className="badge badge-done">
             done
           </span>
         </>
