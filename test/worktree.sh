@@ -86,7 +86,7 @@ git -C "$tmp/up" push -q origin behind 2>/dev/null
 behind_tip=$(git -C "$tmp/up" rev-parse HEAD)
 out=$(mw NAME=behind 2>&1); rc=$?
 check "a local branch behind origin: it is fast-forwarded to origin" \
-  '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/behind" rev-parse HEAD)" = "$behind_tip" ] && [[ $out == *"fast-forwarded"* ]]'
+  '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/behind" rev-parse HEAD)" = "$behind_tip" ] && [[ $out == *"fast-forwarded"* ]] && [[ $out != *WARN* ]]'
 check "the output ends with WORKTREE=<path>" \
   '[ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/behind" ]'
 
@@ -126,6 +126,9 @@ out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$tm
 wb="$repo/.worktrees/blocked"
 check "a fast-forward that git refuses: exit 0, a warning, the local branch, no change to the files" \
   '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of blocked to origin/blocked failed"* ]] && [ "$(git -C "$wb" rev-parse HEAD)" = "$blocked_tip" ] && [ "$(git -C "$repo" rev-parse blocked)" = "$blocked_tip" ] && [ -z "$(git -C "$wb" status --porcelain --untracked-files=no)" ] && [ "$(cat "$wb/blocked.txt")" = local ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$wb" ]'
+warn=$(printf "%s\n" "$out" | grep "^WARN: the fast-forward")
+check "a fast-forward that git refuses: git's reason in the one WARN line, no raw git lines" \
+  '[ "$(printf "%s\n" "$warn" | wc -l)" -eq 1 ] && [[ $warn == *"failed (error: "*"blocked.txt"*"); the worktree uses the local branch." ]] && ! printf "%s\n" "$out" | grep -q "^error:"'
 
 # A local branch ahead of origin/<branch>: no change, no warning.
 git -C "$repo" worktree add -q --no-track -b behind-ahead "$tmp/scratch" origin/behind
@@ -326,6 +329,16 @@ case "\$1" in
   fetch) [ -n "\${GIT_STUB_HANG_FETCH:-}" ] && exec sleep 30 ;;
   worktree) case " \${GIT_STUB_FAIL:-} " in *" \$2 "*) exit 1 ;; esac ;;
 esac
+# git -C <worktree> merge: GIT_STUB_MERGE=dirty changes a tracked file and fails with a message
+# on two lines, as an I/O error in the middle of the checkout. GIT_STUB_MERGE=silent fails with
+# no message. GIT_STUB_FAIL=reset makes git -C <worktree> reset fail.
+if [ "\$1" = -C ]; then
+  case "\$3 \${GIT_STUB_MERGE:-}" in
+    "merge dirty") echo changed >>"\$2/.gitignore"; printf 'error: unable to write file\\n  x.txt\\n' >&2; exit 1 ;;
+    "merge silent") exit 1 ;;
+  esac
+  case "\$3 \${GIT_STUB_FAIL:-}" in "reset reset") exit 1 ;; esac
+fi
 exec "$real_git" "\$@"
 STUB
 chmod +x "$tmp/gitbin/git"
@@ -335,6 +348,38 @@ check "a failed install and a failed prune: no worktree, no branch" \
 out=$(PATH="$tmp/gitbin:$tmp/bin:$PATH" GIT_STUB_FAIL="remove prune" WORKTREE_SKIP_INSTALL= mw NAME=noremove 2>&1); rc=$?
 check "a failed install, a failed remove and a failed prune: no worktree, no branch" \
   '[ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/noremove" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/noremove'
+git -C "$repo" worktree prune
+
+# A local branch one commit behind origin/<name>, for the fast-forward cases with the wrapper.
+behind_branch() {
+  git -C "$repo" branch "$1" main
+  git -C "$repo" push -q origin "$1" 2>/dev/null
+  git -C "$tmp/up" fetch -q origin
+  git -C "$tmp/up" checkout -q -B "$1" "origin/$1"
+  echo "$1" >"$tmp/up/$1.txt"
+  git -C "$tmp/up" add "$1.txt"
+  git -C "$tmp/up" commit -qm "$1 on origin"
+  git -C "$tmp/up" push -q origin "$1" 2>/dev/null
+}
+# A merge that fails in the middle and leaves a tracked file changed: the reset cleans it.
+behind_branch ff-dirty
+dirty_tip=$(git -C "$repo" rev-parse ff-dirty)
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_MERGE=dirty mw NAME=ff-dirty 2>&1); rc=$?
+wd="$repo/.worktrees/ff-dirty"
+check "a fast-forward that fails in the middle: exit 0, the reason on one line, a clean worktree on the local tip" \
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of ff-dirty to origin/ff-dirty failed (error: unable to write file x.txt); the worktree uses the local branch."* ]] && [ "$(git -C "$wd" rev-parse HEAD)" = "$dirty_tip" ] && [ -z "$(git -C "$wd" status --porcelain --untracked-files=no)" ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$wd" ]'
+# git prints no reason: the WARN has no parentheses.
+behind_branch ff-silent
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_MERGE=silent mw NAME=ff-silent 2>&1); rc=$?
+check "a fast-forward that fails with no message: exit 0, a WARN with no parentheses" \
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of ff-silent to origin/ff-silent failed; the worktree uses the local branch."* ]]'
+# The reset after the failed fast-forward fails: the run fails, the undo removes the worktree,
+# and the local branch stays.
+behind_branch ff-noreset
+noreset_tip=$(git -C "$repo" rev-parse ff-noreset)
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_MERGE=dirty GIT_STUB_FAIL=reset mw NAME=ff-noreset 2>&1); rc=$?
+check "a failed fast-forward and a failed reset: exit 1, a message, no worktree, the local branch stays" \
+  '[ $rc -ne 0 ] && [[ $out == *"worktree] Error 1"* ]] && [[ $out == *"scripts/worktree: the fast-forward of ff-noreset to origin/ff-noreset failed (error: unable to write file x.txt), and the reset of"* ]] && [[ $out != *WORKTREE=* ]] && [[ $out != *"WARN: the fast-forward"* ]] && [ ! -e "$repo/.worktrees/ff-noreset" ] && [ "$(git -C "$repo" rev-parse ff-noreset)" = "$noreset_tip" ]'
 git -C "$repo" worktree prune
 
 git -C "$repo" branch keep main

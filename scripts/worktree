@@ -14,8 +14,9 @@
 #
 # The branch:
 #   - a local branch $BRANCH: the worktree uses it. When origin/$BRANCH is ahead of it, the
-#     script fast-forwards it. When the two have diverged, or git refuses the fast-forward, the
-#     script warns and keeps it.
+#     script fast-forwards it. When the two have diverged, the script warns and keeps it. When
+#     the fast-forward fails, the script resets the worktree to the local tip and warns with
+#     git's reason. When that reset fails, the run fails.
 #   - else origin/$BRANCH: git makes a local branch that tracks it.
 #   - else a new branch $BRANCH from $BASE.
 # An existing branch is never put on $BASE again.
@@ -136,11 +137,20 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
       :
     elif git merge-base --is-ancestor "$local_tip" "$remote_tip"; then
       # git can refuse the fast-forward, e.g. for an untracked file in the way, a signature
-      # check or a hook. The refusal changes nothing, and the local branch is a valid start.
-      if git -C "$WT" merge --ff-only --quiet "refs/remotes/origin/$BRANCH"; then
+      # check or a hook. A merge can also fail in the middle of the checkout and leave tracked
+      # files changed. The reset puts the worktree back on the local tip, a valid start, and
+      # keeps the untracked files. The runner log keeps only the WARN: lines, so git's reason
+      # goes into the WARN line, on one line.
+      if ff_out=$(git -C "$WT" merge --ff-only --quiet "refs/remotes/origin/$BRANCH" 2>&1); then
+        [[ -z "$ff_out" ]] || printf '%s\n' "$ff_out" >&2
         echo "    fast-forwarded $BRANCH to origin/$BRANCH"
       else
-        echo "WARN: the fast-forward of $BRANCH to origin/$BRANCH failed; the worktree uses the local branch." >&2
+        reason=$(printf '%s' "$ff_out" | tr -s '[:space:]' ' ')
+        reason="${reason# }"
+        reason="${reason% }"
+        git -C "$WT" reset --hard --quiet "$local_tip" ||
+          fail "the fast-forward of $BRANCH to origin/$BRANCH failed${reason:+ ($reason)}, and the reset of $WT to $local_tip failed."
+        echo "WARN: the fast-forward of $BRANCH to origin/$BRANCH failed${reason:+ ($reason)}; the worktree uses the local branch." >&2
       fi
     else
       echo "WARN: $BRANCH and origin/$BRANCH have diverged; the worktree uses the local branch." >&2
