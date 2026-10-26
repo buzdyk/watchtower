@@ -60,10 +60,18 @@ export function RoutingPage() {
   const state = useOpenSightings();
   // The cards with a message that was not sent. A load does not take them out: the user closes them.
   const [kept, setKept] = useState<Sighting[]>([]);
+  // The order of the last list on the page. Sightings with the same createdAt keep this order, so a
+  // kept card does not move when a load does not have it. A new sighting goes first among them, as in
+  // the api.
+  const order = useRef<string[]>([]);
+  const place = (s: Sighting) => order.current.indexOf(s.id);
   const shown = state.data && [
     ...state.data,
     ...kept.filter((k) => !state.data!.some((s) => s.id === k.id)),
-  ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  ].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || place(a) - place(b));
+  useLayoutEffect(() => {
+    if (shown) order.current = shown.map((s) => s.id);
+  });
   const { focus, leave } = useFocusAfterLeave(shown, (s) => s.id);
   // A decided sighting leaves the page at once. A watch it started shows on the next load.
   const decided = (sighting: Sighting, card: HTMLElement | null) => {

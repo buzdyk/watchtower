@@ -712,6 +712,31 @@ describe("routing", () => {
     expect(screen.getByText("No open sightings.")).toBeInTheDocument();
   });
 
+  it("keeps a kept card in its place among the sightings with the same time when a load does not have it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    // The three sightings have the same createdAt. The api gives them in this order.
+    let open = [sighting({ id: "si2", issue: "WT-31" }), sighting(), sighting({ id: "si3", issue: "WT-32" })];
+    const client = fakeClient({
+      sightings: async () => open,
+      decide: () => Promise.reject(new ApiRequestError(409, { error: "the sighting is already dismissed" })),
+    });
+    renderApp(client, "/inbox/routing");
+    const names = () => screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"));
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    expect(names()).toEqual(["WT-31 New issue", "WT-30 New issue", "WT-32 New issue"]);
+    await user.type(within(card).getByRole("textbox", { name: "Reply" }), "Look.");
+    await user.click(within(card).getByRole("button", { name: "Reply" }));
+    await within(card).findByRole("alert");
+
+    // The next load does not have WT-30. Its card stays between WT-31 and WT-32.
+    open = [open[0]!, open[2]!];
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(within(card).getByRole("textbox", { name: "Reply" })).toHaveValue("Look.");
+    expect(names()).toEqual(["WT-31 New issue", "WT-30 New issue", "WT-32 New issue"]);
+  });
+
   it("names the action in flight and disables the card until the api answers", async () => {
     const user = userEvent.setup();
     const client = fakeClient({ sightings: async () => [sighting()], decide: () => new Promise(() => {}) });
