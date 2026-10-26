@@ -749,7 +749,10 @@ export function createRunner({
         hooks: {
           ...activity.hooks,
           // The gate also runs for each tool call of a subagent.
-          PreToolUse: [{ hooks: [pushGate(cwd, handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge } } : {})] }],
+          // The record keeps each tool call that the gate denies.
+          PreToolUse: [
+            { hooks: [activity.gate(pushGate(cwd, handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge } } : {}))] },
+          ],
           // Only a toolset with hand_back gets its hook. A handoff run has no hand_back.
           PostToolUse: [
             { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },

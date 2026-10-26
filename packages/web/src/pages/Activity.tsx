@@ -7,6 +7,13 @@ const EVENTS: Record<Exclude<Activity["kind"], "tool">, string> = {
   "subagent-stop": "Subagent ended",
 };
 
+// The label and the row class of each result of a tool call. The push gate denies a call before the tool runs.
+const RESULTS: Record<NonNullable<Activity["status"]>, { label: string; className?: string }> = {
+  ok: { label: "OK" },
+  error: { label: "Failed", className: "activity-failed" },
+  denied: { label: "Denied", className: "activity-denied" },
+};
+
 // The activity of the runs of a watch, newest first: each tool call, each end of a turn, and the start
 // and end of each subagent. With more than one run, each row tells its run.
 export function ActivityList({ activity, runs }: { activity: Activity[]; runs: Run[] }) {
@@ -33,7 +40,7 @@ export function ActivityList({ activity, runs }: { activity: Activity[]; runs: R
           </thead>
           <tbody>
             {activity.map((a) => (
-              <tr key={a.id} className={a.status === "error" ? "activity-failed" : undefined}>
+              <tr key={a.id} className={a.status ? RESULTS[a.status].className : undefined}>
                 <td>
                   <time dateTime={a.at} title={formatDate(a.at)}>
                     {formatTime(a.at)}
@@ -56,7 +63,7 @@ export function ActivityList({ activity, runs }: { activity: Activity[]; runs: R
                     EVENTS[a.kind]
                   )}
                 </td>
-                <td>{a.status === "error" ? "Failed" : a.status === "ok" ? "OK" : ""}</td>
+                <td>{a.status ? RESULTS[a.status].label : ""}</td>
                 <td>{a.durationMs === null ? "" : formatMs(a.durationMs)}</td>
               </tr>
             ))}

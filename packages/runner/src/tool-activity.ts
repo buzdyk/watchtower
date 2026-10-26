@@ -77,10 +77,32 @@ export function maskedHash(value: unknown, mask: Mask): string {
   return createHash("sha256").update(mask(json)).digest("hex");
 }
 
+// The subagent of a hook input. The agent fields are there only when the hook fires in a subagent.
+function agentOf(input: HookInput): ActivityAgent | null {
+  return input.agent_id ? { id: input.agent_id, type: input.agent_type ?? "" } : null;
+}
+
+// The activity of a tool call that a PreToolUse hook denied. The tool did not run, so the activity has no
+// output and no duration.
+export function deniedActivity(input: HookInput, mask: Mask, at: string): CreateActivity | null {
+  if (input.hook_event_name !== "PreToolUse") return null;
+  return {
+    kind: "tool",
+    tool: input.tool_name,
+    summary: toolSummary(input.tool_name, input.tool_input, mask),
+    status: "denied",
+    durationMs: null,
+    inputHash: maskedHash(input.tool_input, mask),
+    outputHash: null,
+    toolUseId: input.tool_use_id || null,
+    agent: agentOf(input),
+    at,
+  };
+}
+
 // The activity of a hook input, or null for an event that the record does not keep.
 export function toActivity(input: HookInput, mask: Mask, at: string): CreateActivity | null {
-  // The agent fields are there only when the hook fires in a subagent.
-  const agent: ActivityAgent | null = input.agent_id ? { id: input.agent_id, type: input.agent_type ?? "" } : null;
+  const agent = agentOf(input);
   switch (input.hook_event_name) {
     case "PostToolUse":
     case "PostToolUseFailure": {
@@ -115,6 +137,9 @@ export function toActivity(input: HookInput, mask: Mask, at: string): CreateActi
 export type ActivityLog = {
   // The hooks that record the activity, by event. Each returns at once: the post does not hold the agent.
   hooks: Record<"PostToolUse" | "PostToolUseFailure" | "Stop" | "SubagentStart" | "SubagentStop", HookCallbackMatcher[]>;
+  // Wraps a PreToolUse hook. When the hook denies a tool call, the record keeps the call with the status
+  // denied. The SDK fires no PostToolUse hook for a denied call.
+  gate: (hook: HookCallback) => HookCallback;
   // Resolves when each post that started has ended.
   flush: () => Promise<void>;
 };
@@ -135,6 +160,14 @@ export function activityLog({
   now?: () => Date;
 }): ActivityLog {
   let queue: Promise<void> = Promise.resolve();
+  const post = (activity: CreateActivity) => {
+    queue = queue.then(() =>
+      client.runs.addActivity(runId, activity).then(
+        () => {},
+        (err) => log(`activity ${runId}: ${err}`),
+      ),
+    );
+  };
   // The record never changes what the agent does: an input that it cannot read is logged, and the hook
   // returns no output.
   const record: HookCallback = async (input) => {
@@ -145,16 +178,25 @@ export function activityLog({
       log(`activity ${runId}: ${err}`);
       return {};
     }
-    if (activity) {
-      queue = queue.then(() =>
-        client.runs.addActivity(runId, activity).then(
-          () => {},
-          (err) => log(`activity ${runId}: ${err}`),
-        ),
-      );
-    }
+    if (activity) post(activity);
     return {};
   };
+  // The output of the wrapped hook goes back to the SDK as it is.
+  const gate =
+    (hook: HookCallback): HookCallback =>
+    async (input, toolUseId, options) => {
+      const output = await hook(input, toolUseId, options);
+      const specific = "hookSpecificOutput" in output ? output.hookSpecificOutput : undefined;
+      if (specific?.hookEventName === "PreToolUse" && specific.permissionDecision === "deny") {
+        try {
+          const activity = deniedActivity(input, mask, now().toISOString());
+          if (activity) post(activity);
+        } catch (err) {
+          log(`activity ${runId}: ${err}`);
+        }
+      }
+      return output;
+    };
   const matchers = [{ hooks: [record] }];
   return {
     hooks: {
@@ -164,6 +206,7 @@ export function activityLog({
       SubagentStart: matchers,
       SubagentStop: matchers,
     },
+    gate,
     flush: () => queue,
   };
 }

@@ -1157,6 +1157,11 @@ button.secondary:disabled {
   color: var(--danger);
 }
 
+.activity-table tr.activity-denied td {
+  color: var(--warn-text);
+  background: var(--warn-soft);
+}
+
 .activity-note {
   margin: 0 0 var(--space-2);
   color: var(--muted);

@@ -179,6 +179,41 @@ describe("startRun", () => {
     expect(postedBeforeEnd).toBe(5);
   });
 
+  it("records a tool call that the push gate denies, and the gate still denies it", async () => {
+    const signal = new AbortController().signal;
+    let output: unknown;
+    const { fake, runner } = setup(async function* ({ options }) {
+      yield init("sdk-1");
+      const gate = options.hooks!.PreToolUse![0]!.hooks[0]!;
+      const pre = { session_id: "sdk-1", transcript_path: "/t", cwd: "/repo", hook_event_name: "PreToolUse" };
+      output = await gate(
+        { ...pre, tool_name: "Bash", tool_input: { command: "git push origin main" }, tool_use_id: "toolu_9" } as never,
+        "toolu_9",
+        { signal },
+      );
+      // The gate allows a read, and the record keeps no row for it: its PostToolUse hook records it.
+      await gate({ ...pre, tool_name: "Read", tool_input: { file_path: "/repo/a.ts" }, tool_use_id: "toolu_10" } as never, "toolu_10", { signal });
+      yield result();
+    });
+    expect(await runner.startRun(claimed, start)).toBe("done");
+    expect(output).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    expect(fake.runs.addActivity.mock.calls).toEqual([
+      [
+        "run1",
+        expect.objectContaining({
+          kind: "tool",
+          tool: "Bash",
+          summary: "git push origin main",
+          status: "denied",
+          durationMs: null,
+          inputHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+          toolUseId: "toolu_9",
+          agent: null,
+        }),
+      ],
+    ]);
+  });
+
   it("does not post an API error from the SDK as an agent message", async () => {
     const { fake, runner } = setup(async function* () {
       yield init("sdk-1");

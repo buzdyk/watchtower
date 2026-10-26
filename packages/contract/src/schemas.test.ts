@@ -256,6 +256,10 @@ describe("CreateActivity", () => {
     expect(parsed).toMatchObject({ summary: "", durationMs: null, inputHash: null, outputHash: null, agent: null });
   });
 
+  it("accepts a tool call that the gate denied", () => {
+    expect(CreateActivity.parse({ ...tool, status: "denied" })).toMatchObject({ status: "denied", durationMs: null });
+  });
+
   it("rejects a tool call without a status, and a stop with a tool", () => {
     expect(CreateActivity.safeParse({ ...tool, status: null }).success).toBe(false);
     expect(CreateActivity.safeParse({ kind: "stop", tool: "Bash", at }).success).toBe(false);

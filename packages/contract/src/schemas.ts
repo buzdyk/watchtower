@@ -47,8 +47,8 @@ export const CreateAgentMessage = CreateMessage.extend({
 // start and end of each subagent. The record makes no judgment.
 export const ActivityKind = z.enum(["tool", "stop", "subagent-start", "subagent-stop"]);
 
-// The result of a tool call.
-export const ActivityStatus = z.enum(["ok", "error"]);
+// The result of a tool call. denied: the push gate of the runner denied the call, so the tool did not run.
+export const ActivityStatus = z.enum(["ok", "error", "denied"]);
 
 // The subagent that did the activity: the agent_id and agent_type of the Agent SDK hook.
 export const ActivityAgent = z.object({

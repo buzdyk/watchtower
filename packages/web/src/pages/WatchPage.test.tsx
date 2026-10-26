@@ -828,6 +828,27 @@ describe("watch activity", () => {
     expect(client.watches.activity).toHaveBeenCalledWith("w1");
   });
 
+  it("shows a tool call that the gate denied as Denied, not as OK", async () => {
+    const user = userEvent.setup();
+    renderApp(
+      fakeClient({
+        getWatch: async () => withRuns(started),
+        activity: async () => [activity({ summary: "git push origin main", status: "denied", durationMs: null })],
+      }),
+      "/watches/w1",
+    );
+    await user.click(await screen.findByRole("tab", { name: "Activity" }));
+    const table = await screen.findByRole("table", { name: "Activity" });
+    const row = within(table).getAllByRole("row")[1]!;
+    expect(within(row).getAllByRole("cell").slice(1).map((c) => c.textContent)).toEqual([
+      "Main",
+      "Bash git push origin main",
+      "Denied",
+      "",
+    ]);
+    expect(row).toHaveClass("activity-denied");
+  });
+
   it("shows a new tool call on the next poll", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
