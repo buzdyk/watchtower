@@ -26,7 +26,7 @@ describe("issues", () => {
     const all = await client.issues.list();
     expect(all).toHaveLength(3);
     const [stored] = await client.issues.list({ status: "Done" });
-    expect(stored).toEqual({ ...done, syncedAt: expect.any(String) });
+    expect(stored).toEqual({ ...done, syncedAt: expect.any(String), blockers: [] });
     expect((await client.issues.list({ status: "Duplicate" }))[0]?.closedAt).toBe("2026-10-03T00:00:00.000Z");
   });
 
@@ -162,6 +162,45 @@ describe("issues", () => {
     const { call } = setup();
     expect(await call("GET", "/issues/WT-404")).toEqual({ status: 404, body: { error: "issue not found" } });
     expect((await call("GET", "/issues/not-a-key")).status).toBe(400);
+  });
+
+  it("sends the blockers of an issue by key, with a blocker of any team, and replaces them all on each set", async () => {
+    const { client } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" }), issueInput({ key: "WT-2" })]);
+    const open = { key: "WT-2", status: "In Progress", closedAt: null };
+    const done = { key: "NS-9", status: "Done", closedAt: "2026-10-02T00:00:00Z" };
+    const other = { key: "OPS-3", status: "Canceled", closedAt: "2026-10-03T00:00:00.000Z" };
+
+    const stored = await client.issues.setBlockers([
+      { issue: "WT-1", blocker: open },
+      { issue: "WT-1", blocker: other },
+      { issue: "WT-1", blocker: done },
+      // The same relation twice is stored once.
+      { issue: "WT-1", blocker: open },
+    ]);
+    const doneIso = { ...done, closedAt: "2026-10-02T00:00:00.000Z" };
+    expect(stored).toEqual([
+      { issue: "WT-1", blocker: doneIso },
+      { issue: "WT-1", blocker: other },
+      { issue: "WT-1", blocker: open },
+    ]);
+    expect((await client.issues.get("WT-1")).blockers).toEqual([doneIso, other, open]);
+    expect((await client.issues.get("WT-2")).blockers).toEqual([]);
+    expect((await client.issues.list()).find((i) => i.key === "WT-1")?.blockers).toEqual([doneIso, other, open]);
+
+    // A removed relation goes.
+    await client.issues.setBlockers([{ issue: "WT-2", blocker: { ...open, key: "WT-1" } }]);
+    expect((await client.issues.get("WT-1")).blockers).toEqual([]);
+    expect((await client.issues.get("WT-2")).blockers).toEqual([{ ...open, key: "WT-1" }]);
+    // A written issue comes back with its blockers.
+    const [written] = await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: "2026-10-09T00:00:00.000Z" })]);
+    expect(written?.blockers).toEqual([{ ...open, key: "WT-1" }]);
+  });
+
+  it("rejects a relation with a key that is not valid", async () => {
+    const { call } = setup();
+    const res = await call("PUT", "/issues/blockers", [{ issue: "WT-1", blocker: { key: "AB2-3", status: "Todo", closedAt: null } }]);
+    expect(res.status).toBe(400);
   });
 
   it("rejects an issue of another team", async () => {

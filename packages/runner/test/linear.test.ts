@@ -36,6 +36,45 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("listBlockings", () => {
+  const blocker = { identifier: "OPS-7", completedAt: null, canceledAt: "2026-10-03T00:00:00.000Z", trashed: null, state: { name: "Canceled" } };
+  const blocked = { identifier: "WT-5", trashed: null, team: { key: "WT" } };
+  const relations = (nodes: unknown[], pageInfo = { hasNextPage: false, endCursor: null as string | null }) => ({
+    data: { issueRelations: { nodes, pageInfo } },
+  });
+
+  it("keeps the blocks relations to an issue of the teams, with a blocker of any team", async () => {
+    const requests = stubFetch(
+      relations(
+        [
+          { type: "blocks", issue: blocker, relatedIssue: blocked },
+          { type: "related", issue: blocker, relatedIssue: blocked },
+          { type: "blocks", issue: blocker, relatedIssue: { ...blocked, identifier: "NS-2", team: { key: "NS" } } },
+          { type: "blocks", issue: blocked, relatedIssue: { identifier: "OPS-8", trashed: null, team: { key: "OPS" } } },
+          { type: "blocks", issue: { ...blocker, trashed: true }, relatedIssue: blocked },
+          { type: "blocks", issue: { ...blocker, identifier: "AB2-3" }, relatedIssue: blocked },
+          { type: "blocks", issue: null, relatedIssue: blocked },
+        ],
+        { hasNextPage: true, endCursor: "c2" },
+      ),
+    );
+
+    const res = await createLinear("lin_api_test").listBlockings({ teams: ["WT"], after: "c1" });
+
+    expect(requests[0]!.body.variables).toEqual({ after: "c1" });
+    expect(requests[0]!.body.query).toContain("issueRelations");
+    expect(res).toEqual({
+      blockings: [{ issue: "WT-5", blocker: { key: "OPS-7", status: "Canceled", closedAt: "2026-10-03T00:00:00.000Z" } }],
+      next: "c2",
+    });
+  });
+
+  it("gives no next page after the last one", async () => {
+    stubFetch(relations([], { hasNextPage: false, endCursor: "c2" }));
+    expect(await createLinear("lin_api_test").listBlockings({ teams: ["WT"], after: null })).toEqual({ blockings: [], next: null });
+  });
+});
+
 describe("listIssues", () => {
   it("asks for the issues of the teams since the cursor, archived ones too", async () => {
     const requests = stubFetch(page([node], { hasNextPage: true, endCursor: "c2" }));

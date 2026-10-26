@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiRequestError, DEV_CUTOFF, type Sighting, type SightingAction, type SightingHint } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { Blockers } from "../components/Blockers.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
 
@@ -81,6 +82,7 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
           </span>
         )}
       </p>
+      <Blockers blockers={sighting.issueBlockers} />
       <fieldset className="watch-fields" disabled={pending !== null}>
         <legend className="visually-hidden">Decide on {sighting.issue}</legend>
         <div id={`${id}-box`} className="field" hidden={!writing}>

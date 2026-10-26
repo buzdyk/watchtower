@@ -449,6 +449,16 @@ export const Team = z.enum(["NS", "WT"]);
 
 export const IssuePr = z.object({ url: z.string().url(), title: z.string() });
 
+// An issue that blocks another one: the "blocks" relation of Linear. The blocker can be in a team that
+// Watch Tower does not store, so the relation keeps its key, its status and its closedAt.
+export const IssueBlocker = z.object({
+  key: IssueKey,
+  // The name of the workflow state of the blocker, for example "In Progress".
+  status: z.string(),
+  // When the blocker was completed or canceled.
+  closedAt: Timestamp.nullable(),
+});
+
 // A copy of a Linear issue. Linear stays the source of truth.
 export const Issue = z.object({
   key: IssueKey,
@@ -467,6 +477,8 @@ export const Issue = z.object({
   updatedAt: Timestamp,
   // When the API last wrote the row.
   syncedAt: Timestamp,
+  // The issues that block the issue, by key. The sync reads all the relations each time.
+  blockers: z.array(IssueBlocker),
 });
 
 // The Linear statuses of a closed issue. An issue in another status is closed when it has a closedAt: a team can
@@ -476,14 +488,21 @@ export const CLOSED_STATUSES = ["Done", "Canceled", "Duplicate"];
 export const isClosed = (issue: Pick<Issue, "status" | "closedAt">) =>
   issue.closedAt !== null || CLOSED_STATUSES.includes(issue.status);
 
-// The API sets syncedAt.
-export const UpsertIssue = Issue.omit({ syncedAt: true }).extend({
+// The API sets syncedAt. The blockers come with SetIssueBlockers.
+export const UpsertIssue = Issue.omit({ syncedAt: true, blockers: true }).extend({
   // The keys the issue had before it moved to another team. The API deletes their rows and does not
   // store these keys.
   previousKeys: z.array(IssueKey).default([]),
 });
 
 export const UpsertIssues = z.array(UpsertIssue);
+
+// One "blocks" relation: blocker blocks issue.
+export const IssueBlocking = z.object({ issue: IssueKey, blocker: IssueBlocker });
+
+// All the "blocks" relations to the issues of the teams. They replace the stored ones, so a removed
+// relation goes.
+export const SetIssueBlockers = z.array(IssueBlocking);
 
 // Where the sync continues: the highest stored updatedAt, and the keys of the issues with that
 // updatedAt. Null and no keys when no issue is stored.
@@ -668,6 +687,8 @@ export const Sighting = z.object({
   // sends the sighting, so they follow each sync. They are null when the store has no row for the issue.
   issueTitle: z.string().nullable(),
   issueStatus: z.string().nullable(),
+  // The issues that block the issue, from the synced relations.
+  issueBlockers: z.array(IssueBlocker),
   // The hint for the current updatedAt of the issue. Null until Jev answers, and after the issue changes.
   hint: SightingHint.nullable(),
 });
@@ -868,6 +889,8 @@ export type UpdateRun = z.input<typeof UpdateRun>;
 export type InterruptRun = z.input<typeof InterruptRun>;
 export type Team = z.infer<typeof Team>;
 export type IssuePr = z.infer<typeof IssuePr>;
+export type IssueBlocker = z.infer<typeof IssueBlocker>;
+export type IssueBlocking = z.infer<typeof IssueBlocking>;
 export type Issue = z.infer<typeof Issue>;
 export type UpsertIssue = z.input<typeof UpsertIssue>;
 export type IssueCursor = z.infer<typeof IssueCursor>;

@@ -1,13 +1,13 @@
-import type { Client, Team, UpsertIssue } from "@watchtower/contract";
+import type { Client, IssueBlocking, Team, UpsertIssue } from "@watchtower/contract";
 import { abortable } from "./abort.ts";
-import type { IssuePage, LinearPort } from "./linear.ts";
+import type { BlockingPage, IssuePage, LinearPort } from "./linear.ts";
 
 export const TEAMS: readonly Team[] = ["NS", "WT"];
 
 // The most issues in one PUT /issues.
 const CHUNK = 100;
 
-export type SyncDeps = { client: Client; linear: Pick<LinearPort, "listIssues">; teams?: readonly Team[] };
+export type SyncDeps = { client: Client; linear: Pick<LinearPort, "listIssues" | "listBlockings">; teams?: readonly Team[] };
 
 // The highest stored updatedAt, and the keys of the stored issues with that updatedAt.
 type Cursor = { at: string | null; keys: Set<string> };
@@ -15,6 +15,8 @@ type Cursor = { at: string | null; keys: Set<string> };
 // Copies the Linear issues of the teams into Watch Tower. Each call gets the issues with an updatedAt
 // at or after the highest stored one. It stores them oldest first. Linear sends the issues at the
 // cursor again. The sync skips the stored ones, so it does not write an issue that did not change.
+// Then it reads all the "blocks" relations and replaces the stored ones: a change to a relation does not
+// always change the updatedAt of the issue.
 export function createSync({ client, linear, teams = TEAMS }: SyncDeps) {
   // When the signal aborts, the sync stops at once. It does not wait for a Linear request.
   async function sync(signal?: AbortSignal): Promise<void> {
@@ -37,6 +39,16 @@ export function createSync({ client, linear, teams = TEAMS }: SyncDeps) {
       signal?.throwIfAborted();
       await client.issues.upsert(fresh.slice(i, i + CHUNK));
     }
+    const blockings: IssueBlocking[] = [];
+    after = null;
+    do {
+      signal?.throwIfAborted();
+      const page: BlockingPage = await abortable(linear.listBlockings({ teams, after, signal }), signal);
+      blockings.push(...page.blockings);
+      after = page.next;
+    } while (after);
+    signal?.throwIfAborted();
+    await client.issues.setBlockers(blockings);
     // Only a sync with no error gets here, so the stored time tells a reader how old the copy is.
     signal?.throwIfAborted();
     await client.issues.synced();

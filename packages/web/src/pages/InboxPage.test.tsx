@@ -442,6 +442,18 @@ describe("routing", () => {
     expect(client.sightings.list).toHaveBeenCalledWith({ status: "open" });
   });
 
+  it("shows the blockers of the issue on the card, with the status of each", async () => {
+    const issueBlockers = [
+      { key: "WT-29", status: "Todo", closedAt: null },
+      { key: "NS-8", status: "Done", closedAt: "2026-10-20T08:00:00.000Z" },
+    ];
+    renderApp(fakeClient({ sightings: async () => [sighting({ issueBlockers })] }), "/inbox/routing");
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    const list = within(card).getByRole("list", { name: "Blocked by" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["WT-29 open", "NS-8 Done"]);
+  });
+
   it.each<[string, SightingAction, string]>([
     ["Scope", "scoping", "watched"],
     ["Dev", "implementation", "watched"],

@@ -1,6 +1,6 @@
-import { UpsertIssue, type Client, type Issue, type IssueCursor } from "@watchtower/contract";
+import { UpsertIssue, type Client, type Issue, type IssueBlocking, type IssueCursor } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import { toIssue, type ListIssuesInput } from "../src/linear.ts";
+import { toIssue, type ListBlockingsInput, type ListIssuesInput } from "../src/linear.ts";
 import { createRunner } from "../src/runner.ts";
 import { createSync } from "../src/sync.ts";
 import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeWorktrees } from "./fakes.ts";
@@ -21,9 +21,10 @@ function linearIssue(over: Partial<UpsertIssue> = {}): UpsertIssue {
   };
 }
 
-// A stand-in for Linear: the issues of the teams, two on each page, with the updatedAt filter.
-function fakeLinearIssues(issues: UpsertIssue[]) {
-  const state = { issues };
+// A stand-in for Linear: the issues of the teams, two on each page, with the updatedAt filter, and the
+// "blocks" relations, two on each page.
+function fakeLinearIssues(issues: UpsertIssue[], blockings: IssueBlocking[] = []) {
+  const state = { issues, blockings };
   const listIssues = vi.fn(async ({ teams, updatedSince, after }: ListIssuesInput) => {
     const matching = state.issues.filter(
       (i) => teams.includes(i.team) && (!updatedSince || Date.parse(i.updatedAt) >= Date.parse(updatedSince)),
@@ -32,7 +33,12 @@ function fakeLinearIssues(issues: UpsertIssue[]) {
     const next = start + 2 < matching.length ? String(start + 2) : null;
     return { issues: matching.slice(start, start + 2), next };
   });
-  return { state, linear: { listIssues } };
+  const listBlockings = vi.fn(async ({ after }: ListBlockingsInput) => {
+    const start = after ? Number(after) : 0;
+    const next = start + 2 < state.blockings.length ? String(start + 2) : null;
+    return { blockings: state.blockings.slice(start, start + 2), next };
+  });
+  return { state, linear: { listIssues, listBlockings } };
 }
 
 // A stand-in for the API store. It writes every issue it gets, so a test sees each write.
@@ -41,7 +47,7 @@ function fakeStore(stored: Issue[] = []) {
   let tick = 0;
   const upsert = vi.fn(async (issues: UpsertIssue[]) => {
     tick++;
-    const written = issues.map((i) => ({ ...i, syncedAt: `2026-10-24T00:00:0${tick}.000Z` }) as Issue);
+    const written = issues.map((i) => ({ ...i, syncedAt: `2026-10-24T00:00:0${tick}.000Z`, blockers: [] }) as Issue);
     for (const i of written) rows.set(i.key, i);
     return written;
   });
@@ -55,8 +61,13 @@ function fakeStore(stored: Issue[] = []) {
     return { at: new Date(top).toISOString(), keys: keys.sort() };
   });
   const synced = vi.fn(async () => ({ lastSyncAt: "2026-10-24T00:00:00.000Z" }));
-  const client = { issues: { upsert, list, cursor, synced } } as unknown as Client;
-  return { rows, upsert, list, cursor, synced, client };
+  const blockings: IssueBlocking[] = [];
+  const setBlockers = vi.fn(async (input: IssueBlocking[]) => {
+    blockings.splice(0, blockings.length, ...input);
+    return input;
+  });
+  const client = { issues: { upsert, list, cursor, synced, setBlockers } } as unknown as Client;
+  return { rows, upsert, list, cursor, synced, setBlockers, blockings, client };
 }
 
 const closedIssue = (key: string, status: string, day: string) =>
@@ -121,7 +132,7 @@ describe("sync", () => {
   });
 
   it("continues from the highest stored updatedAt after a restart", async () => {
-    const stored = [linearIssue(), ...closed].map((i) => ({ ...i, syncedAt: "2026-10-20T00:00:00.000Z" }));
+    const stored = [linearIssue(), ...closed].map((i) => ({ ...i, syncedAt: "2026-10-20T00:00:00.000Z", blockers: [] }));
     const newer = linearIssue({ key: "WT-7", updatedAt: "2026-10-11T00:00:00.000Z" });
     const { linear } = fakeLinearIssues([linearIssue(), ...closed, newer]);
     const store = fakeStore(stored);
@@ -195,6 +206,52 @@ describe("sync", () => {
     await sync();
     expect(linear.listIssues).toHaveBeenLastCalledWith(expect.objectContaining({ updatedSince: null }));
     expect(store.rows.size).toBe(4);
+  });
+});
+
+const blocking = (issue: string, key: string, status = "In Progress", closedAt: string | null = null): IssueBlocking => ({
+  issue,
+  blocker: { key, status, closedAt },
+});
+
+describe("the blockers", () => {
+  it("reads all the relations, page by page, and replaces the stored ones on each sync", async () => {
+    const all = [blocking("WT-1", "WT-2"), blocking("WT-1", "NS-3"), blocking("NS-4", "OPS-1", "Done", "2026-10-02T00:00:00.000Z")];
+    const { state, linear } = fakeLinearIssues([linearIssue(), ...closed], all);
+    const store = fakeStore();
+    const { sync } = createSync({ client: store.client, linear });
+    await sync();
+
+    expect(linear.listBlockings).toHaveBeenCalledTimes(2);
+    expect(linear.listBlockings).toHaveBeenCalledWith({ teams: ["NS", "WT"], after: null });
+    expect(store.blockings).toEqual(all);
+
+    // A removed relation does not change the updatedAt of the issue. The next sync still sees it.
+    state.blockings = [blocking("WT-1", "WT-2")];
+    await sync();
+    expect(store.upsert).toHaveBeenCalledTimes(1);
+    expect(store.blockings).toEqual([blocking("WT-1", "WT-2")]);
+  });
+
+  it("stores the relations after the issues and before the time of the sync", async () => {
+    const { linear } = fakeLinearIssues([linearIssue()], [blocking("WT-1", "WT-2")]);
+    const store = fakeStore();
+    await createSync({ client: store.client, linear }).sync();
+
+    const order = (fn: { mock: { invocationCallOrder: number[] } }) => fn.mock.invocationCallOrder[0]!;
+    expect(order(store.setBlockers)).toBeGreaterThan(order(store.upsert));
+    expect(order(store.synced)).toBeGreaterThan(order(store.setBlockers));
+  });
+
+  it("stores no relation and no sync time when a page of relations fails", async () => {
+    const { linear } = fakeLinearIssues([linearIssue()], [blocking("WT-1", "WT-2"), blocking("WT-1", "WT-3"), blocking("WT-1", "WT-4")]);
+    const store = fakeStore();
+    linear.listBlockings.mockImplementationOnce(async () => ({ blockings: [blocking("WT-1", "WT-2")], next: "2" }));
+    linear.listBlockings.mockRejectedValueOnce(new Error("Linear is down"));
+
+    await expect(createSync({ client: store.client, linear }).sync()).rejects.toThrow("Linear is down");
+    expect(store.setBlockers).not.toHaveBeenCalled();
+    expect(store.synced).not.toHaveBeenCalled();
   });
 });
 

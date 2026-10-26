@@ -2,12 +2,14 @@ import type { ReactNode } from "react";
 import { ApiRequestError } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
+import { Blockers } from "./Blockers.tsx";
 import { FailedMark } from "./FailedMark.tsx";
 import { IssueLink } from "./IssueLink.tsx";
 
 // The key, the title and the Linear status of the issue. A 404 tells that the issue is not synced, so
 // the header shows only the key, also after an earlier load gave the issue. A failed load keeps the
-// last answer. With no answer, the key gets the failed mark. The children show below the status.
+// last answer. With no answer, the key gets the failed mark. The blockers of the issue show below the
+// status, and the children below them.
 export function IssueHeader({ issue, children }: { issue: string; children?: ReactNode }) {
   const client = useClient();
   // Null when the store has no row for the key.
@@ -34,6 +36,7 @@ export function IssueHeader({ issue, children }: { issue: string; children?: Rea
           </span>
         </p>
       )}
+      {data && <Blockers blockers={data.blockers} />}
       {children}
     </header>
   );

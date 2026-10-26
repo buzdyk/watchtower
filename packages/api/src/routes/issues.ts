@@ -1,9 +1,18 @@
 import { and, asc, desc, eq, getTableColumns, inArray, max, notInArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { Issue, IssueCursor, IssueKey, IssueSyncStatus, UpsertIssues } from "@watchtower/contract";
+import {
+  Issue,
+  type IssueBlocking,
+  IssueCursor,
+  IssueKey,
+  IssueSyncStatus,
+  SetIssueBlockers,
+  UpsertIssues,
+} from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
+import { issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
 import { notFound, now, readBody, validate } from "../http.ts";
+import { blockersOf } from "./blockers.ts";
 import { active } from "./runs.ts";
 import { sight } from "./sightings.ts";
 
@@ -13,7 +22,8 @@ const ListQuery = Issue.pick({ status: true }).partial();
 const iso = (at: string) => new Date(at).toISOString();
 
 // The columns of the contract Issue.
-const { sightable: _sightable, ...issueColumns } = getTableColumns(issues);
+const { sightable: _sightable, ...stored } = getTableColumns(issues);
+const issueColumns = { ...stored, blockers: blockersOf(issues.key) };
 
 // When the API stored the first issues. The first call sets it.
 function firstSync(store: Store, at: string): string {
@@ -74,7 +84,7 @@ export function issueRoutes(db: Db) {
           // A moved issue keeps the flag of its previous rows. Any other issue is sightable when
           // Linear changed it after the first sync.
           const sightable = goneRows.length ? goneRows.some((r) => r.sightable) : row.updatedAt > firstSyncAt;
-          const stored = tx
+          const rows = tx
             .insert(issues)
             .values({ ...row, sightable })
             .onConflictDoUpdate({
@@ -84,13 +94,34 @@ export function issueRoutes(db: Db) {
             })
             .returning()
             .all();
-          return stored.map(({ sightable, ...rest }) => {
+          return rows.map(({ sightable, ...rest }) => {
             sight(tx, { ...rest, sightable });
-            return rest;
+            const { blockers } = tx.select({ blockers: blockersOf(issues.key) }).from(issues).where(eq(issues.key, rest.key)).get() ?? { blockers: [] };
+            return { ...rest, blockers };
           });
         });
       });
       return c.json(written satisfies Issue[]);
+    })
+    // All the "blocks" relations, from a full read of Linear. A relation that is not in the input goes,
+    // as Linear does not change the updatedAt of an issue for each relation change.
+    .put("/blockers", async (c) => {
+      const input = await readBody(c, SetIssueBlockers);
+      const rows = input.map(({ issue, blocker }) => ({
+        issue,
+        blocker: blocker.key,
+        status: blocker.status,
+        closedAt: blocker.closedAt && iso(blocker.closedAt),
+      }));
+      db.transaction((tx) => {
+        tx.delete(issueBlockers).run();
+        // A relation that comes twice is stored once.
+        if (rows.length) tx.insert(issueBlockers).values(rows).onConflictDoNothing().run();
+      });
+      const all = db.select().from(issueBlockers).orderBy(asc(issueBlockers.issue), asc(issueBlockers.blocker)).all();
+      return c.json(
+        all.map(({ issue, blocker, status, closedAt }) => ({ issue, blocker: { key: blocker, status, closedAt } })) satisfies IssueBlocking[],
+      );
     })
     // The stored updatedAt values have one format, so the text order is the time order.
     .get("/cursor", (c) => {
