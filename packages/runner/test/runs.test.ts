@@ -842,12 +842,21 @@ describe("handoff runs", () => {
   });
 
   it("work on the PR of the watch when the repo moved, on the URL that gh gives, and keep the URL of the watch", async () => {
-    const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
+    const { fake, runner, calls, github, runUpdates } = setup({
+      queue: [handoffRun()],
+      found: inReview,
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("update_pr", { body: "## What\nNew body" });
+        yield result();
+      },
+    });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/old/watchtower/pull/9" }));
     github.findOpenPr.mockResolvedValueOnce(prUrl);
     await runner.claim();
     await runner.idle();
     expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(github.setPrBody).toHaveBeenCalledWith(expect.objectContaining({ url: prUrl }));
     expect(fake.watches.setPr).not.toHaveBeenCalled();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
