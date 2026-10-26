@@ -5,6 +5,7 @@ import { ApiRequestError, type SightingAction } from "@watchtower/contract";
 import { question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
+import { REFRESH_MS } from "../usePolling.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -114,7 +115,7 @@ describe("events", () => {
     const link = await screen.findByRole("link", { name: "Answer in the chat" });
     expect(link).toHaveAttribute("href", "/watches/w1");
     await user.click(link);
-    expect(await screen.findByRole("heading", { name: "WT-12 watch" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "WT-12" })).toBeInTheDocument();
     expect(client.watches.get).toHaveBeenCalledWith("w1");
   });
 
@@ -340,6 +341,84 @@ describe("questions", () => {
 });
 
 describe("routing", () => {
+  it("shows when the last issue sync ended with no error", async () => {
+    const at = new Date(Date.now() - 5 * 60_000).toISOString();
+    const client = fakeClient({ syncStatus: async () => ({ lastSyncAt: at }) });
+    renderApp(client, "/inbox/routing");
+
+    const line = await screen.findByText(/Last issue sync:/);
+    expect(line).toHaveTextContent("Last issue sync: 5 minutes ago.");
+    expect(within(line).getByText("5 minutes ago")).toHaveAttribute("dateTime", at);
+    expect(within(line).getByText("5 minutes ago")).toHaveAttribute("title", formatDate(at));
+  });
+
+  it("updates the age of the last issue sync when the loads do not end", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-10-20T12:00:00.000Z"));
+    const at = new Date(Date.now() - 5 * 60_000).toISOString();
+    // The first load of each list ends. The later loads do not end.
+    let syncLoads = 0;
+    let sightingLoads = 0;
+    const client = fakeClient({
+      syncStatus: () => (syncLoads++ === 0 ? Promise.resolve({ lastSyncAt: at }) : new Promise(() => {})),
+      sightings: () => (sightingLoads++ === 0 ? Promise.resolve([sighting()]) : new Promise(() => {})),
+    });
+    renderApp(client, "/inbox/routing");
+    expect(await screen.findByText(/Last issue sync:/)).toHaveTextContent("Last issue sync: 5 minutes ago.");
+
+    await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+    expect(screen.getByText(/Last issue sync:/)).toHaveTextContent("Last issue sync: 15 minutes ago.");
+  });
+
+  it("keeps the time of the last issue sync when a later load fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-10-20T12:00:00.000Z"));
+    const at = new Date(Date.now() - 5 * 60_000).toISOString();
+    let loads = 0;
+    const client = fakeClient({
+      syncStatus: () => (loads++ === 0 ? Promise.resolve({ lastSyncAt: at }) : Promise.reject(new Error("HTTP 500"))),
+    });
+    renderApp(client, "/inbox/routing");
+    expect(await screen.findByText(/Last issue sync:/)).toHaveTextContent("Last issue sync: 5 minutes ago.");
+
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS + 1));
+    expect(client.issues.syncStatus).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/Last issue sync:/)).toHaveTextContent("Last issue sync: 5 minutes ago.");
+    expect(screen.queryByText("Could not load the time of the last issue sync.")).not.toBeInTheDocument();
+  });
+
+  it("does not give an age in the future when the clock stops before a load ends", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-20T12:00:00.000Z"));
+    let end: (status: { lastSyncAt: string }) => void = () => {};
+    let loads = 0;
+    const client = fakeClient({
+      syncStatus: () =>
+        loads++ === 0 ? Promise.resolve({ lastSyncAt: null }) : new Promise((resolve) => (end = resolve)),
+    });
+    renderApp(client, "/inbox/routing");
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText("No successful issue sync recorded yet.")).toBeInTheDocument();
+
+    // The second load starts with the tick of the clock. The clock does not tick again before the load ends.
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    vi.setSystemTime(new Date("2026-10-20T12:01:05.000Z"));
+    await act(async () => end({ lastSyncAt: new Date().toISOString() }));
+    expect(screen.getByText(/Last issue sync:/)).toHaveTextContent("Last issue sync: just now.");
+  });
+
+  it("says that no successful issue sync is recorded yet", async () => {
+    renderApp(fakeClient({}), "/inbox/routing");
+    expect(await screen.findByText("No successful issue sync recorded yet.")).toBeInTheDocument();
+  });
+
+  it("says that it could not load the time of the last issue sync", async () => {
+    const client = fakeClient({ syncStatus: () => Promise.reject(new Error("HTTP 500")), sightings: async () => [sighting()] });
+    renderApp(client, "/inbox/routing");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the time of the last issue sync.");
+    expect(await screen.findByRole("article", { name: "WT-30 New issue" })).toBeInTheDocument();
+  });
+
   it("shows only the open sightings, with the message box, the three actions and no hint", async () => {
     const runs = [run({ status: "done", updatedAt: "2026-10-20T12:00:00.000Z" })];
     const client = fakeClient({ sightings: async () => [sighting()], runs: async () => runs, open: async () => [question()] });

@@ -59,6 +59,10 @@ export const Answer = z.object({
 
 export const QuestionStatus = z.enum(["open", "answered"]);
 
+// The ADR that records a decision: the ADR file on GitHub or the PR that adds it. A URL works across
+// repos and when ADRs move. Only http and https, so the web app does not link a javascript: URL.
+export const AdrUrl = z.url({ protocol: /^https?$/, error: "an http or https URL" });
+
 export const Question = z.object({
   id: Id,
   // Null: a person posted the question through the API, without a run (ADR 0004).
@@ -71,7 +75,7 @@ export const Question = z.object({
   context: z.string(),
   status: QuestionStatus,
   answer: Answer.nullable(),
-  adr: z.string().nullable(),
+  adr: AdrUrl.nullable(),
   createdAt: Timestamp,
 });
 
@@ -128,6 +132,11 @@ export const AnswerQuestion = z
   .refine((a) => a.optionKey !== null || (a.text !== null && a.text.trim() !== ""), {
     message: "give an option or a text",
   });
+
+// Sets the ADR of a question. Null clears it. The status and the answer stay the same.
+export const UpdateQuestion = z.object({
+  adr: AdrUrl.nullable(),
+});
 
 // --- Reviews -----------------------------------------------------------------
 
@@ -220,14 +229,21 @@ export const CreateReview = z.object({
 // finding has an answer, or a user message in the chat of the watch (chat-reply). The runner reads
 // pending wakeups and resumes the run.
 // A file-extraction wakeup resumes no run: the runner files the extraction to Linear.
-export const WakeupReason = z.enum(["question-answered", "review-answered", "file-extraction", "chat-reply"]);
+// runner-restarted: the runner stopped before the turn of the run ended. Its refId is the run ID.
+export const WakeupReason = z.enum([
+  "question-answered",
+  "review-answered",
+  "file-extraction",
+  "chat-reply",
+  "runner-restarted",
+]);
 
 export const Wakeup = z.object({
   id: Id,
   // file-extraction: the run that recorded the extraction.
   runId: Id,
   reason: WakeupReason,
-  // The answered question, the answered review, the extraction to file or the user message.
+  // The answered question, the answered review, the extraction to file, the user message or the run.
   refId: Id,
   createdAt: Timestamp,
 });
@@ -291,7 +307,8 @@ export const RunKind = z.enum(["scoping", "implementation", "review", "handoff",
 // The kinds that the web app and the CLI start.
 export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge"]);
 // waiting: the agent asked a question and waits for the answer.
-export const RunStatus = z.enum(["queued", "running", "waiting", "done", "failed"]);
+// interrupted: the runner stopped before the turn ended. A runner-restarted wakeup resumes the run.
+export const RunStatus = z.enum(["queued", "running", "waiting", "interrupted", "done", "failed"]);
 
 export const Run = z.object({
   id: Id,
@@ -350,9 +367,10 @@ export const WatchWithRuns = Watch.extend({
 
 export const StartedWatch = z.object({ watch: Watch, run: Run });
 
+// No interrupted: only POST /runs/:id/interrupt sets it, with the runner-restarted wakeup that resumes the run.
 export const UpdateRun = z
   .object({
-    status: RunStatus,
+    status: RunStatus.exclude(["interrupted"]),
     worktree: z.string().nullable(),
     branch: z.string().nullable(),
     prUrl: z.string().url().nullable(),
@@ -360,6 +378,12 @@ export const UpdateRun = z
     sdkSessionId: z.string().nullable(),
   })
   .partial();
+
+// The runner stopped before the turn of a running run ended. reason: why, for the error of the run.
+export const InterruptRun = z.object({ reason: z.string().trim().min(1) });
+
+// The most runner-restarted wakeups in a row for one run. The next interrupt fails the run.
+export const INTERRUPT_LIMIT = 3;
 
 // --- Issues ----------------------------------------------------------------
 
@@ -399,6 +423,10 @@ export const UpsertIssues = z.array(UpsertIssue);
 // Where the sync continues: the highest stored updatedAt, and the keys of the issues with that
 // updatedAt. Null and no keys when no issue is stored.
 export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(IssueKey) });
+
+// When the last issue sync ended with no error. Null before the first such sync. When every sync
+// fails, the time stays old, so a reader can see that the copy is stale.
+export const IssueSyncStatus = z.object({ lastSyncAt: Timestamp.nullable() });
 
 // --- In progress -------------------------------------------------------------
 
@@ -668,6 +696,7 @@ export type QuestionStatus = z.infer<typeof QuestionStatus>;
 export type CreateQuestion = z.input<typeof CreateQuestion>;
 export type AnswerQuestion = z.input<typeof AnswerQuestion>;
 export type RecordDecision = z.input<typeof RecordDecision>;
+export type UpdateQuestion = z.input<typeof UpdateQuestion>;
 export type Severity = z.infer<typeof Severity>;
 export type Side = z.infer<typeof Side>;
 export type Triage = z.infer<typeof Triage>;
@@ -691,11 +720,13 @@ export type StartKind = z.infer<typeof StartKind>;
 export type RunStatus = z.infer<typeof RunStatus>;
 export type CreateRun = z.input<typeof CreateRun>;
 export type UpdateRun = z.input<typeof UpdateRun>;
+export type InterruptRun = z.input<typeof InterruptRun>;
 export type Team = z.infer<typeof Team>;
 export type IssuePr = z.infer<typeof IssuePr>;
 export type Issue = z.infer<typeof Issue>;
 export type UpsertIssue = z.input<typeof UpsertIssue>;
 export type IssueCursor = z.infer<typeof IssueCursor>;
+export type IssueSyncStatus = z.infer<typeof IssueSyncStatus>;
 export type DoneIssue = z.infer<typeof DoneIssue>;
 export type DoneRow = z.infer<typeof DoneRow>;
 export type Extraction = z.infer<typeof Extraction>;

@@ -5,6 +5,7 @@ import type {
   Extraction,
   Issue,
   IssueCursor,
+  IssueSyncStatus,
   Message,
   PendingHint,
   Question,
@@ -232,6 +233,7 @@ export function fakeClient() {
       record: vi.fn(async () => question({ id: "d1", answer: { ...question().answer!, answeredBy: "agent" } })),
       list: vi.fn(async (_params?: { status?: string; issue?: string; runId?: string }): Promise<Question[]> => []),
       get: vi.fn(async () => question()),
+      update: vi.fn(async (id: string, input: { adr: string | null }) => question({ id, adr: input.adr })),
     },
     reviews: {
       create: vi.fn(async () => ({ ...review(), findings: [] })),
@@ -242,11 +244,12 @@ export function fakeClient() {
       answer: vi.fn(async () => review().findings[0]!),
     },
     runs: {
-      list: vi.fn(async (): Promise<Run[]> => []),
+      list: vi.fn(async (_params?: { status?: string }): Promise<Run[]> => []),
       get: vi.fn(async (id: string) => run({ id })),
       claim: vi.fn(async (): Promise<Run | null> => null),
       update: vi.fn(async (id: string, _input: unknown) => run({ id })),
       heartbeat: vi.fn(async (id: string) => run({ id, lastHeartbeatAt: now })),
+      interrupt: vi.fn(async (id: string, reason: string) => run({ id, status: "interrupted", error: reason })),
       addMessage: vi.fn(async (runId: string, input: { text: string }) =>
         message({ author: "agent", runId, text: input.text }),
       ),
@@ -278,6 +281,7 @@ export function fakeClient() {
     issues: {
       upsert: vi.fn(async (issues: UpsertIssue[]): Promise<Issue[]> => issues.map((i) => ({ ...i, syncedAt: now }))),
       cursor: vi.fn(async (): Promise<IssueCursor> => ({ at: null, keys: [] })),
+      synced: vi.fn(async (): Promise<IssueSyncStatus> => ({ lastSyncAt: now })),
     },
     extractions: {
       record: vi.fn(async (_input: unknown) => extraction()),
@@ -324,7 +328,7 @@ export function fakeClient() {
     },
     wakeups: {
       pending: vi.fn(async (): Promise<Wakeup[]> => []),
-      ack: vi.fn(async () => ({ ...wakeup() })),
+      ack: vi.fn(async (_id: string, _input?: { delivered?: boolean }) => ({ ...wakeup() })),
     },
   };
   return { fake, client: fake as unknown as Client };

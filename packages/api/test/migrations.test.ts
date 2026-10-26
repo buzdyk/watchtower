@@ -668,4 +668,18 @@ describe("migrations", () => {
       expect.objectContaining({ reason: "chat-reply", runId: next.id, refId: "m1" }),
     ]);
   });
+
+  it("block a second active run of an issue that has an interrupted run", () => {
+    const client = new Database(":memory:");
+    client.pragma("foreign_keys = ON");
+    migrate(client, migrationsFolder);
+    const at = "2026-01-01T00:00:00.000Z";
+    client.prepare(`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ?), ('w2', 'WT-1', ?)`).run(at, at);
+    const addRun = client.prepare(
+      `INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at)
+       VALUES (?, ?, 'WT-1', 'implementation', '', ?, ?, ?)`,
+    );
+    addRun.run("run1", "w1", "interrupted", at, at);
+    expect(() => addRun.run("run2", "w2", "running", at, at)).toThrow(/UNIQUE/);
+  });
 });

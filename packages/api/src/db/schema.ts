@@ -162,10 +162,10 @@ export const runs = sqliteTable(
   (t) => [
     index("runs_status_idx").on(t.status),
     index("runs_watch_idx").on(t.watchId),
-    // At most one queued, running or waiting run for an issue.
+    // At most one queued, running, waiting or interrupted run for an issue.
     uniqueIndex("runs_active_issue_unique")
       .on(t.issue)
-      .where(sql`${t.status} in ('queued', 'running', 'waiting')`),
+      .where(sql`${t.status} in ('queued', 'running', 'waiting', 'interrupted')`),
   ],
 );
 
@@ -260,6 +260,12 @@ export const suggestions = sqliteTable(
 export const issueSync = sqliteTable("issue_sync", {
   id: integer("id").primaryKey(),
   firstSyncAt: text("first_sync_at").notNull(),
+});
+
+// One row: when the last issue sync ended with no error. No row before the first such sync.
+export const issueSyncStatus = sqliteTable("issue_sync_status", {
+  id: integer("id").primaryKey(),
+  lastSyncAt: text("last_sync_at").notNull(),
 });
 
 // One sighting for each issue at most. A decided sighting stays, so the issue does not come back.

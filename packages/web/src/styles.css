@@ -198,8 +198,11 @@ a {
     font-size: 1.1rem;
   }
 
+  /* A grid item grows to the width of its content. With no minimum width, a wide table or code block
+     in a message does not make the page scroll to the side between 768px and the full width. */
   .content {
     width: 100%;
+    min-width: 0;
     padding: var(--space-6) var(--space-5);
   }
 }
@@ -324,6 +327,12 @@ a {
   color: var(--danger);
 }
 
+.last-sync {
+  margin: 0 0 var(--space-4);
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
 .state.state-error {
   margin-bottom: var(--space-4);
   background: var(--danger-soft);
@@ -434,6 +443,7 @@ a {
 }
 
 .badge-waiting,
+.badge-interrupted,
 .badge-queued {
   color: var(--warn-text);
   background: var(--warn-soft);
@@ -544,11 +554,46 @@ button.primary:disabled {
   margin: 0;
 }
 
+.adr {
+  overflow-wrap: anywhere;
+}
+
+.adr-none {
+  color: var(--muted);
+}
+
+.adr-form .actions {
+  margin-top: var(--space-2);
+}
+
+.adr-form .state-error {
+  margin: var(--space-2) 0 0;
+}
+
 /* Runs */
 
-.run-form,
-.run-intro {
+.run-form {
   margin-bottom: var(--space-5);
+}
+
+.run-intro {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  margin-bottom: var(--space-5);
+}
+
+.run-intro > .card,
+.run-intro > ul {
+  width: 100%;
+}
+
+.watch-header {
+  margin-bottom: var(--space-5);
+}
+
+.watch-header h1 {
+  margin-bottom: var(--space-2);
 }
 
 .field {
@@ -631,9 +676,14 @@ button.link-button:hover {
   margin: var(--space-3) 0 0;
 }
 
-.run-error {
+.run-error,
+.run-reason {
   margin: var(--space-2) 0 0;
   white-space: pre-wrap;
+}
+
+.run-reason {
+  color: var(--muted);
 }
 
 .run-links {
@@ -651,6 +701,100 @@ button.link-button:hover {
 
 .message-user {
   border-color: var(--accent);
+}
+
+/* An agent message is Markdown. Its blocks have a gap between them and none at the edges of the card. */
+.message-markdown :is(p, ul, ol, pre, blockquote, .markdown-table) {
+  margin: 0 0 var(--space-3);
+}
+
+.message-markdown :is(ul, ol) {
+  padding-left: var(--space-5);
+}
+
+/* A heading in a message is smaller than the card title. */
+.message-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.message-markdown blockquote {
+  padding-left: var(--space-3);
+  color: var(--muted);
+  border-left: 3px solid var(--border);
+}
+
+.message-markdown code {
+  padding: 0 var(--space-1);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.875em;
+  background: var(--bg);
+  border-radius: 4px;
+}
+
+/* The first and the last block of a message have no gap at the edge of the card. These rules come
+   after the rule for the gap, which has the same specificity. The footnotes are in a section, so the
+   last block of the last block also has no gap. The last block of a quote has no gap at its border. */
+.message-markdown > :first-child {
+  margin-top: 0;
+}
+
+.message-markdown > :last-child,
+.message-markdown > :last-child > :last-child,
+.message-markdown blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* In a list with blank lines between its items, each item holds paragraphs. The last block of an
+   item has no gap, so the gap between two items is the same as in a list with no blank lines. */
+.message-markdown li > :last-child {
+  margin-bottom: 0;
+}
+
+/* A task list item shows its checkbox and no bullet. */
+.message-markdown .task-list-item {
+  list-style: none;
+}
+
+/* A code block keeps its spaces and scrolls to the side. */
+.message-markdown pre {
+  padding: var(--space-3);
+  overflow-x: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.message-markdown pre code {
+  padding: 0;
+  background: none;
+}
+
+/* A wide table scrolls in its own box, so the page does not scroll to the side at phone width.
+   An item of a grid grows to the width of its content, so the items of the chat get no minimum width. */
+.chat > li,
+.subagent-messages > li {
+  min-width: 0;
+}
+
+.markdown-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.markdown-table table {
+  border-collapse: collapse;
+  overflow-wrap: normal;
+}
+
+.markdown-table :is(th, td) {
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+  border: 1px solid var(--border);
 }
 
 .subagent > summary {

@@ -250,8 +250,19 @@ function issueHeader(issue: LinearIssue): string[] {
   ];
 }
 
-// A question-answered or review-answered wakeup. The runner builds the chat-reply prompt from the message.
-export async function resumePrompt(client: Client, wakeup: Wakeup): Promise<string> {
+// The first message of a resume after the runner stopped before the turn ended.
+export const RESTART_PROMPT =
+  "The runner restarted before your last turn ended. Check the state of the worktree, then continue the work.";
+
+// The run waits for the answer to a question of the agent.
+const QUESTION_OPEN = "Your question to the user is still open. Do not ask it again. Its answer comes in a later turn.";
+
+// A question-answered, review-answered or runner-restarted wakeup. The runner builds the chat-reply prompt
+// from the message. questionOpen: the restart turn is on a run that waits for the answer to a question.
+export async function resumePrompt(client: Client, wakeup: Wakeup, questionOpen = false): Promise<string> {
+  if (wakeup.reason === "runner-restarted") {
+    return [RESTART_PROMPT, ...(questionOpen ? [QUESTION_OPEN] : [])].join("\n");
+  }
   if (wakeup.reason === "question-answered") {
     return questionPrompt(await client.questions.get(wakeup.refId));
   }
@@ -263,9 +274,7 @@ export async function resumePrompt(client: Client, wakeup: Wakeup): Promise<stri
 export function chatReplyPrompt(text: string, questionOpen = false): string {
   return [
     "The user wrote in the chat of the watch. Answer the message. Then stop and wait for the next message.",
-    ...(questionOpen
-      ? ["Your question to the user is still open. Do not ask it again. Its answer comes in a later turn."]
-      : []),
+    ...(questionOpen ? [QUESTION_OPEN] : []),
     "",
     "Message from the user:",
     "",

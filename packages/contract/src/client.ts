@@ -85,6 +85,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       get: (questionId: string) => call("GET", `/questions/${id(questionId)}`, s.Question),
       answer: (questionId: string, input: s.AnswerQuestion) =>
         call("POST", `/questions/${id(questionId)}/answer`, s.Question, input),
+      // Links the ADR of the question, or clears it with null. A new link replaces the old one.
+      update: (questionId: string, input: s.UpdateQuestion) =>
+        call("PATCH", `/questions/${id(questionId)}`, s.Question, input),
     },
     reviews: {
       create: (input: s.CreateReview) => call("POST", "/reviews", s.Review, input),
@@ -105,8 +108,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Newest first.
       list: (params: { issue?: string } = {}) => call("GET", `/watches${query(params)}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
-      // The user ends the watch. 409 while a run of the watch is queued, running or waiting, a question of
-      // one of its runs is open, a message waits for the agent, or an extraction is unfiled.
+      // The user ends the watch. 409 while a run of the watch is queued, running, waiting or interrupted, a
+      // question of one of its runs is open, a message waits for the agent, or an extraction is unfiled.
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
       // The user opens a done watch again. An open watch stays as it is.
       reopen: (watchId: string) => call("POST", `/watches/${id(watchId)}/reopen`, s.Watch),
@@ -148,6 +151,11 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       claim: () => callOrNull("POST", "/runs/claim", s.Run),
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
+      // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
+      // runner-restarted wakeup, or is failed after INTERRUPT_LIMIT of them in a row. 409 when the run is
+      // not running.
+      interrupt: (runId: string, reason: string) =>
+        call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason } satisfies s.InterruptRun),
       // The runner starts the agent of the run, and then beats while the agent works.
       heartbeat: (runId: string) => call("POST", `/runs/${id(runId)}/heartbeat`, s.Run),
       // The text the agent writes in the run. It goes into the chat of the watch of the run.
@@ -158,8 +166,14 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Writes the issues that are new or have a newer updatedAt, and returns the rows it wrote.
       upsert: (issues: s.UpsertIssue[]) => call("PUT", "/issues", z.array(s.Issue), issues),
       list: (params: { status?: string } = {}) => call("GET", `/issues${query(params)}`, z.array(s.Issue)),
+      // One synced issue. The key is an IssueKey: a key that is not valid gives 400. 404 when the store
+      // has no row for the key.
+      get: (key: string) => call("GET", `/issues/${id(key)}`, s.Issue),
       // Only the cursor of the sync, so that the runner does not get every row on each sync.
       cursor: () => call("GET", "/issues/cursor", s.IssueCursor),
+      // Records a sync that ended with no error. The API stamps the time.
+      synced: () => call("POST", "/issues/sync", s.IssueSyncStatus),
+      syncStatus: () => call("GET", "/issues/sync", s.IssueSyncStatus),
     },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.
