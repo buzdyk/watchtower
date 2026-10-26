@@ -182,6 +182,7 @@ describe("start popup", () => {
     await openForm(user);
     expect(promptBox()).toHaveValue("Look into the logs");
     await user.click(screen.getByRole("dialog").parentElement!);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     // The prompt stays when the user goes to another page.
     await user.click(screen.getByRole("link", { name: "Chats" }));
     await openForm(user);
@@ -218,6 +219,24 @@ describe("start popup", () => {
     await openForm(user);
     expect(start()).toBeEnabled();
     expect(promptBox()).toHaveValue("");
+  });
+
+  it("shares the prompt between the mobile menu and the side menu", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient(), "/watches/dev");
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    const menu = screen.getByRole("navigation", { name: "Menu" });
+    await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
+    await user.type(promptBox(), "Look into the logs");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    expect(screen.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
+    await openForm(user);
+    expect(promptBox()).toHaveValue("Look into the logs");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    await user.click(within(screen.getByRole("navigation", { name: "Menu" })).getByRole("button", { name: "Start a watch" }));
+    expect(promptBox()).toHaveValue("Look into the logs");
   });
 
   it("opens from the + of the nav with the focus on the prompt, and closes on Escape with the focus back on the +", async () => {
