@@ -632,9 +632,14 @@ button.link-button:hover {
   margin: var(--space-3) 0 0;
 }
 
-.run-error {
+.run-error,
+.run-reason {
   margin: var(--space-2) 0 0;
   white-space: pre-wrap;
+}
+
+.run-reason {
+  color: var(--muted);
 }
 
 .run-links {
