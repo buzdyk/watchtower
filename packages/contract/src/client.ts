@@ -58,8 +58,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     if (token) headers.authorization = `Bearer ${token}`;
     if (body !== undefined) headers["content-type"] = "application/json";
     const signal = timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs);
-    const timedOut = (err: unknown) =>
-      signal?.aborted && err instanceof Error && err.name === "TimeoutError" ? new ApiTimeoutError(timeoutMs!) : err;
+    // The timeout signal is the only signal of the request, so an aborted signal means that the timeout stopped it.
+    const timedOut = (err: unknown) => (signal?.aborted ? new ApiTimeoutError(timeoutMs!) : err);
     const res = await doFetch(`${base}${path}`, {
       method,
       headers,
@@ -70,8 +70,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     });
     if (res.status === 204) return undefined;
     // The timeout also stops a body that comes too slowly.
-    const json: unknown = await res.json().catch((err: unknown) => {
-      if (signal?.aborted) throw timedOut(signal.reason);
+    const json: unknown = await res.json().catch(() => {
+      if (signal?.aborted) throw new ApiTimeoutError(timeoutMs!);
       return null;
     });
     if (!res.ok) {

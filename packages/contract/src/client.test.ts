@@ -132,6 +132,31 @@ describe("watches.create", () => {
     expect((err as ApiTimeoutError).message).toBe("the API did not answer in 0.02 s");
   });
 
+  it("throws ApiTimeoutError when the fetch stops with an AbortError at the timeout", async () => {
+    // Old Safari stops the fetch with an AbortError, not with the TimeoutError of the signal.
+    const fetch = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("The operation was aborted.", "AbortError")),
+          );
+        }),
+    );
+    const api = createClient({ baseUrl: "http://api", fetch: fetch as unknown as typeof globalThis.fetch });
+    const err = await api.watches.create(input, { timeoutMs: 20 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiTimeoutError);
+    expect((err as ApiTimeoutError).message).toBe("the API did not answer in 0.02 s");
+  });
+
+  it("throws a TimeoutError of the fetch unchanged when the timeout has not stopped the request", async () => {
+    const failure = new DOMException("x", "TimeoutError");
+    const fetch = vi.fn(async () => {
+      throw failure;
+    });
+    const api = createClient({ baseUrl: "http://api", fetch: fetch as unknown as typeof globalThis.fetch });
+    expect(await api.watches.create(input, { timeoutMs: 1000 }).catch((e: unknown) => e)).toBe(failure);
+  });
+
   it("throws ApiRequestError for an error body that is not JSON, also with timeoutMs", async () => {
     const fetch = vi.fn(async () => new Response("<html>Bad gateway</html>", { status: 502 }));
     const api = createClient({ baseUrl: "http://api", fetch: fetch as unknown as typeof globalThis.fetch });
