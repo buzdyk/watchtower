@@ -1230,6 +1230,15 @@ describe("watch header", () => {
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["NS-5 closed", "NS-6 Shipped"]);
   });
 
+  it("shows a blocker with a digit in the team key as text with its status, with no link", async () => {
+    const blockers = [{ key: "AB2-3", status: "In Progress", closedAt: null }];
+    const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12", blockers }) });
+    renderApp(client, "/watches/w1");
+    const list = await screen.findByRole("list", { name: "Blocked by" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["AB2-3 open"]);
+    expect(within(list).queryByRole("link")).not.toBeInTheDocument();
+  });
+
   it("shows no blockers line when the issue has no blocker", async () => {
     const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12" }) });
     renderApp(client, "/watches/w1");
