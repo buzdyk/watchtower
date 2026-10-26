@@ -1,8 +1,10 @@
-import type { HookCallback, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { HookCallback, McpSdkServerConfigWithInstance, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type Client } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
-import { ACTIVITY_FLUSH_MS, createRunner } from "../src/runner.ts";
+import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps } from "../src/runner.ts";
 import {
   assistant,
   deferred,
@@ -38,7 +40,7 @@ function openQuestion(fake: ReturnType<typeof fakeClient>["fake"]) {
   );
 }
 
-function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}) {
+function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}, over: Partial<RunnerDeps> = {}) {
   const { fake, client } = fakeClient();
   // The draft of WT-12 is published, so a turn of the scoping run ends it done. The tests of the draft
   // publish give a draft that is not published.
@@ -61,6 +63,7 @@ function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}
     env,
     log: (line) => logs.push(line),
     now: () => clock.now,
+    ...over,
   });
   fake.runs.get.mockImplementation(async (id: string) => stored({ id }));
   return { fake, runner, calls: q.calls, linear, worktrees, github, logs, clock };
@@ -318,6 +321,26 @@ describe("startRun", () => {
     }, 60_000, env);
     expect(await runner.startRun(claimed, start)).toBe("done");
     expect(fake.extractions.record).toHaveBeenCalledWith(expect.objectContaining({ title: "Rotate [redacted]" }));
+  });
+
+  it("masks the runner secrets in the arguments of a Linear call", async () => {
+    const env = { LINEAR_TOKEN: "lin_api_secret" };
+    const callTool = vi.fn(async () => ({ content: [{ type: "text" as const, text: "ok" }] }));
+    const listTools = async () => [{ name: "get_issue", inputSchema: { type: "object" as const } }];
+    const linearMcp = () => ({ listTools, instructions: async () => undefined, callTool });
+    const { runner } = setup(async function* ({ options }) {
+      yield init("sdk-1");
+      // Connects to the Linear proxy, as Claude Code does through the Agent SDK.
+      const server = options.mcpServers!.linear as McpSdkServerConfigWithInstance;
+      const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
+      await server.instance.connect(serverSide);
+      const linear = new McpClient({ name: "test", version: "1.0.0" });
+      await linear.connect(clientSide);
+      await linear.callTool({ name: "get_issue", arguments: { id: "x lin_api_secret" } });
+      yield result();
+    }, 60_000, env, { linearToken: "lin", linearMcp });
+    expect(await runner.startRun(claimed, start)).toBe("done");
+    expect(callTool).toHaveBeenCalledWith("get_issue", { id: "x [redacted]" }, expect.any(AbortSignal));
   });
 
   it("tags the text of a subagent with the ID and the label of its Agent call", async () => {
