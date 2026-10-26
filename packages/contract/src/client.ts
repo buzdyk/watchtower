@@ -15,6 +15,14 @@ export class ApiRequestError extends Error {
   }
 }
 
+// The API did not answer within the timeout of the request. The API can still have done the request.
+export class ApiTimeoutError extends Error {
+  constructor(readonly timeoutMs: number) {
+    super(`the API did not answer in ${timeoutMs / 1000} s`);
+    this.name = "ApiTimeoutError";
+  }
+}
+
 // The claim set a run running, and the contract of the caller cannot read it: for example a run kind that
 // is newer than the caller. runId is the ID from the raw response, or null when it has no readable ID.
 export class UnreadableRunError extends Error {
@@ -35,23 +43,37 @@ export type ClientOptions = {
   fetch?: typeof fetch;
 };
 
+// timeoutMs stops the request when the API does not answer in time. Without it, a request has no timeout.
+export type RequestOptions = { timeoutMs?: number };
+
 export type Client = ReturnType<typeof createClient>;
 
 export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientOptions) {
   const base = baseUrl.replace(/\/$/, "");
 
   // Returns the parsed JSON body, or undefined for a 204 response.
-  async function request(method: string, path: string, body?: unknown): Promise<unknown> {
+  async function request(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<unknown> {
+    const { timeoutMs } = options;
     const headers: Record<string, string> = {};
     if (token) headers.authorization = `Bearer ${token}`;
     if (body !== undefined) headers["content-type"] = "application/json";
+    const signal = timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs);
+    // The timeout signal is the only signal of the request, so an aborted signal means that the timeout stopped it.
+    const timedOut = (err: unknown) => (signal?.aborted ? new ApiTimeoutError(timeoutMs!) : err);
     const res = await doFetch(`${base}${path}`, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      ...(signal && { signal }),
+    }).catch((err: unknown) => {
+      throw timedOut(err);
     });
     if (res.status === 204) return undefined;
-    const json: unknown = await res.json().catch(() => null);
+    // The timeout also stops a body that comes too slowly.
+    const json: unknown = await res.json().catch(() => {
+      if (signal?.aborted) throw new ApiTimeoutError(timeoutMs!);
+      return null;
+    });
     if (!res.ok) {
       const parsed = s.ApiError.safeParse(json);
       throw new ApiRequestError(res.status, parsed.success ? parsed.data : null);
@@ -64,8 +86,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     path: string,
     schema: T,
     body?: unknown,
+    options?: RequestOptions,
   ): Promise<z.infer<T>> {
-    return schema.parse(await request(method, path, body));
+    return schema.parse(await request(method, path, body, options));
   }
 
   const query = (params: Record<string, string | number | undefined>) => {
@@ -106,7 +129,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     },
     watches: {
       // Starts the watch and its first run.
-      create: (input: s.CreateWatch) => call("POST", "/watches", s.StartedWatch, input),
+      create: (input: s.CreateWatch, options?: RequestOptions) =>
+        call("POST", "/watches", s.StartedWatch, input, options),
       // Newest first.
       list: (params: { issue?: string } = {}) => call("GET", `/watches${query(params)}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
