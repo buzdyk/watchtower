@@ -75,10 +75,15 @@ fi
 if [[ -n "$other" ]]; then
   # Use only a worktree under .worktrees/. The primary checkout, or a worktree of a user in
   # another directory, is not a worktree for a feature or a run. Compare the real paths, with the
-  # slash, so that .worktreesfoo/ is not .worktrees/.
+  # slash, so that .worktreesfoo/ is not .worktrees/. When .worktrees is a symlink, git records
+  # the path in the target of the symlink.
   other_real=$(cd "$other" && pwd -P)
-  root_real=$(pwd -P)
-  [[ "$other_real/" == "$root_real/.worktrees/"?* ]] ||
+  if [[ -d .worktrees ]]; then
+    worktrees_real=$(cd .worktrees && pwd -P)
+  else
+    worktrees_real="$(pwd -P)/.worktrees"
+  fi
+  [[ "$other_real/" == "$worktrees_real/"?* ]] ||
     fail "the branch $BRANCH is checked out in $other, which is not a worktree under .worktrees/. Check out another branch there, then run make worktree again."
   echo "The branch $BRANCH is checked out in $other: the script uses that worktree, no change."
   echo "WORKTREE=$other"
@@ -129,8 +134,13 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
     if [[ "$local_tip" == "$remote_tip" ]] || git merge-base --is-ancestor "$remote_tip" "$local_tip"; then
       :
     elif git merge-base --is-ancestor "$local_tip" "$remote_tip"; then
-      git -C "$WT" merge --ff-only --quiet "refs/remotes/origin/$BRANCH"
-      echo "    fast-forwarded $BRANCH to origin/$BRANCH"
+      # git can refuse the fast-forward, e.g. for an untracked file in the way, a signature
+      # check or a hook. The refusal changes nothing, and the local branch is a valid start.
+      if git -C "$WT" merge --ff-only --quiet "refs/remotes/origin/$BRANCH"; then
+        echo "    fast-forwarded $BRANCH to origin/$BRANCH"
+      else
+        echo "WARN: the fast-forward of $BRANCH to origin/$BRANCH failed; the worktree uses the local branch." >&2
+      fi
     else
       echo "WARN: $BRANCH and origin/$BRANCH have diverged; the worktree uses the local branch." >&2
     fi

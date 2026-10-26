@@ -105,6 +105,28 @@ out=$(mw NAME=split 2>&1); rc=$?
 check "a local branch that has diverged: a warning, and the local commits" \
   '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/split" rev-parse HEAD)" = "$split_tip" ] && [[ $out == *"WARN: split and origin/split have diverged"* ]]'
 
+# A local branch behind origin/<branch>, and git refuses the fast-forward: a post-checkout
+# hook puts an untracked file where the origin commit adds a file. A warning, and the local
+# branch, with no change to the files.
+git -C "$repo" branch blocked main
+git -C "$repo" push -q origin blocked 2>/dev/null
+git -C "$tmp/up" fetch -q origin
+git -C "$tmp/up" checkout -q -B blocked origin/blocked
+echo origin >"$tmp/up/blocked.txt"
+git -C "$tmp/up" add blocked.txt
+git -C "$tmp/up" commit -qm "blocked on origin"
+git -C "$tmp/up" push -q origin blocked 2>/dev/null
+blocked_tip=$(git -C "$repo" rev-parse blocked)
+mkdir -p "$tmp/hooks"
+printf '#!/bin/sh
+echo local >blocked.txt
+' >"$tmp/hooks/post-checkout"
+chmod +x "$tmp/hooks/post-checkout"
+out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$tmp/hooks" mw NAME=blocked 2>&1); rc=$?
+wb="$repo/.worktrees/blocked"
+check "a fast-forward that git refuses: exit 0, a warning, the local branch, no change to the files" \
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of blocked to origin/blocked failed"* ]] && [ "$(git -C "$wb" rev-parse HEAD)" = "$blocked_tip" ] && [ "$(git -C "$repo" rev-parse blocked)" = "$blocked_tip" ] && [ -z "$(git -C "$wb" status --porcelain --untracked-files=no)" ] && [ "$(cat "$wb/blocked.txt")" = local ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$wb" ]'
+
 # A local branch ahead of origin/<branch>: no change, no warning.
 git -C "$repo" worktree add -q --no-track -b behind-ahead "$tmp/scratch" origin/behind
 git -C "$tmp/scratch" push -q origin behind-ahead 2>/dev/null
@@ -138,9 +160,22 @@ check "a branch in .worktreesfoo/: exit 1, no WORKTREE=, no new worktree" \
   '[ $rc -ne 0 ] && [[ $out != *WORKTREE=* ]] && [ ! -e "$repo/.worktrees/wt-11" ]'
 git -C "$repo" worktree remove --force "$tmp/outside"
 git -C "$repo" worktree remove --force "$repo/.worktreesfoo"
-# Many worktrees: git worktree list writes more than one pipe buffer, and the match (the
-# primary checkout) is the first entry. The search reads all of the list, so git does not
-# get SIGPIPE (exit 141).
+# .worktrees is a symlink: git records the worktree path in the target of the symlink. A
+# branch in a worktree there is a branch under .worktrees/. A clone of its own, so that the
+# symlink does not change the checks after this one.
+git clone -q "$tmp/origin.git" "$tmp/linked" 2>/dev/null
+mkdir "$tmp/linked-target"
+ln -s "$tmp/linked-target" "$tmp/linked/.worktrees"
+git -C "$tmp/linked" worktree add -q -b in-link "$tmp/linked/.worktrees/in-link" main
+out=$(cd "$tmp/linked" && NAME=wt-14 BRANCH=in-link make --no-print-directory worktree 2>&1); rc=$?
+check "a branch in a worktree under a symlinked .worktrees/: exit 0, WORKTREE=<that path>" \
+  '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$tmp/linked-target/in-link" ] && [ ! -e "$tmp/linked/.worktrees/wt-14" ]'
+out=$(cd "$tmp/linked" && NAME=wt-15 BRANCH=main make --no-print-directory worktree 2>&1); rc=$?
+check "a symlinked .worktrees/: a branch in the primary checkout is refused" \
+  '[ $rc -ne 0 ] && [[ $out == *"checked out in $tmp/linked,"* ]] && [[ $out != *WORKTREE=* ]] && [ ! -e "$tmp/linked/.worktrees/wt-15" ]'
+# Many worktrees, and the match (the primary checkout) is the first entry. git worktree list
+# writes more than awk reads before its match. An early exit of awk stops git with SIGPIPE
+# (exit 141). The search reads all of the list.
 pad=$(printf 'p%.0s' {1..150})
 for i in $(seq 1 60); do
   git -C "$repo" worktree add -q --detach --no-checkout "$tmp/many/$pad-$i" main
