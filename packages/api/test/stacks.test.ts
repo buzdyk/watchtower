@@ -1,0 +1,171 @@
+import { describe, expect, it, vi } from "vitest";
+import type { Client, PutRunStack } from "@watchtower/contract";
+import { setup, startRun } from "./helpers.ts";
+
+const report = (over: Partial<PutRunStack> = {}): PutRunStack => ({
+  project: "watchtower-wt-157",
+  services: [
+    { name: "api", state: "running", health: "healthy" },
+    { name: "web", state: "exited", health: null },
+  ],
+  worktreeRunnerPid: null,
+  error: null,
+  ...over,
+});
+
+// A run on the issue with a worktree, as the runner sets it when it claims the run.
+async function worktreeRun(client: Client, issue = "WT-1") {
+  const run = await startRun(client, issue);
+  return client.runs.update(run.id, { status: "running", worktree: `/repo/.worktrees/${issue.toLowerCase()}` });
+}
+
+// Ends the run and marks its watch done.
+async function endWatch(client: Client, run: { id: string; watchId: string }) {
+  await client.runs.update(run.id, { status: "done" });
+  await client.watches.done(run.watchId);
+}
+
+describe("run stacks", () => {
+  it("stores a report for a run with a worktree, with the time of the api", async () => {
+    const { call, client } = setup();
+    const run = await worktreeRun(client);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-26T10:00:00.000Z"));
+    try {
+      const { status, body } = await call("PUT", `/runs/${run.id}/stack`, report());
+      expect(status).toBe(200);
+      expect(body.stack).toEqual({ ...report(), reportedAt: "2026-10-26T10:00:00.000Z" });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await client.runs.get(run.id)).stack).toEqual({ ...report(), reportedAt: expect.any(String) });
+  });
+
+  it("replaces the last report of the run", async () => {
+    const { client } = setup();
+    const run = await worktreeRun(client);
+    await client.runs.putStack(run.id, report());
+    const error = "docker compose ps failed: cannot connect to the Docker daemon";
+    await client.runs.putStack(run.id, report({ services: null, error, worktreeRunnerPid: 4321 }));
+    const { stack } = await client.runs.get(run.id);
+    expect(stack).toMatchObject({ services: null, error, worktreeRunnerPid: 4321 });
+  });
+
+  it("stores an empty service list: the project has no container", async () => {
+    const { client } = setup();
+    const run = await worktreeRun(client);
+    const { stack } = await client.runs.putStack(run.id, report({ services: [] }));
+    expect(stack).toMatchObject({ services: [], error: null });
+  });
+
+  it("returns 404 when the run does not exist", async () => {
+    const { call } = setup();
+    const { status, body } = await call("PUT", "/runs/00000000-0000-4000-8000-000000000000/stack", report());
+    expect(status).toBe(404);
+    expect(body).toEqual({ error: "run not found" });
+  });
+
+  it("returns 409 for a run without a worktree, and stores nothing", async () => {
+    const { call, client } = setup();
+    const run = await startRun(client, "WT-1");
+    const { status, body } = await call("PUT", `/runs/${run.id}/stack`, report());
+    expect(status).toBe(409);
+    expect(body).toEqual({ error: "the run has no worktree" });
+    expect((await client.runs.get(run.id)).stack).toBeNull();
+  });
+
+  it.each([
+    ["both null", { services: null, error: null }],
+    ["both set", { error: "it failed" }],
+  ])("returns 400 when services and error are %s", async (_, over) => {
+    const { call, client } = setup();
+    const run = await worktreeRun(client);
+    const { status } = await call("PUT", `/runs/${run.id}/stack`, report(over));
+    expect(status).toBe(400);
+    expect((await client.runs.get(run.id)).stack).toBeNull();
+  });
+
+  it.each([
+    ["the report", { ...report(), action: "stop" }],
+    ["a service", { ...report(), services: [{ name: "api", state: "running", health: null, action: "stop" }] }],
+  ])("returns 400 for a field that the schema does not have, in %s", async (_, body) => {
+    const { call, client } = setup();
+    const run = await worktreeRun(client);
+    const res = await call("PUT", `/runs/${run.id}/stack`, body);
+    expect(res.status).toBe(400);
+    expect((await client.runs.get(run.id)).stack).toBeNull();
+  });
+
+  it("serves the stack with each read of a run, a watch and the In progress list", async () => {
+    const { client } = setup();
+    const run = await worktreeRun(client);
+    const other = await worktreeRun(client, "WT-2");
+    const { stack } = await client.runs.putStack(run.id, report());
+    expect(stack).not.toBeNull();
+
+    expect((await client.runs.get(run.id)).stack).toEqual(stack);
+    expect((await client.runs.list()).map((r) => [r.id, r.stack])).toEqual([
+      [other.id, null],
+      [run.id, stack],
+    ]);
+    expect((await client.runs.heartbeat(run.id)).stack).toEqual(stack);
+    expect((await client.runs.update(run.id, { branch: "wt-1" })).stack).toEqual(stack);
+    expect((await client.watches.get(run.watchId)).runs[0]!.stack).toEqual(stack);
+    const list = await client.inProgress.list();
+    expect(list.find((w) => w.id === run.watchId)!.latestRun!.stack).toEqual(stack);
+    expect(list.find((w) => w.id === other.watchId)!.latestRun!.stack).toBeNull();
+  });
+
+  it("lists the runs of done watches whose last report has a running service, newest report first", async () => {
+    const { client } = setup();
+    const older = await worktreeRun(client, "WT-1");
+    const newer = await worktreeRun(client, "WT-2");
+    await client.runs.putStack(older.id, report());
+    await new Promise((r) => setTimeout(r, 5));
+    await client.runs.putStack(newer.id, report());
+    await endWatch(client, older);
+    await endWatch(client, newer);
+
+    const stacks = await client.runs.stacks();
+    expect(stacks.map((r) => r.id)).toEqual([newer.id, older.id]);
+    expect(stacks[0]!.stack).toMatchObject({ project: "watchtower-wt-157" });
+  });
+
+  it("leaves out a run of a watch in progress, a run with no report, and a run with no running service", async () => {
+    const { client } = setup();
+    const open = await worktreeRun(client, "WT-1");
+    await client.runs.putStack(open.id, report());
+
+    const unreported = await worktreeRun(client, "WT-2");
+    await endWatch(client, unreported);
+
+    const exited = await worktreeRun(client, "WT-3");
+    await client.runs.putStack(exited.id, report({ services: [{ name: "api", state: "exited", health: null }] }));
+    await endWatch(client, exited);
+
+    const empty = await worktreeRun(client, "WT-4");
+    await client.runs.putStack(empty.id, report({ services: [] }));
+    await endWatch(client, empty);
+
+    const failed = await worktreeRun(client, "WT-5");
+    await client.runs.putStack(failed.id, report({ services: null, error: "docker compose ps failed" }));
+    await endWatch(client, failed);
+
+    // The last report counts: a stack that went down leaves the list.
+    const down = await worktreeRun(client, "WT-6");
+    await client.runs.putStack(down.id, report());
+    await endWatch(client, down);
+    expect((await client.runs.stacks()).map((r) => r.id)).toEqual([down.id]);
+    await client.runs.putStack(down.id, report({ services: [] }));
+
+    expect(await client.runs.stacks()).toEqual([]);
+  });
+
+  it("has no route that takes a project name or acts on a stack", async () => {
+    const { call, client } = setup();
+    const run = await worktreeRun(client);
+    expect((await call("GET", "/runs/stacks/watchtower-wt-157")).status).toBe(404);
+    expect((await call("POST", `/runs/${run.id}/stack`, report())).status).toBe(404);
+    expect((await call("DELETE", `/runs/${run.id}/stack`)).status).toBe(404);
+  });
+});
