@@ -213,7 +213,6 @@ function WatchChat({ watchId }: { watchId: string }) {
           questionLink={(questionId) => `#${id}-question-${questionId}`}
           onShowQuestion={showQuestion}
           extractions={extractions.data ?? null}
-          extractionsFailed={Boolean(extractions.error)}
           extractionsTab={`#${id}-extractions`}
           onShowExtractions={() => selectTab("extractions")}
           onChange={changeWatch}
@@ -421,10 +420,8 @@ type MarkDoneProps = {
   openQuestion: string | null;
   questionLink: (questionId: string) => string;
   onShowQuestion: (questionId: string) => void;
-  // Null until the extractions load.
+  // Null until a load gives the extractions: while the first load is in flight, and after failed loads.
   extractions: Extraction[] | null;
-  // True when the extractions did not load.
-  extractionsFailed: boolean;
   extractionsTab: string;
   onShowExtractions: () => void;
   onChange: (watch: Watch) => void;
@@ -437,19 +434,16 @@ const plural = (count: number, one: string, more: string) => `${count} ${count =
 const list = (items: string[]) =>
   items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
-// The user ends the watch. The button is disabled while a run of the watch is queued, running or waiting, while
-// a question is open, while a message waits for the agent, while an extraction is unfiled, and until the
-// extractions load. One line next to the button tells why, with a link to the open question or to the
-// Extractions tab.
-// Mark done asks the user to confirm. A done watch shows when it was done, and Resume, which opens the
-// watch again for more work.
+// The user ends the watch after a confirm. The button is disabled while a run is active, a question is open, a
+// message waits for the agent or an extraction is unfiled, and until the extractions load. One line next to the
+// button tells why, with links to the open question and the Extractions tab. A done watch shows when it was
+// done, and Resume, which opens the watch again.
 function MarkDone({
   watch,
   openQuestion,
   questionLink,
   onShowQuestion,
   extractions,
-  extractionsFailed,
   extractionsTab,
   onShowExtractions,
   onChange,
@@ -474,7 +468,6 @@ function MarkDone({
   // start a run of that kind.
   const latest = watch.runs.at(-1);
   const again = watch.messageWaits && watch.latestRunUnstarted && !running ? startKind(latest) : null;
-  const loadFailed = extractions === null && extractionsFailed;
   // An unfiled extraction waits for the user, or for the runner when the user filed it.
   const toFile = extractions?.filter((e) => e.status === "unfiled" && !e.filing).length ?? 0;
   const filing = extractions?.filter((e) => e.status === "unfiled" && e.filing).length ?? 0;
@@ -482,7 +475,7 @@ function MarkDone({
     running && "run",
     openQuestion && "question",
     watch.messageWaits && "message",
-    loadFailed && "load",
+    extractions === null && "load",
     (toFile > 0 || filing > 0) && "extractions",
   ].filter((r): r is string => Boolean(r));
   const blocked = reasons.length > 0;
@@ -491,12 +484,12 @@ function MarkDone({
     running && "a run to end",
     openQuestion && "an answer to the open question",
     watch.messageWaits && (watch.latestRunUnstarted ? "a new run to read the message" : "the reply to the message"),
-    loadFailed && "the extractions to load",
+    extractions === null && "the extractions to load",
     toFile > 0 && `${plural(toFile, "unfiled extraction", "unfiled extractions")} to be filed or dropped`,
     filing > 0 && `the runner to file ${plural(filing, "extraction", "extractions")}`,
   ].filter((w): w is string => Boolean(w));
   const cannotStart = watch.messageWaits && watch.latestRunUnstarted && !running && !again && Boolean(latest?.kind);
-  const disabled = sending || blocked || extractions === null;
+  const disabled = sending || blocked;
   // The reasons change when a run ends or an extraction is filed. The error of the last Mark done is
   // then old, so it goes away.
   const reasonKey = `${reasons.join(" ")}|${toFile}|${filing}`;
@@ -589,9 +582,12 @@ function MarkDone({
   return (
     <div className="watch-end">
       {blocked && (
-        <p ref={reasonsLine} id={`${id}-reasons`} className="watch-blocked" tabIndex={-1}>
-          Mark done waits for {list(waits)}.
-          {cannotStart && ` This page cannot start a ${latest?.kind} run again.`}
+        <p ref={reasonsLine} className="watch-blocked" tabIndex={-1}>
+          {/* The description of the button. The links stay out of it. */}
+          <span id={`${id}-reasons`}>
+            Mark done waits for {list(waits)}.
+            {cannotStart && ` This page cannot start a ${latest?.kind} run again.`}
+          </span>
           {openQuestion && (
             <>
               {" "}
@@ -718,7 +714,7 @@ function LoadState({ state: { data, error, loading } }: { state: Pick<Polled<unk
 }
 
 type ChatLogProps = {
-  // The prefix of the IDs of the open questions, so that the Mark done line links to them.
+  // The prefix of the element IDs of the open questions, for links to them.
   idPrefix: string;
   entries: Entry[];
   facts: PickFacts | null;

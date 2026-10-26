@@ -1070,6 +1070,9 @@ describe("mark a watch done", () => {
   // The done line by its visible text. The badge splits the text into more than one element.
   const findDoneLine = () =>
     screen.findByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""));
+  // The line of the reasons, which gets the focus. Its sentence and its links are more than one element.
+  const reasonsLine = () =>
+    screen.getByText((_, el) => el?.tagName === "P" && /^Mark done waits for /.test(el.textContent ?? ""));
 
   function page(more: Parameters<typeof fakeClient>[0] = {}) {
     const client = fakeClient({ getWatch: async () => withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })), ...more });
@@ -1126,9 +1129,8 @@ describe("mark a watch done", () => {
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
     expect(markDone()).toBeDisabled();
-    expect(
-      screen.getByText("Mark done waits for a run to end."),
-    ).toHaveFocus();
+    expect(reasonsLine()).toHaveTextContent(/^Mark done waits for a run to end\.$/);
+    expect(reasonsLine()).toHaveFocus();
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
@@ -1143,9 +1145,8 @@ describe("mark a watch done", () => {
     runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }), run({ id: "r2", status: "queued" })];
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(markDone()).toBeDisabled();
-    expect(
-      screen.getByText("Mark done waits for a run to end."),
-    ).toHaveFocus();
+    expect(reasonsLine()).toHaveTextContent(/^Mark done waits for a run to end\.$/);
+    expect(reasonsLine()).toHaveFocus();
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
@@ -1210,7 +1211,7 @@ describe("mark a watch done", () => {
     });
     const line =
       "Mark done waits for a run to end, an answer to the open question, the reply to the message and " +
-      "1 unfiled extraction to be filed or dropped. Open the question Open the Extractions tab";
+      "1 unfiled extraction to be filed or dropped.";
     await waitFor(() => expect(markDone()).toHaveAccessibleDescription(line));
     expect(screen.getAllByText(/^Mark done waits for/)).toHaveLength(1);
 
@@ -1244,7 +1245,7 @@ describe("mark a watch done", () => {
           answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
         }),
     });
-    const reason = "Mark done waits for an answer to the open question. Open the question";
+    const reason = "Mark done waits for an answer to the open question.";
     await waitFor(() => expect(markDone()).toHaveAccessibleDescription(reason));
     expect(markDone()).toBeDisabled();
 
@@ -1377,7 +1378,7 @@ describe("mark a watch done", () => {
     button.focus();
     await user.keyboard("{Enter}");
     await waitFor(() =>
-      expect(screen.getByText(/^Mark done waits for a run to end/)).toHaveFocus(),
+      expect(reasonsLine()).toHaveFocus(),
     );
   });
 
@@ -1428,7 +1429,7 @@ describe("mark a watch done", () => {
     const link = await screen.findByRole("link", { name: "Open the Extractions tab" });
     expect(markDone()).toBeDisabled();
     expect(markDone()).toHaveAccessibleDescription(
-      "Mark done waits for 2 unfiled extractions to be filed or dropped. Open the Extractions tab",
+      "Mark done waits for 2 unfiled extractions to be filed or dropped.",
     );
     await user.click(link);
     expect(screen.getByRole("tab", { name: /^Extractions/ })).toHaveAttribute("aria-selected", "true");
@@ -1441,7 +1442,7 @@ describe("mark a watch done", () => {
     await screen.findByRole("link", { name: "Open the Extractions tab" });
     expect(markDone()).toBeDisabled();
     expect(markDone()).toHaveAccessibleDescription(
-      "Mark done waits for the runner to file 1 extraction. Open the Extractions tab",
+      "Mark done waits for the runner to file 1 extraction.",
     );
   });
 
@@ -1449,8 +1450,7 @@ describe("mark a watch done", () => {
     page({ extractions: async () => [extraction({ id: "e1" }), extraction({ id: "e2", filing: true })] });
     await screen.findByRole("link", { name: "Open the Extractions tab" });
     expect(markDone()).toHaveAccessibleDescription(
-      "Mark done waits for 1 unfiled extraction to be filed or dropped and the runner to file 1 extraction. " +
-        "Open the Extractions tab",
+      "Mark done waits for 1 unfiled extraction to be filed or dropped and the runner to file 1 extraction.",
     );
   });
 
@@ -1467,9 +1467,12 @@ describe("mark a watch done", () => {
     expect(screen.queryByRole("link", { name: "Open the Extractions tab" })).not.toBeInTheDocument();
   });
 
-  it("disables the button until the extractions load", async () => {
+  it("disables the button and tells why while the extractions load", async () => {
     page({ extractions: () => new Promise(() => {}) });
-    expect(await screen.findByRole("button", { name: /^Mark done/ })).toBeDisabled();
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription("Mark done waits for the extractions to load."),
+    );
+    expect(markDone()).toBeDisabled();
   });
 
   it("disables the button and tells why when the extractions do not load", async () => {
@@ -1493,7 +1496,7 @@ describe("mark a watch done", () => {
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(markDone()).toBeDisabled();
     expect(markDone()).toHaveAccessibleDescription(
-      "Mark done waits for an answer to the open question. Open the question",
+      "Mark done waits for an answer to the open question.",
     );
     expect(card()).toBeInTheDocument();
     expect(screen.queryByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""))).toBeNull();
@@ -1558,7 +1561,6 @@ describe("hand off", () => {
     await user.click(handOff());
     expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "handoff" });
     await waitFor(() => expect(handOff()).toBeDisabled());
-    // The handoff run is the latest run, and the run before it is an earlier run.
     expect(screen.getByRole("article", { name: "WT-12 handoff" })).toBeVisible();
     expect(screen.getByRole("button", { name: "1 earlier run" })).toBeInTheDocument();
   });
