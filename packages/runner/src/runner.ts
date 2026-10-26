@@ -818,8 +818,10 @@ export function createRunner({
     lastCheckoutAt = now();
     const port = checkout;
     updating = fetching
-      .then(() => port.update())
+      // stop() can come while the update waits for a fetch. The update does not start then.
+      .then(() => (checkoutStopped ? undefined : port.update()))
       .then((result) => {
+        if (!result) return;
         const line =
           result.status === "updated"
             ? `checkout: fast-forwarded ${worktrees.root} from ${result.from.slice(0, 7)} to ${result.to.slice(0, 7)}`
@@ -863,6 +865,11 @@ export function createRunner({
     const baseSha = await github.head({ cwd: root, ref: `origin/${prBase}` });
     if (!baseSha) throw new Error(`origin/${prBase} does not exist.`);
     const watches = await client.inProgress.list();
+    // An issue that left the list loses its entries, so that the maps do not grow.
+    const issues = new Set(watches.map((w) => w.issue));
+    for (const map of [mergeErrors, mergeBranches, noOpenPr]) {
+      for (const issue of map.keys()) if (!issues.has(issue)) map.delete(issue);
+    }
     let merging = watches.filter((w) => w.latestRun?.kind === "merge" && ACTIVE.includes(w.latestRun.status)).length;
     // Oldest first: the inProgress list is newest first.
     for (const w of [...watches].reverse()) {
@@ -890,11 +897,11 @@ export function createRunner({
     const head = await github.head({ cwd: root, ref: `origin/${branch}` });
     if (!head) return false;
     if ((await github.behind({ cwd: root, branch, base: prBase })) === 0) return false;
-    const { runs } = await client.watches.get(w.id);
-    if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
     // The fetch does not prune, so the branch of a merged or closed PR stays on origin.
     const commits = `${head} ${baseSha}`;
     if (noOpenPr.get(issue) === commits) return false;
+    const { runs } = await client.watches.get(w.id);
+    if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
     if (!(await github.findOpenPr({ cwd: root, branch }))) {
       noOpenPr.set(issue, commits);
       return false;

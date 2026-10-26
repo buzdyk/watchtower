@@ -1199,6 +1199,19 @@ describe("merge runs that the runner queues", () => {
     expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(checkout.update.mock.invocationCallOrder[0]!);
   });
 
+  it("do not update the checkout after stop when the update waits for a fetch", async () => {
+    const pending = deferred();
+    const checkout = { update: vi.fn(async () => ({ status: "current" as const })) };
+    const { runner, github } = behind([watchRow()], { checkout });
+    github.fetch.mockImplementationOnce(() => pending.promise);
+    void runner.queueMerges();
+    void runner.updateCheckout(true);
+    const stopping = runner.stop();
+    pending.resolve();
+    await stopping;
+    expect(checkout.update).not.toHaveBeenCalled();
+  });
+
   it("ask GitHub for the open PR of a branch only once while the commits of the branch and of main stay", async () => {
     const { runner, github, later } = behind([watchRow()]);
     github.findOpenPr.mockResolvedValue(null);
@@ -1217,6 +1230,31 @@ describe("merge runs that the runner queues", () => {
     later();
     await runner.queueMerges();
     expect(github.findOpenPr).toHaveBeenCalledTimes(3);
+  });
+
+  it("ask the API for the runs of a watch only once while its branch has no open PR and the commits stay", async () => {
+    const { fake, runner, github, later } = behind([watchRow()]);
+    github.findOpenPr.mockResolvedValue(null);
+    await runner.queueMerges();
+    expect(fake.watches.get).toHaveBeenCalledTimes(1);
+    later();
+    await runner.queueMerges();
+    expect(fake.watches.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("forget an issue that leaves the In progress list, and ask GitHub again when it comes back", async () => {
+    const { fake, runner, github, later } = behind([watchRow()]);
+    github.findOpenPr.mockResolvedValue(null);
+    await runner.queueMerges();
+    expect(github.findOpenPr).toHaveBeenCalledTimes(1);
+    fake.inProgress.list.mockResolvedValue([]);
+    later();
+    await runner.queueMerges();
+    // The issue comes back with the same commits of its branch and of main.
+    fake.inProgress.list.mockResolvedValue([watchRow()]);
+    later();
+    await runner.queueMerges();
+    expect(github.findOpenPr).toHaveBeenCalledTimes(2);
   });
 
   it("take the branch of an issue from Linear only once", async () => {
