@@ -2,6 +2,8 @@
 
 [ADR 0012](0012-handoff-runs-and-chats-get-the-github-token.md) gives `GH_TOKEN` to the session of a chat. `SECRETS` still masks it.
 
+[ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md) fast-forwards the primary checkout when it has no changes to tracked files. A new chat can start on a newer `main`.
+
 Status: accepted
 Date: 2026-10-25
 

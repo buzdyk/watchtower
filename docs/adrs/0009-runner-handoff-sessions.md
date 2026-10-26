@@ -2,6 +2,8 @@
 
 [ADR 0012](0012-handoff-runs-and-chats-get-the-github-token.md) gives `GH_TOKEN` to the session of a handoff run, which this ADR rejected. The push gate and the runner tools stay.
 
+[ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md) gives `push_branch` to the merge runs.
+
 Status: accepted
 Date: 2026-10-25
 
