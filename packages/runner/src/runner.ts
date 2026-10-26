@@ -8,17 +8,21 @@ import {
 import {
   ApiRequestError,
   type Client,
+  type DiskSpace,
   type EpicMember,
   type InProgressWatch,
   type MessageSubagent,
   type Question,
+  type ReportDisk,
   type Run,
   RunKind,
+  SCOPED_STATUS,
   UnreadableRunError,
   type Wakeup,
 } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, toReport } from "./checkout.ts";
+import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
 import { createHints } from "./hints.ts";
@@ -78,6 +82,15 @@ export type RunnerDeps = {
   checkout?: CheckoutPort;
   // The least time between two updates of the primary checkout. A run that starts there updates it first.
   checkoutMs?: number;
+  // Reads the free space of the disks before each claim, and before a poll resumes a run. Below its
+  // limit, the runner claims no run and resumes no run. Without it, the runner does not check the disks.
+  disk?: DiskPort;
+  // The most time between two reports of the disks to the API. A change of the low disks or of the read
+  // errors reports at once.
+  diskReportMs?: number;
+  // The wait after a claim stops on a run with no readable ID, before the runner claims again. Each stop in
+  // a row doubles the wait, up to CLAIM_RETRY_MAX_MS.
+  claimRetryMs?: number;
   // The least time between two checks for open PRs that are behind origin/<prBase>.
   mergeMs?: number;
   // The most merge runs that are active at a time, so that a busy base does not fill maxRuns. The
@@ -116,6 +129,9 @@ const STALE_BEATS = 3;
 // an update, or alone when no blocker stops an update.
 const TURN_IN_CHECKOUT = "a turn runs in the checkout";
 
+// The longest wait before a claim after a stop.
+const CLAIM_RETRY_MAX_MS = 60 * 60_000;
+
 const SERVER = "watchtower";
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
 const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
@@ -125,7 +141,7 @@ const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"]
 const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",
-  Todo: "implementation",
+  [SCOPED_STATUS]: "implementation",
 };
 
 export function createRunner({
@@ -148,6 +164,9 @@ export function createRunner({
   fileGiveUpMs = 10 * 60_000,
   checkout,
   checkoutMs = 60_000,
+  disk,
+  diskReportMs = 60_000,
+  claimRetryMs = 60_000,
   mergeMs = 60_000,
   maxMergeRuns = 2,
   now = Date.now,
@@ -166,9 +185,13 @@ export function createRunner({
   const blocked = new Set<string>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();
-  // Set when a claimed run has no readable ID: the runner cannot fail it, so it stops claiming until a
-  // restart. Else each claim sets one more run running for good.
-  let claimStopped = false;
+  // Set when a claimed run has no readable ID: the runner cannot fail it, so it stops claiming. Else each claim
+  // sets one more run running for good. The cause can go away (a response cut off mid-body), so the runner
+  // claims again after a wait. delay: the wait of this stop. A readable run or no run clears it.
+  let claimStop: { reason: string; since: number; retryAt: number; delay: number } | null = null;
+  // The state of the claim that the API has, as JSON. Undefined before the first report that succeeded,
+  // so that the first claim of a new runner clears a stop of the last one.
+  let reportedClaim: string | undefined;
   // Run ID to the error of each claimed run that this runner cannot read and did not fail yet: the PATCH
   // failed. Nothing else ends such a run. The API does not claim a running run again, and interruptStale
   // skips a run with no heartbeat. Each claim tries the PATCH again.
@@ -196,6 +219,16 @@ export function createRunner({
   let checkoutStopped = false;
   // The reports of the updates to the API. A turn in the checkout does not wait for them.
   let reporting: Promise<void> | undefined;
+  // A check of the disks that runs. Calls that come while it runs share it.
+  let diskChecking: Promise<boolean> | undefined;
+  let lastDiskReportAt = -Infinity;
+  // The low disks and the read errors of the last report. A change logs once and reports at once.
+  let lastDiskState = "";
+  let lastDiskHeld = false;
+  let diskReporting: Promise<void> | undefined;
+  // The error of the last report that failed. A failed report sends again on each check, so the same error
+  // logs once.
+  let lastDiskReportError = "";
   let queueing: Promise<void> | undefined;
   let lastMergeCheckAt = -Infinity;
   let mergeStopped = false;
@@ -304,7 +337,10 @@ export function createRunner({
 
   async function claim(): Promise<void> {
     await failUnfailed();
-    while (!claimStopped && working.size < maxRuns) {
+    await reportClaim();
+    if (await diskHeld()) return;
+    if (claimStop && now() < claimStop.retryAt) return;
+    while (working.size < maxRuns) {
       let r: Run | null;
       try {
         r = await client.runs.claim();
@@ -312,6 +348,11 @@ export function createRunner({
         if (!(err instanceof UnreadableRunError)) throw err;
         await unreadable(err);
         return;
+      }
+      if (claimStop) {
+        log("claim: the claim gave a readable run or no run. The runner claims runs again.");
+        claimStop = null;
+        await reportClaim();
       }
       if (!r) return;
       const key = r.issue ?? r.watchId;
@@ -337,8 +378,11 @@ export function createRunner({
   // it does not block its watch and its issue. The next tick claims again.
   async function unreadable(err: UnreadableRunError): Promise<void> {
     if (err.runId === null) {
-      claimStopped = true;
-      log(`claim: ${err.message} The runner stops claiming runs until a restart.`);
+      const delay = claimStop ? Math.min(claimStop.delay * 2, CLAIM_RETRY_MAX_MS) : claimRetryMs;
+      const at = now();
+      claimStop = { reason: brief(unparsed(err)), since: claimStop?.since ?? at, retryAt: at + delay, delay };
+      log(`claim: ${claimStop.reason}. The runner stops claiming runs until ${new Date(claimStop.retryAt).toISOString()}.`);
+      await reportClaim();
       return;
     }
     const raw = err.raw as { kind?: unknown };
@@ -349,6 +393,24 @@ export function createRunner({
     log(`claim: ${err.message}`);
     unfailed.set(err.runId, error);
     await failUnfailed();
+  }
+
+  // Tells the API the state of the claim, when the API does not have it yet. A failed report logs, and the
+  // next claim tries again.
+  async function reportClaim(): Promise<void> {
+    const claimStopReport = claimStop && {
+      reason: claimStop.reason,
+      since: new Date(claimStop.since).toISOString(),
+      retryAt: new Date(claimStop.retryAt).toISOString(),
+    };
+    const json = JSON.stringify(claimStopReport);
+    if (json === reportedClaim) return;
+    try {
+      await client.runner.report({ claimStop: claimStopReport });
+      reportedClaim = json;
+    } catch (err) {
+      log(`claim: the runner cannot report the state of its claim. The next claim tries again: ${err}`);
+    }
   }
 
   // Fails each unreadable run in unfailed. A run stays there until its PATCH succeeds or answers 404. A
@@ -900,6 +962,8 @@ export function createRunner({
     // the stop cut, and a later wakeup then resumes the run. Else a chat turn ends the run, and the restart
     // turn then resumes a run that has no work to continue.
     const restarted = (w: Wakeup) => w.reason === "runner-restarted";
+    // A full disk holds the agent turns. A publish and a filing write only to Linear, so they go on.
+    const held = pending.some((w) => w.reason !== "scoping-complete" && w.reason !== "file-extraction") && (await diskHeld());
     for (const wakeup of [...pending.filter(restarted), ...pending.filter((w) => !restarted(w))]) {
       if (wakeup.reason === "scoping-complete") {
         // No agent turn and no publish of the run at the same time.
@@ -916,7 +980,7 @@ export function createRunner({
         filing.set(wakeup.id, task);
         continue;
       }
-      if (active.has(wakeup.runId)) continue;
+      if (held || active.has(wakeup.runId)) continue;
       exclusive(wakeup.runId, () => resume(wakeup)).catch((err) => log(`resume ${wakeup.runId}: ${err}`));
     }
     await interruptStale().catch((err) => log(`heartbeat check: ${err}`));
@@ -1033,6 +1097,69 @@ export function createRunner({
     reporting = next;
   }
 
+  // True when a disk has less free space than the limit: then the runner starts no agent turn, and the
+  // wakeups stay pending until the disk has space again. A run that runs goes on. A disk that the runner
+  // cannot read holds nothing, and the web app shows its error.
+  function diskHeld(): Promise<boolean> {
+    if (!disk) return Promise.resolve(false);
+    diskChecking ??= checkDisk(disk).finally(() => (diskChecking = undefined));
+    return diskChecking;
+  }
+
+  async function checkDisk(port: DiskPort): Promise<boolean> {
+    let disks: DiskSpace[];
+    try {
+      disks = await port.check();
+    } catch (err) {
+      log(`disk: ${err}`);
+      return false;
+    }
+    const low = lowDisks(disks, port.minFree);
+    const held = low.length > 0;
+    const errors = disks.filter((d) => d.error !== null).map((d) => `cannot read ${d.path}: ${d.error}`);
+    // The free space changes on each check, so a line logs when the hold, the low disks or the errors change.
+    const state = JSON.stringify([low.map((d) => d.path), errors]);
+    if (state !== lastDiskState) {
+      if (held) {
+        const each = low.map((d) => `${d.path} has ${formatGib(d.free!)} free`).join(", ");
+        log(`disk: ${each}, less than ${formatGib(port.minFree)}. The runner claims no run and resumes no run until the disk has space.`);
+      } else if (lastDiskHeld) {
+        log("disk: no disk is below the limit. Runs start again.");
+      }
+      for (const e of errors) log(`disk: ${e}`);
+    }
+    lastDiskHeld = held;
+    if (state !== lastDiskState || now() - lastDiskReportAt >= diskReportMs) {
+      lastDiskState = state;
+      lastDiskReportAt = now();
+      reportDisk({ minFree: port.minFree, disks, held }, state);
+    }
+    return held;
+  }
+
+  // The web app shows the last report. The reports go one after the other, so the API keeps the newest.
+  // When a report fails and no later check changed the state, the next check reports again, so that the
+  // web app does not show an old hold for diskReportMs. The state stays, so the next check logs nothing again.
+  function reportDisk(report: ReportDisk, state: string): void {
+    const next: Promise<void> = (diskReporting ?? Promise.resolve())
+      .then(() => client.disk.report(report))
+      .then(
+        () => {
+          lastDiskReportError = "";
+        },
+        (err) => {
+          const error = String(err);
+          if (error !== lastDiskReportError) log(`disk: report failed: ${error}`);
+          lastDiskReportError = error;
+          if (lastDiskState === state) lastDiskReportAt = -Infinity;
+        },
+      )
+      .finally(() => {
+        if (diskReporting === next) diskReporting = undefined;
+      });
+    diskReporting = next;
+  }
+
   function fetchOrigin(cwd: string): Promise<void> {
     const next = fetching.then(() => github.fetch({ cwd }));
     fetching = next.catch(() => {});
@@ -1138,8 +1265,8 @@ export function createRunner({
     for (const controller of controllers) controller.abort();
     syncStop.abort();
     hintStop.abort();
-    await Promise.all([idle(), syncing, hinting, updating, checking, queueing]);
-    await reporting;
+    await Promise.all([idle(), syncing, hinting, updating, checking, queueing, diskChecking]);
+    await Promise.all([reporting, diskReporting]);
   }
 
   return { startRun, poll, claim, serve, idle, stop, updateCheckout, queueMerges };
@@ -1196,6 +1323,14 @@ function message(err: unknown): string {
 }
 
 const BRIEF_MAX = 500;
+
+// The parse error of the claimed run on one line, for example "id: Invalid input: expected string". The
+// client gives a null raw for a body that it cannot read, so the parse error "received null" is not the cause.
+function unparsed(err: UnreadableRunError): string {
+  if (err.raw === null) return "The claim response has no readable JSON body: it is cut off, not JSON, or null";
+  const issues = err.parseError.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message));
+  return `The claimed run ${err.runId ?? "without an ID"} does not parse: ${issues.join("; ")}`;
+}
 
 // The first line of the text that is not blank, with a maximum of BRIEF_MAX characters. A 5xx page
 // from a proxy can put a long HTML body into the error. The card and the status element show the

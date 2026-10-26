@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { index, integer, type AnySQLiteColumn, primaryKey, real, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type {
   CheckoutUpdateStatus,
+  DiskSpace,
   DraftAction,
   EpicMember,
   ExtractionStatus,
@@ -310,6 +311,25 @@ export const checkoutReport = sqliteTable("checkout_report", {
   commit: text("commit"),
   behind: integer("behind"),
   reason: text("reason"),
+  reportedAt: text("reported_at").notNull(),
+});
+
+// The last check of the disks of the runner, in one row, as the checkout report.
+export const diskReport = sqliteTable("disk_report", {
+  id: integer("id").primaryKey(),
+  minFree: integer("min_free").notNull(),
+  disks: text("disks", { mode: "json" }).$type<DiskSpace[]>().notNull(),
+  held: integer("held", { mode: "boolean" }).notNull(),
+  reportedAt: text("reported_at").notNull(),
+});
+
+// One row: the last report of the state of the claim of the runner. No row before the first report. The
+// three claim columns are all null when the runner claims runs.
+export const runnerReport = sqliteTable("runner_report", {
+  id: integer("id").primaryKey(),
+  claimStopReason: text("claim_stop_reason"),
+  claimStopSince: text("claim_stop_since"),
+  claimRetryAt: text("claim_retry_at"),
   reportedAt: text("reported_at").notNull(),
 });
 
