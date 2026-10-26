@@ -41,7 +41,7 @@ describe("toolSummary", () => {
 
   it("puts a command on one line and cuts it after the mask", () => {
     expect(toolSummary("Bash", { command: "a\n  b" }, mask)).toBe("a b");
-    const long = toolSummary("Bash", { command: `${"x".repeat(ACTIVITY_SUMMARY_MAX - 3)}s3cret` }, mask);
+    const long = toolSummary("Bash", { command: `${"x".repeat(ACTIVITY_SUMMARY_MAX - 4)}s3cret` }, mask);
     expect(long).toHaveLength(ACTIVITY_SUMMARY_MAX);
     expect(long).not.toContain("s3c");
     expect(long.endsWith("…")).toBe(true);
