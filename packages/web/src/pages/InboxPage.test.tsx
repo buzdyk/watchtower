@@ -656,9 +656,11 @@ describe("routing", () => {
   });
 
   it.each([
-    [404, "sighting not found", "WT-30 does not wait for a decision anymore"],
-    [409, "the sighting is already dismissed", "WT-30 has a decision already"],
-  ])("keeps the card and the message, and says why it was not sent, when the api answers %i", async (status, error, why) => {
+    [404, "Reply", "sighting not found", "WT-30 does not wait for a decision anymore"],
+    [409, "Reply", "the sighting is already dismissed", "WT-30 has a decision already"],
+    [404, "Dismiss", "sighting not found", "WT-30 does not wait for a decision anymore"],
+    [409, "Dismiss", "the sighting is already dismissed", "WT-30 has a decision already"],
+  ])("keeps the card and the message, and says why it was not sent, when the api answers %i to %s", async (status, action, error, why) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let open = [sighting()];
@@ -670,7 +672,7 @@ describe("routing", () => {
 
     const card = await screen.findByRole("article", { name: "WT-30 New issue" });
     await user.type(within(card).getByRole("textbox", { name: "Reply" }), "Look.");
-    await user.click(within(card).getByRole("button", { name: "Reply" }));
+    await user.click(within(card).getByRole("button", { name: action }));
     expect(await within(card).findByRole("alert")).toHaveTextContent(`Your message was not sent: ${why}.`);
     expect(within(card).getByRole("textbox", { name: "Reply" })).toHaveValue("Look.");
     expect(within(card).queryByRole("button", { name: /reply|dismiss/i })).not.toBeInTheDocument();
@@ -682,6 +684,7 @@ describe("routing", () => {
     await user.click(within(card).getByRole("button", { name: "Close" }));
     expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
     expect(client.sightings.decide).toHaveBeenCalledTimes(1);
+    expect(client.sightings.decide).toHaveBeenCalledWith("si1", { action: action.toLowerCase(), message: "Look." });
   });
 
   it("does not show the card again when a load took it out before the api answered 409 to a reply", async () => {
