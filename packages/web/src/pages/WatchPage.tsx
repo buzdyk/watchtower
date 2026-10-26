@@ -468,7 +468,9 @@ function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run
 
   return (
     <>
-      {!running && watch.issueStatus === SCOPED_STATUS && <StartDevRun watchId={watch.id} onStarted={onStarted} />}
+      {!running && watch.issueStatus === SCOPED_STATUS && (
+        <StartDevRun watchId={watch.id} sending={sending} onSending={setSending} onStarted={onStarted} />
+      )}
       <div className="watch-end">
         {running && (
           <span id={`${id}-run`} className="visually-hidden">
@@ -499,16 +501,26 @@ function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run
 
 // An implementation run on the issue, after the scoping run: the issue is in Todo and no run of the watch is
 // active. The message is optional: it is the first user message of the run. The new run hides the form.
-function StartDevRun({ watchId, onStarted }: { watchId: string; onStarted: (run: Run) => void }) {
+// IssueRuns keeps the sending state, so a start of any run disables the form and the run buttons.
+function StartDevRun({
+  watchId,
+  sending,
+  onSending,
+  onStarted,
+}: {
+  watchId: string;
+  sending: StartKind | null;
+  onSending: (kind: StartKind | null) => void;
+  onStarted: (run: Run) => void;
+}) {
   const client = useClient();
   const id = useId();
   const [prompt, setPrompt] = useState("");
-  const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    setSending(true);
+    onSending("implementation");
     setError(null);
     try {
       onStarted(await client.watches.startRun(watchId, { kind: "implementation", prompt }));
@@ -516,13 +528,14 @@ function StartDevRun({ watchId, onStarted }: { watchId: string; onStarted: (run:
       document.getElementById("page-title")?.focus();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-      setSending(false);
+    } finally {
+      onSending(null);
     }
   };
 
   return (
     <form className="start-dev" aria-label="Start dev run" onSubmit={submit}>
-      <fieldset className="watch-fields" disabled={sending}>
+      <fieldset className="watch-fields" disabled={sending !== null}>
         <legend className="visually-hidden">Start dev run</legend>
         <div className="field">
           <label htmlFor={`${id}-prompt`}>Message (optional)</label>
@@ -535,8 +548,8 @@ function StartDevRun({ watchId, onStarted }: { watchId: string; onStarted: (run:
         </p>
       )}
       <div className="actions">
-        <button type="submit" className="primary" disabled={sending}>
-          {sending ? "Starting…" : "Start dev run"}
+        <button type="submit" className="primary" disabled={sending !== null}>
+          {sending === "implementation" ? "Starting…" : "Start dev run"}
         </button>
       </div>
     </form>

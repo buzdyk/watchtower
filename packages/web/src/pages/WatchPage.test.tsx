@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useNavigate } from "react-router";
-import { ApiRequestError, type ScopingDraft } from "@watchtower/contract";
+import { ApiRequestError, type Run, type ScopingDraft } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
@@ -1911,6 +1911,30 @@ describe("start dev run", () => {
     renderApp(fakeClient({ getWatch: async () => scoped({ doneAt: "2026-10-21T12:00:00.000Z" }) }), "/watches/w1");
     await screen.findByRole("article", { name: /scoping$/ });
     expect(screen.queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument();
+  });
+
+  it("is disabled while Merge main starts a run, and disables Merge main while it starts one", async () => {
+    const user = userEvent.setup();
+    const devButton = () => within(form()).getByRole("button");
+    let endMerge: (r: Run) => void = () => {};
+    let failDev: (e: Error) => void = () => {};
+    const client = fakeClient({
+      getWatch: async () => scoped(),
+      createRun: () => new Promise<Run>((resolve) => (endMerge = resolve)),
+      startWatchRun: () => new Promise<Run>((_, reject) => (failDev = reject)),
+    });
+    renderApp(client, "/watches/w1");
+    await screen.findByRole("form", { name: "Start dev run" });
+    await user.click(devButton());
+    expect(devButton()).toHaveTextContent("Starting…");
+    expect(mergeMain()).toBeDisabled();
+    failDev(new ApiRequestError(409, { error: "issue WT-12 already has a queued run" }));
+    await waitFor(() => expect(mergeMain()).toBeEnabled());
+    await user.click(mergeMain());
+    expect(devButton()).toBeDisabled();
+    expect(devButton()).toHaveTextContent("Start dev run");
+    endMerge(run({ id: "r2", kind: "merge", status: "queued" }));
+    await waitFor(() => expect(screen.queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument());
   });
 });
 
