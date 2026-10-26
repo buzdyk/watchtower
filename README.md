@@ -62,7 +62,7 @@ pnpm dev:runner serve                    # claim runs, and resume runs on answer
 pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; the key is optional
 ```
 
-A person can post a question on an issue without a run. Send `POST /questions` with `"runId": null`. Answer it on `/issues/<key>`. The inbox links there. No run resumes on the answer. The next scoping run on the issue reads it. Agents use the `watchtower` tools, not the API ([ADR 0004](docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)).
+Agents post questions through the `watchtower` tools, not the API ([ADR 0004](docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)). Each question belongs to a run. The user answers it in the inbox or in the chat of its watch.
 
 CI (`.github/workflows/ci.yml`) runs on every PR and on every push to `main`. The check `CI / Watch Tower` runs `pnpm install --frozen-lockfile`, `pnpm -r typecheck` and `pnpm test` (Node 22, pnpm 12). A failed test makes the check red.
 

@@ -42,16 +42,14 @@ export function questionRoutes(db: Db) {
         const before = sentBefore(tx, input.toolCallId);
         if (before) return { row: before, repeat: true };
         const at = now();
-        if (input.runId !== null) {
-          const run = requireRun(tx, input.runId);
-          // Only a running run waits: the agent asks during a turn. An ended run stays as it is, so that it
-          // does not become active next to another active run of its issue.
-          tx.update(runs)
-            .set({ status: "waiting", updatedAt: at })
-            .where(and(eq(runs.id, run.id), eq(runs.status, "running")))
-            .run();
-          reopenForRun(tx, run);
-        }
+        const run = requireRun(tx, input.runId);
+        // Only a running run waits: the agent asks during a turn. An ended run stays as it is, so that it
+        // does not become active next to another active run of its issue.
+        tx.update(runs)
+          .set({ status: "waiting", updatedAt: at })
+          .where(and(eq(runs.id, run.id), eq(runs.status, "running")))
+          .run();
+        reopenForRun(tx, run);
         const inserted = tx
           .insert(questions)
           .values({ id: randomUUID(), ...input, status: "open", createdAt: at })

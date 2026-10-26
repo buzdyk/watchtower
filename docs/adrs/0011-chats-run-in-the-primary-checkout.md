@@ -27,13 +27,18 @@ has a `gh` login and the OAuth login of the Linear MCP server.
 
 ## Decision
 
-A chat is a watch without an issue, with write access to `worktrees.root`. A person leads it.
-The person starts it and marks it done. A scoping run or an implementation run goes to an output,
-a draft or a PR, and the runner drives it there. A chat has no output of its own.
+A chat is a watch that starts without an issue, with write access to `worktrees.root`. A person
+leads it. The person starts it and marks it done. A scoping run or an implementation run goes to
+an output, a draft or a PR, and the runner drives it there. A chat has no output of its own.
 
 A chat keeps all that a watch without an issue has: the messages turn by turn, the extractions,
 which the person files to Linear, and the other features of a watch. The run of a chat has the
 kind `chat`. It replaces the read-only scoping run of a watch without an issue.
+
+A watch without an issue can take one Linear issue through `POST /watches/:id/issue`. Its runs
+take the issue. The issue must be in the issue store and not closed. No other open watch and no
+active run can have the issue. No request removes the link. A run gets the tools of the issue
+from its next turn. It gets the draft tools only when it holds the draft of the issue.
 
 A chat session runs in `worktrees.root`, on `main`. It loads the setup of a normal Claude Code
 session: the user, project and local settings, `AGENTS.md`, the repo skills, and the MCP servers

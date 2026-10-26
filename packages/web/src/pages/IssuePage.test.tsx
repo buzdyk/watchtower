@@ -218,12 +218,72 @@ describe("issue page tabs", () => {
 
   it.each([
     ["no run", null],
-    ["a run that is not in the list", "r404"],
+    ["a run that is not found", "r404"],
   ])("links an open question with %s to the inbox, with no chat link", async (_, runId) => {
     renderApp(fakeClient({ open: async () => [question({ issue: "WT-86", runId })] }), "/issues/WT-86");
     const card = await screen.findByRole("article", { name: "Which store holds agent messages?" });
     expect(within(card).getByRole("link", { name: "Answer in the inbox" })).toHaveAttribute("href", "/inbox/questions");
     expect(within(card).queryByRole("link", { name: "Answer in the chat" })).not.toBeInTheDocument();
+  });
+
+  it("links a question to the chat of a run on another issue key, by the ID of the run", async () => {
+    // The issue moved to WT-86. Its questions moved, but its busy run r1 stayed on the old key.
+    const client = fakeClient({
+      open: async () => [question({ issue: "WT-86", runId: "r1" })],
+      answered: async () => [{ ...answered, runId: "r1" }],
+      getRun: async (id) => run({ id, watchId: "w1", issue: "WT-12", status: "running" }),
+    });
+    renderApp(client, "/issues/WT-86");
+    const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    expect(within(open).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
+    await openTab("Answers");
+    const card = within(panel("Answers")).getByRole("article", { name: "Which port?" });
+    expect(within(card).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(client.runs.get).toHaveBeenCalledTimes(1);
+    expect(client.runs.get).toHaveBeenCalledWith("r1");
+  });
+
+  it("gets a run that is not found, or that is found, by its ID only once over two polls", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const client = fakeClient({
+      open: async () => [question({ issue: "WT-86", runId: "r1" })],
+      answered: async () => [{ ...answered, runId: "r-gone" }],
+      getRun: async (id) => {
+        if (id === "r-gone") throw new ApiRequestError(404, { error: "run not found" });
+        return run({ id, watchId: "w1", issue: "WT-12", status: "running" });
+      },
+    });
+    renderApp(client, "/issues/WT-86");
+    const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    // Two polls of the page, each with a list of the open and of the answered questions.
+    expect(client.questions.list.mock.calls.filter(([p]) => p?.issue === "WT-86")).toHaveLength(4);
+    expect(client.runs.get).toHaveBeenCalledTimes(2);
+    expect(client.runs.get).toHaveBeenCalledWith("r1");
+    expect(client.runs.get).toHaveBeenCalledWith("r-gone");
+    expect(within(open).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
+    await openTab("Answers");
+    const card = within(panel("Answers")).getByRole("article", { name: "Which port?" });
+    expect(within(card).queryByRole("link", { name: /chat/ })).not.toBeInTheDocument();
+  });
+
+  it("does not get by its ID a run of a question that is in the runs of the issue", async () => {
+    const client = issueClient();
+    renderApp(client, "/issues/WT-86");
+    const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    expect(within(open).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(client.runs.get).not.toHaveBeenCalled();
+  });
+
+  it("shows the error state when the run of a question does not load", async () => {
+    renderApp(
+      fakeClient({
+        open: async () => [question({ issue: "WT-86", runId: "r1" })],
+        getRun: () => Promise.reject(new Error("HTTP 500")),
+      }),
+      "/issues/WT-86",
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: HTTP 500");
   });
 
   it("shows the answered questions newest first, with a link to the watch chat", async () => {

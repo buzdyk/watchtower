@@ -81,7 +81,7 @@ describe("issues", () => {
     const done = await startRun(client, "WT-5");
     await client.runs.update(done.id, { status: "done" });
     const queued = await startRun(client, "WT-5");
-    await client.questions.create({ ...questionInput(null), issue: "WT-5" });
+    await client.questions.create({ ...questionInput(queued.id), issue: "WT-5" });
 
     await client.issues.upsert([
       issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),

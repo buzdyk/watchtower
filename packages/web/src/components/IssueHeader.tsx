@@ -21,7 +21,7 @@ export function IssueHeader({ issue, children }: { issue: string; children?: Rea
   );
   return (
     <header className="watch-header">
-      <h1 id="page-title">
+      <h1 id="page-title" tabIndex={-1}>
         <IssueLink issue={issue} />
         {data && <> {data.title}</>}
         {data === undefined && error && <FailedMark />}

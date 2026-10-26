@@ -592,6 +592,7 @@ export function createRunner({
         })
       : undefined;
     const withLinear = linearServer !== undefined;
+    const drafting = scoping && r.issue !== null && (await holdsDraft(r.issue, r.id));
     const tools = toolset({
       client,
       runId: r.id,
@@ -602,8 +603,8 @@ export function createRunner({
       work: workFor(r),
       ...(handoff ? { handoff: { prUrl: handoff.prUrl, secrets: secretValues(env), merge: handoff.merge } } : {}),
       mask: (text) => masked(text, env),
-      // A scoping run in a watch without an issue has no draft. Each query call is a new turn.
-      ...(scoping && r.issue ? { scoping: { turn: randomUUID() } } : {}),
+      // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
+      ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
     });
 
     let sdkSessionId = r.sdkSessionId;
@@ -745,12 +746,21 @@ export function createRunner({
     if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, chat);
     if (error && !tools.handedBack()) return { outcome: "failed", error, asked: false };
     // The issue stays in Scoping. The publish writes the draft to Linear (WT-77).
-    if (scoping && r.issue) {
+    if (drafting && r.issue) {
       await client.drafts
         .complete(r.issue, { runId: r.id })
         .catch((err) => log(`complete draft ${r.issue}: ${err}`));
     }
     return { outcome: "done", error: null, asked: false };
+  }
+
+  // True when the run holds the draft of the issue. A failed load other than a 404 gives true: the
+  // draft tools then tell the error to the agent.
+  async function holdsDraft(root: string, runId: string): Promise<boolean> {
+    return client.drafts.get(root).then(
+      (draft) => draft.runId === runId,
+      (err: unknown) => !(err instanceof ApiRequestError && err.status === 404),
+    );
   }
 
   // Null when the handoff run can start its agent: it has a PR, and on a resume the PR is still the open

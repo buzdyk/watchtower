@@ -1,4 +1,4 @@
-import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ApiRequestError, IssueKey, type Question, type Run, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
@@ -17,9 +17,9 @@ export function IssueRoute() {
   return <IssuePage key={key} issue={key} />;
 }
 
-// runs: newest first. The page shows no run list: the runs give the status of each watch, and the
-// watch of each question.
-type IssueData = { open: Question[]; answered: Question[]; runs: Run[]; watches: Watch[] };
+// runs: newest first. The page shows no run list: the runs give the status of each watch. watchOf maps
+// the run of each question to the watch of the run. It also holds the runs that are not in runs.
+type IssueData = { open: Question[]; answered: Question[]; runs: Run[]; watches: Watch[]; watchOf: Map<string, string> };
 
 type Tab = "watches" | "questions" | "answers";
 
@@ -28,6 +28,10 @@ type Tab = "watches" | "questions" | "answers";
 export function IssuePage({ issue }: { issue: string }) {
   const client = useClient();
   const id = useId();
+  // The watch of a run does not change. So the page keeps the watch of each run that it got by ID,
+  // and the IDs of the runs that are not found, and gets only the other runs on the next poll.
+  // IssueRoute keys the page by the issue, so a new issue starts with no runs.
+  const known = useRef({ watchOf: new Map<string, string>(), gone: new Set<string>() });
   const state = usePolling(async (): Promise<IssueData> => {
     const [open, answered, runs, watches] = await Promise.all([
       client.questions.list({ status: "open", issue }),
@@ -35,7 +39,25 @@ export function IssuePage({ issue }: { issue: string }) {
       client.runs.list({ issue }),
       client.watches.list({ issue }),
     ]);
-    return { open, answered: newestFirst(answered), runs, watches };
+    // When an issue moves to a new key, its questions move, but a busy run stays on the old key. The
+    // page gets such a run by its ID, for the chat link. A run that is not found gets no link. Another
+    // failure fails the load.
+    const listed = new Set(runs.map((r) => r.id));
+    const missing = [...new Set([...open, ...answered].map((q) => q.runId))].filter(
+      (id): id is string => !!id && !listed.has(id) && !known.current.watchOf.has(id) && !known.current.gone.has(id),
+    );
+    await Promise.all(
+      missing.map(async (id) => {
+        try {
+          known.current.watchOf.set(id, (await client.runs.get(id)).watchId);
+        } catch (err) {
+          if (!(err instanceof ApiRequestError && err.status === 404)) throw err;
+          known.current.gone.add(id);
+        }
+      }),
+    );
+    const watchOf = new Map([...known.current.watchOf, ...runs.map((r) => [r.id, r.watchId] as const)]);
+    return { open, answered: newestFirst(answered), runs, watches, watchOf };
   }, REFRESH_MS);
   const { data, error, loading } = state;
   // The first load selects the tab: Questions when the issue has an open question. A later poll does
@@ -116,7 +138,7 @@ export function IssuePage({ issue }: { issue: string }) {
             {(w) => <WatchItem watch={w} run={latestRun(data.runs, w)} />}
           </Panel>
           <Panel id={id} tab="questions" selected={tab} items={data.open} empty="No open questions on this issue.">
-            {(q) => <OpenQuestion question={q} watchId={watchOf(data.runs, q)} />}
+            {(q) => <OpenQuestion question={q} watchId={watchOf(data, q)} />}
           </Panel>
           <Panel
             id={id}
@@ -132,7 +154,7 @@ export function IssuePage({ issue }: { issue: string }) {
                   // The new ADR shows now, before the next poll.
                   state.update((d) => ({ ...d, answered: d.answered.map((a) => (a.id === updated.id ? updated : a)) }))
                 }
-                links={watchOf(data.runs, q) && <ChatLink watchId={watchOf(data.runs, q)}>Open chat</ChatLink>}
+                links={watchOf(data, q) && <ChatLink watchId={watchOf(data, q)}>Open chat</ChatLink>}
               />
             )}
           </Panel>
@@ -152,9 +174,9 @@ function latestRun(runs: Run[], watch: Watch): Run | null {
   return runs.find((r) => r.watchId === watch.id) ?? null;
 }
 
-// Null when the question has no run, or its run is not in the list.
-function watchOf(runs: Run[], question: Question): string | null {
-  return runs.find((r) => r.id === question.runId)?.watchId ?? null;
+// Null when the question has no run, or its run is not found.
+function watchOf(data: IssueData, question: Question): string | null {
+  return (question.runId && data.watchOf.get(question.runId)) || null;
 }
 
 // A question without a watch has no chat, so it gets no chat link.
