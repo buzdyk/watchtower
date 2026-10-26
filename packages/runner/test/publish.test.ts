@@ -112,7 +112,7 @@ function setup(start: ScopingDraft = drafted()) {
   // The user clicks "Scoping complete" again.
   const click = (id: string) => {
     state.draft.publishFailure = null;
-    state.pending = [wakeup({ id, reason: "scoping-complete", refId: "WT-12" })];
+    state.pending = [wakeup({ id, reason: "scoping-complete", runId: state.draft.runId, refId: "WT-12" })];
   };
   const publish = async () => {
     await runner.poll();
@@ -128,7 +128,7 @@ describe("publish of a draft", () => {
     expect(calls).toHaveLength(0);
     expect(linear.createIssue).toHaveBeenCalledTimes(1);
     expect(linear.createIssue).toHaveBeenCalledWith({
-      id: publishId("WT-12", "new-a", "run1"),
+      id: publishId("WT-12", "new-a"),
       team: "WT",
       title: "Retry",
       description: spec,
@@ -185,6 +185,38 @@ describe("publish of a draft", () => {
     expect(linear.setBlockedBy).toHaveBeenCalledTimes(2);
     expect(state.draft.completedAt).not.toBeNull();
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", error: null });
+  });
+
+  it("finds the issue of a create whose key the API did not store, and creates no second issue", async () => {
+    const { fake, linear, state, click, publish } = setup();
+    fake.drafts.markDoc.mockRejectedValueOnce(new Error("HTTP 503"));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "create", ref: "new-a" });
+    expect(state.draft.docs.find((d) => d.ref === "new-a")?.linearKey).toBeNull();
+
+    click("w2");
+    await publish();
+    // WT-200 is the child that the first click made, not a change of someone else.
+    expect(state.draft.publishFailure).toBeNull();
+    expect(state.draft.completedAt).not.toBeNull();
+    expect(linear.created.size).toBe(1);
+    expect(state.draft.docs.find((d) => d.ref === "new-a")?.linearKey).toBe("WT-200");
+  });
+
+  it("creates no second issue for a doc after a later run takes the draft", async () => {
+    const { fake, linear, state, issues, click, publish } = setup();
+    fake.drafts.markDoc.mockRejectedValueOnce(new Error("HTTP 503"));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "create", ref: "new-a" });
+
+    // A new scoping run of the root opens the draft with the epic as Linear has it now.
+    state.draft.runId = "run2";
+    state.draft.members = [...issues.values()].map((i) => ({ key: i.key, updatedAt: i.updatedAt }));
+    click("w2");
+    await publish();
+    expect(state.draft.publishFailure).toBeNull();
+    expect(linear.createIssue).toHaveBeenCalledTimes(1);
+    expect(state.draft.docs.find((d) => d.ref === "new-a")?.linearKey).toBe("WT-200");
   });
 
   it("writes nothing when an issue changed in Linear after the run read it", async () => {
@@ -299,10 +331,11 @@ describe("changedIssues", () => {
 });
 
 describe("publishId", () => {
-  it("gives the same UUID v4 for the same doc of the same run", () => {
-    const id = publishId("WT-12", "new-a", "run1");
+  it("gives the same UUID v4 for the same doc of the root", () => {
+    const id = publishId("WT-12", "new-a");
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(publishId("WT-12", "new-a", "run1")).toBe(id);
-    expect(publishId("WT-12", "new-b", "run1")).not.toBe(id);
+    expect(publishId("WT-12", "new-a")).toBe(id);
+    expect(publishId("WT-12", "new-b")).not.toBe(id);
+    expect(publishId("WT-11", "new-a")).not.toBe(id);
   });
 });

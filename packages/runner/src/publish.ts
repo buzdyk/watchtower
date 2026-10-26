@@ -15,9 +15,10 @@ const READY_STATUS = "Todo";
 const CANCELED_STATUS = "Canceled";
 
 // Linear reads the issue as a UUID v4. A retry of step 1 gets the same id, so Linear makes no second
-// issue when it created the issue and the runner lost the response.
-export function publishId(root: string, ref: string, runId: string): string {
-  const hex = createHash("sha256").update(`draft:${root}:${ref}:${runId}`).digest("hex").slice(0, 32).split("");
+// issue when it created the issue and the runner lost the response. The id has no run: a doc ref of the
+// root is one issue in Linear, also after a later run takes the draft.
+export function publishId(root: string, ref: string): string {
+  const hex = createHash("sha256").update(`draft:${root}:${ref}`).digest("hex").slice(0, 32).split("");
   hex[12] = "4";
   hex[16] = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
   const h = hex.join("");
@@ -88,6 +89,13 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
   const open = await step("check", null, () => client.questions.list({ issue: root, status: "open" }));
   if (open.length) throw new PublishError("check", null, `${root} has an open question.`);
 
+  // A create that Linear did but the API did not store: the key goes on the doc, so the drift check does
+  // not count the new child as a change of someone else, and step 1 skips the doc.
+  for (const doc of draft.docs.filter((d) => d.action === "create" && d.linearKey === null)) {
+    const key = await step("check", null, () => linear.findIssue(publishId(root, doc.ref)));
+    if (key) await step("create", doc.ref, () => mark(doc, "create", key));
+  }
+
   // Once every doc is published, only the root and step 5 are left, and the drift check has nothing to
   // protect. The move of the root would else count as drift.
   let team: Team | undefined;
@@ -104,7 +112,7 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
   for (const doc of draft.docs.filter((d) => d.action === "create" && d.linearKey === null)) {
     await step("create", doc.ref, async () => {
       const key = await linear.createIssue({
-        id: publishId(root, doc.ref, runId),
+        id: publishId(root, doc.ref),
         team: team!,
         title: doc.title,
         description: doc.markdown,
