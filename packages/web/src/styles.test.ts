@@ -56,11 +56,16 @@ describe("the shared classes", () => {
     expect(card).not.toMatch(/box-shadow/);
   });
 
-  it("put the meta line and the title after it on one line where they fit", () => {
+  it("make the meta line and the title after it inline boxes", () => {
     expect(rule(".card-meta:has(+ .card-title)")).toMatch(/display:\s*inline-flex;/);
     const title = rule(".card-meta + .card-title");
     expect(title).toMatch(/display:\s*inline-block;/);
     expect(title).toMatch(/max-width:\s*100%;/);
+  });
+
+  it("put a link button after the inline title on a new line", () => {
+    // "Show details" on a question card in the inbox.
+    expect(rule(".card-meta + .card-title + .link-button")).toMatch(/display:\s*block;/);
   });
 
   it("make a badge a text tag in brackets that a screen reader does not read, with no background", () => {

@@ -467,6 +467,11 @@ a {
   vertical-align: baseline;
 }
 
+/* A link button after the title goes on a new line. A button that is a block is only as wide as its text. */
+.card-meta + .card-title + .link-button {
+  display: block;
+}
+
 .issue {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
