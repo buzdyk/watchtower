@@ -61,6 +61,32 @@ describe("Markdown", () => {
     expect(first.exec(css)?.index).toBeGreaterThan(gap);
   });
 
+  it("removes the gap after the last block of each item of a list with blank lines between its items", () => {
+    const box = show("- First item.\n\n- Second item.");
+    expect([...box.querySelectorAll("li > p:last-child")].map((p) => p.textContent)).toEqual([
+      "First item.",
+      "Second item.",
+    ]);
+    // The rule has a higher specificity than the rule for the gap, and it also comes later in the file.
+    const gap = css.indexOf(".message-markdown :is(p, ul, ol, pre, blockquote, .markdown-table) {");
+    const item = /\.message-markdown li > :last-child\s*\{\s*margin-bottom:\s*0;/;
+    expect(item.exec(css)?.index).toBeGreaterThan(gap);
+  });
+
+  it("shows a task list item with a disabled checkbox and no bullet", () => {
+    const box = show("- [ ] Open\n- [x] Done");
+    const items = [...box.querySelectorAll("li")];
+    expect(items.map((li) => [li.className, li.textContent?.trim()])).toEqual([
+      ["task-list-item", "Open"],
+      ["task-list-item", "Done"],
+    ]);
+    expect([...box.querySelectorAll("input")].map((i) => [i.type, i.disabled, i.checked])).toEqual([
+      ["checkbox", true, false],
+      ["checkbox", true, true],
+    ]);
+    expect(rule(".message-markdown .task-list-item")).toMatch(/list-style:\s*none/);
+  });
+
   it("shows a list and an ordered list", () => {
     const box = show("- one\n- two\n\n1. first\n2. second");
     expect([...box.querySelectorAll("ul > li")].map((li) => li.textContent)).toEqual(["one", "two"]);

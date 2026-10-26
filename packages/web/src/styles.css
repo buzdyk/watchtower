@@ -700,6 +700,17 @@ button.link-button:hover {
   margin-bottom: 0;
 }
 
+/* In a list with blank lines between its items, each item holds paragraphs. The last block of an
+   item has no gap, so the gap between two items is the same as in a list with no blank lines. */
+.message-markdown li > :last-child {
+  margin-bottom: 0;
+}
+
+/* A task list item shows its checkbox and no bullet. */
+.message-markdown .task-list-item {
+  list-style: none;
+}
+
 /* A code block keeps its spaces and scrolls to the side. */
 .message-markdown pre {
   padding: var(--space-3);
