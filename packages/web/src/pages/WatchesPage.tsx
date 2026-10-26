@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow, type InProgressWatch, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { CheckoutLine } from "../components/CheckoutLine.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { formatDate } from "../time.ts";
@@ -35,6 +36,7 @@ function stageOf(watch: InProgressWatch): Stage {
 }
 
 // The watches of one section that are not done, newest first. The API picks the rows and their order.
+// Scoping runs and chats read the primary checkout, so their pages show its state.
 export function StagePage({ stage }: { stage: Stage }) {
   const client = useClient();
   const state = usePolling(
@@ -43,7 +45,12 @@ export function StagePage({ stage }: { stage: Stage }) {
   );
   const { title, empty } = STAGES[stage];
   return (
-    <PageBody title={title} state={state} empty={empty}>
+    <PageBody
+      title={title}
+      state={state}
+      empty={empty}
+      intro={stage === "scoping" || stage === "chats" ? <CheckoutLine /> : undefined}
+    >
       {(rows) => (
         <ul className="stack">
           {rows.map((w) => (

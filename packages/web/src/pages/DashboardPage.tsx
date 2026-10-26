@@ -1,9 +1,10 @@
 import { Link } from "react-router";
+import { CheckoutLine } from "../components/CheckoutLine.tsx";
 import type { Polled } from "../usePolling.ts";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 
-// A basic start page: one line for each inbox page.
+// A basic start page: one line for each inbox page, and the state of the primary checkout of the runner.
 export function DashboardPage() {
   const sightings = useOpenSightings();
   const questions = useOpenQuestions();
@@ -25,6 +26,7 @@ export function DashboardPage() {
           <Link to="/inbox/events">Events</Link>
         </li>
       </ul>
+      <CheckoutLine />
     </section>
   );
 }

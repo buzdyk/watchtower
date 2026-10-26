@@ -200,6 +200,12 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       synced: () => call("POST", "/issues/sync", s.IssueSyncStatus),
       syncStatus: () => call("GET", "/issues/sync", s.IssueSyncStatus),
     },
+    checkout: {
+      // The runner reports the result of each update of its primary checkout. The API keeps only the
+      // last report, and stamps the time.
+      report: (input: s.ReportCheckout) => call("PUT", "/checkout", s.CheckoutState, input),
+      get: () => call("GET", "/checkout", s.CheckoutState),
+    },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.
       list: () => call("GET", "/in-progress", z.array(s.InProgressWatch)),

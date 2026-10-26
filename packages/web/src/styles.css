@@ -400,6 +400,24 @@ a {
   color: var(--danger);
 }
 
+.checkout-state {
+  margin: var(--space-4) 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* Under the title of a page, the line comes before the list. */
+.page h1 + .checkout-state {
+  margin: 0 0 var(--space-4);
+}
+
+.checkout-state.checkout-warn {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  color: var(--warn-text);
+  background: var(--warn-soft);
+}
+
 .last-sync {
   margin: 0 0 var(--space-4);
   color: var(--muted);

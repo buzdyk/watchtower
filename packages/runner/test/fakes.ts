@@ -7,6 +7,7 @@ import type {
   Issue,
   IssueCursor,
   IssueSyncStatus,
+  ReportCheckout,
   Message,
   PendingHint,
   Question,
@@ -30,6 +31,7 @@ import type {
   SaveDocumentInput,
   UploadInput,
 } from "../src/linear.ts";
+import type { CheckoutPort } from "../src/checkout.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
@@ -193,6 +195,15 @@ export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
   return { root: "/repo", ensureWorktree: vi.fn(async (_input: { key: string; branch: string }) => path) };
 }
 
+// A primary checkout that is current. A check gives a skip with its reason, 2 commits behind origin.
+export function fakeCheckout(update?: CheckoutPort["update"]) {
+  return {
+    base: "main",
+    update: vi.fn<CheckoutPort["update"]>(update ?? (async () => ({ status: "current", commit: "3333333cccc" }))),
+    check: vi.fn<CheckoutPort["check"]>(async (reason) => ({ status: "skipped", reason, commit: "3333333cccc", behind: 2 })),
+  };
+}
+
 export function wakeup(over: Partial<Wakeup> = {}): Wakeup {
   return {
     id: "w1",
@@ -297,6 +308,9 @@ export function fakeClient() {
       cursor: vi.fn(async (): Promise<IssueCursor> => ({ at: null, keys: [] })),
       synced: vi.fn(async (): Promise<IssueSyncStatus> => ({ lastSyncAt: now })),
     },
+    checkout: {
+      report: vi.fn(async (input: ReportCheckout) => ({ report: { ...input, reportedAt: now } })),
+    },
     extractions: {
       record: vi.fn(async (_input: unknown) => extraction()),
       get: vi.fn(async (_id: string) => extraction()),
@@ -393,4 +407,10 @@ export function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>((r) => (resolve = r));
   return { promise, resolve };
+}
+
+// Resolves after each promise that can settle now has settled: Node runs all microtasks before an
+// immediate. A test awaits it before it asserts that something did not happen, with no wait on a clock.
+export function settled(): Promise<void> {
+  return new Promise((r) => setImmediate(r));
 }

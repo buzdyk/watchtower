@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { setup } from "./helpers.ts";
+
+const skipped = {
+  status: "skipped" as const,
+  base: "main",
+  commit: "abc1234def5678",
+  behind: 3,
+  reason: "the checkout has uncommitted changes",
+};
+
+describe("checkout", () => {
+  it("gives no report before the first one", async () => {
+    const { client } = setup();
+    expect(await client.checkout.get()).toEqual({ report: null });
+  });
+
+  it("stores the last report with the time of the API, and replaces it on the next", async () => {
+    const { client } = setup();
+    const first = await client.checkout.report(skipped);
+    expect(first).toEqual({ report: { ...skipped, reportedAt: expect.any(String) } });
+    expect(Date.parse(first.report!.reportedAt)).toBeLessThanOrEqual(Date.now());
+    expect(await client.checkout.get()).toEqual(first);
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const current = { status: "current" as const, base: "main", commit: "fed4321", behind: 0, reason: null };
+    const second = await client.checkout.report(current);
+    expect(second.report).toEqual({ ...current, reportedAt: expect.any(String) });
+    expect(second.report!.reportedAt > first.report!.reportedAt).toBe(true);
+    expect(await client.checkout.get()).toEqual(second);
+  });
+
+  it("keeps a report with no commit and no count", async () => {
+    const { client } = setup();
+    const report = { ...skipped, commit: null, behind: null, reason: "fatal: not a git repository" };
+    expect((await client.checkout.report(report)).report).toEqual({ ...report, reportedAt: expect.any(String) });
+  });
+
+  it("rejects a report that is not valid, and keeps the last one", async () => {
+    const { call, client } = setup();
+    const first = await client.checkout.report(skipped);
+    for (const body of [{ ...skipped, status: "pulled" }, { ...skipped, behind: -1 }, { ...skipped, base: "" }, {}]) {
+      expect((await call("PUT", "/checkout", body)).status).toBe(400);
+    }
+    expect(await client.checkout.get()).toEqual(first);
+  });
+
+  it("needs the token", async () => {
+    const { call } = setup();
+    expect((await call("GET", "/checkout", undefined, null)).status).toBe(401);
+    expect((await call("PUT", "/checkout", skipped, null)).status).toBe(401);
+  });
+});
