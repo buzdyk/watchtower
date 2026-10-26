@@ -8,6 +8,7 @@ import {
   type MessageSubagent,
   type Question,
   type Run,
+  type Suggestion,
   type Watch,
   type WatchWithRuns,
 } from "@watchtower/contract";
@@ -20,20 +21,25 @@ import { DraftPanel, loadDraft } from "./Draft.tsx";
 import { ExtractionList, unfiledCount } from "./Extractions.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { RunCard } from "./RunCard.tsx";
+import { loadPickFacts, SuggestionList, type PickFacts } from "./Suggestions.tsx";
 
 // The prompt of a run is the first user message of the run.
 type Entry =
   | { kind: "prompt"; run: Run }
   | { kind: "message"; message: Message }
-  | { kind: "question"; question: Question };
+  | { kind: "question"; question: Question }
+  | { kind: "suggestion"; suggestion: Suggestion };
 
-type Chat = { watch: WatchWithRuns; entries: Entry[] };
+// facts: for the cards of the suggestions. Null when the watch has no suggestion, or no load gave facts.
+// A failed load keeps the last facts. factsFailed: the last load of the facts failed. Only a watch with a
+// suggestion loads them.
+type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null; factsFailed: boolean };
 
 // The messages of one subagent, oldest first.
 type SubagentGroup = { kind: "subagent"; subagent: MessageSubagent; messages: Message[] };
 
 // One watch in tabs. Chat: the prompts of its runs, the messages of the user and of the agent,
-// and its questions, oldest first. A done watch has no message box. Extractions: the work
+// its questions and the issue lists of the agent, oldest first. A done watch has no message box. Extractions: the work
 // without a ticket that its agents recorded. Draft: the spec drafts of the epic of its issue;
 // a watch without an issue has no draft. The key makes a new chat for each watch.
 export function WatchPage() {
@@ -75,7 +81,12 @@ function WatchChat({ watchId }: { watchId: string }) {
   const client = useClient();
   const openQuestions = useOpenQuestions();
   const id = useId();
-  const state = usePolling(() => loadChat(client, watchId), REFRESH_MS);
+  // The facts on the page. A load reads them when it ends, so loads that overlap keep the newest facts.
+  const facts = useRef<PickFacts | null>(null);
+  const state = usePolling(() => loadChat(client, watchId, () => facts.current), REFRESH_MS);
+  useEffect(() => {
+    facts.current = state.data?.facts ?? null;
+  });
   const extractions = usePolling(() => client.watches.extractions(watchId), REFRESH_MS);
   const [tab, setTab] = useState<Tab>("chat");
   // True when the draft could not load and no earlier load gave a draft.
@@ -138,7 +149,13 @@ function WatchChat({ watchId }: { watchId: string }) {
     const step = event.key === "ArrowRight" ? 1 : -1;
     selectTab(tabs[(at + step + tabs.length) % tabs.length]!.key);
   };
-  const done = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
+  // A watch started from a card shows on each card of its issue at once, and a load that started before it is dropped.
+  const started = (watch: Watch) =>
+    state.update((chat) => {
+      if (!chat.facts || !watch.issue) return chat;
+      return { ...chat, facts: { ...chat.facts, openWatches: new Map(chat.facts.openWatches).set(watch.issue, watch) } };
+    });
+  const changeWatch = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
   // The new run shows at once and disables Hand off and Mark done, so the page does not wait for the next poll.
   const handedOff = (r: Run) =>
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, r] } }));
@@ -174,7 +191,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           extractionsFailed={Boolean(extractions.error)}
           extractionsTab={`#${id}-extractions`}
           onShowExtractions={() => selectTab("extractions")}
-          onDone={done}
+          onChange={changeWatch}
         />
       )}
       <div className="tabs" role="tablist" aria-label="Watch" onKeyDown={onKeyDown}>
@@ -198,7 +215,16 @@ function WatchChat({ watchId }: { watchId: string }) {
           A screen reader announces a message only when it goes into a log that is already there. */}
       <div id={`${id}-chat`} role="tabpanel" aria-labelledby={`${id}-chat-tab`} hidden={tab !== "chat"}>
         <LoadState state={state} />
-        {state.data && <ChatLog entries={state.data.entries} focusId={focusId} onAnswered={answered} />}
+        {state.data && <FactsNote chat={state.data} />}
+        {state.data && (
+          <ChatLog
+            entries={state.data.entries}
+            facts={state.data.facts}
+            focusId={focusId}
+            onAnswered={answered}
+            onStarted={started}
+          />
+        )}
         {state.data && (
           <MessageBox
             watchId={watchId}
@@ -303,7 +329,7 @@ type MarkDoneProps = {
   extractionsFailed: boolean;
   extractionsTab: string;
   onShowExtractions: () => void;
-  onDone: (watch: Watch) => void;
+  onChange: (watch: Watch) => void;
 };
 
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
@@ -311,8 +337,8 @@ const plural = (count: number, one: string, more: string) => `${count} ${count =
 // The user ends the watch. The button is disabled while a run of the watch is queued, running or waiting, while
 // a question is open, while a message waits for the agent, while an extraction is unfiled, and until the
 // extractions load. The page tells why.
-// Mark done asks the user to confirm, because the user cannot reopen a done watch. A done watch shows when
-// it was done, and no button.
+// Mark done asks the user to confirm. A done watch shows when it was done, and Resume, which opens the
+// watch again for more work.
 function MarkDone({
   watch,
   openQuestion,
@@ -320,7 +346,7 @@ function MarkDone({
   extractionsFailed,
   extractionsTab,
   onShowExtractions,
-  onDone,
+  onChange,
 }: MarkDoneProps) {
   const client = useClient();
   const id = useId();
@@ -382,11 +408,34 @@ function MarkDone({
   });
 
   if (watch.doneAt) {
+    const resume = async () => {
+      setSending(true);
+      setError(null);
+      try {
+        const changed = await client.watches.reopen(watch.id);
+        focusNext.current = "button";
+        onChange(changed);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSending(false);
+      }
+    };
     return (
-      <p ref={doneLine} className="watch-done" tabIndex={-1}>
-        Watch <span className="badge badge-done">done</span>{" "}
-        <time dateTime={watch.doneAt}>{formatDate(watch.doneAt)}</time>
-      </p>
+      <div className="watch-end">
+        <p ref={doneLine} className="watch-done" tabIndex={-1}>
+          Watch <span className="badge badge-done">done</span>{" "}
+          <time dateTime={watch.doneAt}>{formatDate(watch.doneAt)}</time>
+        </p>
+        <button type="button" className="secondary" disabled={sending} onClick={resume}>
+          {sending ? "Resuming…" : "Resume"}
+        </button>
+        {error && (
+          <p className="state-error" role="alert">
+            Could not resume the watch: {error}
+          </p>
+        )}
+      </div>
     );
   }
 
@@ -405,7 +454,7 @@ function MarkDone({
     try {
       const changed = await client.watches.done(watch.id);
       focusNext.current = "done";
-      onDone(changed);
+      onChange(changed);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setConfirming(false);
@@ -466,7 +515,7 @@ function MarkDone({
       )}
       {confirming ? (
         <div ref={confirmGroup} className="watch-confirm" role="group" aria-labelledby={`${id}-confirm`}>
-          <p id={`${id}-confirm`}>Mark this watch done? You can't reopen it.</p>
+          <p id={`${id}-confirm`}>Mark this watch done? Resume opens it again.</p>
           <button ref={confirmButton} type="button" className="primary" disabled={sending} onClick={markDone}>
             {sending ? "Marking done…" : "Confirm"}
           </button>
@@ -505,9 +554,15 @@ function LoadState({ state: { data, error, loading } }: { state: Pick<Polled<unk
   );
 }
 
-type ChatLogProps = { entries: Entry[]; focusId: string | null; onAnswered: (q: Question) => void };
+type ChatLogProps = {
+  entries: Entry[];
+  facts: PickFacts | null;
+  focusId: string | null;
+  onAnswered: (q: Question) => void;
+  onStarted: (watch: Watch) => void;
+};
 
-function ChatLog({ entries, focusId, onAnswered }: ChatLogProps) {
+function ChatLog({ entries, facts, focusId, onAnswered, onStarted }: ChatLogProps) {
   return (
     <div role="log" aria-label="Chat">
       {entries.length === 0 ? (
@@ -520,6 +575,8 @@ function ChatLog({ entries, focusId, onAnswered }: ChatLogProps) {
                 <SubagentMessages group={e} />
               ) : e.kind === "prompt" ? (
                 <UserMessage text={e.run.prompt} createdAt={e.run.createdAt} />
+              ) : e.kind === "suggestion" ? (
+                <SuggestionList suggestion={e.suggestion} facts={facts} onStarted={onStarted} />
               ) : e.kind === "message" ? (
                 e.message.author === "user" ? (
                   <UserMessage text={e.message.text} createdAt={e.message.createdAt} />
@@ -562,11 +619,37 @@ function groupSubagents(entries: Entry[]): (Entry | SubagentGroup)[] {
   return items;
 }
 
-async function loadChat(client: WebClient, watchId: string): Promise<Chat> {
+// One note above the chat for all the lists, when the last load of the facts failed. Only a watch with a suggestion
+// loads them. With old facts, the cards may be out of date. Without facts, they show the key and the summary only.
+// A load that succeeds removes the note.
+function FactsNote({ chat }: { chat: Chat }) {
+  if (!chat.factsFailed) return null;
+  return chat.facts ? (
+    <p className="state" role="status">
+      Could not load the issues. The cards may be out of date.
+    </p>
+  ) : (
+    <p className="state state-error" role="alert">
+      Could not load the issues. The cards show the key and the summary only.
+    </p>
+  );
+}
+
+// last: the facts of the page. A failed load of the facts keeps them.
+async function loadChat(client: WebClient, watchId: string, last: () => PickFacts | null): Promise<Chat> {
   const [watch, messages] = await Promise.all([client.watches.get(watchId), client.watches.messages(watchId)]);
-  const perRun = await Promise.all(watch.runs.map((run) => runEntries(client, run)));
-  const entries: Entry[] = [...perRun.flat(), ...messages.map((message) => ({ kind: "message" as const, message }))];
-  return { watch, entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))) };
+  const [perRun, loaded] = await Promise.all([
+    Promise.all(watch.runs.map((run) => runEntries(client, run))),
+    watch.suggestions.length ? loadPickFacts(client).catch(() => undefined) : null,
+  ]);
+  const facts = loaded === undefined ? last() : loaded;
+  const factsFailed = loaded === undefined;
+  const entries: Entry[] = [
+    ...perRun.flat(),
+    ...messages.map((message) => ({ kind: "message" as const, message })),
+    ...watch.suggestions.map((suggestion) => ({ kind: "suggestion" as const, suggestion })),
+  ];
+  return { watch, entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))), facts, factsFailed };
 }
 
 async function runEntries(client: WebClient, run: Run): Promise<Entry[]> {
@@ -578,11 +661,13 @@ async function runEntries(client: WebClient, run: Run): Promise<Entry[]> {
 
 function at(e: Entry): string {
   if (e.kind === "prompt") return e.run.createdAt;
+  if (e.kind === "suggestion") return e.suggestion.createdAt;
   return e.kind === "message" ? e.message.createdAt : e.question.createdAt;
 }
 
 function entryKey(e: Entry): string {
   if (e.kind === "prompt") return `prompt-${e.run.id}`;
+  if (e.kind === "suggestion") return `suggestion-${e.suggestion.id}`;
   return e.kind === "message" ? e.message.id : e.question.id;
 }
 

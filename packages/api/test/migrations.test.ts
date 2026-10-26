@@ -410,7 +410,7 @@ describe("migrations", () => {
 
   it("read an old message with no subagent", async () => {
     const client = new Database(":memory:");
-    const before = migrationsUpTo("20261025122427_merge_sessions_into_runs");
+    const before = migrationsUpTo("20261025162651_suggestions");
     dirs.push(before);
     migrate(client, before);
     const at = "2026-01-01T00:00:00.000Z";

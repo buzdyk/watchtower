@@ -6,7 +6,7 @@ import { draft, fakeClient, fakeGitHub, fakeLinear, question } from "./fakes.ts"
 
 function setup() {
   const { fake, client } = fakeClient();
-  const toolset = createToolset({ client, runId: "run1", issue: "WT-12" });
+  const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: "WT-12" });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
   return { fake, toolset, call };
@@ -64,8 +64,48 @@ describe("watchtower tools", () => {
 
   it("gives record_extraction to a run in a watch without an issue", () => {
     const { client } = fakeClient();
-    const toolset = createToolset({ client, runId: "run1", issue: null });
+    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null });
     expect(toolset.tools.map((t) => t.name)).toContain("record_extraction");
+  });
+
+  it("gives suggest_issues only to a run in a watch without an issue that has the Linear tools", () => {
+    const { client } = fakeClient();
+    const names = (issue: string | null, readsLinear?: boolean) =>
+      createToolset({ client, runId: "run1", watchId: "w1", issue, readsLinear }).tools.map((t) => t.name);
+    expect(names(null, true)).toContain("suggest_issues");
+    expect(names("WT-12", true)).not.toContain("suggest_issues");
+    expect(names(null, false)).not.toContain("suggest_issues");
+    expect(names(null)).not.toContain("suggest_issues");
+  });
+
+  it("suggest_issues stores the list on the watch with the runner's run ID and the tool call ID", async () => {
+    const { fake, client } = fakeClient();
+    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null, readsLinear: true });
+    const suggest = toolset.tools.find((t) => t.name === "suggest_issues")!;
+    expect(Object.keys(suggest.inputSchema)).toEqual(["items"]);
+    const items = [
+      { issue: "WT-20", summary: "It unblocks the proofs in runs." },
+      { issue: "WT-7", summary: "It is the next step." },
+    ];
+    const res = await suggest.handler({ items, runId: "evil" }, { _meta: { "claudecode/toolUseId": "toolu_9" } });
+    expect(res.isError).toBeUndefined();
+    expect(fake.watches.suggest).toHaveBeenCalledWith("w1", { runId: "run1", items, toolCallId: "toolu_9" });
+    expect(JSON.parse((res.content[0] as { text: string }).text)).toEqual({
+      suggestionId: "s1",
+      status: "shown to the user",
+    });
+  });
+
+  it("suggest_issues gives an error for no item, more than 50 items or a key that is not valid, and stores nothing", async () => {
+    const { fake, client } = fakeClient();
+    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null, readsLinear: true });
+    const suggest = toolset.tools.find((t) => t.name === "suggest_issues")!;
+    const many = Array.from({ length: 51 }, (_, i) => ({ issue: `WT-${i + 1}`, summary: "Fits." }));
+    for (const items of [[], many, [{ issue: "wt-1", summary: "Fits." }]]) {
+      const res = await suggest.handler({ items }, {});
+      expect(res.isError).toBe(true);
+    }
+    expect(fake.watches.suggest).not.toHaveBeenCalled();
   });
 
   it("sends the tool call ID from the call meta, and does not expose it to the model", async () => {
@@ -203,7 +243,7 @@ describe("record_decision", () => {
   it("logs the decision as a Linear comment on the issue", async () => {
     const { client } = fakeClient();
     const linear = fakeLinear();
-    const toolset = createToolset({ client, runId: "run1", issue: "WT-12", linear });
+    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: "WT-12", linear });
     const res = await toolset.tools.find((t) => t.name === "record_decision")!.handler(decision, {});
     expect(text(res)).toContain('"recorded"');
     expect(linear.comment).toHaveBeenCalledWith(
@@ -216,7 +256,7 @@ describe("record_decision", () => {
     const { fake, client } = fakeClient();
     const linear = fakeLinear();
     linear.comment.mockRejectedValueOnce(new Error("Linear is down"));
-    const toolset = createToolset({ client, runId: "run1", issue: "WT-12", linear });
+    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: "WT-12", linear });
     const res = await toolset.tools.find((t) => t.name === "record_decision")!.handler(decision, {});
     expect(res.isError).toBeUndefined();
     expect(text(res)).toContain("recorded, the Linear comment failed");
@@ -232,6 +272,7 @@ function issueSetup() {
   const toolset = createToolset({
     client,
     runId: "run1",
+    watchId: "w1",
     issue: "WT-12",
     work: { run, linear, github, base: "main" },
   });
@@ -378,7 +419,7 @@ const spec = [
 
 function scopingSetup() {
   const { fake, client } = fakeClient();
-  const toolset = createToolset({ client, runId: "run1", issue: "WT-12", scoping: { turn: "t1" } });
+  const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: "WT-12", scoping: { turn: "t1" } });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
   return { fake, toolset, call, names: toolset.tools.map((t) => t.name) };
@@ -388,9 +429,17 @@ describe("scoping tools", () => {
   it("give no draft tools, ask_question or record_decision to a toolset without an issue", async () => {
     const { client } = fakeClient();
     const linear = fakeLinear();
-    const toolset = createToolset({ client, runId: "run1", issue: null, linear, scoping: { turn: "t1" } });
+    const toolset = createToolset({
+      client,
+      runId: "run1",
+      watchId: "w1",
+      issue: null,
+      readsLinear: true,
+      linear,
+      scoping: { turn: "t1" },
+    });
     const names = toolset.tools.map((t) => t.name);
-    expect(names).toEqual(["record_extraction", "open_review", "post_finding", "get_review", "answer_finding"]);
+    expect(names).toEqual(["suggest_issues", "record_extraction", "open_review", "post_finding", "get_review", "answer_finding"]);
   });
 
   it("give the draft tools and record_extraction only to a scoping toolset, and no write_spec", () => {
@@ -486,6 +535,7 @@ describe("secret masking", () => {
     const toolset = createToolset({
       client,
       runId: "run1",
+      watchId: "w1",
       issue: "WT-12",
       linear,
       work: { run, linear, github, base: "main" },

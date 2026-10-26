@@ -34,7 +34,7 @@ export function QuestionCard({ question, onAnswered, headingLevel = 2 }: Props) 
   return (
     <article className="card" aria-labelledby={`${id}-q`}>
       <p className="card-meta">
-        <IssueLink issue={question.issue} />
+        <IssueLink issue={question.issue} withTitle />
       </p>
       <Heading id={`${id}-q`} className="card-title">
         {question.question}

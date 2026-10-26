@@ -232,6 +232,38 @@ export const Wakeup = z.object({
   createdAt: Timestamp,
 });
 
+// --- Suggestions -----------------------------------------------------------
+
+// The input of the watchtower tool suggest_issues.
+export const SuggestIssues = z.object({
+  items: z
+    .array(
+      z.object({
+        issue: IssueKey,
+        // Why the issue fits the ask of the user. One or two sentences.
+        summary: z.string().min(1).max(500),
+      }),
+    )
+    .min(1)
+    .max(50),
+});
+
+// A stored list, in the timeline of the watch at its createdAt.
+export const Suggestion = z.object({
+  id: Id,
+  watchId: Id,
+  runId: Id,
+  items: SuggestIssues.shape.items,
+  createdAt: Timestamp,
+});
+
+// The body of POST /watches/:id/suggestions. The run must be a run of the watch.
+export const CreateSuggestion = SuggestIssues.extend({
+  runId: Id,
+  // As in CreateQuestion.
+  toolCallId: z.string().min(1).optional(),
+});
+
 // --- Watches -----------------------------------------------------------------
 
 // A watch holds all the work on one topic or ticket: its chat, its runs and its extractions.
@@ -302,6 +334,8 @@ export const CreateWatch = z
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
   runs: z.array(Run),
+  // The issue lists of the agent. Oldest first.
+  suggestions: z.array(Suggestion),
   // True while a user message waits for the agent, also for a new run when the latest run did not start.
   // Mark done waits for the reply.
   messageWaits: z.boolean(),
@@ -665,6 +699,10 @@ export type RecordExtraction = z.input<typeof RecordExtraction>;
 export type FileExtraction = z.input<typeof FileExtraction>;
 export type LinkExtraction = z.input<typeof LinkExtraction>;
 export type FailExtraction = z.input<typeof FailExtraction>;
+export type SuggestIssues = z.input<typeof SuggestIssues>;
+export type Suggestion = z.infer<typeof Suggestion>;
+export type SuggestionItem = Suggestion["items"][number];
+export type CreateSuggestion = z.input<typeof CreateSuggestion>;
 export type SightingStatus = z.infer<typeof SightingStatus>;
 export type Sighting = z.infer<typeof Sighting>;
 export type SightingAction = z.infer<typeof SightingAction>;

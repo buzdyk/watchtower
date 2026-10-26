@@ -15,6 +15,7 @@ import type {
   SightingHint,
   UpsertIssue,
   Wakeup,
+  Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
 import { hintAnswer } from "@watchtower/contract";
@@ -257,11 +258,21 @@ export function fakeClient() {
           createdAt: now,
           doneAt: null,
           runs: [],
+          suggestions: [],
           messageWaits: false,
           latestRunUnstarted: false,
         }),
       ),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
+      suggest: vi.fn(
+        async (watchId: string, input: { runId: string; items: Suggestion["items"] }): Promise<Suggestion> => ({
+          id: "s1",
+          watchId,
+          runId: input.runId,
+          items: input.items,
+          createdAt: now,
+        }),
+      ),
     },
     issues: {
       upsert: vi.fn(async (issues: UpsertIssue[]): Promise<Issue[]> => issues.map((i) => ({ ...i, syncedAt: now }))),
