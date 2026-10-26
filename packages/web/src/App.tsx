@@ -8,7 +8,7 @@ import { EventsPage, QuestionsPage, RoutingPage } from "./pages/InboxPage.tsx";
 import { IssueRoute } from "./pages/IssuePage.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { RunRedirect, WatchPage } from "./pages/WatchPage.tsx";
-import { DonePage, InProgressPage } from "./pages/WatchesPage.tsx";
+import { DonePage, StagePage } from "./pages/WatchesPage.tsx";
 
 export function App() {
   return (
@@ -21,7 +21,11 @@ export function App() {
               <Route path="inbox/routing" element={<RoutingPage />} />
               <Route path="inbox/questions" element={<QuestionsPage />} />
               <Route path="inbox/events" element={<EventsPage />} />
-              <Route path="watches" element={<InProgressPage />} />
+              <Route path="watches" element={<Navigate to="/watches/scoping" replace />} />
+              <Route path="watches/scoping" element={<StagePage key="scoping" stage="scoping" />} />
+              <Route path="watches/dev" element={<StagePage key="dev" stage="dev" />} />
+              <Route path="watches/handoff" element={<StagePage key="handoff" stage="handoff" />} />
+              <Route path="watches/chats" element={<StagePage key="chats" stage="chats" />} />
               <Route path="watches/done" element={<DonePage />} />
               <Route path="watches/:id" element={<WatchPage />} />
               {/* A run shows only on the page of its watch. Old links go to the watches. */}

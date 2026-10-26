@@ -500,7 +500,7 @@ describe("watch chat", () => {
   it("sends the link of a run that is gone to the watches", async () => {
     const client = fakeClient({ getRun: () => Promise.reject(new ApiRequestError(404, { error: "run not found" })) });
     renderApp(client, "/runs/r1");
-    expect(await screen.findByRole("heading", { level: 1, name: "In progress" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Scoping" })).toBeInTheDocument();
   });
 
   it("shows another error of the run read with a link to the watches", async () => {

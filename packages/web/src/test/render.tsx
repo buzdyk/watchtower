@@ -37,7 +37,7 @@ export function fakeClient(overrides: {
   syncStatus?: WebClient["issues"]["syncStatus"];
   // One synced issue. Defaults to a 404: the store has no row for the key.
   getIssue?: WebClient["issues"]["get"];
-  // The rows of the In progress page.
+  // The watches in progress, for the Scoping, Dev, Handoff and Chats pages.
   inProgress?: WebClient["inProgress"]["list"];
   // The rows of the Done page.
   done?: WebClient["done"]["list"];

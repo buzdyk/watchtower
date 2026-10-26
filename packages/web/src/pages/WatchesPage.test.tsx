@@ -13,6 +13,8 @@ const promptBox = () => screen.getByRole("textbox", { name: "Prompt" });
 const keyField = () => screen.getByRole("textbox", { name: "Issue key" });
 const advanced = () => screen.getByRole("button", { name: "Advanced ›" });
 const start = () => screen.getByRole("button", { name: "Start watch" });
+const plus = () => screen.getByRole("button", { name: "Start a watch" });
+const openForm = (user: ReturnType<typeof userEvent.setup>) => user.click(plus());
 const started = (issue: string | null, prompt = "") => ({
   watch: watch({ id: "w9", issue }),
   run: run({ id: "r9", watchId: "w9", issue, prompt }),
@@ -27,7 +29,8 @@ describe("start form", () => {
   it("hides the issue key until the user clicks Advanced, and has no kind select", async () => {
     const user = userEvent.setup();
     renderApp(fakeClient(), "/watches");
-    await screen.findByText("No watches in progress.");
+    await openForm(user);
+    await screen.findByText("No watches in scoping.");
     expect(promptBox()).toBeVisible();
     expect(screen.queryByRole("textbox", { name: "Issue key" })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
@@ -43,6 +46,7 @@ describe("start form", () => {
     const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
     onWatchPage(client, null);
     renderApp(client, "/watches");
+    await openForm(user);
     await user.type(promptBox(), "Look into the logs");
     await user.click(start());
 
@@ -56,6 +60,7 @@ describe("start form", () => {
     const client = fakeClient({ createWatch: async () => started("WT-40") });
     onWatchPage(client, "WT-40");
     renderApp(client, "/watches");
+    await openForm(user);
     await user.click(advanced());
     await user.type(keyField(), "  wt-40 ");
     await user.click(start());
@@ -69,6 +74,7 @@ describe("start form", () => {
     const client = fakeClient({ createWatch: async () => started("WT-40", "Keep it small") });
     onWatchPage(client, "WT-40");
     renderApp(client, "/watches");
+    await openForm(user);
     await user.type(promptBox(), "Keep it small");
     await user.click(advanced());
     await user.type(keyField(), "WT-40");
@@ -80,6 +86,7 @@ describe("start form", () => {
     const user = userEvent.setup();
     const client = fakeClient();
     renderApp(client, "/watches");
+    await openForm(user);
     await user.type(promptBox(), "   ");
     await user.click(start());
 
@@ -96,6 +103,7 @@ describe("start form", () => {
       issues: [{ path: "prompt", message: "write a prompt, or give an issue key" }],
     });
     renderApp(fakeClient({ createWatch: () => Promise.reject(error) }), "/watches");
+    await openForm(user);
     await user.type(promptBox(), "Look into it");
     await user.click(start());
     await waitFor(() => expect(promptBox()).toBeInvalid());
@@ -107,6 +115,7 @@ describe("start form", () => {
     const user = userEvent.setup();
     const client = fakeClient();
     renderApp(client, "/watches");
+    await openForm(user);
     await user.click(advanced());
     await user.type(keyField(), "WT 12");
     await user.click(start());
@@ -122,6 +131,7 @@ describe("start form", () => {
     const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
     onWatchPage(client, null);
     renderApp(client, "/watches");
+    await openForm(user);
     await user.click(advanced());
     await user.type(keyField(), "WT-12");
     await user.click(advanced());
@@ -137,6 +147,7 @@ describe("start form", () => {
       fakeClient({ createWatch: () => Promise.reject(new ApiRequestError(409, { error: message })) }),
       "/watches",
     );
+    await openForm(user);
     await user.click(advanced());
     await user.type(keyField(), "WT-12");
     await user.click(start());
@@ -147,31 +158,87 @@ describe("start form", () => {
   });
 });
 
+describe("start popup", () => {
+  it("opens from the + of the nav with the focus on the prompt, and closes on Escape with the focus back on the +", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient(), "/watches/dev");
+    expect(plus()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await openForm(user);
+    const dialog = screen.getByRole("dialog", { name: "Start a watch" });
+    expect(within(dialog).getByRole("form", { name: "Start a watch" })).toBeInTheDocument();
+    expect(promptBox()).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(plus()).toHaveFocus();
+  });
+
+  it("closes on Close and on a click outside the popup", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient(), "/watches/dev");
+    await openForm(user);
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await openForm(user);
+    await user.click(screen.getByRole("dialog").parentElement!);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps the focus in the popup on Tab", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient(), "/watches/dev");
+    await openForm(user);
+    const close = within(screen.getByRole("dialog")).getByRole("button", { name: "Close" });
+    await user.tab({ shift: true });
+    await user.tab({ shift: true });
+    await user.tab({ shift: true });
+    expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
+    close.focus();
+    await user.tab({ shift: true });
+    expect(start()).toHaveFocus();
+  });
+
+  it("starts a watch from the mobile menu, and closes the popup and the menu", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
+    onWatchPage(client, null);
+    renderApp(client, "/watches/dev");
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    const menu = screen.getByRole("navigation", { name: "Menu" });
+    await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
+    await user.type(promptBox(), "Look into the logs");
+    await user.keyboard("{Escape}");
+    // Escape closes the popup only.
+    expect(screen.getByRole("navigation", { name: "Menu" })).toBeVisible();
+    await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
+  });
+});
+
 const cardLabels = (cards: HTMLElement[]) => cards.map((c) => c.getAttribute("aria-label"));
 // The visible "No issue" of a card. The link of the watch has a hidden "No issue" too.
 const noIssueText = (card: HTMLElement) => within(card).getByText("No issue", { ignore: ".visually-hidden" });
 
-describe("in progress list", () => {
+describe("watches in progress", () => {
   it("shows the rows of the API in its order, each with its title and a link to the watch", async () => {
     const user = userEvent.setup();
     const client = fakeClient({
       inProgress: async () => [
-        inProgressWatch({ id: "w3", issue: null, issueTitle: null, issueStatus: null, prompt: "Look at the logs\nThe runner stops." }),
         inProgressWatch({ id: "w1", issue: "WT-1" }),
         inProgressWatch({ id: "w2", issue: "WT-2", issueTitle: null, issueStatus: null }),
       ],
       getWatch: async () => ({ ...watch({ id: "w1", issue: "WT-1" }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [] }),
     });
     renderApp(client, "/watches");
-    expect(screen.getByRole("heading", { level: 1, name: "In progress" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Scoping" })).toBeInTheDocument();
     const cards = await screen.findAllByRole("article");
-    expect(cardLabels(cards)).toEqual(["No issue watch", "WT-1 watch", "WT-2 watch"]);
-    const [noIssue, withIssue, unsynced] = cards as [HTMLElement, HTMLElement, HTMLElement];
+    expect(cardLabels(cards)).toEqual(["WT-1 watch", "WT-2 watch"]);
+    const [withIssue, unsynced] = cards as [HTMLElement, HTMLElement];
     expect(client.watches.list).not.toHaveBeenCalled();
-
-    // A watch without an issue takes the first line of its prompt as its title.
-    expect(noIssueText(noIssue).closest("a")).toBeNull();
-    expect(within(noIssue).getByRole("link", { name: "No issue: Look at the logs" })).toHaveAttribute("href", "/watches/w3");
     expect(within(unsynced).getByRole("heading", { level: 2 })).toHaveTextContent("Not synced from Linear yet");
 
     expect(within(withIssue).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
@@ -180,6 +247,44 @@ describe("in progress list", () => {
     expect(link).toHaveAttribute("href", "/watches/w1");
     await user.click(link);
     expect(await screen.findByRole("heading", { level: 1, name: "WT-1" })).toBeInTheDocument();
+  });
+
+  // The kind of the newest run picks the section. A merge run is a handoff, and a run from before the kind
+  // was stored is a dev run when it has a branch. A watch without an issue is a chat.
+  it.each([
+    ["scoping", "Scoping", ["WT-1 watch"]],
+    ["dev", "Dev", ["WT-2 watch", "WT-5 watch"]],
+    ["handoff", "Handoff", ["WT-3 watch", "WT-4 watch"]],
+    ["chats", "Chats", ["No issue watch"]],
+  ] as const)("shows on /watches/%s only the watches of that section", async (stage, title, labels) => {
+    const rows = [
+      inProgressWatch({ id: "w1", issue: "WT-1", latestRun: run({ kind: "scoping" }) }),
+      inProgressWatch({ id: "w2", issue: "WT-2", latestRun: run({ kind: "implementation" }) }),
+      inProgressWatch({ id: "w3", issue: "WT-3", latestRun: run({ kind: "handoff" }) }),
+      inProgressWatch({ id: "w4", issue: "WT-4", latestRun: run({ kind: "merge" }) }),
+      inProgressWatch({ id: "w5", issue: "WT-5", latestRun: run({ kind: null, branch: "greg/wt-5" }) }),
+      inProgressWatch({ id: "w6", issue: null, issueTitle: null, issueStatus: null, prompt: "Look at the logs\nThe runner stops." }),
+    ];
+    renderApp(fakeClient({ inProgress: async () => rows }), `/watches/${stage}`);
+    expect(await screen.findByRole("heading", { level: 1, name: title })).toBeInTheDocument();
+    expect(cardLabels(await screen.findAllByRole("article"))).toEqual(labels);
+  });
+
+  it("titles a chat with the first line of its prompt", async () => {
+    renderApp(
+      fakeClient({
+        inProgress: async () => [inProgressWatch({ id: "w3", issue: null, issueTitle: null, issueStatus: null, prompt: "Look at the logs\nThe runner stops." })],
+      }),
+      "/watches/chats",
+    );
+    const card = await screen.findByRole("article");
+    expect(noIssueText(card).closest("a")).toBeNull();
+    expect(within(card).getByRole("link", { name: "No issue: Look at the logs" })).toHaveAttribute("href", "/watches/w3");
+  });
+
+  it("shows the empty text of the section", async () => {
+    renderApp(fakeClient({ inProgress: async () => [inProgressWatch()] }), "/watches/handoff");
+    expect(await screen.findByText("No watches in handoff.")).toBeInTheDocument();
   });
 
   it("shows the newest run with its heartbeat, the run count and the pull request", async () => {
@@ -194,7 +299,7 @@ describe("in progress list", () => {
           inProgressWatch({ runCount: 3, latestRun, prUrl: "https://github.com/buzdyk/watchtower/pull/7" }),
         ],
       }),
-      "/watches",
+      "/watches/dev",
     );
     const card = await screen.findByRole("article");
     expect(card).toHaveTextContent("implementation");
