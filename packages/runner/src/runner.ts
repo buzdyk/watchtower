@@ -25,7 +25,7 @@ import type { JevPort } from "./jev.ts";
 import { HAND_BACK } from "./issue-tools.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
-import { changedSection, PublishError, publishDraft, readEpic } from "./publish.ts";
+import { changedIssues, changedSection, PublishError, publishDraft, readEpic } from "./publish.ts";
 import {
   chatReplyPrompt,
   handoffPrompt,
@@ -510,9 +510,11 @@ export function createRunner({
         if (err instanceof ApiRequestError && err.status === 404) return null;
         throw err;
       });
-      const changed = draft?.publishFailure?.changed ?? [];
-      if (!draft || draft.runId !== runId || changed.length === 0) return { prompt };
+      const stored = draft?.publishFailure?.changed ?? [];
+      if (!draft || draft.runId !== runId || stored.length === 0) return { prompt };
       const epic = await readEpic(linear, root);
+      // The open below takes the new updatedAt of every member, so the agent gets every change since the read.
+      const changed = [...new Set([...stored, ...changedIssues(draft, epic)])];
       const members = epic.map((i) => ({ key: i.key, updatedAt: i.updatedAt }));
       const keys = new Set(epic.map((i) => i.key));
       const left = changed.filter((key) => !keys.has(key));

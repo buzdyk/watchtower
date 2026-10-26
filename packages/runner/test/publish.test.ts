@@ -338,6 +338,21 @@ describe("publish of a draft", () => {
     expect(state.draft.completedAt).not.toBeNull();
   });
 
+  it("gives the agent an issue that changed after the failed publish, before the members are read again", async () => {
+    const { fake, state, issues, calls, publish } = setup();
+    issues.set("WT-13", { ...issues.get("WT-13")!, updatedAt: later });
+    await publish();
+    expect(state.draft.publishFailure?.changed).toEqual(["WT-13"]);
+
+    // WT-12 has a doc, and changes in Linear after the publish stopped.
+    issues.set("WT-12", { ...issues.get("WT-12")!, title: "Epic, edited in Linear", updatedAt: later });
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
+    state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
+    await publish();
+    expect(calls[0]!.prompt).toContain("Issue: WT-13");
+    expect(calls[0]!.prompt).toContain("Issue: WT-12 Epic, edited in Linear");
+  });
+
   it("finds the changes again after a chat turn that failed", async () => {
     const { fake, linear, state, issues, agent, click, publish } = setup();
     issues.set("WT-13", { ...issues.get("WT-13")!, updatedAt: later });
