@@ -2176,31 +2176,31 @@ describe("the primary checkout", () => {
     const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
     const mergeRun = run({ id: "r2", kind: "merge" });
 
-    const failure = "checkout: Error: git fetch failed: cannot lock ref";
+    const error = "git fetch failed: cannot lock ref";
+    const failure = `checkout: Error: ${error}`;
 
     // A checkout fetch that settles only when the test lets it go. It records its end before the error.
     function held() {
-      let release!: () => void;
-      const gate = new Promise<void>((r) => (release = r));
-      const fetch = {
-        release,
+      const gate = deferred();
+      const checkoutFetch = {
+        release: gate.resolve,
         ended: false,
         settle: async () => {
-          await gate;
-          fetch.ended = true;
-          if (fail) throw new Error("git fetch failed: cannot lock ref");
+          await gate.promise;
+          checkoutFetch.ended = true;
+          if (fail) throw new Error(error);
         },
       };
-      return fetch;
+      return checkoutFetch;
     }
 
     // Each fetch of the merge run records if the checkout fetch has ended at its start.
-    function recordFetches(s: ReturnType<typeof setup>, fetch: ReturnType<typeof held>) {
-      const ended: boolean[] = [];
+    function recordFetches(s: ReturnType<typeof setup>, checkoutFetch: ReturnType<typeof held>) {
+      const endedAtFetch: boolean[] = [];
       s.github.fetch.mockImplementation(async () => {
-        ended.push(fetch.ended);
+        endedAtFetch.push(checkoutFetch.ended);
       });
-      return ended;
+      return endedAtFetch;
     }
 
     // The merge run asks for the open PR just before its fetch. After settled(), a fetch that does not wait in the
@@ -2213,34 +2213,34 @@ describe("the primary checkout", () => {
     }
 
     it("fetches in its worktree and starts its agent only after an update of the checkout settles", async () => {
-      const fetch = held();
+      const checkoutFetch = held();
       const checkout = fakeCheckout(async () => {
-        await fetch.settle();
+        await checkoutFetch.settle();
         return { status: "current", commit: "3333333cccc" };
       });
       const log = vi.fn();
       const s = setup({ queue: [mergeRun], found: issue({ status: "In Review" }), checkout, log });
       s.fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
-      const ended = recordFetches(s, fetch);
+      const endedAtFetch = recordFetches(s, checkoutFetch);
       const update = s.runner.updateCheckout(true);
       await s.runner.claim();
       await expectNoFetch(s, 0);
-      fetch.release();
+      checkoutFetch.release();
       await update;
       await s.runner.idle();
       expect(checkout.update).toHaveBeenCalledTimes(1);
       expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo/.worktrees/wt-12" }]]);
-      expect(ended).toEqual([true]);
+      expect(endedAtFetch).toEqual([true]);
       expect(log.mock.calls.filter(([m]) => m === failure)).toHaveLength(fail ? 1 : 0);
       expect(s.calls).toHaveLength(1);
       expect(s.calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     });
 
     it("fetches in its worktree and starts its agent only after a check of the checkout during a turn settles", async () => {
-      const fetch = held();
+      const checkoutFetch = held();
       const checkout = fakeCheckout();
       checkout.check.mockImplementation(async (reason) => {
-        await fetch.settle();
+        await checkoutFetch.settle();
         return { status: "skipped", reason, commit: "3333333cccc", behind: 2 };
       });
       const gate = deferred();
@@ -2263,7 +2263,7 @@ describe("the primary checkout", () => {
         },
       });
       s.fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
-      const ended = recordFetches(s, fetch);
+      const endedAtFetch = recordFetches(s, checkoutFetch);
       await s.runner.claim();
       await started.promise;
       // The turn runs in the checkout: the update of the checkout is a check.
@@ -2272,10 +2272,10 @@ describe("the primary checkout", () => {
       s.fake.runs.claim.mockResolvedValueOnce(mergeRun);
       await s.runner.claim();
       await expectNoFetch(s, 1);
-      fetch.release();
+      checkoutFetch.release();
       await vi.waitFor(() => expect(s.calls).toHaveLength(2));
       expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo/.worktrees/wt-12" }]]);
-      expect(ended).toEqual([true]);
+      expect(endedAtFetch).toEqual([true]);
       expect(log.mock.calls.filter(([m]) => m === failure)).toHaveLength(fail ? 1 : 0);
       expect(s.calls[1]!.options.cwd).toBe("/repo/.worktrees/wt-12");
       gate.resolve();
