@@ -1149,6 +1149,12 @@ button.secondary:disabled {
   white-space: nowrap;
 }
 
+/* The Event column: the third column from the end, with or without the Run column. A narrow screen does
+   not make it narrower than 12rem, so a summary does not break after each few characters. */
+.activity-table td:nth-last-child(3) {
+  min-width: 12rem;
+}
+
 .activity-table code {
   overflow-wrap: anywhere;
 }
