@@ -8,6 +8,8 @@ import {
   CreateQuestion,
   CreateSightingHint,
   CreateWatch,
+  DoneRow,
+  InProgressWatch,
   DecideSighting,
   hintAnswer,
   isClosed,
@@ -315,5 +317,42 @@ describe("CreateActivity", () => {
     expect(CreateActivity.safeParse({ ...tool, toolUseId: long }).success).toBe(false);
     expect(CreateActivity.safeParse({ ...tool, agent: { ...agent, id: long } }).success).toBe(false);
     expect(CreateActivity.safeParse({ ...tool, agent: { ...agent, type: long } }).success).toBe(false);
+  });
+});
+
+describe("the watch rows", () => {
+  const watch = {
+    id: "00000000-0000-4000-8000-000000000001",
+    issue: null,
+    createdAt: "2026-10-20T10:00:00.000Z",
+    doneAt: "2026-10-20T12:00:00.000Z",
+    prUrl: null,
+    prOpenedAt: null,
+  };
+  const inProgress = {
+    ...watch,
+    doneAt: null,
+    issueTitle: null,
+    issueStatus: null,
+    prompt: "Look at the logs",
+    runCount: 0,
+    doneRuns: 0,
+    latestRun: null,
+    openQuestions: 0,
+    unfiledExtractions: 0,
+    messageWaits: false,
+  };
+
+  it("give an In progress row a count of done runs that is not negative", () => {
+    expect(InProgressWatch.parse(inProgress).doneRuns).toBe(0);
+    expect(InProgressWatch.safeParse({ ...inProgress, doneRuns: -1 }).success).toBe(false);
+    const { doneRuns: _, ...without } = inProgress;
+    expect(InProgressWatch.safeParse(without).success).toBe(false);
+  });
+
+  it("give a done watch row the title of the issue and the prompt", () => {
+    const row = { kind: "watch", watch: { ...watch, issueTitle: null, prompt: "Look at the logs" } };
+    expect(DoneRow.parse(row)).toEqual(row);
+    expect(DoneRow.safeParse({ kind: "watch", watch }).success).toBe(false);
   });
 });

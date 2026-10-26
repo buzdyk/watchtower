@@ -40,6 +40,25 @@ describe("done", () => {
     ]);
   });
 
+  it("gives a done watch row the title of its issue and the prompt of its first run, also without an issue", async () => {
+    const { client } = setup();
+    await client.issues.upsert([issueInput({ key: "WT-1", status: "Todo", title: "Store the runs" })]);
+    const withIssue = await client.watches.create({ issue: "WT-1" });
+    const chat = await client.watches.create({ prompt: "Look at the logs" });
+    for (const { watch, run } of [withIssue, chat]) {
+      await client.runs.update(run.id, { status: "done" });
+      // A later run has another prompt: the row keeps the prompt of the first run.
+      const later = await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Again" });
+      await client.runs.update(later.id, { status: "done" });
+      await client.watches.done(watch.id);
+    }
+
+    const rows = await client.done.list();
+    const byId = new Map(rows.flatMap((r) => (r.kind === "watch" ? [[r.watch.id, r.watch] as const] : [])));
+    expect(byId.get(withIssue.watch.id)).toMatchObject({ issue: "WT-1", issueTitle: "Store the runs", prompt: "" });
+    expect(byId.get(chat.watch.id)).toMatchObject({ issue: null, issueTitle: null, prompt: "Look at the logs" });
+  });
+
   it("gives an issue row only the fields that the list shows", async () => {
     const { call, client } = setup();
     await client.issues.upsert([

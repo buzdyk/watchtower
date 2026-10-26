@@ -189,6 +189,7 @@ export function inProgressWatch(overrides: Partial<InProgressWatch> = {}): InPro
     issueStatus: "In Progress",
     prompt: "",
     runCount: 1,
+    doneRuns: 0,
     latestRun: run(),
     openQuestions: 0,
     unfiledExtractions: 0,
