@@ -654,7 +654,7 @@ export const Sighting = z.object({
   id: Id,
   issue: IssueKey,
   status: SightingStatus,
-  // The message of the decision: the first user message of the run, or the reason for a dismiss.
+  // The message of the decision: the reply, which is the first user message of the run, or the reason for a dismiss.
   message: z.string().nullable(),
   // The watch that the decision started.
   watchId: Id.nullable(),
@@ -668,18 +668,21 @@ export const Sighting = z.object({
   hint: SightingHint.nullable(),
 });
 
-// "scoping" and "implementation" start a watch with a run of that kind.
-export const SightingAction = z.enum(["dismiss", "scoping", "implementation"]);
+// A reply starts a watch on the issue with a scoping run. A dev run is a later decision on the watch.
+export const SightingAction = z.enum(["dismiss", "reply"]);
 
-export const DecideSighting = z.object({
-  action: SightingAction,
-  // An empty message is stored as null.
-  message: z
-    .string()
-    .nullable()
-    .default(null)
-    .transform((m) => (m && m.trim() ? m : null)),
-});
+export const DecideSighting = z
+  .object({
+    action: SightingAction,
+    // An empty message is stored as null.
+    message: z
+      .string()
+      .nullable()
+      .default(null)
+      .transform((m) => (m && m.trim() ? m : null)),
+  })
+  // The message of a reply is the first user message of the run.
+  .refine((d) => d.action !== "reply" || d.message !== null, { message: "a reply needs a message", path: ["message"] });
 
 // --- Drafts ------------------------------------------------------------------
 

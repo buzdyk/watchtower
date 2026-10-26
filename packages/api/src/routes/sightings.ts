@@ -110,8 +110,8 @@ export function sightingRoutes(db: Db) {
       });
       return c.json(row satisfies SightingHint, 201);
     })
-    // A dismiss changes only the sighting, not Linear. The other actions start a watch on the issue,
-    // with the message as the prompt of its first run.
+    // A dismiss changes only the sighting, not Linear. A reply starts a watch on the issue with a
+    // scoping run, with the message as its prompt.
     .post("/:id/decision", async (c) => {
       const input = await readBody(c, DecideSighting);
       const id = c.req.param("id");
@@ -124,7 +124,7 @@ export function sightingRoutes(db: Db) {
             .where(eq(sightings.id, id))
             .run();
         } else {
-          startWatch(tx, { issue: sighting.issue, kind: input.action, prompt: input.message ?? "" });
+          startWatch(tx, { issue: sighting.issue, kind: "scoping", prompt: input.message ?? "" });
         }
         return requireSighting(tx, id);
       });

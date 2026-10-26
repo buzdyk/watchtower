@@ -148,10 +148,13 @@ describe("CreateWatch", () => {
 });
 
 describe("DecideSighting", () => {
-  it("takes the three actions, with or without a message", () => {
+  it("takes a dismiss with or without a message, and a reply only with a message", () => {
     expect(DecideSighting.parse({ action: "dismiss" })).toEqual({ action: "dismiss", message: null });
-    expect(DecideSighting.parse({ action: "scoping", message: "Look." })).toEqual({ action: "scoping", message: "Look." });
-    expect(DecideSighting.parse({ action: "implementation", message: " " })).toEqual({ action: "implementation", message: null });
+    expect(DecideSighting.parse({ action: "dismiss", message: " " })).toEqual({ action: "dismiss", message: null });
+    expect(DecideSighting.parse({ action: "reply", message: "Look." })).toEqual({ action: "reply", message: "Look." });
+    expect(DecideSighting.safeParse({ action: "reply", message: " " }).success).toBe(false);
+    expect(DecideSighting.safeParse({ action: "reply" }).success).toBe(false);
+    expect(DecideSighting.safeParse({ action: "scoping", message: "Look." }).success).toBe(false);
     expect(DecideSighting.safeParse({ action: "later" }).success).toBe(false);
   });
 });

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ApiRequestError, DEV_CUTOFF, type Sighting, type SightingAction, type SightingHint } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
+import { Markdown } from "../components/Markdown.tsx";
 import { formatDate } from "../time.ts";
 
 // A request to move the focus to a card, or to the page title.
@@ -17,9 +18,11 @@ type Props = {
 
 const ACTIONS: { action: SightingAction; label: string; busy: string; className: string }[] = [
   { action: "dismiss", label: "Dismiss", busy: "Dismissing…", className: "secondary" },
-  { action: "scoping", label: "Start scoping", busy: "Starting…", className: "secondary" },
-  { action: "implementation", label: "Start dev run", busy: "Starting…", className: "primary" },
+  { action: "reply", label: "Reply", busy: "Replying…", className: "primary" },
 ];
+
+// The description of the issue, from the synced copy in the store.
+type Description = { state: "loading" } | { state: "loaded"; text: string } | { state: "failed"; error: string };
 
 // For example "dev 0.94". The probability rounds down to two decimals. Rounding to six decimals first
 // removes the float error, so 0.29 shows 0.29 and not 0.28. A scoping answer never shows the cutoff.
@@ -28,15 +31,16 @@ export const hintText = ({ answer, pDev }: SightingHint) => {
   return `${answer} ${(answer === "scoping" ? Math.min(shown, DEV_CUTOFF - 0.01) : shown).toFixed(2)}`;
 };
 
-// A new issue that waits for a decision. The message is the first user message of the run, or the
-// reason for a dismiss. The message box opens on a click. A closed box keeps its text for the decision.
+// A new issue that waits for a decision. A reply starts a watch on the issue: the message is the first
+// user message of its scoping run. A dismiss takes the message as its reason, and it can have no message.
+// The description of the issue opens on a click. The card reads it each time it opens.
 export function SightingCard({ sighting, focus, onDecided }: Props) {
   const client = useClient();
   const id = useId();
   const ref = useRef<HTMLElement>(null);
-  const box = useRef<HTMLTextAreaElement>(null);
   const [message, setMessage] = useState("");
-  const [writing, setWriting] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [description, setDescription] = useState<Description>({ state: "loading" });
   const [pending, setPending] = useState<SightingAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The focus comes here after a decision on the card next to it.
@@ -44,14 +48,25 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
     if (focus) ref.current?.focus();
   }, [focus]);
   useEffect(() => {
-    if (writing) box.current?.focus();
-  }, [writing]);
+    if (!reading) return;
+    let current = true;
+    setDescription({ state: "loading" });
+    client.issues.get(sighting.issue).then(
+      (issue) => current && setDescription({ state: "loaded", text: issue.description }),
+      (err: unknown) => current && setDescription({ state: "failed", error: err instanceof Error ? err.message : String(err) }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [reading, client, sighting.issue]);
+
+  const replyable = message.trim() !== "";
 
   const decide = async (action: SightingAction) => {
     setPending(action);
     setError(null);
     try {
-      await client.sightings.decide(sighting.id, { action, message: message.trim() ? message : null });
+      await client.sightings.decide(sighting.id, { action, message: replyable ? message : null });
       onDecided(sighting, ref.current);
     } catch (err) {
       // 409: a decision in another tab came first. 404: the issue does not wait for work anymore.
@@ -82,16 +97,41 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
         )}
         <span className="badge badge-waiting">needs decision</span>
       </p>
+      <p className="sighting-why">New issue, not in a watch</p>
+      <button
+        type="button"
+        className="link-button"
+        aria-expanded={reading}
+        aria-controls={`${id}-description`}
+        onClick={() => setReading((open) => !open)}
+      >
+        {reading ? "Hide the issue" : "Show the issue"}
+      </button>
+      <section
+        id={`${id}-description`}
+        className="sighting-description"
+        aria-label={`Description of ${sighting.issue}`}
+        hidden={!reading}
+      >
+        {reading && description.state === "loading" && <p className="sighting-note" role="status">Loading the issue…</p>}
+        {reading && description.state === "failed" && (
+          <p className="state-error" role="alert">
+            Could not load the issue: {description.error}
+          </p>
+        )}
+        {reading &&
+          description.state === "loaded" &&
+          (description.text.trim() ? <Markdown text={description.text} /> : <p className="sighting-note">The issue has no description.</p>)}
+      </section>
       <fieldset className="watch-fields" disabled={pending !== null}>
         <legend className="visually-hidden">Decide on {sighting.issue}</legend>
-        <div id={`${id}-box`} className="field" hidden={!writing}>
-          <label htmlFor={`${id}-message`}>Message</label>
+        <div className="field">
+          <label htmlFor={`${id}-message`}>Reply</label>
           <textarea
-            ref={box}
             id={`${id}-message`}
             value={message}
             onChange={(e) => setMessage(e.target.value)}
-            placeholder="Optional: the first message of the run, or the reason to dismiss"
+            placeholder="The first message of the watch, or the reason to dismiss"
             rows={2}
           />
         </div>
@@ -101,17 +141,14 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
           </p>
         )}
         <div className="actions sighting-actions">
-          <button
-            type="button"
-            className="link-button"
-            aria-expanded={writing}
-            aria-controls={`${id}-box`}
-            onClick={() => setWriting((open) => !open)}
-          >
-            {writing ? "Close the message" : message.trim() ? "Edit the message" : "Add a message"}
-          </button>
           {ACTIONS.map(({ action, label, busy, className }) => (
-            <button key={action} type="button" className={className} onClick={() => decide(action)}>
+            <button
+              key={action}
+              type="button"
+              className={className}
+              disabled={action === "reply" && !replyable}
+              onClick={() => decide(action)}
+            >
               {pending === action ? busy : label}
             </button>
           ))}
