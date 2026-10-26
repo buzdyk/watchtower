@@ -148,6 +148,13 @@
       "when": 1792985026738,
       "tag": "20261026032346_active_run_interrupted",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1792992114230,
+      "tag": "20261026052154_issue_sync_status",
+      "breakpoints": true
     }
   ]
 }

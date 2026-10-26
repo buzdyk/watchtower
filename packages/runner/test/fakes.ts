@@ -5,6 +5,7 @@ import type {
   Extraction,
   Issue,
   IssueCursor,
+  IssueSyncStatus,
   Message,
   PendingHint,
   Question,
@@ -278,6 +279,7 @@ export function fakeClient() {
     issues: {
       upsert: vi.fn(async (issues: UpsertIssue[]): Promise<Issue[]> => issues.map((i) => ({ ...i, syncedAt: now }))),
       cursor: vi.fn(async (): Promise<IssueCursor> => ({ at: null, keys: [] })),
+      synced: vi.fn(async (): Promise<IssueSyncStatus> => ({ lastSyncAt: now })),
     },
     extractions: {
       record: vi.fn(async (_input: unknown) => extraction()),

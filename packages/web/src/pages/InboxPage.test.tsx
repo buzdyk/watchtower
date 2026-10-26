@@ -340,6 +340,22 @@ describe("questions", () => {
 });
 
 describe("routing", () => {
+  it("shows when the last issue sync ended with no error", async () => {
+    const at = new Date(Date.now() - 5 * 60_000).toISOString();
+    const client = fakeClient({ syncStatus: async () => ({ lastSyncAt: at }) });
+    renderApp(client, "/inbox/routing");
+
+    const line = await screen.findByText(/Last issue sync:/);
+    expect(line).toHaveTextContent("Last issue sync: 5 minutes ago.");
+    expect(within(line).getByText("5 minutes ago")).toHaveAttribute("dateTime", at);
+    expect(within(line).getByText("5 minutes ago")).toHaveAttribute("title", formatDate(at));
+  });
+
+  it("says that no issue sync ended with no error yet", async () => {
+    renderApp(fakeClient({}), "/inbox/routing");
+    expect(await screen.findByText("No issue sync yet.")).toBeInTheDocument();
+  });
+
   it("shows only the open sightings, with the message box, the three actions and no hint", async () => {
     const runs = [run({ status: "done", updatedAt: "2026-10-20T12:00:00.000Z" })];
     const client = fakeClient({ sightings: async () => [sighting()], runs: async () => runs, open: async () => [question()] });

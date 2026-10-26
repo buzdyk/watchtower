@@ -1,8 +1,8 @@
 import { and, asc, desc, eq, getTableColumns, inArray, max, notInArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { Issue, IssueCursor, UpsertIssues } from "@watchtower/contract";
+import { Issue, IssueCursor, IssueSyncStatus, UpsertIssues } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { issues, issueSync, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
+import { issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
 import { now, readBody, validate } from "../http.ts";
 import { active } from "./runs.ts";
 import { sight } from "./sightings.ts";
@@ -105,6 +105,19 @@ export function issueRoutes(db: Db) {
             .map((r) => r.key)
         : [];
       return c.json({ at, keys } satisfies IssueCursor);
+    })
+    // The API stamps the time with its own clock, as it does for syncedAt.
+    .post("/sync", (c) => {
+      const lastSyncAt = now();
+      db.insert(issueSyncStatus)
+        .values({ id: 1, lastSyncAt })
+        .onConflictDoUpdate({ target: issueSyncStatus.id, set: { lastSyncAt } })
+        .run();
+      return c.json({ lastSyncAt } satisfies IssueSyncStatus);
+    })
+    .get("/sync", (c) => {
+      const lastSyncAt = db.select().from(issueSyncStatus).get()?.lastSyncAt ?? null;
+      return c.json({ lastSyncAt } satisfies IssueSyncStatus);
     })
     .get("/", (c) => {
       const { status } = validate(ListQuery, c.req.query());

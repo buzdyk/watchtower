@@ -327,6 +327,12 @@ a {
   color: var(--danger);
 }
 
+.last-sync {
+  margin: 0 0 var(--space-4);
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
 .state.state-error {
   margin-bottom: var(--space-4);
   background: var(--danger-soft);

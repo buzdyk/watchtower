@@ -37,6 +37,9 @@ export function createSync({ client, linear, teams = TEAMS }: SyncDeps) {
       signal?.throwIfAborted();
       await client.issues.upsert(fresh.slice(i, i + CHUNK));
     }
+    // Only a sync with no error gets here, so the stored time tells a reader how old the copy is.
+    signal?.throwIfAborted();
+    await client.issues.synced();
   }
 
   return { sync };

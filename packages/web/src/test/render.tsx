@@ -32,6 +32,8 @@ export function fakeClient(overrides: {
   decide?: WebClient["sightings"]["decide"];
   // The synced issues, for the suggestion cards and the titles next to the issue keys.
   issues?: WebClient["issues"]["list"];
+  // Defaults to no sync yet.
+  syncStatus?: WebClient["issues"]["syncStatus"];
   // The rows of the In progress page.
   inProgress?: WebClient["inProgress"]["list"];
   // The rows of the Done page.
@@ -95,6 +97,9 @@ export function fakeClient(overrides: {
     },
     issues: {
       list: vi.fn<WebClient["issues"]["list"]>(overrides.issues ?? (() => Promise.resolve([]))),
+      syncStatus: vi.fn<WebClient["issues"]["syncStatus"]>(
+        overrides.syncStatus ?? (() => Promise.resolve({ lastSyncAt: null })),
+      ),
     },
     inProgress: {
       list: vi.fn<WebClient["inProgress"]["list"]>(overrides.inProgress ?? (() => Promise.resolve([]))),

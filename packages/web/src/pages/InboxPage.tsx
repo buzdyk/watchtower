@@ -6,7 +6,7 @@ import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
-import { formatDate } from "../time.ts";
+import { formatDate, formatRelative } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
@@ -65,7 +65,7 @@ export function RoutingPage() {
     state.update((sightings) => sightings.filter((s) => s.id !== sighting.id));
   };
   return (
-    <PageBody title="Routing" state={state} empty="No open sightings.">
+    <PageBody title="Routing" state={state} empty="No open sightings." intro={<LastSync />}>
       {(list) => (
         <ul className="stack">
           {list.map((s) => (
@@ -76,6 +76,26 @@ export function RoutingPage() {
         </ul>
       )}
     </PageBody>
+  );
+}
+
+// The sightings come from the copy of the Linear issues. When every sync fails, this line stays old,
+// so the user can see that the copy is stale. It shows nothing until the first load.
+function LastSync() {
+  const client = useClient();
+  const { data } = usePolling(() => client.issues.syncStatus(), REFRESH_MS);
+  if (!data) return null;
+  const at = data.lastSyncAt;
+  return (
+    <p className="last-sync">
+      {at ? (
+        <>
+          Last issue sync: <time dateTime={at} title={formatDate(at)}>{formatRelative(at)}</time>.
+        </>
+      ) : (
+        "No issue sync yet."
+      )}
+    </p>
   );
 }
 

@@ -54,8 +54,9 @@ function fakeStore(stored: Issue[] = []) {
     const keys = [...rows.values()].filter((i) => Date.parse(i.updatedAt) === top).map((i) => i.key);
     return { at: new Date(top).toISOString(), keys: keys.sort() };
   });
-  const client = { issues: { upsert, list, cursor } } as unknown as Client;
-  return { rows, upsert, list, cursor, client };
+  const synced = vi.fn(async () => ({ lastSyncAt: "2026-10-24T00:00:00.000Z" }));
+  const client = { issues: { upsert, list, cursor, synced } } as unknown as Client;
+  return { rows, upsert, list, cursor, synced, client };
 }
 
 const closedIssue = (key: string, status: string, day: string) =>
@@ -194,6 +195,52 @@ describe("sync", () => {
     await sync();
     expect(linear.listIssues).toHaveBeenLastCalledWith(expect.objectContaining({ updatedSince: null }));
     expect(store.rows.size).toBe(4);
+  });
+});
+
+describe("the time of the last successful sync", () => {
+  it("is sent after each sync that ends with no error, also when no issue changed", async () => {
+    const { linear } = fakeLinearIssues([linearIssue(), ...closed]);
+    const store = fakeStore();
+    const { sync } = createSync({ client: store.client, linear });
+    await sync();
+    expect(store.synced).toHaveBeenCalledTimes(1);
+    expect(store.synced.mock.invocationCallOrder[0]).toBeGreaterThan(store.upsert.mock.invocationCallOrder[0]!);
+
+    await sync();
+    expect(store.upsert).toHaveBeenCalledTimes(1);
+    expect(store.synced).toHaveBeenCalledTimes(2);
+  });
+
+  it("is not sent when a Linear page fails", async () => {
+    const { linear } = fakeLinearIssues([linearIssue()]);
+    const store = fakeStore();
+    linear.listIssues.mockRejectedValueOnce(new Error("Linear is down"));
+
+    await expect(createSync({ client: store.client, linear }).sync()).rejects.toThrow("Linear is down");
+    expect(store.synced).not.toHaveBeenCalled();
+  });
+
+  it("is not sent when a chunk fails to store", async () => {
+    const { linear } = fakeLinearIssues([linearIssue()]);
+    const store = fakeStore();
+    store.upsert.mockRejectedValueOnce(new Error("The API is down"));
+
+    await expect(createSync({ client: store.client, linear }).sync()).rejects.toThrow("The API is down");
+    expect(store.synced).not.toHaveBeenCalled();
+  });
+
+  it("is not sent when the sync is aborted", async () => {
+    const { linear } = fakeLinearIssues([linearIssue()]);
+    const store = fakeStore();
+    const stop = new AbortController();
+    store.upsert.mockImplementationOnce(async (issues) => {
+      stop.abort();
+      return issues.map((i) => ({ ...i, syncedAt: "2026-10-24T00:00:00.000Z" }) as Issue);
+    });
+
+    await expect(createSync({ client: store.client, linear }).sync(stop.signal)).rejects.toThrow();
+    expect(store.synced).not.toHaveBeenCalled();
   });
 });
 

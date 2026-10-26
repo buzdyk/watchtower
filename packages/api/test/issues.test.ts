@@ -129,6 +129,23 @@ describe("issues", () => {
     expect(await client.issues.cursor()).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["NS-2", "WT-9"] });
   });
 
+  it("gives no time of the last successful sync before the first one", async () => {
+    const { client } = setup();
+    expect(await client.issues.syncStatus()).toEqual({ lastSyncAt: null });
+  });
+
+  it("stores the time of the last successful sync with its own clock, and replaces it on the next", async () => {
+    const { client } = setup();
+    const first = await client.issues.synced();
+    expect(Date.parse(first.lastSyncAt!)).toBeLessThanOrEqual(Date.now());
+    expect(await client.issues.syncStatus()).toEqual(first);
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const second = await client.issues.synced();
+    expect(second.lastSyncAt! > first.lastSyncAt!).toBe(true);
+    expect(await client.issues.syncStatus()).toEqual(second);
+  });
+
   it("rejects an issue of another team", async () => {
     const { call } = setup();
     const res = await call("PUT", "/issues", [{ ...issueInput(), key: "XX-1", team: "XX" }]);

@@ -414,6 +414,10 @@ export const UpsertIssues = z.array(UpsertIssue);
 // updatedAt. Null and no keys when no issue is stored.
 export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(IssueKey) });
 
+// When the last issue sync ended with no error. Null before the first such sync. When every sync
+// fails, the time stays old, so a reader can see that the copy is stale.
+export const IssueSyncStatus = z.object({ lastSyncAt: Timestamp.nullable() });
+
 // --- In progress -------------------------------------------------------------
 
 // A row of the In progress list: a watch that is not done, and the facts that tell the user what it is
@@ -711,6 +715,7 @@ export type IssuePr = z.infer<typeof IssuePr>;
 export type Issue = z.infer<typeof Issue>;
 export type UpsertIssue = z.input<typeof UpsertIssue>;
 export type IssueCursor = z.infer<typeof IssueCursor>;
+export type IssueSyncStatus = z.infer<typeof IssueSyncStatus>;
 export type DoneIssue = z.infer<typeof DoneIssue>;
 export type DoneRow = z.infer<typeof DoneRow>;
 export type Extraction = z.infer<typeof Extraction>;
