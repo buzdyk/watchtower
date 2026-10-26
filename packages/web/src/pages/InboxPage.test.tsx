@@ -180,13 +180,14 @@ describe("questions", () => {
   it.each([
     ["no run", null],
     ["a run that is not loaded", "r404"],
-  ])("shows a question with %s with no chat link and no issue page link", async (_, runId) => {
+  ])("shows a question with %s with the same card and no chat link", async (_, runId) => {
     renderApp(fakeClient({ runs: async () => runs, open: async () => [question({ runId })] }), "/inbox/questions");
     const orphan = await card();
+    const at = "2026-10-20T10:00:00.000Z";
+    expect(within(orphan).getByText(formatDate(at))).toHaveAttribute("dateTime", at);
     expect(within(orphan).getByRole("heading", { name: "Which store holds agent messages?" })).toBeInTheDocument();
     expect(within(orphan).getByRole("link", { name: "WT-12" })).toBeInTheDocument();
     expect(within(orphan).queryByRole("link", { name: /chat/i })).not.toBeInTheDocument();
-    expect(within(orphan).queryByRole("link", { name: /issue page/ })).not.toBeInTheDocument();
   });
 
   it("takes out a card on the next load when the user answered it in the chat", async () => {
