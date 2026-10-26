@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
-import { ACTIVITY_SUMMARY_MAX, CreateActivity } from "@watchtower/contract";
+import { ACTIVITY_NAME_MAX, ACTIVITY_SUMMARY_MAX, CreateActivity } from "@watchtower/contract";
 import { activityLog, maskedHash, toActivity, toolSummary } from "../src/tool-activity.ts";
 import { deferred, fakeClient, settled } from "./fakes.ts";
 
@@ -87,6 +87,15 @@ describe("toActivity", () => {
       at,
     });
     expect(JSON.stringify(activity)).not.toContain("s3cret");
+  });
+
+  it("cuts a tool name, a tool use ID and the agent fields to the length that the API takes", () => {
+    const long = "x".repeat(ACTIVITY_NAME_MAX + 5);
+    const activity = toActivity(postToolUse({ tool_name: long, tool_use_id: long, agent_id: long, agent_type: long }), mask, at)!;
+    expect(CreateActivity.safeParse(activity).success).toBe(true);
+    expect(activity).toMatchObject({ tool: "x".repeat(ACTIVITY_NAME_MAX), toolUseId: "x".repeat(ACTIVITY_NAME_MAX) });
+    const start = toActivity({ ...base, hook_event_name: "SubagentStart", agent_id: long, agent_type: long } as HookInput, mask, at);
+    expect(CreateActivity.safeParse(start).success).toBe(true);
   });
 
   it("records a failed tool call as an error, with the hash of its error", () => {

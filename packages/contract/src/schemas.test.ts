@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ACTIVITY_NAME_MAX,
   ACTIVITY_SUMMARY_MAX,
   AnswerQuestion,
   CreateActivity,
@@ -274,5 +275,16 @@ describe("CreateActivity", () => {
   it("rejects a summary that is too long and a hash that is not SHA-256", () => {
     expect(CreateActivity.safeParse({ ...tool, summary: "x".repeat(ACTIVITY_SUMMARY_MAX + 1) }).success).toBe(false);
     expect(CreateActivity.safeParse({ ...tool, inputHash: "abc" }).success).toBe(false);
+  });
+
+  it("rejects a tool, a tool use ID, an agent ID or an agent type that is too long", () => {
+    const long = "x".repeat(ACTIVITY_NAME_MAX + 1);
+    const max = "x".repeat(ACTIVITY_NAME_MAX);
+    const agent = { id: "a1", type: "Explore" };
+    expect(CreateActivity.safeParse({ ...tool, tool: max, toolUseId: max, agent: { id: max, type: max } }).success).toBe(true);
+    expect(CreateActivity.safeParse({ ...tool, tool: long }).success).toBe(false);
+    expect(CreateActivity.safeParse({ ...tool, toolUseId: long }).success).toBe(false);
+    expect(CreateActivity.safeParse({ ...tool, agent: { ...agent, id: long } }).success).toBe(false);
+    expect(CreateActivity.safeParse({ ...tool, agent: { ...agent, type: long } }).success).toBe(false);
   });
 });

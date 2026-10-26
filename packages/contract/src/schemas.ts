@@ -50,10 +50,14 @@ export const ActivityKind = z.enum(["tool", "stop", "subagent-start", "subagent-
 // The result of a tool call. denied: the push gate of the runner denied the call, so the tool did not run.
 export const ActivityStatus = z.enum(["ok", "error", "denied"]);
 
+// The maximum length of a tool name, a tool use ID, an agent ID and an agent type in an activity. The
+// runner cuts a longer value.
+export const ACTIVITY_NAME_MAX = 200;
+
 // The subagent that did the activity: the agent_id and agent_type of the Agent SDK hook.
 export const ActivityAgent = z.object({
-  id: z.string().min(1),
-  type: z.string(),
+  id: z.string().min(1).max(ACTIVITY_NAME_MAX),
+  type: z.string().max(ACTIVITY_NAME_MAX),
 });
 
 // The maximum length of the summary of an activity. The runner cuts a longer summary.
@@ -65,7 +69,7 @@ const Sha256 = z.string().regex(/^[0-9a-f]{64}$/, "a SHA-256 hash in hex");
 const activityShape = {
   kind: ActivityKind,
   // The tool of a tool call. Null for the other kinds.
-  tool: z.string().min(1).nullable().default(null),
+  tool: z.string().min(1).max(ACTIVITY_NAME_MAX).nullable().default(null),
   // A short summary of the input with the secrets masked: the command, the file path or the pattern.
   // Never the contents of a file or the output of the tool.
   summary: z.string().max(ACTIVITY_SUMMARY_MAX).default(""),
@@ -77,7 +81,7 @@ const activityShape = {
   // output have the same hash, without the store keeping the text.
   inputHash: Sha256.nullable().default(null),
   outputHash: Sha256.nullable().default(null),
-  toolUseId: z.string().min(1).nullable().default(null),
+  toolUseId: z.string().min(1).max(ACTIVITY_NAME_MAX).nullable().default(null),
   // Null for the main agent.
   agent: ActivityAgent.nullable().default(null),
   // The time of the event in the runner.

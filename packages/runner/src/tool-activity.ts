@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { HookCallback, HookCallbackMatcher, HookInput } from "@anthropic-ai/claude-agent-sdk";
-import { ACTIVITY_SUMMARY_MAX, type ActivityAgent, type Client, type CreateActivity } from "@watchtower/contract";
+import { ACTIVITY_NAME_MAX, ACTIVITY_SUMMARY_MAX, type ActivityAgent, type Client, type CreateActivity } from "@watchtower/contract";
 
 // The activity of a run: each tool call, each end of a turn, and the start and end of each subagent. The
 // hooks of the Agent SDK give it.
@@ -77,9 +77,15 @@ export function maskedHash(value: unknown, mask: Mask): string {
   return createHash("sha256").update(mask(json)).digest("hex");
 }
 
+// A name from the Agent SDK, cut to ACTIVITY_NAME_MAX. The API rejects a longer one. The SDK gives short
+// names. The cut makes sure that a long name does not lose the whole row.
+function cutName(value: string | undefined): string {
+  return (value ?? "").slice(0, ACTIVITY_NAME_MAX);
+}
+
 // The subagent of a hook input. The agent fields are there only when the hook fires in a subagent.
 function agentOf(input: HookInput): ActivityAgent | null {
-  return input.agent_id ? { id: input.agent_id, type: input.agent_type ?? "" } : null;
+  return input.agent_id ? { id: cutName(input.agent_id), type: cutName(input.agent_type) } : null;
 }
 
 // The activity of a tool call that a PreToolUse hook denied. The tool did not run, so the activity has no
@@ -88,13 +94,13 @@ export function deniedActivity(input: HookInput, mask: Mask, at: string): Create
   if (input.hook_event_name !== "PreToolUse") return null;
   return {
     kind: "tool",
-    tool: input.tool_name,
+    tool: cutName(input.tool_name),
     summary: toolSummary(input.tool_name, input.tool_input, mask),
     status: "denied",
     durationMs: null,
     inputHash: maskedHash(input.tool_input, mask),
     outputHash: null,
-    toolUseId: input.tool_use_id || null,
+    toolUseId: cutName(input.tool_use_id) || null,
     agent: agentOf(input),
     at,
   };
@@ -109,13 +115,13 @@ export function toActivity(input: HookInput, mask: Mask, at: string): CreateActi
       const failed = input.hook_event_name === "PostToolUseFailure";
       return {
         kind: "tool",
-        tool: input.tool_name,
+        tool: cutName(input.tool_name),
         summary: toolSummary(input.tool_name, input.tool_input, mask),
         status: failed ? "error" : "ok",
         durationMs: typeof input.duration_ms === "number" ? Math.max(0, Math.round(input.duration_ms)) : null,
         inputHash: maskedHash(input.tool_input, mask),
         outputHash: maskedHash(failed ? input.error : input.tool_response, mask),
-        toolUseId: input.tool_use_id || null,
+        toolUseId: cutName(input.tool_use_id) || null,
         agent,
         at,
       };
@@ -126,7 +132,7 @@ export function toActivity(input: HookInput, mask: Mask, at: string): CreateActi
     case "SubagentStop":
       return {
         kind: input.hook_event_name === "SubagentStart" ? "subagent-start" : "subagent-stop",
-        agent: { id: input.agent_id, type: input.agent_type },
+        agent: { id: cutName(input.agent_id), type: cutName(input.agent_type) },
         at,
       };
     default:
