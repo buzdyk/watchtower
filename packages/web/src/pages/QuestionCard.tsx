@@ -1,14 +1,13 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import type { AnswerQuestion, Question } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 
 type Choice = { kind: "option"; key: string } | { kind: "text" } | null;
 
-// The card gives its element with the answer.
 type Props = {
   question: Question;
-  onAnswered: (answered: Question, card: HTMLElement | null) => void;
+  onAnswered: (answered: Question) => void;
   headingLevel?: 2 | 3;
 };
 
@@ -16,7 +15,6 @@ export function QuestionCard({ question, onAnswered, headingLevel = 2 }: Props) 
   const Heading = `h${headingLevel}` as const;
   const client = useClient();
   const id = useId();
-  const ref = useRef<HTMLElement>(null);
   const [choice, setChoice] = useState<Choice>(null);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -30,7 +28,7 @@ export function QuestionCard({ question, onAnswered, headingLevel = 2 }: Props) 
     setSending(true);
     setError(null);
     try {
-      onAnswered(await client.questions.answer(question.id, answer), ref.current);
+      onAnswered(await client.questions.answer(question.id, answer));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setSending(false);
@@ -38,7 +36,7 @@ export function QuestionCard({ question, onAnswered, headingLevel = 2 }: Props) 
   };
 
   return (
-    <article ref={ref} className="card" aria-labelledby={`${id}-q`}>
+    <article className="card" aria-labelledby={`${id}-q`}>
       <p className="card-meta">
         <IssueLink issue={question.issue} withTitle />
       </p>
