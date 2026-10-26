@@ -8,7 +8,8 @@ import { REFRESH_MS, useNow, usePolling } from "../usePolling.ts";
 export const CHECKOUT_REPORT_MAX_AGE_MS = 5 * 60_000;
 
 // Scoping runs and chats read the primary checkout. The line warns when it stays behind origin, and when
-// the runner stops its reports. A failed load keeps the last report on the line.
+// the runner stops its reports. A failed load keeps the last report on the line. The status holds only
+// the state, not the time of the check, which changes each minute.
 export function CheckoutLine() {
   const client = useClient();
   const { data, error } = usePolling(() => client.checkout.get(), REFRESH_MS);
@@ -28,7 +29,7 @@ export function CheckoutLine() {
     // A report can be old because the api does not answer. Then the line does not blame the runner.
     return (
       <p className="checkout-state checkout-warn">
-        {error ? "Could not refresh the state of the checkout." : "No report from the runner."}
+        <span role="status">{error ? "Could not refresh the state of the checkout." : "No report from the runner."}</span>
         {report && (
           <>
             {" "}Last report: <ReportTime report={report} now={now} />.
@@ -42,15 +43,20 @@ export function CheckoutLine() {
   if (report.status !== "skipped") {
     return (
       <p className="checkout-state">
-        Checkout at <code>{commit}</code>, current with {origin}. Checked <ReportTime report={report} now={now} />.
+        <span role="status">
+          Checkout at <code>{commit}</code>, current with {origin}.
+        </span>{" "}
+        Checked <ReportTime report={report} now={now} />.
       </p>
     );
   }
   const behind = report.behind ? `behind ${origin} by ${report.behind} commit${report.behind === 1 ? "" : "s"}` : null;
   return (
     <p className="checkout-state checkout-warn">
-      {behind ? `Checkout ${behind}` : <>Checkout at <code>{commit}</code></>}: not updated: {report.reason}. Checked{" "}
-      <ReportTime report={report} now={now} />.
+      <span role="status">
+        {behind ? `Checkout ${behind}` : <>Checkout at <code>{commit}</code></>}: not updated: {report.reason}.
+      </span>{" "}
+      Checked <ReportTime report={report} now={now} />.
     </p>
   );
 }
