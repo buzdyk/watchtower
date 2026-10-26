@@ -361,6 +361,19 @@ describe("draft publish", () => {
     expect(doc).toMatchObject({ linearKey: "WT-40", writtenAt: null, relatedAt: null, publishedAt: null });
   });
 
+  it("returns 400 for an update of the issue that the publish made for a create doc", async () => {
+    const { client, run, save } = await opened();
+    await save({ ref: "new-a", action: "create" });
+    await client.drafts.markDoc("WT-1", "new-a", { runId: run.id, step: "create", linearKey: "WT-200" });
+    // A chat turn after a drift reads the epic with the new child.
+    const at = "2026-10-25T10:00:00.000Z";
+    await client.drafts.open("WT-1", { runId: run.id, members: [...members, { key: "WT-200", updatedAt: at }] });
+    const res = await save({ ref: "WT-200", action: "update" });
+    expect(res.status).toBe(400);
+    expect(res.body.issues[0].message).toBe("WT-200 is the issue of new-a: save new-a");
+    expect((await client.drafts.get("WT-1")).docs.map((d) => d.ref)).toEqual(["new-a"]);
+  });
+
   it("keeps the updatedAt of a write of the publish as linearUpdatedAt when the doc is saved again", async () => {
     const { client, run, save } = await opened();
     await save({ ref: "WT-2", action: "update" });

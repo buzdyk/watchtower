@@ -192,6 +192,11 @@ export function draftRoutes(db: Db) {
         if (input.action === "cancel" && input.ref === root) throw invalid("ref", "the root cannot be canceled");
 
         const docs = docRows(tx, root);
+        // The issue that the publish made for a "create" doc: an update of its key would write it twice.
+        const holder = docs.find((d) => d.action === "create" && d.linearKey === input.ref);
+        if (input.action === "update" && holder) {
+          throw invalid("ref", `${input.ref} is the issue of ${holder.ref}: save ${holder.ref}`);
+        }
         const known = new Set([...draft.members.map((m) => m.key), ...docs.map((d) => d.ref), input.ref]);
         const unknown = input.blockedBy.filter((ref) => !known.has(ref));
         if (unknown.length) throw invalid("blockedBy", `not in the draft: ${unknown.join(", ")}`);
