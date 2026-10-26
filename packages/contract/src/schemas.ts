@@ -304,13 +304,13 @@ export const Watch = z.object({
 // handoff: /handoff-pr on the open PR of the branch of the issue (ADR 0009).
 // merge: merges the base into the open PR of the branch of the issue, and pushes it (ADR 0013).
 export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge"]);
-// The kinds that the web app and the CLI start.
+// The kinds that the web app, the CLI and the runner start.
 export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge"]);
-// waiting: the agent asked a question and waits for the answer.
-// interrupted: the runner stopped before the turn ended. A runner-restarted wakeup resumes the run.
 // A full git commit hash.
 export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
 
+// waiting: the agent asked a question and waits for the answer.
+// interrupted: the runner stopped before the turn ended. A runner-restarted wakeup resumes the run.
 export const RunStatus = z.enum(["queued", "running", "waiting", "interrupted", "done", "failed"]);
 
 export const Run = z.object({
@@ -327,8 +327,8 @@ export const Run = z.object({
   branch: z.string().nullable(),
   // The PR that the run opened. In a handoff run: the PR that the run works on, set when the run starts.
   prUrl: z.string().url().nullable(),
-  // In a merge run: the commit of origin/<base> that the runner fetched for the agent. The runner queues
-  // no merge run on a commit that a merge run of the watch has (WT-228).
+  // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
+  // the run, and again when the run starts.
   baseSha: Sha.nullable(),
   error: z.string().nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
@@ -346,7 +346,7 @@ export const CreateRun = z
     watchId: Id,
     kind: StartKind,
     prompt: z.string().default(""),
-    // The commit of origin/<base> that the runner saw when it queued the merge run. Only a merge run has it.
+    // The commit of origin/<base> when the runner queued the merge run. Only a merge run has it.
     baseSha: Sha.nullable().default(null),
   })
   .refine((r) => r.baseSha === null || r.kind === "merge", {

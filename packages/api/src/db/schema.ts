@@ -150,7 +150,8 @@ export const runs = sqliteTable(
     worktree: text("worktree"),
     branch: text("branch"),
     prUrl: text("pr_url"),
-    // In a merge run: the commit of origin/<base> that the agent merges.
+    // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
+    // the run, and again when the run starts.
     baseSha: text("base_sha"),
     error: text("error"),
     summary: text("summary"),

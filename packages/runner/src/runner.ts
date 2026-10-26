@@ -76,7 +76,7 @@ export type RunnerDeps = {
   checkout?: CheckoutPort;
   // The least time between two updates of the primary checkout. A run that starts there updates it first.
   checkoutMs?: number;
-  // The least time between two checks for open PRs that are behind origin/<prBase> (WT-228).
+  // The least time between two checks for open PRs that are behind origin/<prBase>.
   mergeMs?: number;
   // The most merge runs that are active at a time, so that a busy base does not fill maxRuns. The
   // runner queues no merge run while this many are active. 0: the runner queues no merge run.
@@ -242,7 +242,7 @@ export function createRunner({
         const prUrl = await github.findOpenPr({ cwd, branch: issue.branch });
         if (!prUrl) throw new Error(`${issue.branch} has no open PR.`);
         await fetchOrigin(cwd);
-        // The runner queues no second merge run on this commit (WT-228).
+        // The runner queues no second merge run on this commit.
         const baseSha = (await github.head({ cwd, ref: `origin/${prBase}` })) ?? undefined;
         const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);
         await startRun(r, { kind: "merge", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl, baseSha });
