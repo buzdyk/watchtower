@@ -454,6 +454,19 @@ describe("publish of a draft", () => {
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
+  it("says that the run still waits for the answer when a chat turn of a draft run with an open question fails", async () => {
+    const { fake, state, agent, publish } = setup();
+    fake.questions.list.mockResolvedValue([question({ status: "open", answer: null })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Split WT-13." })]);
+    state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
+    agent.turnFails = true;
+    await publish();
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
+      text: "The agent could not reply: Error: Claude API 500. It still waits for your answer.",
+    });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+  });
+
   it("writes nothing when a new run took the draft after the click", async () => {
     const { fake, linear, state, publish } = setup();
     state.draft.runId = "run2";
