@@ -2,9 +2,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { RunKind, UnreadableRunError, type Run } from "@watchtower/contract";
+import { Run, UnreadableRunError } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import { z } from "zod";
 import type { LinearIssue } from "../src/linear.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
 import {
@@ -270,7 +269,7 @@ describe("claim", () => {
   const unreadable = (over: Record<string, unknown>) => {
     const raw = { ...run(), ...over };
     const runId = typeof raw.id === "string" ? raw.id : null;
-    return new UnreadableRunError(runId, raw, z.object({ kind: RunKind }).safeParse(raw).error!);
+    return new UnreadableRunError(runId, raw, Run.safeParse(raw).error!);
   };
 
   it("fails a run of a kind that the runner does not know, by its ID, and claims the next run", async () => {
@@ -313,6 +312,15 @@ describe("claim", () => {
     await runner.claim();
     expect(fake.runs.failUnreadable).toHaveBeenCalledWith("run1", err.message);
     expect(err.message).toContain("The claimed run run1 does not parse");
+  });
+
+  it("fails a run of a known kind that does not parse with the parse error", async () => {
+    const { fake, runner } = setup({ queue: [] });
+    const err = unreadable({ kind: "scoping", prUrl: "not a url" });
+    fake.runs.claim.mockRejectedValueOnce(err);
+    await runner.claim();
+    expect(fake.runs.failUnreadable).toHaveBeenCalledWith("run1", err.message);
+    expect(err.message).toContain("prUrl");
   });
 
   it("stops claiming until a restart when the claimed run has no readable ID", async () => {
