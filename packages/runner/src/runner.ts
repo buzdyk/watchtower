@@ -113,6 +113,9 @@ const STOPPED = "The runner stopped before the turn ended.";
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
 // The missed heartbeats after which a running run that no runner process runs is interrupted.
 const STALE_BEATS = 3;
+// The longest time that the end of a turn waits for the activity posts. An API that does not answer does
+// not hold the status of the run.
+export const ACTIVITY_FLUSH_MS = 30_000;
 // The reason of a check while a turn runs in the primary checkout. A skip gives it after the blocker of
 // an update, or alone when no blocker stops an update.
 const TURN_IN_CHECKOUT = "a turn runs in the checkout";
@@ -800,8 +803,19 @@ export function createRunner({
       controllers.delete(abortController);
       inRoot.delete(r.id);
     }
-    // The last activity of the turn is in the store before the run gets its status.
-    await activity.flush();
+    // The last activity of the turn is in the store before the run gets its status, or the wait ends after
+    // ACTIVITY_FLUSH_MS.
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    const flushed = await Promise.race([
+      activity.flush().then(() => true),
+      new Promise<false>((resolve) => {
+        flushTimer = setTimeout(() => resolve(false), ACTIVITY_FLUSH_MS);
+      }),
+    ]);
+    clearTimeout(flushTimer);
+    if (!flushed) {
+      log(`activity ${r.id}: ${activity.pending()} posts not sent after ${ACTIVITY_FLUSH_MS} ms. The run gets its status.`);
+    }
     if (error === null && !stopped) await afterTurn?.();
 
     // The API set the run waiting when the agent asked, so a stop after the question is a normal pause.

@@ -142,6 +142,8 @@ export type ActivityLog = {
   gate: (hook: HookCallback) => HookCallback;
   // Resolves when each post that started has ended.
   flush: () => Promise<void>;
+  // The number of posts that have not ended.
+  pending: () => number;
 };
 
 // Posts the activity of the run in the order of the events, one post at a time. A failed post is logged,
@@ -160,11 +162,18 @@ export function activityLog({
   now?: () => Date;
 }): ActivityLog {
   let queue: Promise<void> = Promise.resolve();
+  let pending = 0;
   const post = (activity: CreateActivity) => {
+    pending += 1;
     queue = queue.then(() =>
       client.runs.addActivity(runId, activity).then(
-        () => {},
-        (err) => log(`activity ${runId}: ${err}`),
+        () => {
+          pending -= 1;
+        },
+        (err) => {
+          pending -= 1;
+          log(`activity ${runId}: ${err}`);
+        },
       ),
     );
   };
@@ -208,5 +217,6 @@ export function activityLog({
     },
     gate,
     flush: () => queue,
+    pending: () => pending,
   };
 }

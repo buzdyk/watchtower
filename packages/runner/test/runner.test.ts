@@ -2,7 +2,7 @@ import type { HookCallback, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type Client } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
-import { createRunner } from "../src/runner.ts";
+import { ACTIVITY_FLUSH_MS, createRunner } from "../src/runner.ts";
 import {
   assistant,
   deferred,
@@ -177,6 +177,33 @@ describe("startRun", () => {
     expect(posted[2]![1]).toMatchObject({ summary: "/repo/missing.ts", agent: { id: "agent-1", type: "Explore" } });
     expect(JSON.stringify(posted)).not.toContain("gh-secret-123");
     expect(postedBeforeEnd).toBe(5);
+  });
+
+  it("gives the run its status after ACTIVITY_FLUSH_MS when an activity post does not end", async () => {
+    const signal = new AbortController().signal;
+    const { fake, runner, logs } = setup(async function* ({ options }) {
+      yield init("sdk-1");
+      const record = options.hooks!.Stop![0]!.hooks[0]!;
+      await record({ session_id: "sdk-1", transcript_path: "/t", cwd: "/repo", hook_event_name: "Stop", stop_hook_active: false } as never, undefined, { signal });
+      yield result();
+    });
+    // The API never answers the post.
+    fake.runs.addActivity.mockImplementation(() => new Promise(() => {}));
+    vi.useFakeTimers();
+    try {
+      let outcome: string | undefined;
+      const started = runner.startRun(claimed, start).then((o) => (outcome = o));
+      await vi.advanceTimersByTimeAsync(ACTIVITY_FLUSH_MS - 1);
+      expect(outcome).toBeUndefined();
+      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", { status: "done" });
+      await vi.advanceTimersByTimeAsync(1);
+      await started;
+      expect(outcome).toBe("done");
+      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
+      expect(logs).toContain(`activity run1: 1 posts not sent after ${ACTIVITY_FLUSH_MS} ms. The run gets its status.`);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("records a tool call that the push gate denies, and the gate still denies it", async () => {
