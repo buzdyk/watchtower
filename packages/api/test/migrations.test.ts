@@ -703,6 +703,39 @@ describe("migrations", () => {
     expect(res.status).toBe(202);
   });
 
+  it("give each watch the PR of its newest run that has one, and keep only the PRs that a run opened", () => {
+    const client = new Database(":memory:");
+    client.pragma("foreign_keys = ON");
+    const before = migrationsUpTo("20261026084945_draft_publish");
+    dirs.push(before);
+    migrate(client, before);
+    client
+      .prepare(`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ?), ('w2', 'WT-2', ?)`)
+      .run("2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
+    const addRun = client.prepare(
+      `INSERT INTO runs (id, watch_id, issue, kind, prompt, status, pr_url, created_at, updated_at)
+       VALUES (?, ?, ?, ?, '', 'done', ?, ?, ?)`,
+    );
+    const pr = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
+    addRun.run("run1", "w1", "WT-1", "implementation", pr(1), "2026-01-01T01:00:00.000Z", "2026-01-01T01:30:00.000Z");
+    addRun.run("run2", "w1", "WT-1", "handoff", pr(2), "2026-01-01T02:00:00.000Z", "2026-01-01T02:30:00.000Z");
+    // A newer run with no PR does not clear the PR of the watch.
+    addRun.run("run3", "w1", "WT-1", "scoping", null, "2026-01-01T03:00:00.000Z", "2026-01-01T03:30:00.000Z");
+    addRun.run("run4", "w2", "WT-2", "scoping", null, "2026-01-01T01:00:00.000Z", "2026-01-01T01:30:00.000Z");
+
+    migrate(client, migrationsFolder);
+    expect(client.prepare("SELECT id, pr_url, pr_opened_at FROM watches ORDER BY id").all()).toEqual([
+      { id: "w1", pr_url: pr(2), pr_opened_at: "2026-01-01T02:30:00.000Z" },
+      { id: "w2", pr_url: null, pr_opened_at: null },
+    ]);
+    expect(client.prepare("SELECT id, pr_url FROM runs ORDER BY id").all()).toEqual([
+      { id: "run1", pr_url: pr(1) },
+      { id: "run2", pr_url: null },
+      { id: "run3", pr_url: null },
+      { id: "run4", pr_url: null },
+    ]);
+  });
+
   it("block a second active run of an issue that has an interrupted run", () => {
     const client = new Database(":memory:");
     client.pragma("foreign_keys = ON");

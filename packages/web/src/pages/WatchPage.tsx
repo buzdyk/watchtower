@@ -19,6 +19,7 @@ import { useClient, type WebClient } from "../client.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
 import { Markdown } from "../components/Markdown.tsx";
+import { PrLink } from "../components/PrLink.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling, type Polled } from "../usePolling.ts";
@@ -204,11 +205,19 @@ function WatchChat({ watchId }: { watchId: string }) {
       () => {},
     );
   };
+  // The PR of the watch shows in the header, not on its run cards.
+  const prUrl = state.data?.watch.prUrl ?? null;
   return (
     <section className="page" aria-labelledby="page-title">
       {/* A new header for each key, so the data of an old key does not show. */}
       {issue ? (
-        <IssueHeader key={issue} issue={issue} />
+        <IssueHeader key={issue} issue={issue}>
+          {prUrl && (
+            <p className="run-links">
+              <PrLink url={prUrl} />
+            </p>
+          )}
+        </IssueHeader>
       ) : (
         <header className="watch-header">
           <h1 id="page-title">Watch</h1>
@@ -217,6 +226,11 @@ function WatchChat({ watchId }: { watchId: string }) {
               <span>
                 Started <time dateTime={state.data.watch.createdAt}>{formatDate(state.data.watch.createdAt)}</time>
               </span>
+            </p>
+          )}
+          {prUrl && (
+            <p className="run-links">
+              <PrLink url={prUrl} />
             </p>
           )}
           {onLink && <LinkIssueForm onLink={onLink} />}

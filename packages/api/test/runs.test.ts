@@ -49,7 +49,7 @@ describe("runs", () => {
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     await client.runs.update(run.id, { status: "done" });
     const handoff = await client.runs.create({ watchId: watch.id, kind: "handoff" });
-    expect(handoff).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "handoff", status: "queued", prUrl: null });
+    expect(handoff).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "handoff", status: "queued" });
   });
 
   it("returns 400 for a handoff run in a watch without an issue", async () => {
@@ -67,7 +67,7 @@ describe("runs", () => {
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     await client.runs.update(run.id, { status: "done" });
     const merge = await client.runs.create({ watchId: watch.id, kind: "merge" });
-    expect(merge).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "merge", status: "queued", prUrl: null });
+    expect(merge).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "merge", status: "queued" });
   });
 
   it("keeps the base commit of a merge run that the runner queues, and lets the runner set it", async () => {
@@ -294,9 +294,9 @@ describe("runs", () => {
   it("rejects an invalid update", async () => {
     const { call, client } = setup();
     const run = await startRun(client, "WT-1");
-    const invalid = await call("PATCH", `/runs/${run.id}`, { status: "paused", prUrl: "not a url" });
+    const invalid = await call("PATCH", `/runs/${run.id}`, { status: "paused", branch: 5 });
     expect(invalid.status).toBe(400);
-    expect(invalid.body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["prUrl", "status"]);
+    expect(invalid.body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["branch", "status"]);
   });
 
   // The runner claims the run, then starts the agent with a first heartbeat. No other record is made.

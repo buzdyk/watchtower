@@ -78,6 +78,8 @@ export function watch(overrides: Partial<Watch> = {}): Watch {
     issue: "WT-12",
     createdAt: "2026-10-20T10:00:00.000Z",
     doneAt: null,
+    prUrl: null,
+    prOpenedAt: null,
     ...overrides,
   });
 }
@@ -184,7 +186,6 @@ export function inProgressWatch(overrides: Partial<InProgressWatch> = {}): InPro
     prompt: "",
     runCount: 1,
     latestRun: run(),
-    prUrl: null,
     openQuestions: 0,
     unfiledExtractions: 0,
     messageWaits: false,

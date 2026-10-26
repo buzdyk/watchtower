@@ -7,6 +7,8 @@ import type { LinearPort } from "./linear.ts";
 // The run of the agent. The runner supplies it. The model never sees it.
 export type RunContext = {
   id: string;
+  // open_pr sets the PR of the watch.
+  watchId: string;
   branch: string;
   worktree: string;
 };
@@ -81,7 +83,9 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = f
               .filter(Boolean)
               .join("\n\n"),
           });
+          // The run keeps the record that it opened the PR. The watch holds the PR.
           await client.runs.update(r.id, { prUrl });
+          await client.watches.setPr(r.watchId, { prUrl });
           opened = prUrl;
           await linear.setStatus(issue, "In Review");
           return { prUrl };

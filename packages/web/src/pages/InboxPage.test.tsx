@@ -27,7 +27,6 @@ describe("events", () => {
         issue: "WT-7",
         status: "done",
         lastHeartbeatAt: "2026-10-20T09:58:00.000Z",
-        prUrl: "https://github.com/buzdyk/watchtower/pull/9",
         claimedAt: "2026-10-20T08:00:00.000Z",
         updatedAt: "2026-10-20T12:00:00.000Z",
       }),
@@ -36,12 +35,16 @@ describe("events", () => {
       question({ id: "q1", createdAt: "2026-10-20T10:00:00.000Z" }),
       question({ id: "q2", runId: "r2", issue: "WT-7", question: "Which port?", status: "answered", answer: answer("user") }),
     ];
-    renderApp(fakeClient({ runs: async () => runs, all: async () => questions }), "/inbox/events");
+    const watches = [
+      watch({ id: "w7", issue: "WT-7", prUrl: "https://github.com/buzdyk/watchtower/pull/9", prOpenedAt: "2026-10-20T11:30:00.000Z" }),
+    ];
+    renderApp(fakeClient({ runs: async () => runs, all: async () => questions, watches: async () => watches }), "/inbox/events");
 
     const cards = await screen.findAllByRole("article");
     expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual([
       "WT-12 Agent asks: Which store holds agent messages?",
       "WT-7 Run done.",
+      "WT-7 Pull request opened.",
       "WT-7 Answered: Which port?",
       "WT-7 Agent asks: Which port?",
       "WT-12 Run started.",
@@ -49,10 +52,12 @@ describe("events", () => {
     ]);
     expect(within(cards[0]!).getByText("needs answer")).toBeInTheDocument();
     expect(within(cards[0]!).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
-    expect(within(cards[1]!).getByRole("link", { name: "Pull request" })).toHaveAttribute(
+    expect(within(cards[1]!).queryByRole("link", { name: "Pull request" })).not.toBeInTheDocument();
+    expect(within(cards[2]!).getByRole("link", { name: "Pull request" })).toHaveAttribute(
       "href",
       "https://github.com/buzdyk/watchtower/pull/9",
     );
+    expect(within(cards[2]!).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w7");
   });
 
   it("shows a failed run with its error and an agent decision", async () => {
@@ -65,12 +70,14 @@ describe("events", () => {
     expect(within(decided).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
   });
 
-  it("shows the pull request of a running run", async () => {
+  it("shows the pull request of a watch at the time the watch got it", async () => {
     const pr = "https://github.com/buzdyk/watchtower/pull/9";
-    const runs = [run({ status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", prUrl: pr })];
-    renderApp(fakeClient({ runs: async () => runs }), "/inbox/events");
+    const at = "2026-10-20T09:30:00.000Z";
+    renderApp(fakeClient({ watches: async () => [watch({ prUrl: pr, prOpenedAt: at }), watch({ id: "w2" })] }), "/inbox/events");
     const opened = await screen.findByRole("article", { name: "WT-12 Pull request opened." });
     expect(within(opened).getByRole("link", { name: "Pull request" })).toHaveAttribute("href", pr);
+    expect(within(opened).getByRole("time")).toHaveAttribute("dateTime", at);
+    expect(screen.getAllByRole("article")).toHaveLength(1);
   });
 
   it("gives an open question whose run is not loaded no link: it has no chat and no issue page link", async () => {
@@ -95,8 +102,8 @@ describe("events", () => {
 
   it("puts the links at the bottom of each card", async () => {
     const pr = "https://github.com/buzdyk/watchtower/pull/9";
-    renderApp(fakeClient({ runs: async () => [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", prUrl: pr })] }), "/inbox/events");
-    const done = await screen.findByRole("article", { name: "WT-12 Run done." });
+    renderApp(fakeClient({ watches: async () => [watch({ prUrl: pr, prOpenedAt: "2026-10-20T09:30:00.000Z" })] }), "/inbox/events");
+    const done = await screen.findByRole("article", { name: "WT-12 Pull request opened." });
     const last = done.lastElementChild!;
     expect(within(last as HTMLElement).getAllByRole("link").map((l) => l.textContent)).toEqual(["Open chat", "Pull request"]);
   });

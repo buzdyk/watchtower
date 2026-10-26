@@ -33,16 +33,11 @@ describe("run card", () => {
     expect(within(queued).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
   });
 
-  it("shows a handoff run with the PR that it works on", () => {
-    const handoff = card(
-      run({ kind: "handoff", status: "running", prUrl: "https://github.com/buzdyk/watchtower/pull/9", claimedAt: minutesAgo(1) }),
-    );
+  it("shows a handoff run with no PR: the PR belongs to the watch", () => {
+    const handoff = card(run({ kind: "handoff", status: "running", claimedAt: minutesAgo(1) }));
     expect(handoff).toHaveAttribute("aria-label", "WT-12 handoff");
     expect(within(handoff).getByText("handoff")).toBeInTheDocument();
-    expect(within(handoff).getByRole("link", { name: "Pull request" })).toHaveAttribute(
-      "href",
-      "https://github.com/buzdyk/watchtower/pull/9",
-    );
+    expect(within(handoff).queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
   });
 
   it("shows a running run from its claim", () => {
@@ -54,12 +49,11 @@ describe("run card", () => {
     expect(within(running).getByText(/^Running for 3m/)).toBeInTheDocument();
   });
 
-  it("shows a done run with its pull request and no chat link on the watch page", () => {
+  it("shows a done run with no links on the watch page", () => {
     const done = card(
       run({
         kind: null,
         status: "done",
-        prUrl: "https://github.com/acme/repo/pull/5",
         claimedAt: "2026-10-20T10:00:00.000Z",
         updatedAt: "2026-10-20T10:42:00.000Z",
       }),
@@ -67,10 +61,7 @@ describe("run card", () => {
     );
     expect(done).toHaveAttribute("aria-label", "WT-12 from status");
     expect(within(done).getByText("Ran for 42m 0s")).toBeInTheDocument();
-    const pr = within(done).getByRole("link", { name: "Pull request" });
-    expect(pr).toHaveAttribute("href", "https://github.com/acme/repo/pull/5");
-    expect(pr).toHaveAttribute("target", "_blank");
-    expect(within(done).queryByRole("link", { name: "Open chat" })).not.toBeInTheDocument();
+    expect(within(done).getAllByRole("link").map((l) => l.textContent)).toEqual(["WT-12"]);
   });
 
   it("shows a failed run with its error", () => {

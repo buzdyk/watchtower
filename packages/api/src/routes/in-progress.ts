@@ -43,7 +43,6 @@ export function inProgressRoutes(db: Db) {
         prompt: list[0]?.prompt ?? "",
         runCount: list.length,
         latestRun: latest ? withStack(db, latest) : null,
-        prUrl: list.findLast((r) => r.prUrl)?.prUrl ?? null,
         openQuestions: asked?.count ?? 0,
         unfiledExtractions: unfiled?.count ?? 0,
         messageWaits: messageWaits(db, watch.id),
