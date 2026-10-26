@@ -169,7 +169,7 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-// A short text for the link: "PR #12" for a GitHub PR, the file name for a file on GitHub, else the URL.
+// A short text for the link: "owner/repo#12" for a GitHub PR, the file name for a file on GitHub, else the URL.
 export function adrLabel(url: string): string {
   let parsed: URL;
   try {
@@ -179,7 +179,7 @@ export function adrLabel(url: string): string {
   }
   if (parsed.hostname !== "github.com") return url;
   const parts = parsed.pathname.split("/").filter(Boolean);
-  if (parts[2] === "pull" && /^\d+$/.test(parts[3] ?? "")) return `PR #${parts[3]}`;
+  if (parts[2] === "pull" && /^\d+$/.test(parts[3] ?? "")) return `${parts[0]}/${parts[1]}#${parts[3]}`;
   if (parts[2] === "blob" && parts.length > 4) {
     const file = parts.at(-1)!;
     // A bad percent escape, for example "100%.md", makes decodeURIComponent throw. Then the label is the raw part.

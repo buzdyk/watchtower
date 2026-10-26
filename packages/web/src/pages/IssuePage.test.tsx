@@ -319,9 +319,17 @@ describe("ADR of a decision", () => {
     expect(link).toHaveAttribute("rel", "noreferrer");
   });
 
-  it("shows a PR link as PR and its number", async () => {
+  it("shows a PR link as owner/repo and its number", async () => {
     renderApp(adrClient(adrPr), "/issues/WT-86");
-    expect(within(await decisionCard()).getByRole("link", { name: "PR #12" })).toHaveAttribute("href", adrPr);
+    const link = within(await decisionCard()).getByRole("link", { name: "buzdyk/watchtower#12" });
+    expect(link).toHaveAttribute("href", adrPr);
+  });
+
+  it("shows a PR of a second repo with its own owner/repo", async () => {
+    const url = "https://github.com/buzdyk/rental-ledger/pull/12";
+    renderApp(adrClient(url), "/issues/WT-86");
+    const link = within(await decisionCard()).getByRole("link", { name: "buzdyk/rental-ledger#12" });
+    expect(link).toHaveAttribute("href", url);
   });
 
   it("shows a URL that is not on GitHub as the full URL", async () => {
@@ -386,7 +394,7 @@ describe("ADR of a decision", () => {
     await user.click(within(card).getByRole("button", { name: "Save" }));
 
     expect(client.questions.update).toHaveBeenCalledWith("q2", { adr: adrPr });
-    expect(await within(card).findByRole("link", { name: "PR #12" })).toHaveAttribute("href", adrPr);
+    expect(await within(card).findByRole("link", { name: "buzdyk/watchtower#12" })).toHaveAttribute("href", adrPr);
     expect(within(card).queryByRole("textbox")).not.toBeInTheDocument();
   });
 
@@ -403,7 +411,7 @@ describe("ADR of a decision", () => {
     await user.click(within(card).getByRole("button", { name: "Save" }));
 
     expect(client.questions.update).toHaveBeenCalledWith("q2", { adr: adrPr });
-    expect(await within(card).findByRole("link", { name: "PR #12" })).toBeInTheDocument();
+    expect(await within(card).findByRole("link", { name: "buzdyk/watchtower#12" })).toBeInTheDocument();
   });
 
   it("clears the ADR", async () => {
