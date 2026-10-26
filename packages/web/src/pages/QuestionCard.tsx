@@ -14,7 +14,8 @@ type Props = {
   onAnswered: (answered: Question, card: HTMLElement | null) => void;
   headingLevel?: 2 | 3;
   // The card has a button that opens and closes it. Closed, it shows no context and no option
-  // descriptions. The card also shows the time.
+  // descriptions. A question with no context and no descriptions gets no button. The card also
+  // shows the time.
   collapsible?: boolean;
   // A 409 from the answer: the question is already answered. Without it, the card shows the error.
   onGone?: (question: Question, card: HTMLElement | null) => void;
@@ -42,6 +43,7 @@ export function QuestionCard({
     if (focus) ref.current?.focus();
   }, [focus]);
   const [expanded, setExpanded] = useState(!collapsible);
+  const details = question.context !== "" || question.options.some((o) => o.description);
   const [choice, setChoice] = useState<Choice>(null);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -80,7 +82,7 @@ export function QuestionCard({
       <Heading id={`${id}-q`} className="card-title">
         {question.question}
       </Heading>
-      {collapsible && (
+      {collapsible && details && (
         <button
           type="button"
           className="link-button"

@@ -184,6 +184,14 @@ describe("questions", () => {
     );
   });
 
+  it("shows no details button for a question with no context and no option descriptions", async () => {
+    const options = question().options.map((o) => ({ ...o, description: null }));
+    renderApp(fakeClient({ runs: async () => runs, open: async () => [question({ context: "", options })] }), "/inbox/questions");
+    const plain = await card();
+    expect(within(plain).getByRole("radio", { name: "SQLite file Recommended" })).toBeInTheDocument();
+    expect(within(plain).queryByRole("button", { name: "Show details" })).not.toBeInTheDocument();
+  });
+
   it("answers with an option, and the card leaves the page", async () => {
     const user = userEvent.setup();
     const client = fakeClient({
