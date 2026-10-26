@@ -1,14 +1,12 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ApiRequestError, IssueKey, type Question, type Run, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { issueUrl } from "../components/IssueLink.tsx";
-import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
 import { Decision, newestFirst } from "./Decision.tsx";
 import { NotFoundPage } from "./NotFoundPage.tsx";
-import { QuestionCard } from "./QuestionCard.tsx";
 import { RunCard } from "./RunCard.tsx";
 
 // The key resets the page state, so a move to another issue does not show the data of the last one.
@@ -18,11 +16,15 @@ export function IssueRoute() {
   return <IssuePage key={key} issue={key} />;
 }
 
-type IssueData = { open: Question[]; answered: Question[]; runs: Run[]; watches: Watch[] };
+// watchOf maps the run of each question to the watch of the run. It also holds the runs that are not in runs.
+type IssueData = { open: Question[]; answered: Question[]; runs: Run[]; watches: Watch[]; watchOf: Map<string, string> };
 
 export function IssuePage({ issue }: { issue: string }) {
   const client = useClient();
-  const inbox = useOpenQuestions();
+  // The watch of a run does not change. So the page keeps the watch of each run that it got by ID,
+  // and the IDs of the runs that are not found, and gets only the other runs on the next poll.
+  // IssueRoute keys the page by the issue, so a new issue starts with no runs.
+  const known = useRef({ watchOf: new Map<string, string>(), gone: new Set<string>() });
   const state = usePolling(async (): Promise<IssueData> => {
     const [open, answered, runs, watches] = await Promise.all([
       client.questions.list({ status: "open", issue }),
@@ -30,18 +32,32 @@ export function IssuePage({ issue }: { issue: string }) {
       client.runs.list({ issue }),
       client.watches.list({ issue }),
     ]);
-    return { open, answered: newestFirst(answered), runs, watches };
+    // When an issue moves to a new key, its questions move, but a busy run stays on the old key. The
+    // page gets such a run by its ID, for the chat link. A run that is not found gets no link. Another
+    // failure fails the load.
+    const listed = new Set(runs.map((r) => r.id));
+    const missing = [...new Set([...open, ...answered].map((q) => q.runId))].filter(
+      (id): id is string => !!id && !listed.has(id) && !known.current.watchOf.has(id) && !known.current.gone.has(id),
+    );
+    await Promise.all(
+      missing.map(async (id) => {
+        try {
+          known.current.watchOf.set(id, (await client.runs.get(id)).watchId);
+        } catch (err) {
+          if (!(err instanceof ApiRequestError && err.status === 404)) throw err;
+          known.current.gone.add(id);
+        }
+      }),
+    );
+    const watchOf = new Map([...known.current.watchOf, ...runs.map((r) => [r.id, r.watchId] as const)]);
+    return { open, answered: newestFirst(answered), runs, watches, watchOf };
   }, REFRESH_MS);
   const { data, error, loading } = state;
-
-  // The answered question moves to the answered list now, before the next poll.
-  const move = (answered: Question) => {
-    state.update((d) => ({
-      ...d,
-      open: d.open.filter((q) => q.id !== answered.id),
-      answered: newestFirst([answered, ...d.answered.filter((q) => q.id !== answered.id)]),
-    }));
-    inbox.update((list) => list.filter((q) => q.id !== answered.id));
+  // The chat of a question is on the watch page of its run. A question without a run has no chat,
+  // so it gets no link.
+  const chatLink = (q: Question, label: string) => {
+    const watchId = q.runId && data?.watchOf.get(q.runId);
+    return watchId ? <Link to={`/watches/${encodeURIComponent(watchId)}`}>{label}</Link> : null;
   };
 
   // The new ADR shows now, before the next poll.
@@ -70,10 +86,17 @@ export function IssuePage({ issue }: { issue: string }) {
             {(w) => <WatchItem watch={w} />}
           </Part>
           <Part title="Open questions" items={data.open} empty="No open questions on this issue.">
-            {(q) => <QuestionCard question={q} onAnswered={move} headingLevel={3} />}
+            {(q) => <OpenQuestion question={q} link={chatLink(q, "Answer in the chat")} />}
           </Part>
           <Part title="Answered questions" items={data.answered} empty="No answered questions on this issue.">
-            {(q) => <Decision question={q} headingLevel={3} onUpdated={replace} />}
+            {(q) => (
+              <Decision
+                question={q}
+                headingLevel={3}
+                onUpdated={replace}
+                links={chatLink(q, "Open chat")}
+              />
+            )}
           </Part>
           <Part title="Runs" items={data.runs} empty="No runs on this issue.">
             {(r) => <RunCard run={r} />}
@@ -81,6 +104,17 @@ export function IssuePage({ issue }: { issue: string }) {
         </>
       )}
     </section>
+  );
+}
+
+// The issue page links an open question to the chat of its watch. The user answers in the chat or in
+// the inbox, so the issue page shows no form.
+function OpenQuestion({ question, link }: { question: Question; link: ReactNode }) {
+  return (
+    <article className="card" aria-label={question.question}>
+      <h3 className="card-title">{question.question}</h3>
+      {link && <p className="run-links">{link}</p>}
+    </article>
   );
 }
 

@@ -10,6 +10,10 @@ export type GitHubPort = {
   push: (input: { cwd: string; branch: string }) => Promise<void>;
   // Fetches origin, so that origin/<base> is current. A merge run merges it.
   fetch: (input: { cwd: string }) => Promise<void>;
+  // The commit of the ref, for example origin/main. Null when the ref does not exist.
+  head: (input: { cwd: string; ref: string }) => Promise<string | null>;
+  // The number of commits on origin/<base> that origin/<branch> does not have.
+  behind: (input: { cwd: string; branch: string; base: string }) => Promise<number>;
   // Returns the URL of the PR. Returns the open PR of the branch when there is one.
   openDraftPr: (input: { cwd: string; branch: string; base: string; title: string; body: string }) => Promise<string>;
   // The URL of the open PR of the branch. Null when the branch has no open PR.
@@ -23,6 +27,8 @@ export type GitHubPort = {
 };
 
 const execFileAsync: ExecFn = promisify(execFile);
+// A fetch stops after this time.
+const FETCH_TIMEOUT_MS = 60_000;
 // What gh pr view prints when the branch has no PR.
 const NO_PR = /no pull requests found/i;
 
@@ -31,12 +37,21 @@ export function createGitHub({
   env = process.env,
   exec = execFileAsync,
 }: { env?: NodeJS.ProcessEnv; exec?: ExecFn } = {}): GitHubPort {
-  async function run(file: string, args: string[], cwd: string): Promise<string> {
+  async function run(
+    file: string,
+    args: string[],
+    cwd: string,
+    options: { env?: NodeJS.ProcessEnv; timeout?: number } = {},
+  ): Promise<string> {
     try {
-      return (await exec(file, args, { cwd, env })).stdout;
+      return (await exec(file, args, { cwd, env, ...options })).stdout;
     } catch (err) {
-      const stderr = (err as { stderr?: string }).stderr?.trim();
-      throw new Error(`${file} ${args[0]} failed: ${stderr || String(err)}`);
+      const { stderr, killed, signal } = err as { stderr?: string; killed?: boolean; signal?: string | null };
+      // A command that hits its timeout gets SIGTERM and often prints nothing.
+      if (options.timeout && (killed || signal === "SIGTERM")) {
+        throw new Error(`${file} ${args[0]} timed out after ${options.timeout / 1000} s`);
+      }
+      throw new Error(`${file} ${args[0]} failed: ${stderr?.trim() || String(err)}`);
     }
   }
 
@@ -71,7 +86,27 @@ export function createGitHub({
     },
 
     async fetch({ cwd }) {
-      await run("git", ["fetch", "--quiet", "origin"], cwd);
+      // No password prompt: git fails at once, and does not wait.
+      await run("git", ["fetch", "--quiet", "origin"], cwd, {
+        env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+        timeout: FETCH_TIMEOUT_MS,
+      });
+    },
+
+    async head({ cwd, ref }) {
+      try {
+        return (await exec("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd, env })).stdout.trim();
+      } catch (err) {
+        // --quiet: exit code 1 and no output when the ref does not exist.
+        if ((err as { code?: unknown }).code === 1) return null;
+        const stderr = (err as { stderr?: string }).stderr?.trim();
+        throw new Error(`git rev-parse failed: ${stderr || String(err)}`);
+      }
+    },
+
+    async behind({ cwd, branch, base }) {
+      const out = await run("git", ["rev-list", "--count", `origin/${branch}..origin/${base}`], cwd);
+      return Number(out.trim());
     },
 
     findOpenPr({ cwd, branch }) {

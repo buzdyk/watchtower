@@ -1,68 +1,9 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "eb1d90b9-3810-48f7-910c-74adaafe7dbc",
+  "id": "997da653-4517-4b23-b886-1843dfb9d1b9",
   "prevId": "f41f29c0-1370-4c53-8e77-410958011eb4",
   "tables": {
-    "checkout_report": {
-      "name": "checkout_report",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "base": {
-          "name": "base",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "commit": {
-          "name": "commit",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "behind": {
-          "name": "behind",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "reason": {
-          "name": "reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "reported_at": {
-          "name": "reported_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "draft_docs": {
       "name": "draft_docs",
       "columns": {
@@ -1212,6 +1153,13 @@
         },
         "pr_url": {
           "name": "pr_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "base_sha": {
+          "name": "base_sha",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

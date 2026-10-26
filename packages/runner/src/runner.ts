@@ -9,6 +9,7 @@ import {
   ApiRequestError,
   type Client,
   type EpicMember,
+  type InProgressWatch,
   type MessageSubagent,
   type Question,
   type Run,
@@ -76,6 +77,11 @@ export type RunnerDeps = {
   checkout?: CheckoutPort;
   // The least time between two updates of the primary checkout. A run that starts there updates it first.
   checkoutMs?: number;
+  // The least time between two checks for open PRs that are behind origin/<prBase>.
+  mergeMs?: number;
+  // The most merge runs that are active at a time, so that a busy base does not fill maxRuns. The
+  // runner queues no merge run while this many are active. 0: the runner queues no merge run.
+  maxMergeRuns?: number;
   // The time in milliseconds, as Date.now gives it.
   now?: () => number;
   log?: (message: string) => void;
@@ -91,6 +97,8 @@ export type StartInput = {
   worktree: string | null;
   // The open PR that a handoff run works on.
   prUrl?: string;
+  // The commit of origin/<base> that a merge run merges.
+  baseSha?: string;
   // A scoping run on an issue opens the draft of the epic with these members: the issue first,
   // then its children.
   epic?: EpicMember[];
@@ -113,6 +121,7 @@ const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 // A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
 const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
+const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",
   Todo: "implementation",
@@ -138,6 +147,8 @@ export function createRunner({
   fileGiveUpMs = 10 * 60_000,
   checkout,
   checkoutMs = 60_000,
+  mergeMs = 60_000,
+  maxMergeRuns = 2,
   now = Date.now,
   log = console.error,
 }: RunnerDeps) {
@@ -184,15 +195,32 @@ export function createRunner({
   let checkoutStopped = false;
   // The reports of the updates to the API. A turn in the checkout does not wait for them.
   let reporting: Promise<void> | undefined;
+  let queueing: Promise<void> | undefined;
+  let lastMergeCheckAt = -Infinity;
+  let mergeStopped = false;
+  // The last error of the merge check of each issue. The same error logs once, not on each check.
+  const mergeErrors = new Map<string, string>();
+  // The branch of each issue that the merge check took from Linear. The branch of an issue does not change.
+  const mergeBranches = new Map<string, string>();
+  // The commits of origin/<branch> and origin/<prBase> of each issue whose branch had no open PR at the
+  // last check. GitHub gets no new question until one of the two commits moves.
+  const noOpenPr = new Map<string, string>();
+  // The fetches of the runner and the updates and checks of the checkout run one at a time, in one queue: the
+  // worktrees share the refs of the repo, and two fetches at a time can fail on a ref lock.
+  let fetching: Promise<unknown> = Promise.resolve();
 
   // Starts the agent of a claimed run. When the agent gets its Agent SDK session, the API makes a
   // chat-reply wakeup for each message that the user sent while the run started, and a poll gives it
   // to the agent only after the first turn, since the run is active.
-  async function startRun(claimed: Run, { kind, prompt, cwd, branch, worktree, prUrl, epic }: StartInput): Promise<Outcome> {
+  async function startRun(
+    claimed: Run,
+    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, epic }: StartInput,
+  ): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
-      await client.runs.update(claimed.id, { worktree, branch, ...(prUrl ? { prUrl } : {}) });
+      const set = { ...(prUrl ? { prUrl } : {}), ...(baseSha ? { baseSha } : {}) };
+      await client.runs.update(claimed.id, { worktree, branch, ...set });
       await client.runs.heartbeat(claimed.id);
-      const r: Run = { ...claimed, kind, worktree, branch, ...(prUrl ? { prUrl } : {}) };
+      const r: Run = { ...claimed, kind, worktree, branch, ...set };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
       return run(r, prompt, cwd);
     });
@@ -228,9 +256,11 @@ export function createRunner({
         const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
         const prUrl = await github.findOpenPr({ cwd, branch: issue.branch });
         if (!prUrl) throw new Error(`${issue.branch} has no open PR.`);
-        await github.fetch({ cwd });
+        await fetchOrigin(cwd);
+        // The runner queues no second merge run on this commit.
+        const baseSha = (await github.head({ cwd, ref: `origin/${prBase}` })) ?? undefined;
         const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);
-        await startRun(r, { kind: "merge", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl });
+        await startRun(r, { kind: "merge", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl, baseSha });
         return;
       }
       const kind = r.kind ?? KIND_FOR_STATUS[issue.status];
@@ -569,6 +599,7 @@ export function createRunner({
         })
       : undefined;
     const withLinear = linearServer !== undefined;
+    const drafting = scoping && r.issue !== null && (await holdsDraft(r.issue, r.id));
     const tools = toolset({
       client,
       runId: r.id,
@@ -579,8 +610,8 @@ export function createRunner({
       work: workFor(r),
       ...(handoff ? { handoff: { prUrl: handoff.prUrl, secrets: secretValues(env), merge: handoff.merge } } : {}),
       mask: (text) => masked(text, env),
-      // A scoping run in a watch without an issue has no draft. Each query call is a new turn.
-      ...(scoping && r.issue ? { scoping: { turn: randomUUID() } } : {}),
+      // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
+      ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
     });
 
     let sdkSessionId = r.sdkSessionId;
@@ -722,12 +753,21 @@ export function createRunner({
     if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, chat);
     if (error && !tools.handedBack()) return { outcome: "failed", error, asked: false };
     // The issue stays in Scoping. The publish writes the draft to Linear (WT-77).
-    if (scoping && r.issue) {
+    if (drafting && r.issue) {
       await client.drafts
         .complete(r.issue, { runId: r.id })
         .catch((err) => log(`complete draft ${r.issue}: ${err}`));
     }
     return { outcome: "done", error: null, asked: false };
+  }
+
+  // True when the run holds the draft of the issue. A failed load other than a 404 gives true: the
+  // draft tools then tell the error to the agent.
+  async function holdsDraft(root: string, runId: string): Promise<boolean> {
+    return client.drafts.get(root).then(
+      (draft) => draft.runId === runId,
+      (err: unknown) => !(err instanceof ApiRequestError && err.status === 404),
+    );
   }
 
   // Null when the handoff run can start its agent: it has a PR, and on a resume the PR is still the open
@@ -851,12 +891,14 @@ export function createRunner({
       return Promise.resolve();
     }
     lastCheckoutAt = now();
-    // The update starts after a check that runs, so that two fetches do not lock the same refs.
-    updating = (checking ?? Promise.resolve())
-      .then(() => checkout.update())
-      .then((result) => settleCheckout(checkout.base, result))
+    const port = checkout;
+    updating = fetching
+      // stop() can come while the update waits for a fetch. The update does not start then.
+      .then(() => (checkoutStopped ? undefined : port.update()))
+      .then((result) => result && settleCheckout(port.base, result))
       .catch((err) => log(`checkout: ${err}`))
       .finally(() => (updating = undefined));
+    fetching = updating;
     return updating;
   }
 
@@ -866,11 +908,13 @@ export function createRunner({
   function checkCheckout(port: CheckoutPort): void {
     if (checking) return;
     lastCheckoutAt = now();
-    checking = port
-      .check(TURN_IN_CHECKOUT)
-      .then((result) => settleCheckout(port.base, result))
+    // The check fetches too, so it waits in the queue of the fetches.
+    checking = fetching
+      .then(() => (checkoutStopped ? undefined : port.check(TURN_IN_CHECKOUT)))
+      .then((result) => result && settleCheckout(port.base, result))
       .catch((err) => log(`checkout: ${err}`))
       .finally(() => (checking = undefined));
+    fetching = checking;
   }
 
   function settleCheckout(base: string, result: CheckoutUpdate): void {
@@ -903,11 +947,93 @@ export function createRunner({
     reporting = next;
   }
 
+  function fetchOrigin(cwd: string): Promise<void> {
+    const next = fetching.then(() => github.fetch({ cwd }));
+    fetching = next.catch(() => {});
+    return next;
+  }
+
+  // Checks for open PRs that are behind origin/<prBase> in the background, at most once each mergeMs, and
+  // queues a merge run for each (WT-228). At most one check at a time.
+  function queueMerges(): Promise<void> {
+    if (maxMergeRuns < 1 || mergeStopped || queueing || now() - lastMergeCheckAt < mergeMs) return Promise.resolve();
+    lastMergeCheckAt = now();
+    queueing = checkMerges()
+      .catch((err) => log(`merge check: ${err}`))
+      .finally(() => (queueing = undefined));
+    return queueing;
+  }
+
+  // A watch gets a merge run when it is not done, has an issue, has no active run, and the open PR of its
+  // branch is behind origin/<prBase>. No merge run of the watch may have the commit of origin/<prBase>
+  // already: a failed merge run does not run again until the base moves. A watch with an active run gets
+  // its merge run on a later check, after the run ends.
+  async function checkMerges(): Promise<void> {
+    const root = worktrees.root;
+    // One fetch updates the remote refs of all the worktrees.
+    await fetchOrigin(root);
+    const baseSha = await github.head({ cwd: root, ref: `origin/${prBase}` });
+    if (!baseSha) throw new Error(`origin/${prBase} does not exist.`);
+    const watches = await client.inProgress.list();
+    // An issue that left the list loses its entries, so that the maps do not grow.
+    const issues = new Set(watches.map((w) => w.issue));
+    for (const map of [mergeErrors, mergeBranches, noOpenPr]) {
+      for (const issue of map.keys()) if (!issues.has(issue)) map.delete(issue);
+    }
+    let merging = watches.filter((w) => w.latestRun?.kind === "merge" && ACTIVE.includes(w.latestRun.status)).length;
+    // Oldest first: the inProgress list is newest first.
+    for (const w of [...watches].reverse()) {
+      if (mergeStopped || merging >= maxMergeRuns) return;
+      if (!w.issue || !w.prUrl || (w.latestRun && ACTIVE.includes(w.latestRun.status))) continue;
+      try {
+        if (await queueMerge(w, w.issue, baseSha)) merging++;
+        mergeErrors.delete(w.issue);
+      } catch (err) {
+        const line = `merge check ${w.issue}: ${err}`;
+        if (mergeErrors.get(w.issue) !== line) log(line);
+        mergeErrors.set(w.issue, line);
+      }
+    }
+  }
+
+  // True when the runner queued a merge run in the watch.
+  async function queueMerge(w: InProgressWatch, issue: string, baseSha: string): Promise<boolean> {
+    const root = worktrees.root;
+    let branch = w.latestRun?.branch ?? mergeBranches.get(issue);
+    if (!branch) {
+      branch = (await linear.getIssue(issue)).branch;
+      mergeBranches.set(issue, branch);
+    }
+    const head = await github.head({ cwd: root, ref: `origin/${branch}` });
+    if (!head) return false;
+    if ((await github.behind({ cwd: root, branch, base: prBase })) === 0) return false;
+    // The fetch does not prune, so the branch of a merged or closed PR stays on origin.
+    const commits = `${head} ${baseSha}`;
+    if (noOpenPr.get(issue) === commits) return false;
+    const { runs } = await client.watches.get(w.id);
+    if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
+    if (!(await github.findOpenPr({ cwd: root, branch }))) {
+      noOpenPr.set(issue, commits);
+      return false;
+    }
+    noOpenPr.delete(issue);
+    try {
+      const r = await client.runs.create({ watchId: w.id, kind: "merge", baseSha });
+      log(`run ${r.id}: queued a merge of origin/${prBase} at ${baseSha.slice(0, 7)} into ${branch}`);
+      return true;
+    } catch (err) {
+      // 409: the watch got an active run, or it is done, since the list. A later check tries again.
+      if (err instanceof ApiRequestError && err.status === 409) return false;
+      throw err;
+    }
+  }
+
   async function serve(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       syncIssues();
       hintSightings();
       void updateCheckout();
+      void queueMerges();
       await poll().catch((err) => log(`poll: ${err}`));
       if (!signal.aborted) await claim().catch((err) => log(`claim: ${err}`));
       await sleep(pollMs, signal);
@@ -922,14 +1048,15 @@ export function createRunner({
 
   async function stop(): Promise<void> {
     checkoutStopped = true;
+    mergeStopped = true;
     for (const controller of controllers) controller.abort();
     syncStop.abort();
     hintStop.abort();
-    await Promise.all([idle(), syncing, hinting, updating, checking]);
+    await Promise.all([idle(), syncing, hinting, updating, checking, queueing]);
     await reporting;
   }
 
-  return { startRun, poll, claim, serve, idle, stop, updateCheckout };
+  return { startRun, poll, claim, serve, idle, stop, updateCheckout, queueMerges };
 }
 
 function resultError(message: Extract<SDKMessage, { type: "result" }>): string | null {
