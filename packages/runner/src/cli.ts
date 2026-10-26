@@ -9,7 +9,7 @@ import { createRunner } from "./runner.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
-  cli serve [--max-runs 2]
+  cli serve [--max-runs 8]
   cli run [WT-12] [--kind scoping|implementation|handoff|merge] [--prompt "text"]`;
 
 const client = createClient({
@@ -44,7 +44,7 @@ switch (positionals[0]) {
 async function serve(): Promise<void> {
   const token = process.env.LINEAR_TOKEN;
   if (!token) fail("serve needs LINEAR_TOKEN. Set it to a Linear API key.");
-  const maxRuns = Number(values["max-runs"] ?? 2);
+  const maxRuns = Number(values["max-runs"] ?? 8);
   if (!Number.isInteger(maxRuns) || maxRuns < 1) fail("--max-runs must be a whole number of 1 or more.");
 
   const repo = await repoRoot();

@@ -118,7 +118,7 @@ export function createRunner({
   env = process.env,
   linearToken,
   linearMcp = createLinearMcp,
-  maxRuns = 2,
+  maxRuns = 8,
   toolset = createToolset,
   heartbeatMs = 30_000,
   pollMs = 5_000,
