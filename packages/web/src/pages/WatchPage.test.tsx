@@ -1627,12 +1627,48 @@ describe("mark a watch done", () => {
   });
 });
 
+describe("start dev", () => {
+  const startDev = () => screen.getByRole("button", { name: /^Start dev/ });
+  const mergeMain = () => screen.getByRole("button", { name: /^Merge main/ });
+  const scoped = run({ kind: "scoping", status: "done" });
+
+  it("starts an implementation run in the watch, and disables the run buttons while the run is queued", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      getWatch: async () => withRuns(scoped),
+      createRun: async () => run({ id: "r2", kind: "implementation", status: "queued" }),
+    });
+    renderApp(client, "/watches/w1");
+    await waitFor(() => expect(startDev()).toBeEnabled());
+    await user.click(startDev());
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "implementation" });
+    await waitFor(() => expect(startDev()).toBeDisabled());
+    expect(mergeMain()).toBeDisabled();
+    expect(screen.getByRole("article", { name: "WT-12 implementation" })).toBeVisible();
+  });
+
+  it("shows the error of the dev run when the API refuses the run", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      getWatch: async () => withRuns(scoped),
+      createRun: async () => {
+        throw new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" });
+      },
+    });
+    renderApp(client, "/watches/w1");
+    await waitFor(() => expect(startDev()).toBeEnabled());
+    await user.click(startDev());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not start the dev run");
+    expect(startDev()).toBeEnabled();
+  });
+});
+
 describe("merge main", () => {
   const mergeMain = () => screen.getByRole("button", { name: /^Merge main/ });
   const handOff = () => screen.getByRole("button", { name: /^Hand off/ });
   const ended = run({ kind: "implementation", status: "done", prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
 
-  it("starts a merge run in the watch, and disables both PR buttons while the run is queued", async () => {
+  it("starts a merge run in the watch, and disables the run buttons while the run is queued", async () => {
     const user = userEvent.setup();
     const client = fakeClient({
       getWatch: async () => withRuns(ended),
