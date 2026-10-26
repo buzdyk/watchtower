@@ -1066,6 +1066,40 @@ describe("mark a watch done", () => {
     expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "implementation", prompt: "" });
   });
 
+  it("starts a handoff run again as a handoff run", async () => {
+    const user = userEvent.setup();
+    const failed = run({ kind: "handoff", prompt: "Hand it off", status: "failed" });
+    const client = page({
+      getWatch: async () => ({ ...withRuns(failed), messageWaits: true, latestRunUnstarted: true }),
+      createRun: async () => run({ id: "r2", kind: "handoff" }),
+    });
+    await user.click(await screen.findByRole("button", { name: "Run again" }));
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "handoff", prompt: "Hand it off" });
+  });
+
+  it("starts a run with no kind and a branch again as an implementation run, as the runner does", async () => {
+    const user = userEvent.setup();
+    const failed = run({ kind: null, branch: "wt-12-retry", status: "failed" });
+    const client = page({
+      getWatch: async () => ({ ...withRuns(failed), messageWaits: true, latestRunUnstarted: true }),
+      createRun: async () => run({ id: "r2", kind: "implementation" }),
+    });
+    await user.click(await screen.findByRole("button", { name: "Run again" }));
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "implementation", prompt: "" });
+  });
+
+  it("shows no Run again button for a run of a kind that the page cannot start, and tells so", async () => {
+    page({
+      getWatch: async () => ({ ...withRuns(run({ kind: "review", status: "failed" })), messageWaits: true, latestRunUnstarted: true }),
+    });
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription(
+        "A message waits for a new run. Mark done waits for a run to read it. This page cannot start a review run again.",
+      ),
+    );
+    expect(screen.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
+  });
+
   it("tells why the run did not start again", async () => {
     const user = userEvent.setup();
     page({

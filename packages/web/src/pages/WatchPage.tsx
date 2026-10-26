@@ -3,6 +3,7 @@ import { Link, Navigate, useParams } from "react-router";
 import {
   ApiRequestError,
   CreateMessage,
+  StartKind,
   type Extraction,
   type Message,
   type Question,
@@ -343,6 +344,10 @@ function MarkDone({
   const doneLine = useRef<HTMLParagraphElement>(null);
 
   const running = watch.runs.some(isActive);
+  // The latest run did not start, so a new run reads the message that waits. Null when the page cannot
+  // start a run of that kind.
+  const latest = watch.runs.at(-1);
+  const again = watch.messageWaits && watch.latestRunUnstarted && !running ? startKind(latest) : null;
   const loadFailed = extractions === null && extractionsFailed;
   // An unfiled extraction waits for the user, or for the runner when the user filed it.
   const toFile = extractions?.filter((e) => e.status === "unfiled" && !e.filing).length ?? 0;
@@ -439,9 +444,16 @@ function MarkDone({
           {watch.latestRunUnstarted
             ? "A message waits for a new run. Mark done waits for a run to read it."
             : "A message waits for the agent. Mark done waits for the reply."}
+          {watch.latestRunUnstarted && !running && !again && latest?.kind && ` This page cannot start a ${latest.kind} run again.`}
         </p>
       )}
-      {watch.messageWaits && watch.latestRunUnstarted && !running && <RunAgain watch={watch} onStarted={onStarted} />}
+      {again && (
+        <RunAgain
+          watch={watch}
+          kind={again}
+          onStarted={onStarted}
+        />
+      )}
       {loadFailed && (
         <p id={`${id}-load`} className="watch-blocked" tabIndex={-1}>
           Could not load the extractions. Mark done waits for them.
@@ -503,22 +515,28 @@ function MarkDone({
   );
 }
 
+// The kind of a new run that does the work of the run. A run from before the kind was stored is an
+// implementation run when it has a branch, as in the runner. Null for a kind that the page cannot start.
+function startKind(run: Run | undefined): StartKind | null {
+  if (!run) return null;
+  const kind = StartKind.safeParse(run.kind ?? (run.branch ? "implementation" : "scoping"));
+  return kind.success ? kind.data : null;
+}
+
 // The latest run ended before its agent started, so no agent reads the message that waits. A new run of
-// the same kind, with the same prompt, reads it when its agent starts. A watch with no issue has no other
-// page that starts a run.
-function RunAgain({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: Run) => void }) {
+// the same kind, with the same prompt, reads it when its agent gets a session. A watch with no issue has
+// no other page that starts a run.
+function RunAgain({ watch, kind, onStarted }: { watch: WatchWithRuns; kind: StartKind; onStarted: (run: Run) => void }) {
   const client = useClient();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const latest = watch.runs.at(-1);
-  if (!latest) return null;
+  const prompt = watch.runs.at(-1)?.prompt ?? "";
 
   const start = async () => {
     setSending(true);
     setError(null);
     try {
-      const kind = latest.kind === "implementation" ? "implementation" : "scoping";
-      onStarted(await client.runs.create({ watchId: watch.id, kind, prompt: latest.prompt }));
+      onStarted(await client.runs.create({ watchId: watch.id, kind, prompt }));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
