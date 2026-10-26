@@ -950,6 +950,20 @@ button.link-button:disabled {
   text-align: right;
 }
 
+.start-dev {
+  display: grid;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.start-dev .actions {
+  margin-top: 0;
+}
+
+.start-dev .state-error {
+  margin: 0;
+}
+
 .tabs {
   display: flex;
   gap: var(--space-2);

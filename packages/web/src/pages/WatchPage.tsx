@@ -5,6 +5,7 @@ import {
   ApiRequestError,
   CreateMessage,
   LinkWatch,
+  SCOPED_STATUS,
   StartKind,
   type Extraction,
   type Message,
@@ -192,7 +193,7 @@ function WatchChat({ watchId }: { watchId: string }) {
       () => {},
     );
   };
-  // The new run shows at once and disables Start dev, Hand off, Merge main and Mark done, so the page does not wait for the next poll.
+  // The new run shows at once and hides Start dev run, and disables Hand off, Merge main and Mark done, so the page does not wait for the next poll.
   const handedOff = (r: Run) =>
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, r] } }));
   // A sent message can make Mark done wait for the agent. The watch tells if it does, so the page
@@ -434,11 +435,9 @@ function DraftTab({ issue, onFailed }: { issue: string; onFailed: (failed: boole
 const isActive = (r: Run) =>
   r.status === "queued" || r.status === "running" || r.status === "waiting" || r.status === "interrupted";
 
-// The runs that work on the issue of the watch. A handoff run or a merge run works on the open PR of the
+// The runs that work on the issue of the watch. Start dev run builds the issue. A handoff run or a merge run works on the open PR of the
 // branch of the issue. A branch without an open PR fails the run, and the run card shows why.
 const ISSUE_RUNS = [
-  // implementation: builds the issue in its worktree, on its branch.
-  { kind: "implementation", label: "Start dev", noun: "the dev run" },
   // handoff: /handoff-pr on the PR (ADR 0009).
   { kind: "handoff", label: "Hand off", noun: "the handoff" },
   // merge: merges main into the branch of the PR, and pushes it (ADR 0013).
@@ -466,30 +465,79 @@ function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run
   };
 
   return (
-    <div className="watch-end">
-      {running && (
-        <span id={`${id}-run`} className="visually-hidden">
-          A run of the watch is queued, running, waiting or interrupted.
-        </span>
-      )}
-      {ISSUE_RUNS.map(({ kind, label, noun }) => (
-        <button
-          key={kind}
-          type="button"
-          className="secondary"
-          disabled={sending !== null || running}
-          aria-describedby={running ? `${id}-run` : undefined}
-          onClick={() => start(kind, noun)}
-        >
-          {sending === kind ? "Starting…" : label}
-        </button>
-      ))}
+    <>
+      {!running && watch.issueStatus === SCOPED_STATUS && <StartDevRun watchId={watch.id} onStarted={onStarted} />}
+      <div className="watch-end">
+        {running && (
+          <span id={`${id}-run`} className="visually-hidden">
+            A run of the watch is queued, running, waiting or interrupted.
+          </span>
+        )}
+        {ISSUE_RUNS.map(({ kind, label, noun }) => (
+          <button
+            key={kind}
+            type="button"
+            className="secondary"
+            disabled={sending !== null || running}
+            aria-describedby={running ? `${id}-run` : undefined}
+            onClick={() => start(kind, noun)}
+          >
+            {sending === kind ? "Starting…" : label}
+          </button>
+        ))}
+        {error && (
+          <p className="state-error" role="alert">
+            Could not start {error.noun}: {error.message}
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
+
+// An implementation run on the issue, after the scoping run: the issue is in Todo and no run of the watch is
+// active. The message is optional: it is the first user message of the run. The new run hides the form.
+function StartDevRun({ watchId, onStarted }: { watchId: string; onStarted: (run: Run) => void }) {
+  const client = useClient();
+  const id = useId();
+  const [prompt, setPrompt] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setSending(true);
+    setError(null);
+    try {
+      onStarted(await client.watches.startRun(watchId, { kind: "implementation", prompt }));
+      // The form goes from the page with its button, so the heading of the issue gets the focus.
+      document.getElementById("page-title")?.focus();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setSending(false);
+    }
+  };
+
+  return (
+    <form className="start-dev" aria-label="Start dev run" onSubmit={submit}>
+      <fieldset className="watch-fields" disabled={sending}>
+        <legend className="visually-hidden">Start dev run</legend>
+        <div className="field">
+          <label htmlFor={`${id}-prompt`}>Message (optional)</label>
+          <textarea id={`${id}-prompt`} rows={2} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+        </div>
+      </fieldset>
       {error && (
         <p className="state-error" role="alert">
-          Could not start {error.noun}: {error.message}
+          Could not start the dev run: {error}
         </p>
       )}
-    </div>
+      <div className="actions">
+        <button type="submit" className="primary" disabled={sending}>
+          {sending ? "Starting…" : "Start dev run"}
+        </button>
+      </div>
+    </form>
   );
 }
 

@@ -504,3 +504,82 @@ describe("link an issue to a watch", () => {
     });
   });
 });
+
+describe("start a run in a watch", () => {
+  // A watch on WT-1 whose scoping run ended, with the issue in the status.
+  async function scoped(status = "Todo") {
+    const ctx = setup();
+    await ctx.client.issues.upsert([issueInput({ status })]);
+    const { watch, run } = await ctx.client.watches.create({ issue: "WT-1" });
+    await ctx.client.runs.update(run.id, { status: "done" });
+    return { ...ctx, watch };
+  }
+
+  it("queues a run of the kind on a watch with an issue in Todo, with the prompt as its first user message", async () => {
+    const { call, client, watch } = await scoped();
+    const { status, body } = await call("POST", `/watches/${watch.id}/runs`, { kind: "implementation", prompt: "Keep it small" });
+    expect(status).toBe(201);
+    expect(body).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "implementation", prompt: "Keep it small", status: "queued" });
+    const got = await client.watches.get(watch.id);
+    expect(got.issueStatus).toBe("Todo");
+    expect(got.runs.map((r) => r.kind)).toEqual(["scoping", "implementation"]);
+    // No message: the prompt is empty, and the run starts from the issue only.
+    await client.runs.update(body.id, { status: "done" });
+    expect(await client.watches.startRun(watch.id, { kind: "implementation" })).toMatchObject({ prompt: "", status: "queued" });
+  });
+
+  it("returns 409 for an implementation run when the issue is not in Todo or not synced, and not for a scoping run", async () => {
+    const { client, watch } = await scoped("Scoping");
+    expect(await errorOf(client.watches.startRun(watch.id, { kind: "implementation", prompt: "" }))).toMatchObject({
+      status: 409,
+      body: { error: "issue WT-1 has not passed scoping: it is Scoping, not Todo" },
+    });
+    expect(await client.watches.startRun(watch.id, { kind: "scoping", prompt: "Go on" })).toMatchObject({ kind: "scoping" });
+    const other = setup();
+    const { watch: unsynced, run } = await other.client.watches.create({ issue: "WT-2" });
+    await other.client.runs.update(run.id, { status: "done" });
+    expect(await errorOf(other.client.watches.startRun(unsynced.id, { kind: "implementation", prompt: "" }))).toMatchObject({
+      status: 409,
+      body: { error: "issue WT-2 has not passed scoping: it is not synced, not Todo" },
+    });
+    expect((await other.client.watches.get(unsynced.id)).issueStatus).toBeNull();
+  });
+
+  it("returns 409 for an implementation run in a watch without an issue", async () => {
+    const { client } = setup();
+    const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
+    await client.runs.update(run.id, { status: "done" });
+    expect(await errorOf(client.watches.startRun(watch.id, { kind: "implementation", prompt: "Build it" }))).toMatchObject({
+      status: 409,
+      body: { error: "a dev run needs a watch with an issue" },
+    });
+    expect((await client.watches.get(watch.id)).issueStatus).toBeNull();
+  });
+
+  it("returns 409 while a run of the watch is queued or running", async () => {
+    const { client, watch } = await scoped();
+    const run = await client.watches.startRun(watch.id, { kind: "implementation", prompt: "" });
+    for (const status of ["queued", "running"] as const) {
+      if (status === "running") await client.runs.update(run.id, { status });
+      expect(await errorOf(client.watches.startRun(watch.id, { kind: "implementation", prompt: "" }))).toMatchObject({
+        status: 409,
+        body: { error: "issue WT-1 already has a queued, running, waiting or interrupted run" },
+      });
+    }
+  });
+
+  it("returns 409 on a done watch", async () => {
+    const { client, watch } = await scoped();
+    await client.watches.done(watch.id);
+    expect(await errorOf(client.watches.startRun(watch.id, { kind: "implementation", prompt: "" }))).toMatchObject({
+      status: 409,
+      body: { error: "the watch is done" },
+    });
+  });
+
+  it("returns 404 for an unknown watch, and 400 on a kind that the user cannot start", async () => {
+    const { call, watch } = await scoped();
+    expect((await call("POST", "/watches/missing/runs", { kind: "implementation", prompt: "" })).status).toBe(404);
+    expect((await call("POST", `/watches/${watch.id}/runs`, { kind: "review", prompt: "" })).status).toBe(400);
+  });
+});

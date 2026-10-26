@@ -20,6 +20,7 @@ export function fakeClient(overrides: {
   doneWatch?: WebClient["watches"]["done"];
   reopenWatch?: WebClient["watches"]["reopen"];
   linkWatch?: WebClient["watches"]["link"];
+  startWatchRun?: WebClient["watches"]["startRun"];
   messages?: WebClient["watches"]["messages"];
   addMessage?: WebClient["watches"]["addMessage"];
   extractions?: () => Promise<Extraction[]>;
@@ -90,6 +91,9 @@ export function fakeClient(overrides: {
       ),
       link: vi.fn<WebClient["watches"]["link"]>(
         overrides.linkWatch ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
+      startRun: vi.fn<WebClient["watches"]["startRun"]>(
+        overrides.startWatchRun ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
       messages: vi.fn<WebClient["watches"]["messages"]>(overrides.messages ?? (() => Promise.resolve([]))),
       addMessage: vi.fn<WebClient["watches"]["addMessage"]>(

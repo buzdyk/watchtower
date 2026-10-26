@@ -290,6 +290,7 @@ export function fakeClient() {
           suggestions: [],
           messageWaits: false,
           latestRunUnstarted: false,
+          issueStatus: null,
         }),
       ),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),

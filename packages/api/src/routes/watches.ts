@@ -6,10 +6,13 @@ import {
   CreateSuggestion,
   CreateWatch,
   LinkWatch,
+  SCOPED_STATUS,
+  StartWatchRun,
   Watch,
   isClosed,
   type Extraction,
   type Message,
+  type Run,
   type StartKind,
   type StartedWatch,
   type Suggestion,
@@ -100,6 +103,28 @@ function reopen(store: Store, id: string): Watch {
   return store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id)).returning().get();
 }
 
+// The Linear status of the issue in the issue store. Null when the store has no row for the key.
+function issueStatus(store: Store, issue: string | null): string | null {
+  if (!issue) return null;
+  return store.select({ status: issues.status }).from(issues).where(eq(issues.key, issue)).get()?.status ?? null;
+}
+
+// The user starts a run in the watch, for example a dev run after the scoping run. A dev run needs an
+// issue that has passed scoping: the issue is in Todo. insertRun refuses a done watch and a watch with
+// an active run.
+function startRun(store: Store, id: string, input: { kind: StartKind; prompt: string }): Run {
+  const watch = requireWatch(store, id);
+  requireNotDone(watch);
+  if (input.kind === "implementation") {
+    if (!watch.issue) throw conflict("a dev run needs a watch with an issue");
+    const status = issueStatus(store, watch.issue);
+    if (status !== SCOPED_STATUS) {
+      throw conflict(`issue ${watch.issue} has not passed scoping: it is ${status ?? "not synced"}, not ${SCOPED_STATUS}`);
+    }
+  }
+  return insertRun(store, watch, input.kind, input.prompt);
+}
+
 // The runs of the watch take the issue. An open sighting of the issue becomes watched, as in startWatch.
 // The same issue again gives the watch as it is, also when the issue closed after the link: the
 // request writes nothing. The issue must be in the issue store and not closed.
@@ -164,7 +189,13 @@ export function watchRoutes(db: Db) {
         suggestions: listSuggestions(db, watch.id),
         messageWaits: messageWaits(db, watch.id),
         latestRunUnstarted: latestRunUnstarted(db, watch.id),
+        issueStatus: issueStatus(db, watch.issue),
       } satisfies WatchWithRuns);
+    })
+    .post("/:id/runs", async (c) => {
+      const input = await readBody(c, StartWatchRun);
+      const run = db.transaction((tx) => startRun(tx, c.req.param("id"), input));
+      return c.json(run satisfies Run, 201);
     })
     .get("/:id/messages", (c) => {
       const watch = requireWatch(db, c.req.param("id"));

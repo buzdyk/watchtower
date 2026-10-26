@@ -403,6 +403,15 @@ export const CreateWatch = z
     path: ["prompt"],
   });
 
+// The body of POST /watches/:id/runs: a new run in the watch. The prompt is the first user message of the run.
+export const StartWatchRun = z.object({
+  kind: StartKind,
+  prompt: z.string().default(""),
+});
+
+// The Linear status in which an issue has passed scoping: it has its spec. A dev run starts only then.
+export const SCOPED_STATUS = "Todo";
+
 // The body of POST /watches/:id/issue: the Linear issue of a watch that started without one.
 export const LinkWatch = z.object({ issue: IssueKey });
 
@@ -416,6 +425,8 @@ export const WatchWithRuns = Watch.extend({
   // True when the latest run ended before its agent started: it has no Agent SDK session ID. No agent
   // reads a new message now. The next run reads it when its agent has a session.
   latestRunUnstarted: z.boolean(),
+  // The Linear status of the issue of the watch. Null when the watch has no issue, or the store has no row for it.
+  issueStatus: z.string().nullable(),
 });
 
 export const StartedWatch = z.object({ watch: Watch, run: Run });
@@ -810,6 +821,7 @@ export type RunKind = z.infer<typeof RunKind>;
 export type StartKind = z.infer<typeof StartKind>;
 export type RunStatus = z.infer<typeof RunStatus>;
 export type CreateRun = z.input<typeof CreateRun>;
+export type StartWatchRun = z.input<typeof StartWatchRun>;
 export type UpdateRun = z.input<typeof UpdateRun>;
 export type InterruptRun = z.input<typeof InterruptRun>;
 export type Team = z.infer<typeof Team>;
