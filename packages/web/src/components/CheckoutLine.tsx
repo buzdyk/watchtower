@@ -25,9 +25,10 @@ export function CheckoutLine() {
   const now = Math.max(clock, Date.now());
   const { report } = data;
   if (!report || now - Date.parse(report.reportedAt) >= CHECKOUT_REPORT_MAX_AGE_MS) {
+    // A report can be old because the api does not answer. Then the line does not blame the runner.
     return (
       <p className="checkout-state checkout-warn">
-        No report from the runner.
+        {error ? "Could not refresh the state of the checkout." : "No report from the runner."}
         {report && (
           <>
             {" "}Last report: <ReportTime report={report} now={now} />.

@@ -148,6 +148,19 @@ describe("the primary checkout", () => {
     expect(screen.getByText(/No report from the runner/)).toHaveTextContent("Last report: 5 minutes ago.");
   });
 
+  it("says that it could not refresh, and does not blame the runner, when the api fails until the report is old", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let load: () => Promise<{ report: CheckoutReport }> = async () => ({ report: report() });
+    renderApp(fakeClient({ checkout: () => load() }));
+    expect(await line()).toHaveTextContent("Checkout at abc1234");
+    load = down;
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+    expect(screen.getByText(/Could not refresh the state of the checkout/)).toHaveTextContent(
+      "Could not refresh the state of the checkout. Last report: 7 minutes ago.",
+    );
+    expect(screen.queryByText(/No report from the runner/)).not.toBeInTheDocument();
+  });
+
   it("keeps the last report when a refresh fails, and alerts when the first load fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let load: () => Promise<{ report: CheckoutReport }> = async () => ({ report: report() });
