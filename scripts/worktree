@@ -13,13 +13,18 @@
 #   WORKTREE_FETCH_TIMEOUT   the seconds that git fetch can take. Default: 60.
 #
 # The branch:
-#   - a local branch $BRANCH: the worktree uses it as it is.
+#   - a local branch $BRANCH: the worktree uses it. When origin/$BRANCH is ahead of it, the
+#     script fast-forwards it. When the two have diverged, the script warns and keeps it.
 #   - else origin/$BRANCH: git makes a local branch that tracks it.
 #   - else a new branch $BRANCH from $BASE.
 # An existing branch is never put on $BASE again.
 #
-# An existing .worktrees/$NAME is not changed: the script exits 0. A run that fails removes
-# the worktree that it added, and the branch that it made, so the next run starts again.
+# An existing .worktrees/$NAME is not changed: the script exits 0. When $BRANCH is checked out
+# in another worktree, the script uses that worktree and does not change it: git allows one
+# worktree for each branch. A run that fails removes the worktree that it added, and the
+# branch that it made, so the next run starts again.
+#
+# Output: on success, the last line is WORKTREE=<absolute path of the worktree to use>.
 set -euo pipefail
 
 fail() {
@@ -44,6 +49,27 @@ WT=".worktrees/$NAME"
 
 if [[ -e "$WT" ]]; then
   echo "$WT exists: no change."
+  echo "WORKTREE=$ROOT/$WT"
+  exit 0
+fi
+
+# The path of the worktree that has refs/heads/$BRANCH checked out, or nothing.
+worktree_of_branch() {
+  git worktree list --porcelain | awk -v ref="branch refs/heads/$BRANCH" '
+    /^worktree / { path = substr($0, 10) }
+    $0 == ref { print path; exit }
+  '
+}
+other=$(worktree_of_branch)
+if [[ -n "$other" && ! -d "$other" ]]; then
+  # A worktree that was deleted without git: prune its entry, so that git worktree add can
+  # use the branch.
+  git worktree prune
+  other=$(worktree_of_branch)
+fi
+if [[ -n "$other" ]]; then
+  echo "The branch $BRANCH is checked out in $other: the script uses that worktree, no change."
+  echo "WORKTREE=$other"
   exit 0
 fi
 
@@ -77,6 +103,21 @@ if git remote get-url origin >/dev/null 2>&1; then
 fi
 
 if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
+  # After a prune, the local branch can be behind origin. A session on old commits makes a
+  # push that is not a fast-forward.
+  if git show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
+    local_tip=$(git rev-parse "refs/heads/$BRANCH")
+    remote_tip=$(git rev-parse "refs/remotes/origin/$BRANCH")
+    if [[ "$local_tip" == "$remote_tip" ]] || git merge-base --is-ancestor "$remote_tip" "$local_tip"; then
+      :
+    elif git merge-base --is-ancestor "$local_tip" "$remote_tip"; then
+      git update-ref -m "scripts/worktree: fast-forward to origin/$BRANCH" \
+        "refs/heads/$BRANCH" "$remote_tip" "$local_tip"
+      echo "    fast-forwarded $BRANCH to origin/$BRANCH"
+    else
+      echo "WARN: $BRANCH and origin/$BRANCH have diverged; the worktree uses the local branch." >&2
+    fi
+  fi
   echo "==> $WT on the local branch $BRANCH"
   git worktree add "$WT" "$BRANCH"
 elif git show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
@@ -166,3 +207,4 @@ if [[ "${WORKTREE_SKIP_INSTALL:-}" != 1 ]]; then
 fi
 
 echo "Worktree ready: $WT (branch $BRANCH)"
+echo "WORKTREE=$ROOT/$WT"

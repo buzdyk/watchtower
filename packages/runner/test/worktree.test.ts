@@ -38,6 +38,28 @@ describe("ensureWorktree", () => {
     expect(make).not.toHaveBeenCalled();
   });
 
+  it("uses the worktree that make reports, when the branch is checked out under another name", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const other = join(repo, ".worktrees", "greg-store");
+    mkdirSync(other, { recursive: true });
+    const make = vi.fn<ExecFn>(async () => ({
+      stdout: `scripts/worktree\nThe branch b is checked out in ${other}: no change.\nWORKTREE=${other}\n`,
+      stderr: "",
+    }));
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec: make });
+    expect(await worktrees.ensureWorktree({ key: "WT-12", branch: "b" })).toBe(other);
+  });
+
+  it("fails when the worktree that make reports does not exist", async () => {
+    const { repo, worktrees } = setup(
+      vi.fn<ExecFn>(async () => ({ stdout: "WORKTREE=/no/such/dir\n", stderr: "" })),
+    );
+    mkdirSync(join(repo, ".worktrees"), { recursive: true });
+    await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b" })).rejects.toThrow(
+      "did not create /no/such/dir",
+    );
+  });
+
   it("runs make once for two calls on one issue", async () => {
     const { make, worktrees } = setup();
     await Promise.all([

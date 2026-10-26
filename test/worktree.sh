@@ -64,6 +64,7 @@ check "make in the worktree uses its project and API port" '[ "$out" = "watchtow
 before=$(cat "$wt/.env")
 out=$(mw NAME=feat BASE=does-not-exist 2>&1); rc=$?
 check "an existing worktree: exit 0, no change" '[ $rc -eq 0 ] && [ "$(cat "$wt/.env")" = "$before" ] && [[ $out == *"no change"* ]]'
+check "an existing worktree: the output ends with WORKTREE=<path>" '[ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$wt" ]'
 
 # An existing local branch is used as it is, not put on BASE.
 git -C "$repo" branch topic main
@@ -74,6 +75,59 @@ tip=$(git -C "$repo" rev-parse topic)
 out=$(cd "$repo" && NAME=topic-wt BRANCH=topic make --no-print-directory worktree 2>&1); rc=$?
 check "a local branch (env form, as the runner calls it): its commits are there" \
   '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/topic-wt" rev-parse HEAD)" = "$tip" ]'
+
+# A local branch behind origin/<branch>: the script fast-forwards it.
+git -C "$repo" branch behind main
+git -C "$repo" push -q origin behind 2>/dev/null
+git clone -q "$tmp/origin.git" "$tmp/up" 2>/dev/null
+git -C "$tmp/up" checkout -q -B behind origin/behind
+git -C "$tmp/up" commit -q --allow-empty -m "behind work on origin"
+git -C "$tmp/up" push -q origin behind 2>/dev/null
+behind_tip=$(git -C "$tmp/up" rev-parse HEAD)
+out=$(mw NAME=behind 2>&1); rc=$?
+check "a local branch behind origin: it is fast-forwarded to origin" \
+  '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/behind" rev-parse HEAD)" = "$behind_tip" ] && [[ $out == *"fast-forwarded"* ]]'
+check "the output ends with WORKTREE=<path>" \
+  '[ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/behind" ]'
+
+# A local branch that has diverged from origin/<branch>: a warning, and the local branch.
+git -C "$repo" branch split main
+git -C "$repo" push -q origin split 2>/dev/null
+git -C "$tmp/up" fetch -q origin
+git -C "$tmp/up" checkout -q -B split origin/split
+git -C "$tmp/up" commit -q --allow-empty -m "split on origin"
+git -C "$tmp/up" push -q origin split 2>/dev/null
+git -C "$repo" worktree add -q "$tmp/scratch" split
+git -C "$tmp/scratch" commit -q --allow-empty -m "split local"
+git -C "$repo" worktree remove "$tmp/scratch"
+split_tip=$(git -C "$repo" rev-parse split)
+out=$(mw NAME=split 2>&1); rc=$?
+check "a local branch that has diverged: a warning, and the local commits" \
+  '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/split" rev-parse HEAD)" = "$split_tip" ] && [[ $out == *"WARN: split and origin/split have diverged"* ]]'
+
+# A local branch ahead of origin/<branch>: no change, no warning.
+git -C "$repo" worktree add -q --no-track -b behind-ahead "$tmp/scratch" origin/behind
+git -C "$tmp/scratch" push -q origin behind-ahead 2>/dev/null
+git -C "$tmp/scratch" commit -q --allow-empty -m "ahead local"
+git -C "$repo" worktree remove "$tmp/scratch"
+ahead_tip=$(git -C "$repo" rev-parse behind-ahead)
+git -C "$repo" fetch -q origin
+out=$(mw NAME=behind-ahead 2>&1); rc=$?
+check "a local branch ahead of origin: the local commits, no warning" \
+  '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/behind-ahead" rev-parse HEAD)" = "$ahead_tip" ] && [[ $out != *WARN* ]] && [[ $out != *fast-forwarded* ]]'
+
+# The branch is checked out in a worktree of another name: the script reports that worktree
+# and does not change it. The runner names its worktree after the issue key.
+before=$(cat "$repo/.worktrees/behind/.env")
+out=$(cd "$repo" && NAME=wt-7 BRANCH=behind make --no-print-directory worktree 2>&1); rc=$?
+check "a branch in another worktree: exit 0, WORKTREE=<that path>, no new worktree" \
+  '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/behind" ] && [ ! -e "$repo/.worktrees/wt-7" ] && [ "$(cat "$repo/.worktrees/behind/.env")" = "$before" ]'
+# A worktree that was deleted without git: its entry is pruned, and a new worktree is made.
+git -C "$repo" worktree add -q -b split-gone "$tmp/gone" main
+rm -rf "$tmp/gone"
+out=$(mw NAME=split-gone 2>&1); rc=$?
+check "a branch in a deleted worktree: a new worktree on the branch" \
+  '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/split-gone" branch --show-current)" = split-gone ]'
 
 # A branch on origin only: git makes a tracking branch.
 git clone -q "$tmp/origin.git" "$tmp/other" 2>/dev/null

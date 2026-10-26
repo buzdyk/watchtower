@@ -14,10 +14,17 @@ export type WorktreePort = {
   // The main checkout. Scoping runs run here.
   root: string;
   // Returns the absolute path of the worktree for the issue. Creates it when it is missing.
+  // When a worktree of another name has the branch checked out, returns that worktree.
   ensureWorktree: (input: { key: string; branch: string }) => Promise<string>;
 };
 
 const execFileAsync: ExecFn = promisify(execFile);
+
+// scripts/worktree ends with WORKTREE=<path>: the worktree to use.
+function reportedPath(stdout: string): string | undefined {
+  const lines = stdout.match(/^WORKTREE=.+$/gm);
+  return lines?.at(-1)?.slice("WORKTREE=".length).trim();
+}
 
 // The main checkout, also when the runner runs from a worktree.
 export async function repoRoot(
@@ -49,17 +56,19 @@ export function createWorktrees({
 
   async function create(name: string, path: string, branch: string): Promise<string> {
     if (exists(path)) return path;
+    let stdout: string;
     try {
-      await exec("make", ["worktree"], {
+      ({ stdout } = await exec("make", ["worktree"], {
         cwd: repo,
         env: { ...process.env, NAME: name, BRANCH: branch, BASE: base },
-      });
+      }));
     } catch (err) {
       const stderr = (err as { stderr?: string }).stderr?.trim();
       throw new Error(`make worktree NAME=${name} failed: ${stderr || String(err)}`);
     }
-    if (!exists(path)) throw new Error(`make worktree NAME=${name} did not create ${path}.`);
-    return path;
+    const used = reportedPath(stdout) ?? path;
+    if (!exists(used)) throw new Error(`make worktree NAME=${name} did not create ${used}.`);
+    return used;
   }
 
   return {
