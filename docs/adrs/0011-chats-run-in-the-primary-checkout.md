@@ -13,10 +13,10 @@ The user runs a Claude Code session by hand in the devcontainer for the work on 
 docs, Linear issues, git and `gh`, the repo skills. The web app cannot start a session of this
 kind.
 
-A watch without an issue gets a scoping run from the runner. The run works in
-`worktrees.root`, the primary checkout of the runner (`WATCHTOWER_REPO`, a clone on `main`). It
-has only `Read`, `Glob` and `Grep`, the `watchtower` tools and the Linear read proxy. It loads
-no user or project settings (`strictMcpConfig`), and the push gate of
+A watch without an issue gets a scoping run from the runner. The run works in `worktrees.root`, the
+primary checkout of the runner (`WATCHTOWER_REPO`, a clone on `main`). It has only `Read`, `Glob`
+and `Grep`, the `watchtower` tools and the Linear read proxy. It loads no user or project settings
+(`strictMcpConfig`), and the push gate of
 [ADR 0007](0007-runner-implementation-sessions-commit-and-push.md) applies. The scoping runs of
 issues also read `worktrees.root`.
 
@@ -79,8 +79,7 @@ Rejected:
   When a login is missing, the chat has no access of that kind.
 - `.mcp.json` sends `LINEAR_TOKEN` in a header. A chat does not get it, so its Linear server
   depends on the OAuth login.
-- A scoping run of an issue can read changes of a chat that are not committed or not
-  pushed.
+- A scoping run of an issue can read changes of a chat that are not committed or not pushed.
 - A person who leaves a chat open blocks the next chat. Uncommitted changes of a chat that is
   done stay in the checkout for the next chat.
 - The first tab of the watch page is "Messages". The ADRs before this one use "chat" for the
