@@ -3,6 +3,7 @@ import { Link, Navigate, useParams } from "react-router";
 import {
   ApiRequestError,
   CreateMessage,
+  StartKind,
   type Extraction,
   type Message,
   type Question,
@@ -152,6 +153,14 @@ function WatchChat({ watchId }: { watchId: string }) {
       return { ...chat, facts: { ...chat.facts, openWatches: new Map(chat.facts.openWatches).set(watch.issue, watch) } };
     });
   const changeWatch = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
+  // The new run shows at once. The watch then tells what waits, as after a sent message.
+  const runStarted = (run: Run) => {
+    state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, run], latestRunUnstarted: false } }));
+    client.watches.get(watchId).then(
+      (watch) => state.update((chat) => ({ ...chat, watch })),
+      () => {},
+    );
+  };
   // The new run shows at once and disables Hand off and Mark done, so the page does not wait for the next poll.
   const handedOff = (r: Run) =>
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, r] } }));
@@ -188,6 +197,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           extractionsTab={`#${id}-extractions`}
           onShowExtractions={() => selectTab("extractions")}
           onChange={changeWatch}
+          onStarted={runStarted}
         />
       )}
       <div className="tabs" role="tablist" aria-label="Watch" onKeyDown={onKeyDown}>
@@ -326,6 +336,7 @@ type MarkDoneProps = {
   extractionsTab: string;
   onShowExtractions: () => void;
   onChange: (watch: Watch) => void;
+  onStarted: (run: Run) => void;
 };
 
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
@@ -343,6 +354,7 @@ function MarkDone({
   extractionsTab,
   onShowExtractions,
   onChange,
+  onStarted,
 }: MarkDoneProps) {
   const client = useClient();
   const id = useId();
@@ -358,6 +370,10 @@ function MarkDone({
   const doneLine = useRef<HTMLParagraphElement>(null);
 
   const running = watch.runs.some(isActive);
+  // The latest run did not start, so a new run reads the message that waits. Null when the page cannot
+  // start a run of that kind.
+  const latest = watch.runs.at(-1);
+  const again = watch.messageWaits && watch.latestRunUnstarted && !running ? startKind(latest) : null;
   const loadFailed = extractions === null && extractionsFailed;
   // An unfiled extraction waits for the user, or for the runner when the user filed it.
   const toFile = extractions?.filter((e) => e.status === "unfiled" && !e.filing).length ?? 0;
@@ -477,7 +493,19 @@ function MarkDone({
           {watch.latestRunUnstarted
             ? "A message waits for a new run. Mark done waits for a run to read it."
             : "A message waits for the agent. Mark done waits for the reply."}
+          {watch.latestRunUnstarted && !running && !again && latest?.kind && ` This page cannot start a ${latest.kind} run again.`}
         </p>
+      )}
+      {again && (
+        <RunAgain
+          watch={watch}
+          kind={again}
+          onStarted={(run) => {
+            // The button goes away when the run shows, so the first reason gets the focus.
+            focusNext.current = "reason";
+            onStarted(run);
+          }}
+        />
       )}
       {loadFailed && (
         <p id={`${id}-load`} className="watch-blocked" tabIndex={-1}>
@@ -537,6 +565,49 @@ function MarkDone({
         </p>
       )}
     </div>
+  );
+}
+
+// The kind of a new run that does the work of the run. A run from before the kind was stored is an
+// implementation run when it has a branch, as in the runner. Null for a kind that the page cannot start.
+function startKind(run: Run | undefined): StartKind | null {
+  if (!run) return null;
+  const kind = StartKind.safeParse(run.kind ?? (run.branch ? "implementation" : "scoping"));
+  return kind.success ? kind.data : null;
+}
+
+// The latest run ended before its agent started, so no agent reads the message that waits. A new run of
+// the same kind, with the same prompt, reads it when its agent gets a session. A watch with no issue has
+// no other page that starts a run.
+function RunAgain({ watch, kind, onStarted }: { watch: WatchWithRuns; kind: StartKind; onStarted: (run: Run) => void }) {
+  const client = useClient();
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const prompt = watch.runs.at(-1)?.prompt ?? "";
+
+  const start = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      onStarted(await client.runs.create({ watchId: watch.id, kind, prompt }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <>
+      <button type="button" className="secondary" disabled={sending} onClick={start}>
+        {sending ? "Starting…" : "Run again"}
+      </button>
+      {error && (
+        <p className="state-error" role="alert">
+          Could not start the run: {error}
+        </p>
+      )}
+    </>
   );
 }
 

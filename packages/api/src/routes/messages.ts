@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, isNull, notExists, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, notExists, or, sql } from "drizzle-orm";
 import type { Message } from "@watchtower/contract";
 import type { Store } from "../db/index.ts";
 import { messages, runs, wakeups } from "../db/schema.ts";
@@ -30,7 +30,7 @@ export function insertMessage(
 // The latest run of the watch.
 function latestRun(store: Store, watchId: string) {
   return store
-    .select({ id: runs.id, status: runs.status, sdkSessionId: runs.sdkSessionId, lastHeartbeatAt: runs.lastHeartbeatAt })
+    .select({ id: runs.id, status: runs.status, sdkSessionId: runs.sdkSessionId })
     .from(runs)
     .where(eq(runs.watchId, watchId))
     .orderBy(desc(runs.createdAt), desc(sql`${runs}.rowid`))
@@ -38,27 +38,35 @@ function latestRun(store: Store, watchId: string) {
     .get();
 }
 
-// A user message resumes the latest run through a chat-reply wakeup when its agent started: a running
-// run, or one with an Agent SDK session ID. Otherwise the latest run gets the wakeup when its agent
-// starts.
+// A user message resumes the latest run through a chat-reply wakeup when its agent has an Agent SDK
+// session: before that, a run that fails could not resume. Otherwise the run gets it when its agent
+// gets a session. A message that waits from earlier goes to the run too.
 export function addUserMessage(store: Store, watchId: string, text: string): Message {
   const message = insertMessage(store, { watchId, author: "user", runId: null, text });
   const latest = latestRun(store, watchId);
-  if (latest?.lastHeartbeatAt && (latest.status === "running" || latest.sdkSessionId)) {
-    addWakeup(store, { reason: "chat-reply", runId: latest.id, refId: message.id });
-  }
+  if (latest?.sdkSessionId) wakeForWaitingMessages(store, { id: latest.id, watchId });
   return message;
 }
 
-// The agent of a run started. Each user message of the watch that has no chat-reply wakeup gets one
-// for the run: the user sent it while the run was queued or started, or while the latest run had no
-// agent. Only the latest run gets the messages: the messages after a later run go to that run.
-export function wakeForEarlyMessages(store: Store, run: { id: string; watchId: string }) {
+// Each user message of the watch that waits gets a chat-reply wakeup for the run. Only the latest run
+// gets the messages: the messages after a later run go to that run.
+export function wakeForWaitingMessages(store: Store, run: { id: string; watchId: string }) {
   if (latestRun(store, run.watchId)?.id !== run.id) return;
   for (const message of unwokenMessages(store, run.watchId).all()) addWakeup(store, { reason: "chat-reply", runId: run.id, refId: message.id });
 }
 
-// The user messages of the watch that have no chat-reply wakeup, oldest first.
+// The runner gave a chat message back: its run did not resume. The latest run gets the message when it
+// is another run with a session. The run that gave it back does not get it again, so that the runner
+// does not give it back on each poll. Else the message waits for the next run, or the next message.
+export function giveBackMessage(store: Store, wakeup: { runId: string }, messageId: string) {
+  const message = store.select({ watchId: messages.watchId }).from(messages).where(eq(messages.id, messageId)).get();
+  if (!message) return;
+  const latest = latestRun(store, message.watchId);
+  if (latest?.sdkSessionId && latest.id !== wakeup.runId) wakeForWaitingMessages(store, { id: latest.id, watchId: message.watchId });
+}
+
+// The user messages of the watch with no chat-reply wakeup that waits or that gave the message to the
+// agent, oldest first.
 function unwokenMessages(store: Store, watchId: string) {
   return store
     .select({ id: messages.id })
@@ -71,7 +79,13 @@ function unwokenMessages(store: Store, watchId: string) {
           store
             .select({ id: wakeups.id })
             .from(wakeups)
-            .where(and(eq(wakeups.reason, "chat-reply"), eq(wakeups.refId, messages.id))),
+            .where(
+              and(
+                eq(wakeups.reason, "chat-reply"),
+                eq(wakeups.refId, messages.id),
+                or(isNull(wakeups.ackedAt), eq(wakeups.delivered, true)),
+              ),
+            ),
         ),
       ),
     )
@@ -85,10 +99,10 @@ export function latestRunUnstarted(store: Store, watchId: string): boolean {
   return latest !== undefined && (latest.status === "done" || latest.status === "failed") && !latest.sdkSessionId;
 }
 
-// True while a user message waits for the agent: a chat-reply wakeup of a run of the watch has no
-// ack, or the latest run did not start and a message has no wakeup. A new run reads that message.
+// True while a user message waits for the agent: a chat-reply wakeup has no ack, or a message has no
+// wakeup that waits or that the agent read.
 export function messageWaits(store: Store, watchId: string): boolean {
-  if (latestRunUnstarted(store, watchId) && unwokenMessages(store, watchId).get()) return true;
+  if (unwokenMessages(store, watchId).get()) return true;
   const waiting = store
     .select({ id: wakeups.id })
     .from(wakeups)

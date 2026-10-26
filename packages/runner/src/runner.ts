@@ -130,7 +130,8 @@ export function createRunner({
   const filing = new Map<string, Promise<void>>();
   // Wakeup ID to the time of the first failed try to file its extraction.
   const fileFailures = new Map<string, number>();
-  // IDs of the answer wakeups whose run cannot run now: another run is active. The runner logged them.
+  // IDs of the answer and chat-reply wakeups whose run cannot run now: another run is active. The runner
+  // logged them.
   const blocked = new Set<string>();
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
@@ -144,9 +145,9 @@ export function createRunner({
   let hinting: Promise<void> | undefined;
   let lastHintAt = -Infinity;
 
-  // Starts the agent of a claimed run. The first heartbeat tells the API that the agent starts: it then
-  // makes a chat-reply wakeup for each message that the user sent while the run started, and a poll
-  // gives it to the agent only after the first turn, since the run is active.
+  // Starts the agent of a claimed run. When the agent gets its Agent SDK session, the API makes a
+  // chat-reply wakeup for each message that the user sent while the run started, and a poll gives it
+  // to the agent only after the first turn, since the run is active.
   async function startRun(claimed: Run, { kind, prompt, cwd, branch, worktree, prUrl, epic }: StartInput): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
       await client.runs.update(claimed.id, { worktree, branch, ...(prUrl ? { prUrl } : {}) });
@@ -314,9 +315,13 @@ export function createRunner({
     // A run from before the kind was stored: an implementation run has a branch.
     const r = { ...found, kind: found.kind ?? (found.branch ? "implementation" : "scoping") } satisfies Run;
     if (!r.sdkSessionId) {
+      // The run has no Agent SDK session ID. A chat message does not change its status or its error, and
+      // the runner gives it back: it waits for a run with a session.
+      if (wakeup.reason === "chat-reply") {
+        await client.wakeups.ack(wakeup.id, { delivered: false });
+        return "failed";
+      }
       await client.wakeups.ack(wakeup.id);
-      // The run has no Agent SDK session ID. A chat message does not change its status or its error.
-      if (wakeup.reason === "chat-reply") return "failed";
       await client.runs.update(r.id, { status: "failed", error: "No Agent SDK session to resume." });
       return "failed";
     }
@@ -341,16 +346,19 @@ export function createRunner({
         await client.runs.update(r.id, { status: "running", error: null });
       } catch (err) {
         if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
-        // The runner drops a chat message. A done watch never lets the run run again, so the runner
-        // drops an answer too.
-        if (wakeup.reason === "chat-reply" || (await client.watches.get(r.watchId)).doneAt !== null) {
+        // A done watch never lets the run run again. The runner gives a chat message back, and drops an
+        // answer. A chat message also goes back when a later run of the watch exists: that run reads it.
+        const watch = await client.watches.get(r.watchId);
+        const chat = wakeup.reason === "chat-reply";
+        const later = chat && (watch.runs.at(-1)?.id ?? r.id) !== r.id;
+        if (watch.doneAt !== null || later) {
           log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} does not resume.`);
-          await client.wakeups.ack(wakeup.id);
+          await (chat ? client.wakeups.ack(wakeup.id, { delivered: false }) : client.wakeups.ack(wakeup.id));
           blocked.delete(wakeup.id);
           return "done";
         }
-        // The wakeup of an answer stays pending: a later poll resumes the run when the other run ends.
-        // One log line for each wakeup, not one for each poll.
+        // Another run is active. The wakeup of an answer or a chat message stays pending: a later poll
+        // resumes the run when the other run ends. One log line for each wakeup, not one for each poll.
         if (!blocked.has(wakeup.id)) {
           blocked.add(wakeup.id);
           log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} resumes when the other run ends.`);

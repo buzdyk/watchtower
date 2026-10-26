@@ -1,5 +1,7 @@
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setup } from "./helpers.ts";
+import { wakeups } from "../src/db/schema.ts";
+import { setup, TOKEN } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -42,13 +44,57 @@ describe("watch messages", () => {
 
   it("stores a user message and makes a chat-reply wakeup while the agent works", async () => {
     const { client } = setup();
-    // The runner has not stored the SDK session ID yet. It keeps the wakeup until the turn ends.
-    const { watch, run } = await watchWithRun(client, { status: "running", sdkSessionId: null });
+    // The runner keeps the wakeup until the turn ends.
+    const { watch, run } = await watchWithRun(client, { status: "running", sdkSessionId: "sdk-1" });
 
     const message = await client.watches.addMessage(watch.id, { text: "Also check the logs." });
     expect(await client.watches.messages(watch.id)).toEqual([message]);
     expect(await client.wakeups.pending()).toEqual([
       expect.objectContaining({ reason: "chat-reply", runId: run.id, refId: message.id }),
+    ]);
+  });
+
+  it("makes the chat-reply wakeup of a message only when the agent of the run gets its SDK session ID", async () => {
+    const { client } = setup();
+    // The agent started and has no session yet: a run that fails now could not resume.
+    const { watch, run } = await watchWithRun(client, { status: "running", sdkSessionId: null });
+    const message = await client.watches.addMessage(watch.id, { text: "Also check the logs." });
+    expect(await client.wakeups.pending()).toEqual([]);
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
+
+    await client.runs.update(run.id, { sdkSessionId: "sdk-1" });
+    expect(await client.wakeups.pending()).toEqual([
+      expect.objectContaining({ reason: "chat-reply", runId: run.id, refId: message.id }),
+    ]);
+  });
+
+  it("makes no new wakeup for a returned message when its run sets its session ID again", async () => {
+    const { client } = setup();
+    const { watch, run } = await watchWithRun(client, { status: "done", sdkSessionId: "sdk-1" });
+    await client.watches.addMessage(watch.id, { text: "One more thing." });
+    const [wakeup] = await client.wakeups.pending();
+    await client.wakeups.ack(wakeup!.id, { delivered: false });
+
+    // Only the first session ID of the run gives it the messages that wait.
+    await client.runs.update(run.id, { sdkSessionId: "sdk-1b" });
+    expect(await client.wakeups.pending()).toEqual([]);
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
+  });
+
+  it("keeps a message that waits when the run fails before its agent gets an SDK session ID", async () => {
+    const { client } = setup();
+    const { watch, run } = await watchWithRun(client, { status: "running", sdkSessionId: null });
+    const message = await client.watches.addMessage(watch.id, { text: "Also check the logs." });
+    await client.runs.update(run.id, { status: "failed", error: "boom" });
+    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.watches.get(watch.id)).toMatchObject({ messageWaits: true, latestRunUnstarted: true });
+
+    // Run again: the new run gets the message when its agent gets a session.
+    const next = await client.runs.create({ watchId: watch.id, kind: "implementation" });
+    await start(client, next.id);
+    await client.runs.update(next.id, { sdkSessionId: "sdk-2" });
+    expect(await client.wakeups.pending()).toEqual([
+      expect.objectContaining({ reason: "chat-reply", runId: next.id, refId: message.id }),
     ]);
   });
 
@@ -91,12 +137,12 @@ describe("watch messages", () => {
     expect(await client.wakeups.pending()).toEqual([]);
   });
 
-  it("makes a chat-reply wakeup for a message from the start of the run when its agent starts", async () => {
+  it("makes a chat-reply wakeup for a message from the start of the run when its agent gets a session", async () => {
     const { client } = setup();
     const { watch } = await client.watches.create({ prompt: "Look into the logs", issue: null });
     // A message before the run, to the earlier run, keeps its one wakeup.
     const earlier = await client.runs.claim();
-    await client.runs.heartbeat(earlier!.id);
+    await client.runs.update(earlier!.id, { sdkSessionId: "sdk-1" });
     const before = await client.watches.addMessage(watch.id, { text: "First." });
     await client.runs.update(earlier!.id, { status: "done" });
     const next = await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on." });
@@ -106,9 +152,10 @@ describe("watch messages", () => {
     const message = await client.watches.addMessage(watch.id, { text: "And the API." });
     expect((await client.wakeups.pending()).map((w) => w.refId)).toEqual([before.id]);
 
+    // The heartbeat comes before the session: it makes no wakeup.
     await client.runs.heartbeat(next.id);
-    // A second heartbeat of the run makes no second wakeup.
-    await client.runs.heartbeat(next.id);
+    expect((await client.wakeups.pending()).map((w) => w.refId)).toEqual([before.id]);
+    await client.runs.update(next.id, { sdkSessionId: "sdk-2" });
     expect(await client.wakeups.pending()).toEqual([
       expect.objectContaining({ reason: "chat-reply", runId: earlier!.id, refId: before.id }),
       expect.objectContaining({ reason: "chat-reply", runId: next.id, refId: message.id }),
@@ -124,9 +171,107 @@ describe("watch messages", () => {
 
     const next = await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Again." });
     await start(client, next.id);
+    await client.runs.update(next.id, { sdkSessionId: "sdk-1" });
     expect(await client.wakeups.pending()).toEqual([
       expect.objectContaining({ reason: "chat-reply", runId: next.id, refId: message.id }),
     ]);
+  });
+
+  it("keeps a message that the runner gives back waiting, and gives it to the next run with a session", async () => {
+    const { call, client, db } = setup();
+    const { watch } = await watchWithRun(client, { status: "done", sdkSessionId: "sdk-1" });
+    const message = await client.watches.addMessage(watch.id, { text: "One more thing." });
+    const [wakeup] = await client.wakeups.pending();
+    const stored = () => db.select().from(wakeups).where(eq(wakeups.id, wakeup!.id)).get();
+
+    // The run could not run again. The message does not go to the same run again.
+    expect(await call("POST", `/wakeups/${wakeup!.id}/ack`, { delivered: false })).toMatchObject({ status: 200 });
+    expect(await client.wakeups.pending()).toEqual([]);
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
+    // A second ack changes nothing: the message still waits.
+    const first = stored();
+    await client.wakeups.ack(wakeup!.id);
+    expect(stored()).toEqual(first);
+    expect(first).toMatchObject({ delivered: false });
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
+
+    const next = await client.runs.create({ watchId: watch.id, kind: "implementation" });
+    await start(client, next.id);
+    await client.runs.update(next.id, { sdkSessionId: "sdk-2" });
+    expect(await client.wakeups.pending()).toEqual([
+      expect.objectContaining({ reason: "chat-reply", runId: next.id, refId: message.id }),
+    ]);
+  });
+
+  it("gives a message that the runner gives back to the latest run when it has a session", async () => {
+    const { client } = setup();
+    const { watch, run } = await watchWithRun(client, { status: "done", sdkSessionId: "sdk-1" });
+    const message = await client.watches.addMessage(watch.id, { text: "One more thing." });
+    const [wakeup] = await client.wakeups.pending();
+    // A later run with a session comes before the runner gives the message back.
+    const next = await client.runs.create({ watchId: watch.id, kind: "implementation" });
+    await start(client, next.id);
+    await client.runs.update(next.id, { status: "waiting", sdkSessionId: "sdk-2" });
+
+    await client.wakeups.ack(wakeup!.id, { delivered: false });
+    expect(await client.wakeups.pending()).toEqual([
+      expect.objectContaining({ reason: "chat-reply", runId: next.id, refId: message.id }),
+    ]);
+    expect(wakeup!.runId).toBe(run.id);
+  });
+
+  it("gives a message that waits to the latest run with the next message", async () => {
+    const { client } = setup();
+    const { watch } = await watchWithRun(client, { status: "done", sdkSessionId: "sdk-1" });
+    const first = await client.watches.addMessage(watch.id, { text: "One more thing." });
+    const [wakeup] = await client.wakeups.pending();
+    await client.wakeups.ack(wakeup!.id, { delivered: false });
+
+    const second = await client.watches.addMessage(watch.id, { text: "And another." });
+    expect((await client.wakeups.pending()).map((w) => w.refId)).toEqual([first.id, second.id]);
+  });
+
+  it("delivers a chat message on an ack with no body", async () => {
+    const { client } = setup();
+    const { watch } = await watchWithRun(client, { status: "done", sdkSessionId: "sdk-1" });
+    await client.watches.addMessage(watch.id, { text: "One more thing." });
+    const [wakeup] = await client.wakeups.pending();
+    await client.wakeups.ack(wakeup!.id);
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(false);
+  });
+
+  it("reads an ack body with a non-JSON content type", async () => {
+    const { app, client } = setup();
+    const { watch } = await watchWithRun(client, { status: "done", sdkSessionId: "sdk-1" });
+    await client.watches.addMessage(watch.id, { text: "One more thing." });
+    const [wakeup] = await client.wakeups.pending();
+    const res = await app.request(`/wakeups/${wakeup!.id}/ack`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "text/plain" },
+      body: JSON.stringify({ delivered: false }),
+    });
+    expect(res.status).toBe(200);
+    expect(await client.wakeups.pending()).toEqual([]);
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
+  });
+
+  it("refuses an ack with a body that is not valid", async () => {
+    const { app, call, client } = setup();
+    const { watch } = await watchWithRun(client, { status: "done", sdkSessionId: "sdk-1" });
+    await client.watches.addMessage(watch.id, { text: "One more thing." });
+    const [wakeup] = await client.wakeups.pending();
+    const plain = await app.request(`/wakeups/${wakeup!.id}/ack`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "text/plain" },
+      body: "{delivered",
+    });
+    expect(plain.status).toBe(400);
+    expect(await call("POST", `/wakeups/${wakeup!.id}/ack`, "{delivered")).toMatchObject({
+      status: 400,
+      body: { error: "invalid JSON" },
+    });
+    expect(await call("POST", `/wakeups/${wakeup!.id}/ack`, { delivered: "no" })).toMatchObject({ status: 400 });
+    expect((await client.wakeups.pending()).map((w) => w.id)).toEqual([wakeup!.id]);
   });
 
   it("makes no wakeup when the agent of a run that is not the latest starts", async () => {
@@ -135,7 +280,7 @@ describe("watch messages", () => {
     await client.runs.update(run.id, { status: "failed", error: "boom" });
     await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Again." });
     await client.watches.addMessage(watch.id, { text: "And the API." });
-    await client.runs.heartbeat(run.id);
+    await client.runs.update(run.id, { sdkSessionId: "sdk-1" });
     expect(await client.wakeups.pending()).toEqual([]);
   });
 
