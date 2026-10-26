@@ -19,7 +19,7 @@ import { extractions, questions, runs, sightings, watches } from "../db/schema.t
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
-import { active, insertRun } from "./runs.ts";
+import { active, insertRun, selectRuns, toRun } from "./runs.ts";
 import { addSuggestion, listSuggestions } from "./suggestions.ts";
 
 const ListQuery = Watch.pick({ issue: true }).partial();
@@ -150,15 +150,13 @@ export function watchRoutes(db: Db) {
     })
     .get("/:id", (c) => {
       const watch = requireWatch(db, c.req.param("id"));
-      const list = db
-        .select()
-        .from(runs)
+      const list = selectRuns(db)
         .where(eq(runs.watchId, watch.id))
-        .orderBy(asc(runs.createdAt), asc(sql`rowid`))
+        .orderBy(asc(runs.createdAt), asc(sql`${runs}.rowid`))
         .all();
       return c.json({
         ...watch,
-        runs: list,
+        runs: list.map(toRun),
         suggestions: listSuggestions(db, watch.id),
         messageWaits: messageWaits(db, watch.id),
         latestRunUnstarted: latestRunUnstarted(db, watch.id),

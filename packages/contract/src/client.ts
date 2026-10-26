@@ -15,6 +15,19 @@ export class ApiRequestError extends Error {
   }
 }
 
+// The claim set a run running, and the contract of the caller cannot read it: for example a run kind that
+// is newer than the caller. runId is the ID from the raw response, or null when it has no readable ID.
+export class UnreadableRunError extends Error {
+  constructor(
+    readonly runId: string | null,
+    readonly raw: unknown,
+    readonly parseError: z.ZodError,
+  ) {
+    super(`The claimed run ${runId ?? "without an ID"} does not parse: ${parseError.message}`);
+    this.name = "UnreadableRunError";
+  }
+}
+
 export type ClientOptions = {
   // For example http://localhost:8100, or "/api" behind the web app's dev proxy.
   baseUrl: string;
@@ -53,17 +66,6 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     body?: unknown,
   ): Promise<z.infer<T>> {
     return schema.parse(await request(method, path, body));
-  }
-
-  // For a route that answers 204 when it has nothing to return.
-  async function callOrNull<T extends z.ZodType>(
-    method: string,
-    path: string,
-    schema: T,
-    body?: unknown,
-  ): Promise<z.infer<T> | null> {
-    const json = await request(method, path, body);
-    return json === undefined ? null : schema.parse(json);
   }
 
   const query = (params: Record<string, string | number | undefined>) => {
@@ -150,8 +152,21 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Newest first.
       list: (params: { issue?: string; status?: s.RunStatus } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
       get: (runId: string) => call("GET", `/runs/${id(runId)}`, s.Run),
-      // The oldest queued run, now running. Null when no run is queued.
-      claim: () => callOrNull("POST", "/runs/claim", s.Run),
+      // The oldest queued run, now running. Null on a 204: no run is queued. UnreadableRunError when the run does not parse.
+      claim: async (): Promise<s.Run | null> => {
+        const json = await request("POST", "/runs/claim");
+        if (json === undefined) return null;
+        const parsed = s.Run.safeParse(json);
+        if (parsed.success) return parsed.data;
+        const rawId = json !== null && typeof json === "object" ? (json as { id?: unknown }).id : undefined;
+        const runId = s.Id.safeParse(rawId);
+        throw new UnreadableRunError(runId.success ? runId.data : null, json, parsed.error);
+      },
+      // Fails a run that the caller cannot read, for example after an UnreadableRunError. The response
+      // holds the same run, so the client does not parse it.
+      failUnreadable: async (runId: string, error: string): Promise<void> => {
+        await request("PATCH", `/runs/${id(runId)}`, { status: "failed", error } satisfies s.UpdateRun);
+      },
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
@@ -164,6 +179,12 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The text the agent writes in the run. It goes into the chat of the watch of the run.
       addMessage: (runId: string, input: s.CreateAgentMessage) =>
         call("POST", `/runs/${id(runId)}/messages`, s.Message, input),
+      // The runner reports the stack of the worktree of the run. The report replaces the last one. 409 when
+      // the run has no worktree.
+      putStack: (runId: string, report: s.PutRunStack) => call("PUT", `/runs/${id(runId)}/stack`, s.Run, report),
+      // The runs that are the newest run of their worktree, of watches that are not in progress, whose last
+      // report has a running service. Newest report first.
+      stacks: () => call("GET", "/runs/stacks", z.array(s.Run)),
     },
     issues: {
       // Writes the issues that are new or have a newer updatedAt, and returns the rows it wrote.

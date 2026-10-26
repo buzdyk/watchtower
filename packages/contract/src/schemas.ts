@@ -304,11 +304,49 @@ export const Watch = z.object({
 // handoff: /handoff-pr on the open PR of the branch of the issue (ADR 0009).
 // merge: merges the base into the open PR of the branch of the issue, and pushes it (ADR 0013).
 export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge"]);
-// The kinds that the web app and the CLI start.
+// The kinds that the web app, the CLI and the runner start.
 export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge"]);
+// A full git commit hash.
+export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
+
 // waiting: the agent asked a question and waits for the answer.
 // interrupted: the runner stopped before the turn ended. A runner-restarted wakeup resumes the run.
 export const RunStatus = z.enum(["queued", "running", "waiting", "interrupted", "done", "failed"]);
+
+// A service of a compose stack, as docker compose ps gives it.
+export const RunStackService = z.object({
+  // The compose service name (the Service field of docker compose ps), not the container name.
+  name: z.string().min(1),
+  // For example running or exited.
+  state: z.string().min(1),
+  // For example healthy or starting. Null when the service has no healthcheck.
+  health: z.string().min(1).nullable(),
+});
+
+// The last report of the compose stack of the worktree of a run (ADR 0010). The runner sends it. The api
+// stores one for each run.
+export const RunStack = z.object({
+  // COMPOSE_PROJECT_NAME of the worktree. Shown only, never used to address a stack.
+  project: z.string().min(1),
+  // Null when the runner could not read the stack. Empty when the project has no container.
+  services: z.array(RunStackService).nullable(),
+  // The pid of a runner that runs in the worktree (its .data/runner.pid is alive), or null.
+  worktreeRunnerPid: z.number().int().positive().nullable(),
+  // Why the runner could not read the stack. Null when services is not null.
+  error: z.string().min(1).max(500).nullable(),
+  // Set by the api when it stores the report.
+  reportedAt: Timestamp,
+});
+
+// The body of PUT /runs/:id/stack. Strict: a field that the schema does not have, for example an action,
+// gives 400.
+export const PutRunStack = RunStack.omit({ reportedAt: true })
+  .extend({ services: z.array(RunStackService.strict()).nullable() })
+  .strict()
+  .refine((r) => (r.services === null) !== (r.error === null), {
+    message: "give services or error, not both",
+    path: ["error"],
+  });
 
 export const Run = z.object({
   id: Id,
@@ -324,6 +362,9 @@ export const Run = z.object({
   branch: z.string().nullable(),
   // The PR that the run opened. In a handoff run: the PR that the run works on, set when the run starts.
   prUrl: z.string().url().nullable(),
+  // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
+  // the run, and again when the run starts.
+  baseSha: Sha.nullable(),
   error: z.string().nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
   sdkSessionId: z.string().nullable(),
@@ -333,13 +374,22 @@ export const Run = z.object({
   updatedAt: Timestamp,
   // When the runner claimed the run.
   claimedAt: Timestamp.nullable(),
+  // The last stack report of the run. Null: no report yet.
+  stack: RunStack.nullable(),
 });
 
-export const CreateRun = z.object({
-  watchId: Id,
-  kind: StartKind,
-  prompt: z.string().default(""),
-});
+export const CreateRun = z
+  .object({
+    watchId: Id,
+    kind: StartKind,
+    prompt: z.string().default(""),
+    // The commit of origin/<base> when the runner queued the merge run. Only a merge run has it.
+    baseSha: Sha.nullable().default(null),
+  })
+  .refine((r) => r.baseSha === null || r.kind === "merge", {
+    message: "only a merge run has a base commit",
+    path: ["baseSha"],
+  });
 
 // Starts a watch and its first run, a scoping run unless kind says otherwise.
 export const CreateWatch = z
@@ -377,6 +427,7 @@ export const UpdateRun = z
     worktree: z.string().nullable(),
     branch: z.string().nullable(),
     prUrl: z.string().url().nullable(),
+    baseSha: Sha.nullable(),
     error: z.string().nullable(),
     sdkSessionId: z.string().nullable(),
   })
@@ -719,6 +770,9 @@ export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
 export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type StartedWatch = z.infer<typeof StartedWatch>;
 export type Run = z.infer<typeof Run>;
+export type RunStackService = z.infer<typeof RunStackService>;
+export type RunStack = z.infer<typeof RunStack>;
+export type PutRunStack = z.input<typeof PutRunStack>;
 export type RunKind = z.infer<typeof RunKind>;
 export type StartKind = z.infer<typeof StartKind>;
 export type RunStatus = z.infer<typeof RunStatus>;

@@ -47,12 +47,14 @@ export function run(overrides: Partial<Run> = {}): Run {
     worktree: null,
     branch: null,
     prUrl: null,
+    baseSha: null,
     error: null,
     sdkSessionId: null,
     lastHeartbeatAt: null,
     createdAt: "2026-10-20T10:00:00.000Z",
     updatedAt: "2026-10-20T10:00:00.000Z",
     claimedAt: null,
+    stack: null,
     ...overrides,
   });
 }

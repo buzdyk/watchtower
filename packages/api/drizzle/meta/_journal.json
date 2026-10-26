@@ -155,6 +155,27 @@
       "when": 1792992114230,
       "tag": "20261026052154_issue_sync_status",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1792996454652,
+      "tag": "20261026063414_run_stacks",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1792997885724,
+      "tag": "20261026065805_run_worktree_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1792998436962,
+      "tag": "20261026070716_run_base_sha",
+      "breakpoints": true
     }
   ]
 }

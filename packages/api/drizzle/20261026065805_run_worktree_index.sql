@@ -1,0 +1,1 @@
+CREATE INDEX `runs_worktree_idx` ON `runs` (`worktree`);

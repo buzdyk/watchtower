@@ -26,6 +26,8 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the open 
 
 - The user starts it from the watch page ("Merge main"), or with `cli run <key> --kind merge`.
   The watch needs an issue, and the branch of the issue needs an open PR. Else the run fails.
+- The runner also queues it once each minute when the open PR is behind `origin/main` and the
+  watch has no active run: one run for each commit of `origin/main`, at most 2 at a time.
 - The run runs in the worktree of the issue, on the branch of the PR.
 - The runner fetches `origin` in the worktree before the agent starts. The agent has no token.
 - The agent has `Read`, `Glob`, `Grep`, `Edit`, `Write` and `Bash`, the `watchtower` tools,
@@ -56,13 +58,11 @@ Rejected:
 
 ## Consequences
 
-- A stale branch needs one click, and no handoff.
+- A stale branch gets a merge run with no user action, and no handoff.
 - A merge run can push conflict fixes that nobody reviewed. The review of the PR covers them.
 - A checkout with local changes, or with a stack up, stays old. The runner log says why, once
   for each reason.
 - New runner code in the checkout takes effect only after a manual restart.
-- WT-228 tracks a merge run that the runner queues when `main` moves. WT-121 tracks the
-  re-merge after a PR merges.
 - A change to what a merge run can push or write needs a new ADR.
 
 ## Related
