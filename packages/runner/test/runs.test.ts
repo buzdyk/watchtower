@@ -4,8 +4,10 @@ import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { ApiRequestError, type InProgressWatch, Run, UnreadableRunError } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
+import { createCheckout } from "../src/checkout.ts";
 import type { LinearIssue } from "../src/linear.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
+import type { ExecFn } from "../src/worktree.ts";
 import {
   deferred,
   draft,
@@ -2004,6 +2006,49 @@ describe("the primary checkout", () => {
     await update;
     await runner.idle();
     expect(order).toEqual(["update", "agent"]);
+  });
+
+  it("starts a turn in the checkout after an update whose docker compose ls timed out", async () => {
+    const hung = deferred();
+    const order: string[] = [];
+    // A docker that hangs until execFile kills it at the timeout. Git answers at once.
+    const exec = vi.fn<ExecFn>(async (file, args) => {
+      if (file === "docker") {
+        await hung.promise;
+        order.push("docker killed");
+        throw Object.assign(new Error("Command failed: docker compose ls --format json"), { killed: true, signal: null, code: 255 });
+      }
+      if (args[0] === "rev-parse") return { stdout: args[1] === "--abbrev-ref" ? "main\n" : `${args[1] === "HEAD" ? "1111111aaaa" : "2222222bbbb"}\n`, stderr: "" };
+      if (args[0] === "rev-list") return { stdout: "3\n", stderr: "" };
+      return { stdout: "", stderr: "" };
+    });
+    const checkout = createCheckout({ repo: "/repo", base: "main", env: { PATH: "/bin" }, exec });
+    const { fake, runner, stored } = setup({
+      checkout,
+      script: async function* () {
+        order.push("agent");
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ kind: "scoping" }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    const update = runner.updateCheckout(true);
+    await runner.poll();
+    await vi.waitFor(() => expect(fake.runs.heartbeat).toHaveBeenCalled());
+    await settled();
+    expect(order).toEqual([]);
+    hung.resolve();
+    await update;
+    await runner.idle();
+    expect(order).toEqual(["docker killed", "agent"]);
+    await runner.stop();
+    expect(fake.checkout.report).toHaveBeenCalledWith({
+      status: "skipped",
+      base: "main",
+      commit: "1111111aaaa",
+      behind: 3,
+      reason: "docker compose ls timed out after 15s",
+    });
   });
 
   it("updates at most once in checkoutMs on the serve tick, and logs a skip with the same reason once", async () => {
