@@ -337,7 +337,7 @@ export function draftRoutes(db: Db) {
             issues: withProblems.flatMap((d) => d.problems.map((message) => ({ path: d.ref, message }))),
           });
         }
-        // Each question carries the issue of its run.
+        // An open question of the root, from any run, stops the publish.
         const open = tx
           .select({ id: questions.id })
           .from(questions)
