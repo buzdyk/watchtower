@@ -144,12 +144,15 @@ describe("createCheckout", () => {
     expect(ls[2]).toEqual({ cwd: "/repo", env, timeout: 15_000 });
   });
 
-  it("skips with the time limit in the reason when docker compose ls times out", async () => {
-    // execFile kills the child at the timeout, and rejects with killed and the signal.
+  // At the timeout, execFile kills the child with SIGTERM and rejects with killed. Docker catches the
+  // signal and exits 255, so the signal is null and the code is 255.
+  it.each([
+    ["a child that dies of the signal", { signal: "SIGTERM", code: null }],
+    ["docker, which catches the signal and exits 255", { signal: null, code: 255 }],
+  ])("skips with the time limit in the reason when docker compose ls times out, for %s", async (_, exit) => {
     const killed = Object.assign(new Error("Command failed: docker compose ls --format json"), {
       killed: true,
-      signal: "SIGTERM",
-      code: null,
+      ...exit,
       stderr: "",
     });
     const { checkout, gitCalls } = setup({ stacks: killed });

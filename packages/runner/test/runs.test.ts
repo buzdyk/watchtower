@@ -2016,7 +2016,7 @@ describe("the primary checkout", () => {
       if (file === "docker") {
         await hung.promise;
         order.push("docker killed");
-        throw Object.assign(new Error("Command failed: docker compose ls --format json"), { killed: true, signal: "SIGTERM", code: null });
+        throw Object.assign(new Error("Command failed: docker compose ls --format json"), { killed: true, signal: null, code: 255 });
       }
       if (args[0] === "rev-parse") return { stdout: args[1] === "--abbrev-ref" ? "main\n" : `${args[1] === "HEAD" ? "1111111aaaa" : "2222222bbbb"}\n`, stderr: "" };
       if (args[0] === "rev-list") return { stdout: "3\n", stderr: "" };

@@ -57,7 +57,7 @@ export function createCheckout({
     } catch (err) {
       // No docker in this environment: no stack runs.
       if ((err as { code?: string }).code === "ENOENT") return false;
-      // execFile kills the child at the timeout.
+      // Only the timeout makes execFile kill the child, so killed means a timeout.
       if ((err as { killed?: boolean }).killed) {
         throw new Error(`docker compose ls timed out after ${COMPOSE_LS_TIMEOUT_MS / 1000}s`);
       }
