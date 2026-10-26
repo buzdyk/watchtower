@@ -313,14 +313,20 @@ export function createRunner({
     await failUnfailed();
   }
 
-  // Fails each unreadable run in unfailed. A run stays there until its PATCH succeeds. A failed PATCH does
-  // not stop the others or the claim of the readable runs.
+  // Fails each unreadable run in unfailed. A run stays there until its PATCH succeeds or answers 404. A
+  // failed PATCH does not stop the others or the claim of the readable runs.
   async function failUnfailed(): Promise<void> {
     for (const [runId, error] of unfailed) {
       try {
         await client.runs.failUnreadable(runId, error);
         unfailed.delete(runId);
       } catch (err) {
+        // A 404: the run is gone, so nothing is left to fail.
+        if (err instanceof ApiRequestError && err.status === 404) {
+          unfailed.delete(runId);
+          log(`run ${runId}: the unreadable run is gone: ${err}`);
+          continue;
+        }
         log(`run ${runId}: the runner cannot fail the unreadable run. The next claim tries again: ${err}`);
       }
     }

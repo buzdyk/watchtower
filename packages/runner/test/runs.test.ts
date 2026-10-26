@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { Run, UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, Run, UnreadableRunError } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import type { LinearIssue } from "../src/linear.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
@@ -303,6 +303,15 @@ describe("claim", () => {
     await runner.claim();
     expect(fake.runs.failUnreadable).toHaveBeenCalledTimes(2);
     expect(fake.runs.claim).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops failing an unreadable run when the PATCH answers 404", async () => {
+    const { fake, runner } = setup({ queue: [] });
+    fake.runs.claim.mockRejectedValueOnce(unreadable({ kind: "deploy" }));
+    fake.runs.failUnreadable.mockRejectedValueOnce(new ApiRequestError(404, { error: "run run1 not found" }));
+    await runner.claim();
+    await runner.claim();
+    expect(fake.runs.failUnreadable).toHaveBeenCalledTimes(1);
   });
 
   it("fails a run that does not parse with the parse error", async () => {
