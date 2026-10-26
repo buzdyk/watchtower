@@ -280,8 +280,10 @@ function DraftTab({ issue, onFailed }: { issue: string; onFailed: (failed: boole
   );
 }
 
-// As in the API: a waiting run is active, because the answer to its question resumes it.
-const isActive = (r: Run) => r.status === "queued" || r.status === "running" || r.status === "waiting";
+// As in the API: a waiting run is active, because the answer to its question resumes it. An interrupted run
+// is active, because the runner resumes it.
+const isActive = (r: Run) =>
+  r.status === "queued" || r.status === "running" || r.status === "waiting" || r.status === "interrupted";
 
 // Starts a handoff run: /handoff-pr on the open PR of the branch of the issue (ADR 0009). A branch
 // without an open PR fails the run, and the run card shows why.
@@ -309,7 +311,7 @@ function HandOff({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: 
     <div className="watch-end">
       {running && (
         <span id={`${id}-run`} className="visually-hidden">
-          A run of the watch is queued, running or waiting.
+          A run of the watch is queued, running, waiting or interrupted.
         </span>
       )}
       <button
@@ -346,9 +348,9 @@ type MarkDoneProps = {
 
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
 
-// The user ends the watch. The button is disabled while a run of the watch is queued, running or waiting, while
-// a question is open, while a message waits for the agent, while an extraction is unfiled, and until the
-// extractions load. The page tells why.
+// The user ends the watch. The button is disabled while a run of the watch is queued, running, waiting or
+// interrupted, while a question is open, while a message waits for the agent, while an extraction is
+// unfiled, and until the extractions load. The page tells why.
 // Mark done asks the user to confirm. A done watch shows when it was done, and Resume, which opens the
 // watch again for more work.
 function MarkDone({
@@ -485,7 +487,7 @@ function MarkDone({
     <div className="watch-end">
       {running && (
         <p id={`${id}-run`} className="watch-blocked" tabIndex={-1}>
-          A run of the watch is queued, running or waiting. Mark done waits for the run to end.
+          A run of the watch is queued, running, waiting or interrupted. Mark done waits for the run to end.
         </p>
       )}
       {openQuestion && (

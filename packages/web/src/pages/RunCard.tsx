@@ -15,6 +15,7 @@ type RunCardProps = {
   chatLink?: boolean;
 };
 
+// The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted.
 export function RunCard({ run, chatLink = true }: RunCardProps) {
   const kind = run.kind ?? "from status";
   return (
@@ -26,7 +27,7 @@ export function RunCard({ run, chatLink = true }: RunCardProps) {
         <RunHeartbeat run={run} />
       </p>
       <p className="run-time">{elapsed(run)}</p>
-      {run.error && <p className="run-error">{run.error}</p>}
+      {run.error && <p className={run.status === "interrupted" ? "run-reason" : "run-error"}>{run.error}</p>}
       {(chatLink || run.prUrl) && (
         <p className="run-links">
           {chatLink && <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>Open chat</Link>}
@@ -70,6 +71,8 @@ function elapsed(run: Run): string {
       return `Running for ${formatDuration(from)}`;
     case "waiting":
       return "Waiting for an answer";
+    case "interrupted":
+      return "Interrupted. The runner resumes it.";
     case "done":
       return `Ran for ${formatDuration(from, run.updatedAt)}`;
     case "failed":

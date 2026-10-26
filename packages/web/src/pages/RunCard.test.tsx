@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Run } from "@watchtower/contract";
@@ -85,6 +85,35 @@ describe("run card", () => {
     expect(within(failed).getByText("failed")).toBeInTheDocument();
     expect(within(failed).getByText("Failed after 30s")).toBeInTheDocument();
     expect(within(failed).getByText("worktree already exists")).toBeInTheDocument();
+  });
+
+  it("shows an interrupted run with an interrupted badge, its reason and no heartbeat icon", () => {
+    const interrupted = card(
+      run({
+        status: "interrupted",
+        error: "The runner stopped before the turn ended.",
+        lastHeartbeatAt: "2026-10-19T09:00:00.000Z",
+      }),
+    );
+    expect(within(interrupted).getByText("interrupted")).toHaveClass("badge", "badge-interrupted");
+    expect(within(interrupted).getByText("Interrupted. The runner resumes it.")).toBeInTheDocument();
+    expect(within(interrupted).getByText("The runner stopped before the turn ended.")).toBeInTheDocument();
+    expect(within(interrupted).queryByRole("img")).not.toBeInTheDocument();
+  });
+
+  // An interrupted run is not a failure: the runner resumes it, so its reason shows muted, not in the
+  // danger colour of an error.
+  it("shows the reason of an interrupted run muted and the error of a failed run as an error", () => {
+    const interrupted = card(run({ id: "i", status: "interrupted", error: "The runner stopped before the turn ended." }));
+    const reason = within(interrupted).getByText("The runner stopped before the turn ended.");
+    expect(reason).toHaveClass("run-reason");
+    expect(reason).not.toHaveClass("run-error");
+    cleanup();
+
+    const failed = card(run({ id: "f", status: "failed", error: "worktree already exists" }));
+    const error = within(failed).getByText("worktree already exists");
+    expect(error).toHaveClass("run-error");
+    expect(error).not.toHaveClass("run-reason");
   });
 });
 
