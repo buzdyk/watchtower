@@ -25,6 +25,7 @@ function setup({ handoff = true, secrets = { GH_TOKEN: "gh-secret-123" } } = {})
   const toolset = createToolset({
     client,
     runId: "run1",
+    watchId: "w1",
     issue: "WT-12",
     linear,
     work: { run: { id: "run1", branch: "greg/wt-12", worktree }, linear, github, base: "main" },

@@ -832,3 +832,17 @@ button.secondary:disabled {
   color: var(--danger);
   background: var(--danger-soft);
 }
+
+/* Suggested issues: the cards of one list sit inside the card of the list. */
+
+.suggestions .stack {
+  gap: var(--space-3);
+}
+
+.suggestion {
+  box-shadow: none;
+}
+
+.suggestion .actions {
+  margin: var(--space-2) 0 0;
+}

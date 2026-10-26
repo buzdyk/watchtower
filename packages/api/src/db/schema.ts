@@ -14,6 +14,7 @@ import type {
   RunStatus,
   Severity,
   SightingStatus,
+  SuggestionItem,
   Team,
   Triage,
   WakeupReason,
@@ -226,6 +227,26 @@ export const extractions = sqliteTable(
     createdAt: text("created_at").notNull(),
   },
   (t) => [index("extractions_watch_idx").on(t.watchId), uniqueIndex("extractions_tool_call_idx").on(t.toolCallId)],
+);
+
+// An issue list that the agent of a watch without an issue sent with suggest_issues.
+export const suggestions = sqliteTable(
+  "suggestions",
+  {
+    id: text("id").primaryKey(),
+    watchId: text("watch_id")
+      .notNull()
+      .references(() => watches.id),
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    // In the order of the agent.
+    items: text("items", { mode: "json" }).$type<SuggestionItem[]>().notNull(),
+    // The agent tool call that made the row.
+    toolCallId: text("tool_call_id"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("suggestions_watch_idx").on(t.watchId), uniqueIndex("suggestions_tool_call_idx").on(t.toolCallId)],
 );
 
 // One row: when the API stored the first issues. Issues that come after it can become sightings.

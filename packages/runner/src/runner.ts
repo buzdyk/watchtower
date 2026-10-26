@@ -415,17 +415,6 @@ export function createRunner({
   ): Promise<{ outcome: Outcome; error: string | null; asked: boolean }> {
     const scoping = r.kind === "scoping";
     const handoff = r.kind === "handoff" && r.prUrl ? { prUrl: r.prUrl, pr: prNumber(r.prUrl) } : undefined;
-    const tools = toolset({
-      client,
-      runId: r.id,
-      issue: r.issue,
-      linear,
-      work: workFor(r),
-      ...(handoff ? { handoff: { prUrl: handoff.prUrl, secrets: secretValues(env) } } : {}),
-      mask: (text) => masked(text, env),
-      // A scoping run in a watch without an issue has no draft. Each query call is a new turn.
-      ...(scoping && r.issue ? { scoping: { turn: randomUUID() } } : {}),
-    });
     const abortController = new AbortController();
     controllers.add(abortController);
     const stopAfterQuestion: HookCallback = async () =>
@@ -438,6 +427,29 @@ export function createRunner({
     const beat = setInterval(heartbeat, heartbeatMs);
     // A resume beats at once, so the page does not show the beat from before the pause.
     if (resumeId) void heartbeat();
+
+    // Before the toolset. Without the proxy, the agent runs without Linear: no server, no allow rule,
+    // no prompt lines and no suggest_issues.
+    const linearServer = linearRemote
+      ? await linearProxy(linearRemote).catch((err) => {
+          log(`Linear MCP for run ${r.id}: ${err}. The agent runs without Linear.`);
+          return undefined;
+        })
+      : undefined;
+    const withLinear = linearServer !== undefined;
+    const tools = toolset({
+      client,
+      runId: r.id,
+      watchId: r.watchId,
+      issue: r.issue,
+      readsLinear: withLinear,
+      linear,
+      work: workFor(r),
+      ...(handoff ? { handoff: { prUrl: handoff.prUrl, secrets: secretValues(env) } } : {}),
+      mask: (text) => masked(text, env),
+      // A scoping run in a watch without an issue has no draft. Each query call is a new turn.
+      ...(scoping && r.issue ? { scoping: { turn: randomUUID() } } : {}),
+    });
 
     let sdkSessionId = r.sdkSessionId;
     let error: string | null = null;
@@ -455,14 +467,6 @@ export function createRunner({
       // A handoff run writes to its worktree as an implementation run does.
       const implementing = r.kind === "implementation" || r.kind === "handoff";
       const writeTools = r.kind === "handoff" ? HANDOFF_TOOLS : IMPLEMENTATION_TOOLS;
-      // Without the proxy, the agent runs without Linear: no server, no allow rule and no prompt lines.
-      const linearServer = linearRemote
-        ? await linearProxy(linearRemote).catch((err) => {
-            log(`Linear MCP for run ${r.id}: ${err}. The agent runs without Linear.`);
-            return undefined;
-          })
-        : undefined;
-      const withLinear = linearServer !== undefined;
       const options: Options = {
         cwd,
         abortController,

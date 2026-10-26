@@ -106,7 +106,7 @@ describe("events", () => {
     const r = run({ status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:00:00.000Z" });
     const client = fakeClient({
       runs: async () => [r],
-      getWatch: async () => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, runs: [r] }),
+      getWatch: async () => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [r] }),
       all: async () => [question()],
     });
     renderApp(client, "/inbox/events");
