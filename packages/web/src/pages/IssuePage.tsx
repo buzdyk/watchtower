@@ -228,6 +228,7 @@ function StartDevRun({ issue }: { issue: string }) {
 
 // The badges are outside the link, so the underline of the link ends at the date. The badges describe
 // the link, so a screen reader that moves from link to link still hears the run status and "done".
+// The run badge shows "run" before the status, so a done run and a done watch do not show the same badge.
 // run: the latest run of the watch. Every watch has a run, but the page reads the runs and the watches
 // at the same time, so the runs can be from before a new watch. Then run is null, and the next poll
 // shows the run.
@@ -245,8 +246,8 @@ function WatchItem({ watch, run }: { watch: Watch; run: Run | null }) {
         <>
           {" "}
           <span id={runBadge} className={`badge badge-${run.status}`}>
-            <span className="visually-hidden">Latest run </span>
-            {run.status}
+            <span className="visually-hidden">Latest </span>
+            run {run.status}
           </span>
         </>
       )}
