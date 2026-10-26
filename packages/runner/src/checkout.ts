@@ -74,13 +74,14 @@ export function createCheckout({
 
   async function update(): Promise<CheckoutUpdate> {
     const fetchError = await fetch();
-    const fetched = fetchError === null;
+    // A skip after a failed fetch has no count, so its reason also gives the error of the fetch.
+    const skip = (reason: string) => skipped(fetchError === null ? reason : withFetchError(reason, fetchError), fetchError === null);
     try {
       const branch = await git(["rev-parse", "--abbrev-ref", "HEAD"]);
-      if (branch !== base) return await skipped(`the checkout is on ${branch}, not ${base}`, fetched);
+      if (branch !== base) return await skip(`the checkout is on ${branch}, not ${base}`);
       // Untracked files stay. A fast-forward that would change one fails, and the checkout stays as it is.
-      if (await git(["status", "--porcelain", "--untracked-files=no"])) return await skipped("the checkout has uncommitted changes", fetched);
-      if (await stackUp()) return await skipped("a compose stack of the checkout is up, and new files would restart it", fetched);
+      if (await git(["status", "--porcelain", "--untracked-files=no"])) return await skip("the checkout has uncommitted changes");
+      if (await stackUp()) return await skip("a compose stack of the checkout is up, and new files would restart it");
       if (fetchError !== null) return await skipped(fetchError, false);
       const from = await git(["rev-parse", "HEAD"]);
       const to = await git(["rev-parse", `origin/${base}`]);
@@ -93,12 +94,13 @@ export function createCheckout({
       await git(["merge", "--ff-only", "--quiet", `origin/${base}`]);
       return { status: "updated", from, to };
     } catch (err) {
-      return await skipped(failure(err), fetched);
+      return await skip(failure(err));
     }
   }
 
   async function check(reason: string): Promise<CheckoutUpdate> {
-    return skipped(reason, (await fetch()) === null);
+    const fetchError = await fetch();
+    return fetchError === null ? skipped(reason, true) : skipped(withFetchError(reason, fetchError), false);
   }
 
   // After a failed fetch, origin/<base> is old, so the skip has no count. Each read that fails gives null,
@@ -123,6 +125,10 @@ export function toReport(base: string, result: CheckoutUpdate): ReportCheckout {
     case "skipped":
       return { status: "skipped", base, commit: result.commit, behind: result.behind, reason: result.reason || "unknown error" };
   }
+}
+
+function withFetchError(reason: string, fetchError: string): string {
+  return `${reason}; git fetch failed: ${fetchError}`;
 }
 
 function failure(err: unknown): string {

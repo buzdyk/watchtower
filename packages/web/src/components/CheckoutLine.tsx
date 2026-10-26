@@ -50,11 +50,20 @@ export function CheckoutLine() {
       </p>
     );
   }
-  const behind = report.behind ? `behind ${origin} by ${report.behind} commit${report.behind === 1 ? "" : "s"}` : null;
+  // A skip with no count (a failed fetch, or git could not count) does not say that the checkout is current.
+  const { behind } = report;
   return (
     <p className="checkout-state checkout-warn">
       <span role="status">
-        {behind ? `Checkout ${behind}` : <>Checkout at <code>{commit}</code></>}: not updated: {report.reason}.
+        {behind ? (
+          `Checkout behind ${origin} by ${behind} commit${behind === 1 ? "" : "s"}`
+        ) : (
+          <>
+            Checkout at <code>{commit}</code>
+            {behind === null && `, count behind ${origin} unknown`}
+          </>
+        )}
+        : not updated: {report.reason}.
       </span>{" "}
       Checked <ReportTime report={report} now={now} />.
     </p>

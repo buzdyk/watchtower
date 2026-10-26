@@ -150,13 +150,31 @@ describe("createCheckout", () => {
     expect(calls.indexOf("rev-list")).toBeGreaterThan(calls.indexOf("fetch"));
   });
 
-  it("keeps the reason of a skip when the fetch fails, and gives no count against the old origin/main", async () => {
+  it("keeps the reason of a skip when the fetch fails, adds the error of the fetch, and gives no count against the old origin/main", async () => {
     const { checkout, gitCalls } = setup({
       status: " M README.md\n",
       fetch: Object.assign(new Error("exit 128"), { stderr: "fatal: unable to access" }),
     });
-    expect(await checkout.update()).toEqual({ status: "skipped", reason: "the checkout has uncommitted changes", commit: OLD, behind: null });
+    expect(await checkout.update()).toEqual({
+      status: "skipped",
+      reason: "the checkout has uncommitted changes; git fetch failed: fatal: unable to access",
+      commit: OLD,
+      behind: null,
+    });
     expect(gitCalls().map((a) => a[0])).not.toContain("rev-list");
+  });
+
+  it("adds the error of the fetch to the reason of a skip when docker also fails", async () => {
+    const { checkout } = setup({
+      stacks: Object.assign(new Error("exit 1"), { stderr: "Cannot connect to the Docker daemon" }),
+      fetch: Object.assign(new Error("exit 128"), { stderr: "fatal: unable to access" }),
+    });
+    expect(await checkout.update()).toEqual({
+      status: "skipped",
+      reason: "docker compose ls failed: Cannot connect to the Docker daemon; git fetch failed: fatal: unable to access",
+      commit: OLD,
+      behind: null,
+    });
   });
 
   it("gives no count when git counts something that is not a number", async () => {
@@ -195,11 +213,11 @@ describe("createCheckout", () => {
     expect(gitCalls().map((a) => a[0])).toEqual(["fetch", "rev-parse", "rev-list"]);
   });
 
-  it("keeps the reason of a check when the fetch fails, with no count", async () => {
+  it("keeps the reason of a check when the fetch fails, adds the error of the fetch, and gives no count", async () => {
     const { checkout } = setup({ fetch: Object.assign(new Error("exit 128"), { stderr: "fatal: unable to access" }) });
     expect(await checkout.check("a turn runs in the checkout")).toEqual({
       status: "skipped",
-      reason: "a turn runs in the checkout",
+      reason: "a turn runs in the checkout; git fetch failed: fatal: unable to access",
       commit: OLD,
       behind: null,
     });

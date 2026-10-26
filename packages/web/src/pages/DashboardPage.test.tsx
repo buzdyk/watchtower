@@ -115,14 +115,18 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout behind origin/trunk by 1 commit: not updated:");
   });
 
-  it("warns with the commit and no count when the skip has no count, or the checkout is not behind", async () => {
+  it("warns with the commit and says that the count is unknown when the skip has no count", async () => {
     const r = report({ status: "skipped", behind: null, reason: "fatal: unable to access" });
-    const { unmount } = renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
-    expect(await status()).toHaveTextContent(/^Checkout at abc1234: not updated: fatal: unable to access\.$/);
-    unmount();
+    renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
+    expect(await status()).toHaveTextContent(
+      /^Checkout at abc1234, count behind origin\/main unknown: not updated: fatal: unable to access\.$/,
+    );
+  });
 
-    renderApp(fakeClient({ checkout: async () => ({ report: { ...r, behind: 0, reason: "main has commits that origin/main does not have" } }) }));
-    expect(await line()).toHaveTextContent("Checkout at abc1234: not updated: main has commits that origin/main does not have.");
+  it("warns with the commit and no count when the checkout is not behind", async () => {
+    const r = report({ status: "skipped", behind: 0, reason: "main has commits that origin/main does not have" });
+    renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
+    expect(await status()).toHaveTextContent(/^Checkout at abc1234: not updated: main has commits that origin\/main does not have\.$/);
   });
 
   it("says that no report came before the first one", async () => {
