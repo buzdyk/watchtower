@@ -26,10 +26,14 @@ describe("createGitHub", () => {
     expect(exec).toHaveBeenCalledWith("git", ["push", "-u", "origin", "greg/wt-12"], { cwd: "/wt", env });
   });
 
-  it("fetches origin with git and the runner env", async () => {
+  it("fetches origin with git and the runner env, with no password prompt and a timeout", async () => {
     const { exec, github } = setup(new Error("none"));
     await github.fetch({ cwd: "/wt" });
-    expect(exec).toHaveBeenCalledWith("git", ["fetch", "--quiet", "origin"], { cwd: "/wt", env });
+    expect(exec).toHaveBeenCalledWith("git", ["fetch", "--quiet", "origin"], {
+      cwd: "/wt",
+      env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+      timeout: 60_000,
+    });
   });
 
   it("opens a draft PR when the branch has none", async () => {

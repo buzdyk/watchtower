@@ -27,6 +27,8 @@ export type GitHubPort = {
 };
 
 const execFileAsync: ExecFn = promisify(execFile);
+// The fetches of the runner run one at a time. A fetch that waits must not stop the others.
+const FETCH_TIMEOUT_MS = 60_000;
 // What gh pr view prints when the branch has no PR.
 const NO_PR = /no pull requests found/i;
 
@@ -35,9 +37,14 @@ export function createGitHub({
   env = process.env,
   exec = execFileAsync,
 }: { env?: NodeJS.ProcessEnv; exec?: ExecFn } = {}): GitHubPort {
-  async function run(file: string, args: string[], cwd: string): Promise<string> {
+  async function run(
+    file: string,
+    args: string[],
+    cwd: string,
+    options: { env?: NodeJS.ProcessEnv; timeout?: number } = {},
+  ): Promise<string> {
     try {
-      return (await exec(file, args, { cwd, env })).stdout;
+      return (await exec(file, args, { cwd, env, ...options })).stdout;
     } catch (err) {
       const stderr = (err as { stderr?: string }).stderr?.trim();
       throw new Error(`${file} ${args[0]} failed: ${stderr || String(err)}`);
@@ -75,7 +82,11 @@ export function createGitHub({
     },
 
     async fetch({ cwd }) {
-      await run("git", ["fetch", "--quiet", "origin"], cwd);
+      // No password prompt: git fails at once, and does not wait.
+      await run("git", ["fetch", "--quiet", "origin"], cwd, {
+        env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+        timeout: FETCH_TIMEOUT_MS,
+      });
     },
 
     async head({ cwd, ref }) {
