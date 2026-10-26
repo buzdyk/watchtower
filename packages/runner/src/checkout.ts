@@ -25,6 +25,8 @@ export type CheckoutPort = {
 
 const execFileAsync: ExecFn = promisify(execFile);
 const FETCH_TIMEOUT_MS = 60_000;
+// A docker daemon that hangs must not hold the update, and with it the queue of the fetches (WT-239).
+const COMPOSE_LS_TIMEOUT_MS = 15_000;
 const STACK_UP = "a compose stack of the checkout is up, and new files would restart it";
 
 // The primary checkout of the runner (WATCHTOWER_REPO) stays on its base branch, and nothing else
@@ -51,10 +53,14 @@ export function createCheckout({
   async function stackUp(): Promise<boolean> {
     let stdout: string;
     try {
-      ({ stdout } = await exec("docker", ["compose", "ls", "--format", "json"], { cwd: repo, env }));
+      ({ stdout } = await exec("docker", ["compose", "ls", "--format", "json"], { cwd: repo, env, timeout: COMPOSE_LS_TIMEOUT_MS }));
     } catch (err) {
       // No docker in this environment: no stack runs.
       if ((err as { code?: string }).code === "ENOENT") return false;
+      // execFile kills the child at the timeout.
+      if ((err as { killed?: boolean }).killed) {
+        throw new Error(`docker compose ls timed out after ${COMPOSE_LS_TIMEOUT_MS / 1000}s`);
+      }
       throw new Error(`docker compose ls failed: ${failure(err)}`);
     }
     const file = join(repo, "compose.yaml");

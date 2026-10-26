@@ -136,6 +136,32 @@ describe("createCheckout", () => {
     });
   });
 
+  it("lists the stacks with a time limit", async () => {
+    const { exec, checkout } = setup();
+    await checkout.update();
+    const ls = exec.mock.calls.find(([file]) => file === "docker")!;
+    expect(ls[1]).toEqual(["compose", "ls", "--format", "json"]);
+    expect(ls[2]).toEqual({ cwd: "/repo", env, timeout: 15_000 });
+  });
+
+  it("skips with the time limit in the reason when docker compose ls times out", async () => {
+    // execFile kills the child at the timeout, and rejects with killed and the signal.
+    const killed = Object.assign(new Error("Command failed: docker compose ls --format json"), {
+      killed: true,
+      signal: "SIGTERM",
+      code: null,
+      stderr: "",
+    });
+    const { checkout, gitCalls } = setup({ stacks: killed });
+    expect(await checkout.update()).toEqual({
+      status: "skipped",
+      reason: "docker compose ls timed out after 15s",
+      commit: OLD,
+      behind: 5,
+    });
+    expect(gitCalls().map((a) => a[0])).not.toContain("merge");
+  });
+
   it("skips when main has commits that origin/main does not have, and merges nothing", async () => {
     const { checkout, gitCalls } = setup({ ancestor: false });
     expect(await checkout.update()).toMatchObject({ status: "skipped", reason: "main has commits that origin/main does not have" });
