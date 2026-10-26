@@ -28,13 +28,15 @@ the asking agent back to work.
 - Every decision the agent cannot settle on its own becomes a question with options and a
   recommendation, shown in the Watch Tower web app. The user answers there and the same run
   resumes.
-- Each run has a chat page. The page shows the agent's messages and its questions in one
-  timeline. The user answers a question in the chat, and the answered question stays in the
-  timeline.
+- Each watch has a chat on the watch page. The chat shows the agent's messages and the
+  questions of the watch's runs in one timeline. An answered question stays in the timeline.
+- Each question has a run, so it has a chat. The api refuses a question without a run.
+- The user answers a question in the watch chat or on Inbox → Questions, and in no other place.
 - The inbox has three pages. Routing shows the open sightings. Questions shows each open
-  question with its options and its recommendation. The user answers it there or in the run chat.
-  Events shows the events of all runs: questions, decisions, run status and PRs. Each event of a
-  run links to its run chat.
+  question with its options and its recommendation, and an answer form. Events shows the events
+  of all runs: questions, decisions, run status and PRs. Each event of a run links to the watch
+  chat.
+- The issue page and Events show a question with a link to the watch chat, and no answer form.
 - The start page of the web app is a dashboard. It shows the number of open sightings and open
   questions, and links to each inbox page.
 - The agent writes the resulting spec into the Linear issue. Decisions at ground-rule level are
@@ -46,6 +48,6 @@ the asking agent back to work.
 ## Consequences
 
 - Watch Tower needs its own web app; a Linear-only setup is ruled out.
-- The user's attention goes to the inbox, the run chats and the decision log. The user decides
+- The user's attention goes to the inbox, the watch chats and the decision log. The user decides
   once on each new issue, as a sighting, and does not read the full queue.
 - Scoping agents need repo access. A run pauses for an answer and resumes after it, as the same run.
