@@ -177,6 +177,7 @@ export function draft(overrides: Partial<ScopingDraft> = {}): ScopingDraft {
     updatedAt: "2026-10-20T10:03:00.000Z",
     publishing: false,
     publishFailure: null,
+    outdated: null,
     ...overrides,
   });
 }

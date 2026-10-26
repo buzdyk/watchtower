@@ -621,7 +621,7 @@ export function createRunner({
       if (!draft || draft.runId !== runId || stored.length === 0) return { prompt };
       const epic = await readEpic(linear, root);
       // The open below takes the new updatedAt of every member, so the agent gets every change since the read.
-      const changed = [...new Set([...stored, ...changedIssues(draft, epic)])];
+      const changed = [...new Set([...stored, ...(await changedIssues(linear, draft, epic))])];
       const members = epic.map((i) => ({ key: i.key, updatedAt: i.updatedAt }));
       const keys = new Set(epic.map((i) => i.key));
       const left = changed.filter((key) => !keys.has(key));
@@ -919,13 +919,14 @@ export function createRunner({
     if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, chat);
     if (error && !tools.handedBack()) return { outcome: "failed", error, asked: false };
     // The issue stays in Scoping, and the run that holds the draft waits for the user to publish it. The
-    // publish ends the run done. A turn after the publish leaves the run done.
+    // publish ends the run done. A turn after the publish leaves the run done. A draft that is out of date
+    // cannot publish, so the run ends done, for example when the user closed the issue in Linear.
     if (drafting && r.issue) {
       const draft = await client.drafts.get(r.issue).catch((err) => {
         log(`read draft ${r.issue}: ${err}`);
         return null;
       });
-      if (!draft?.completedAt) return { outcome: "waiting", error: null, asked: false };
+      if (!draft?.completedAt && !draft?.outdated) return { outcome: "waiting", error: null, asked: false };
     }
     return { outcome: "done", error: null, asked: false };
   }

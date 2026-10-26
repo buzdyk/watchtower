@@ -46,6 +46,11 @@ export function DraftPanel({ view, onChange }: { view: DraftView; onChange?: (dr
             <span className="badge badge-done">scoping done</span>
             <time dateTime={draft.completedAt}>{formatDate(draft.completedAt)}</time>
           </>
+        ) : draft.outdated ? (
+          <>
+            <span className="badge">out of date</span>
+            <time dateTime={draft.updatedAt}>{formatDate(draft.updatedAt)}</time>
+          </>
         ) : (
           <>
             <span className="badge badge-running">in progress</span>
@@ -53,7 +58,14 @@ export function DraftPanel({ view, onChange }: { view: DraftView; onChange?: (dr
           </>
         )}
       </p>
-      {!draft.completedAt && <Publish draft={draft} questions={questions} onChange={onChange} />}
+      {/* The work went on without the publish, so the draft stays out of Linear. */}
+      {!draft.completedAt && draft.outdated && (
+        <p className="draft-publish-note">
+          This draft is not published, and it cannot be: {draft.outdated}. A new scoping run on {draft.root} writes a new
+          draft.
+        </p>
+      )}
+      {!draft.completedAt && !draft.outdated && <Publish draft={draft} questions={questions} onChange={onChange} />}
       <section aria-labelledby={`${id}-questions`}>
         <h2 id={`${id}-questions`} className="section-title">
           Open questions
