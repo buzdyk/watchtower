@@ -480,7 +480,7 @@ describe("routing", () => {
     expect(within(second).queryByRole("textbox")).not.toBeInTheDocument();
   });
 
-  it("sends no message when the user decides with the message box closed", async () => {
+  it("sends no message when the user decides without opening the message box", async () => {
     const user = userEvent.setup();
     const client = fakeClient({ sightings: async () => [sighting()], decide: async () => sighting({ status: "watched" }) });
     renderApp(client, "/inbox/routing");
