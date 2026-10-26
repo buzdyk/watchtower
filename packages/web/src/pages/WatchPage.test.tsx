@@ -1794,7 +1794,7 @@ describe("link an issue to the watch", () => {
     await user.type(within(f).getByLabelText("Issue key"), " wt-7 ");
     await user.click(within(f).getByRole("button", { name: "Link issue" }));
     expect(client.watches.link).toHaveBeenCalledWith("w1", { issue: "WT-7" });
-    expect(await screen.findByRole("heading", { level: 1, name: "WT-7 Retry the sync" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "WT-7 Retry the sync" })).toHaveFocus();
     expect(screen.getByRole("tab", { name: "Draft" })).toBeInTheDocument();
     expect(screen.queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
   });

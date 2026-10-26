@@ -169,11 +169,15 @@ function WatchChat({ watchId }: { watchId: string }) {
     });
   const changeWatch = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
   // The linked issue shows at once: the header, the Draft tab and the cards of the issue. The watch then
-  // gives its runs with the issue.
+  // gives its runs with the issue. The form or the button of the link goes from the page, so the heading of
+  // the issue gets the focus. The header shows before the focus moves, because the heading is new.
   const linkIssue = async (key: string) => {
     const watch = await client.watches.link(watchId, { issue: key });
-    changeWatch(watch);
-    started(watch);
+    flushSync(() => {
+      changeWatch(watch);
+      started(watch);
+    });
+    document.getElementById("page-title")?.focus();
     client.watches.get(watchId).then(
       (got) => state.update((chat) => ({ ...chat, watch: got })),
       () => {},
@@ -262,6 +266,7 @@ function WatchChat({ watchId }: { watchId: string }) {
         {state.data && (
           <ChatLog
             idPrefix={id}
+            watchId={watchId}
             entries={state.data.entries}
             facts={state.data.facts}
             focusId={focusId}
@@ -315,7 +320,7 @@ function IssueHeader({ issue }: { issue: string }) {
   );
   return (
     <header className="watch-header">
-      <h1 id="page-title">
+      <h1 id="page-title" tabIndex={-1}>
         <IssueLink issue={issue} />
         {data && <> {data.title}</>}
         {data === undefined && error && <FailedMark />}
@@ -821,6 +826,8 @@ function LoadState({ state: { data, error, loading } }: { state: Pick<Polled<unk
 type ChatLogProps = {
   // The prefix of the element IDs of the open questions, for links to them.
   idPrefix: string;
+  // The watch of the chat.
+  watchId: string;
   entries: Entry[];
   facts: PickFacts | null;
   focusId: string | null;
@@ -829,7 +836,7 @@ type ChatLogProps = {
   onLink: ((issue: string) => Promise<void>) | null;
 };
 
-function ChatLog({ idPrefix, entries, facts, focusId, onAnswered, onStarted, onLink }: ChatLogProps) {
+function ChatLog({ idPrefix, watchId, entries, facts, focusId, onAnswered, onStarted, onLink }: ChatLogProps) {
   return (
     <div role="log" aria-label="Chat">
       {entries.length === 0 ? (
@@ -848,7 +855,7 @@ function ChatLog({ idPrefix, entries, facts, focusId, onAnswered, onStarted, onL
               ) : e.kind === "prompt" ? (
                 <UserMessage text={e.run.prompt} createdAt={e.run.createdAt} />
               ) : e.kind === "suggestion" ? (
-                <SuggestionList suggestion={e.suggestion} facts={facts} onStarted={onStarted} onLink={onLink} />
+                <SuggestionList suggestion={e.suggestion} watchId={watchId} facts={facts} onStarted={onStarted} onLink={onLink} />
               ) : e.kind === "message" ? (
                 e.message.author === "user" ? (
                   <UserMessage text={e.message.text} createdAt={e.message.createdAt} />

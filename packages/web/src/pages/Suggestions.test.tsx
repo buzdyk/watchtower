@@ -332,7 +332,7 @@ describe("suggestion cards", () => {
     expect(client.watches.list).not.toHaveBeenCalled();
   });
 
-  it("links the issue to the watch on Link this watch, and the card then shows the link to the watch", async () => {
+  it("links the issue to the watch on Link this watch, and the card then tells that the watch is on the issue", async () => {
     const user = userEvent.setup();
     let linked: string | null = null;
     const client = page([suggestion()], {
@@ -347,8 +347,10 @@ describe("suggestion cards", () => {
     expect(within(c).getByRole("button", { name: "Start dev" })).toBeInTheDocument();
     await user.click(within(c).getByRole("button", { name: "Link this watch" }));
     expect(client.watches.link).toHaveBeenCalledWith("w1", { issue: "WT-20" });
-    expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute("href", "/watches/w1");
+    expect(await within(c).findByText("This watch is on WT-20")).toBeInTheDocument();
+    expect(within(c).queryByRole("link", { name: "Go to the watch of WT-20" })).not.toBeInTheDocument();
     expect(within(c).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
     expect(client.watches.create).not.toHaveBeenCalled();
   });
 
