@@ -1767,3 +1767,76 @@ describe("hand off", () => {
     expect(screen.queryByRole("button", { name: /^Hand off/ })).not.toBeInTheDocument();
   });
 });
+
+describe("link an issue to the watch", () => {
+  const unlinked = (over: Partial<ReturnType<typeof watch>> = {}) => ({
+    ...watch({ issue: null, ...over }),
+    messageWaits: false,
+    latestRunUnstarted: false,
+    suggestions: [],
+    runs: [run({ issue: null, status: "running" })],
+  });
+  const form = () => screen.findByRole("form", { name: "Link an issue" });
+
+  it("links the key that the user writes, and the page shows the issue at once", async () => {
+    const user = userEvent.setup();
+    let linked: string | null = null;
+    const client = fakeClient({
+      getWatch: async () => unlinked({ issue: linked }),
+      linkWatch: async (_id, input) => {
+        linked = input.issue;
+        return watch({ issue: input.issue });
+      },
+      getIssue: async () => issue({ key: "WT-7", title: "Retry the sync" }),
+    });
+    renderApp(client, "/watches/w1");
+    const f = await form();
+    await user.type(within(f).getByLabelText("Issue key"), " wt-7 ");
+    await user.click(within(f).getByRole("button", { name: "Link issue" }));
+    expect(client.watches.link).toHaveBeenCalledWith("w1", { issue: "WT-7" });
+    expect(await screen.findByRole("heading", { level: 1, name: "WT-7 Retry the sync" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Draft" })).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
+  });
+
+  it("does not send a key that is not an issue key", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ getWatch: async () => unlinked() });
+    renderApp(client, "/watches/w1");
+    const f = await form();
+    await user.type(within(f).getByLabelText("Issue key"), "sync");
+    await user.click(within(f).getByRole("button", { name: "Link issue" }));
+    expect(within(f).getByLabelText("Issue key")).toHaveAttribute("aria-invalid", "true");
+    expect(within(f).getByText("Linear issue key, for example WT-12")).toBeInTheDocument();
+    expect(client.watches.link).not.toHaveBeenCalled();
+  });
+
+  it("shows the error of a link that the API refuses, and keeps the form", async () => {
+    const user = userEvent.setup();
+    renderApp(
+      fakeClient({
+        getWatch: async () => unlinked(),
+        linkWatch: () =>
+          Promise.reject(new ApiRequestError(409, { error: "issue WT-7 already has a watch that is not done: w5" })),
+      }),
+      "/watches/w1",
+    );
+    const f = await form();
+    await user.type(within(f).getByLabelText("Issue key"), "WT-7");
+    await user.click(within(f).getByRole("button", { name: "Link issue" }));
+    expect(await within(f).findByRole("alert")).toHaveTextContent(
+      "Could not link the issue: issue WT-7 already has a watch that is not done: w5",
+    );
+    expect(within(f).getByRole("button", { name: "Link issue" })).toBeEnabled();
+  });
+
+  it("shows no link form in a watch with an issue or in a done watch", async () => {
+    renderApp(fakeClient({ getWatch: async () => withRuns(started) }), "/watches/w1");
+    await screen.findByRole("log", { name: "Chat" });
+    expect(screen.queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
+    cleanup();
+    renderApp(fakeClient({ getWatch: async () => unlinked({ doneAt: "2026-10-20T11:00:00.000Z" }) }), "/watches/w1");
+    await screen.findByRole("log", { name: "Chat" });
+    expect(screen.queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
+  });
+});

@@ -31,10 +31,12 @@ type ListProps = {
   facts: PickFacts | null;
   // Gets the watch that a card started.
   onStarted: (watch: Watch) => void;
+  // Links the issue to the watch of the chat. Null when that watch has an issue or is done.
+  onLink: ((issue: string) => Promise<void>) | null;
 };
 
 // An issue list of the agent, one card for each item, in the order of the agent.
-export function SuggestionList({ suggestion, facts, onStarted }: ListProps) {
+export function SuggestionList({ suggestion, facts, onStarted, onLink }: ListProps) {
   return (
     <section className="card suggestions" aria-label={`Suggested issues, ${formatDate(suggestion.createdAt)}`}>
       <p className="card-meta">
@@ -50,6 +52,7 @@ export function SuggestionList({ suggestion, facts, onStarted }: ListProps) {
               issue={facts?.issues.get(item.issue) ?? null}
               openWatch={facts?.openWatches.get(item.issue) ?? null}
               onStarted={onStarted}
+              onLink={onLink}
             />
           </li>
         ))}
@@ -64,18 +67,25 @@ type CardProps = {
   issue: Issue | null;
   openWatch: Watch | null;
   onStarted: (watch: Watch) => void;
+  onLink: ((issue: string) => Promise<void>) | null;
 };
 
 // A watch that is not done gets a link, not a button. onStarted makes a started watch such a watch at
 // once, on each card of the issue, so a second click starts nothing. An issue that the store does not
-// have, or whose status does not wait for work, gets no button. The link of a started watch gets the focus.
-function SuggestionCard({ item, issue, openWatch: watch, onStarted }: CardProps) {
+// have, or whose status does not wait for work, gets no start button. With Link this watch, the user
+// confirms the issue that the agent suggests: the issue links to the watch of the chat. A closed issue
+// gets no Link this watch. The link of a started watch gets the focus.
+function SuggestionCard({ item, issue, openWatch: watch, onStarted, onLink }: CardProps) {
   const client = useClient();
   const link = useRef<HTMLAnchorElement>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [linking, setLinking] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [focusLink, setFocusLink] = useState(false);
   const start = issue && !watch ? START[issue.status] : undefined;
+  // Only an issue in the store that is not closed takes the watch of the chat.
+  const linkable = onLink && issue && !issue.closedAt && !watch ? onLink : null;
   useEffect(() => {
     if (!focusLink || !watch) return;
     link.current?.focus();
@@ -100,6 +110,18 @@ function SuggestionCard({ item, issue, openWatch: watch, onStarted }: CardProps)
     }
   };
 
+  const onLinkClick = async (linkIssue: (issue: string) => Promise<void>) => {
+    setLinking(true);
+    setLinkError(null);
+    try {
+      await linkIssue(item.issue);
+    } catch (err) {
+      setLinkError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLinking(false);
+    }
+  };
+
   return (
     <article className="card suggestion" aria-label={`${item.issue} suggestion`}>
       <p className="card-meta">
@@ -113,12 +135,24 @@ function SuggestionCard({ item, issue, openWatch: watch, onStarted }: CardProps)
           <Link ref={link} to={`/watches/${encodeURIComponent(watch.id)}`}>Go to the watch of {item.issue}</Link>
         </p>
       )}
-      {start && (
+      {(start || linkable) && (
         <div className="actions">
-          <button type="button" className="secondary" disabled={sending} onClick={() => onStart(start.kind)}>
-            {sending ? "Starting…" : start.label}
-          </button>
+          {start && (
+            <button type="button" className="secondary" disabled={sending || linking} onClick={() => onStart(start.kind)}>
+              {sending ? "Starting…" : start.label}
+            </button>
+          )}
+          {linkable && (
+            <button type="button" className="secondary" disabled={sending || linking} onClick={() => onLinkClick(linkable)}>
+              {linking ? "Linking…" : "Link this watch"}
+            </button>
+          )}
         </div>
+      )}
+      {linkError && linkable && (
+        <p className="state-error" role="alert">
+          Could not link the watch: {linkError}
+        </p>
       )}
       {error && !watch && (
         <p className="state-error" role="alert">

@@ -331,4 +331,60 @@ describe("suggestion cards", () => {
     // The issue titles of the app read the issues too. Only the facts of the cards read the watches.
     expect(client.watches.list).not.toHaveBeenCalled();
   });
+
+  it("links the issue to the watch on Link this watch, and the card then shows the link to the watch", async () => {
+    const user = userEvent.setup();
+    let linked: string | null = null;
+    const client = page([suggestion()], {
+      getWatch: async () => ({ ...withSuggestions(suggestion()), issue: linked }),
+      issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
+      linkWatch: async (_id, input) => {
+        linked = input.issue;
+        return watch({ id: "w1", issue: input.issue });
+      },
+    });
+    const c = await card("WT-20");
+    expect(within(c).getByRole("button", { name: "Start dev" })).toBeInTheDocument();
+    await user.click(within(c).getByRole("button", { name: "Link this watch" }));
+    expect(client.watches.link).toHaveBeenCalledWith("w1", { issue: "WT-20" });
+    expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(c).queryByRole("button")).not.toBeInTheDocument();
+    expect(client.watches.create).not.toHaveBeenCalled();
+  });
+
+  it("shows the error of a link, and Link this watch again for a retry", async () => {
+    const user = userEvent.setup();
+    page([suggestion()], {
+      issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
+      linkWatch: () => Promise.reject(new Error("the watch already has issue WT-3")),
+    });
+    const c = await card("WT-20");
+    await user.click(await within(c).findByRole("button", { name: "Link this watch" }));
+    expect(await within(c).findByRole("alert")).toHaveTextContent("Could not link the watch: the watch already has issue WT-3");
+    expect(within(c).getByRole("button", { name: "Link this watch" })).toBeEnabled();
+  });
+
+  it("shows only Link this watch for an issue in progress", async () => {
+    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "In Progress", closedAt: null })] });
+    const c = await card("WT-20");
+    expect(await within(c).findByRole("button", { name: "Link this watch" })).toBeInTheDocument();
+    expect(within(c).getAllByRole("button")).toHaveLength(1);
+  });
+
+  it("shows no Link this watch for a closed issue", async () => {
+    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Done" })] });
+    const c = await card("WT-20");
+    expect(await within(c).findByText("Done")).toBeInTheDocument();
+    expect(within(c).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("shows no Link this watch in a done watch", async () => {
+    page([], {
+      getWatch: async () => ({ ...withSuggestions(suggestion()), doneAt: "2026-10-20T11:00:00.000Z" }),
+      issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
+    });
+    const c = await card("WT-20");
+    expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
+    expect(within(c).queryByRole("button", { name: "Link this watch" })).not.toBeInTheDocument();
+  });
 });

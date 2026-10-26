@@ -4,6 +4,7 @@ import { Link, Navigate, useParams } from "react-router";
 import {
   ApiRequestError,
   CreateMessage,
+  LinkWatch,
   StartKind,
   type Extraction,
   type Message,
@@ -167,6 +168,19 @@ function WatchChat({ watchId }: { watchId: string }) {
       return { ...chat, facts: { ...chat.facts, openWatches: new Map(chat.facts.openWatches).set(watch.issue, watch) } };
     });
   const changeWatch = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
+  // The linked issue shows at once: the header, the Draft tab and the cards of the issue. The watch then
+  // gives its runs with the issue.
+  const linkIssue = async (key: string) => {
+    const watch = await client.watches.link(watchId, { issue: key });
+    changeWatch(watch);
+    started(watch);
+    client.watches.get(watchId).then(
+      (got) => state.update((chat) => ({ ...chat, watch: got })),
+      () => {},
+    );
+  };
+  // Only an open watch without an issue takes a link.
+  const onLink = state.data && !state.data.watch.issue && !state.data.watch.doneAt ? linkIssue : null;
   // The new run shows at once. The watch then tells what waits, as after a sent message.
   const runStarted = (run: Run) => {
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, run], latestRunUnstarted: false } }));
@@ -202,6 +216,7 @@ function WatchChat({ watchId }: { watchId: string }) {
               </span>
             </p>
           )}
+          {onLink && <LinkIssueForm onLink={onLink} />}
         </header>
       )}
       {state.data && <RunList runs={state.data.watch.runs} />}
@@ -252,6 +267,7 @@ function WatchChat({ watchId }: { watchId: string }) {
             focusId={focusId}
             onAnswered={answered}
             onStarted={started}
+            onLink={onLink}
           />
         )}
         {state.data && (
@@ -313,6 +329,75 @@ function IssueHeader({ issue }: { issue: string }) {
         </p>
       )}
     </header>
+  );
+}
+
+// The user links a Linear issue to a watch that started without one. The runs of the watch take the
+// issue, and the next turn of the agent gets ask_question and record_decision. A 409 tells that the issue
+// has a watch that is not done.
+function LinkIssueForm({ onLink }: { onLink: (issue: string) => Promise<void> }) {
+  const id = useId();
+  const [key, setKey] = useState("");
+  const [invalid, setInvalid] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    const parsed = LinkWatch.safeParse({ issue: key.trim().toUpperCase() });
+    if (!parsed.success) {
+      setInvalid(parsed.error.issues[0]?.message ?? "not an issue key");
+      input.current?.focus();
+      return;
+    }
+    setInvalid(null);
+    setSending(true);
+    try {
+      await onLink(parsed.data.issue);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <form className="link-issue" aria-label="Link an issue" onSubmit={submit} noValidate>
+      <fieldset className="watch-fields" disabled={sending}>
+        <legend className="visually-hidden">Link an issue</legend>
+        <div className="field">
+          <label htmlFor={`${id}-key`}>Issue key</label>
+          <input
+            ref={input}
+            id={`${id}-key`}
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            placeholder="WT-12"
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={invalid ? true : undefined}
+            aria-describedby={invalid ? `${id}-key-error` : undefined}
+          />
+          {invalid && (
+            <span id={`${id}-key-error`} className="field-error">
+              {invalid}
+            </span>
+          )}
+        </div>
+      </fieldset>
+      {error && (
+        <p className="state-error" role="alert">
+          Could not link the issue: {error}
+        </p>
+      )}
+      <div className="actions">
+        <button type="submit" className="secondary" disabled={sending}>
+          {sending ? "Linking…" : "Link issue"}
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -741,9 +826,10 @@ type ChatLogProps = {
   focusId: string | null;
   onAnswered: (q: Question) => void;
   onStarted: (watch: Watch) => void;
+  onLink: ((issue: string) => Promise<void>) | null;
 };
 
-function ChatLog({ idPrefix, entries, facts, focusId, onAnswered, onStarted }: ChatLogProps) {
+function ChatLog({ idPrefix, entries, facts, focusId, onAnswered, onStarted, onLink }: ChatLogProps) {
   return (
     <div role="log" aria-label="Chat">
       {entries.length === 0 ? (
@@ -762,7 +848,7 @@ function ChatLog({ idPrefix, entries, facts, focusId, onAnswered, onStarted }: C
               ) : e.kind === "prompt" ? (
                 <UserMessage text={e.run.prompt} createdAt={e.run.createdAt} />
               ) : e.kind === "suggestion" ? (
-                <SuggestionList suggestion={e.suggestion} facts={facts} onStarted={onStarted} />
+                <SuggestionList suggestion={e.suggestion} facts={facts} onStarted={onStarted} onLink={onLink} />
               ) : e.kind === "message" ? (
                 e.message.author === "user" ? (
                   <UserMessage text={e.message.text} createdAt={e.message.createdAt} />
