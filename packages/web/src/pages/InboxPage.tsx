@@ -144,7 +144,7 @@ export function QuestionsPage() {
                 onAnswered={gone}
                 onGone={gone}
                 focus={focus?.target === question.id ? focus : null}
-                links={<QuestionLink question={question} watchId={watchId} />}
+                links={watchId && <QuestionLink watchId={watchId} />}
               />
             </li>
           ))}
@@ -154,11 +154,9 @@ export function QuestionsPage() {
   );
 }
 
-// The chat of the watch is a second place to answer. A question without a run has no chat: the
-// link goes to its issue page.
-function QuestionLink({ question, watchId }: OpenQuestion) {
-  if (watchId) return <Link to={`/watches/${encodeURIComponent(watchId)}`}>Open chat</Link>;
-  return <Link to={`/issues/${encodeURIComponent(question.issue)}`}>Open issue page</Link>;
+// The chat of the watch. A question without a run has no chat, so the page gives it no link.
+function QuestionLink({ watchId }: { watchId: string }) {
+  return <Link to={`/watches/${encodeURIComponent(watchId)}`}>Answer in the chat</Link>;
 }
 
 // The feed: the run lines and the question lines. Open questions go first.
@@ -197,17 +195,11 @@ function EventCard({ event }: { event: Event }) {
       </p>
       <p className="summary">{event.text}</p>
       <p className="run-links">
-        {/* A question without a run has no chat. The user answers it on the issue page. */}
-        {event.watchId ? (
+        {/* A question without a run has no chat, so it gets no link. */}
+        {event.watchId && (
           <Link to={`/watches/${encodeURIComponent(event.watchId)}`}>
             {event.open ? "Answer in the chat" : "Open chat"}
           </Link>
-        ) : (
-          event.issue && (
-            <Link to={`/issues/${encodeURIComponent(event.issue)}`}>
-              {event.open ? "Answer on the issue page" : "Open issue page"}
-            </Link>
-          )
         )}
         {event.prUrl && (
           <a href={event.prUrl} target="_blank" rel="noreferrer">

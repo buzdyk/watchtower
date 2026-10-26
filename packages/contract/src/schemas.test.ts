@@ -31,8 +31,8 @@ describe("CreateQuestion", () => {
     expect(parsed.options[0]?.description).toBeNull();
   });
 
-  it("accepts a question with a null run", () => {
-    expect(CreateQuestion.parse({ ...question, runId: null }).runId).toBeNull();
+  it("rejects a question with a null run", () => {
+    expect(CreateQuestion.safeParse({ ...question, runId: null }).success).toBe(false);
   });
 
   it("rejects a question without the run field", () => {

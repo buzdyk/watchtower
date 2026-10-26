@@ -11,6 +11,7 @@ export function fakeClient(overrides: {
   answer?: WebClient["questions"]["answer"];
   update?: WebClient["questions"]["update"];
   runs?: () => Promise<Run[]>;
+  // One run. Defaults to a 404: the store has no run with the ID.
   getRun?: WebClient["runs"]["get"];
   createRun?: WebClient["runs"]["create"];
   watches?: WebClient["watches"]["list"];
@@ -64,7 +65,9 @@ export function fakeClient(overrides: {
     },
     runs: {
       list: vi.fn<WebClient["runs"]["list"]>(overrides.runs ?? (() => Promise.resolve([]))),
-      get: vi.fn<WebClient["runs"]["get"]>(overrides.getRun ?? (() => Promise.reject(new Error("not stubbed")))),
+      get: vi.fn<WebClient["runs"]["get"]>(
+        overrides.getRun ?? (() => Promise.reject(new ApiRequestError(404, { error: "run not found" }))),
+      ),
       create: vi.fn<WebClient["runs"]["create"]>(
         overrides.createRun ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
