@@ -30,7 +30,8 @@ type Entry =
   | { kind: "suggestion"; suggestion: Suggestion };
 
 // facts: for the cards of the suggestions. Null when the watch has no suggestion, or no load gave facts.
-// A failed load keeps the last facts. factsFailed: the facts did not load and no earlier load gave facts.
+// A failed load keeps the last facts. factsFailed: the last load of the facts failed. Only a watch with a
+// suggestion loads them.
 type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null; factsFailed: boolean };
 
 // One watch in tabs. Chat: the prompts of its runs, the messages of the user and of the agent,
@@ -210,11 +211,11 @@ function WatchChat({ watchId }: { watchId: string }) {
           A screen reader announces a message only when it goes into a log that is already there. */}
       <div id={`${id}-chat`} role="tabpanel" aria-labelledby={`${id}-chat-tab`} hidden={tab !== "chat"}>
         <LoadState state={state} />
+        {state.data && <FactsNote chat={state.data} />}
         {state.data && (
           <ChatLog
             entries={state.data.entries}
             facts={state.data.facts}
-            factsFailed={state.data.factsFailed}
             focusId={focusId}
             onAnswered={answered}
             onStarted={started}
@@ -529,13 +530,12 @@ function LoadState({ state: { data, error, loading } }: { state: Pick<Polled<unk
 type ChatLogProps = {
   entries: Entry[];
   facts: PickFacts | null;
-  factsFailed: boolean;
   focusId: string | null;
   onAnswered: (q: Question) => void;
   onStarted: (watch: Watch) => void;
 };
 
-function ChatLog({ entries, facts, factsFailed, focusId, onAnswered, onStarted }: ChatLogProps) {
+function ChatLog({ entries, facts, focusId, onAnswered, onStarted }: ChatLogProps) {
   return (
     <div role="log" aria-label="Chat">
       {entries.length === 0 ? (
@@ -547,7 +547,7 @@ function ChatLog({ entries, facts, factsFailed, focusId, onAnswered, onStarted }
               {e.kind === "prompt" ? (
                 <UserMessage text={e.run.prompt} createdAt={e.run.createdAt} />
               ) : e.kind === "suggestion" ? (
-                <SuggestionList suggestion={e.suggestion} facts={facts} failed={factsFailed} onStarted={onStarted} />
+                <SuggestionList suggestion={e.suggestion} facts={facts} onStarted={onStarted} />
               ) : e.kind === "message" ? (
                 e.message.author === "user" ? (
                   <UserMessage text={e.message.text} createdAt={e.message.createdAt} />
@@ -567,6 +567,22 @@ function ChatLog({ entries, facts, factsFailed, focusId, onAnswered, onStarted }
   );
 }
 
+// One note above the chat for all the lists, when the last load of the facts failed. Only a watch with a suggestion
+// loads them. With old facts, the cards may be out of date. Without facts, they show the key and the summary only.
+// A load that succeeds removes the note.
+function FactsNote({ chat }: { chat: Chat }) {
+  if (!chat.factsFailed) return null;
+  return chat.facts ? (
+    <p className="state" role="status">
+      Could not load the issues. The cards may be out of date.
+    </p>
+  ) : (
+    <p className="state state-error" role="alert">
+      Could not load the issues. The cards show the key and the summary only.
+    </p>
+  );
+}
+
 // last: the facts of the page. A failed load of the facts keeps them.
 async function loadChat(client: WebClient, watchId: string, last: () => PickFacts | null): Promise<Chat> {
   const [watch, messages] = await Promise.all([client.watches.get(watchId), client.watches.messages(watchId)]);
@@ -575,7 +591,7 @@ async function loadChat(client: WebClient, watchId: string, last: () => PickFact
     watch.suggestions.length ? loadPickFacts(client).catch(() => undefined) : null,
   ]);
   const facts = loaded === undefined ? last() : loaded;
-  const factsFailed = !facts && loaded === undefined;
+  const factsFailed = loaded === undefined;
   const entries: Entry[] = [
     ...perRun.flat(),
     ...messages.map((message) => ({ kind: "message" as const, message })),

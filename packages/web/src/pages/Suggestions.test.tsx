@@ -40,6 +40,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// The role and the text of each note of the facts on the page.
+const factsNotes = () =>
+  screen
+    .queryAllByText(/^Could not load the issues\./)
+    .map((note) => [note.getAttribute("role"), note.textContent]);
+
 const card = (key: string) => screen.findByRole("article", { name: `${key} suggestion` });
 
 // The watch w1 without an issue, with these suggestions.
@@ -250,7 +256,7 @@ describe("suggestion cards", () => {
     expect(within(c).queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("keeps the last facts when a poll cannot load them", async () => {
+  it("keeps the last facts and shows one status note when a poll cannot load them, and a later load removes the note", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let fail = false;
     const client = page([suggestion()], {
@@ -268,6 +274,40 @@ describe("suggestion cards", () => {
     expect(within(c).getByText("Prove runs")).toBeInTheDocument();
     expect(within(c).getByRole("button", { name: "Start dev" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(factsNotes()).toEqual([["status", "Could not load the issues. The cards may be out of date."]]);
+    fail = false;
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await waitFor(() => expect(factsNotes()).toEqual([]));
+    expect(within(c).getByRole("button", { name: "Start dev" })).toBeInTheDocument();
+  });
+
+  it("shows one alert above the chat for two lists when no load gave facts, and a later load removes it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = true;
+    page(twoLists, {
+      issues: async () => {
+        if (fail) throw new Error("down");
+        return [issue({ key: "WT-20", title: "Prove runs", status: "Todo" })];
+      },
+    });
+    const log = await screen.findByRole("log", { name: "Chat" });
+    await screen.findAllByRole("region", { name: /^Suggested issues/ });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not load the issues. The cards show the key and the summary only.");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(log).not.toContainElement(alert);
+    expect(factsNotes()).toHaveLength(1);
+    fail = false;
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(await screen.findAllByText("Prove runs")).toHaveLength(2);
+    expect(factsNotes()).toEqual([]);
+  });
+
+  it("shows no note for a watch without a suggestion when the issues do not load", async () => {
+    page([], { issues: () => Promise.reject(new Error("down")) });
+    await screen.findByRole("log", { name: "Chat" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(factsNotes()).toEqual([]);
   });
 
   it.each([
@@ -276,7 +316,8 @@ describe("suggestion cards", () => {
   ] as const)("shows a failed note, the key and the summary, and no button when the %s do not load", async (_, more) => {
     page([suggestion()], { issues: async () => [issue({ key: "WT-20", title: "Prove runs", status: "Todo" })], ...more });
     const list = await screen.findByRole("region", { name: /^Suggested issues/ });
-    expect(await within(list).findByRole("alert")).toHaveTextContent("Could not load the issues.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the issues.");
+    expect(within(list).queryByRole("alert")).not.toBeInTheDocument();
     const c = within(list).getByRole("article", { name: "WT-20 suggestion" });
     expect(within(c).getByText("It unblocks the proofs in runs.")).toBeInTheDocument();
     expect(within(c).queryByText("Prove runs")).not.toBeInTheDocument();

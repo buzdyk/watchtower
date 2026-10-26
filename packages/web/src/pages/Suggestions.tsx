@@ -26,16 +26,15 @@ const START: Record<string, { kind: StartKind; label: string }> = {
 
 type ListProps = {
   suggestion: Suggestion;
-  // Null when no load gave facts. The cards then show the key and the summary only.
+  // Null when no load gave facts. The cards then show the key and the summary only. The chat shows the note of a
+  // failed load, one for all the lists.
   facts: PickFacts | null;
-  // True when the facts did not load and no earlier load gave facts.
-  failed: boolean;
   // Gets the watch that a card started.
   onStarted: (watch: Watch) => void;
 };
 
 // An issue list of the agent, one card for each item, in the order of the agent.
-export function SuggestionList({ suggestion, facts, failed, onStarted }: ListProps) {
+export function SuggestionList({ suggestion, facts, onStarted }: ListProps) {
   return (
     <section className="card suggestions" aria-label={`Suggested issues, ${formatDate(suggestion.createdAt)}`}>
       <p className="card-meta">
@@ -43,11 +42,6 @@ export function SuggestionList({ suggestion, facts, failed, onStarted }: ListPro
         <time dateTime={suggestion.createdAt}>{formatDate(suggestion.createdAt)}</time>
         <span>Suggested issues</span>
       </p>
-      {!facts && failed && (
-        <p className="state state-error" role="alert">
-          Could not load the issues. The cards show the key and the summary only.
-        </p>
-      )}
       <ol className="stack">
         {suggestion.items.map((item, i) => (
           <li key={`${i}-${item.issue}`}>
