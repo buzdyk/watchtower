@@ -232,8 +232,8 @@ export const issues = sqliteTable(
   (t) => [index("issues_status_idx").on(t.status), index("issues_updated_at_idx").on(t.updatedAt)],
 );
 
-// The "blocks" relations of Linear: blocker blocks issue. The sync replaces all the rows each time. The
-// blocker can be in a team that Watch Tower does not store, so the row keeps its status and closedAt.
+// The "blocks" relations of Linear: blocker blocks issue. The blocker can be in a team that Watch Tower
+// does not store, so the row keeps its status and closedAt.
 export const issueBlockers = sqliteTable(
   "issue_blockers",
   {

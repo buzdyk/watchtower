@@ -94,8 +94,7 @@ export type SaveDocumentInput = {
 export type LinearPort = {
   // All the issues of the teams, in all statuses and archived ones too, but not deleted ones.
   listIssues: (input: ListIssuesInput) => Promise<IssuePage>;
-  // All the "blocks" relations to the issues of the teams. The blocker can be in any team. A full read:
-  // a change to a relation does not always change the updatedAt of the issue.
+  // All the "blocks" relations to the issues of the teams. The blocker can be in any team.
   listBlockings: (input: ListBlockingsInput) => Promise<BlockingPage>;
   getIssue: (key: string) => Promise<LinearIssue>;
   // The sub-issues of the issue, one level, without archived and deleted ones.

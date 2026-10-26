@@ -107,8 +107,7 @@ export function issueRoutes(db: Db) {
       });
       return c.json(written satisfies Issue[]);
     })
-    // All the "blocks" relations, from a full read of Linear. A relation that is not in the input goes,
-    // as Linear does not change the updatedAt of an issue for each relation change.
+    // Replaces all the stored "blocks" relations, so a relation that is not in the input goes.
     .put("/blockers", async (c) => {
       const input = await readBody(c, SetIssueBlockers);
       const rows = input.map(({ issue, blocker }) => ({

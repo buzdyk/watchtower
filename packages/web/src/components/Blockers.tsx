@@ -1,11 +1,12 @@
 import { type IssueBlocker, isClosed } from "@watchtower/contract";
 import { IssueLink } from "./IssueLink.tsx";
 
-// The status of a blocker: "open", or the closed status, for example Done or Canceled.
+// The status of a blocker: "open", or the closed status, for example Done or Canceled. A closed blocker
+// with no status name from Linear shows "closed".
 export const blockerStatus = (blocker: IssueBlocker) => (isClosed(blocker) ? blocker.status || "closed" : "open");
 
-// The issues that block the issue, from the synced relations. A blocker can be in a team that Watch Tower
-// does not store: it shows with its key and its status only. No blockers: nothing shows.
+// The issues that block the issue, each with its key and its status, also a blocker of a team that Watch
+// Tower does not store. No blockers: nothing shows.
 export function Blockers({ blockers }: { blockers: IssueBlocker[] }) {
   if (!blockers.length) return null;
   return (

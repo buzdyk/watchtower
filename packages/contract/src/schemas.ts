@@ -477,7 +477,7 @@ export const Issue = z.object({
   updatedAt: Timestamp,
   // When the API last wrote the row.
   syncedAt: Timestamp,
-  // The issues that block the issue, by key. The sync reads all the relations each time.
+  // The issues that block the issue, sorted by key: the team, then the number.
   blockers: z.array(IssueBlocker),
 });
 
