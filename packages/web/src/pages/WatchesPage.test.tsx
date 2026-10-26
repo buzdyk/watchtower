@@ -350,6 +350,24 @@ describe("start popup", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("opens the page of a watch that starts after the popup closed, also from another page, and empties the prompt", async () => {
+    const user = userEvent.setup();
+    let resolve: (value: ReturnType<typeof started>) => void = () => {};
+    const client = fakeClient({ createWatch: () => new Promise((r) => (resolve = r)) });
+    onWatchPage(client, null);
+    renderApp(client, "/watches/dev");
+    await openForm(user);
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("link", { name: "Chats" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Chats" })).toBeInTheDocument();
+    await act(async () => resolve(started(null, "Look into the logs")));
+    expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    await openForm(user);
+    expect(promptBox()).toHaveValue("");
+  });
+
   it("starts a watch from the mobile menu, and closes the popup and the menu", async () => {
     const user = userEvent.setup();
     const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
