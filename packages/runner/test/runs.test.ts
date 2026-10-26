@@ -2371,6 +2371,15 @@ describe("scoping runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
+  it("end a turn done when the draft is out of date, for example when the issue is closed", async () => {
+    const { fake, runner, runUpdates } = setup({ found: issue({ status: "Scoping" }) });
+    fake.drafts.get.mockResolvedValue(draft({ outdated: "WT-12 is Done in Linear" }));
+    await runner.claim();
+    await runner.idle();
+    expect(fake.drafts.complete).not.toHaveBeenCalled();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
   it("do not publish the draft when the run fails or waits for an answer", async () => {
     const failed = setup({
       found: issue({ status: "Scoping" }),

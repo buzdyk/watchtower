@@ -187,6 +187,8 @@ export function fakeLinear(found: LinearIssue = issue()) {
     children: vi.fn(async (_key: string): Promise<LinearIssue[]> => []),
     setStatus: vi.fn(async (_key: string, _state: string) => now),
     comment: vi.fn(async (_key: string, _body: string) => {}),
+    // An issue whose updatedAt moved has an edit in its history.
+    editedSince: vi.fn(async (_key: string, _since: string) => true),
     setDescription: vi.fn(async (_key: string, _markdown: string, _title?: string) => now),
     setBlockedBy: vi.fn(async (_key: string, _blockers: string[]) => now),
     createIssue: vi.fn(async (input: CreateIssueInput) => {
@@ -271,6 +273,7 @@ export function draft(over: Partial<ScopingDraft> = {}): ScopingDraft {
     updatedAt: now,
     publishing: false,
     publishFailure: null,
+    outdated: null,
     ...over,
   };
 }

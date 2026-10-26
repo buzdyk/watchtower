@@ -531,6 +531,58 @@ describe("children", () => {
   });
 });
 
+describe("editedSince", () => {
+  const entry = (over: Record<string, unknown> = {}) => ({
+    createdAt: "2026-10-26T12:00:00.000Z",
+    updatedDescription: false,
+    fromTitle: null,
+    toTitle: null,
+    archived: null,
+    trashed: null,
+    ...over,
+  });
+  const history = (nodes: unknown[]) =>
+    stubFetch({ data: { issue: { history: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
+  const since = "2026-10-26T11:00:00.000Z";
+
+  it.each([
+    ["the description", { updatedDescription: true }],
+    ["the title", { fromTitle: "Old", toTitle: "New" }],
+    ["an archive", { archived: true }],
+    ["a delete", { trashed: true }],
+  ])("is true for an edit of %s after the time", async (_name, over) => {
+    const requests = history([entry(over)]);
+    expect(await createLinear("lin_api_test").editedSince("WT-5", since)).toBe(true);
+    expect(requests[0]!.body.variables).toEqual({ key: "WT-5", after: null });
+  });
+
+  it("is false for an edit before the time", async () => {
+    history([entry({ createdAt: "2026-10-26T10:00:00.000Z", updatedDescription: true })]);
+    expect(await createLinear("lin_api_test").editedSince("WT-5", since)).toBe(false);
+  });
+
+  // A publish does not write over these changes. Linear makes the relation entry when a blocker is done.
+  it.each([
+    ["a new status", { fromStateId: "s1", toStateId: "s2" }],
+    ["a new parent", { fromParentId: null, toParentId: "p1" }],
+    ["a new assignee", { fromAssigneeId: null, toAssigneeId: "u1" }],
+    ["a done blocker", { relationChanges: [{ identifier: "WT-9", type: "br" }], actor: null }],
+  ])("is false for %s", async (_name, over) => {
+    history([entry(over)]);
+    expect(await createLinear("lin_api_test").editedSince("WT-5", since)).toBe(false);
+  });
+
+  it("is false for an issue with no history after the time: a comment makes no entry", async () => {
+    history([]);
+    expect(await createLinear("lin_api_test").editedSince("WT-5", since)).toBe(false);
+  });
+
+  it("throws when Linear has no issue with the key", async () => {
+    stubFetch({ data: { issue: null } });
+    await expect(createLinear("lin_api_test").editedSince("WT-5", since)).rejects.toThrow("Linear sent no issue WT-5.");
+  });
+});
+
 // A stand-in for Linear and the upload store. A GraphQL request gets the next body; a PUT gets the status.
 function stubRoutes(bodies: unknown[], putStatus = 200) {
   const graphql: { query: string; variables: Record<string, unknown> }[] = [];

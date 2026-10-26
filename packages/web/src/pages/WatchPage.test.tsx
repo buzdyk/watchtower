@@ -1123,6 +1123,24 @@ describe("watch draft", () => {
     );
   });
 
+  it("shows why an out-of-date draft cannot publish, with no Scoping complete", async () => {
+    const user = userEvent.setup();
+    const outdated = "a dev run on WT-12 started after the scoping run";
+    drafted({ getDraft: async () => draft({ ...ready, outdated, publishFailure: null }) });
+    await user.click(await screen.findByRole("tab", { name: "Draft" }));
+    const panel = screen.getByRole("tabpanel", { name: "Draft" });
+    expect(
+      await within(panel).findByText(
+        `This draft is not published, and it cannot be: ${outdated}. A new scoping run on WT-12 writes a new draft.`,
+      ),
+    ).toBeInTheDocument();
+    expect(within(panel).getByText("out of date")).toBeInTheDocument();
+    expect(within(panel).queryByText("in progress")).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: /Scoping complete/ })).not.toBeInTheDocument();
+    // The docs still show.
+    expect(within(panel).getByRole("region", { name: "Parent" })).toBeInTheDocument();
+  });
+
   it("disables Scoping complete with the reasons while a doc has problems or a question is open", async () => {
     const user = userEvent.setup();
     const client = drafted({ getDraft: async () => epic, ofIssue: async () => [question()] });

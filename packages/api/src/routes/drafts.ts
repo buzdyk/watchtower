@@ -5,6 +5,7 @@ import {
   DraftRun,
   FailPublish,
   FinishPublish,
+  isClosed,
   IssueKey,
   MarkDraftDoc,
   NewRef,
@@ -12,10 +13,11 @@ import {
   SaveDraftDocRequest,
   type DocPublishStep,
   type DraftDoc,
+  type RunKind,
   type ScopingDraft,
 } from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
-import { draftDocs, drafts, questions, runs, wakeups } from "../db/schema.ts";
+import { draftDocs, drafts, issues, questions, runs, wakeups } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { active, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
@@ -44,8 +46,37 @@ function publishing(store: Store, root: string): boolean {
   return row !== undefined;
 }
 
+const RUN_NOUN: Partial<Record<RunKind, string>> = { implementation: "dev", handoff: "handoff", merge: "merge" };
+
+// Why the draft cannot publish any more, or null. The work of the issue went on without the publish: the
+// issue is closed, or a dev, handoff or merge run on the root started after the scoping run of the draft.
+// The rowid gives the order of the runs.
+function outdated(store: Store, row: DraftRow): string | null {
+  if (row.completedAt) return null;
+  const issue = store.select().from(issues).where(eq(issues.key, row.root)).get();
+  if (issue && isClosed(issue)) return `${row.root} is ${issue.status} in Linear`;
+  const later = store
+    .select({ kind: runs.kind })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.issue, row.root),
+        inArray(runs.kind, ["implementation", "handoff", "merge"]),
+        sql`${runs}.rowid > (select rowid from ${runs} where ${runs.id} = ${row.runId})`,
+      ),
+    )
+    .orderBy(asc(sql`${runs}.rowid`))
+    .get();
+  return later?.kind ? `a ${RUN_NOUN[later.kind]} run on ${row.root} started after the scoping run` : null;
+}
+
 function toDraft(store: Store, row: DraftRow): ScopingDraft {
-  return { ...row, docs: docRows(store, row.root).map(toDoc), publishing: publishing(store, row.root) };
+  return {
+    ...row,
+    docs: docRows(store, row.root).map(toDoc),
+    publishing: publishing(store, row.root),
+    outdated: outdated(store, row),
+  };
 }
 
 // The issues of a draft: its members, the issue of each doc of an issue key, and the issue that the publish
@@ -294,6 +325,8 @@ export function draftRoutes(db: Db) {
         if (!draft) throw notFound("draft");
         if (draft.completedAt) throw conflict("the draft is published: Linear holds the epic");
         if (publishing(tx, root)) throw conflict("a publish of the draft waits for the runner");
+        const stale = outdated(tx, draft);
+        if (stale) throw conflict(`the draft is out of date: ${stale}`);
         const docs = docRows(tx, root);
         // An issue leaves Scoping only with a spec in its description (ADR 0003).
         if (!docs.some((d) => d.ref === root)) throw conflict(`ask the agent for the spec of ${root} first`);

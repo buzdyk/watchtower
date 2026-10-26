@@ -939,6 +939,10 @@ export const ScopingDraft = z.object({
   // True while a scoping-complete wakeup waits for the runner.
   publishing: z.boolean(),
   publishFailure: PublishFailure.nullable(),
+  // Why the draft cannot publish any more: the root issue is closed, or a dev, handoff or merge run on the
+  // root started after the scoping run of the draft. Null for a published draft. A new scoping run on the
+  // root opens the draft again and clears it.
+  outdated: z.string().nullable(),
 });
 
 // The runner opens the draft at the start of the run: the root first, then its children.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PublishFailure } from "@watchtower/contract";
 import { questions } from "../src/db/schema.ts";
-import { agentRun, questionInput, setup } from "./helpers.ts";
+import { agentRun, issueInput, questionInput, setup } from "./helpers.ts";
 
 const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
 const members = [
@@ -392,6 +392,44 @@ describe("draft publish", () => {
   it("returns 404 for a root without a draft", async () => {
     const { call } = await opened();
     expect(await call("POST", "/drafts/WT-9/complete")).toEqual({ status: 404, body: { error: "draft not found" } });
+  });
+
+  it("is out of date after a dev, handoff or merge run on the root starts, and returns 409 for the publish", async () => {
+    const { call, client, run, rooted } = await opened();
+    await rooted();
+    expect((await client.drafts.get("WT-1")).outdated).toBeNull();
+    await client.runs.update(run.id, { status: "done" });
+    await client.runs.create({ watchId: run.watchId, kind: "implementation" });
+    const outdated = "a dev run on WT-1 started after the scoping run";
+    expect((await client.drafts.get("WT-1")).outdated).toBe(outdated);
+    const res = await call("POST", "/drafts/WT-1/complete");
+    expect(res).toEqual({ status: 409, body: { error: `the draft is out of date: ${outdated}` } });
+    expect(await client.wakeups.pending()).toEqual([]);
+  });
+
+  it("is not out of date for a dev run that started before the scoping run of the draft", async () => {
+    const { client, run, later } = await opened();
+    await client.runs.update(run.id, { status: "done" });
+    const dev = await client.runs.create({ watchId: run.watchId, kind: "implementation" });
+    await client.runs.update(dev.id, { status: "done" });
+    const next = await later();
+    await client.drafts.open("WT-1", { runId: next.id, members });
+    expect((await client.drafts.get("WT-1")).outdated).toBeNull();
+  });
+
+  it("is out of date while the root is closed in Linear", async () => {
+    const { call, client, rooted } = await opened();
+    await rooted();
+    await client.issues.upsert([issueInput({ key: "WT-1", status: "Done" })]);
+    expect((await client.drafts.get("WT-1")).outdated).toBe("WT-1 is Done in Linear");
+    expect((await call("POST", "/drafts/WT-1/complete")).status).toBe(409);
+  });
+
+  it("is not out of date when it is published", async () => {
+    const { client, publish } = await opened();
+    await publish();
+    await client.issues.upsert([issueInput({ key: "WT-1", status: "Done" })]);
+    expect((await client.drafts.get("WT-1")).outdated).toBeNull();
   });
 
   it("returns 409 when completedAt is set", async () => {

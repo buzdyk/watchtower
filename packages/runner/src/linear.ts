@@ -103,6 +103,11 @@ export type LinearPort = {
   // after the move.
   setStatus: (key: string, stateName: string) => Promise<string>;
   comment: (key: string, body: string) => Promise<void>;
+  // True when the history of the issue has an edit after the time: of the title or the description, the
+  // two fields that a publish writes over, or an archive or a delete. A comment moves the updatedAt of an
+  // issue but is no edit. Other changes are no edit either: a publish does not write over them. An example
+  // is the entry that Linear makes when a blocker of the issue is done.
+  editedSince: (key: string, since: string) => Promise<boolean>;
   // Replaces the description of the issue with this Markdown, and the title when it is given. Returns the
   // updatedAt of the issue after the change.
   setDescription: (key: string, markdown: string, title?: string) => Promise<string>;
@@ -311,6 +316,38 @@ const ISSUE_ID_QUERY = `
 
 type IssueIdData = { issue: { id: string } | null };
 
+// The history of an issue. One page for each request.
+const HISTORY_QUERY = `
+  query WatchtowerHistory($key: String!, $after: String) {
+    issue(id: $key) {
+      history(first: 100, after: $after) {
+        nodes {
+          createdAt updatedDescription fromTitle toTitle archived trashed
+        }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+`;
+
+type HistoryEntry = {
+  createdAt: string;
+  updatedDescription: boolean | null;
+  fromTitle: string | null;
+  toTitle: string | null;
+  archived: boolean | null;
+  trashed: boolean | null;
+};
+
+type HistoryData = {
+  issue: {
+    history: { nodes: HistoryEntry[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
+  } | null;
+};
+
+const isEdit = (e: HistoryEntry) =>
+  Boolean(e.updatedDescription || e.fromTitle !== e.toTitle || e.archived || e.trashed);
+
 // The issues that block the issue: the "blocks" relations of other issues to it. One page for each request.
 const BLOCKERS_QUERY = `
   query WatchtowerBlockers($key: String!, $after: String) {
@@ -470,6 +507,22 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       const { nodes, pageInfo } = data.issueRelations;
       const blockings = nodes.flatMap((n) => toBlocking(n, teams) ?? []);
       return { blockings, next: pageInfo.hasNextPage ? pageInfo.endCursor : null };
+    },
+
+    async editedSince(key, since) {
+      let after: string | null = null;
+      do {
+        const data: HistoryData | undefined = await request<HistoryData>(
+          HISTORY_QUERY,
+          { key, after },
+          `read the history of ${key}`,
+        );
+        if (!data?.issue) throw new Error(`Linear sent no issue ${key}.`);
+        const { nodes, pageInfo }: NonNullable<HistoryData["issue"]>["history"] = data.issue.history;
+        if (nodes.some((e) => Date.parse(e.createdAt) > Date.parse(since) && isEdit(e))) return true;
+        after = pageInfo.hasNextPage ? pageInfo.endCursor : null;
+      } while (after);
+      return false;
     },
 
     async getIssue(key) {
