@@ -9,12 +9,18 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const promptBox = () => screen.getByRole("textbox", { name: "Prompt" });
-const keyField = () => screen.getByRole("textbox", { name: "Issue key" });
-const advanced = () => screen.getByRole("button", { name: "Advanced ›" });
-const start = () => screen.getByRole("button", { name: "Start watch" });
-const plus = () => screen.getByRole("button", { name: "Start a watch" });
-const openForm = (user: ReturnType<typeof userEvent.setup>) => user.click(plus());
+// The queries of one test. A test that passes its timeout goes on after the cleanup, while the next test runs.
+// With the queries of screen, it types and clicks in the page of the next test. With the queries of its own
+// container, it finds only its own page, which the cleanup removed.
+type View = Pick<typeof screen, "getByRole" | "queryByRole" | "findByRole" | "findByText">;
+const view = (client: ReturnType<typeof fakeClient>, path: string): View => within(renderApp(client, path).container);
+
+const promptBox = (v: View = screen) => v.getByRole("textbox", { name: "Prompt" });
+const keyField = (v: View = screen) => v.getByRole("textbox", { name: "Issue key" });
+const advanced = (v: View = screen) => v.getByRole("button", { name: "Advanced ›" });
+const start = (v: View = screen) => v.getByRole("button", { name: "Start watch" });
+const plus = (v: View = screen) => v.getByRole("button", { name: "Start a watch" });
+const openForm = (user: ReturnType<typeof userEvent.setup>, v: View = screen) => user.click(plus(v));
 const started = (issue: string | null, prompt = "") => ({
   watch: watch({ id: "w9", issue }),
   run: run({ id: "r9", watchId: "w9", issue, prompt }),
@@ -25,33 +31,34 @@ function onWatchPage(client: ReturnType<typeof fakeClient>, issue: string | null
   client.watches.get.mockResolvedValue({ ...watch({ id: "w9", issue }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [] });
 }
 
+// Each test queries only its own page, see View.
 describe("start form", () => {
   it("hides the issue key until the user clicks Advanced, and has no kind select", async () => {
     const user = userEvent.setup();
-    renderApp(fakeClient(), "/watches");
-    await openForm(user);
-    await screen.findByText("No watches in scoping.");
-    expect(promptBox()).toBeVisible();
-    expect(screen.queryByRole("textbox", { name: "Issue key" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-    expect(advanced()).toHaveAttribute("aria-expanded", "false");
+    const v = view(fakeClient(), "/watches");
+    await openForm(user, v);
+    await v.findByText("No watches in scoping.");
+    expect(promptBox(v)).toBeVisible();
+    expect(v.queryByRole("textbox", { name: "Issue key" })).not.toBeInTheDocument();
+    expect(v.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(advanced(v)).toHaveAttribute("aria-expanded", "false");
 
-    await user.click(advanced());
-    expect(advanced()).toHaveAttribute("aria-expanded", "true");
-    expect(keyField()).toBeVisible();
+    await user.click(advanced(v));
+    expect(advanced(v)).toHaveAttribute("aria-expanded", "true");
+    expect(keyField(v)).toBeVisible();
   });
 
   it("starts a watch without an issue from a prompt and opens its page", async () => {
     const user = userEvent.setup();
     const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
     onWatchPage(client, null);
-    renderApp(client, "/watches");
-    await openForm(user);
-    await user.type(promptBox(), "Look into the logs");
-    await user.click(start());
+    const v = view(client, "/watches");
+    await openForm(user, v);
+    await user.type(promptBox(v), "Look into the logs");
+    await user.click(start(v));
 
     expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Look into the logs", issue: null }, { timeoutMs: 30_000 });
-    expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    expect(await v.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
     expect(client.watches.get).toHaveBeenCalledWith("w9");
   });
 
@@ -59,40 +66,40 @@ describe("start form", () => {
     const user = userEvent.setup();
     const client = fakeClient({ createWatch: async () => started("WT-40") });
     onWatchPage(client, "WT-40");
-    renderApp(client, "/watches");
-    await openForm(user);
-    await user.click(advanced());
-    await user.type(keyField(), "  wt-40 ");
-    await user.click(start());
+    const v = view(client, "/watches");
+    await openForm(user, v);
+    await user.click(advanced(v));
+    await user.type(keyField(v), "  wt-40 ");
+    await user.click(start(v));
 
     expect(client.watches.create).toHaveBeenCalledWith({ prompt: "", issue: "WT-40" }, { timeoutMs: 30_000 });
-    expect(await screen.findByRole("heading", { level: 1, name: "WT-40" })).toBeInTheDocument();
+    expect(await v.findByRole("heading", { level: 1, name: "WT-40" })).toBeInTheDocument();
   });
 
   it("starts a watch on an issue with a prompt", async () => {
     const user = userEvent.setup();
     const client = fakeClient({ createWatch: async () => started("WT-40", "Keep it small") });
     onWatchPage(client, "WT-40");
-    renderApp(client, "/watches");
-    await openForm(user);
-    await user.type(promptBox(), "Keep it small");
-    await user.click(advanced());
-    await user.type(keyField(), "WT-40");
-    await user.click(start());
+    const v = view(client, "/watches");
+    await openForm(user, v);
+    await user.type(promptBox(v), "Keep it small");
+    await user.click(advanced(v));
+    await user.type(keyField(v), "WT-40");
+    await user.click(start(v));
     expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Keep it small", issue: "WT-40" }, { timeoutMs: 30_000 });
   });
 
   it("shows an error on the prompt box without a prompt and an issue key, and sends nothing", async () => {
     const user = userEvent.setup();
     const client = fakeClient();
-    renderApp(client, "/watches");
-    await openForm(user);
-    await user.type(promptBox(), "   ");
-    await user.click(start());
+    const v = view(client, "/watches");
+    await openForm(user, v);
+    await user.type(promptBox(v), "   ");
+    await user.click(start(v));
 
-    expect(promptBox()).toBeInvalid();
-    expect(promptBox()).toHaveAccessibleDescription("write a prompt, or give an issue key");
-    expect(promptBox()).toHaveFocus();
+    expect(promptBox(v)).toBeInvalid();
+    expect(promptBox(v)).toHaveAccessibleDescription("write a prompt, or give an issue key");
+    expect(promptBox(v)).toHaveFocus();
     expect(client.watches.create).not.toHaveBeenCalled();
   });
 
@@ -102,27 +109,27 @@ describe("start form", () => {
       error: "validation failed",
       issues: [{ path: "prompt", message: "write a prompt, or give an issue key" }],
     });
-    renderApp(fakeClient({ createWatch: () => Promise.reject(error) }), "/watches");
-    await openForm(user);
-    await user.type(promptBox(), "Look into it");
-    await user.click(start());
-    await waitFor(() => expect(promptBox()).toBeInvalid());
-    expect(promptBox()).toHaveAccessibleDescription("write a prompt, or give an issue key");
-    expect(promptBox()).toHaveFocus();
+    const v = view(fakeClient({ createWatch: () => Promise.reject(error) }), "/watches");
+    await openForm(user, v);
+    await user.type(promptBox(v), "Look into it");
+    await user.click(start(v));
+    await waitFor(() => expect(promptBox(v)).toBeInvalid());
+    expect(promptBox(v)).toHaveAccessibleDescription("write a prompt, or give an issue key");
+    expect(promptBox(v)).toHaveFocus();
   });
 
   it("shows the message next to an invalid key and sends nothing", async () => {
     const user = userEvent.setup();
     const client = fakeClient();
-    renderApp(client, "/watches");
-    await openForm(user);
-    await user.click(advanced());
-    await user.type(keyField(), "WT 12");
-    await user.click(start());
+    const v = view(client, "/watches");
+    await openForm(user, v);
+    await user.click(advanced(v));
+    await user.type(keyField(v), "WT 12");
+    await user.click(start(v));
 
-    expect(keyField()).toBeInvalid();
-    expect(keyField()).toHaveAccessibleDescription("Linear issue key, for example WT-12");
-    expect(keyField()).toHaveFocus();
+    expect(keyField(v)).toBeInvalid();
+    expect(keyField(v)).toHaveAccessibleDescription("Linear issue key, for example WT-12");
+    expect(keyField(v)).toHaveFocus();
     expect(client.watches.create).not.toHaveBeenCalled();
   });
 
@@ -130,31 +137,28 @@ describe("start form", () => {
     const user = userEvent.setup();
     const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
     onWatchPage(client, null);
-    renderApp(client, "/watches");
-    await openForm(user);
-    await user.click(advanced());
-    await user.type(keyField(), "WT-12");
-    await user.click(advanced());
-    await user.type(promptBox(), "Look into the logs");
-    await user.click(start());
+    const v = view(client, "/watches");
+    await openForm(user, v);
+    await user.click(advanced(v));
+    await user.type(keyField(v), "WT-12");
+    await user.click(advanced(v));
+    await user.type(promptBox(v), "Look into the logs");
+    await user.click(start(v));
     expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Look into the logs", issue: null }, { timeoutMs: 30_000 });
   });
 
   it("shows the API message on a 409 and keeps the key", async () => {
     const user = userEvent.setup();
     const message = "issue WT-12 already has a queued, running, waiting or interrupted run";
-    renderApp(
-      fakeClient({ createWatch: () => Promise.reject(new ApiRequestError(409, { error: message })) }),
-      "/watches",
-    );
-    await openForm(user);
-    await user.click(advanced());
-    await user.type(keyField(), "WT-12");
-    await user.click(start());
+    const v = view(fakeClient({ createWatch: () => Promise.reject(new ApiRequestError(409, { error: message })) }), "/watches");
+    await openForm(user, v);
+    await user.click(advanced(v));
+    await user.type(keyField(v), "WT-12");
+    await user.click(start(v));
 
-    const form = screen.getByRole("form", { name: "Start a watch" });
+    const form = v.getByRole("form", { name: "Start a watch" });
     expect(await within(form).findByRole("alert")).toHaveTextContent(message);
-    expect(keyField()).toHaveValue("WT-12");
+    expect(keyField(v)).toHaveValue("WT-12");
   });
 });
 
@@ -231,27 +235,27 @@ describe("start popup", () => {
           if (options?.timeoutMs !== undefined) setTimeout(() => reject(new ApiTimeoutError(options.timeoutMs!)), options.timeoutMs);
         }),
     });
-    renderApp(client, "/watches/dev");
-    await openForm(user);
-    await user.type(promptBox(), "Look into the logs");
-    await user.click(start());
+    const v = view(client, "/watches/dev");
+    await openForm(user, v);
+    await user.type(promptBox(v), "Look into the logs");
+    await user.click(start(v));
     expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Look into the logs", issue: null }, { timeoutMs: 30_000 });
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
-    await openForm(user);
-    expect(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
+    await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    await openForm(user, v);
+    expect(v.getByRole("button", { name: "Starting…" })).toBeDisabled();
 
     await act(async () => vi.advanceTimersByTime(29_000));
-    expect(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
+    expect(v.getByRole("button", { name: "Starting…" })).toBeDisabled();
     await act(async () => vi.advanceTimersByTime(1_000));
     const message = "Could not start the watch: the API did not answer in 30 s. The API can still have started the watch: look in Watches before you start it again.";
-    expect(start()).toBeEnabled();
-    expect(within(screen.getByRole("form", { name: "Start a watch" })).getByRole("alert")).toHaveTextContent(message);
-    expect(promptBox()).toHaveValue("Look into the logs");
+    expect(start(v)).toBeEnabled();
+    expect(within(v.getByRole("form", { name: "Start a watch" })).getByRole("alert")).toHaveTextContent(message);
+    expect(promptBox(v)).toHaveValue("Look into the logs");
 
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
-    await openForm(user);
-    expect(start()).toBeEnabled();
-    expect(within(screen.getByRole("form", { name: "Start a watch" })).getByRole("alert")).toHaveTextContent(message);
+    await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    await openForm(user, v);
+    expect(start(v)).toBeEnabled();
+    expect(within(v.getByRole("form", { name: "Start a watch" })).getByRole("alert")).toHaveTextContent(message);
   });
 
   it("shares the prompt between the mobile menu and the side menu", async () => {
