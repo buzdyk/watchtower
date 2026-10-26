@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import type { Run } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
+import type { CheckoutUpdate } from "../src/checkout.ts";
 import type { LinearIssue } from "../src/linear.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
 import {
@@ -1012,7 +1013,7 @@ describe("merge runs", () => {
 });
 
 describe("the primary checkout", () => {
-  const fakeCheckout = () => ({ update: vi.fn(async () => ({ status: "current" as const })) });
+  const fakeCheckout = () => ({ base: "main", update: vi.fn(async () => ({ status: "current" as const, commit: "3333333cccc" })) });
   const scoping = issue({ status: "Scoping" });
 
   it("updates before a scoping run starts its agent", async () => {
@@ -1070,10 +1071,11 @@ describe("the primary checkout", () => {
     const pending = deferred();
     const order: string[] = [];
     const checkout = {
+      base: "main",
       update: vi.fn(async () => {
         await pending.promise;
         order.push("update");
-        return { status: "current" as const };
+        return { status: "current" as const, commit: "3333333cccc" };
       }),
     };
     const { fake, runner, stored } = setup({
@@ -1099,7 +1101,15 @@ describe("the primary checkout", () => {
 
   it("updates at most once in checkoutMs on the serve tick, and logs a skip with the same reason once", async () => {
     const log = vi.fn();
-    const checkout = { update: vi.fn(async () => ({ status: "skipped" as const, reason: "the checkout has uncommitted changes" })) };
+    const checkout = {
+      base: "main",
+      update: vi.fn(async () => ({
+        status: "skipped" as const,
+        reason: "the checkout has uncommitted changes",
+        commit: "1111111aaaa",
+        behind: 2,
+      })),
+    };
     const { runner } = setup({ checkout, log });
     await runner.updateCheckout();
     await runner.updateCheckout();
@@ -1113,10 +1123,56 @@ describe("the primary checkout", () => {
 
   it("logs a fast-forward with the short commits", async () => {
     const log = vi.fn();
-    const checkout = { update: vi.fn(async () => ({ status: "updated" as const, from: "1111111aaaa", to: "2222222bbbb" })) };
+    const checkout = { base: "main", update: vi.fn(async () => ({ status: "updated" as const, from: "1111111aaaa", to: "2222222bbbb" })) };
     const { runner } = setup({ checkout, log });
     await runner.updateCheckout(true);
     expect(log).toHaveBeenCalledWith("checkout: fast-forwarded /repo from 1111111 to 2222222");
+  });
+
+  it("reports each update to the API, a skip too, with the base, the commit and the count", async () => {
+    const results = [
+      { status: "updated" as const, from: "1111111aaaa", to: "2222222bbbb" },
+      { status: "current" as const, commit: "2222222bbbb" },
+      { status: "skipped" as const, reason: "the checkout has uncommitted changes", commit: "2222222bbbb", behind: 4 },
+      { status: "skipped" as const, reason: "fatal: not a git repository", commit: null, behind: null },
+    ];
+    const checkout = { base: "main", update: vi.fn<() => Promise<CheckoutUpdate>>() };
+    for (const r of results) checkout.update.mockResolvedValueOnce(r);
+    const { fake, runner } = setup({ checkout });
+    for (const _ of results) await runner.updateCheckout(true);
+    await runner.stop();
+    expect(fake.checkout.report.mock.calls.map(([input]) => input)).toEqual([
+      { status: "updated", base: "main", commit: "2222222bbbb", behind: 0, reason: null },
+      { status: "current", base: "main", commit: "2222222bbbb", behind: 0, reason: null },
+      { status: "skipped", base: "main", commit: "2222222bbbb", behind: 4, reason: "the checkout has uncommitted changes" },
+      { status: "skipped", base: "main", commit: null, behind: null, reason: "fatal: not a git repository" },
+    ]);
+  });
+
+  it("logs a report that fails, and goes on", async () => {
+    const log = vi.fn();
+    const checkout = fakeCheckout();
+    const { fake, runner } = setup({ checkout, log });
+    fake.checkout.report.mockRejectedValueOnce(new Error("The API is down"));
+    await runner.updateCheckout(true);
+    await runner.updateCheckout(true);
+    await runner.stop();
+    expect(log).toHaveBeenCalledWith("checkout: report failed: Error: The API is down");
+    expect(fake.checkout.report).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not hold a turn in the checkout while a report waits for the API", async () => {
+    const checkout = fakeCheckout();
+    const { fake, runner, calls } = setup({ found: scoping, checkout });
+    const api = deferred();
+    fake.checkout.report.mockImplementationOnce(async (input) => {
+      await api.promise;
+      return { report: { ...input, reportedAt: "2026-10-26T00:00:00.000Z" } };
+    });
+    await runner.claim();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    api.resolve();
+    await runner.idle();
   });
 
   it("does not update after stop", async () => {

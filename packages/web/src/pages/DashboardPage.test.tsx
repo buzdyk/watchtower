@@ -1,7 +1,9 @@
 import { act, screen, within } from "@testing-library/react";
+import type { CheckoutReport } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { question, sighting } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
+import { formatDate } from "../time.ts";
 import { REFRESH_MS } from "../usePolling.ts";
 
 afterEach(() => {
@@ -62,5 +64,101 @@ describe("dashboard", () => {
     await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
     expect(line).toHaveTextContent("1 open");
     expect(within(line).getByRole("status")).toHaveTextContent("Could not refresh. Showing the last data.");
+  });
+});
+
+describe("the primary checkout", () => {
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const report = (over: Partial<CheckoutReport> = {}): CheckoutReport => ({
+    status: "current",
+    base: "main",
+    commit: "abc1234def5678",
+    behind: 0,
+    reason: null,
+    reportedAt: ago(2 * 60_000),
+    ...over,
+  });
+  const line = () => screen.findByText(/Checkout|No report|checkout/);
+
+  it("shows the short commit and the time of the check when the checkout is current", async () => {
+    const r = report();
+    renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
+    const p = await line();
+    expect(p).toHaveTextContent("Checkout at abc1234, current with origin/main. Checked 2 minutes ago.");
+    expect(p).not.toHaveClass("checkout-warn");
+    expect(within(p).getByText("2 minutes ago")).toHaveAttribute("dateTime", r.reportedAt);
+    expect(within(p).getByText("2 minutes ago")).toHaveAttribute("title", formatDate(r.reportedAt));
+  });
+
+  it("shows an update as current, at the commit it moved to", async () => {
+    renderApp(fakeClient({ checkout: async () => ({ report: report({ status: "updated", commit: "9999999eeee" }) }) }));
+    expect(await line()).toHaveTextContent("Checkout at 9999999, current with origin/main.");
+  });
+
+  it("warns with the count and the reason when the runner skipped the update", async () => {
+    const r = report({ status: "skipped", behind: 3, reason: "the checkout has uncommitted changes" });
+    renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
+    const p = await line();
+    expect(p).toHaveTextContent(
+      "Checkout behind origin/main by 3 commits: not updated: the checkout has uncommitted changes. Checked 2 minutes ago.",
+    );
+    expect(p).toHaveClass("checkout-warn");
+  });
+
+  it("says one commit, and uses the base of the report", async () => {
+    const r = report({ status: "skipped", base: "trunk", behind: 1, reason: "a compose stack of the checkout is up" });
+    renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
+    expect(await line()).toHaveTextContent("Checkout behind origin/trunk by 1 commit: not updated:");
+  });
+
+  it("warns with the commit and no count when the skip has no count, or the checkout is not behind", async () => {
+    const r = report({ status: "skipped", behind: null, reason: "fatal: unable to access" });
+    const { unmount } = renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
+    const p = await line();
+    expect(p).toHaveTextContent("Checkout at abc1234: not updated: fatal: unable to access.");
+    expect(p).toHaveClass("checkout-warn");
+    unmount();
+
+    renderApp(fakeClient({ checkout: async () => ({ report: { ...r, behind: 0, reason: "main has commits that origin/main does not have" } }) }));
+    expect(await line()).toHaveTextContent("Checkout at abc1234: not updated: main has commits that origin/main does not have.");
+  });
+
+  it("says that no report came before the first one", async () => {
+    renderApp(fakeClient());
+    const p = await screen.findByText("No report from the runner.");
+    expect(p).toHaveClass("checkout-warn");
+  });
+
+  it("says that no report came when the last one is 5 minutes old, with its time", async () => {
+    const r = report({ reportedAt: ago(5 * 60_000) });
+    renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
+    const p = await line();
+    expect(p).toHaveTextContent("No report from the runner. Last report: 5 minutes ago.");
+    expect(p).not.toHaveTextContent("abc1234");
+  });
+
+  it("turns a report into no report when it grows old, also when no load ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const r = report({ reportedAt: ago(4 * 60_000) });
+    let load = async () => ({ report: r });
+    renderApp(fakeClient({ checkout: () => load() }));
+    expect(await line()).toHaveTextContent("Checkout at abc1234");
+    load = () => new Promise(() => {});
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.getByText(/No report from the runner/)).toHaveTextContent("Last report: 5 minutes ago.");
+  });
+
+  it("keeps the last report when a refresh fails, and alerts when the first load fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let load: () => Promise<{ report: CheckoutReport }> = async () => ({ report: report() });
+    const { unmount } = renderApp(fakeClient({ checkout: () => load() }));
+    expect(await line()).toHaveTextContent("Checkout at abc1234");
+    load = down;
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(screen.getByText(/Checkout at/)).toHaveTextContent("current with origin/main");
+    unmount();
+
+    renderApp(fakeClient({ checkout: down }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the state of the checkout.");
   });
 });

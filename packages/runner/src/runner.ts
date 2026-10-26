@@ -16,7 +16,7 @@ import {
   type Wakeup,
 } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
-import type { CheckoutPort } from "./checkout.ts";
+import { type CheckoutPort, type CheckoutUpdate, toReport } from "./checkout.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
 import { createHints } from "./hints.ts";
@@ -169,6 +169,8 @@ export function createRunner({
   // The last result that the runner logged. A skip with the same reason logs once, not on each tick.
   let lastCheckoutLog = "";
   let checkoutStopped = false;
+  // The reports of the updates to the API. A turn in the checkout does not wait for them.
+  let reporting: Promise<void> | undefined;
 
   // Starts the agent of a claimed run. When the agent gets its Agent SDK session, the API makes a
   // chat-reply wakeup for each message that the user sent while the run started, and a poll gives it
@@ -797,10 +799,27 @@ export function createRunner({
               : "";
         if (line && line !== lastCheckoutLog) log(line);
         lastCheckoutLog = line;
+        reportCheckout(checkout.base, result);
       })
       .catch((err) => log(`checkout: ${err}`))
       .finally(() => (updating = undefined));
     return updating;
+  }
+
+  // The web app shows the last report, so the user sees a checkout that stays old (WT-230). The reports go
+  // one after the other, so the API keeps the newest.
+  function reportCheckout(base: string, result: CheckoutUpdate): void {
+    const report = toReport(base, result);
+    const next: Promise<void> = (reporting ?? Promise.resolve())
+      .then(() => client.checkout.report(report))
+      .then(
+        () => undefined,
+        (err) => log(`checkout: report failed: ${err}`),
+      )
+      .finally(() => {
+        if (reporting === next) reporting = undefined;
+      });
+    reporting = next;
   }
 
   async function serve(signal: AbortSignal): Promise<void> {
@@ -826,6 +845,7 @@ export function createRunner({
     syncStop.abort();
     hintStop.abort();
     await Promise.all([idle(), syncing, hinting, updating]);
+    await reporting;
   }
 
   return { startRun, poll, claim, serve, idle, stop, updateCheckout };

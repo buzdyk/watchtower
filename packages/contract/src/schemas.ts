@@ -428,6 +428,32 @@ export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(Is
 // fails, the time stays old, so a reader can see that the copy is stale.
 export const IssueSyncStatus = z.object({ lastSyncAt: Timestamp.nullable() });
 
+// --- Checkout ----------------------------------------------------------------
+
+// The result of the last update of the primary checkout of the runner (ADR 0013). updated and current
+// leave the checkout at origin/<base>. skipped leaves it as it is, and reason says why.
+export const CheckoutUpdateStatus = z.enum(["updated", "current", "skipped"]);
+
+export const ReportCheckout = z.object({
+  status: CheckoutUpdateStatus,
+  // The branch that the checkout follows, for example main.
+  base: z.string().min(1),
+  // HEAD of the checkout after the update. Null when git could not read it.
+  commit: z.string().min(1).nullable(),
+  // The commits of origin/<base> that HEAD does not have, as of the last fetch. A skip before the fetch
+  // counts against the origin/<base> of an earlier fetch. Null when git could not count them.
+  behind: z.number().int().nonnegative().nullable(),
+  // Why the update was skipped. Null when it was not.
+  reason: z.string().min(1).nullable(),
+});
+
+// The API sets reportedAt with its own clock.
+export const CheckoutReport = ReportCheckout.extend({ reportedAt: Timestamp });
+
+// Null before the first report. The runner reports after each update, so an old report tells a reader
+// that the runner does not check the checkout.
+export const CheckoutState = z.object({ report: CheckoutReport.nullable() });
+
 // --- In progress -------------------------------------------------------------
 
 // A row of the In progress list: a watch that is not done, and the facts that tell the user what it is
@@ -727,6 +753,10 @@ export type Issue = z.infer<typeof Issue>;
 export type UpsertIssue = z.input<typeof UpsertIssue>;
 export type IssueCursor = z.infer<typeof IssueCursor>;
 export type IssueSyncStatus = z.infer<typeof IssueSyncStatus>;
+export type CheckoutUpdateStatus = z.infer<typeof CheckoutUpdateStatus>;
+export type ReportCheckout = z.infer<typeof ReportCheckout>;
+export type CheckoutReport = z.infer<typeof CheckoutReport>;
+export type CheckoutState = z.infer<typeof CheckoutState>;
 export type DoneIssue = z.infer<typeof DoneIssue>;
 export type DoneRow = z.infer<typeof DoneRow>;
 export type Extraction = z.infer<typeof Extraction>;

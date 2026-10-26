@@ -1,15 +1,19 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import type { ReportCheckout } from "@watchtower/contract";
 import type { ExecFn } from "./worktree.ts";
 
-// The result of one update of the primary checkout.
+// The result of one update of the primary checkout. A skip also says where HEAD is, and how many commits
+// of origin/<base> it does not have as of the last fetch: null when git could not tell.
 export type CheckoutUpdate =
   | { status: "updated"; from: string; to: string }
-  | { status: "current" }
-  | { status: "skipped"; reason: string };
+  | { status: "current"; commit: string }
+  | { status: "skipped"; reason: string; commit: string | null; behind: number | null };
 
 export type CheckoutPort = {
+  // The branch that the checkout follows.
+  base: string;
   // Fast-forwards the primary checkout to origin/<base>, or says why it did not.
   update: () => Promise<CheckoutUpdate>;
 };
@@ -57,31 +61,48 @@ export function createCheckout({
   async function update(): Promise<CheckoutUpdate> {
     try {
       const branch = await git(["rev-parse", "--abbrev-ref", "HEAD"]);
-      if (branch !== base) return skipped(`the checkout is on ${branch}, not ${base}`);
+      if (branch !== base) return await skipped(`the checkout is on ${branch}, not ${base}`);
       // Untracked files stay. A fast-forward that would change one fails, and the checkout stays as it is.
-      if (await git(["status", "--porcelain", "--untracked-files=no"])) return skipped("the checkout has uncommitted changes");
-      if (await stackUp()) return skipped("a compose stack of the checkout is up, and new files would restart it");
+      if (await git(["status", "--porcelain", "--untracked-files=no"])) return await skipped("the checkout has uncommitted changes");
+      if (await stackUp()) return await skipped("a compose stack of the checkout is up, and new files would restart it");
       await git(["fetch", "--quiet", "origin", base], FETCH_TIMEOUT_MS);
       const from = await git(["rev-parse", "HEAD"]);
       const to = await git(["rev-parse", `origin/${base}`]);
-      if (from === to) return { status: "current" };
+      if (from === to) return { status: "current", commit: from };
       try {
         await git(["merge-base", "--is-ancestor", from, to]);
       } catch {
-        return skipped(`${base} has commits that origin/${base} does not have`);
+        return await skipped(`${base} has commits that origin/${base} does not have`);
       }
       await git(["merge", "--ff-only", "--quiet", `origin/${base}`]);
       return { status: "updated", from, to };
     } catch (err) {
-      return skipped(failure(err));
+      return await skipped(failure(err));
     }
   }
 
-  return { update };
+  // A skip before the fetch counts against the origin/<base> of an earlier fetch. It does not fetch, so a
+  // skip stays a skip with no network (ADR 0013). Each read that fails gives null, and the skip stays.
+  async function skipped(reason: string): Promise<CheckoutUpdate> {
+    const commit = await git(["rev-parse", "HEAD"]).catch(() => null);
+    const count = await git(["rev-list", "--count", `HEAD..origin/${base}`]).catch(() => null);
+    const behind = count !== null && /^\d+$/.test(count) ? Number(count) : null;
+    return { status: "skipped", reason, commit, behind };
+  }
+
+  return { base, update };
 }
 
-function skipped(reason: string): CheckoutUpdate {
-  return { status: "skipped", reason };
+// What the runner sends to the API for one update. An update or a current checkout is at origin/<base>.
+export function toReport(base: string, result: CheckoutUpdate): ReportCheckout {
+  switch (result.status) {
+    case "updated":
+      return { status: "updated", base, commit: result.to, behind: 0, reason: null };
+    case "current":
+      return { status: "current", base, commit: result.commit, behind: 0, reason: null };
+    case "skipped":
+      return { status: "skipped", base, commit: result.commit, behind: result.behind, reason: result.reason || "unknown error" };
+  }
 }
 
 function failure(err: unknown): string {

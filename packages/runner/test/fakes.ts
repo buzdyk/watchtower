@@ -6,6 +6,7 @@ import type {
   Issue,
   IssueCursor,
   IssueSyncStatus,
+  ReportCheckout,
   Message,
   PendingHint,
   Question,
@@ -282,6 +283,9 @@ export function fakeClient() {
       upsert: vi.fn(async (issues: UpsertIssue[]): Promise<Issue[]> => issues.map((i) => ({ ...i, syncedAt: now }))),
       cursor: vi.fn(async (): Promise<IssueCursor> => ({ at: null, keys: [] })),
       synced: vi.fn(async (): Promise<IssueSyncStatus> => ({ lastSyncAt: now })),
+    },
+    checkout: {
+      report: vi.fn(async (input: ReportCheckout) => ({ report: { ...input, reportedAt: now } })),
     },
     extractions: {
       record: vi.fn(async (_input: unknown) => extraction()),
