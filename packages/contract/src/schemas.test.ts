@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   AnswerQuestion,
   CreateFindingAnswer,
@@ -164,6 +164,17 @@ describe("DecideSighting", () => {
       expect(result.success).toBe(false);
       expect(result.error?.issues).toMatchObject([{ path: ["message"], message: "a reply needs a message" }]);
     }
+  });
+
+  // Only the typecheck can fail this test. A reply with no message does not compile. A parsed reply has a string message.
+  it("types the message of a reply as a string, in the request and in the parsed body", () => {
+    // @ts-expect-error A reply needs a message.
+    const missing: DecideSighting = { action: "reply" };
+    // @ts-expect-error A reply needs a message.
+    const empty: DecideSighting = { action: "reply", message: null };
+    const parsed = DecideSighting.parse({ action: "reply", message: "Look." });
+    if (parsed.action === "reply") expectTypeOf(parsed.message).toEqualTypeOf<string>();
+    expect([missing, empty]).toHaveLength(2);
   });
 });
 
