@@ -86,10 +86,15 @@ export function useQuestionAlerts() {
 // answer of the user after the button goes.
 export function NotifyButton() {
   const api = notifications();
-  const [permission, setPermission] = useState(api?.permission);
+  // The user can change the permission in the settings of the site, so each render reads it again. The
+  // questions page renders again after each load, so the status line shows a change after one poll.
+  const permission = api?.permission;
+  const [, setAsked] = useState(0);
   const cannot = useCannotNotify();
   const ask = async () => {
-    if (api) setPermission(await api.requestPermission());
+    if (!api) return;
+    await api.requestPermission();
+    setAsked((n) => n + 1);
   };
   let status: string | null = null;
   // jsdom and old browsers have no isSecureContext. Then the check uses the API only.

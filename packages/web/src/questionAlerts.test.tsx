@@ -136,6 +136,15 @@ describe("question alerts", () => {
     expect(screen.queryByRole("button", NOTIFY)).toBeNull();
   });
 
+  it("shows a change of the permission in the site settings after the next load", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderApp(fakeClient(), "/inbox/questions");
+    expect(await screen.findByRole("status")).toHaveTextContent("Notifications are on.");
+    permission = "denied";
+    await tick();
+    expect(screen.getByRole("status")).toHaveTextContent("Notifications are blocked in this browser.");
+  });
+
   it("tells the user that notifications need a secure page", async () => {
     permission = "default";
     vi.stubGlobal("isSecureContext", false);
