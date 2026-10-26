@@ -253,6 +253,52 @@ describe("questions", () => {
     expect(screen.getByRole("article", { name: "Which store holds agent messages?" })).toBeInTheDocument();
   });
 
+  const answers = [
+    ["an answer", async (id: string) => question({ id, status: "answered", answer: answer("user") })],
+    ["a 409", () => Promise.reject(new ApiRequestError(409, { error: "question is already answered" }))],
+  ] as const;
+
+  it.each(answers)("moves the focus to the next question after %s, and to the page title after the last", async (_, reply) => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      runs: async () => runs,
+      open: async () => [question(), question({ id: "q2", question: "Which port?", createdAt: "2026-10-20T09:00:00.000Z" })],
+      answer: reply,
+    });
+    renderApp(client, "/inbox/questions");
+
+    const first = await card();
+    await user.click(within(first).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(first).getByRole("button", { name: "Confirm answer" }));
+    await waitFor(() => expect(screen.getByRole("article", { name: "Which port?" })).toHaveFocus());
+
+    await user.click(screen.getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(screen.getByRole("button", { name: "Confirm answer" }));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Questions" })).toHaveFocus());
+  });
+
+  it("keeps the focus in another card when the user went there while the answer was in flight", async () => {
+    const user = userEvent.setup();
+    let reply: (q: ReturnType<typeof question>) => void = () => {};
+    const client = fakeClient({
+      runs: async () => runs,
+      open: async () => [question(), question({ id: "q2", question: "Which port?", createdAt: "2026-10-20T09:00:00.000Z" })],
+      answer: () => new Promise((resolve) => (reply = resolve)),
+    });
+    renderApp(client, "/inbox/questions");
+
+    const first = await card();
+    await user.click(within(first).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(first).getByRole("button", { name: "Confirm answer" }));
+    const second = screen.getByRole("article", { name: "Which port?" });
+    const show = within(second).getByRole("button", { name: "Show details" });
+    show.focus();
+
+    await act(async () => reply(question({ status: "answered", answer: answer("user") })));
+    await waitFor(() => expect(screen.queryByRole("article", { name: "Which store holds agent messages?" })).not.toBeInTheDocument());
+    expect(show).toHaveFocus();
+  });
+
   it("links a question with a watch to its chat", async () => {
     renderApp(fakeClient({ runs: async () => runs, open: async () => [question()] }), "/inbox/questions");
     expect(within(await card()).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");

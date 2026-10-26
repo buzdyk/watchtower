@@ -84,9 +84,28 @@ export function QuestionsPage() {
       .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((question) => ({ question, watchId: (question.runId && watchFor.get(question.runId)) || null }));
   }, REFRESH_MS);
-  // An answered question leaves the page at once, and so does a question that is not open anymore
-  // (a 409: the user answered it in the chat or in another tab).
-  const gone = (question: Question) => {
+  // The question that gets the focus after an answer, or "title" for the page title.
+  const [focus, setFocus] = useState<Focus | null>(null);
+  useEffect(() => {
+    if (focus?.target === "title") document.getElementById("page-title")?.focus();
+  }, [focus]);
+  // A load can change the list while an answer is in flight. The next question comes from the latest list.
+  const latest = useRef(state.data);
+  useLayoutEffect(() => {
+    latest.current = state.data;
+  }, [state.data]);
+  // An answered question leaves the page at once. So does a 409: the question is already answered.
+  // The focus goes to the next question, or to the page title when no question is left. The focus
+  // moves only when it is in the card or on the page body, as on the Routing page.
+  const gone = (question: Question, card: HTMLElement | null) => {
+    const open = latest.current ?? [];
+    const at = open.findIndex((q) => q.question.id === question.id);
+    const active = document.activeElement;
+    const inCard = active === null || active === document.body || (card?.contains(active) ?? false);
+    if (at !== -1 && inCard) {
+      const next = open[at + 1] ?? open[at - 1];
+      setFocus({ target: next ? next.question.id : "title" });
+    }
     state.update((list) => list.filter((q) => q.question.id !== question.id));
     shared.update((list) => list.filter((q) => q.id !== question.id));
   };
@@ -101,6 +120,7 @@ export function QuestionsPage() {
                 collapsible
                 onAnswered={gone}
                 onGone={gone}
+                focus={focus?.target === question.id ? focus : null}
                 links={<QuestionLink question={question} watchId={watchId} />}
               />
             </li>

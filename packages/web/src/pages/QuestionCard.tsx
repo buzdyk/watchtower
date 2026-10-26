@@ -1,27 +1,46 @@
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiRequestError, type AnswerQuestion, type Question } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
+import type { Focus } from "./SightingCard.tsx";
 
 type Choice = { kind: "option"; key: string } | { kind: "text" } | null;
 
+// The card gives its element with the answer and with a 409, so that the page knows if the focus
+// is in the card.
 type Props = {
   question: Question;
-  onAnswered: (answered: Question) => void;
+  onAnswered: (answered: Question, card: HTMLElement | null) => void;
   headingLevel?: 2 | 3;
-  // Closed, the card shows no context and no option descriptions. A button opens it. Also shows the time.
+  // The card has a button that opens and closes it. Closed, it shows no context and no option
+  // descriptions. The card also shows the time.
   collapsible?: boolean;
-  // A 409 from the answer: the question is not open anymore. Without it, the card shows the error.
-  onGone?: (question: Question) => void;
+  // A 409 from the answer: the question is already answered. Without it, the card shows the error.
+  onGone?: (question: Question, card: HTMLElement | null) => void;
+  // A request to move the focus to the card. With this prop, the card can get the focus.
+  focus?: Focus | null;
   // Links at the bottom of the card.
   links?: ReactNode;
 };
 
-export function QuestionCard({ question, onAnswered, headingLevel = 2, collapsible = false, onGone, links }: Props) {
+export function QuestionCard({
+  question,
+  onAnswered,
+  headingLevel = 2,
+  collapsible = false,
+  onGone,
+  focus,
+  links,
+}: Props) {
   const Heading = `h${headingLevel}` as const;
   const client = useClient();
   const id = useId();
+  const ref = useRef<HTMLElement>(null);
+  // The focus comes here after an answer on the card next to it.
+  useEffect(() => {
+    if (focus) ref.current?.focus();
+  }, [focus]);
   const [expanded, setExpanded] = useState(!collapsible);
   const [choice, setChoice] = useState<Choice>(null);
   const [text, setText] = useState("");
@@ -36,10 +55,10 @@ export function QuestionCard({ question, onAnswered, headingLevel = 2, collapsib
     setSending(true);
     setError(null);
     try {
-      onAnswered(await client.questions.answer(question.id, answer));
+      onAnswered(await client.questions.answer(question.id, answer), ref.current);
     } catch (err) {
       if (onGone && err instanceof ApiRequestError && err.status === 409) {
-        onGone(question);
+        onGone(question, ref.current);
         return;
       }
       setError(err instanceof Error ? err.message : String(err));
@@ -48,7 +67,12 @@ export function QuestionCard({ question, onAnswered, headingLevel = 2, collapsib
   };
 
   return (
-    <article className="card" aria-labelledby={`${id}-q`}>
+    <article
+      ref={ref}
+      className="card"
+      aria-labelledby={`${id}-q`}
+      tabIndex={focus === undefined ? undefined : -1}
+    >
       <p className="card-meta">
         <IssueLink issue={question.issue} />
         {collapsible && <time dateTime={question.createdAt}>{formatDate(question.createdAt)}</time>}
