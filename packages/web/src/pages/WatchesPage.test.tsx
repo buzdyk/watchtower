@@ -278,6 +278,24 @@ describe("start popup", () => {
     expect(start()).toHaveFocus();
   });
 
+  it("keeps the focus in the popup on Tab while the watch starts", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ createWatch: () => new Promise(() => {}) });
+    renderApp(client, "/watches/dev");
+    await openForm(user);
+    await user.type(promptBox(), "Look into the logs");
+    await user.click(start());
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    await openForm(user);
+    const close = within(screen.getByRole("dialog")).getByRole("button", { name: "Close" });
+    expect(close).toHaveFocus();
+    // The fields are disabled, so Close is the only item that can have the focus.
+    await user.tab();
+    expect(close).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(close).toHaveFocus();
+  });
+
   it("starts a watch from the mobile menu, and closes the popup and the menu", async () => {
     const user = userEvent.setup();
     const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
