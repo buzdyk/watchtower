@@ -888,16 +888,18 @@ describe("watch activity", () => {
   });
 
   it("shows the date of a row that is not from today", async () => {
+    // Noon in the time zone of the test, so that each time falls on its day in each time zone.
+    const noon = (day: number) => new Date(2026, 9, day, 12).toISOString();
     vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-10-21T12:00:00.000Z"));
+    vi.setSystemTime(noon(21));
     const user = userEvent.setup();
     renderApp(
       fakeClient({
         getWatch: async () => withRuns(started),
         activity: async () => [
-          activity({ id: "a3", at: "2026-10-21T12:00:00.000Z" }),
-          activity({ id: "a2", at: "2026-10-20T12:00:00.000Z" }),
-          activity({ id: "a1", at: "2026-10-19T12:00:00.000Z" }),
+          activity({ id: "a3", at: noon(21) }),
+          activity({ id: "a2", at: noon(20) }),
+          activity({ id: "a1", at: noon(19) }),
         ],
       }),
       "/watches/w1",
