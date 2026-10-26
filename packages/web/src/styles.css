@@ -1117,3 +1117,48 @@ button.secondary:disabled {
 .suggestion .actions {
   margin: var(--space-2) 0 0;
 }
+
+/* The activity of a watch: one row for each event. The table scrolls to the side on a narrow screen. */
+.activity-table {
+  max-width: 100%;
+  overflow-x: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.activity-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.activity-table :is(th, td) {
+  padding: var(--space-1) var(--space-3);
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+
+.activity-table th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.activity-table td:first-child {
+  white-space: nowrap;
+}
+
+.activity-table code {
+  overflow-wrap: anywhere;
+}
+
+.activity-table tr.activity-failed td {
+  color: var(--danger);
+}
+
+.activity-note {
+  margin: 0 0 var(--space-2);
+  color: var(--muted);
+  font-size: 0.875rem;
+}

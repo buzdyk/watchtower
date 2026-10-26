@@ -5,7 +5,7 @@ import { ApiRequestError, type ScopingDraft } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
-import { draft, draftDoc, extraction, issue, message, question, run, watch } from "../test/fixtures.ts";
+import { activity, draft, draftDoc, extraction, issue, message, question, run, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
@@ -784,11 +784,88 @@ describe("watch extractions", () => {
     expect(tab(/^Extractions/)).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("No extractions yet.")).toBeVisible();
     await user.keyboard("{ArrowRight}");
+    expect(tab("Activity")).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
     expect(tab("Draft")).toHaveFocus();
     await user.keyboard("{ArrowRight}");
     expect(tab("Chat")).toHaveFocus();
     await user.keyboard("{ArrowLeft}");
     expect(tab("Draft")).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+describe("watch activity", () => {
+  it("shows the tool calls and the subagents of the run, newest first, in the Activity tab", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      getWatch: async () => withRuns(started),
+      activity: async () => [
+        activity({ id: "a3", kind: "stop", tool: null, summary: "", status: null, durationMs: null, at: "2026-10-20T10:00:09.000Z" }),
+        activity({
+          id: "a2",
+          tool: "Read",
+          summary: "/repo/missing.ts",
+          status: "error",
+          durationMs: 40,
+          agent: { id: "agent-1", type: "Explore" },
+          at: "2026-10-20T10:00:07.000Z",
+        }),
+        activity({ id: "a1" }),
+      ],
+    });
+    renderApp(client, "/watches/w1");
+    await user.click(await screen.findByRole("tab", { name: "Activity" }));
+
+    const table = await screen.findByRole("table", { name: "Activity" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((r) => within(r).getAllByRole("cell").slice(1).map((c) => c.textContent))).toEqual([
+      ["Main", "Turn ended", "", ""],
+      ["Explore", "Read /repo/missing.ts", "Failed", "40ms"],
+      ["Main", "Bash pnpm test", "OK", "1.2s"],
+    ]);
+    // One run: no Run column.
+    expect(within(table).queryByRole("columnheader", { name: "Run" })).not.toBeInTheDocument();
+    expect(client.watches.activity).toHaveBeenCalledWith("w1");
+  });
+
+  it("shows a new tool call on the next poll", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let list: ReturnType<typeof activity>[] = [];
+    renderApp(fakeClient({ getWatch: async () => withRuns(started), activity: async () => list }), "/watches/w1");
+    await user.click(await screen.findByRole("tab", { name: "Activity" }));
+    expect(await screen.findByText("No activity yet.")).toBeInTheDocument();
+
+    list = [activity({ tool: "Edit", summary: "/repo/a.ts" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(await screen.findByText("/repo/a.ts")).toBeInTheDocument();
+  });
+
+  it("tells the run of each row when the watch has more than one run", async () => {
+    const user = userEvent.setup();
+    const second = run({ id: "r2", kind: "implementation", status: "running" });
+    renderApp(
+      fakeClient({
+        getWatch: async () => withRuns(run({ status: "done" }), second),
+        activity: async () => [activity({ id: "a2", runId: "r2" }), activity({ id: "a1", runId: "r1" })],
+      }),
+      "/watches/w1",
+    );
+    await user.click(await screen.findByRole("tab", { name: "Activity" }));
+    const table = await screen.findByRole("table", { name: "Activity" });
+    const runs = within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[1]!.textContent);
+    expect(runs).toEqual(["2. implementation", "1. scoping"]);
+  });
+
+  it("marks the tab when the activity does not load", async () => {
+    renderApp(
+      fakeClient({ getWatch: async () => withRuns(started), activity: async () => Promise.reject(new Error("HTTP 500")) }),
+      "/watches/w1",
+    );
+    const user = userEvent.setup();
+    const tab = await screen.findByRole("tab", { name: "Activity could not load" });
+    await user.click(tab);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: HTTP 500");
   });
 });
 
@@ -1176,7 +1253,7 @@ describe("watch draft", () => {
     expect(client.drafts.get).not.toHaveBeenCalled();
   });
 
-  it("moves between Chat and Extractions with the arrow keys in a watch without an issue", async () => {
+  it("moves between Chat, Extractions and Activity with the arrow keys in a watch without an issue", async () => {
     const user = userEvent.setup();
     renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, suggestions: [], runs: [started] }) }), "/watches/w1");
     await screen.findByRole("log", { name: "Chat" });
@@ -1184,9 +1261,11 @@ describe("watch draft", () => {
     await user.keyboard("{ArrowRight}");
     expect(tab(/^Extractions/)).toHaveFocus();
     await user.keyboard("{ArrowRight}");
+    expect(tab("Activity")).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
     expect(tab("Chat")).toHaveFocus();
     await user.keyboard("{ArrowLeft}");
-    expect(tab(/^Extractions/)).toHaveAttribute("aria-selected", "true");
+    expect(tab("Activity")).toHaveAttribute("aria-selected", "true");
   });
 });
 

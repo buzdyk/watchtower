@@ -1,0 +1,67 @@
+import { ACTIVITY_LIST_LIMIT, type Activity, type Run } from "@watchtower/contract";
+import { formatDate, formatMs, formatTime } from "../time.ts";
+
+const EVENTS: Record<Exclude<Activity["kind"], "tool">, string> = {
+  stop: "Turn ended",
+  "subagent-start": "Subagent started",
+  "subagent-stop": "Subagent ended",
+};
+
+// The activity of the runs of a watch, newest first: each tool call, each end of a turn, and the start
+// and end of each subagent. The list makes no judgment. With more than one run, each row tells its run.
+export function ActivityList({ activity, runs }: { activity: Activity[]; runs: Run[] }) {
+  if (activity.length === 0) return <p className="state">No activity yet.</p>;
+  const runLabels = new Map(runs.map((r, i) => [r.id, `${i + 1}. ${r.kind}`]));
+  const manyRuns = new Set(activity.map((a) => a.runId)).size > 1;
+  return (
+    <>
+      {activity.length >= ACTIVITY_LIST_LIMIT && (
+        <p className="activity-note">The newest {ACTIVITY_LIST_LIMIT} events.</p>
+      )}
+      <div className="activity-table">
+        <table aria-label="Activity">
+          <thead>
+            <tr>
+              <th scope="col">Time</th>
+              {manyRuns && <th scope="col">Run</th>}
+              <th scope="col">Agent</th>
+              <th scope="col">Event</th>
+              <th scope="col">Result</th>
+              <th scope="col">Duration</th>
+            </tr>
+          </thead>
+          <tbody>
+            {activity.map((a) => (
+              <tr key={a.id} className={a.status === "error" ? "activity-failed" : undefined}>
+                <td>
+                  <time dateTime={a.at} title={formatDate(a.at)}>
+                    {formatTime(a.at)}
+                  </time>
+                </td>
+                {manyRuns && <td>{runLabels.get(a.runId) ?? "Run"}</td>}
+                <td>{a.agent ? a.agent.type || "Subagent" : "Main"}</td>
+                <td>
+                  {a.kind === "tool" ? (
+                    <>
+                      <strong>{a.tool}</strong>
+                      {a.summary && (
+                        <>
+                          {" "}
+                          <code>{a.summary}</code>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    EVENTS[a.kind]
+                  )}
+                </td>
+                <td>{a.status === "error" ? "Failed" : a.status === "ok" ? "OK" : ""}</td>
+                <td>{a.durationMs === null ? "" : formatMs(a.durationMs)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}

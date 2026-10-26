@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
+  ActivityListQuery,
   CreateMessage,
   CreateSuggestion,
   CreateWatch,
   LinkWatch,
   Watch,
   isClosed,
+  type Activity,
   type Extraction,
   type Message,
   type StartKind,
@@ -18,6 +20,7 @@ import {
 import type { Db, Store } from "../db/index.ts";
 import { extractions, issues, questions, runs, sightings, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { listWatchActivity } from "./activity.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { active, insertRun, selectRuns, toRun } from "./runs.ts";
@@ -165,6 +168,12 @@ export function watchRoutes(db: Db) {
         messageWaits: messageWaits(db, watch.id),
         latestRunUnstarted: latestRunUnstarted(db, watch.id),
       } satisfies WatchWithRuns);
+    })
+    // The activity of all the runs of the watch, newest first.
+    .get("/:id/activity", (c) => {
+      const { limit } = validate(ActivityListQuery, c.req.query());
+      const watch = requireWatch(db, c.req.param("id"));
+      return c.json(listWatchActivity(db, watch.id, limit) satisfies Activity[]);
     })
     .get("/:id/messages", (c) => {
       const watch = requireWatch(db, c.req.param("id"));

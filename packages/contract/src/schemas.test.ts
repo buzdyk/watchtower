@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  ACTIVITY_SUMMARY_MAX,
   AnswerQuestion,
+  CreateActivity,
   CreateFindingAnswer,
   CreateQuestion,
   CreateSightingHint,
@@ -242,5 +244,31 @@ describe("isClosed", () => {
     expect(isClosed({ status: "Canceled", closedAt: null })).toBe(true);
     expect(isClosed({ status: "Released", closedAt: "2026-10-20T10:00:00.000Z" })).toBe(true);
     expect(isClosed({ status: "In Progress", closedAt: null })).toBe(false);
+  });
+});
+
+describe("CreateActivity", () => {
+  const at = "2026-10-26T09:00:00.000Z";
+  const tool = { kind: "tool", tool: "Bash", status: "ok", at } as const;
+
+  it("accepts a tool call and fills the defaults", () => {
+    const parsed = CreateActivity.parse(tool);
+    expect(parsed).toMatchObject({ summary: "", durationMs: null, inputHash: null, outputHash: null, agent: null });
+  });
+
+  it("rejects a tool call without a status, and a stop with a tool", () => {
+    expect(CreateActivity.safeParse({ ...tool, status: null }).success).toBe(false);
+    expect(CreateActivity.safeParse({ kind: "stop", tool: "Bash", at }).success).toBe(false);
+    expect(CreateActivity.safeParse({ kind: "stop", at }).success).toBe(true);
+  });
+
+  it("rejects a subagent activity without its agent", () => {
+    expect(CreateActivity.safeParse({ kind: "subagent-start", at }).success).toBe(false);
+    expect(CreateActivity.safeParse({ kind: "subagent-start", agent: { id: "a1", type: "Explore" }, at }).success).toBe(true);
+  });
+
+  it("rejects a summary that is too long and a hash that is not SHA-256", () => {
+    expect(CreateActivity.safeParse({ ...tool, summary: "x".repeat(ACTIVITY_SUMMARY_MAX + 1) }).success).toBe(false);
+    expect(CreateActivity.safeParse({ ...tool, inputHash: "abc" }).success).toBe(false);
   });
 });

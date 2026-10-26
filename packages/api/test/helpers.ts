@@ -4,9 +4,9 @@ import { openDb } from "../src/db/index.ts";
 
 export const TOKEN = "test-token";
 
-export function setup({ token = TOKEN }: { token?: string } = {}) {
+export function setup({ token = TOKEN, activityRetentionDays }: { token?: string; activityRetentionDays?: number } = {}) {
   const db = openDb(":memory:");
-  const app = createApp({ db, token });
+  const app = createApp({ db, token, activityRetentionDays });
 
   async function call(method: string, path: string, body?: unknown, token: string | null = TOKEN) {
     const headers: Record<string, string> = {};

@@ -113,6 +113,63 @@ describe("startRun", () => {
     });
   });
 
+  it("records each tool call, end of a turn and subagent of the run, masked, before the run ends", async () => {
+    const signal = new AbortController().signal;
+    const fire = (hook: HookCallback | undefined, input: Record<string, unknown>) =>
+      hook!({ session_id: "sdk-1", transcript_path: "/t", cwd: "/repo", ...input } as never, undefined, { signal });
+    const { fake, runner } = setup(
+      async function* ({ options }) {
+        yield init("sdk-1");
+        const hooks = options.hooks!;
+        // The recorder is the last PostToolUse matcher, with no matcher string: it sees each tool.
+        const post = hooks.PostToolUse!.at(-1)!;
+        expect(post.matcher).toBeUndefined();
+        await fire(post.hooks[0], {
+          hook_event_name: "PostToolUse",
+          tool_name: "Bash",
+          tool_input: { command: "echo gh-secret-123" },
+          tool_response: { stdout: "gh-secret-123" },
+          tool_use_id: "toolu_1",
+          duration_ms: 40,
+        });
+        const agent = { agent_id: "agent-1", agent_type: "Explore" };
+        await fire(hooks.SubagentStart![0]!.hooks[0], { hook_event_name: "SubagentStart", ...agent });
+        await fire(hooks.PostToolUseFailure![0]!.hooks[0], {
+          hook_event_name: "PostToolUseFailure",
+          tool_name: "Read",
+          tool_input: { file_path: "/repo/missing.ts" },
+          tool_use_id: "toolu_2",
+          error: "ENOENT",
+          ...agent,
+        });
+        await fire(hooks.SubagentStop![0]!.hooks[0], { hook_event_name: "SubagentStop", stop_hook_active: false, agent_transcript_path: "/t2", ...agent });
+        await fire(hooks.Stop![0]!.hooks[0], { hook_event_name: "Stop", stop_hook_active: false });
+        yield result();
+      },
+      60_000,
+      { GH_TOKEN: "gh-secret-123" },
+    );
+    let postedBeforeEnd = 0;
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as { status?: string }).status) postedBeforeEnd = fake.runs.addActivity.mock.calls.length;
+      return run({ id });
+    });
+
+    expect(await runner.startRun(claimed, start)).toBe("done");
+    const posted = fake.runs.addActivity.mock.calls;
+    expect(posted.map(([runId, a]) => [runId, a.kind, a.tool ?? null, a.status ?? null])).toEqual([
+      ["run1", "tool", "Bash", "ok"],
+      ["run1", "subagent-start", null, null],
+      ["run1", "tool", "Read", "error"],
+      ["run1", "subagent-stop", null, null],
+      ["run1", "stop", null, null],
+    ]);
+    expect(posted[0]![1]).toMatchObject({ summary: "echo [redacted]", durationMs: 40, agent: null });
+    expect(posted[2]![1]).toMatchObject({ summary: "/repo/missing.ts", agent: { id: "agent-1", type: "Explore" } });
+    expect(JSON.stringify(posted)).not.toContain("gh-secret-123");
+    expect(postedBeforeEnd).toBe(5);
+  });
+
   it("does not post an API error from the SDK as an agent message", async () => {
     const { fake, runner } = setup(async function* () {
       yield init("sdk-1");

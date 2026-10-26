@@ -1,4 +1,5 @@
 import {
+  Activity,
   DraftDoc,
   Extraction,
   InProgressWatch,
@@ -199,6 +200,25 @@ export function suggestion(overrides: Partial<Suggestion> = {}): Suggestion {
     runId: "r1",
     items: [{ issue: "WT-20", summary: "It unblocks the proofs in runs." }],
     createdAt: "2026-10-20T10:01:00.000Z",
+    ...overrides,
+  });
+}
+
+export function activity(overrides: Partial<Activity> = {}): Activity {
+  return Activity.parse({
+    id: "a1",
+    runId: "r1",
+    kind: "tool",
+    tool: "Bash",
+    summary: "pnpm test",
+    status: "ok",
+    durationMs: 1200,
+    inputHash: null,
+    outputHash: null,
+    toolUseId: "toolu_1",
+    agent: null,
+    at: "2026-10-20T10:00:05.000Z",
+    createdAt: "2026-10-20T10:00:05.000Z",
     ...overrides,
   });
 }

@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import { index, integer, type AnySQLiteColumn, primaryKey, real, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type {
+  ActivityKind,
+  ActivityStatus,
   CheckoutUpdateStatus,
   DraftAction,
   EpicMember,
@@ -209,6 +211,32 @@ export const messages = sqliteTable(
     createdAt: text("created_at").notNull(),
   },
   (t) => [index("messages_watch_idx").on(t.watchId)],
+);
+
+// The activity of a run: each tool call, each end of a turn, and the start and end of each subagent.
+// The API deletes a row when it is older than the retention limit.
+export const activity = sqliteTable(
+  "activity",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    kind: text("kind").$type<ActivityKind>().notNull(),
+    tool: text("tool"),
+    summary: text("summary").notNull(),
+    status: text("status").$type<ActivityStatus>(),
+    durationMs: integer("duration_ms"),
+    inputHash: text("input_hash"),
+    outputHash: text("output_hash"),
+    toolUseId: text("tool_use_id"),
+    // The subagent of the activity. Null for the main agent.
+    agentId: text("agent_id"),
+    agentType: text("agent_type"),
+    at: text("at").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("activity_run_idx").on(t.runId), index("activity_created_idx").on(t.createdAt)],
 );
 
 // A copy of each Linear issue of the teams.

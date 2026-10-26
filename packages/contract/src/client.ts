@@ -125,6 +125,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // 409 when the watch is done.
       addMessage: (watchId: string, input: s.CreateMessage) =>
         call("POST", `/watches/${id(watchId)}/messages`, s.Message, input),
+      // The activity of all the runs of the watch. Newest first, at most limit rows.
+      activity: (watchId: string, params: { limit?: number } = {}) =>
+        call("GET", `/watches/${id(watchId)}/activity${query(params)}`, z.array(s.Activity)),
       // An issue list of the agent of the run, in the timeline of the watch.
       suggest: (watchId: string, input: s.CreateSuggestion) =>
         call("POST", `/watches/${id(watchId)}/suggestions`, s.Suggestion, input),
@@ -180,6 +183,12 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The text the agent writes in the run. It goes into the chat of the watch of the run.
       addMessage: (runId: string, input: s.CreateAgentMessage) =>
         call("POST", `/runs/${id(runId)}/messages`, s.Message, input),
+      // A tool call, an end of a turn, or a start or end of a subagent in the run.
+      addActivity: (runId: string, input: s.CreateActivity) =>
+        call("POST", `/runs/${id(runId)}/activity`, s.Activity, input),
+      // Newest first, at most limit rows.
+      activity: (runId: string, params: { limit?: number } = {}) =>
+        call("GET", `/runs/${id(runId)}/activity${query(params)}`, z.array(s.Activity)),
       // The runner reports the stack of the worktree of the run. The report replaces the last one. 409 when
       // the run has no worktree.
       putStack: (runId: string, report: s.PutRunStack) => call("PUT", `/runs/${id(runId)}/stack`, s.Run, report),

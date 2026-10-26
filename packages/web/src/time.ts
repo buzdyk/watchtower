@@ -31,3 +31,17 @@ export function formatDuration(fromIso: string, toIso: string | number = Date.no
   }
   return [...parts, `${seconds}s`].join(" ");
 }
+
+const clock = new Intl.DateTimeFormat("en", { timeStyle: "medium" });
+
+// The time of day with seconds, for example "9:00:05 AM".
+export function formatTime(iso: string): string {
+  return clock.format(new Date(iso));
+}
+
+// The time that a tool ran, for example "340ms", "1.2s" or "2m 5s".
+export function formatMs(ms: number): string {
+  if (ms < 1000) return `${ms}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  return formatDuration(new Date(0).toISOString(), ms);
+}

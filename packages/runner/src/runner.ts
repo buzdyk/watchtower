@@ -40,6 +40,7 @@ import {
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./session-env.ts";
 import { createSync } from "./sync.ts";
+import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
 import type { WorktreePort } from "./worktree.ts";
 
@@ -685,6 +686,10 @@ export function createRunner({
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
     });
 
+    // The tool calls, the ends of the turns and the subagents of the run go to the Activity tab of the
+    // watch. The hooks also run for each tool call of a subagent.
+    const activity = activityLog({ client, runId: r.id, mask: (text) => masked(text, env), log });
+
     let sdkSessionId = r.sdkSessionId;
     let error: string | null = null;
     // True when the agent did not start: the handoff run has no open PR.
@@ -742,6 +747,7 @@ export function createRunner({
           append: systemAppend(withLinear, r.issue !== null, handoff && { pr: handoff.pr, merge: handoff.merge }),
         },
         hooks: {
+          ...activity.hooks,
           // The gate also runs for each tool call of a subagent.
           PreToolUse: [{ hooks: [pushGate(cwd, handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge } } : {})] }],
           // Only a toolset with hand_back gets its hook. A handoff run has no hand_back.
@@ -750,6 +756,7 @@ export function createRunner({
             ...(tools.tools.some((t) => t.name === HAND_BACK)
               ? [{ matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] }]
               : []),
+            ...activity.hooks.PostToolUse,
           ],
         },
         // The SDK sends the text of a subagent only with this option. The chat shows the text of each
@@ -790,6 +797,8 @@ export function createRunner({
       controllers.delete(abortController);
       inRoot.delete(r.id);
     }
+    // The last activity of the turn is in the store before the run gets its status.
+    await activity.flush();
     if (error === null && !stopped) await afterTurn?.();
 
     // The API set the run waiting when the agent asked, so a stop after the question is a normal pause.
