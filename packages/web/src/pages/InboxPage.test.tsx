@@ -372,6 +372,7 @@ describe("routing", () => {
 
   it("keeps the time of the last issue sync when a later load fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-10-20T12:00:00.000Z"));
     const at = new Date(Date.now() - 5 * 60_000).toISOString();
     let loads = 0;
     const client = fakeClient({
@@ -382,8 +383,28 @@ describe("routing", () => {
 
     await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS + 1));
     expect(client.issues.syncStatus).toHaveBeenCalledTimes(2);
-    expect(screen.getByText(/Last issue sync:/)).toHaveTextContent(/^Last issue sync: .+ ago\.$/);
+    expect(screen.getByText(/Last issue sync:/)).toHaveTextContent("Last issue sync: 5 minutes ago.");
     expect(screen.queryByText("Could not load the time of the last issue sync.")).not.toBeInTheDocument();
+  });
+
+  it("does not give an age in the future when a load ends between two ticks of the clock", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-20T12:00:00.000Z"));
+    let end: (status: { lastSyncAt: string }) => void = () => {};
+    let loads = 0;
+    const client = fakeClient({
+      syncStatus: () =>
+        loads++ === 0 ? Promise.resolve({ lastSyncAt: null }) : new Promise((resolve) => (end = resolve)),
+    });
+    renderApp(client, "/inbox/routing");
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText("No successful issue sync recorded yet.")).toBeInTheDocument();
+
+    // The second load starts with the tick of the clock. The time then moves on before the load ends.
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    vi.setSystemTime(new Date("2026-10-20T12:01:05.000Z"));
+    await act(async () => end({ lastSyncAt: new Date().toISOString() }));
+    expect(screen.getByText(/Last issue sync:/)).toHaveTextContent("Last issue sync: just now.");
   });
 
   it("says that no successful issue sync is recorded yet", async () => {

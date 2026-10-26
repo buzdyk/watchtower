@@ -94,11 +94,13 @@ function LastSync() {
     ) : null;
   }
   const at = data.lastSyncAt;
+  // The clock can be one interval behind a load that just ended, so the age uses the later time.
+  const age = at ? formatRelative(at, Math.max(now, Date.now())) : null;
   return (
     <p className="last-sync">
       {at ? (
         <>
-          Last issue sync: <time dateTime={at} title={formatDate(at)}>{formatRelative(at, now)}</time>.
+          Last issue sync: <time dateTime={at} title={formatDate(at)}>{age}</time>.
         </>
       ) : (
         "No successful issue sync recorded yet."
