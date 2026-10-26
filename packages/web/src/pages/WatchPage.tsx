@@ -40,11 +40,11 @@ type Entry =
 // suggestion loads them.
 type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null; factsFailed: boolean };
 
-// The messages of one subagent, oldest first.
+// The messages of one subagent, newest first.
 type SubagentGroup = { kind: "subagent"; subagent: MessageSubagent; messages: Message[] };
 
 // One watch in tabs. Chat: the prompts of its runs, the messages of the user and of the agent,
-// its questions and the issue lists of the agent, oldest first. A done watch has no message box. Extractions: the work
+// its questions and the issue lists of the agent, newest first, below the message box. A done watch has no message box. Extractions: the work
 // without a ticket that its agents recorded. Draft: the spec drafts of the epic of its issue;
 // a watch without an issue has no draft. The key makes a new chat for each watch.
 export function WatchPage() {
@@ -198,7 +198,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   // A sent message can make Mark done wait for the agent. The watch tells if it does, so the page
   // does not wait for the next poll. A failed load keeps the last watch until that poll.
   const sent = (message: Message) => {
-    state.update((chat) => ({ ...chat, entries: [...chat.entries, { kind: "message", message }] }));
+    state.update((chat) => ({ ...chat, entries: [{ kind: "message", message }, ...chat.entries] }));
     client.watches.get(watchId).then(
       (watch) => state.update((chat) => ({ ...chat, watch })),
       () => {},
@@ -263,6 +263,14 @@ function WatchChat({ watchId }: { watchId: string }) {
         <LoadState state={state} />
         {state.data && <FactsNote chat={state.data} />}
         {state.data && (
+          <MessageBox
+            watchId={watchId}
+            done={Boolean(state.data.watch.doneAt)}
+            unstarted={state.data.watch.latestRunUnstarted}
+            onSent={sent}
+          />
+        )}
+        {state.data && (
           <ChatLog
             idPrefix={id}
             watchId={watchId}
@@ -272,14 +280,6 @@ function WatchChat({ watchId }: { watchId: string }) {
             onAnswered={answered}
             onStarted={started}
             onLink={onLink}
-          />
-        )}
-        {state.data && (
-          <MessageBox
-            watchId={watchId}
-            done={Boolean(state.data.watch.doneAt)}
-            unstarted={state.data.watch.latestRunUnstarted}
-            onSent={sent}
           />
         )}
       </div>
@@ -848,7 +848,7 @@ function ChatLog({ idPrefix, watchId, entries, facts, focusId, onAnswered, onSta
   );
 }
 
-// The messages of each subagent go into one group, at the place of the first message of the subagent.
+// The messages of each subagent go into one group, at the place of the newest message of the subagent.
 // The other entries stay as they are.
 function groupSubagents(entries: Entry[]): (Entry | SubagentGroup)[] {
   const items: (Entry | SubagentGroup)[] = [];
@@ -901,7 +901,8 @@ async function loadChat(client: WebClient, watchId: string, last: () => PickFact
     ...messages.map((message) => ({ kind: "message" as const, message })),
     ...watch.suggestions.map((suggestion) => ({ kind: "suggestion" as const, suggestion })),
   ];
-  return { watch, entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))), facts, factsFailed };
+  // Newest first. The reverse of the oldest-first sort keeps entries with the same time in reverse order too.
+  return { watch, entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))).reverse(), facts, factsFailed };
 }
 
 async function runEntries(client: WebClient, run: Run): Promise<Entry[]> {

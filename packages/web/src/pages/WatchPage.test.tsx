@@ -131,7 +131,7 @@ describe("watch chat", () => {
     expect(card()).toBeInTheDocument();
   });
 
-  it("shows the run, then messages and questions oldest first", async () => {
+  it("shows the run, then messages and questions newest first", async () => {
     const client = chat(async () => [question()], {
       messages: async () => [
         message({ id: "m1", text: "Reading the API routes." }),
@@ -149,7 +149,8 @@ describe("watch chat", () => {
       "Which store holds agent messages?",
       "Agent message",
     ]);
-    expect(items[0]).toHaveTextContent("Reading the API routes.");
+    expect(items[0]).toHaveTextContent("I have a question.");
+    expect(items[2]).toHaveTextContent("Reading the API routes.");
     expect(client.watches.messages).toHaveBeenCalledWith("w1");
     expect(client.questions.list).toHaveBeenCalledWith({ runId: "r1" });
     expect(screen.queryByRole("link", { name: "Chat" })).not.toBeInTheDocument();
@@ -242,8 +243,8 @@ describe("watch chat", () => {
     expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
     const log = await screen.findByRole("log", { name: "Chat" });
     const items = within(log).getAllByRole("article");
-    expect(items.map((a) => a.getAttribute("aria-label"))).toEqual(["Your message", "Agent message"]);
-    expect(items[0]).toHaveTextContent("Look into the runner logs.");
+    expect(items.map((a) => a.getAttribute("aria-label"))).toEqual(["Agent message", "Your message"]);
+    expect(items[1]).toHaveTextContent("Look into the runner logs.");
     // Both runs have the same label: the status tells them apart.
     const shown = () =>
       screen.getAllByRole("article", { name: "No issue scoping" }).map((a) => within(a).getByText(/^(done|queued)$/).textContent);
@@ -308,7 +309,7 @@ describe("watch chat", () => {
     expect(within(sub).getByText("bold").tagName).toBe("STRONG");
   });
 
-  it("shows the messages of the user and of all runs in one timeline, in createdAt order", async () => {
+  it("shows the messages of the user and of all runs in one timeline, newest first", async () => {
     const first = run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" });
     const second = run({ id: "r2", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", createdAt: "2026-10-20T10:10:00.000Z" });
     const client = fakeClient({
@@ -324,13 +325,13 @@ describe("watch chat", () => {
     await within(log).findByText("Second run.");
     const items = within(log).getAllByRole("article");
     expect(items.map((a) => [a.getAttribute("aria-label"), a.querySelector(".message-text, .message-markdown")?.textContent])).toEqual([
-      ["Agent message", "First run."],
-      ["Your message", "Go on."],
       ["Agent message", "Second run."],
+      ["Your message", "Go on."],
+      ["Agent message", "First run."],
     ]);
   });
 
-  it("shows the messages of each subagent in one collapsed group, at the place of its first message", async () => {
+  it("shows the messages of each subagent in one collapsed group, at the place of its newest message", async () => {
     const state = { id: "a1", label: "Grill: State" };
     const naming = { id: "a2", label: "Grill: Naming" };
     const at = (minute: number) => `2026-10-20T10:${String(minute).padStart(2, "0")}:00.000Z`;
@@ -351,11 +352,11 @@ describe("watch chat", () => {
     const list = within(log).getAllByRole("list")[0]!;
     const items = within(list).getAllByRole("listitem", { hidden: true }).filter((li) => li.parentElement === list);
     const expected = [
-      { article: "Agent message", text: "I start the grills." },
+      { article: "Your message", text: "Thanks." },
+      { article: "Agent message", text: "The grills are done." },
       { group: "Grill: State · 2 messages" },
       { group: "Grill: Naming · 1 message" },
-      { article: "Agent message", text: "The grills are done." },
-      { article: "Your message", text: "Thanks." },
+      { article: "Agent message", text: "I start the grills." },
     ];
     expect(items).toHaveLength(expected.length);
     items.forEach((li, i) => {
@@ -367,15 +368,15 @@ describe("watch chat", () => {
         expect(within(li).getByRole("article", { name: e.article })).toContainElement(within(li).getByText(e.text!));
       }
     });
-    const group = within(items[1]!).getByRole("group");
+    const group = within(items[2]!).getByRole("group");
     expect(within(group).getByText("State 1.")).not.toBeVisible();
     const inGroup = within(group).getAllByRole("article", { hidden: true, name: "Subagent message" });
     expect(inGroup).toHaveLength(2);
-    expect(inGroup[0]).toHaveTextContent("State 1.");
-    expect(inGroup[1]).toHaveTextContent("State 2.");
+    expect(inGroup[0]).toHaveTextContent("State 2.");
+    expect(inGroup[1]).toHaveTextContent("State 1.");
   });
 
-  it("keeps a subagent group in its place and its open or closed state when a poll adds a message", async () => {
+  it("moves a subagent group to its newest message and keeps its open or closed state when a poll adds a message", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const state = { id: "a1", label: "Grill: State" };
@@ -388,7 +389,8 @@ describe("watch chat", () => {
     chat(async () => [], { messages: async () => messages });
     const log = await screen.findByRole("log", { name: "Chat" });
     await user.click(await within(log).findByText("Grill: State · 1 message"));
-    const [opened, closed] = within(log).getAllByRole("group");
+    // Newest first: Naming (10:02), then State (10:01).
+    const [closed, opened] = within(log).getAllByRole("group");
     expect(within(opened!).getByText("State 1.")).toBeVisible();
     expect(within(closed!).getByText("Naming 1.")).not.toBeVisible();
 
@@ -400,7 +402,9 @@ describe("watch chat", () => {
     await act(() => vi.advanceTimersByTimeAsync(5000));
     const groups = within(log).getAllByRole("group");
     expect(groups).toHaveLength(2);
+    // State has the newest message now (10:04), so it moves up. The same element, so it stays open.
     expect(groups[0]).toBe(opened);
+    expect(groups[1]).toBe(closed);
     expect(groups[0]).toContainElement(within(log).getByText("Grill: State · 2 messages"));
     expect(groups[1]).toContainElement(within(log).getByText("Grill: Naming · 2 messages"));
     expect(within(groups[0]!).getByText("State 1.")).toBeVisible();
@@ -421,6 +425,23 @@ describe("watch chat", () => {
     expect(await within(log).findByRole("article", { name: "Your message" })).toHaveTextContent("Use SQLite.");
     expect(box).toHaveValue("");
     await waitFor(() => expect(box).toHaveFocus());
+  });
+
+  it("puts the message box above the chat, and a sent message on top of the chat", async () => {
+    const user = userEvent.setup();
+    const sent = message({ id: "m9", author: "user", runId: null, text: "Use SQLite.", createdAt: "2026-10-20T10:30:00.000Z" });
+    chat(async () => [], {
+      messages: async () => [message({ id: "m1", text: "Which store?", createdAt: "2026-10-20T10:01:00.000Z" })],
+      addMessage: async () => sent,
+    });
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    const log = screen.getByRole("log", { name: "Chat" });
+    expect(box.compareDocumentPosition(log) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await within(log).findByText("Which store?");
+    await user.type(box, "Use SQLite.");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await within(log).findByText("Use SQLite.");
+    expect(within(log).getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual(["Your message", "Agent message"]);
   });
 
   it("does not send an empty message", async () => {
