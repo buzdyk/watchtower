@@ -95,7 +95,6 @@ export function SightingCard({ sighting, focus, onDecided }: Props) {
             <span className="visually-hidden"> (dev only when P(dev) is {DEV_CUTOFF} or more)</span>
           </span>
         )}
-        <span className="badge badge-waiting">needs decision</span>
       </p>
       <p className="sighting-why">New issue, not in a watch</p>
       <button

@@ -425,7 +425,7 @@ describe("routing", () => {
     const cards = await screen.findAllByRole("article");
     expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual(["WT-30 New issue"]);
     const card = cards[0]!;
-    expect(within(card).getByText("needs decision")).toBeInTheDocument();
+    expect(within(card).queryByText("needs decision")).not.toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "WT-30" })).toHaveAttribute("href", "/issues/WT-30");
     expect(within(card).getByText("Show the new issues in the inbox")).toBeInTheDocument();
     expect(within(card).getByText("Todo")).toBeInTheDocument();

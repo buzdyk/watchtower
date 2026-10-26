@@ -747,9 +747,10 @@ button.link-button:disabled {
   color: var(--danger);
 }
 
+/* The message box is above the chat, so the space is below it. */
 .message-form,
 .message-unsent {
-  margin-top: var(--space-4);
+  margin-bottom: var(--space-4);
 }
 
 .run-form .state-error,
@@ -931,6 +932,22 @@ button.link-button:disabled {
 /* The reasons sit at the right, next to the button. A reason that wraps keeps its lines at the right too. */
 .watch-blocked {
   text-align: right;
+}
+
+/* The publish of a draft: the summary, the reasons and the button, one under the other. */
+.draft-publish {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+
+.draft-publish p {
+  margin: 0;
+}
+
+.draft-publish-note {
+  font-size: 0.875rem;
+  color: var(--muted);
 }
 
 .watch-confirm {

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, isNotNull, ne, notExists, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, ne, notExists, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
 import {
@@ -89,14 +89,14 @@ function requireNoActiveRun(store: Store, run: { watchId: string; issue: string 
   if (taken(runs.watchId, run.watchId)) throw conflict("the watch already has a queued, running, waiting or interrupted run");
 }
 
-// The runner-restarted wakeups of the run since its last other wakeup. A file-extraction wakeup resumes no
-// run, so it does not count. A waiting run runs again only on an answer or a chat message, and each of them
-// makes a wakeup, so a wait also starts the count again.
+// The runner-restarted wakeups of the run since its last other wakeup. A file-extraction wakeup and a
+// scoping-complete wakeup start no agent turn, so they do not count. A waiting run runs again only on an
+// answer or a chat message, and each of them makes a wakeup, so a wait also starts the count again.
 function interruptsInARow(store: Store, runId: string): number {
   const reasons = store
     .select({ reason: wakeups.reason })
     .from(wakeups)
-    .where(and(eq(wakeups.runId, runId), ne(wakeups.reason, "file-extraction")))
+    .where(and(eq(wakeups.runId, runId), notInArray(wakeups.reason, ["file-extraction", "scoping-complete"])))
     .orderBy(desc(wakeups.createdAt), desc(sql`rowid`))
     .all();
   const other = reasons.findIndex((w) => w.reason !== "runner-restarted");

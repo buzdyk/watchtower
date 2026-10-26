@@ -45,6 +45,7 @@ export function fakeClient(overrides: {
   done?: WebClient["done"]["list"];
   // Defaults to a 404: the issue has no draft.
   getDraft?: WebClient["drafts"]["get"];
+  completeDraft?: WebClient["drafts"]["complete"];
   // The state of the primary checkout of the runner. Defaults to no report yet.
   checkout?: WebClient["checkout"]["get"];
 } = {}) {
@@ -128,6 +129,9 @@ export function fakeClient(overrides: {
     drafts: {
       get: vi.fn<WebClient["drafts"]["get"]>(
         overrides.getDraft ?? (() => Promise.reject(new ApiRequestError(404, { error: "draft not found" }))),
+      ),
+      complete: vi.fn<WebClient["drafts"]["complete"]>(
+        overrides.completeDraft ?? (() => Promise.reject(new ApiRequestError(404, { error: "draft not found" }))),
       ),
     },
     checkout: {
