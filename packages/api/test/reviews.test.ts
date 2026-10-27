@@ -80,6 +80,14 @@ describe("reviews", () => {
     expect(await list("?repo=someone/else")).toEqual([]);
     expect((await call("GET", "/reviews?pr=abc")).status).toBe(400);
   });
+
+  // Postgres does not store U+0000.
+  it("returns 400 on U+0000 in a query parameter", async () => {
+    const { call } = await setup();
+    const { status, body } = await call("GET", "/reviews?repo=a%00/b");
+    expect(status).toBe(400);
+    expect(body.error).toBe("U+0000 in the path or the query");
+  });
 });
 
 describe("findings", () => {
