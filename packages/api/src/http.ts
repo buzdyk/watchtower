@@ -30,14 +30,27 @@ export function validate<T>(schema: Schema<T>, value: unknown): T {
   });
 }
 
-export async function readBody<T>(c: Context, schema: Schema<T>): Promise<T> {
-  let json: unknown;
+// Postgres does not store the character U+0000 in text or in jsonb, so the parse removes it from each string
+// and from each key.
+const NUL = /\u0000/g;
+function withoutNul(_key: string, value: unknown): unknown {
+  if (typeof value === "string") return value.replace(NUL, "");
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+  if (!Object.keys(value).some((k) => k.includes("\u0000"))) return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k.replace(NUL, ""), v]));
+}
+
+// The JSON of a request body. Each route that reads a body reads it through this function.
+export function parseJson(text: string): unknown {
   try {
-    json = await c.req.json();
+    return JSON.parse(text, withoutNul);
   } catch {
     throw new HttpError(400, { error: "invalid JSON" });
   }
-  return validate(schema, json);
+}
+
+export async function readBody<T>(c: Context, schema: Schema<T>): Promise<T> {
+  return validate(schema, parseJson(await c.req.text()));
 }
 
 export const now = () => new Date().toISOString();

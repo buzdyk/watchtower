@@ -332,6 +332,16 @@ describe("watch messages", () => {
     expect(await client.wakeups.pending()).toEqual([]);
   });
 
+  // Postgres does not store U+0000 in text.
+  it("stores an agent message whose text has a NUL character, without the character", async () => {
+    const { call, client } = await setup();
+    const { watch, run } = await watchWithRun(client, { status: "running", sdkSessionId: "sdk-1" });
+    const { status, body } = await call("POST", `/runs/${run.id}/messages`, { text: "a\u0000b" });
+    expect(status).toBe(201);
+    expect(body.text).toBe("ab");
+    expect((await client.watches.messages(watch.id)).map((m) => m.text)).toEqual(["ab"]);
+  });
+
   it("stores the subagent of an agent message, and the list returns it", async () => {
     const { call, client } = await setup();
     const { watch, run } = await watchWithRun(client, { status: "running", sdkSessionId: "sdk-1" });

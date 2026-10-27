@@ -158,6 +158,14 @@ describe("issues", () => {
     expect(await client.issues.get("WT-7")).toEqual(stored);
   });
 
+  // Postgres does not store U+0000 in text. The runner syncs the description of Linear as it is.
+  it("stores an issue whose description has a NUL character", async () => {
+    const { call, client } = await setup();
+    const res = await call("PUT", "/issues", [issueInput({ key: "WT-1", description: "a\u0000b" })]);
+    expect(res.status).toBe(200);
+    expect((await client.issues.get("WT-1")).description).toBe("ab");
+  });
+
   it("answers 404 for a key with no row, and 400 for a key that is not valid", async () => {
     const { call } = await setup();
     expect(await call("GET", "/issues/WT-404")).toEqual({ status: 404, body: { error: "issue not found" } });

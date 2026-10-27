@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { AckWakeup, type Wakeup, type WakeupReason } from "@watchtower/contract";
 import { type Db, first, type Store } from "../db/index.ts";
 import { fields, wakeups } from "../db/schema.ts";
-import { HttpError, notFound, now, validate } from "../http.ts";
+import { notFound, now, parseJson, validate } from "../http.ts";
 import { giveBackMessage } from "./messages.ts";
 
 const columns = {
@@ -35,12 +35,7 @@ export function wakeupRoutes(db: Db) {
     .post("/:id/ack", async (c) => {
       const id = c.req.param("id");
       const text = await c.req.text();
-      let body: unknown = {};
-      try {
-        if (text.trim() !== "") body = JSON.parse(text);
-      } catch {
-        throw new HttpError(400, { error: "invalid JSON" });
-      }
+      const body: unknown = text.trim() === "" ? {} : parseJson(text);
       const { delivered } = validate(AckWakeup, body);
       const row = await db.transaction(async (tx) => {
         const [acked] = await tx
