@@ -500,7 +500,11 @@ export const SCOPED_STATUS = "Todo";
 export const LinkWatch = z.object({ issue: IssueKey });
 
 // The body of POST /watches/:id/pr: the pull request of the watch. It replaces the PR that the watch had.
-export const SetWatchPr = z.object({ prUrl: z.string().url() });
+// Only a GitHub pull request URL: the runner compares PRs by their /pull/<n> part, so any other URL makes
+// each handoff and merge run fail. The number <n> has no leading zero.
+export const SetWatchPr = z.object({
+  prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
+});
 
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
