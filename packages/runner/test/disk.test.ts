@@ -216,6 +216,14 @@ disk.stop();
     expect(lowDisks(disks, MIN_FREE)).toEqual([space("/", 250 * 4096, null, 1000 * 4096)]);
   });
 
+  it("starts no child for a check after stop", async () => {
+    const readInChild = vi.fn(() => answers({ bsize: 1, blocks: 10, bavail: 5 }).child);
+    const disk = createDisk({ minFree: 0, paths: ["/"], readInChild });
+    disk.stop!();
+    expect(await disk.check()).toEqual([{ path: "/", free: null, size: null, error: "the runner stops" }]);
+    expect(readInChild).not.toHaveBeenCalled();
+  });
+
   it("kills the live children on stop, and the check that runs settles at once", async () => {
     const hung = hangs();
     const disk = createDisk({ minFree: 0, paths: ["/"], timeoutMs: 60_000, readInChild: () => hung.child });
