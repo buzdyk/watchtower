@@ -4,10 +4,10 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-# Terminal tools: sqlite for the store, tmux, search, JSON, HTTP.
+# Terminal tools: tmux, search, JSON, HTTP.
 sudo apt-get update -qq
 sudo apt-get install -y -qq --no-install-recommends \
-  sqlite3 tmux ripgrep fd-find fzf bat jq httpie htop
+  tmux ripgrep fd-find fzf bat jq httpie htop
 sudo rm -rf /var/lib/apt/lists/*
 # Debian ships these as fdfind / batcat.
 sudo ln -sf /usr/bin/fdfind /usr/local/bin/fd
