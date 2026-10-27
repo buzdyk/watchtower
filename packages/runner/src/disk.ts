@@ -17,6 +17,7 @@ export type DiskPort = {
   // The least free bytes on each disk. Below it on one disk, the runner claims no run and resumes no run.
   minFree: number;
   // Reads the free space of each disk. A disk that the runner cannot read gives its error, not a throw.
+  // The calls are serial: a check that starts while an earlier one runs gets "still hangs" for each path.
   check: () => Promise<DiskSpace[]>;
   // Kills the live children of the checks. A check that runs settles at once with an error.
   stop?: () => void;
