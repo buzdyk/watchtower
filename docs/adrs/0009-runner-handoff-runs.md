@@ -14,7 +14,7 @@ starts subagents that grill the PR in parallel, fixes and pushes, records the pr
 Linear issue, rewrites the PR body, and marks a draft PR ready. The user runs it by hand in a
 Claude Code session today.
 
-The runner cannot run it. [ADR 0007](0007-runner-implementation-sessions-commit-and-push.md)
+The runner cannot run it. [ADR 0007](0007-runner-implementation-runs-commit-and-push.md)
 lets only the `open_pr` tool push, blocks `gh pr edit` and `gh pr ready` and the Linear writes,
 and gives the agent of a run no GitHub or Linear token. A run of the runner also has no `Agent`
 tool and no `Skill` tool.
@@ -73,5 +73,5 @@ sandbox (ADR 0007).
 
 ## Related
 
-- ADRs: [0007](0007-runner-implementation-sessions-commit-and-push.md).
+- ADRs: [0007](0007-runner-implementation-runs-commit-and-push.md).
 - Skills: [`handoff-pr`](../skills/handoff-pr/SKILL.md), [`proof-pr`](../skills/proof-pr/SKILL.md).

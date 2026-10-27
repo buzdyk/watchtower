@@ -36,3 +36,14 @@ export function masked(text: string, env: NodeJS.ProcessEnv): string {
   }
   return out;
 }
+
+// Applies the mask to each string in the value, also in nested arrays and objects.
+// It also masks the keys of an object: when no schema sets the keys, a key can hold a secret value.
+export function maskStrings(value: unknown, mask: (text: string) => string): any {
+  if (typeof value === "string") return mask(value);
+  if (Array.isArray(value)) return value.map((v) => maskStrings(v, mask));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [mask(k), maskStrings(v, mask)]));
+  }
+  return value;
+}
