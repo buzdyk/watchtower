@@ -112,6 +112,7 @@ export function sighting(overrides: Partial<Sighting> = {}): Sighting {
     createdAt: "2026-10-20T09:30:00.000Z",
     decidedAt: null,
     issueTitle: "Show the new issues in the inbox",
+    issueDescription: "## What\n\nList the open sightings.",
     issueStatus: "Todo",
     issueBlockers: [],
     hint: null,
