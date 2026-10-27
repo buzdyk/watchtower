@@ -45,7 +45,7 @@ Once each minute, the runner also queues a merge run for each watch whose open P
 
 The API token is optional. Without `WATCHTOWER_TOKEN`, the API accepts every request, and access depends on who can reach port 4800 (the devcontainer and the tailnet). To turn auth on, set `WATCHTOWER_TOKEN` in `.env`. The API, the web app proxy and the runner then use the same token.
 
-The api sends the changes of the store at `GET /events`, a stream of server-sent events. It needs the token, as each route. The first event of each connection is `ready`. After the commit of each transaction that inserts, updates or deletes rows, the stream gets one `change` event for each table of the transaction, with the table as its topic, for example `{"topic":"questions"}`. The event does not hold the rows: the client loads them through the routes it uses. A rolled-back transaction sends no event. A `: ping` comment comes every 15 s, so a proxy does not close the stream. The topics are `CHANGE_TOPICS` in `@watchtower/contract`. A trigger on each table calls `pg_notify('watchtower_changes', <table>)`, and the api listens on one connection of its own, outside its pool. When that connection drops, the api connects again and sends `ready` on each open stream, so each client loads all its data again.
+The api sends the changes of the store at `GET /events`, a stream of server-sent events. It needs the token, as each route. The first event of each connection is `ready`. After the commit of each transaction that inserts, updates or deletes rows, the stream gets one `change` event for each table of the transaction, with the table as its topic, for example `{"topic":"questions"}`. The event does not hold the rows: the client loads them through the routes it uses. A rolled-back transaction sends no event, and neither does a statement that changes no row, for example a claim with no queued run. A `: ping` comment comes every 15 s, so a proxy does not close the stream. The topics are `CHANGE_TOPICS` in `@watchtower/contract`. The triggers of each table call `pg_notify('watchtower_changes', <table>)`, and the api listens on one connection of its own, outside its pool. When that connection drops, the api connects again and sends `ready` on each open stream, so each client loads all its data again.
 
 The web app does not poll. Each page opens one stream of `/events` through the proxy of the web app, which adds the token: an `EventSource` cannot send a header. A view loads once when it shows, then again on `ready`, on an error of the stream, and on a change of a table that it reads. `READS` in `packages/web/src/topics.ts` gives the tables of each read of the api: a new read, or a route that reads a new table, changes it. The changes of a transaction come as one signal, so a view loads once for them. When the browser closes the stream, for example after a 502 while the api is down, the web app opens a new one after 5 s.
 
@@ -143,18 +143,22 @@ The schema is in `packages/api/src/db/schema.ts`. To change it, edit the schema,
 
 The API applies each migration whose hash is not in the `drizzle.__drizzle_migrations` table of the store, in the order of the journal. A migration that merges after a migration with a later time also applies. All the pending migrations apply in one transaction. The migrator takes an advisory lock (`pg_advisory_xact_lock`) first, so a second api that starts at the same time waits, then applies nothing.
 
-Each table has a trigger that notifies `watchtower_changes` with the name of the table, for `GET /events`. When you add a table:
+Each table has three triggers that notify `watchtower_changes` with the name of the table, for `GET /events`: one for each insert, update and delete statement that changes rows. Each trigger has a transition table, and Postgres allows a transition table only on a trigger with one event. When you add a table:
 
 1. Add these lines to the end of its migration, before you pin the hash:
 
    ```sql
    --> statement-breakpoint
-   CREATE TRIGGER "<table>_notify_change" AFTER INSERT OR UPDATE OR DELETE ON "<table>" FOR EACH STATEMENT EXECUTE FUNCTION "watchtower_notify_change"();
+   CREATE TRIGGER "<table>_notify_insert" AFTER INSERT ON "<table>" REFERENCING NEW TABLE AS "changed" FOR EACH STATEMENT EXECUTE FUNCTION "watchtower_notify_change"();
+   --> statement-breakpoint
+   CREATE TRIGGER "<table>_notify_update" AFTER UPDATE ON "<table>" REFERENCING NEW TABLE AS "changed" FOR EACH STATEMENT EXECUTE FUNCTION "watchtower_notify_change"();
+   --> statement-breakpoint
+   CREATE TRIGGER "<table>_notify_delete" AFTER DELETE ON "<table>" REFERENCING OLD TABLE AS "changed" FOR EACH STATEMENT EXECUTE FUNCTION "watchtower_notify_change"();
    ```
 
 2. Add the table to `CHANGE_TOPICS` in `packages/contract/src/events.ts`.
 
-A test fails when a table has no trigger or no topic.
+A test fails when a table has no triggers or no topic.
 
 A migration can log lines, for example the rows that it drops: it creates `__migration_log` with a `seq` identity column and a `line` text column, and inserts the lines. The API logs them in the order of `seq` after the commit, and drops the table.
 
