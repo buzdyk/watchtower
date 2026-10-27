@@ -1109,6 +1109,28 @@ describe("the disk hold on the questions page", () => {
     expect(before).toContain(line.closest("[role=status]"));
   });
 
+  it("removes the line and stops the disk polls when the last question leaves", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const disk = vi.fn(async () => held());
+    let open = [question()];
+    await page({
+      open: async () => open,
+      answer: async () => ((open = []), question({ status: "answered", answer: answer("user") })),
+      disk,
+    });
+    const card = screen.getByRole("article", { name: "Which store holds agent messages?" });
+    expect(await screen.findByText(/Disk space is low/)).toBeInTheDocument();
+    await user.click(within(card).getByRole("radio", { name: "SQLite file Recommended" }));
+    await user.click(within(card).getByRole("button", { name: "Confirm answer" }));
+    expect(await screen.findByText("No open questions.")).toBeInTheDocument();
+    expect(hold()).toBeNull();
+    const calls = disk.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(2 * REFRESH_MS));
+    expect(disk).toHaveBeenCalledTimes(calls);
+    expect(hold()).toBeNull();
+  });
+
   it("removes the line when a poll clears the hold", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let state = held();
