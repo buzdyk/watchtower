@@ -141,6 +141,8 @@ const TURN_IN_CHECKOUT = "a turn runs in the checkout";
 const CLAIM_RETRY_MAX_MS = 60 * 60_000;
 
 const SERVER = "watchtower";
+// The wakeups that start no agent turn.
+const NO_TURN = new Set<string>(["scoping-complete", "file-extraction"]);
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
 const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 // A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
@@ -904,17 +906,34 @@ export function createRunner({
     // An implementation run ends with a PR or a hand back. An earlier turn can have opened the PR.
     if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, chat);
     if (error && !tools.handedBack()) return { outcome: "failed", error, asked: false };
-    // The issue stays in Scoping, and the run that holds the draft waits for the user to publish it. The
-    // publish ends the run done. A turn after the publish leaves the run done. A draft that is out of date
-    // cannot publish, so the run ends done, for example when the user closed the issue in Linear.
+    // The run that holds the draft waits for the publish, and the publish ends the run done. A clean draft
+    // publishes with no click. A draft that the API refuses waits for the user. A turn after the publish
+    // leaves the run done. A draft that is out of date cannot publish, so the run ends done, for example
+    // when the user closed the issue in Linear.
     if (drafting && r.issue) {
       const draft = await client.drafts.get(r.issue).catch((err) => {
         log(`read draft ${r.issue}: ${err}`);
         return null;
       });
-      if (!draft?.completedAt && !draft?.outdated) return { outcome: "waiting", error: null, asked: false };
+      if (!draft?.completedAt && !draft?.outdated) {
+        if (draft && !draft.publishing) await autoPublish(r.issue, r.id);
+        return { outcome: "waiting", error: null, asked: false };
+      }
     }
     return { outcome: "done", error: null, asked: false };
+  }
+
+  // Publishes the draft at the end of its run. The API refuses a draft with no spec of the root, with
+  // problems, with open questions or with a proposed child draft. A message to the agent that waits can
+  // change the draft, so the draft waits for that turn.
+  async function autoPublish(root: string, runId: string): Promise<void> {
+    try {
+      const pending = await client.wakeups.pending();
+      if (pending.some((w) => w.runId === runId && !NO_TURN.has(w.reason))) return;
+      await client.drafts.complete(root);
+    } catch (err) {
+      log(`auto-publish ${root}: ${err}`);
+    }
   }
 
   // True when the run holds the draft of the issue. A failed load other than a 404 gives true: the
@@ -989,7 +1008,7 @@ export function createRunner({
     // turn then resumes a run that has no work to continue.
     const restarted = (w: Wakeup) => w.reason === "runner-restarted";
     // A full disk holds the agent turns. A publish and a filing write only to Linear, so they go on.
-    const held = pending.some((w) => w.reason !== "scoping-complete" && w.reason !== "file-extraction") && (await diskHeld());
+    const held = pending.some((w) => !NO_TURN.has(w.reason)) && (await diskHeld());
     for (const wakeup of [...pending.filter(restarted), ...pending.filter((w) => !restarted(w))]) {
       if (wakeup.reason === "scoping-complete") {
         // No agent turn and no publish of the run at the same time.
