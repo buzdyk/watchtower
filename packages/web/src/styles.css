@@ -780,6 +780,35 @@ button.primary:disabled {
   margin-bottom: var(--space-2);
 }
 
+/* The heading and its icon links on one line. */
+.title-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.title-line h1 {
+  margin-bottom: 0;
+}
+
+.icon-link {
+  display: inline-flex;
+  align-self: center;
+  padding: var(--space-1);
+  color: var(--muted);
+}
+
+.icon-link:hover,
+.icon-link:focus-visible {
+  color: inherit;
+}
+
+.icon {
+  display: block;
+}
+
 /* The PR row above the form needs space between them. */
 .watch-header .link-issue {
   margin-top: var(--space-4);
