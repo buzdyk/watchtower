@@ -18,7 +18,7 @@ export type Store = Db | PgTransaction<PgQueryResultHKT, Schema, ExtractTablesWi
 export const migrationsFolder = fileURLToPath(new URL("../../drizzle", import.meta.url));
 
 // Opens a pool of one connection to the store at `url` and applies the pending migrations. With one
-// connection, the transactions run one at a time, as on SQLite: the routes that check, then write,
+// connection, the transactions run one at a time: the routes that check, then write,
 // depend on it (ADR 0014). A query inside a transaction must use the transaction: a query on the
 // database waits for the one connection, so it waits forever.
 export async function openDb(url: string): Promise<Db & { $client: pg.Pool }> {
