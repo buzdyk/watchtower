@@ -548,6 +548,8 @@ export const IssuePr = z.object({ url: z.string().url(), title: z.string() });
 // Watch Tower does not store, so the relation keeps its key, its status and its closedAt.
 export const IssueBlocker = z.object({
   key: BlockerKey,
+  // The title of the blocker, from the synced issues. Null when the store has no row for the blocker.
+  title: z.string().nullable().default(null),
   // The name of the workflow state of the blocker, for example "In Progress".
   status: z.string(),
   // When the blocker was completed or canceled.
@@ -593,7 +595,8 @@ export const UpsertIssue = Issue.omit({ syncedAt: true, blockers: true }).extend
 export const UpsertIssues = z.array(UpsertIssue);
 
 // One "blocks" relation: blocker blocks issue.
-export const IssueBlocking = z.object({ issue: IssueKey, blocker: IssueBlocker });
+// The sync sends no title: the API reads it from the synced issues.
+export const IssueBlocking = z.object({ issue: IssueKey, blocker: IssueBlocker.omit({ title: true }) });
 
 // All the "blocks" relations to the issues of the teams. They replace the stored ones, so a removed
 // relation goes.
@@ -828,15 +831,17 @@ export const Sighting = z.object({
   id: Id,
   issue: IssueKey,
   status: SightingStatus,
-  // The message of the decision: the reply, which is the first user message of the run, or the reason for a dismiss.
+  // The message of the decision: the first user message of the run that the decision started, or the reason
+  // for a dismiss. Null when the decision had no message.
   message: z.string().nullable(),
   // The watch that the decision started.
   watchId: Id.nullable(),
   createdAt: Timestamp,
   decidedAt: Timestamp.nullable(),
-  // The title and the Linear status of the issue, from the synced issues. The API reads them when it
-  // sends the sighting, so they follow each sync. They are null when the store has no row for the issue.
+  // The title, the description and the Linear status of the issue, from the synced issues. The API reads them
+  // when it sends the sighting, so they follow each sync. They are null when the store has no row for the issue.
   issueTitle: z.string().nullable(),
+  issueDescription: z.string().nullable(),
   issueStatus: z.string().nullable(),
   // The issues that block the issue, from the synced relations.
   issueBlockers: z.array(IssueBlocker),
@@ -844,30 +849,22 @@ export const Sighting = z.object({
   hint: SightingHint.nullable(),
 });
 
-// A reply starts a watch on the issue with a scoping run. A dev run is a later decision on the watch.
-export const SightingAction = z.enum(["dismiss", "reply"]);
+// Scope starts a watch on the issue with a scoping run, and dev with a dev run. A dev run needs the issue in
+// SCOPED_STATUS, as on a watch. Dismiss takes the sighting out of the inbox and starts nothing.
+export const SightingAction = z.enum(["dismiss", "scope", "dev"]);
 
-const replyNeedsMessage = "a reply needs a message";
+// The message of a decision is optional. A blank message is stored as null.
+const decisionMessage = z
+  .string()
+  .nullable()
+  .default(null)
+  .transform((m) => (m && m.trim() ? m : null));
 
-export const DecideSighting = z.discriminatedUnion("action", [
-  z.object({
-    action: z.literal("dismiss"),
-    // The reason for the dismiss. A blank message is stored as null.
-    message: z
-      .string()
-      .nullable()
-      .default(null)
-      .transform((m) => (m && m.trim() ? m : null)),
-  }),
-  z.object({
-    action: z.literal("reply"),
-    // The message of a reply is the first user message of the run. It is not blank. A missing or null
-    // message gets the same error as a blank message. Another value gets the type error of zod.
-    message: z
-      .string({ error: (issue) => (issue.input == null ? replyNeedsMessage : undefined) })
-      .refine((m) => m.trim() !== "", { error: replyNeedsMessage }),
-  }),
-]);
+export const DecideSighting = z.object({
+  action: SightingAction,
+  // The reason for a dismiss, or the first user message of the run.
+  message: decisionMessage,
+});
 
 // --- Drafts ------------------------------------------------------------------
 
