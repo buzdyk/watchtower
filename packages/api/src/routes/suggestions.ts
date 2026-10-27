@@ -1,46 +1,44 @@
 import { randomUUID } from "node:crypto";
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import type { CreateSuggestion, Suggestion } from "@watchtower/contract";
-import type { Store } from "../db/index.ts";
-import { suggestions } from "../db/schema.ts";
+import { first, type Store } from "../db/index.ts";
+import { fields, type Row, suggestions } from "../db/schema.ts";
 import { HttpError, now } from "../http.ts";
 import { requireRun } from "./runs.ts";
 
-type SuggestionRow = typeof suggestions.$inferSelect;
+type SuggestionRow = Row<typeof suggestions>;
 
 const toSuggestion = ({ toolCallId: _t, ...row }: SuggestionRow): Suggestion => row;
 
 // The issue lists of the watch, oldest first.
-export function listSuggestions(store: Store, watchId: string): Suggestion[] {
-  return store
-    .select()
+export async function listSuggestions(store: Store, watchId: string): Promise<Suggestion[]> {
+  const rows = await store
+    .select(fields(suggestions))
     .from(suggestions)
     .where(eq(suggestions.watchId, watchId))
-    .orderBy(asc(suggestions.createdAt), asc(sql`rowid`))
-    .all()
-    .map(toSuggestion);
+    .orderBy(asc(suggestions.createdAt), asc(suggestions.seq));
+  return rows.map(toSuggestion);
 }
 
 // Stores the list of the run in its watch. repeat is true when the store already has the tool call ID; row is then the stored row.
-export function addSuggestion(
+export async function addSuggestion(
   store: Store,
   watchId: string,
   { runId, toolCallId, items }: CreateSuggestion,
-): { row: Suggestion; repeat: boolean } {
+): Promise<{ row: Suggestion; repeat: boolean }> {
   // The agent sends a tool call again when the response was lost. That call gets the stored row.
   if (toolCallId !== undefined) {
-    const before = store.select().from(suggestions).where(eq(suggestions.toolCallId, toolCallId)).get();
+    const before = await first(store.select(fields(suggestions)).from(suggestions).where(eq(suggestions.toolCallId, toolCallId)).limit(1));
     if (before) return { row: toSuggestion(before), repeat: true };
   }
-  const run = requireRun(store, runId);
+  const run = await requireRun(store, runId);
   if (run.watchId !== watchId) {
     const error = "the run is not a run of the watch";
     throw new HttpError(400, { error, issues: [{ path: "runId", message: error }] });
   }
-  const row = store
+  const [row] = await store
     .insert(suggestions)
     .values({ id: randomUUID(), watchId, runId, items, toolCallId, createdAt: now() })
-    .returning()
-    .get();
-  return { row: toSuggestion(row), repeat: false };
+    .returning(fields(suggestions));
+  return { row: toSuggestion(row!), repeat: false };
 }

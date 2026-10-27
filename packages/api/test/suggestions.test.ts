@@ -9,7 +9,7 @@ const items = [
 
 // A watch without an issue with a running run.
 async function running() {
-  const t = setup();
+  const t = await setup();
   const run = await agentRun(t.client, null);
   return { ...t, run };
 }
@@ -64,8 +64,8 @@ describe("suggestions", () => {
   it("gives the lists in the order of their time, not in the order of the insert", async () => {
     const { client, db, run } = await running();
     const row = (id: string, createdAt: string) => ({ id, watchId: run.watchId, runId: run.id, items, createdAt });
-    db.insert(suggestions).values(row("late", "2026-10-20T10:05:00.000Z")).run();
-    db.insert(suggestions).values(row("early", "2026-10-20T10:01:00.000Z")).run();
+    await db.insert(suggestions).values(row("late", "2026-10-20T10:05:00.000Z"));
+    await db.insert(suggestions).values(row("early", "2026-10-20T10:01:00.000Z"));
     expect((await client.watches.get(run.watchId)).suggestions.map((s) => s.id)).toEqual(["early", "late"]);
   });
 

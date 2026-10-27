@@ -11,7 +11,7 @@ const members = [
 
 // A scoping run on WT-1 with an open draft of the epic WT-1, WT-2 and WT-3.
 async function opened() {
-  const t = setup();
+  const t = await setup();
   const run = await agentRun(t.client, "WT-1");
   const draft = await t.client.drafts.open("WT-1", { runId: run.id, members });
   const save = (doc: Record<string, unknown>, turn = "t1", runId = run.id) =>
@@ -237,7 +237,7 @@ describe("drafts", () => {
 
 
   it("returns 404 for an open with an unknown run", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     const res = await call("POST", "/drafts/WT-1", { runId: "missing", members });
     expect(res).toEqual({ status: 404, body: { error: "run not found" } });
   });

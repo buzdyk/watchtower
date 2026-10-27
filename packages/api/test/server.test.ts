@@ -1,0 +1,17 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const server = fileURLToPath(new URL("../src/server.ts", import.meta.url));
+const tsx = fileURLToPath(new URL("../node_modules/.bin/tsx", import.meta.url));
+
+describe("the api server", () => {
+  // `pnpm dev:api` has no DATABASE_URL: the database of the stack has no host port.
+  it("exits with a clear error when DATABASE_URL is not set", () => {
+    const { DATABASE_URL: _, ...env } = process.env;
+    const result = spawnSync(tsx, [server], { env: { ...env, PORT: "0" }, encoding: "utf8", timeout: 30_000 });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("DATABASE_URL is not set");
+    expect(result.stdout).not.toContain("Watch Tower API on");
+  }, 30_000);
+});

@@ -9,7 +9,7 @@ const extraction = { title: "Retry the Linear sync", body: "It stops after one e
 
 // A watch on WT-1 with a running run.
 async function running() {
-  const t = setup();
+  const t = await setup();
   const run = await agentRun(t.client, "WT-1");
   return { ...t, run };
 }
@@ -58,7 +58,7 @@ describe("extractions", () => {
   });
 
   it("returns 404 for an unknown run", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     const unknown = await call("POST", "/extractions", { runId: "missing", ...extraction });
     expect(unknown).toEqual({ status: 404, body: { error: "run not found" } });
   });
@@ -285,7 +285,7 @@ describe("extractions", () => {
   });
 
   it("returns 404 for an unknown extraction or watch", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     expect(await call("GET", "/extractions/missing")).toEqual({ status: 404, body: { error: "extraction not found" } });
     expect((await call("POST", "/extractions/missing/file", {})).status).toBe(404);
     expect((await call("POST", "/extractions/missing/drop")).status).toBe(404);

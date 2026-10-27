@@ -1,29 +1,35 @@
 import { serve } from "@hono/node-server";
-import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { createApp } from "./app.ts";
-import { openDb } from "./db/index.ts";
+import { openDb, storeLabel } from "./db/index.ts";
 import { parseRetentionDays } from "./routes/activity.ts";
 
 const token = process.env.WATCHTOWER_TOKEN || undefined;
 
-const defaultDb = fileURLToPath(new URL("../../../.data/watchtower.db", import.meta.url));
-const dbPath = resolve(process.env.WATCHTOWER_DB ?? defaultDb);
+// The store is the Postgres of the stack (ADR 0014). `make up` gives the api of compose its URL. The
+// database has no host port, so `pnpm dev:api` needs a DATABASE_URL of its own.
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) {
+  console.error(
+    "DATABASE_URL is not set. The api needs a Postgres URL, for example postgres://user:password@host:5432/db. " +
+      "`make up` sets it for the api of the stack. The database of the stack has no host port, so `pnpm dev:api` needs a Postgres of its own.",
+  );
+  process.exit(1);
+}
 const port = Number(process.env.PORT ?? 8100);
 const activityRetentionDays = parseRetentionDays(process.env.WATCHTOWER_ACTIVITY_RETENTION_DAYS);
 
-mkdirSync(dirname(dbPath), { recursive: true });
-const db = openDb(dbPath);
+const db = await openDb(databaseUrl);
+const store = storeLabel(databaseUrl);
 const server = serve({ fetch: createApp({ db, token, activityRetentionDays }).fetch, port }, (info) => {
-  console.log(`Watch Tower API on http://localhost:${info.port} (store: ${dbPath}, auth: ${token ? "token" : "off"})`);
+  console.log(
+    `Watch Tower API on http://localhost:${info.port} (store: ${store}, auth: ${token ? "token" : "off"})`,
+  );
 });
 
 function shutdown(signal: string) {
   console.log(`${signal}: shutting down`);
   server.close(() => {
-    db.$client.close();
-    process.exit(0);
+    db.$client.end().finally(() => process.exit(0));
   });
 }
 

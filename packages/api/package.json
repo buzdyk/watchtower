@@ -7,18 +7,21 @@
     "start": "tsx src/server.ts",
     "test": "vitest run",
     "typecheck": "tsc -p .",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "copy-sqlite": "tsx src/copy-sqlite.ts"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^9.6.0",
+    "@electric-sql/pglite": "~0.5.11",
+    "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.5",
     "@watchtower/contract": "workspace:*",
-    "better-sqlite3": "^13.0.3",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.13"
+    "hono": "^4.13.13",
+    "pg": "^8.23.1",
+    "pg-connection-string": "^2.14.1"
   }
 }

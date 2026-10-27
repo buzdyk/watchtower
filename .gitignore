@@ -13,7 +13,7 @@
 # Worktrees from make worktree.
 /.worktrees/
 
-# SQLite store.
+# Local data: the Postgres of the stack (.data/pg), the runner log and pid, and the old SQLite store.
 .data/
 
 # Proof files from /proof-pr. They go to Linear, never into git.

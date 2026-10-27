@@ -12,12 +12,12 @@ const stopped = {
 
 describe("runner", () => {
   it("gives no report before the first one", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     expect(await client.runner.get()).toEqual({ report: null });
   });
 
   it("stores the last report with the time of the API, and replaces it on the next", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const before = Date.now();
     // A reportedAt in the body does not set the time.
     const put = await call("PUT", "/runner", { ...stopped, reportedAt: "2000-01-01T00:00:00.000Z" });
@@ -39,7 +39,7 @@ describe("runner", () => {
   });
 
   it("rejects a report that is not valid, and keeps the last one", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const first = await client.runner.report(stopped);
     const stop = stopped.claimStop;
     for (const body of [
@@ -54,7 +54,7 @@ describe("runner", () => {
   });
 
   it("needs the token", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     expect((await call("GET", "/runner", undefined, null)).status).toBe(401);
     expect((await call("PUT", "/runner", stopped, null)).status).toBe(401);
   });

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
@@ -21,8 +21,8 @@ import {
   type Suggestion,
   type WatchWithRuns,
 } from "@watchtower/contract";
-import type { Db, Store } from "../db/index.ts";
-import { extractions, issues, questions, runs, sightings, watches } from "../db/schema.ts";
+import { type Db, first, type Store } from "../db/index.ts";
+import { extractions, fields, issues, questions, runs, sightings, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listExtractions } from "./extractions.ts";
@@ -32,8 +32,8 @@ import { addSuggestion, listSuggestions } from "./suggestions.ts";
 
 const ListQuery = Watch.pick({ issue: true }).partial();
 
-export function requireWatch(store: Store, id: string): Watch {
-  const row = store.select().from(watches).where(eq(watches.id, id)).get();
+export async function requireWatch(store: Store, id: string): Promise<Watch> {
+  const row = await first(store.select(fields(watches)).from(watches).where(eq(watches.id, id)).limit(1));
   if (!row) throw notFound("watch");
   return row;
 }
@@ -45,82 +45,91 @@ export function requireNotDone(watch: Watch) {
 
 // Starts the watch and its first run. An open sighting of the issue becomes watched, with the
 // prompt as its message.
-export function startWatch(
+export async function startWatch(
   store: Store,
   input: { issue: string | null; kind: StartKind; prompt: string },
-): StartedWatch {
+): Promise<StartedWatch> {
   const at = now();
-  const watch = store.insert(watches).values({ id: randomUUID(), issue: input.issue, createdAt: at }).returning().get();
-  const run = insertRun(store, watch, input.kind, input.prompt);
+  const [watch] = await store
+    .insert(watches)
+    .values({ id: randomUUID(), issue: input.issue, createdAt: at })
+    .returning(fields(watches));
+  const run = await insertRun(store, watch!, input.kind, input.prompt);
   if (input.issue) {
-    store
+    await store
       .update(sightings)
-      .set({ status: "watched", message: input.prompt.trim() ? input.prompt : null, watchId: watch.id, decidedAt: at })
-      .where(and(eq(sightings.issue, input.issue), eq(sightings.status, "open")))
-      .run();
+      .set({ status: "watched", message: input.prompt.trim() ? input.prompt : null, watchId: watch!.id, decidedAt: at })
+      .where(and(eq(sightings.issue, input.issue), eq(sightings.status, "open")));
   }
-  return { watch, run };
+  return { watch: watch!, run };
 }
 
 // A run of a done watch asked a question, so the watch is open again: the run waits for the answer,
 // and the page shows the question and Mark done.
-export function reopenForRun(store: Store, run: { watchId: string }) {
-  store.update(watches).set({ doneAt: null }).where(eq(watches.id, run.watchId)).run();
+export async function reopenForRun(store: Store, run: { watchId: string }) {
+  await store.update(watches).set({ doneAt: null }).where(eq(watches.id, run.watchId));
 }
 
 // The user ends the watch. A queued run would start after the end, so it blocks the same as a running,
 // waiting or interrupted run. An open question blocks, because its answer resumes the run. A message that waits for
 // the agent blocks, because it resumes the run. An extraction that the runner files is still unfiled.
 // A done watch stays as it is.
-function markDone(store: Store, id: string): Watch {
-  const watch = requireWatch(store, id);
+async function markDone(store: Store, id: string): Promise<Watch> {
+  const watch = await requireWatch(store, id);
   if (watch.doneAt) return watch;
-  const run = store
-    .select({ id: runs.id })
-    .from(runs)
-    .where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)))
-    .get();
+  const run = await first(
+    store
+      .select({ id: runs.id })
+      .from(runs)
+      .where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)))
+      .limit(1),
+  );
   if (run) throw conflict("the watch has a queued, running, waiting or interrupted run");
-  const question = store
-    .select({ id: questions.id })
-    .from(questions)
-    .innerJoin(runs, eq(runs.id, questions.runId))
-    .where(and(eq(runs.watchId, watch.id), eq(questions.status, "open")))
-    .get();
+  const question = await first(
+    store
+      .select({ id: questions.id })
+      .from(questions)
+      .innerJoin(runs, eq(runs.id, questions.runId))
+      .where(and(eq(runs.watchId, watch.id), eq(questions.status, "open")))
+      .limit(1),
+  );
   if (question) throw conflict("a run of the watch has an open question");
-  if (messageWaits(store, watch.id)) throw conflict("a message waits for the agent");
-  const unfiled = store
-    .select({ count: sql<number>`count(*)` })
-    .from(extractions)
-    .where(and(eq(extractions.watchId, watch.id), eq(extractions.status, "unfiled")))
-    .get();
-  const count = unfiled?.count ?? 0;
-  if (count) throw conflict(`the watch has ${count} unfiled ${count === 1 ? "extraction" : "extractions"}`);
-  return store.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id)).returning().get();
+  if (await messageWaits(store, watch.id)) throw conflict("a message waits for the agent");
+  const unfiled = await first(
+    store
+      .select({ count: count() })
+      .from(extractions)
+      .where(and(eq(extractions.watchId, watch.id), eq(extractions.status, "unfiled"))),
+  );
+  const n = unfiled?.count ?? 0;
+  if (n) throw conflict(`the watch has ${n} unfiled ${n === 1 ? "extraction" : "extractions"}`);
+  const [done] = await store.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id)).returning(fields(watches));
+  return done!;
 }
 
 // The user opens a done watch again, to start more runs or send more messages in it. The runs stay as
 // they are. An open watch stays as it is.
-function reopen(store: Store, id: string): Watch {
-  const watch = requireWatch(store, id);
+async function reopen(store: Store, id: string): Promise<Watch> {
+  const watch = await requireWatch(store, id);
   if (!watch.doneAt) return watch;
-  return store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id)).returning().get();
+  const [row] = await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id)).returning(fields(watches));
+  return row!;
 }
 
 // The Linear status of the issue in the issue store. Null when the store has no row for the key.
-function issueStatus(store: Store, issue: string | null): string | null {
+async function issueStatus(store: Store, issue: string | null): Promise<string | null> {
   if (!issue) return null;
-  return store.select({ status: issues.status }).from(issues).where(eq(issues.key, issue)).get()?.status ?? null;
+  return (await first(store.select({ status: issues.status }).from(issues).where(eq(issues.key, issue)).limit(1)))?.status ?? null;
 }
 
 // A run that the user starts in the watch. A dev run needs an issue that has passed scoping: the issue is
 // in Todo. insertRun refuses a watch with an active run.
-function startRun(store: Store, id: string, input: { kind: StartKind; prompt: string }): Run {
-  const watch = requireWatch(store, id);
+async function startRun(store: Store, id: string, input: { kind: StartKind; prompt: string }): Promise<Run> {
+  const watch = await requireWatch(store, id);
   requireNotDone(watch);
   if (input.kind === "implementation") {
     if (!watch.issue) throw conflict("a dev run needs a watch with an issue");
-    const status = issueStatus(store, watch.issue);
+    const status = await issueStatus(store, watch.issue);
     if (status !== SCOPED_STATUS) {
       throw conflict(`issue ${watch.issue} has not passed scoping: it is ${status ?? "not synced"}, not ${SCOPED_STATUS}`);
     }
@@ -131,43 +140,48 @@ function startRun(store: Store, id: string, input: { kind: StartKind; prompt: st
 // The runs of the watch take the issue. An open sighting of the issue becomes watched, as in startWatch.
 // The same issue again gives the watch as it is, also when the issue closed after the link: the
 // request writes nothing. The issue must be in the issue store and not closed.
-function linkIssue(store: Store, id: string, issue: string): Watch {
-  const watch = requireWatch(store, id);
+async function linkIssue(store: Store, id: string, issue: string): Promise<Watch> {
+  const watch = await requireWatch(store, id);
   if (watch.issue === issue) return watch;
   if (watch.issue) throw conflict(`the watch already has issue ${watch.issue}`);
   requireNotDone(watch);
-  const row = store.select().from(issues).where(eq(issues.key, issue)).get();
+  const row = await first(store.select().from(issues).where(eq(issues.key, issue)).limit(1));
   if (!row) throw new HttpError(404, { error: `issue ${issue} is not synced or does not exist` });
   if (isClosed(row)) throw conflict(`issue ${issue} is closed`);
-  const other = store
-    .select({ id: watches.id })
-    .from(watches)
-    .where(and(eq(watches.issue, issue), isNull(watches.doneAt)))
-    .get();
+  const other = await first(
+    store
+      .select({ id: watches.id })
+      .from(watches)
+      .where(and(eq(watches.issue, issue), isNull(watches.doneAt)))
+      .limit(1),
+  );
   if (other) throw conflict(`issue ${issue} already has a watch that is not done: ${other.id}`);
   // An issue has one active run at most, also when no watch holds the issue.
-  const run = store
-    .select({ id: runs.id })
-    .from(runs)
-    .where(and(eq(runs.issue, issue), inArray(runs.status, active)))
-    .get();
+  const run = await first(
+    store
+      .select({ id: runs.id })
+      .from(runs)
+      .where(and(eq(runs.issue, issue), inArray(runs.status, active)))
+      .limit(1),
+  );
   if (run) throw conflict(`issue ${issue} already has a queued, running, waiting or interrupted run`);
   const at = now();
-  store.update(runs).set({ issue, updatedAt: at }).where(eq(runs.watchId, watch.id)).run();
-  store
+  await store.update(runs).set({ issue, updatedAt: at }).where(eq(runs.watchId, watch.id));
+  await store
     .update(sightings)
     .set({ status: "watched", watchId: watch.id, decidedAt: at })
-    .where(and(eq(sightings.issue, issue), eq(sightings.status, "open")))
-    .run();
-  return store.update(watches).set({ issue }).where(eq(watches.id, watch.id)).returning().get();
+    .where(and(eq(sightings.issue, issue), eq(sightings.status, "open")));
+  const [linked] = await store.update(watches).set({ issue }).where(eq(watches.id, watch.id)).returning(fields(watches));
+  return linked!;
 }
 
 // The PR of the watch. A new URL replaces the PR and its time. The same URL again writes nothing. A done watch
 // takes it too: the PR is a record of the watch, and starts no run.
-function setPr(store: Store, id: string, prUrl: string): Watch {
-  const watch = requireWatch(store, id);
+async function setPr(store: Store, id: string, prUrl: string): Promise<Watch> {
+  const watch = await requireWatch(store, id);
   if (watch.prUrl === prUrl) return watch;
-  return store.update(watches).set({ prUrl, prOpenedAt: now() }).where(eq(watches.id, watch.id)).returning().get();
+  const [row] = await store.update(watches).set({ prUrl, prOpenedAt: now() }).where(eq(watches.id, watch.id)).returning(fields(watches));
+  return row!;
 }
 
 export type WatchRouteOptions = {
@@ -180,54 +194,52 @@ export function watchRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION
     // Starts the watch and its first run in one transaction.
     .post("/", async (c) => {
       const input = await readBody(c, CreateWatch);
-      const started = db.transaction((tx) => startWatch(tx, input));
+      const started = await db.transaction((tx) => startWatch(tx, input));
       return c.json(started satisfies StartedWatch, 201);
     })
-    .get("/", (c) => {
+    .get("/", async (c) => {
       const { issue } = validate(ListQuery, c.req.query());
-      const rows = db
-        .select()
+      const rows = await db
+        .select(fields(watches))
         .from(watches)
         .where(issue ? eq(watches.issue, issue) : undefined)
-        .orderBy(desc(watches.createdAt), desc(sql`rowid`))
-        .all();
+        .orderBy(desc(watches.createdAt), desc(watches.seq));
       return c.json(rows satisfies Watch[]);
     })
-    .get("/:id", (c) => {
-      const watch = requireWatch(db, c.req.param("id"));
-      const list = selectRuns(db)
+    .get("/:id", async (c) => {
+      const watch = await requireWatch(db, c.req.param("id"));
+      const list = await selectRuns(db)
         .where(eq(runs.watchId, watch.id))
-        .orderBy(asc(runs.createdAt), asc(sql`${runs}.rowid`))
-        .all();
+        .orderBy(asc(runs.createdAt), asc(runs.seq));
       return c.json({
         ...watch,
         runs: list.map(toRun),
-        suggestions: listSuggestions(db, watch.id),
-        messageWaits: messageWaits(db, watch.id),
-        latestRunUnstarted: latestRunUnstarted(db, watch.id),
-        issueStatus: issueStatus(db, watch.issue),
+        suggestions: await listSuggestions(db, watch.id),
+        messageWaits: await messageWaits(db, watch.id),
+        latestRunUnstarted: await latestRunUnstarted(db, watch.id),
+        issueStatus: await issueStatus(db, watch.issue),
       } satisfies WatchWithRuns);
     })
     // The activity of all the runs of the watch, newest first.
-    .get("/:id/activity", (c) => {
+    .get("/:id/activity", async (c) => {
       const { limit } = validate(ActivityListQuery, c.req.query());
-      const watch = requireWatch(db, c.req.param("id"));
-      return c.json(listWatchActivity(db, watch.id, limit, activityRetentionDays) satisfies Activity[]);
+      const watch = await requireWatch(db, c.req.param("id"));
+      return c.json((await listWatchActivity(db, watch.id, limit, activityRetentionDays)) satisfies Activity[]);
     })
     .post("/:id/runs", async (c) => {
       const input = await readBody(c, StartWatchRun);
-      const run = db.transaction((tx) => startRun(tx, c.req.param("id"), input));
+      const run = await db.transaction((tx) => startRun(tx, c.req.param("id"), input));
       return c.json(run satisfies Run, 201);
     })
-    .get("/:id/messages", (c) => {
-      const watch = requireWatch(db, c.req.param("id"));
-      return c.json(listMessages(db, watch.id) satisfies Message[]);
+    .get("/:id/messages", async (c) => {
+      const watch = await requireWatch(db, c.req.param("id"));
+      return c.json((await listMessages(db, watch.id)) satisfies Message[]);
     })
     // A done watch gets no message: no run resumes in it.
     .post("/:id/messages", async (c) => {
       const input = await readBody(c, CreateMessage);
-      const row = db.transaction((tx) => {
-        const watch = requireWatch(tx, c.req.param("id"));
+      const row = await db.transaction(async (tx) => {
+        const watch = await requireWatch(tx, c.req.param("id"));
         requireNotDone(watch);
         return addUserMessage(tx, watch.id, input.text);
       });
@@ -236,29 +248,31 @@ export function watchRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION
     // An issue list of the agent of a run of the watch. A done watch also takes it: it starts no run.
     .post("/:id/suggestions", async (c) => {
       const input = await readBody(c, CreateSuggestion);
-      const { row, repeat } = db.transaction((tx) => addSuggestion(tx, requireWatch(tx, c.req.param("id")).id, input));
+      const { row, repeat } = await db.transaction(async (tx) =>
+        addSuggestion(tx, (await requireWatch(tx, c.req.param("id"))).id, input),
+      );
       return c.json(row satisfies Suggestion, repeat ? 200 : 201);
     })
-    .get("/:id/extractions", (c) => {
-      const watch = requireWatch(db, c.req.param("id"));
-      return c.json(listExtractions(db, watch.id) satisfies Extraction[]);
+    .get("/:id/extractions", async (c) => {
+      const watch = await requireWatch(db, c.req.param("id"));
+      return c.json((await listExtractions(db, watch.id)) satisfies Extraction[]);
     })
-    .post("/:id/done", (c) => {
-      const watch = db.transaction((tx) => markDone(tx, c.req.param("id")));
+    .post("/:id/done", async (c) => {
+      const watch = await db.transaction((tx) => markDone(tx, c.req.param("id")));
       return c.json(watch satisfies Watch);
     })
-    .post("/:id/reopen", (c) => {
-      const watch = db.transaction((tx) => reopen(tx, c.req.param("id")));
+    .post("/:id/reopen", async (c) => {
+      const watch = await db.transaction((tx) => reopen(tx, c.req.param("id")));
       return c.json(watch satisfies Watch);
     })
     .post("/:id/issue", async (c) => {
       const { issue } = await readBody(c, LinkWatch);
-      const watch = db.transaction((tx) => linkIssue(tx, c.req.param("id"), issue));
+      const watch = await db.transaction((tx) => linkIssue(tx, c.req.param("id"), issue));
       return c.json(watch satisfies Watch);
     })
     .post("/:id/pr", async (c) => {
       const { prUrl } = await readBody(c, SetWatchPr);
-      const watch = db.transaction((tx) => setPr(tx, c.req.param("id"), prUrl));
+      const watch = await db.transaction((tx) => setPr(tx, c.req.param("id"), prUrl));
       return c.json(watch satisfies Watch);
     });
 }
