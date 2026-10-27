@@ -2362,89 +2362,12 @@ describe("scoping runs", () => {
     for (const heading of ["## What", "## Contract", "## Scope", "## Done when", "## Open"]) expect(prompt).toContain(heading);
   });
 
-  it("get the answered questions of the issue that have no run in the prompt", async () => {
+  it("list no questions of the issue to build the scoping prompt", async () => {
     const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run()] });
-    fake.questions.list.mockResolvedValueOnce([
-      question({ id: "q3", runId: null, question: "Which port?", answer: { ...question().answer!, optionKey: null, text: "Use 8100." } }),
-      question({ id: "q2", runId: "run9", question: "Asked by a run?" }),
-      question({ id: "q1", runId: null }),
-    ]);
     await runner.claim();
     await runner.idle();
-    expect(fake.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-12" });
-    const prompt = calls[0]!.prompt;
-    expect(prompt).toContain(
-      [
-        "- Question: SQLite or Postgres?",
-        "  Chosen option: a (SQLite)",
-        "  Answer text: Keep it local.",
-        "- Question: Which port?",
-        "  Chosen option: none",
-        "  Answer text: Use 8100.",
-      ].join("\n"),
-    );
-    expect(prompt).not.toContain("Asked by a run?");
-  });
-
-  it("get no answers section when the issue has no answered questions without a run", async () => {
-    const { runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run()] });
-    await runner.claim();
-    await runner.idle();
+    expect(fake.questions.list).not.toHaveBeenCalled();
     expect(calls[0]!.prompt).not.toContain("Answered questions on this issue");
-  });
-
-  it("get the open questions of the issue that have no run in the prompt, not to decide", async () => {
-    const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }) });
-    fake.questions.list.mockImplementation(async (params) =>
-      params?.status === "open"
-        ? [
-            question({ id: "q5", runId: "run9", status: "open", answer: null, question: "Asked by a run?" }),
-            question({
-              id: "q4",
-              runId: null,
-              status: "open",
-              answer: null,
-              question: "Which port?",
-              createdAt: "2026-10-22T10:00:00.000Z",
-            }),
-            question({
-              id: "q3",
-              runId: null,
-              status: "open",
-              answer: null,
-              question: "Which host?",
-              createdAt: "2026-10-21T10:00:00.000Z",
-            }),
-          ]
-        : [],
-    );
-    await runner.claim();
-    await runner.idle();
-    expect(fake.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-12" });
-    const prompt = calls[0]!.prompt;
-    expect(prompt).toContain(
-      "The user has not answered these questions yet. Do not decide them. Do not ask these questions again.",
-    );
-    expect(prompt).toContain(
-      "If an open question is a narrow pick that does not change what gets built, put it under Open in the spec.",
-    );
-    expect(prompt).toContain(
-      "If an open question changes what gets built, do not decide it in the draft. End the run, and name the open questions that stop the spec.",
-    );
-    expect(prompt).toContain(["- Question: Which port?", "  Option a: SQLite", "  Option b: Postgres"].join("\n"));
-    expect(prompt).not.toContain("Asked by a run?");
-    // The API lists the newest first. The prompt lists the oldest first.
-    expect(prompt.indexOf("- Question: Which host?")).toBeGreaterThan(-1);
-    expect(prompt.indexOf("- Question: Which host?")).toBeLessThan(prompt.indexOf("- Question: Which port?"));
-  });
-
-  it("get no open questions section when the issue has no open questions without a run", async () => {
-    const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }) });
-    fake.questions.list.mockImplementation(async (params) =>
-      params?.status === "open" ? [question({ runId: "run9", status: "open", answer: null })] : [],
-    );
-    await runner.claim();
-    await runner.idle();
     expect(calls[0]!.prompt).not.toContain("Open questions on this issue");
   });
 
