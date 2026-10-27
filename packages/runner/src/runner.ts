@@ -239,6 +239,8 @@ export function createRunner({
   // The error of the last report that failed. A failed report sends again on each check, so the same error
   // logs once.
   let lastDiskReportError = "";
+  // After stop(), a check that settles holds the claims and the resumes, and logs and reports nothing.
+  let diskStopped = false;
   let queueing: Promise<void> | undefined;
   let lastMergeCheckAt = -Infinity;
   let mergeStopped = false;
@@ -1191,9 +1193,11 @@ export function createRunner({
     try {
       disks = await port.check();
     } catch (err) {
+      if (diskStopped) return true;
       log(`disk: ${err}`);
       return false;
     }
+    if (diskStopped) return true;
     const low = lowDisks(disks, port.minFree);
     const held = low.length > 0;
     const errors = disks.filter((d) => d.error !== null).map((d) => `cannot read ${d.path}: ${d.error}`);
@@ -1354,6 +1358,8 @@ export function createRunner({
     for (const controller of controllers) controller.abort();
     syncStop.abort();
     hintStop.abort();
+    diskStopped = true;
+    disk?.stop?.();
     await Promise.all([idle(), syncing, hinting, updating, checking, queueing, diskChecking]);
     await Promise.all([reporting, diskReporting]);
   }
