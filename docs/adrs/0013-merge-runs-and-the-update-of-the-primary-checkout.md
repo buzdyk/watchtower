@@ -27,12 +27,14 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the PR of
 - The user starts it from the watch page ("Merge main"), or with `cli run <key> --kind merge`.
   The watch needs an issue, and the branch of the issue needs an open PR. The open PR must be
   the PR of the watch. A watch with no PR takes the open PR of the branch. The base of the PR
-  must be `main`. Else the run fails before the fetch and the agent.
-- The runner also queues it once each minute when the PR of the watch is the open PR of the
-  branch, the base of the PR is `main`, the PR is behind `origin/main`, and the watch has no
-  active run: one run for each commit of `origin/main`, at most 2 at a time.
+  must be `main`. Else the run fails before the fetch and the agent. When the run resumes, the
+  runner checks the base again.
+- The runner also queues it once each minute, at most 2 at a time, one run for each commit of
+  `origin/main`. The PR of the watch must be the open PR of the branch, with the base `main`,
+  and behind `origin/main`. The watch must have no active run.
 - A stacked PR has the branch of another PR as its base. A merge of `main` into it adds the
-  commits of `main` to its diff, so it gets no merge run. Its retarget is out of this ADR.
+  commits of `main` to its diff. The runner queues no merge run for it, and a merge run that
+  the user starts fails. Its retarget is out of this ADR.
 - The run runs in the worktree of the issue, on the branch of the PR.
 - The runner fetches `origin` in the worktree before the agent starts. The agent has no token.
 - The agent has `Read`, `Glob`, `Grep`, `Edit`, `Write` and `Bash`, the `watchtower` tools,
@@ -73,7 +75,8 @@ Rejected:
 
 ## Consequences
 
-- A stale branch gets a merge run with no user action, and no handoff.
+- A stale branch whose PR has the base `main` gets a merge run with no user action, and no
+  handoff. A stacked PR stays stale until its retarget (WT-121).
 - A merge run can push conflict fixes that nobody reviewed. The review of the PR covers them.
 - A checkout with local changes, or with a stack up, stays old. The runner log says why, once
   for each reason. The web app shows the reason and how far the checkout is behind.
