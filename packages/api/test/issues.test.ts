@@ -212,10 +212,11 @@ describe("issues", () => {
     expect(written?.blockers).toEqual([wt1]);
   });
 
-  it("stores more relations than SQLite accepts as variables in one statement", async () => {
+  // A row has 4 parameters: 16400 rows have 65600, more than the 65535 of Postgres.
+  it("stores more relations than Postgres accepts as parameters in one statement", async () => {
     const { client, call } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1" })]);
-    const input = Array.from({ length: 8200 }, (_, i) => ({
+    const input = Array.from({ length: 16400 }, (_, i) => ({
       issue: "WT-1",
       blocker: { key: `NS-${i + 1}`, status: "Todo", closedAt: null },
     }));
