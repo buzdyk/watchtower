@@ -78,21 +78,32 @@ Do these steps once, in the primary checkout. A worktree starts with an empty da
    cp -p .data/watchtower.db* .data/backups/cutover/
    ```
 
-3. Start the new stack without the runner. Do not use the web app yet: a write before the copy stops it.
+3. Start the new stack without the runner. Do not use the web app yet. A write before the copy makes the copy stop. The `-p` option gives the project name of `.env`, as `make` does: a `COMPOSE_PROJECT_NAME` in the shell has precedence over `.env`.
 
    ```sh
    mkdir -p .data/pg
-   WATCHTOWER_UID=$(id -u) WATCHTOWER_GID=$(id -g) docker compose up -d --build --renew-anon-volumes \
+   PROJECT=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env)
+   WATCHTOWER_UID=$(id -u) WATCHTOWER_GID=$(id -g) docker compose ${PROJECT:+-p "$PROJECT"} up -d --build --renew-anon-volumes \
      watchtower-db watchtower-api watchtower-web watchtower-browser
    ```
 
 4. Copy the SQLite store into Postgres. The script runs in the api container, because the database has no host port. The repo mount puts `.data/` at `/app/.data/`.
 
    ```sh
-   docker compose exec watchtower-api pnpm --filter @watchtower/api copy-sqlite /app/.data/watchtower.db
+   PROJECT=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env)
+   docker compose ${PROJECT:+-p "$PROJECT"} exec watchtower-api pnpm --filter @watchtower/api copy-sqlite /app/.data/watchtower.db
    ```
 
-   The script reads the file and its `-wal` file, and does not change them. It copies each table in one transaction, in foreign key order, and keeps the ids. It stops with an error and writes nothing when the database has rows, when a table or a column of SQLite and of the Postgres schema is not the same, when a JSON value is not valid, or when a foreign key does not hold.
+   The script reads the file and its `-wal` file, and does not change them. It copies each table in one transaction, in foreign key order, and keeps the ids. The script locks the tables until the commit, so a write of the api waits.
+   It stops with an error and writes nothing in these conditions:
+
+   - The database has rows.
+   - A table or a column is in SQLite and not in the Postgres schema, or the other way.
+   - A text value holds a NUL byte.
+   - A JSON value is not valid.
+   - A foreign key does not hold.
+   - Postgres refuses a value, for example a text in an integer column. The error names the row.
+
 5. Check the counts. The script prints the row count of each table in SQLite and in Postgres. When a count is not equal, it rolls back.
 6. Start the runner: `make runner`.
 
