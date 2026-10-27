@@ -17,8 +17,9 @@ starts with an empty store. The primary checkout holds the live data.
 The store is Postgres, major 18.
 
 - The api is the only long-running process that connects to the store.
-  [ADR 0004](0004-watch-tower-owns-the-agent-message-store-and-api.md) stays. A one-time
-  maintenance script, such as the SQLite copy of WT-406, is the only other client.
+  [ADR 0004](0004-watch-tower-owns-the-agent-message-store-and-api.md) stays. The other
+  clients are a one-time maintenance script, such as the SQLite copy of WT-406, and read-only
+  `psql` queries in the container for proof and debug.
 - Each stack runs its own Postgres container: the primary checkout and each worktree. The
   data of the container is in `.data/pg` of the checkout. A removed worktree removes its
   database.
