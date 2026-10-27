@@ -736,7 +736,7 @@ export function createRunner({
     // Before the toolset. Without the proxy, the agent runs without Linear: no server, no allow rule,
     // no prompt lines and no suggest_issues.
     const linearServer = linearRemote
-      ? await linearProxy(linearRemote).catch((err) => {
+      ? await linearProxy(linearRemote, (text) => masked(text, env)).catch((err) => {
           log(`Linear MCP for run ${r.id}: ${err}. The agent runs without Linear.`);
           return undefined;
         })
