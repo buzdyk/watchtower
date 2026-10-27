@@ -21,6 +21,7 @@ import {
 } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, toReport } from "./checkout.ts";
+import type { MergeMain } from "./config.ts";
 import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
@@ -97,6 +98,9 @@ export type RunnerDeps = {
   // The most merge runs that are active at a time, so that a busy base does not fill maxRuns. The
   // runner queues no merge run while this many are active. 0: the runner queues no merge run.
   maxMergeRuns?: number;
+  // When the runner queues a merge run (merge_main of watchtower.yaml). never: the runner queues no merge run.
+  // conflicts: only when a merge of origin/<prBase> into the branch has conflicts. always: on each new commit.
+  mergeMain?: MergeMain;
   // The time in milliseconds, as Date.now gives it.
   now?: () => number;
   log?: (message: string) => void;
@@ -179,6 +183,7 @@ export function createRunner({
   claimRetryMs = 60_000,
   mergeMs = 60_000,
   maxMergeRuns = 2,
+  mergeMain = "always",
   now = Date.now,
   log = console.error,
 }: RunnerDeps) {
@@ -1253,7 +1258,7 @@ export function createRunner({
   // Checks for open PRs that are behind origin/<prBase> in the background, at most once each mergeMs, and
   // queues a merge run for each (WT-228). At most one check at a time.
   function queueMerges(): Promise<void> {
-    if (maxMergeRuns < 1 || mergeStopped || queueing || now() - lastMergeCheckAt < mergeMs) return Promise.resolve();
+    if (mergeMain === "never" || maxMergeRuns < 1 || mergeStopped || queueing || now() - lastMergeCheckAt < mergeMs) return Promise.resolve();
     lastMergeCheckAt = now();
     queueing = checkMerges()
       .catch((err) => log(`merge check: ${err}`))
@@ -1304,6 +1309,8 @@ export function createRunner({
     const head = await github.head({ cwd: root, ref: `origin/${branch}` });
     if (!head) return false;
     if ((await github.behind({ cwd: root, branch, base: prBase })) === 0) return false;
+    // A merge with no conflicts can wait for the user: "Merge main" on the watch page, or a handoff run.
+    if (mergeMain === "conflicts" && !(await github.conflicts({ cwd: root, branch, base: prBase }))) return false;
     // The fetch does not prune, so the branch of a merged or closed PR stays on origin.
     const commits = `${head} ${baseSha}`;
     if (noOpenPr.get(issue) === commits) return false;

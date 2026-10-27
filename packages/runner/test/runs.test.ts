@@ -48,6 +48,7 @@ function setup({
   checkout,
   checkoutMs,
   maxMergeRuns,
+  mergeMain,
   prBase,
   now,
   log = () => {},
@@ -62,6 +63,7 @@ function setup({
   checkout?: RunnerDeps["checkout"];
   checkoutMs?: number;
   maxMergeRuns?: number;
+  mergeMain?: RunnerDeps["mergeMain"];
   prBase?: string;
   now?: () => number;
   log?: (message: string) => void;
@@ -86,6 +88,7 @@ function setup({
     checkout,
     checkoutMs,
     maxMergeRuns,
+    mergeMain,
     prBase,
     now,
     log,
@@ -1706,6 +1709,31 @@ describe("merge runs that the runner queues", () => {
     fake.inProgress.list.mockResolvedValue([rows[0]!, watchRow({ id: "w2", latestRun: run({ kind: "merge", status: "queued" }) }), active]);
     later();
     await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("queue no merge run with mergeMain never", async () => {
+    const { fake, runner, github } = behind([watchRow()], { mergeMain: "never" });
+    await runner.queueMerges();
+    expect(github.fetch).not.toHaveBeenCalled();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("queue a merge run with mergeMain conflicts only when the merge of origin/main has conflicts", async () => {
+    const { fake, runner, github, later } = behind([watchRow()], { mergeMain: "conflicts" });
+    await runner.queueMerges();
+    expect(github.conflicts).toHaveBeenCalledWith({ cwd: "/repo", branch, base: "main" });
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    github.conflicts.mockResolvedValue(true);
+    later();
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+  });
+
+  it("check for no conflicts with mergeMain always", async () => {
+    const { fake, runner, github } = behind([watchRow()]);
+    await runner.queueMerges();
+    expect(github.conflicts).not.toHaveBeenCalled();
     expect(fake.runs.create).toHaveBeenCalledTimes(1);
   });
 
