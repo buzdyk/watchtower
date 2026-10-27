@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import type { Client } from "@watchtower/contract";
-import { watches } from "../src/db/schema.ts";
+import { extractions, watches } from "../src/db/schema.ts";
 import { fixHereMessage } from "../src/routes/extractions.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
 
@@ -399,7 +399,7 @@ describe("fix here", () => {
 
   it("returns 409 when the watch is done", async () => {
     const { call, client, db, run, e } = await inWorktree();
-    // A done watch has no unfiled extraction through the api. The row stands for a store from before.
+    // A done watch has no unfiled extraction through the api, so the test sets doneAt in the store.
     await db.update(watches).set({ doneAt: new Date().toISOString() }).where(eq(watches.id, run.watchId));
     expect(await call("POST", `/extractions/${e.id}/fix-here`)).toEqual({ status: 409, body: { error: "the watch is done" } });
     expect(await userMessages(client, run.watchId)).toEqual([]);
@@ -470,5 +470,109 @@ describe("fix here", () => {
     await client.wakeups.ack(wakeup!.id);
     expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
     expect(await client.watches.done(run.watchId)).toMatchObject({ id: run.watchId });
+  });
+
+  describe("back to unfiled", () => {
+    it("ends a fix that does not come: the fixing extraction goes back to unfiled, then drop, file and fix here work again", async () => {
+      const { call, client, run, e } = await inWorktree();
+      const second = await client.extractions.record({ runId: run.id, ...extraction, title: "Second" });
+      const third = await client.extractions.record({ runId: run.id, ...extraction, title: "Third" });
+      // The latest run R1 is a done implementation run with a worktree and a session.
+      await client.runs.update(run.id, { status: "done" });
+      for (const x of [e, second, third]) await client.extractions.fixHere(x.id);
+      const wakeups = await client.wakeups.pending();
+      expect(wakeups).toHaveLength(3);
+      // The user starts a scoping run R2 with no worktree. The runner cannot resume R1 and gives the
+      // messages back. They go to R2, and R2 reads them. Nothing calls fix_extraction.
+      const r2 = await client.watches.startRun(run.watchId, { kind: "scoping", prompt: "Scope more." });
+      await client.runs.update(r2.id, { status: "running", sdkSessionId: "sdk-2" });
+      for (const w of wakeups) await client.wakeups.ack(w.id, { delivered: false });
+      const given = await client.wakeups.pending();
+      expect(given.map((w) => w.runId)).toEqual([r2.id, r2.id, r2.id]);
+      for (const w of given) await client.wakeups.ack(w.id);
+      // The extractions stay fixing, and drop, file and fix here give 409.
+      expect((await call("POST", `/extractions/${e.id}/drop`)).status).toBe(409);
+      expect((await call("POST", `/extractions/${e.id}/file`, {})).status).toBe(409);
+      expect((await call("POST", `/extractions/${e.id}/fix-here`)).status).toBe(409);
+      expect(unfiled(await client.watches.extractions(run.watchId))).toBe(0);
+
+      for (const x of [e, second, third]) {
+        const { status, body } = await call("POST", `/extractions/${x.id}/unfix`);
+        expect(status).toBe(200);
+        expect(body).toMatchObject({ id: x.id, status: "unfiled", error: null, sha: null, filing: false });
+      }
+      expect(unfiled(await client.watches.extractions(run.watchId))).toBe(3);
+      expect(await client.extractions.drop(e.id)).toMatchObject({ status: "dropped" });
+      expect(await client.extractions.file(second.id)).toMatchObject({ status: "unfiled", filing: true });
+      await client.runs.update(r2.id, { worktree: "/wt/WT-1-b" });
+      expect(await client.extractions.fixHere(third.id)).toMatchObject({ status: "fixing" });
+    });
+
+    it("clears the error", async () => {
+      const { client, db, e } = await inWorktree();
+      await client.extractions.fixHere(e.id);
+      await db.update(extractions).set({ error: "An old error." }).where(eq(extractions.id, e.id));
+      expect(await client.extractions.unfix(e.id)).toMatchObject({ status: "unfiled", error: null });
+    });
+
+    it("returns 409 for an unfiled, filing, filed, dropped or fixed extraction, also for a repeat call", async () => {
+      const { call, client, run, e } = await inWorktree();
+      const filing = await client.extractions.record({ runId: run.id, ...extraction });
+      await client.extractions.file(filing.id);
+      const filed = await client.extractions.record({ runId: run.id, ...extraction });
+      await client.extractions.link(filed.id, { issue: "WT-200" });
+      const dropped = await client.extractions.record({ runId: run.id, ...extraction });
+      await client.extractions.drop(dropped.id);
+      const fixed = await client.extractions.record({ runId: run.id, ...extraction });
+      await client.extractions.fixHere(fixed.id);
+      await client.extractions.fixed(fixed.id, { runId: run.id, sha });
+      const repeat = await client.extractions.record({ runId: run.id, ...extraction });
+      await client.extractions.fixHere(repeat.id);
+      await client.extractions.unfix(repeat.id);
+      for (const [x, status] of [
+        [e, "unfiled"],
+        [filing, "unfiled"],
+        [filed, "filed"],
+        [dropped, "dropped"],
+        [fixed, "fixed"],
+        [repeat, "unfiled"],
+      ] as const) {
+        expect(await call("POST", `/extractions/${x.id}/unfix`)).toEqual({
+          status: 409,
+          body: { error: `extraction is ${status}, not fixing` },
+        });
+      }
+      expect(await client.extractions.get(filing.id)).toMatchObject({ status: "unfiled", filing: true });
+      expect(await client.extractions.get(fixed.id)).toMatchObject({ status: "fixed", sha });
+      expect((await call("POST", "/extractions/missing/unfix")).status).toBe(404);
+    });
+
+    it("gives 409 to a late fix_extraction", async () => {
+      const { call, client, run, e } = await inWorktree();
+      await client.extractions.fixHere(e.id);
+      await client.extractions.unfix(e.id);
+      expect(await call("POST", `/extractions/${e.id}/fixed`, { runId: run.id, sha })).toEqual({
+        status: 409,
+        body: { error: "extraction is unfiled, not fixing" },
+      });
+    });
+
+    it("returns 409 on a done watch, and works after the user reopens the watch", async () => {
+      const { call, client, run, e } = await inWorktree();
+      await client.runs.update(run.id, { status: "done" });
+      await client.extractions.fixHere(e.id);
+      const [wakeup] = await client.wakeups.pending();
+      await client.wakeups.ack(wakeup!.id);
+      await client.watches.done(run.watchId);
+      expect(await call("POST", `/extractions/${e.id}/unfix`)).toEqual({ status: 409, body: { error: "the watch is done" } });
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
+      await client.watches.reopen(run.watchId);
+      expect(await client.extractions.unfix(e.id)).toMatchObject({ status: "unfiled" });
+      // The unfiled extraction blocks Mark done again.
+      expect(await call("POST", `/watches/${run.watchId}/done`)).toEqual({
+        status: 409,
+        body: { error: "the watch has 1 unfiled extraction" },
+      });
+    });
   });
 });

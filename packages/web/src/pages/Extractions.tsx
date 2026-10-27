@@ -13,9 +13,10 @@ type ListProps = {
   onChange: (extraction: Extraction) => void;
 };
 
-// The extractions of a watch, oldest first. An unfiled one has "File" and "Drop", but not while
-// the runner files it. When a filing failed for good, the card shows the error with "File" and "Drop".
-// A fixing or fixed one has no action. A fixed one shows the short sha of its commit.
+// The extractions of a watch, oldest first. An unfiled one has "File" and "Drop", and also "Fix here"
+// when it is fixable. It has no action while the runner files it. When a filing failed for good, the
+// card shows the error with the actions. A fixing one has "Back to unfiled" for a fix that does not
+// come. A fixed one has no action and shows the short sha of its commit.
 export function ExtractionList({ extractions, fixable, onChange }: ListProps) {
   if (extractions.length === 0) return <p className="state">No extractions yet.</p>;
   return (
@@ -41,9 +42,9 @@ function ExtractionCard({ extraction: e, fixable, onChange }: CardProps) {
   const [editing, setEditing] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The new state after File, Drop or Fix here. The status element announces it.
+  // The new state after File, Drop, Fix here or Back to unfiled. The status element announces it.
   const [announcement, setAnnouncement] = useState("");
-  // After File, Drop or Fix here, the button goes away. The heading gets the focus.
+  // After File, Drop, Fix here or Back to unfiled, the button goes away. The heading gets the focus.
   const heading = useRef<HTMLHeadingElement>(null);
   // After Cancel, the form goes away. The File button gets the focus again.
   const focusFile = useRef(false);
@@ -138,6 +139,13 @@ function ExtractionCard({ extraction: e, fixable, onChange }: CardProps) {
                 }}
               >
                 File
+              </button>
+            </div>
+          )}
+          {e.status === "fixing" && (
+            <div className="actions">
+              <button type="button" className="secondary" disabled={sending} onClick={() => send(() => client.extractions.unfix(e.id))}>
+                Back to unfiled
               </button>
             </div>
           )}

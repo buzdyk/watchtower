@@ -740,9 +740,9 @@ export const DoneQuery = z.object({ limit: z.coerce.number().int().min(1).max(DO
 
 // --- Extractions ----------------------------------------------------------
 
-// Work without a ticket that an agent found during a run. The user files it to Linear or drops it.
-// Small work of the change of the watch the user can fix here: fixing while the agent of the latest run
-// fixes it on the branch of the watch, fixed after the agent pushed the commit of the fix.
+// Work without a ticket that an agent found during a run. The user files it to Linear, drops it, or fixes it here.
+// Fixing: the agent of the latest run fixes it on the branch of the watch. Fixed: the agent pushed the fix.
+// When the fix does not come, the user sets a fixing extraction back to unfiled.
 export const ExtractionStatus = z.enum(["unfiled", "filed", "dropped", "fixing", "fixed"]);
 
 export const Extraction = z.object({
@@ -760,7 +760,8 @@ export const Extraction = z.object({
   // The API gets it from the file-extraction wakeups. The status stays "unfiled".
   filing: z.boolean(),
   // Why the last filing failed for good. The extraction is then unfiled and not filing, so the user can
-  // file it again or drop it. Null when no filing failed, or after File, Drop, Fix here or the link.
+  // file it again or drop it. Null when no filing failed, or after File, Drop, Fix here, Back to unfiled
+  // or the link.
   error: z.string().nullable(),
   // The commit of a fixed extraction. Null for the other statuses.
   sha: Sha.nullable(),

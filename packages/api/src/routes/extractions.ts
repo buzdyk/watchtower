@@ -45,7 +45,7 @@ async function requireExtraction(store: Store, id: string): Promise<Extraction> 
   return toExtraction(store, row);
 }
 
-// Throws 409 when the extraction is filed, dropped or waits for the runner to file it.
+// Throws 409 when the extraction is not unfiled, or waits for the runner to file it.
 function requireUnfiled(extraction: Extraction) {
   if (extraction.status !== "unfiled") throw conflict(`extraction is already ${extraction.status}`);
   if (extraction.filing) throw conflict("extraction is already being filed");
@@ -162,6 +162,23 @@ export function extractionRoutes(db: Db) {
           .where(eq(extractions.id, extraction.id))
           .returning(fields(extractions));
         await addUserMessage(tx, extraction.watchId, fixHereMessage(row!));
+        return toExtraction(tx, row!);
+      });
+      return c.json(row satisfies Extraction);
+    })
+    // Back to unfiled: the fix did not come, so the fixing extraction is unfiled again. File, Drop and Fix
+    // here then work again, and a late fix_extraction gets 409. 409 for each status other than fixing, also
+    // for a repeat call. 409 on a done watch: a done watch has no unfiled extraction. The user reopens it first.
+    .post("/:id/unfix", async (c) => {
+      const row = await db.transaction(async (tx) => {
+        const extraction = await requireExtraction(tx, c.req.param("id"));
+        if (extraction.status !== "fixing") throw conflict(`extraction is ${extraction.status}, not fixing`);
+        requireNotDone(await requireWatch(tx, extraction.watchId));
+        const [row] = await tx
+          .update(extractions)
+          .set({ status: "unfiled", error: null })
+          .where(eq(extractions.id, extraction.id))
+          .returning(fields(extractions));
         return toExtraction(tx, row!);
       });
       return c.json(row satisfies Extraction);

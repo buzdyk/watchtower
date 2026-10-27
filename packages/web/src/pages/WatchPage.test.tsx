@@ -781,7 +781,7 @@ describe("watch extractions", () => {
       expect(buttons(card)).toEqual(["Drop", "File"]);
     });
 
-    it("fixes here: the card shows fixing with no action, and the status element announces it", async () => {
+    it("fixes here: the card shows fixing with Back to unfiled only, and the status element announces it", async () => {
       const user = userEvent.setup();
       const client = fixable(async () => [extraction({ id: "e1" })], {
         fixHere: async (id) => extraction({ id, status: "fixing" }),
@@ -791,7 +791,7 @@ describe("watch extractions", () => {
       await user.click(await within(card).findByRole("button", { name: "Fix here" }));
       expect(client.extractions.fixHere).toHaveBeenCalledWith("e1");
       expect(await within(card).findByText("fixing")).toHaveClass("badge-fixing");
-      expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+      expect(buttons(card)).toEqual(["Back to unfiled"]);
       expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus();
       expect(within(card).getByRole("status")).toHaveTextContent("The extraction is fixing.");
     });
@@ -811,7 +811,7 @@ describe("watch extractions", () => {
       expect(within(card).getByRole("button", { name: "Fix here" })).toBeEnabled();
     });
 
-    it("shows a fixing extraction with its badge and no action", async () => {
+    it("shows a fixing extraction with its badge and Back to unfiled only", async () => {
       const user = userEvent.setup();
       fixable(async () => [extraction({ status: "fixing" })]);
       await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
@@ -819,7 +819,39 @@ describe("watch extractions", () => {
       // The watch with its runs has loaded.
       await screen.findByRole("log", { name: "Chat", hidden: true });
       expect(within(card).getByText("fixing")).toHaveClass("badge-fixing");
-      expect(buttons(card)).toEqual([]);
+      expect(buttons(card)).toEqual(["Back to unfiled"]);
+    });
+
+    it("sets a fixing extraction back to unfiled: the card shows the unfiled actions, and the status element announces it", async () => {
+      const user = userEvent.setup();
+      const client = fixable(async () => [extraction({ id: "e1", status: "fixing" })], {
+        unfix: async (id) => extraction({ id, status: "unfiled" }),
+      });
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+      // The watch with its runs has loaded.
+      await screen.findByRole("log", { name: "Chat", hidden: true });
+      await user.click(within(card).getByRole("button", { name: "Back to unfiled" }));
+      expect(client.extractions.unfix).toHaveBeenCalledWith("e1");
+      expect(await within(card).findByText("unfiled")).toHaveClass("badge-unfiled");
+      expect(buttons(card)).toEqual(["Drop", "Fix here", "File"]);
+      expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus();
+      expect(within(card).getByRole("status")).toHaveTextContent("The extraction is unfiled.");
+    });
+
+    it("shows the error when Back to unfiled fails, and keeps the button", async () => {
+      const user = userEvent.setup();
+      fixable(async () => [extraction({ id: "e1", status: "fixing" })], {
+        unfix: () => Promise.reject(new Error("extraction is fixed, not fixing")),
+      });
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+      await user.click(await within(card).findByRole("button", { name: "Back to unfiled" }));
+      expect(await within(card).findByRole("alert")).toHaveTextContent(
+        "Could not change the extraction: extraction is fixed, not fixing",
+      );
+      expect(within(card).getByText("fixing")).toBeInTheDocument();
+      expect(within(card).getByRole("button", { name: "Back to unfiled" })).toBeEnabled();
     });
 
     it("shows a fixed extraction with its badge, the short sha and no action", async () => {
