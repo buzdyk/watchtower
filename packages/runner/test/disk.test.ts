@@ -1,6 +1,6 @@
 import { type DiskSpace, ReportDisk } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -61,6 +61,14 @@ function hangs() {
 }
 
 const execFileAsync = promisify(execFile);
+const hasMkfifo = (() => {
+  try {
+    execFileSync("sh", ["-c", "command -v mkfifo"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 const slow = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -493,7 +501,7 @@ describe("the disks of the runner", () => {
     expect(fake.drafts.published).toHaveBeenCalledExactlyOnceWith("WT-12", { runId: "run1", wakeupId: "w9" });
   });
 
-  it("still settles fs calls and publishes after 3 checks with a hung disk, and the hung disk holds no run", async () => {
+  it("publishes after 3 checks with a hung disk, and the hung disk holds no run", async () => {
     const hung = hangs();
     const readInChild = vi.fn((path: string) =>
       path === "/var/lib/docker" ? hung.child : answers({ bsize: GIB, blocks: 100, bavail: 30 }).child,
@@ -502,7 +510,6 @@ describe("the disks of the runner", () => {
     for (let i = 0; i < 3; i++) await runner.claim();
     expect(readInChild.mock.calls.filter(([path]) => path === "/var/lib/docker")).toHaveLength(1);
     expect(fake.runs.claim).toHaveBeenCalledTimes(3);
-    await expect(Promise.all([stat("/"), readdir("/"), stat(import.meta.filename)])).resolves.toHaveLength(3);
     fake.drafts.get.mockResolvedValue(draft({ docs: [draftDoc({ publishedAt: "2026-10-22T09:00:00.000Z" })] }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ runId: "run2" }), wakeup({ id: "w9", reason: "scoping-complete", refId: "WT-12" })]);
     await runner.poll();
@@ -514,6 +521,41 @@ describe("the disks of the runner", () => {
       "disk: cannot read /var/lib/docker: statfs of /var/lib/docker did not answer in 0.02 s",
       "disk: cannot read /var/lib/docker: statfs of /var/lib/docker still hangs from an earlier check",
     ]);
+  });
+
+  // A FIFO with no writer blocks each open() for reading, as a stuck mount blocks statfs. 6 checks are more
+  // than the 4 threads of the node thread pool. In the runner process, the blocked reads take each thread.
+  it("still settles fs calls and publishes after 6 checks with a disk that hangs in a real child", async ({ skip }) => {
+    skip(!hasMkfifo, "mkfifo is missing, and the test needs a FIFO");
+    const dir = await mkdtemp(join(tmpdir(), "wt-disk-"));
+    try {
+      const fifo = join(dir, "fifo");
+      execFileSync("mkfifo", [fifo]);
+      const blocks = `require("node:fs").open(${JSON.stringify(fifo)}, "r", () => {});`;
+      const readInChild = vi.fn((path: string) =>
+        path === "/var/lib/docker" ? statfsInChild(path, blocks) : answers({ bsize: GIB, blocks: 100, bavail: 30 }).child,
+      );
+      const { fake, runner, logs, disk } = setup(createDisk({ minFree: MIN_FREE, timeoutMs: 100, readInChild }));
+      for (let i = 0; i < 5; i++) await runner.claim();
+      expect(fake.runs.claim).toHaveBeenCalledTimes(5);
+      const fsCalls = Promise.all([stat("/"), readdir("/"), stat(import.meta.filename), stat(dir), readdir(dir), stat(fifo)]);
+      const settled = await Promise.race([fsCalls.then(() => true), slow(2000).then(() => false)]);
+      expect(settled).toBe(true);
+      fake.drafts.get.mockResolvedValue(draft({ docs: [draftDoc({ publishedAt: "2026-10-22T09:00:00.000Z" })] }));
+      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ runId: "run2" }), wakeup({ id: "w9", reason: "scoping-complete", refId: "WT-12" })]);
+      await runner.poll();
+      await runner.idle();
+      await runner.stop();
+      expect(disk.check).toHaveBeenCalledTimes(6);
+      expect(fake.drafts.published).toHaveBeenCalledExactlyOnceWith("WT-12", { runId: "run1", wakeupId: "w9" });
+      expect(readInChild.mock.calls.filter(([path]) => path === "/var/lib/docker").length).toBeGreaterThanOrEqual(1);
+      expect(logs.length).toBeGreaterThanOrEqual(1);
+      for (const line of logs) {
+        expect(line).toMatch(/^disk: cannot read \/var\/lib\/docker: statfs of \/var\/lib\/docker (did not answer in 0\.1 s|still hangs from an earlier check)$/);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("stops while a disk child hangs, and kills the child", async () => {
