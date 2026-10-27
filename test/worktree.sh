@@ -28,7 +28,7 @@ repo="$tmp/repo"
 mkdir -p "$repo/scripts"
 cp Makefile "$repo/"
 cp scripts/worktree "$repo/scripts/"
-printf '.env\n.worktrees/\n' >"$repo/.gitignore"
+printf '.env\n.worktrees/\n.data/\n' >"$repo/.gitignore"
 git -C "$repo" add -A
 git -C "$repo" commit -qm base
 git -C "$repo" push -q origin main 2>/dev/null
@@ -37,6 +37,9 @@ git -C "$repo" push -q origin main 2>/dev/null
 printf 'COMPOSE_PROJECT_NAME=watchtower\nWATCHTOWER_API_PORT=8100\nWATCHTOWER_WEB_PORT=4800\nWATCHTOWER_TOKEN=secret\n' >"$repo/.env"
 mkdir -p "$repo/.devcontainer"
 echo 'DEV=1' >"$repo/.devcontainer/.env"
+
+# A database in the primary checkout. A new worktree does not get it.
+mkdir -p "$repo/.data/pg" && echo primary >"$repo/.data/pg/PG_VERSION"
 
 mw() { (cd "$repo" && make --no-print-directory worktree "$@"); }
 
@@ -57,6 +60,8 @@ check "one project name line" '[ "$(grep -c "^COMPOSE_PROJECT_NAME=" "$wt/.env")
 api=$(env_of "$wt" WATCHTOWER_API_PORT); web=$(env_of "$wt" WATCHTOWER_WEB_PORT)
 check "the ports are not 0 and not the ports of the primary" \
   '[ "$api" -gt 0 ] && [ "$web" -gt 0 ] && [ "$api" != 8100 ] && [ "$web" != 4800 ] && [ "$api" != "$web" ]'
+check "the database of a new worktree starts empty" '[ ! -e "$wt/.data/pg" ]'
+check "the worktree .env gets no database value" '! grep -qE "^(DATABASE_URL|POSTGRES_|WATCHTOWER_(DB|PG|UID|GID))" "$wt/.env"'
 check "one line per port" '[ "$(grep -c "^WATCHTOWER_API_PORT=" "$wt/.env")" -eq 1 ] && [ "$(grep -c "^WATCHTOWER_WEB_PORT=" "$wt/.env")" -eq 1 ]'
 out=$(make -s -C "$wt" -f Makefile -f - print <<<'print: ; @echo $(PROJECT) $$WATCHTOWER_API_URL')
 check "make in the worktree uses its project and API port" '[ "$out" = "watchtower-feat http://localhost:$api" ]'

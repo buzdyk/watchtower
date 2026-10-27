@@ -15,8 +15,8 @@ The stack is TypeScript ([ADR 0005](docs/adrs/0005-watch-tower-is-full-typescrip
 In the devcontainer:
 
 ```sh
-make up       # start or restart: api and web in compose, then the runner
-make status   # the compose services, and the runner pid or "runner: not running"
+make up       # start or restart: the database, api and web in compose, then the runner
+make status   # the compose services with their health, and the runner pid or "runner: not running"
 make logs     # follow .data/runner.log
 make runner   # restart the runner only
 make down     # stop the runner, then remove the containers, their anonymous volumes and the network of the stack
@@ -30,6 +30,8 @@ make shell    # open a bash shell in the devcontainer, start it when it is down
 ```
 
 `make worktree NAME=<name> [BRANCH=<branch>] [BASE=<ref>]` makes `.worktrees/<name>` on its branch, with a copy of the `.env` files, its own compose project and its own API and web ports. When the local branch is behind `origin/<branch>`, the command fast-forwards it. When the branch has diverged from `origin/<branch>`, or git refuses the fast-forward, the command warns and uses the local branch. When the branch is checked out in another worktree under `.worktrees/`, the command uses that worktree and changes nothing. When the branch is checked out in the primary checkout or outside `.worktrees/`, the command fails. `make up` in the worktree then runs beside the primary stack, with no runner: `make up WORKTREE_RUNNER=1` or `make runner` starts one, against the api of the worktree, also when the shell has another `WATCHTOWER_API_URL`. A run of the runner starts no runner through make: the runner sets `WATCHTOWER_RUN=1` in the env of each run, and with it, `make up` starts no runner and `make runner` fails, in a worktree and in the primary checkout of the runner, where a chat runs.
+
+Each stack has a Postgres service, `watchtower-db` (`postgres:18.6-alpine`). The api gets its `DATABASE_URL`, but uses SQLite until WT-405. `make up` starts the api only after the healthcheck of `watchtower-db` passes. The data is in `.data/pg` of the checkout, so each checkout and each worktree has its own database, and the database of a new worktree starts empty. `make down` keeps the data. The service runs as the user of `make up`, so the files of `.data/pg` belong to that user. The service has no published port: only the services of the compose network reach it. An api from `pnpm dev:api` in the devcontainer cannot reach the database. To remove a worktree, run `make down` in it first, then `git worktree remove --force` or `rm -rf`. The database goes with `.data/`, and no Docker volume stays.
 
 The runner runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN`. The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.
 
@@ -45,9 +47,10 @@ The API token is optional. Without `WATCHTOWER_TOKEN`, the API accepts every req
 
 The runner records each tool call of a run, each end of a turn, and the start and end of each subagent. The Activity tab of the watch shows them. A record keeps the tool, a short summary of the input, the result and the duration. The summary of a command is its first line. A URL loses its credentials and its query. The runner masks its secrets in the summary. When the push gate denies a tool call, the record keeps the call with the result Denied. A record also keeps a hash of the input and a hash of the output. It never keeps the contents of a file or the output of a tool. The API shows a record for 30 days, and deletes it when the next record comes in after that. To change the limit, set `WATCHTOWER_ACTIVITY_RETENTION_DAYS` in `.env`, to a number of days up to 36500.
 
-Or compose only (api and web):
+Or compose only (database, api and web). Make `.data/pg` first, else Docker makes it as root and the database cannot start:
 
 ```sh
+mkdir -p .data/pg
 docker compose up -d --build
 ```
 

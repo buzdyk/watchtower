@@ -15,10 +15,12 @@ DOCKER ?= docker
 # The prune of make up keeps a network younger than this, in seconds.
 NET_GRACE ?= 300
 COMPOSE := BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(DOCKER) compose $(if $(PROJECT),-p $(PROJECT))
-SERVICES := watchtower-api watchtower-web watchtower-browser
+SERVICES := watchtower-db watchtower-api watchtower-web watchtower-browser
 RUNNER ?= pnpm --filter @watchtower/runner start serve
 # The test points DATA at a temp dir.
 DATA ?= .data
+# The data dir of watchtower-db. compose.yaml mounts .data/pg.
+PG := $(DATA)/pg
 PID := $(DATA)/runner.pid
 LOG := $(DATA)/runner.log
 # Seconds to wait after SIGTERM, then SIGKILL.
@@ -55,10 +57,17 @@ WATCHTOWER_API_URL ?= http://localhost:$(WATCHTOWER_API_PORT)
 endif
 export WATCHTOWER_API_URL WATCHTOWER_TOKEN
 
+# watchtower-db runs as the user of make, so the files of .data/pg belong to that user and not to
+# uid 70 of the image. Then a removal of the checkout needs no sudo. The shell sets UID, but not
+# as an env value, so compose gets its own names.
+WATCHTOWER_UID := $(shell id -u)
+WATCHTOWER_GID := $(shell id -g)
+export WATCHTOWER_UID WATCHTOWER_GID
+
 .PHONY: up down runner logs status worktree rebuild shell
 
-## Start or restart the stack: stop the runner, prune the watchtower-* networks, compose up (api,
-## web), then start the runner.
+## Start or restart the stack: stop the runner, prune the watchtower-* networks, make .data/pg,
+## compose up (db, api, web, browser), then start the runner.
 ## In a worktree, no runner starts unless WORKTREE_RUNNER=1. With WATCHTOWER_RUN, no runner starts.
 ## The runner stops first: an old runner must not claim a run from a new api that it cannot read.
 ## If compose fails, no runner runs until the next make up or make runner.
@@ -69,9 +78,12 @@ export WATCHTOWER_API_URL WATCHTOWER_TOKEN
 ## fails. A stopped container needs its network to start again, so its network stays. A network
 ## younger than NET_GRACE seconds (default 300) stays too: it can belong to the compose up of
 ## another worktree that has not yet made its containers.
+## The mkdir comes before compose up: else Docker makes .data/pg as root for the bind mount, and
+## watchtower-db cannot write to it.
 up:
 	@$(stop_runner)
 	@$(prune_networks)
+	@mkdir -p $(PG)
 	$(COMPOSE) up -d --build --renew-anon-volumes $(SERVICES)
 ifeq ($(UP_RUNNER),1)
 	@$(start_runner)
@@ -82,8 +94,8 @@ else
 endif
 
 ## Stop the runner, then remove the containers, their anonymous node_modules volumes and the
-## <project>_default network of the stack. The bind mounts (.data/) stay. On a stack that is not
-## up, compose down does nothing.
+## <project>_default network of the stack. The bind mounts (.data/, with the database in .data/pg)
+## stay. On a stack that is not up, compose down does nothing.
 down:
 	@$(stop_runner)
 	$(COMPOSE) down -v
@@ -100,7 +112,7 @@ logs:
 	@mkdir -p $(DATA) && touch $(LOG)
 	tail -f $(LOG)
 
-## The compose services, and the runner pid or "not running".
+## The compose services with their health, and the runner pid or "not running".
 status:
 	@$(COMPOSE) ps $(SERVICES)
 	@pid=$$(cat $(PID) 2>/dev/null); \
