@@ -11,6 +11,7 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { isLinearRead, LINEAR_SERVER } from "./gate.ts";
+import { maskStrings } from "./session-env.ts";
 
 // The Linear MCP server, as the runner sees it. The runner holds the token, and the agent of a run never gets it.
 export type LinearMcpPort = {
@@ -97,8 +98,12 @@ export function createLinearMcp(
 // An in-process MCP server for one run. It forwards the Linear read tools to the remote server.
 // An http server config goes to Claude Code as a CLI argument, so its token would show in the process list.
 // The remote tools have JSON schemas, so the proxy sets the list and call handlers on the low-level server.
+// It masks the secret values in the arguments of the agent, keys included, before it sends them to Linear.
 // Throws when the remote server cannot list its tools or lists no read tools.
-export async function linearProxy(remote: LinearMcpPort): Promise<McpSdkServerConfigWithInstance> {
+export async function linearProxy(
+  remote: LinearMcpPort,
+  mask: (text: string) => string,
+): Promise<McpSdkServerConfigWithInstance> {
   const reads = (await remote.listTools()).filter((t) => isLinearRead(t.name));
   if (!reads.length) throw new Error("The Linear MCP server lists no read tools.");
   const names = new Set(reads.map((t) => t.name));
@@ -114,7 +119,7 @@ export async function linearProxy(remote: LinearMcpPort): Promise<McpSdkServerCo
       return refusal(`Linear ${params.name} is blocked: Linear is read-only in a run.`);
     }
     try {
-      return await remote.callTool(params.name, params.arguments, extra.signal);
+      return await remote.callTool(params.name, maskStrings(params.arguments, mask), extra.signal);
     } catch (err) {
       return refusal(`Linear ${params.name} failed: ${err instanceof Error ? err.message : err}`);
     }
