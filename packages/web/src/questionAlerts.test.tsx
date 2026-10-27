@@ -4,8 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Question } from "@watchtower/contract";
 import { resetDelivery } from "./questionAlerts.tsx";
 import { question } from "./test/fixtures.ts";
-import { fakeClient, renderApp } from "./test/render.tsx";
-import { REFRESH_MS } from "./usePolling.ts";
+import { fakeClient, renderApp, reload } from "./test/render.tsx";
 
 // A fake of the browser API. Each notification goes in `shown`.
 type Shown = { title: string; options: NotificationOptions; onclick: (() => void) | null; close: () => void };
@@ -54,7 +53,7 @@ const NOTIFY = { name: "Notify me of new questions" };
 const findNotice = async () => (await screen.findAllByRole("status"))[0]!;
 const getNotice = () => screen.getAllByRole("status")[0]!;
 
-const tick = () => act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+const tick = () => reload();
 
 describe("question alerts", () => {
   it("shows the count of open questions in the document title, and the app name with none", async () => {

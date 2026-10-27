@@ -1,6 +1,14 @@
 import { act, renderHook } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useNow, usePolling } from "./usePolling.ts";
+import { ChangesProvider } from "./changes.tsx";
+import { fakeChanges } from "./test/render.tsx";
+import { useLive, useNow } from "./useLive.ts";
+
+let source = fakeChanges();
+const wrapper = ({ children }: { children: ReactNode }) => createElement(ChangesProvider, { source, children });
+const live = <T>(load: () => Promise<T>, topics?: Parameters<typeof useLive>[1]) =>
+  renderHook(() => useLive(load, topics), { wrapper });
 
 // A load whose promise the test settles by hand.
 function deferred<T>() {
@@ -13,17 +21,16 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-describe("usePolling", () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
+describe("useLive", () => {
+  beforeEach(() => void (source = fakeChanges()));
 
   it("keeps the result of a newer load when an older load finishes after it", async () => {
     const a = deferred<string>();
     const b = deferred<string>();
     const load = vi.fn().mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
-    const { result } = renderHook(() => usePolling(load, 5000));
+    const { result } = live(load, ["runs"]);
 
-    await act(async () => vi.advanceTimersByTime(5000));
+    await act(async () => source.change("runs"));
     expect(load).toHaveBeenCalledTimes(2);
     await act(async () => b.resolve("done"));
     expect(result.current.data).toBe("done");
@@ -35,9 +42,9 @@ describe("usePolling", () => {
     const a = deferred<string>();
     const b = deferred<string>();
     const load = vi.fn().mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
-    const { result } = renderHook(() => usePolling(load, 5000));
+    const { result } = live(load, ["runs"]);
 
-    await act(async () => vi.advanceTimersByTime(5000));
+    await act(async () => source.change("runs"));
     await act(async () => b.resolve("done"));
     await act(async () => a.reject(new Error("timeout")));
     expect(result.current.data).toBe("done");
@@ -52,10 +59,11 @@ describe("usePolling", () => {
       .mockResolvedValueOnce("first")
       .mockReturnValueOnce(b.promise)
       .mockReturnValueOnce(c.promise);
-    const { result } = renderHook(() => usePolling(load, 5000));
+    const { result } = live(load, ["runs"]);
 
     await act(async () => {});
-    await act(async () => vi.advanceTimersByTime(10000));
+    await act(async () => source.change("runs"));
+    await act(async () => source.change("runs"));
     expect(load).toHaveBeenCalledTimes(3);
     await act(async () => c.reject(new Error("down")));
     await act(async () => b.resolve("second"));
@@ -65,20 +73,20 @@ describe("usePolling", () => {
 
   it("shows each result when the loads finish in order", async () => {
     const load = vi.fn().mockResolvedValueOnce("first").mockResolvedValueOnce("second");
-    const { result } = renderHook(() => usePolling(load, 5000));
+    const { result } = live(load, ["runs"]);
 
     await act(async () => {});
     expect(result.current.data).toBe("first");
-    await act(async () => vi.advanceTimersByTime(5000));
+    await act(async () => source.change("runs"));
     expect(result.current.data).toBe("second");
   });
 
   it("keeps the data and shows the error of a newer load that fails", async () => {
     const load = vi.fn().mockResolvedValueOnce("first").mockRejectedValueOnce(new Error("down"));
-    const { result } = renderHook(() => usePolling(load, 5000));
+    const { result } = live(load, ["runs"]);
 
     await act(async () => {});
-    await act(async () => vi.advanceTimersByTime(5000));
+    await act(async () => source.change("runs"));
     expect(result.current.data).toBe("first");
     expect(result.current.error?.message).toBe("down");
   });
@@ -86,13 +94,48 @@ describe("usePolling", () => {
   it("drops a load that started before a local update", async () => {
     const a = deferred<string>();
     const load = vi.fn().mockResolvedValueOnce("first").mockReturnValueOnce(a.promise);
-    const { result } = renderHook(() => usePolling(load, 5000));
+    const { result } = live(load, ["runs"]);
 
     await act(async () => {});
-    await act(async () => vi.advanceTimersByTime(5000));
+    await act(async () => source.change("runs"));
     act(() => result.current.update(() => "local"));
     await act(async () => a.resolve("stale"));
     expect(result.current.data).toBe("local");
+  });
+
+  it("loads again on ready, and on a change of a topic it reads, and not on another topic", async () => {
+    const load = vi.fn().mockResolvedValue("data");
+    live(load, ["runs", "questions"]);
+    await act(async () => {});
+    expect(load).toHaveBeenCalledTimes(1);
+    act(() => source.change("watches", "issues"));
+    expect(load).toHaveBeenCalledTimes(1);
+    act(() => source.change("watches", "questions"));
+    expect(load).toHaveBeenCalledTimes(2);
+    act(() => source.ready());
+    expect(load).toHaveBeenCalledTimes(3);
+    act(() => source.lost());
+    expect(load).toHaveBeenCalledTimes(4);
+  });
+
+  it("loads once and listens to nothing without topics", async () => {
+    const load = vi.fn().mockResolvedValue("data");
+    const { result } = live(load);
+    await act(async () => {});
+    expect(result.current.data).toBe("data");
+    expect(source.listeners).toBe(0);
+    act(() => source.ready());
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops listening on unmount, and keeps one listener over renders", async () => {
+    const load = vi.fn().mockResolvedValue("data");
+    const { rerender, unmount } = live(load, ["runs"]);
+    await act(async () => {});
+    rerender();
+    expect(source.listeners).toBe(1);
+    unmount();
+    expect(source.listeners).toBe(0);
   });
 });
 

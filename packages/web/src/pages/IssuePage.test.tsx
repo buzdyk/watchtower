@@ -3,8 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { issue, question, run, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp } from "../test/render.tsx";
-import { REFRESH_MS } from "../usePolling.ts";
+import { fakeClient, renderApp, reload } from "../test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -149,7 +148,7 @@ describe("issue page tabs", () => {
     );
     expect(await screen.findByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "true");
     open = true;
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     const questions = screen.getByRole("tab", { name: /^Questions/ });
     await waitFor(() => expect(questions).toHaveTextContent(/^Questions 1 open$/));
     expect(questions).toHaveAttribute("aria-selected", "false");
@@ -252,7 +251,7 @@ describe("issue page tabs", () => {
     });
     renderApp(client, "/issues/WT-86");
     const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     // Two polls of the page, each with a list of the open and of the answered questions.
     expect(client.questions.list.mock.calls.filter(([p]) => p?.issue === "WT-86")).toHaveLength(4);
     expect(client.runs.get).toHaveBeenCalledTimes(2);

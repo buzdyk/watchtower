@@ -6,9 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
 import { activity, draft, draftDoc, extraction, issue, message, question, run, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp } from "../test/render.tsx";
+import { fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
-import { REFRESH_MS } from "../usePolling.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -186,7 +185,7 @@ describe("watch chat", () => {
         answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
       }),
     ];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(within(card()).queryByRole("radio")).not.toBeInTheDocument();
     expect(within(card()).getByText("answered")).toBeInTheDocument();
     expect(within(card()).getByText("Linear agent sessions")).toBeInTheDocument();
@@ -279,7 +278,7 @@ describe("watch chat", () => {
     expect(log).toHaveTextContent("No messages yet.");
 
     messages = [message({ text: "Reading the API routes." })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(within(log).getByRole("article", { name: "Agent message" })).toHaveTextContent("Reading the API routes.");
     expect(screen.getByRole("log", { name: "Chat" })).toBe(log);
   });
@@ -459,7 +458,7 @@ describe("watch chat", () => {
       message({ id: "m3", text: "Naming 2.", subagent: naming, createdAt: at(3) }),
       message({ id: "m4", text: "State 2.", subagent: state, createdAt: at(4) }),
     ];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     const groups = within(log).getAllByRole("group");
     expect(groups).toHaveLength(2);
     // State has the newest message now (10:04), so it moves up. The same element, so it stays open.
@@ -542,7 +541,7 @@ describe("watch chat", () => {
     await screen.findByRole("alert");
 
     current = { ...current, doneAt: "2026-10-20T12:00:00.000Z" };
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(screen.queryByRole("form", { name: "Send a message" })).not.toBeInTheDocument();
     const unsent = screen.getByRole("region", { name: "The watch is done. This message did not go to the agent:" });
     expect(unsent).toHaveTextContent("One more thing.");
@@ -620,7 +619,7 @@ describe("watch extractions", () => {
     expect(await screen.findByRole("tab", { name: /^Extractions\s*1\s*unfiled$/ })).toBeInTheDocument();
 
     list = [...list, extraction({ id: "e3", title: "Second" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(tab(/^Extractions/)).toHaveAccessibleName(/^Extractions\s*2\s*unfiled$/);
   });
 
@@ -699,7 +698,7 @@ describe("watch extractions", () => {
     expect(within(card).getByText("filing")).toBeInTheDocument();
 
     list = [extraction({ id: "e1", status: "filed", issue: "WT-200" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(within(card).getByText("filed")).toHaveClass("badge-filed");
     expect(within(card).queryByText("filing")).not.toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/issues/WT-200");
@@ -743,7 +742,7 @@ describe("watch extractions", () => {
     const card = screen.getByRole("article", { name: "Retry the Linear sync" });
     expect(within(card).getByRole("status")).toBeEmptyDOMElement();
     list = [extraction({ id: "e1", error: "Linear could not look up the issue: forbidden" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(within(card).getByRole("status")).toHaveTextContent(
       "The filing failed: Linear could not look up the issue: forbidden",
     );
@@ -1006,7 +1005,7 @@ describe("watch extractions", () => {
     expect(screen.getByRole("button", { name: "File to Linear" })).toBeInTheDocument();
 
     list = [extraction({ id: "e1", filing: true })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     const card = screen.getByRole("article", { name: "Retry the Linear sync" });
     expect(within(card).getByText("filing")).toBeInTheDocument();
     expect(within(card).queryByRole("button")).not.toBeInTheDocument();
@@ -1015,7 +1014,7 @@ describe("watch extractions", () => {
 
     // The extraction is unfiled again. The form does not open by itself.
     list = [extraction({ id: "e1" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(within(card).getByRole("button", { name: "File" })).toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: "File to Linear" })).not.toBeInTheDocument();
   });
@@ -1034,7 +1033,7 @@ describe("watch extractions", () => {
     const card = screen.getByRole("article", { name: "Retry the Linear sync" });
 
     list = [extraction({ id: "e1", filing: true })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(within(card).getByRole("status")).toBeEmptyDOMElement();
 
     await act(async () => answer(extraction({ id: "e1", filing: true })));
@@ -1154,7 +1153,7 @@ describe("watch activity", () => {
     expect(await screen.findByText("No activity yet.")).toBeInTheDocument();
 
     list = [activity({ tool: "Edit", summary: "/repo/a.ts" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(await screen.findByText("/repo/a.ts")).toBeInTheDocument();
   });
 
@@ -1351,7 +1350,7 @@ describe("watch draft", () => {
     expect(before).toBeGreaterThan(0);
     expect(client.drafts.get.mock.calls.length).toBe(before);
 
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(client.drafts.get.mock.calls.length).toBe(before + 1);
     expect(ofDraft()).toHaveLength(before + 1);
     expect(ofDraft().every((params) => params.issue === "WT-12" && params.runId === undefined)).toBe(true);
@@ -1525,7 +1524,7 @@ describe("watch draft", () => {
     expect(await within(panel).findByRole("alert")).toHaveTextContent("a publish of the draft waits for the runner");
 
     current = draft({ ...ready, publishing: true });
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(await publishButton()).toHaveTextContent("Publishing…");
     expect(within(panel).queryByRole("alert")).toBeNull();
   });
@@ -1574,7 +1573,7 @@ describe("watch draft", () => {
     expect(await within(panel).findByRole("status")).toHaveTextContent("The runner publishes the epic to Linear.");
 
     current = draft({ ...ready, publishFailure: { step: "write", ref: "WT-12", error: "Linear is down.", changed: [] } });
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(within(panel).getByRole("status")).toHaveTextContent(
       "The publish stopped at step 2, write the description of WT-12: Linear is down.",
     );
@@ -1644,7 +1643,7 @@ describe("watch draft", () => {
     const panel = screen.getByRole("tabpanel", { name: "Draft" });
     expect(await within(panel).findByText("No draft yet. A scoping run on the issue writes it.")).toBeVisible();
     fail = true;
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(within(panel).getByRole("alert")).toHaveTextContent("Could not refresh. Showing the last data.");
     expect(within(panel).getByText("No draft yet. A scoping run on the issue writes it.")).toBeVisible();
     expect(tab("Draft")).toHaveAccessibleName("Draft");
@@ -1810,7 +1809,7 @@ describe("watch header", () => {
     );
     await screen.findByRole("heading", { level: 1, name: "WT-12 Store the agent messages" });
     fail = true;
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(screen.getByRole("heading", { level: 1, name: "WT-12 Store the agent messages" })).toBeInTheDocument();
     expect(status()).toHaveTextContent(/^Linear status In Progress$/);
   });
@@ -1830,7 +1829,7 @@ describe("watch header", () => {
     );
     await screen.findByRole("heading", { level: 1, name: "WT-12 Store the agent messages" });
     synced = false;
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^WT-12$/);
     expect(status()).not.toBeInTheDocument();
   });
@@ -1850,7 +1849,7 @@ describe("watch header", () => {
     );
     await screen.findByRole("heading", { level: 1, name: "WT-12 Store the agent messages" });
     key = "NS-3";
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^NS-3$/);
     expect(status()).not.toBeInTheDocument();
   });
@@ -1870,7 +1869,7 @@ describe("watch header", () => {
     );
     await screen.findByRole("heading", { level: 1, name: "WT-12 Store the agent messages" });
     key = "NS-3";
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(await screen.findByRole("heading", { level: 1, name: "NS-3 could not load" })).toBeInTheDocument();
     expect(status()).not.toBeInTheDocument();
   });
@@ -1971,7 +1970,7 @@ describe("mark a watch done", () => {
     expect(screen.getByRole("button", { name: "Confirm" })).toHaveFocus();
 
     runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }), run({ id: "r2", status: "queued" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
     expect(markDone()).toBeDisabled();
     expect(reasonsLine()).toHaveTextContent(/^Mark done waits for a run to end\.$/);
@@ -1988,7 +1987,7 @@ describe("mark a watch done", () => {
     expect(markDone()).toHaveFocus();
 
     runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }), run({ id: "r2", status: "queued" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(markDone()).toBeDisabled();
     expect(reasonsLine()).toHaveTextContent(/^Mark done waits for a run to end\.$/);
     expect(reasonsLine()).toHaveFocus();
@@ -2023,12 +2022,12 @@ describe("mark a watch done", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("the watch has a queued, running, waiting or interrupted run");
 
     runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }), run({ id: "r2", status: "queued" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(screen.queryByText(/^Could not mark the watch done/)).not.toBeInTheDocument();
     expect(markDone()).toBeDisabled();
 
     runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }), run({ id: "r2", status: "done" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(markDone()).toBeEnabled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -2110,7 +2109,7 @@ describe("mark a watch done", () => {
     expect(markDone()).toBeDisabled();
 
     waits = false;
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(markDone()).toBeEnabled();
     expect(screen.queryByText(/^Mark done waits for/)).not.toBeInTheDocument();
     expect(client.watches.done).not.toHaveBeenCalled();
@@ -2307,7 +2306,7 @@ describe("mark a watch done", () => {
     expect(markDone()).toBeDisabled();
 
     list = [extraction({ id: "e1", status: "filed", issue: "WT-200" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(markDone()).toBeEnabled();
     expect(screen.queryByRole("link", { name: "Open the Extractions tab" })).not.toBeInTheDocument();
   });
@@ -2340,7 +2339,7 @@ describe("mark a watch done", () => {
 
     current = { ...current, doneAt: null };
     questions = [question()];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(markDone()).toBeDisabled();
     expect(markDone()).toHaveAccessibleDescription(
       "Mark done waits for an answer to the open question.",
@@ -2832,7 +2831,7 @@ describe("set the PR of the watch", () => {
     await user.type(within(form()).getByLabelText("Pull request URL"), "x");
     // A poll shows that the watch is done, for example from another tab.
     current = { ...open, doneAt: "2026-10-21T12:00:00.000Z" };
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     await user.click(await screen.findByRole("button", { name: "Resume" }));
 
     await waitFor(() => expect(screen.getByRole("button", { name: /^Mark done/ })).toHaveFocus());
@@ -2906,7 +2905,7 @@ describe("the disk hold on the watch page", () => {
     });
     expect(await screen.findByText(/Disk space is low/)).toBeInTheDocument();
     fail = true;
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(hold()).toBeInTheDocument();
   });
 
@@ -2914,7 +2913,7 @@ describe("the disk hold on the watch page", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     render({ disk, getWatch: () => new Promise<never>(() => {}) });
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(disk).not.toHaveBeenCalled();
     expect(hold()).toBeNull();
   });
@@ -2924,7 +2923,7 @@ describe("the disk hold on the watch page", () => {
     const disk = vi.fn(async () => held());
     render({ disk, getWatch: () => Promise.reject(new Error("watch not found")) });
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: watch not found");
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(disk).not.toHaveBeenCalled();
     expect(hold()).toBeNull();
   });
@@ -2937,7 +2936,7 @@ describe("the disk hold on the watch page", () => {
       getWatch: async () => ({ ...withRuns(run({ status: "done" })), doneAt: "2026-10-20T12:00:00.000Z" }),
     });
     await screen.findByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""));
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(disk).not.toHaveBeenCalled();
     expect(hold()).toBeNull();
   });
@@ -2957,7 +2956,7 @@ describe("the disk hold on the watch page", () => {
     await page({ disk: async () => state });
     expect(await screen.findByText(/Disk space is low/)).toBeInTheDocument();
     state = held({ held: false });
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(hold()).toBeNull();
   });
 });

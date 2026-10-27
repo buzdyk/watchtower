@@ -4,8 +4,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { extraction, inProgressWatch, issue, question, run, sighting, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp } from "../test/render.tsx";
-import { REFRESH_MS } from "../usePolling.ts";
+import { fakeClient, renderApp, reload } from "../test/render.tsx";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
 const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
@@ -166,7 +165,7 @@ describe("issue title next to the key", () => {
     await within(card).findByText("Store the runs");
 
     title = "Store the runs in SQLite";
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expectTitle(card, "WT-12", "Store the runs in SQLite");
     expect(within(card).queryByText("Store the runs")).not.toBeInTheDocument();
   });

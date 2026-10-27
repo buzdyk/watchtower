@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { ApiRequestError } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
-import { REFRESH_MS, usePolling } from "../usePolling.ts";
+import { useLive } from "../useLive.ts";
+import { topicsOf } from "../topics.ts";
 import { Blockers } from "./Blockers.tsx";
 import { FailedMark } from "./FailedMark.tsx";
 import { IssueLink } from "./IssueLink.tsx";
@@ -13,13 +14,13 @@ import { IssueLink } from "./IssueLink.tsx";
 export function IssueHeader({ issue, children }: { issue: string; children?: ReactNode }) {
   const client = useClient();
   // Null when the store has no row for the key.
-  const { data, error } = usePolling(
+  const { data, error } = useLive(
     () =>
       client.issues.get(issue).catch((err: unknown) => {
         if (err instanceof ApiRequestError && err.status === 404) return null;
         throw err;
       }),
-    REFRESH_MS,
+    topicsOf("issues"),
   );
   return (
     <header className="watch-header">

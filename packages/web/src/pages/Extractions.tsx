@@ -82,7 +82,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange }: CardProps) {
 
   const status = e.filing ? "filing" : e.status;
   const fileable = e.status === "unfiled" && !e.filing;
-  // A poll can show that another tab filed or dropped the extraction. Then the form closes, the
+  // A load can show that another tab filed or dropped the extraction. Then the form closes, the
   // status element announces the new state, and the heading gets the focus. While this tab sends,
   // send does these steps.
   useEffect(() => {
@@ -91,7 +91,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange }: CardProps) {
     setAnnouncement(`The extraction is ${status} in another tab.`);
     heading.current?.focus();
   }, [editing, fileable, sending, status]);
-  // A poll can show that the runner stopped the filing. The status element announces the error.
+  // A load can show that the runner stopped the filing. The status element announces the error.
   const wasFiling = useRef(e.filing);
   useEffect(() => {
     if (wasFiling.current && fileable && e.error) setAnnouncement(`The filing failed: ${e.error}`);

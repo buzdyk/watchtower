@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { ApiRequestError, type Suggestion, type Watch } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { issue, message, run, suggestion, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp } from "../test/render.tsx";
+import { fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
 const started = run({ issue: null, status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" });
@@ -301,7 +301,7 @@ describe("suggestion cards", () => {
     await user.keyboard("{Enter}");
     await blurWhenDisabled(button);
     open = [watch({ id: "w5", issue: "WT-20" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     const link = await within(c).findByRole("link", { name: "Go to the watch of WT-20" });
     act(() => held.reject(new ApiRequestError(409, { error: "the issue has an active run" })));
     await act(() => vi.advanceTimersByTimeAsync(0));
@@ -309,7 +309,7 @@ describe("suggestion cards", () => {
     expect(link).not.toHaveFocus();
     expect(document.body).toHaveFocus();
     open = [watch({ id: "w5", issue: "WT-20", doneAt: "2026-10-25T10:00:00.000Z" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(await within(c).findByRole("button", { name: "Start dev" })).not.toHaveFocus();
     expect(document.body).toHaveFocus();
   });
@@ -332,7 +332,7 @@ describe("suggestion cards", () => {
     act(() => held.reject(new ApiRequestError(409, { error: "the issue has an active run" })));
     await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
     open = [watch({ id: "w5", issue: "WT-20" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveFocus();
   });
 
@@ -356,7 +356,7 @@ describe("suggestion cards", () => {
     const box = screen.getByRole("textbox", { name: "Message" });
     await user.click(box);
     open = [watch({ id: "w5", issue: "WT-20" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     const link = await within(c).findByRole("link", { name: "Go to the watch of WT-20" });
     expect(link).not.toHaveFocus();
     expect(box).toHaveFocus();
@@ -375,14 +375,14 @@ describe("suggestion cards", () => {
     await user.click(await within(c).findByRole("button", { name: "Start dev" }));
     expect(await within(c).findByRole("alert")).toHaveTextContent("Could not start the watch");
     open = [watch({ id: "w5", issue: "WT-20" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute(
       "href",
       "/watches/w5",
     );
     expect(within(c).queryByRole("alert")).not.toBeInTheDocument();
     open = [watch({ id: "w5", issue: "WT-20", doneAt: "2026-10-25T10:00:00.000Z" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
     expect(within(c).queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -400,14 +400,14 @@ describe("suggestion cards", () => {
     expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
     fail = true;
     const calls = vi.mocked(client.issues.list).mock.calls.length;
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(vi.mocked(client.issues.list).mock.calls.length).toBeGreaterThan(calls);
     expect(within(c).getByText("Prove runs")).toBeInTheDocument();
     expect(within(c).getByRole("button", { name: "Start dev" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(factsNotes()).toEqual([["status", "Could not load the issues. The cards may be out of date."]]);
     fail = false;
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     await waitFor(() => expect(factsNotes()).toEqual([]));
     expect(within(c).getByRole("button", { name: "Start dev" })).toBeInTheDocument();
   });
@@ -429,7 +429,7 @@ describe("suggestion cards", () => {
     expect(log).not.toContainElement(alert);
     expect(factsNotes()).toHaveLength(1);
     fail = false;
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(await screen.findAllByText("Prove runs")).toHaveLength(2);
     expect(factsNotes()).toEqual([]);
   });

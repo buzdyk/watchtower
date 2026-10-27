@@ -1,16 +1,11 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
+import { apiProxy } from "./proxy.ts";
 
-// The proxy adds the token server-side, so it never reaches the browser bundle.
-const token = process.env.WATCHTOWER_TOKEN;
-const proxy = {
-  "/api": {
-    target: process.env.WATCHTOWER_API_URL ?? "http://localhost:8100",
-    changeOrigin: true,
-    rewrite: (path: string) => path.replace(/^\/api/, "") || "/",
-    headers: token ? { authorization: `Bearer ${token}` } : {},
-  },
-};
+const proxy = apiProxy({
+  target: process.env.WATCHTOWER_API_URL ?? "http://localhost:8100",
+  token: process.env.WATCHTOWER_TOKEN,
+});
 
 // Tailscale hostnames (<host>.<tailnet>.ts.net) and localhost, plus a comma-separated extra list.
 const allowedHosts = [

@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import { CheckoutLine } from "../components/CheckoutLine.tsx";
 import { ClaimLine } from "../components/ClaimLine.tsx";
 import { DiskLine } from "../components/DiskLine.tsx";
-import type { Polled } from "../usePolling.ts";
+import type { Live } from "../useLive.ts";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 
@@ -37,7 +37,7 @@ export function DashboardPage() {
 }
 
 // The number of open items, or why it is not shown. The error text is the one of PageBody, with no error message.
-function OpenCount({ state: { data, error } }: { state: Pick<Polled<unknown[]>, "data" | "error"> }) {
+function OpenCount({ state: { data, error } }: { state: Pick<Live<unknown[]>, "data" | "error"> }) {
   if (data) {
     return (
       <>

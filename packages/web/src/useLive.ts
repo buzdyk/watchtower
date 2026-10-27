@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ChangeTopic } from "@watchtower/contract";
+import { useChanges } from "./changes.tsx";
 
-export const REFRESH_MS = 5000;
+// The interval of the clocks of the relative times on the page.
+export const CLOCK_MS = 5000;
 
-export type Polled<T> = {
+export type Live<T> = {
   data: T | undefined;
   error: Error | undefined;
   loading: boolean;
@@ -10,10 +13,14 @@ export type Polled<T> = {
   update: (change: (data: T) => T) => void;
 };
 
-// Loads once on mount, then again every intervalMs when it is set. A load can take longer than the
-// interval, so loads overlap and can finish out of order. Each load gets a number. Data from a load
-// older than the data on the page is dropped, and so is an error older than the data or the error.
-export function usePolling<T>(load: () => Promise<T>, intervalMs?: number): Polled<T> {
+// Loads once on mount. With topics, it loads again on each ready or loss of the stream of GET /events,
+// and on each change of one of the topics. A load can take longer than the next signal, so loads overlap
+// and can finish out of order. Each load gets a number. Data from a load older than the data on the page
+// is dropped, and so is an error older than the data or the error.
+export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic[]): Live<T> {
+  const changes = useChanges();
+  // The effect runs again when the topics change, not when the array is a new one with the same topics.
+  const topicsKey = topics?.join(",");
   const [state, setState] = useState<{ data?: T; error?: Error }>({});
   const loadRef = useRef(load);
   const version = useRef(0);
@@ -44,13 +51,16 @@ export function usePolling<T>(load: () => Promise<T>, intervalMs?: number): Poll
       }
     };
     void run();
-    if (intervalMs === undefined) return () => void (active = false);
-    const timer = setInterval(run, intervalMs);
+    if (topicsKey === undefined) return () => void (active = false);
+    const wanted = new Set(topicsKey.split(","));
+    const unsubscribe = changes.subscribe((signal) => {
+      if (signal.kind !== "change" || [...signal.topics].some((topic) => wanted.has(topic))) void run();
+    });
     return () => {
       active = false;
-      clearInterval(timer);
+      unsubscribe();
     };
-  }, [intervalMs]);
+  }, [changes, topicsKey]);
 
   const update = useCallback((change: (data: T) => T) => {
     version.current += 1;
