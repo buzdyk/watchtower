@@ -31,12 +31,14 @@ the asking agent back to work.
 - Each watch has a chat on the watch page. The chat shows the agent's messages and the
   questions of the watch's runs in one timeline. An answered question stays in the timeline.
 - Each new question has a run, so it has a chat. The api refuses a question without a run.
-- The user answers a question in the watch chat, and in no other place.
+- The user answers a question in Inbox → Questions or in the watch chat.
 - The inbox has three pages. Routing shows the open sightings. Questions shows each open
-  question with a link to the chat of its watch. Events shows the events of all runs: questions,
-  decisions, run status and PRs. Each event of a run links to the chat of its watch.
-- Inbox → Questions, the issue page and Events show a question with a link to the chat of its
-  watch, and no answer form.
+  question with its answer form and a link to the chat of its watch. Events shows the events of
+  all runs: questions, decisions, run status and PRs. Each event of a run links to the chat of
+  its watch.
+- The answer form shows the context, the options with the recommendation, and a free-text
+  answer. The issue page and Events show a question with a link to the chat of its watch, and
+  no answer form.
 - The start page of the web app is a dashboard. It shows the number of open sightings and open
   questions, and links to each inbox page.
 - The agent writes the resulting spec into the Linear issue. Decisions at ground-rule level are
