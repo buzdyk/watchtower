@@ -251,6 +251,15 @@ describe("copy-sqlite", () => {
     await expectNothingWritten(db);
   });
 
+  it("stops on a blob, names the table and the row, and writes nothing", async () => {
+    const db = await freshDb();
+    // Without the check, the text column gets "65,66,67" and the counts are equal.
+    const path = sqliteFile(`UPDATE watches SET issue = X'414243' WHERE id = 'w-1';`);
+
+    await expect(copySqlite(path, db, quiet)).rejects.toThrow(`Table watches, row 1 (id = "w-1"): column issue holds a blob.`);
+    await expectNothingWritten(db);
+  });
+
   it("stops on a JSON value that jsonb refuses, names the table and the row, and writes nothing", async () => {
     const db = await freshDb();
     // Valid JSON, but jsonb does not hold \u0000.

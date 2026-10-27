@@ -167,7 +167,7 @@ function readRows(sqlite: DatabaseSync, table: Table): { rows: Value[][]; rowids
   const source = sqlite.prepare(`SELECT "rowid" AS "__rowid", ${select} FROM "${table.name}" ORDER BY "rowid"`);
   source.setReturnArrays(true);
   const rowids: number[] = [];
-  const rows = (source.all() as unknown as Value[][]).map((raw) => {
+  const rows = (source.all() as unknown as (Value | Uint8Array)[][]).map((raw) => {
     const [rowid, ...values] = raw;
     rowids.push(rowid as number);
     return values.map((value, i) => convert(sqlite, table, table.columns[i]!, rowid as number, value));
@@ -176,8 +176,10 @@ function readRows(sqlite: DatabaseSync, table: Table): { rows: Value[][]; rowids
   return { rows, rowids, count: n };
 }
 
-function convert(sqlite: DatabaseSync, table: Table, column: Column, rowid: number, value: Value): Value {
+function convert(sqlite: DatabaseSync, table: Table, column: Column, rowid: number, value: Value | Uint8Array): Value {
   if (value === null) return null;
+  // The store holds no blob. A blob goes to Postgres as the text of its bytes, so the copy stops on one.
+  if (value instanceof Uint8Array) throw new CopyError(`Table ${table.name}, ${rowName(sqlite, table, rowid)}: column ${column.name} holds a blob.`);
   if (column.kind === "json") {
     try {
       JSON.parse(value as string);

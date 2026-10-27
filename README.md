@@ -99,7 +99,7 @@ Do these steps once, in the primary checkout. A worktree starts with an empty da
 
    - The database has rows.
    - A table or a column is in SQLite and not in the Postgres schema, or the other way.
-   - A text value holds a NUL byte.
+   - A text value holds a NUL byte, or a value is a blob.
    - A JSON value is not valid.
    - A foreign key does not hold.
    - Postgres refuses a value, for example a text in an integer column. The error names the row.
