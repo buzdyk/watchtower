@@ -37,6 +37,26 @@ function heldCreate() {
   return { held, createWatch };
 }
 
+// A call that fails only when the test calls reject.
+function heldFailure() {
+  const held = { reject: (_err: Error) => {} };
+  const call = () =>
+    new Promise<never>((_, fail) => {
+      held.reject = fail;
+    });
+  return { held, call };
+}
+
+// In a real browser, a button that becomes disabled loses the focus to the page. jsdom keeps the focus on it, so
+// the test moves the focus to a scratch button and removes that button.
+async function blurWhenDisabled(button: HTMLElement) {
+  await waitFor(() => expect(button).toBeDisabled());
+  const scratch = document.body.appendChild(document.createElement("button"));
+  act(() => scratch.focus());
+  scratch.remove();
+  expect(document.body).toHaveFocus();
+}
+
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -232,6 +252,116 @@ describe("suggestion cards", () => {
     expect(within(c).getByRole("button", { name: "Start dev" })).toBeEnabled();
   });
 
+  it("gives the focus back to Start dev after a failed start", async () => {
+    const user = userEvent.setup();
+    const { held, call } = heldFailure();
+    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch: call });
+    const c = await card("WT-20");
+    const button = await within(c).findByRole("button", { name: "Start dev" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await blurWhenDisabled(button);
+    act(() => held.reject(new Error("the store is locked")));
+    expect(await within(c).findByRole("alert")).toHaveTextContent("Could not start the watch: the store is locked");
+    await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
+  });
+
+  it("keeps the focus in the message box when a start fails while the user types", async () => {
+    const user = userEvent.setup();
+    const { held, call } = heldFailure();
+    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch: call });
+    const c = await card("WT-20");
+    const button = await within(c).findByRole("button", { name: "Start dev" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await blurWhenDisabled(button);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    await user.click(box);
+    await user.keyboard("Hi");
+    act(() => held.reject(new Error("the store is locked")));
+    expect(await within(c).findByRole("alert")).toHaveTextContent("Could not start the watch: the store is locked");
+    await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toBeEnabled());
+    expect(box).toHaveFocus();
+    expect(box).toHaveValue("Hi");
+  });
+
+  it("moves no focus after a 409 when a poll found a watch of the issue, also after that watch is done", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { held, call } = heldFailure();
+    let open: Watch[] = [];
+    page([suggestion()], {
+      issues: async () => [issue({ key: "WT-20", status: "Todo" })],
+      watches: async () => open,
+      createWatch: call,
+    });
+    const c = await card("WT-20");
+    const button = await within(c).findByRole("button", { name: "Start dev" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await blurWhenDisabled(button);
+    open = [watch({ id: "w5", issue: "WT-20" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    const link = await within(c).findByRole("link", { name: "Go to the watch of WT-20" });
+    act(() => held.reject(new ApiRequestError(409, { error: "the issue has an active run" })));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(within(c).queryByRole("button")).not.toBeInTheDocument();
+    expect(link).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+    open = [watch({ id: "w5", issue: "WT-20", doneAt: "2026-10-25T10:00:00.000Z" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(await within(c).findByRole("button", { name: "Start dev" })).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+  });
+
+  it("moves the focus to the link of the watch when a poll finds it after a 409", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { held, call } = heldFailure();
+    let open: Watch[] = [];
+    page([suggestion()], {
+      issues: async () => [issue({ key: "WT-20", status: "Todo" })],
+      watches: async () => open,
+      createWatch: call,
+    });
+    const c = await card("WT-20");
+    const button = await within(c).findByRole("button", { name: "Start dev" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await blurWhenDisabled(button);
+    act(() => held.reject(new ApiRequestError(409, { error: "the issue has an active run" })));
+    await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
+    open = [watch({ id: "w5", issue: "WT-20" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveFocus();
+  });
+
+  it("keeps the focus in the message box when a poll finds a watch after a 409", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { held, call } = heldFailure();
+    let open: Watch[] = [];
+    page([suggestion()], {
+      issues: async () => [issue({ key: "WT-20", status: "Todo" })],
+      watches: async () => open,
+      createWatch: call,
+    });
+    const c = await card("WT-20");
+    const button = await within(c).findByRole("button", { name: "Start dev" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await blurWhenDisabled(button);
+    act(() => held.reject(new ApiRequestError(409, { error: "the issue has an active run" })));
+    await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
+    const box = screen.getByRole("textbox", { name: "Message" });
+    await user.click(box);
+    open = [watch({ id: "w5", issue: "WT-20" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    const link = await within(c).findByRole("link", { name: "Go to the watch of WT-20" });
+    expect(link).not.toHaveFocus();
+    expect(box).toHaveFocus();
+  });
+
   it("removes the error of a start when a poll finds a watch of the issue, also after that watch is done", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -365,6 +495,46 @@ describe("suggestion cards", () => {
     await user.click(await within(c).findByRole("button", { name: "Link this watch" }));
     expect(await within(c).findByRole("alert")).toHaveTextContent("Could not link the watch: the watch already has issue WT-3");
     expect(within(c).getByRole("button", { name: "Link this watch" })).toBeEnabled();
+  });
+
+  it("gives the focus back to Link this watch after a failed link", async () => {
+    const user = userEvent.setup();
+    const { held, call } = heldFailure();
+    page([suggestion()], {
+      issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
+      linkWatch: call,
+    });
+    const c = await card("WT-20");
+    const button = await within(c).findByRole("button", { name: "Link this watch" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await blurWhenDisabled(button);
+    expect(within(c).getByRole("button", { name: "Start dev" })).toBeDisabled();
+    act(() => held.reject(new Error("the watch already has issue WT-3")));
+    expect(await within(c).findByRole("alert")).toHaveTextContent("Could not link the watch: the watch already has issue WT-3");
+    await waitFor(() => expect(within(c).getByRole("button", { name: "Link this watch" })).toHaveFocus());
+  });
+
+  it("keeps the focus in the message box when a link fails while the user types", async () => {
+    const user = userEvent.setup();
+    const { held, call } = heldFailure();
+    page([suggestion()], {
+      issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
+      linkWatch: call,
+    });
+    const c = await card("WT-20");
+    const button = await within(c).findByRole("button", { name: "Link this watch" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await blurWhenDisabled(button);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    await user.click(box);
+    await user.keyboard("Hi");
+    act(() => held.reject(new Error("the watch already has issue WT-3")));
+    expect(await within(c).findByRole("alert")).toHaveTextContent("Could not link the watch: the watch already has issue WT-3");
+    await waitFor(() => expect(within(c).getByRole("button", { name: "Link this watch" })).toBeEnabled());
+    expect(box).toHaveFocus();
+    expect(box).toHaveValue("Hi");
   });
 
   it("shows only Link this watch for an issue in progress", async () => {
