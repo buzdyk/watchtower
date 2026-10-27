@@ -216,11 +216,11 @@ describe("issue page tabs", () => {
     expect(client.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-86" });
   });
 
-  it("links an open question with a run that is not found to the inbox, with no chat link", async () => {
+  it("shows an open question with a run that is not found as its text with no link", async () => {
     renderApp(fakeClient({ open: async () => [question({ issue: "WT-86", runId: "r404" })] }), "/issues/WT-86");
     const card = await screen.findByRole("article", { name: "Which store holds agent messages?" });
-    expect(within(card).getByRole("link", { name: "Answer in the inbox" })).toHaveAttribute("href", "/inbox/questions");
-    expect(within(card).queryByRole("link", { name: "Answer in the chat" })).not.toBeInTheDocument();
+    expect(within(card).getByRole("heading", { name: "Which store holds agent messages?" })).toBeInTheDocument();
+    expect(within(card).queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("links a question to the chat of a run on another issue key, by the ID of the run", async () => {

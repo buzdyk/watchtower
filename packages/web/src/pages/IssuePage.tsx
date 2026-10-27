@@ -186,18 +186,16 @@ function ChatLink({ watchId, children }: { watchId: string | null; children: Rea
 }
 
 // The user answers the question in the chat of its watch. A question without a watch has no chat, so
-// it links to the inbox, which answers every open question. The page shows no answer form.
+// it gets no link. The page shows no answer form.
 function OpenQuestion({ question, watchId }: { question: Question; watchId: string | null }) {
   return (
     <article className="card" aria-label={question.question}>
       <h2 className="card-title">{question.question}</h2>
-      <p className="run-links">
-        {watchId ? (
+      {watchId && (
+        <p className="run-links">
           <ChatLink watchId={watchId}>Answer in the chat</ChatLink>
-        ) : (
-          <Link to="/inbox/questions">Answer in the inbox</Link>
-        )}
-      </p>
+        </p>
+      )}
     </article>
   );
 }
