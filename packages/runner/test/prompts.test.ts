@@ -41,6 +41,24 @@ describe("record_extraction in the prompts", () => {
   });
 });
 
+// WT-444: a run in a watch without an issue has ask_question and record_decision too.
+describe("decisions in the prompts", () => {
+  const decide = (append: string) => append.split("\n").filter((line) => /ask_question|record_decision/.test(line));
+
+  it("gives a run in a watch without an issue the same decide lines as a run on an issue", () => {
+    expect(decide(systemAppend(true, true))).toHaveLength(3);
+    expect(decide(systemAppend(true, false))).toEqual(decide(systemAppend(true, true)));
+    expect(decide(systemAppend(false, false))).toEqual(decide(systemAppend(false, true)));
+  });
+
+  it("does not tell a run in a watch without an issue to write the decisions in its reply", () => {
+    for (const append of [systemAppend(true, false), systemAppend(false, false)]) {
+      expect(append).not.toContain("This watch has no Linear issue");
+      expect(append).not.toContain("in your reply, with options");
+    }
+  });
+});
+
 describe("suggest_issues in the prompts", () => {
   it("tells only a run in a watch without an issue to send the issues with suggest_issues, and not in prose", () => {
     const line =

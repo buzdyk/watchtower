@@ -283,7 +283,7 @@ describe("draft publish", () => {
     const { call, client, run, save, rooted } = await opened();
     await rooted();
     await save({ ref: "WT-2", action: "update" });
-    const other = await client.questions.create({ ...questionInput(run.id), issue: "WT-2" });
+    const other = await client.questions.create(questionInput((await agentRun(client, "WT-2")).id));
     expect((await call("POST", "/drafts/WT-1/complete")).status).toBe(202);
     expect(other.status).toBe("open");
   });

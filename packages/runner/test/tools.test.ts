@@ -158,13 +158,23 @@ describe("watchtower tools", () => {
     expect((fake.extractions.record.mock.calls[0]![0] as { toolCallId?: string }).toolCallId).toBeUndefined();
   });
 
-  it("ask_question uses the runner's run ID and issue, not the model's", async () => {
+  // The API takes the issue of the watch (WT-444), so the tool sends no issue.
+  it("ask_question sends the run ID of the runner and no issue", async () => {
     const { fake, toolset, call } = setup();
     const res = await call("ask_question", { ...ask, runId: "evil", issue: "XX-1" });
     expect(res.isError).toBeUndefined();
-    expect(fake.questions.create).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: "run1", issue: "WT-12", question: ask.question }),
-    );
+    expect(fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1", question: ask.question }));
+    expect((fake.questions.create.mock.calls as unknown[][])[0]![0]).not.toHaveProperty("issue");
+    expect(toolset.asked()).toBe(true);
+  });
+
+  it("gives ask_question to a run in a watch without an issue, and the turn ends after the call", async () => {
+    const { fake, client } = fakeClient();
+    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null });
+    const res = await toolset.tools.find((t) => t.name === "ask_question")!.handler(ask, {});
+    expect(res.isError).toBeUndefined();
+    expect(JSON.parse(text(res))).toEqual({ questionId: "q1", status: "waiting for an answer" });
+    expect((fake.questions.create.mock.calls as unknown[][])[0]![0]).not.toHaveProperty("issue");
     expect(toolset.asked()).toBe(true);
   });
 
@@ -247,9 +257,12 @@ describe("record_decision", () => {
     const names = setup().toolset.tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(["ask_question", "record_decision"]));
     expect(issueSetup().names).toEqual(expect.arrayContaining(["ask_question", "record_decision"]));
+    const { client } = fakeClient();
+    const noIssue = createToolset({ client, runId: "run1", watchId: "w1", issue: null }).tools.map((t) => t.name);
+    expect(noIssue).toEqual(expect.arrayContaining(["ask_question", "record_decision"]));
   });
 
-  it("records with the runner's run ID and issue, and does not end the turn", async () => {
+  it("records with the runner's run ID, sends no issue, and does not end the turn", async () => {
     const { fake, toolset, call } = setup();
     const shape = Object.keys(toolset.tools.find((t) => t.name === "record_decision")!.inputSchema);
     expect(shape).not.toContain("runId");
@@ -257,8 +270,9 @@ describe("record_decision", () => {
     const res = await call("record_decision", { ...decision, runId: "evil", issue: "XX-1" });
     expect(res.isError).toBeUndefined();
     expect(fake.questions.record).toHaveBeenCalledWith(
-      expect.objectContaining({ pick: "a", reason: decision.reason, context: "", runId: "run1", issue: "WT-12" }),
+      expect.objectContaining({ pick: "a", reason: decision.reason, context: "", runId: "run1" }),
     );
+    expect((fake.questions.record.mock.calls as unknown[][])[0]![0]).not.toHaveProperty("issue");
     expect(toolset.asked()).toBe(false);
   });
 
@@ -279,6 +293,18 @@ describe("record_decision", () => {
       "WT-12",
       "**Decided without asking:** SQLite or Postgres?\nPick: SQLite (a)\nReason: The store is small.",
     );
+  });
+
+  // WT-444: the API gives the decision the issue of the watch. A decision without one gets no comment.
+  it("records a decision in a watch without an issue, with no Linear comment", async () => {
+    const { fake, client } = fakeClient();
+    fake.questions.record.mockResolvedValueOnce(question({ id: "d1", issue: null }));
+    const linear = fakeLinear();
+    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null, linear });
+    const res = await toolset.tools.find((t) => t.name === "record_decision")!.handler(decision, {});
+    expect(res.isError).toBeUndefined();
+    expect(JSON.parse(text(res))).toEqual({ questionId: "d1", status: "recorded" });
+    expect(linear.comment).not.toHaveBeenCalled();
   });
 
   it("still records when the Linear comment fails, so the agent does not record again", async () => {
@@ -502,7 +528,7 @@ function scopingSetup() {
 }
 
 describe("scoping tools", () => {
-  it("give no draft tools, ask_question or record_decision to a toolset without an issue", async () => {
+  it("give no draft tools to a toolset without an issue, but ask_question and record_decision", async () => {
     const { client } = fakeClient();
     const linear = fakeLinear();
     const toolset = createToolset({
@@ -515,7 +541,7 @@ describe("scoping tools", () => {
       scoping: { turn: "t1" },
     });
     const names = toolset.tools.map((t) => t.name);
-    expect(names).toEqual(["suggest_issues", "record_extraction", "fix_extraction", "link_adr", "open_review", "post_finding", "get_review", "answer_finding"]);
+    expect(names).toEqual(["ask_question", "record_decision", "suggest_issues", "record_extraction", "fix_extraction", "link_adr", "open_review", "post_finding", "get_review", "answer_finding"]);
   });
 
   it("give the draft tools and record_extraction only to a scoping toolset, and no write_spec", () => {

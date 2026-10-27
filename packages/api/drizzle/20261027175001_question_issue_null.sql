@@ -1,0 +1,1 @@
+ALTER TABLE "questions" ALTER COLUMN "issue" DROP NOT NULL;

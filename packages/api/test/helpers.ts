@@ -71,13 +71,23 @@ export async function agentRun(client: Client, issue: string | null = "WT-1"): P
 
 export const questionInput = (runId: string) => ({
   runId,
-  issue: "WT-1",
   question: "Which store?",
   options: [
     { key: "a", label: "SQLite" },
     { key: "b", label: "Postgres" },
   ],
   recommendation: "a",
+});
+
+export const decisionInput = (runId: string) => ({
+  runId,
+  question: "Which store?",
+  options: [
+    { key: "a", label: "SQLite" },
+    { key: "b", label: "Postgres" },
+  ],
+  pick: "a",
+  reason: "The store is small.",
 });
 
 export const reviewInput = (reviewerRunId: string) => ({

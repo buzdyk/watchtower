@@ -137,9 +137,10 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
   return insertRun(store, watch, input.kind, input.prompt);
 }
 
-// The runs of the watch take the issue. An open sighting of the issue becomes watched, as in startWatch.
-// The same issue again gives the watch as it is, also when the issue closed after the link: the
-// request writes nothing. The issue must be in the issue store and not closed.
+// The runs of the watch and its questions without an issue take the issue. An open sighting of the
+// issue becomes watched, as in startWatch. The same issue again gives the watch as it is, also when
+// the issue closed after the link: the request writes nothing. The issue must be in the issue store
+// and not closed.
 async function linkIssue(store: Store, id: string, issue: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.issue === issue) return watch;
@@ -167,6 +168,8 @@ async function linkIssue(store: Store, id: string, issue: string): Promise<Watch
   if (run) throw conflict(`issue ${issue} already has a queued, running, waiting or interrupted run`);
   const at = now();
   await store.update(runs).set({ issue, updatedAt: at }).where(eq(runs.watchId, watch.id));
+  const runIds = store.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watch.id));
+  await store.update(questions).set({ issue }).where(and(inArray(questions.runId, runIds), isNull(questions.issue)));
   await store
     .update(sightings)
     .set({ status: "watched", watchId: watch.id, decidedAt: at })

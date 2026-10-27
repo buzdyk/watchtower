@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { questions } from "../src/db/schema.ts";
-import { agentRun, questionInput, setup } from "./helpers.ts";
+import { agentRun, decisionInput, questionInput, setup } from "./helpers.ts";
 
 async function withRun() {
   const ctx = await setup();
@@ -16,6 +16,7 @@ describe("questions", () => {
     expect(status).toBe(201);
     expect(body).toMatchObject({
       runId: run.id,
+      watchId: run.watchId,
       status: "open",
       answer: null,
       adr: null,
@@ -27,6 +28,29 @@ describe("questions", () => {
     });
     expect((await call("GET", `/runs/${run.id}`)).body.status).toBe("waiting");
     expect((await call("GET", `/questions/${body.id}`)).body).toEqual(body);
+  });
+
+  // WT-444: the question takes the issue of the watch of the run, not an issue of the input.
+  it("stores the issue of the watch, and ignores an issue input of an old client", async () => {
+    const { call, run } = await withRun();
+    const { status, body } = await call("POST", "/questions", { ...questionInput(run.id), issue: "WT-9" });
+    expect(status).toBe(201);
+    expect(body.issue).toBe("WT-1");
+  });
+
+  it("stores an open question with a null issue in a watch without an issue, and the run waits", async () => {
+    const { call, client } = await setup();
+    const run = await agentRun(client, null);
+    const { status, body } = await call("POST", "/questions", { ...questionInput(run.id), issue: "WT-9" });
+    expect(status).toBe(201);
+    expect(body).toMatchObject({ runId: run.id, watchId: run.watchId, issue: null, status: "open", answer: null });
+    expect((await client.runs.get(run.id)).status).toBe("waiting");
+
+    // The answer wakes the run, as in a watch with an issue.
+    await client.questions.answer(body.id, { optionKey: "b" });
+    expect(await client.wakeups.pending()).toEqual([
+      expect.objectContaining({ runId: run.id, reason: "question-answered", refId: body.id }),
+    ]);
   });
 
   it("returns the stored question for a tool call ID it has, and makes no second row", async () => {
@@ -106,9 +130,9 @@ describe("questions", () => {
   });
 
   it("lists newest first and filters by status and issue", async () => {
-    const { call, run } = await withRun();
+    const { call, client, run } = await withRun();
     const q1 = (await call("POST", "/questions", questionInput(run.id))).body;
-    const q2 = (await call("POST", "/questions", { ...questionInput(run.id), issue: "WT-2" })).body;
+    const q2 = (await call("POST", "/questions", questionInput((await agentRun(client, "WT-2")).id))).body;
     await call("POST", `/questions/${q1.id}/answer`, { optionKey: "a" });
 
     const ids = async (query: string) =>
@@ -179,17 +203,7 @@ describe("questions", () => {
 });
 
 describe("recorded decisions", () => {
-  const decision = (runId: string) => ({
-    runId,
-    issue: "WT-1",
-    question: "Which store?",
-    options: [
-      { key: "a", label: "SQLite" },
-      { key: "b", label: "Postgres" },
-    ],
-    pick: "a",
-    reason: "The store is small.",
-  });
+  const decision = decisionInput;
 
   it("stores an answered question by the agent, without a wakeup or a run change", async () => {
     const { client } = await setup();
@@ -207,6 +221,24 @@ describe("recorded decisions", () => {
     expect((await client.runs.get(run.id)).status).toBe("running");
     expect(await client.wakeups.pending()).toEqual([]);
     expect(await client.questions.list({ status: "answered" })).toEqual([recorded]);
+  });
+
+  // WT-444: as a question, the decision takes the issue of the watch of the run.
+  it("stores the issue of the watch, and ignores an issue input of an old client", async () => {
+    const { client, call } = await setup();
+    const run = await agentRun(client);
+    const { status, body } = await call("POST", "/questions/decisions", { ...decision(run.id), issue: "WT-9" });
+    expect(status).toBe(201);
+    expect(body.issue).toBe("WT-1");
+  });
+
+  it("stores a decision with a null issue in a watch without an issue", async () => {
+    const { client, call } = await setup();
+    const run = await agentRun(client, null);
+    const { status, body } = await call("POST", "/questions/decisions", { ...decision(run.id), issue: "WT-9" });
+    expect(status).toBe(201);
+    expect(body).toMatchObject({ runId: run.id, issue: null, status: "answered", answer: { answeredBy: "agent" } });
+    expect((await client.runs.get(run.id)).status).toBe("running");
   });
 
   it("returns the stored decision for a tool call ID it has, and makes no second row", async () => {
@@ -296,7 +328,6 @@ describe("ADR link", () => {
     const { call, client, run } = await withRun();
     const decision = await client.questions.record({
       runId: run.id,
-      issue: "WT-1",
       question: "Which store?",
       options: [
         { key: "a", label: "SQLite" },

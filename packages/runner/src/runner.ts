@@ -667,10 +667,11 @@ export function createRunner({
     }
   }
 
+  // A question in a watch without an issue gets no Linear comment.
   async function logAnswer(questionId: string): Promise<void> {
     try {
       const q = await client.questions.get(questionId);
-      await linear.comment(q.issue, answerComment(q));
+      if (q.issue) await linear.comment(q.issue, answerComment(q));
     } catch (err) {
       log(`log answer ${questionId}: ${err}`);
     }

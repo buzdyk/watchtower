@@ -12,7 +12,6 @@ describe("contract client", () => {
 
     const question = await client.questions.create({
       runId: run.id,
-      issue: "WT-16",
       question: "Which store?",
       options: [
         { key: "sqlite", label: "SQLite" },

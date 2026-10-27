@@ -15,6 +15,7 @@ import {
   isClosed,
   OpenDraft,
   Question,
+  RecordDecision,
   SaveDraftDoc,
   SuggestIssues,
   UpdateQuestion,
@@ -22,7 +23,6 @@ import {
 
 const question = {
   runId: "run1",
-  issue: "WT-12",
   question: "Which store?",
   options: [
     { key: "sqlite", label: "SQLite" },
@@ -56,14 +56,28 @@ describe("CreateQuestion", () => {
     expect(CreateQuestion.safeParse({ ...question, options }).success).toBe(false);
   });
 
-  it("rejects an issue that is not a Linear key", () => {
-    expect(CreateQuestion.safeParse({ ...question, issue: "wt12" }).success).toBe(false);
+  // The API takes the issue of the watch of the run (WT-444). An old client can still send one.
+  it("drops an issue input", () => {
+    const parsed = CreateQuestion.parse({ ...question, issue: "wt12" });
+    expect(parsed).not.toHaveProperty("issue");
+  });
+});
+
+describe("RecordDecision", () => {
+  const { recommendation: _, ...asked } = question;
+  const decision = { ...asked, pick: "sqlite", reason: "One file is enough." };
+
+  it("drops an issue input", () => {
+    const parsed = RecordDecision.parse({ ...decision, issue: "WT-12" });
+    expect(parsed).not.toHaveProperty("issue");
   });
 });
 
 describe("Question", () => {
   const stored = {
     ...question,
+    issue: "WT-12",
+    watchId: "w1",
     id: "q1",
     options: question.options.map((o) => ({ ...o, description: null })),
     context: "",
@@ -78,6 +92,13 @@ describe("Question", () => {
     expect(Question.safeParse(stored).success).toBe(true);
     expect(Question.safeParse({ ...stored, runId: null }).success).toBe(false);
     expectTypeOf<Question["runId"]>().toEqualTypeOf<string>();
+  });
+
+  // A question in a watch without an issue has no issue (WT-444).
+  it("has an issue or null", () => {
+    expect(Question.safeParse({ ...stored, issue: null }).success).toBe(true);
+    expect(Question.safeParse({ ...stored, issue: "wt12" }).success).toBe(false);
+    expectTypeOf<Question["issue"]>().toEqualTypeOf<string | null>();
   });
 });
 
