@@ -57,7 +57,12 @@ const at = "2026-01-01T00:00:00.000Z";
 const addWatch = (db: Pick<Db, "execute">, id: string) =>
   db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES (${id}, 'WT-1', ${at})`);
 // A change of another table: the events before it are all the events of the changes before it.
-const mark = (db: Db) => db.execute(sql`DELETE FROM issue_sync`);
+const mark = (db: Db) =>
+  db.execute(
+    sql`INSERT INTO issue_sync (id, first_sync_at) VALUES (1, ${at}) ON CONFLICT (id) DO UPDATE SET first_sync_at = excluded.first_sync_at`,
+  );
+const addReport = (db: Pick<Db, "execute">) =>
+  db.execute(sql`INSERT INTO checkout_report (id, status, base, reported_at) VALUES (1, 'updated', 'main', ${at})`);
 
 describe("GET /events", () => {
   it("sends ready first, then a change after the commit of each insert, update and delete", async () => {
@@ -94,11 +99,33 @@ describe("GET /events", () => {
       await addWatch(tx, "w2");
       await tx.execute(sql`UPDATE watches SET issue = 'WT-2'`);
       await tx.execute(sql`DELETE FROM watches WHERE id = 'w1'`);
-      await tx.execute(sql`DELETE FROM drafts`);
-      await tx.execute(sql`DELETE FROM drafts`);
+      await addReport(tx);
+      await tx.execute(sql`UPDATE checkout_report SET behind = 2`);
     });
     await mark(db);
-    expect(await stream.next(3)).toEqual([change("watches"), change("drafts"), change("issue_sync")]);
+    expect(await stream.next(3)).toEqual([change("watches"), change("checkout_report"), change("issue_sync")]);
+  });
+
+  it("sends nothing for a statement that changes no row", async () => {
+    const { app, db } = await setup();
+    const stream = await connect(app);
+    expect(await stream.next()).toEqual([ready]);
+    await db.execute(sql`UPDATE watches SET issue = 'WT-2' WHERE id = 'none'`);
+    await db.execute(sql`DELETE FROM drafts`);
+    await db.execute(sql`INSERT INTO watches (id, issue, created_at) SELECT 'w1', 'WT-1', ${at} WHERE false`);
+    await mark(db);
+    expect(await stream.next()).toEqual([change("issue_sync")]);
+  });
+
+  // The runner ticks on a change of runs, and each tick claims. An empty claim that sent a change would
+  // make the runner claim again at once, in a loop.
+  it("sends no change of the runs for a claim with no queued run", async () => {
+    const { app, db, client } = await setup();
+    const stream = await connect(app);
+    expect(await stream.next()).toEqual([ready]);
+    expect(await client.runs.claim()).toBeNull();
+    await mark(db);
+    expect(await stream.next()).toEqual([change("issue_sync")]);
   });
 
   it("sends nothing for a transaction that rolls back", async () => {
@@ -207,30 +234,21 @@ describe("the change triggers", () => {
     expect([...CHANGE_TOPICS].sort()).toEqual(await tables(db));
   });
 
-  // tgtype: 1 row, 2 before, 4 insert, 8 delete, 16 update. 28 is an after statement trigger on all three.
-  it("are on each table of the store: after each insert, update and delete statement", async () => {
+  // tgtype: 1 row, 2 before, 4 insert, 8 delete, 16 update. A statement trigger has no row bit. Each one has
+  // its transition table: the new rows of an insert or an update, the old rows of a delete.
+  it("are on each table of the store: after each insert, update and delete statement, with the changed rows", async () => {
     const { db } = await setup();
     const { rows } = (await db.execute(sql`
-      SELECT c.relname AS name, t.tgtype AS type FROM pg_trigger t
+      SELECT c.relname AS name, t.tgtype AS type, t.tgnewtable AS "new", t.tgoldtable AS "old" FROM pg_trigger t
       JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_proc p ON p.oid = t.tgfoid
-      WHERE p.proname = 'watchtower_notify_change' AND NOT t.tgisinternal ORDER BY c.relname`)) as {
-      rows: { name: string; type: number }[];
+      WHERE p.proname = 'watchtower_notify_change' AND NOT t.tgisinternal ORDER BY c.relname, t.tgtype`)) as {
+      rows: { name: string; type: number; new: string | null; old: string | null }[];
     };
-    const missing = (await tables(db)).filter((t) => !rows.some((r) => r.name === t));
-    expect(missing, "Add the change trigger of each new table in its migration. See Migrations in README.md.").toEqual([]);
-    expect(rows.filter((r) => r.type !== 28)).toEqual([]);
-  });
-
-  it("notify with the name of each table", async () => {
-    const { app, db } = await setup();
-    const stream = await connect(app);
-    expect(await stream.next()).toEqual([ready]);
-    const names = await tables(db);
-    // A delete statement fires a statement trigger also when it deletes no row.
-    await db.transaction(async (tx) => {
-      for (const name of names) await tx.execute(sql.raw(`DELETE FROM "${name}"`));
-    });
-    const topics = (await stream.next(names.length)).map((f) => JSON.parse((f as { data: string }).data).topic);
-    expect(topics.sort()).toEqual(names);
+    const expected = (await tables(db)).flatMap((name) => [
+      { name, type: 4, new: "changed", old: null },
+      { name, type: 8, new: null, old: "changed" },
+      { name, type: 16, new: "changed", old: null },
+    ]);
+    expect(rows, "Add the three change triggers of each new table in its migration. See Migrations in README.md.").toEqual(expected);
   });
 });
