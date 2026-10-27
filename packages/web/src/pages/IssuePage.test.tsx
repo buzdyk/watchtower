@@ -216,11 +216,8 @@ describe("issue page tabs", () => {
     expect(client.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-86" });
   });
 
-  it.each([
-    ["no run", null],
-    ["a run that is not found", "r404"],
-  ])("shows an open question with %s as its text with no link", async (_, runId) => {
-    renderApp(fakeClient({ open: async () => [question({ issue: "WT-86", runId })] }), "/issues/WT-86");
+  it("shows an open question with a run that is not found as its text with no link", async () => {
+    renderApp(fakeClient({ open: async () => [question({ issue: "WT-86", runId: "r404" })] }), "/issues/WT-86");
     const card = await screen.findByRole("article", { name: "Which store holds agent messages?" });
     expect(within(card).getByRole("heading", { name: "Which store holds agent messages?" })).toBeInTheDocument();
     expect(within(card).queryByRole("link")).not.toBeInTheDocument();

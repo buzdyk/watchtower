@@ -92,15 +92,6 @@ describe("events", () => {
     expect(screen.queryByRole("link", { name: /issue page/ })).not.toBeInTheDocument();
   });
 
-  it("gives an open question without a run no link: it has no chat and no issue page link", async () => {
-    const orphan = question({ runId: null });
-    renderApp(fakeClient({ runs: async () => [run()], open: async () => [orphan], all: async () => [orphan] }), "/inbox/events");
-    const asked = await screen.findByRole("article", { name: "WT-12 Agent asks: Which store holds agent messages?" });
-    expect(within(asked).getByText("needs answer")).toBeInTheDocument();
-    expect(within(asked).getAllByRole("link").map((l) => l.textContent)).toEqual(["WT-12"]);
-    expect(screen.queryByRole("link", { name: /issue page/ })).not.toBeInTheDocument();
-  });
-
   it("puts the links at the bottom of each card", async () => {
     const pr = "https://github.com/buzdyk/watchtower/pull/9";
     renderApp(fakeClient({ watches: async () => [watch({ prUrl: pr, prOpenedAt: "2026-10-20T09:30:00.000Z" })] }), "/inbox/events");
@@ -177,11 +168,8 @@ describe("questions", () => {
     expect(within(line).queryByRole("button", { name: "Show details" })).not.toBeInTheDocument();
   });
 
-  it.each([
-    ["no run", null],
-    ["a run that is not loaded", "r404"],
-  ])("shows a question with %s with the same card and no chat link", async (_, runId) => {
-    renderApp(fakeClient({ runs: async () => runs, open: async () => [question({ runId })] }), "/inbox/questions");
+  it("shows a question with a run that is not loaded with the same card and no chat link", async () => {
+    renderApp(fakeClient({ runs: async () => runs, open: async () => [question({ runId: "r404" })] }), "/inbox/questions");
     const orphan = await card();
     const at = "2026-10-20T10:00:00.000Z";
     expect(within(orphan).getByText(formatDate(at))).toHaveAttribute("dateTime", at);

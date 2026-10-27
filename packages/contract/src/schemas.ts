@@ -140,8 +140,7 @@ export const AdrUrl = z.url({ protocol: /^https?$/, error: "an http or https URL
 
 export const Question = z.object({
   id: Id,
-  // Null: a question without a run. CreateQuestion requires a run, but the column allows null.
-  runId: Id.nullable(),
+  runId: Id,
   issue: IssueKey,
   question: z.string(),
   options: z.array(QuestionOption),

@@ -44,7 +44,7 @@ export function IssuePage({ issue }: { issue: string }) {
     // failure fails the load.
     const listed = new Set(runs.map((r) => r.id));
     const missing = [...new Set([...open, ...answered].map((q) => q.runId))].filter(
-      (id): id is string => !!id && !listed.has(id) && !known.current.watchOf.has(id) && !known.current.gone.has(id),
+      (id) => !listed.has(id) && !known.current.watchOf.has(id) && !known.current.gone.has(id),
     );
     await Promise.all(
       missing.map(async (id) => {
@@ -174,9 +174,9 @@ function latestRun(runs: Run[], watch: Watch): Run | null {
   return runs.find((r) => r.watchId === watch.id) ?? null;
 }
 
-// Null when the question has no run, or its run is not found.
+// Null when the run of the question is not found.
 function watchOf(data: IssueData, question: Question): string | null {
-  return (question.runId && data.watchOf.get(question.runId)) || null;
+  return data.watchOf.get(question.runId) ?? null;
 }
 
 // A question without a watch has no chat, so it gets no chat link.

@@ -77,30 +77,6 @@ describe("questions", () => {
     expect(body.issues).toEqual([{ path: "runId", message: expect.any(String) }]);
   });
 
-  // The API makes no question without a run, but the column allows one.
-  it("answers a stored question without a run and makes no wakeup", async () => {
-    const { call, db } = setup();
-    const id = "00000000-0000-4000-8000-000000000001";
-    const options = questionInput("unused").options.map((o) => ({ ...o, description: null }));
-    db.insert(questions)
-      .values({
-        id,
-        runId: null,
-        issue: "WT-1",
-        question: "Which store?",
-        options,
-        recommendation: "a",
-        context: "",
-        status: "open",
-        createdAt: "2026-10-20T10:00:00.000Z",
-      })
-      .run();
-    const { status, body } = await call("POST", `/questions/${id}/answer`, { optionKey: "b", text: "Scale" });
-    expect(status).toBe(200);
-    expect(body).toMatchObject({ runId: null, status: "answered", answer: { optionKey: "b", text: "Scale" } });
-    expect((await call("GET", "/wakeups")).body).toEqual([]);
-  });
-
   it("rejects a recommendation that is not an option", async () => {
     const { call, run } = await withRun();
     const { status, body } = await call("POST", "/questions", {
