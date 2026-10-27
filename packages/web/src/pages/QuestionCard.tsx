@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from "react";
-import type { AnswerQuestion, Question } from "@watchtower/contract";
+import { ApiRequestError, type AnswerQuestion, type Question } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 
@@ -8,10 +8,12 @@ type Choice = { kind: "option"; key: string } | { kind: "text" } | null;
 type Props = {
   question: Question;
   onAnswered: (answered: Question) => void;
+  // A 409 from the answer: the question is already answered.
+  onGone: (question: Question) => void;
   headingLevel?: 2 | 3;
 };
 
-export function QuestionCard({ question, onAnswered, headingLevel = 2 }: Props) {
+export function QuestionCard({ question, onAnswered, onGone, headingLevel = 2 }: Props) {
   const Heading = `h${headingLevel}` as const;
   const client = useClient();
   const id = useId();
@@ -30,6 +32,10 @@ export function QuestionCard({ question, onAnswered, headingLevel = 2 }: Props) 
     try {
       onAnswered(await client.questions.answer(question.id, answer));
     } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 409) {
+        onGone(question);
+        return;
+      }
       setError(err instanceof Error ? err.message : String(err));
       setSending(false);
     }
