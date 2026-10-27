@@ -166,6 +166,15 @@ describe("issues", () => {
     expect((await client.issues.get("WT-1")).description).toBe("ab");
   });
 
+  // jsonb refuses a lone surrogate, for example the half of an emoji that a cut string keeps.
+  it("stores an issue whose label has a lone surrogate, with U+FFFD in its place", async () => {
+    const { call, client } = await setup();
+    const body = JSON.stringify([issueInput({ key: "WT-1", labels: ["bug"] })]).replace('"bug"', '"bug\\ud83d"');
+    const res = await call("PUT", "/issues", body);
+    expect(res.status).toBe(200);
+    expect((await client.issues.get("WT-1")).labels).toEqual(["bug�"]);
+  });
+
   it("answers 404 for a key with no row, and 400 for a key that is not valid", async () => {
     const { call } = await setup();
     expect(await call("GET", "/issues/WT-404")).toEqual({ status: 404, body: { error: "issue not found" } });
