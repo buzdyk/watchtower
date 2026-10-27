@@ -18,6 +18,7 @@ import { createHandoffTools, PUSH_BRANCH } from "./handoff-tools.ts";
 import { createIssueTools, type IssueToolContext } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
 import { createScopingTools, type ScopingToolContext } from "./scoping-tools.ts";
+import { maskStrings } from "./session-env.ts";
 
 export type ToolContext = {
   client: Client;
@@ -215,15 +216,6 @@ export function createToolset({
 // The text that an agent writes through a tool goes to the store, Linear or GitHub. It goes out masked.
 function masking(t: SdkMcpToolDefinition<any>, mask: (text: string) => string): SdkMcpToolDefinition<any> {
   return { ...t, handler: (args, extra) => t.handler(maskStrings(args, mask), extra) };
-}
-
-function maskStrings(value: unknown, mask: (text: string) => string): any {
-  if (typeof value === "string") return mask(value);
-  if (Array.isArray(value)) return value.map((v) => maskStrings(v, mask));
-  if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskStrings(v, mask)]));
-  }
-  return value;
 }
 
 async function call<S extends z.ZodType>(

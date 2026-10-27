@@ -1009,7 +1009,7 @@ describe("watch draft", () => {
       getDraft: async () => epic,
       ofIssue: async () => [
         question({ question: "Which store holds agent messages?" }),
-        question({ id: "q2", runId: null, question: "Who owns the sync?", createdAt: "2026-10-20T08:00:00.000Z" }),
+        question({ id: "q2", question: "Who owns the sync?", createdAt: "2026-10-20T08:00:00.000Z" }),
       ],
     });
     await user.click(await screen.findByRole("tab", { name: "Draft" }));
@@ -1433,9 +1433,9 @@ describe("watch header", () => {
 
   it("shows the blockers of the issue with the status of each: open, Done or Canceled", async () => {
     const blockers = [
-      { key: "NS-4", status: "Done", closedAt: "2026-10-20T08:00:00.000Z" },
-      { key: "OPS-2", status: "Canceled", closedAt: "2026-10-20T09:00:00.000Z" },
-      { key: "WT-11", status: "In Progress", closedAt: null },
+      { key: "NS-4", title: null, status: "Done", closedAt: "2026-10-20T08:00:00.000Z" },
+      { key: "OPS-2", title: null, status: "Canceled", closedAt: "2026-10-20T09:00:00.000Z" },
+      { key: "WT-11", title: null, status: "In Progress", closedAt: null },
     ];
     const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12", blockers }) });
     renderApp(client, "/watches/w1");
@@ -1446,8 +1446,8 @@ describe("watch header", () => {
 
   it("shows a closed blocker with no status name as closed, and one with a status name by that name", async () => {
     const blockers = [
-      { key: "NS-5", status: "", closedAt: "2026-10-20T08:00:00.000Z" },
-      { key: "NS-6", status: "Shipped", closedAt: "2026-10-20T09:00:00.000Z" },
+      { key: "NS-5", title: null, status: "", closedAt: "2026-10-20T08:00:00.000Z" },
+      { key: "NS-6", title: null, status: "Shipped", closedAt: "2026-10-20T09:00:00.000Z" },
     ];
     const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12", blockers }) });
     renderApp(client, "/watches/w1");
@@ -1456,7 +1456,7 @@ describe("watch header", () => {
   });
 
   it("shows a blocker with a digit in the team key as text with its status, with no link", async () => {
-    const blockers = [{ key: "AB2-3", status: "In Progress", closedAt: null }];
+    const blockers = [{ key: "AB2-3", title: null, status: "In Progress", closedAt: null }];
     const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12", blockers }) });
     renderApp(client, "/watches/w1");
     const list = await screen.findByRole("list", { name: "Blocked by" });
@@ -2398,6 +2398,150 @@ describe("link an issue to the watch", () => {
     renderApp(fakeClient({ getWatch: async () => unlinked({ doneAt: "2026-10-20T11:00:00.000Z" }) }), "/watches/w1");
     await screen.findByRole("log", { name: "Chat" });
     expect(screen.queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
+  });
+});
+
+describe("set the PR of the watch", () => {
+  const pr = "https://github.com/buzdyk/watchtower/pull/9";
+  const other = "https://github.com/buzdyk/watchtower/pull/11";
+  // The control is the same in the header with an issue and in the header of a watch with no issue.
+  const headers = [
+    ["the header with an issue", {}],
+    ["the header of a watch with no issue", { issue: null }],
+  ] as const;
+  const page = (over: Partial<ReturnType<typeof watch>>, more: Parameters<typeof fakeClient>[0] = {}) => {
+    const client = fakeClient({ getWatch: async () => ({ ...withRuns(started), ...over }), ...more });
+    renderApp(client, "/watches/w1");
+    return client;
+  };
+  // The header after the load: the page shows the header of a watch with no issue until the watch loads.
+  const header = async (title: string) => (await screen.findByRole("heading", { level: 1, name: title })).closest("header")!;
+  const title = (base: { issue?: null }) => ("issue" in base ? "Watch" : "WT-12");
+  const form = () => screen.getByRole("form", { name: "Set the PR" });
+
+  describe.each(headers)("in %s", (_, base) => {
+    it("shows Set PR when the watch has no PR, and Change PR next to the link when it has one", async () => {
+      page(base);
+      const h = await header(title(base));
+      expect(await within(h).findByRole("button", { name: "Set PR" })).toBeInTheDocument();
+      expect(within(h).queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
+      cleanup();
+      page({ ...base, prUrl: pr });
+      const h2 = await header(title(base));
+      expect(await within(h2).findByRole("button", { name: "Change PR" })).toBeInTheDocument();
+      expect(within(h2).getByRole("link", { name: "Pull request #9" })).toBeInTheDocument();
+    });
+
+    it("shows no button in a done watch, and the PR link as before", async () => {
+      page({ ...base, prUrl: pr, doneAt: "2026-10-20T11:00:00.000Z" });
+      await screen.findByRole("log", { name: "Chat" });
+      const h = await header(title(base));
+      expect(await within(h).findByRole("link", { name: "Pull request #9" })).toBeInTheDocument();
+      expect(within(h).queryByRole("button", { name: /PR$/ })).not.toBeInTheDocument();
+    });
+
+    it("opens a form with the current PR, saves a new PR, shows it at once and gives Change PR the focus", async () => {
+      const user = userEvent.setup();
+      // The loads after the first do not end, so only the answer of the save can show the new PR.
+      let calls = 0;
+      const client = fakeClient({
+        getWatch: () =>
+          calls++ === 0 ? Promise.resolve({ ...withRuns(started), ...base, prUrl: pr }) : new Promise(() => {}),
+        setWatchPr: async (_id, input) => watch({ ...base, prUrl: input.prUrl }),
+      });
+      renderApp(client, "/watches/w1");
+      await user.click(await screen.findByRole("button", { name: "Change PR" }));
+      const field = within(form()).getByLabelText("Pull request URL");
+      expect(field).toHaveValue(pr);
+      expect(field).toHaveFocus();
+      await user.clear(field);
+      // A pasted URL often has spaces before and after it.
+      await user.type(field, ` ${other} `);
+      await user.click(within(form()).getByRole("button", { name: "Save" }));
+      expect(client.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: other });
+      expect(await screen.findByRole("link", { name: "Pull request #11" })).toBeInTheDocument();
+      expect(screen.queryByRole("form", { name: "Set the PR" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Change PR" })).toHaveFocus();
+    });
+
+    it("saves a first PR from Set PR and gives Change PR the focus", async () => {
+      const user = userEvent.setup();
+      const client = page(base, { setWatchPr: async (_id, input) => watch({ ...base, prUrl: input.prUrl }) });
+      await user.click(await screen.findByRole("button", { name: "Set PR" }));
+      await user.type(within(form()).getByLabelText("Pull request URL"), pr);
+      await user.click(within(form()).getByRole("button", { name: "Save" }));
+      expect(client.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: pr });
+      expect(await screen.findByRole("link", { name: "Pull request #9" })).toBeInTheDocument();
+      expect(screen.queryByRole("form", { name: "Set the PR" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Change PR" })).toHaveFocus();
+    });
+
+    it("does not send a URL that is not a GitHub pull request URL", async () => {
+      const user = userEvent.setup();
+      const client = page(base);
+      await user.click(await screen.findByRole("button", { name: "Set PR" }));
+      const field = within(form()).getByLabelText("Pull request URL");
+      expect(field).toHaveValue("");
+      await user.type(field, "https://github.com/buzdyk/watchtower/tree/wt-372");
+      await user.click(within(form()).getByRole("button", { name: "Save" }));
+      expect(field).toHaveAttribute("aria-invalid", "true");
+      expect(within(form()).getByText("not a GitHub pull request URL")).toBeInTheDocument();
+      expect(field).toHaveFocus();
+      expect(client.watches.setPr).not.toHaveBeenCalled();
+    });
+
+    it("keeps the form with the error of the API, and gives the field the focus for a retry", async () => {
+      const user = userEvent.setup();
+      page(base, { setWatchPr: () => Promise.reject(new ApiRequestError(404, { error: "watch w1 not found" })) });
+      await user.click(await screen.findByRole("button", { name: "Set PR" }));
+      await user.type(within(form()).getByLabelText("Pull request URL"), pr);
+      await user.click(within(form()).getByRole("button", { name: "Save" }));
+      expect(await within(form()).findByRole("alert")).toHaveTextContent("Could not set the PR: watch w1 not found");
+      expect(within(form()).getByRole("button", { name: "Save" })).toBeEnabled();
+      await waitFor(() => expect(within(form()).getByLabelText("Pull request URL")).toHaveFocus());
+      expect(screen.queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
+    });
+
+    it("closes the form on Cancel and on Escape with no request, and gives the button the focus", async () => {
+      const user = userEvent.setup();
+      const client = page({ ...base, prUrl: pr });
+      await user.click(await screen.findByRole("button", { name: "Change PR" }));
+      await user.click(within(form()).getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("form", { name: "Set the PR" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Change PR" })).toHaveFocus();
+      await user.click(screen.getByRole("button", { name: "Change PR" }));
+      await user.type(within(form()).getByLabelText("Pull request URL"), "x{Escape}");
+      expect(screen.queryByRole("form", { name: "Set the PR" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Change PR" })).toHaveFocus();
+      expect(client.watches.setPr).not.toHaveBeenCalled();
+    });
+  });
+
+  it("drops an open form when the watch goes done, so Resume shows Change PR and Mark done gets the focus", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const open = { ...withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })), prUrl: pr };
+    let current = open;
+    page(
+      {},
+      {
+        getWatch: async () => current,
+        reopenWatch: async () => {
+          current = open;
+          return watch({ prUrl: pr, doneAt: null });
+        },
+      },
+    );
+    await user.click(await screen.findByRole("button", { name: "Change PR" }));
+    await user.type(within(form()).getByLabelText("Pull request URL"), "x");
+    // A poll shows that the watch is done, for example from another tab.
+    current = { ...open, doneAt: "2026-10-21T12:00:00.000Z" };
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await user.click(await screen.findByRole("button", { name: "Resume" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Mark done/ })).toHaveFocus());
+    expect(screen.queryByRole("form", { name: "Set the PR" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Change PR" })).toBeInTheDocument();
   });
 });
 

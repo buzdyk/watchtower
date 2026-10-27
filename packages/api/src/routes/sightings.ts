@@ -1,7 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, getTableColumns, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { CreateSightingHint, DecideSighting, hintAnswer, PendingHint, Sighting, SightingHint } from "@watchtower/contract";
+import {
+  CreateSightingHint,
+  DecideSighting,
+  hintAnswer,
+  PendingHint,
+  SCOPED_STATUS,
+  Sighting,
+  SightingHint,
+} from "@watchtower/contract";
 import type { Db, Store } from "../db/index.ts";
 import { issues, sightingHints, sightings, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
@@ -18,11 +26,12 @@ const iso = (at: string) => new Date(at).toISOString();
 
 const { id: _hintId, ...hintColumns } = getTableColumns(sightingHints);
 
-// The columns of a sighting, with the title, the status and the blockers of its issue from the synced issues, and the
-// hint for the current updatedAt of the issue.
+// The columns of a sighting, with the title, the description, the status and the blockers of its issue from the
+// synced issues, and the hint for the current updatedAt of the issue.
 const withIssue = {
   ...getTableColumns(sightings),
   issueTitle: issues.title,
+  issueDescription: issues.description,
   issueStatus: issues.status,
   issueBlockers: blockersOf(sightings.issue),
   hint: hintColumns,
@@ -112,8 +121,8 @@ export function sightingRoutes(db: Db) {
       });
       return c.json(row satisfies SightingHint, 201);
     })
-    // A dismiss changes only the sighting, not Linear. A reply starts a watch on the issue with a
-    // scoping run, with the message as its prompt.
+    // A dismiss changes only the sighting, not Linear. Scope starts a watch on the issue with a scoping run,
+    // and dev with a dev run, with the message as its prompt. A dev run needs the issue in SCOPED_STATUS.
     .post("/:id/decision", async (c) => {
       const input = await readBody(c, DecideSighting);
       const id = c.req.param("id");
@@ -126,7 +135,13 @@ export function sightingRoutes(db: Db) {
             .where(eq(sightings.id, id))
             .run();
         } else {
-          startWatch(tx, { issue: sighting.issue, kind: "scoping", prompt: input.message });
+          if (input.action === "dev" && sighting.issueStatus !== SCOPED_STATUS) {
+            throw conflict(
+              `issue ${sighting.issue} has not passed scoping: it is ${sighting.issueStatus ?? "not synced"}, not ${SCOPED_STATUS}`,
+            );
+          }
+          const kind = input.action === "dev" ? "implementation" : "scoping";
+          startWatch(tx, { issue: sighting.issue, kind, prompt: input.message ?? "" });
         }
         return requireSighting(tx, id);
       });
