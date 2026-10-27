@@ -18,9 +18,9 @@ the asking agent back to work.
   rough issues.
 - Watch Tower does not pick up work on its own. Each new issue in Backlog, Scoping or Todo (see
   [ADR 0003](0003-workflow-statuses.md)) becomes a sighting in the inbox. The user decides on each
-  sighting: reply or dismiss.
-- A reply starts a watch on the issue with a scoping run. A reply needs a message. The message is
-  the first user message of the run. A dev run is a later decision on the watch.
+  sighting: scope, dev or dismiss.
+- Scope starts a watch on the issue with a scoping run. Dev starts a watch with a dev run, and only
+  for an issue in Todo. The message is optional. It is the first user message of the run.
 - A dismiss can have a message: the reason for the dismiss.
 - A dismiss changes only Watch Tower, not Linear. A dismissed issue does not come back as a
   sighting. The user can start a watch from its issue page.

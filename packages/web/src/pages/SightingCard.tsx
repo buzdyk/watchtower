@@ -1,7 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ApiRequestError, DEV_CUTOFF, type Sighting, type SightingAction, type SightingHint } from "@watchtower/contract";
+import {
+  ApiRequestError,
+  DEV_CUTOFF,
+  SCOPED_STATUS,
+  type Sighting,
+  type SightingAction,
+  type SightingHint,
+} from "@watchtower/contract";
 import { useClient } from "../client.tsx";
-import { Blockers } from "../components/Blockers.tsx";
+import { BlockedBadge } from "../components/Blockers.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { formatDate } from "../time.ts";
@@ -23,13 +30,19 @@ type Props = {
   onDraft: (sighting: Sighting, held: boolean) => void;
 };
 
-const ACTIONS: { action: SightingAction; label: string; busy: string; className: string }[] = [
-  { action: "dismiss", label: "Dismiss", busy: "Dismissing…", className: "secondary" },
-  { action: "reply", label: "Reply", busy: "Replying…", className: "primary" },
+const ACTIONS: { action: SightingAction; label: string; busy: string }[] = [
+  { action: "dismiss", label: "Dismiss", busy: "Dismissing…" },
+  { action: "scope", label: "Scope", busy: "Starting scoping…" },
+  { action: "dev", label: "Dev", busy: "Starting dev…" },
 ];
 
-// The description of the issue, from the synced copy in the store.
-type Description = { state: "loading" } | { state: "loaded"; text: string } | { state: "failed"; error: string };
+// A description longer than this shows clamped, with a toggle to show all of it.
+const LONG_LINES = 6;
+const LONG_CHARS = 480;
+const isLong = (text: string) => text.length > LONG_CHARS || text.split("\n").length > LONG_LINES;
+
+// Each spec starts with its What section, so the card drops that first heading: the text under it is the summary.
+export const withoutWhat = (text: string) => text.replace(/^\s*(?:#{1,6}\s*)?What\s*:?\s*\n+/i, "");
 
 // For example "dev 0.94". The probability rounds down to two decimals. Rounding to six decimals first
 // removes the float error, so 0.29 shows 0.29 and not 0.28. A scoping answer never shows the cutoff.
@@ -38,16 +51,15 @@ export const hintText = ({ answer, pDev }: SightingHint) => {
   return `${answer} ${(answer === "scoping" ? Math.min(shown, DEV_CUTOFF - 0.01) : shown).toFixed(2)}`;
 };
 
-// A new issue that waits for a decision. A reply starts a watch on the issue: the message is the first
-// user message of its scoping run. A dismiss takes the message as its reason, and it can have no message.
-// The description of the issue opens on a click. The card reads it each time it opens.
+// A new issue that waits for a decision. Scope starts a watch on the issue with a scoping run, and dev with a
+// dev run. Dev shows only for an issue in SCOPED_STATUS. The message is optional: it is the first user message of
+// the run, or the reason for a dismiss. The action that the Jev hint names is the primary one.
 export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft }: Props) {
   const client = useClient();
   const id = useId();
   const ref = useRef<HTMLElement>(null);
   const [message, setMessage] = useState("");
-  const [reading, setReading] = useState(false);
-  const [description, setDescription] = useState<Description>({ state: "loading" });
+  const [expanded, setExpanded] = useState(false);
   const [pending, setPending] = useState<SightingAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Why the decision with a message was not sent. Then the card offers no action that sends it again.
@@ -56,26 +68,16 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
   useEffect(() => {
     if (focus) ref.current?.focus();
   }, [focus]);
-  useEffect(() => {
-    if (!reading) return;
-    let current = true;
-    setDescription({ state: "loading" });
-    client.issues.get(sighting.issue).then(
-      (issue) => current && setDescription({ state: "loaded", text: issue.description }),
-      (err: unknown) => current && setDescription({ state: "failed", error: err instanceof Error ? err.message : String(err) }),
-    );
-    return () => {
-      current = false;
-    };
-  }, [reading, client, sighting.issue]);
 
-  const replyable = message.trim() !== "";
+  const hasMessage = message.trim() !== "";
   // The sighting left the open list while the card held a message. No decision was sent.
   const left = !open && unsent === null;
   const closed = unsent !== null || left;
-  // The note tells why Reply is disabled. The box and the Reply button refer to it.
-  const needsMessage = !replyable && !closed;
-  const noteId = needsMessage ? `${id}-note` : undefined;
+  const devable = sighting.issueStatus === SCOPED_STATUS;
+  const primary: SightingAction = devable && sighting.hint?.answer === "dev" ? "dev" : "scope";
+  const actions = ACTIONS.filter(({ action }) => action !== "dev" || devable);
+  const description = withoutWhat(sighting.issueDescription?.trim() ?? "").trim();
+  const long = isLong(description);
 
   const decide = async (action: SightingAction) => {
     // A load that does not have the sighting takes out a card with a decision in flight.
@@ -83,11 +85,7 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
     setPending(action);
     setError(null);
     try {
-      // The Reply button is disabled while the message is blank, so a reply always has a message.
-      await client.sightings.decide(
-        sighting.id,
-        action === "reply" ? { action, message } : { action, message: replyable ? message : null },
-      );
+      await client.sightings.decide(sighting.id, { action, message: hasMessage ? message : null });
       onDecided(sighting, ref.current);
     } catch (err) {
       // 409: a decision in another tab came first. 404: the issue does not wait for work anymore.
@@ -95,7 +93,7 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
       // With a message, the card stays and keeps the message, so that the user can copy it. When a load
       // took the card out first, the message is gone, so the card does not come back.
       if (err instanceof ApiRequestError && (err.status === 409 || err.status === 404)) {
-        if (!replyable || ref.current === null) {
+        if (!hasMessage || ref.current === null) {
           onDecided(sighting, ref.current);
           return;
         }
@@ -108,16 +106,14 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
       setError(err instanceof Error ? err.message : String(err));
       setPending(null);
       // When a load took the card out first, the message is gone, so the card does not come back.
-      if (ref.current !== null) onDraft(sighting, replyable);
+      if (ref.current !== null) onDraft(sighting, hasMessage);
     }
   };
 
   return (
-    <article ref={ref} className="card event" aria-label={`${sighting.issue} New issue`} tabIndex={-1}>
+    <article ref={ref} className="card event sighting" aria-label={`${sighting.issue} New issue`} tabIndex={-1}>
       <p className="card-meta">
         <IssueLink issue={sighting.issue} />
-        {/* With no row for the issue in the store, the card shows only the key. */}
-        {sighting.issueTitle && <span className="sighting-title">{sighting.issueTitle}</span>}
         {sighting.issueStatus && <span>{sighting.issueStatus}</span>}
         <time dateTime={sighting.createdAt}>{formatDate(sighting.createdAt)}</time>
         {sighting.hint && (
@@ -127,56 +123,47 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
             <span className="visually-hidden"> (dev only when P(dev) is {DEV_CUTOFF} or more)</span>
           </span>
         )}
+        <BlockedBadge issue={sighting.issue} blockers={sighting.issueBlockers} />
       </p>
-      <Blockers blockers={sighting.issueBlockers} />
-      <p className="sighting-why">New issue, not in a watch</p>
-      <button
-        type="button"
-        className="link-button"
-        aria-expanded={reading}
-        aria-controls={`${id}-description`}
-        onClick={() => setReading((open) => !open)}
-      >
-        {reading ? "Hide the issue" : "Show the issue"}
-      </button>
-      <section
-        id={`${id}-description`}
-        className="sighting-description"
-        aria-label={`Description of ${sighting.issue}`}
-        hidden={!reading}
-      >
-        {reading && description.state === "loading" && <p className="sighting-note" role="status">Loading the issue…</p>}
-        {reading && description.state === "failed" && (
-          <p className="state-error" role="alert">
-            Could not load the issue: {description.error}
-          </p>
-        )}
-        {reading &&
-          description.state === "loaded" &&
-          (description.text.trim() ? <Markdown text={description.text} /> : <p className="sighting-note">The issue has no description.</p>)}
-      </section>
-      <fieldset className="watch-fields" disabled={pending !== null}>
+      {/* With no row for the issue in the store, the card shows only the key. */}
+      {sighting.issueTitle && <h2 className="card-title">{sighting.issueTitle}</h2>}
+      {description ? (
+        <section
+          id={`${id}-description`}
+          className={`sighting-description${long && !expanded ? " clamped" : ""}`}
+          aria-label={`Description of ${sighting.issue}`}
+        >
+          <Markdown text={description} />
+        </section>
+      ) : (
+        sighting.issueTitle && <p className="sighting-note">No description.</p>
+      )}
+      {long && (
+        <button
+          type="button"
+          className="link-button"
+          aria-expanded={expanded}
+          aria-controls={`${id}-description`}
+          onClick={() => setExpanded((on) => !on)}
+        >
+          {expanded ? "Show less" : "Show all"}
+        </button>
+      )}
+      <fieldset className="watch-fields sighting-decide" disabled={pending !== null}>
         <legend className="visually-hidden">Decide on {sighting.issue}</legend>
-        <div className="field">
-          <label htmlFor={`${id}-message`}>Reply</label>
-          <textarea
-            id={`${id}-message`}
-            value={message}
-            onChange={(e) => {
-              setMessage(e.target.value);
-              onDraft(sighting, e.target.value.trim() !== "");
-            }}
-            readOnly={closed}
-            aria-describedby={noteId}
-            placeholder="The first message of the watch, or the reason to dismiss"
-            rows={2}
-          />
-          {needsMessage && (
-            <span id={noteId} className="sighting-field-note">
-              Write a message to reply.
-            </span>
-          )}
-        </div>
+        <textarea
+          className="sighting-message"
+          aria-label="Message"
+          value={message}
+          onChange={(e) => {
+            setMessage(e.target.value);
+            onDraft(sighting, e.target.value.trim() !== "");
+          }}
+          readOnly={closed}
+          placeholder="Message (optional)"
+          title="The first message of the run, or the reason to dismiss"
+          rows={1}
+        />
         {unsent && (
           <p className="state-error" role="alert">
             Your message was not sent: {sighting.issue} {unsent}. Copy the message if you need it.
@@ -198,13 +185,11 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
               Close
             </button>
           ) : (
-            ACTIONS.map(({ action, label, busy, className }) => (
+            actions.map(({ action, label, busy }) => (
               <button
                 key={action}
                 type="button"
-                className={className}
-                disabled={action === "reply" && !replyable}
-                aria-describedby={action === "reply" ? noteId : undefined}
+                className={action === primary ? "primary" : "secondary"}
                 onClick={() => decide(action)}
               >
                 {pending === action ? busy : label}
