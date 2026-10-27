@@ -594,6 +594,20 @@ describe("publish of a draft", () => {
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
+  it("says only that the agent did not reply when a chat turn of a draft run fails and the draft is complete", async () => {
+    const { fake, state, agent, publish } = setup();
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Split WT-13." })]);
+    state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
+    agent.turnFails = true;
+    // The publish of the draft ends in the turn.
+    agent.onTurn = async () => {
+      state.draft.completedAt = "2026-10-27T00:00:00.000Z";
+    };
+    await publish();
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: Claude API 500." });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+  });
+
   it("says that the answer resumes the run when a chat turn of a draft run fails before the turn of the answer", async () => {
     const { fake, state, agent, publish } = setup();
     // The user chats, then answers the question. The poll starts the chat turn, and the answer waits for it.
