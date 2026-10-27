@@ -896,3 +896,101 @@ describe("routing", () => {
     await waitFor(() => expect(screen.getByRole("article", { name: "WT-32 New issue" })).toHaveFocus());
   });
 });
+
+describe("the disk hold on the questions page", () => {
+  const GIB = 1024 ** 3;
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const disks = [
+    { path: "/var/lib/docker", free: GIB, size: 100 * GIB, error: null },
+    { path: "/", free: 2 * GIB, size: 100 * GIB, error: null },
+  ];
+  const held = (over: { held?: boolean; reportedAt?: string } = {}) => ({
+    report: { minFree: 5 * GIB, disks, held: true, reportedAt: ago(60_000), ...over },
+  });
+  const hold = () => screen.queryByText(/Disk space is low/);
+  const page = async (more: Parameters<typeof fakeClient>[0]) => {
+    renderApp(fakeClient({ runs: async () => [run()], open: async () => [question()], ...more }), "/inbox/questions");
+    await screen.findByRole("article", { name: "Which store holds agent messages?" });
+  };
+
+  it("names the low disks, says that an answer waits, and links to the Dashboard", async () => {
+    await page({ disk: async () => held() });
+    const line = (await screen.findByText(/Disk space is low/)).closest("p")!;
+    expect(line).toHaveTextContent(
+      "Disk space is low: /var/lib/docker and / have less than 5.0 GiB free. No run starts or resumes, so a sent message or an answer waits until there is space again. See the Dashboard.",
+    );
+    expect(line.closest("[role=status]")).not.toBeNull();
+    expect(within(line).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/");
+  });
+
+  it("shows no line when the runner does not hold the runs", async () => {
+    const disk = vi.fn(async () => held({ held: false }));
+    await page({ disk });
+    await waitFor(() => expect(disk).toHaveBeenCalled());
+    await act(async () => {});
+    expect(hold()).toBeNull();
+  });
+
+  it("shows no line for an old report", async () => {
+    const disk = vi.fn(async () => held({ reportedAt: ago(10 * 60_000) }));
+    await page({ disk });
+    await waitFor(() => expect(disk).toHaveBeenCalled());
+    await act(async () => {});
+    expect(hold()).toBeNull();
+  });
+
+  it("shows no line when the load fails", async () => {
+    const disk = vi.fn(async (): Promise<never> => {
+      throw new Error("down");
+    });
+    await page({ disk });
+    await waitFor(() => expect(disk).toHaveBeenCalled());
+    await act(async () => {});
+    expect(hold()).toBeNull();
+  });
+
+  it("polls no disk report and shows no line with no open questions", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const disk = vi.fn(async () => held());
+    renderApp(fakeClient({ runs: async () => [run()], open: async () => [], disk }), "/inbox/questions");
+    expect(await screen.findByText("No open questions.")).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(disk).not.toHaveBeenCalled();
+    expect(hold()).toBeNull();
+  });
+
+  it("shows the line in a status that is in the page before the hold starts", async () => {
+    let resolve: (value: ReturnType<typeof held>) => void = () => {};
+    await page({ disk: () => new Promise((r) => (resolve = r)) });
+    const before = screen.queryAllByRole("status");
+    await act(async () => resolve(held()));
+    const line = (await screen.findByText(/Disk space is low/)).closest("p")!;
+    expect(before).toContain(line.closest("[role=status]"));
+  });
+
+  it("removes the line and stops the disk polls when the last question leaves", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const disk = vi.fn(async () => held());
+    let open = [question()];
+    await page({ open: async () => open, disk });
+    expect(await screen.findByText(/Disk space is low/)).toBeInTheDocument();
+    open = [];
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(await screen.findByText("No open questions.")).toBeInTheDocument();
+    expect(hold()).toBeNull();
+    const calls = disk.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(2 * REFRESH_MS));
+    expect(disk).toHaveBeenCalledTimes(calls);
+    expect(hold()).toBeNull();
+  });
+
+  it("removes the line when a poll clears the hold", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let state = held();
+    await page({ disk: async () => state });
+    expect(await screen.findByText(/Disk space is low/)).toBeInTheDocument();
+    state = held({ held: false });
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(hold()).toBeNull();
+  });
+});

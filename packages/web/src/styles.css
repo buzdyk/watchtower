@@ -397,7 +397,7 @@ a {
   margin: 0 0 var(--space-4);
 }
 
-/* On the watch page, the hold line comes before the tabs. */
+/* The hold line has space under it, before the tabs of a watch or the list of questions. */
 .disk-hold {
   margin-bottom: var(--space-4);
 }
