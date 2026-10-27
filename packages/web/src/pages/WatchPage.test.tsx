@@ -2,6 +2,8 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useNavigate } from "react-router";
 import { ACTIVITY_LIST_LIMIT, ApiRequestError, type Run, type ScopingDraft } from "@watchtower/contract";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
@@ -9,6 +11,9 @@ import { activity, draft, draftDoc, extraction, issue, message, question, run, w
 import { fakeClient, renderApp } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 import { REFRESH_MS } from "../usePolling.ts";
+
+// Vitest gives an empty string for a CSS import, so the test reads the file.
+const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
 
 afterEach(() => {
   vi.useRealTimers();
@@ -1989,6 +1994,19 @@ describe("the Actions tab", () => {
     expect(screen.queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Actions" }));
     expect(actions().getByRole("form", { name: "Link an issue" })).toBeInTheDocument();
+  });
+
+  it("gives the PR form and the link form the width of the panel", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null })), issue: null }) }), "/watches/w1");
+    await openActions();
+    await user.click(await actions().findByRole("button", { name: "Set PR" }));
+    const controls = actions().getByRole("form", { name: "Set the PR" }).parentElement!;
+    expect(actions().getByRole("form", { name: "Link an issue" }).parentElement).toBe(controls);
+    // jsdom does no layout. A grid that sets justify-items shrinks its forms to the default width of a text field.
+    const rule = new RegExp(`\\.${controls.className}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+    expect(rule).toMatch(/display:\s*grid/);
+    expect(rule).not.toMatch(/justify-items/);
   });
 });
 
