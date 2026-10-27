@@ -144,8 +144,10 @@ export function questionRoutes(db: Db) {
             answeredBy: "user",
             answeredAt: now(),
           })
-          .where(eq(questions.id, question.id))
+          .where(and(eq(questions.id, question.id), eq(questions.status, "open")))
           .returning(fields(questions));
+        // Another answer came between the read and the update. It made the wakeup.
+        if (!updated) throw conflict("question is already answered");
         await addWakeup(tx, { reason: "question-answered", runId: question.runId, refId: question.id });
         return { ...updated!, watchId: question.watchId };
       });

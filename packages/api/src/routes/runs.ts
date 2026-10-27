@@ -31,6 +31,9 @@ import { requireNotDone, requireWatch } from "./watches.ts";
 // runner-restarted wakeup resumes it.
 export const active: RunStatus[] = ["queued", "running", "waiting", "interrupted"];
 
+// The error of a change to running on a run that is running.
+export const RUNNING = "the run is running";
+
 const ListQuery = Run.pick({ issue: true, status: true }).partial();
 
 type RunRow = Row<typeof runs>;
@@ -173,7 +176,9 @@ export function runRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_D
         .orderBy(desc(runStacks.reportedAt), desc(runs.seq));
       return c.json(rows.map(toRun) satisfies Run[]);
     })
-    // One statement selects and updates the run, so two claims never get the same run.
+    // One statement selects and updates the run, so two claims never get the same run. The update also
+    // checks that the run is still queued: in Postgres, a second claim that waited for the lock of the
+    // first does not select its run again.
     .post("/claim", async (c) => {
       const at = now();
       const oldest = db
@@ -185,7 +190,7 @@ export function runRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_D
       const [row] = await db
         .update(runs)
         .set({ status: "running", claimedAt: at, updatedAt: at })
-        .where(eq(runs.id, oldest))
+        .where(and(eq(runs.id, oldest), eq(runs.status, "queued")))
         .returning(fields(runs));
       if (!row) return c.body(null, 204);
       return c.json((await withStack(db, row)) satisfies Run);
@@ -195,6 +200,9 @@ export function runRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_D
       const input = await readBody(c, UpdateRun);
       const row = await db.transaction(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
+        // A run has one agent turn at a time. The runner starts a turn only when its change to running
+        // succeeds, so the change to running is the lock of the turn.
+        if (input.status === "running" && run.status === "running") throw conflict(RUNNING);
         if (input.status && active.includes(input.status)) {
           // A done or failed run that becomes active again, for example on a chat message or an answer,
           // is work in the watch again.
@@ -204,12 +212,14 @@ export function runRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_D
         const [row] = await tx
           .update(runs)
           .set({ ...input, updatedAt: now() })
-          .where(eq(runs.id, run.id))
+          .where(and(eq(runs.id, run.id), input.status === "running" ? ne(runs.status, "running") : undefined))
           .returning(fields(runs));
+        // Another change to running came between the read and the update.
+        if (!row) throw conflict(RUNNING);
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
         // watch that waits then gets a chat-reply wakeup for the run.
-        if (!run.sdkSessionId && row!.sdkSessionId) await wakeForWaitingMessages(tx, row!);
-        return withStack(tx, row!);
+        if (!run.sdkSessionId && row.sdkSessionId) await wakeForWaitingMessages(tx, row);
+        return withStack(tx, row);
       });
       return c.json(row satisfies Run);
     })

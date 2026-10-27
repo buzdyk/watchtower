@@ -746,7 +746,7 @@ describe("wakeups", () => {
       yield result();
     });
     // A run that does not wait for an answer: the turn ends it.
-    fake.runs.get.mockResolvedValue(stored({ status: "running" }));
+    fake.runs.get.mockResolvedValue(stored({ status: "done" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Use SQLite." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -757,9 +757,10 @@ describe("wakeups", () => {
     expect(calls[0]!.prompt).toContain("Message from the user:\n\nUse SQLite.");
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "SQLite it is.", subagent: null });
-    // The run was running: it does not start again, and the turn ends it.
-    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running" }));
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
+    expect(fake.runs.update.mock.calls).toEqual([
+      ["run1", { status: "running", error: null }],
+      ["run1", { status: "done" }],
+    ]);
   });
 
   it("runs a done or failed run again for the turn of a chat reply", async () => {
@@ -957,21 +958,31 @@ describe("wakeups", () => {
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
-  it("keeps a running run with an open question waiting after the turn of a chat reply", async () => {
-    // The runner stopped after the status update of a resume and before its ack: the run is
-    // running, and its question is still open.
-    const { fake, runner } = setup(async function* () {
-      yield assistant([{ type: "text", text: "I still wait for your answer." }]);
+  // The change to running is the lock of the turn: a run that the runner reads as running gets the change
+  // too, and its 409 starts no turn (WT-450).
+  it("starts no turn for a chat reply on a running run, and keeps the wakeup pending", async () => {
+    const { fake, runner, calls, logs } = setup(async function* () {
       yield result();
     });
-    openQuestion(fake);
     fake.runs.get.mockResolvedValue(stored({ status: "running" }));
+    fake.watches.get.mockImplementation(async (id: string) => ({
+      ...(await fakeClient().client.watches.get(id)),
+      runs: [stored({ status: "running" })],
+    }));
+    fake.runs.update.mockRejectedValue(new ApiRequestError(409, { error: "the run is running" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(fake.questions.list).toHaveBeenCalledWith({ runId: "run1", status: "open" });
-    expect(fake.runs.update.mock.calls).toEqual([["run1", { status: "waiting" }]]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.update.mock.calls).toEqual([
+      ["run1", { status: "running", error: null }],
+      ["run1", { status: "running", error: null }],
+    ]);
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    expect(logs).toEqual(["chat-reply m1: the run is running. Run run1 resumes when its turn ends."]);
   });
 
   it("keeps a waiting run waiting after a chat turn while the answer to its question waits", async () => {
@@ -1790,5 +1801,117 @@ describe("restarts", () => {
     expect(second.calls[0]!.prompt).toMatch(/^The runner restarted before your last turn ended\./);
     expect(pending).toEqual([]);
     expect(current).toMatchObject({ status: "done", error: null });
+  });
+
+  // The API is the lock of a turn, so it holds across runner processes (WT-450).
+  describe("one turn for each run", () => {
+    // One store for the runners: the run and the wakeups that the API keeps. The change to running is a
+    // compare-and-set, as in the API.
+    function store(initial: ReturnType<typeof stored>, wakeups: ReturnType<typeof wakeup>[]) {
+      const { fake, client } = fakeClient();
+      let current = initial;
+      const pending = [...wakeups];
+      fake.drafts.get.mockResolvedValue(draft({ completedAt: claimed.createdAt }));
+      fake.runs.get.mockImplementation(async () => current);
+      fake.runs.list.mockImplementation(async (params) => (params?.status === current.status ? [current] : []));
+      fake.watches.get.mockImplementation(async (id: string) => ({
+        ...(await fakeClient().client.watches.get(id)),
+        runs: [current],
+      }));
+      fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
+        const change = input as Partial<ReturnType<typeof stored>>;
+        if (change.status === "running" && current.status === "running") {
+          throw new ApiRequestError(409, { error: "the run is running" });
+        }
+        return (current = { ...current, ...change });
+      });
+      fake.runs.heartbeat.mockImplementation(async () => (current = { ...current, lastHeartbeatAt: new Date().toISOString() }));
+      fake.runs.interrupt.mockImplementation(async (id: string, reason: string) => {
+        pending.push(wakeup({ id: "wr", reason: "runner-restarted", refId: id }));
+        return (current = { ...current, status: "interrupted", error: reason });
+      });
+      fake.wakeups.pending.mockImplementation(async () => [...pending]);
+      fake.wakeups.ack.mockImplementation(async (id: string) => {
+        const i = pending.findIndex((w) => w.id === id);
+        return pending.splice(i, 1)[0]!;
+      });
+      return { fake, client, pending, run: () => current };
+    }
+
+    function runner(client: Client, script: Script, over: Partial<RunnerDeps> = {}) {
+      const q = fakeQuery(script);
+      const logs: string[] = [];
+      const r = createRunner({
+        client,
+        query: q.query,
+        toolset: q.toolset,
+        linear: fakeLinear(),
+        github: fakeGitHub(),
+        worktrees: fakeWorktrees(),
+        log: (line) => logs.push(line),
+        ...over,
+      });
+      return { runner: r, calls: q.calls, logs };
+    }
+
+    it("starts one turn for two resumes of one answer in two runners", async () => {
+      const { client, pending, run: current } = store(stored({ status: "waiting" }), [wakeup()]);
+      const gate = deferred();
+      const script: Script = async function* () {
+        yield init("sdk-1");
+        await gate.promise;
+        yield result();
+      };
+      const a = runner(client, script);
+      const b = runner(client, script);
+
+      // Both read the run as waiting, then both send the change to running.
+      await Promise.all([a.runner.poll(), b.runner.poll()]);
+      await vi.waitFor(() => expect(a.calls.length + b.calls.length).toBe(1));
+      // A resume that reads the run as running sends the change too, and gets 409.
+      if (pending.length === 0) pending.push(wakeup());
+      await Promise.all([a.runner.poll(), b.runner.poll()]);
+      gate.resolve();
+      await Promise.all([a.runner.idle(), b.runner.idle()]);
+      expect(a.calls.length + b.calls.length).toBe(1);
+      expect([...a.logs, ...b.logs].filter((l) => l.includes("the run is running"))).toHaveLength(1);
+      expect(current().status).toBe("done");
+    });
+
+    it("starts no turn on a running run with a pending answer until its runner-restarted wakeup", async () => {
+      // The runner stopped after the change to running and before the ack: the run is running, with no turn
+      // and an old heartbeat.
+      const beat = new Date(0).toISOString();
+      const { client, pending } = store(stored({ status: "running", lastHeartbeatAt: beat }), [wakeup({ id: "wa" })]);
+      const clock = { now: 0 };
+      const { runner: r, calls, logs } = runner(
+        client,
+        async function* () {
+          yield init("sdk-1");
+          yield result();
+        },
+        { heartbeatMs: 1_000, now: () => clock.now },
+      );
+
+      await r.poll();
+      await r.idle();
+      expect(calls).toHaveLength(0);
+      expect(pending.map((w) => w.id)).toEqual(["wa"]);
+      expect(logs).toEqual(["question-answered q1: the run is running. Run run1 resumes when its turn ends."]);
+
+      // The heartbeat check interrupts the run, and the same poll resumes it with the restart turn. The
+      // answer waits for the next poll.
+      clock.now = 60_000;
+      await r.poll();
+      await r.idle();
+      expect(calls).toHaveLength(1);
+      expect(pending.map((w) => w.id)).toEqual(["wa"]);
+      expect(calls[0]!.prompt).toMatch(/^The runner restarted before your last turn ended\./);
+      await r.poll();
+      await r.idle();
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.prompt).not.toMatch(/^The runner restarted/);
+      expect(pending).toEqual([]);
+    });
   });
 });

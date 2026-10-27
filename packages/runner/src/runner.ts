@@ -546,7 +546,7 @@ export function createRunner({
       return "failed";
     }
     // A chat message to a run that waits for an answer: after the turn, the run waits for the answer
-    // again. A waiting run can have an answer whose wakeup is not done yet. A running run can have an
+    // again. A waiting run can have an answer whose wakeup is not done yet. An interrupted run can have an
     // open question: the runner can stop after the status update and before the ack.
     // The runner can also stop in such a chat turn: the restart turn then leaves the run waiting too.
     // A scoping run on an issue waits for the publish of its draft, not for an answer: its turn
@@ -566,32 +566,37 @@ export function createRunner({
     } else {
       prompt = await resumePrompt(client, wakeup, questionOpen);
     }
-    // The run runs again for the turn, so the page shows the agent at work. 409 when the watch is done or
-    // another run of it is active: the run stays as it is, and the agent does not resume.
-    if (r.status !== "running") {
-      try {
-        await client.runs.update(r.id, { status: "running", error: null });
-      } catch (err) {
-        if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
-        // A done watch never lets the run run again. The runner gives a chat message back, and drops an
-        // answer. A chat message also goes back when a later run of the watch exists: that run reads it.
-        const watch = await client.watches.get(r.watchId);
-        const chat = wakeup.reason === "chat-reply";
-        const later = chat && (watch.runs.at(-1)?.id ?? r.id) !== r.id;
-        if (watch.doneAt !== null || later) {
-          log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} does not resume.`);
-          await (chat ? client.wakeups.ack(wakeup.id, { delivered: false }) : client.wakeups.ack(wakeup.id));
-          blocked.delete(wakeup.id);
-          return "done";
-        }
-        // Another run is active. The wakeup of an answer or a chat message stays pending: a later poll
-        // resumes the run when the other run ends. One log line for each wakeup, not one for each poll.
-        if (!blocked.has(wakeup.id)) {
-          blocked.add(wakeup.id);
-          log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} resumes when the other run ends.`);
-        }
+    // The run runs again for the turn, so the page shows the agent at work. The change to running is the
+    // lock of the turn: the runner sends it also for a run that it read as running, and starts the turn only
+    // when the change succeeds. 409 when the run is running, the watch is done or another run of it is
+    // active: the run stays as it is, and the agent does not resume.
+    try {
+      await client.runs.update(r.id, { status: "running", error: null });
+    } catch (err) {
+      if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
+      // A done watch never lets the run run again. The runner gives a chat message back, and drops an
+      // answer. A chat message also goes back when a later run of the watch exists: that run reads it.
+      const watch = await client.watches.get(r.watchId);
+      const chat = wakeup.reason === "chat-reply";
+      const later = chat && (watch.runs.at(-1)?.id ?? r.id) !== r.id;
+      if (watch.doneAt !== null || later) {
+        log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} does not resume.`);
+        await (chat ? client.wakeups.ack(wakeup.id, { delivered: false }) : client.wakeups.ack(wakeup.id));
+        blocked.delete(wakeup.id);
         return "done";
       }
+      // The run has a turn in progress, or another run is active. The wakeup of an answer or a chat message
+      // stays pending: a later poll resumes the run when the turn or the other run ends. A run that is
+      // running with no turn, since its runner stopped before the ack, gets no heartbeat: the heartbeat
+      // check interrupts it, and its runner-restarted wakeup goes first. One log line for each wakeup, not
+      // one for each poll.
+      if (!blocked.has(wakeup.id)) {
+        blocked.add(wakeup.id);
+        const running = watch.runs.find((each) => each.id === r.id)?.status === "running";
+        const until = running ? "its turn ends" : "the other run ends";
+        log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} resumes when ${until}.`);
+      }
+      return "done";
     }
     blocked.delete(wakeup.id);
     let afterTurn: (() => Promise<void>) | undefined;
@@ -1050,6 +1055,10 @@ export function createRunner({
   }
 
   async function poll(): Promise<void> {
+    // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
+    // poll, and the check skips a run that a resume holds. The interrupt then makes a runner-restarted
+    // wakeup that this poll reads, and that goes first.
+    await interruptStale().catch((err) => log(`heartbeat check: ${err}`));
     const pending = await client.wakeups.pending();
     // The API can end a filing and lose the response, so the runner does not know that it ended.
     // A wakeup that is not pending and has no filing in progress needs no failure time.
@@ -1081,7 +1090,6 @@ export function createRunner({
       if (held || active.has(wakeup.runId)) continue;
       exclusive(wakeup.runId, () => resume(wakeup)).catch((err) => log(`resume ${wakeup.runId}: ${err}`));
     }
-    await interruptStale().catch((err) => log(`heartbeat check: ${err}`));
   }
 
   // A crash leaves a run running with no agent at work. When no process of this runner runs it and its

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
-import { questionInput, setup, startRun } from "./helpers.ts";
+import { agentRun, questionInput, setup, startRun } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -324,5 +324,71 @@ describe("runs", () => {
     expect(again).toMatchObject({ id: run.id, status: "running", error: null });
     await client.runs.update(run.id, { status: "done" });
     expect((await client.runs.list()).map((r) => [r.id, r.status])).toEqual([[run.id, "done"]]);
+  });
+
+  // A run has one agent turn at a time: the change to running is the lock of the turn (WT-450).
+  describe("the change to running", () => {
+    it("sets a waiting, interrupted, done or failed run running", async () => {
+      const { call, client } = await setup();
+      const waiting = await agentRun(client, "WT-1");
+      await client.questions.create(questionInput(waiting.id));
+      const interrupted = await agentRun(client, "WT-2");
+      await client.runs.interrupt(interrupted.id, "The runner stopped.");
+      const done = await agentRun(client, "WT-3");
+      await client.runs.update(done.id, { status: "done" });
+      const failed = await agentRun(client, "WT-4");
+      await client.runs.update(failed.id, { status: "failed", error: "Linear is down" });
+
+      for (const run of [waiting, interrupted, done, failed]) {
+        const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "running", error: null });
+        expect(status).toBe(200);
+        expect(body).toMatchObject({ id: run.id, status: "running", error: null });
+      }
+    });
+
+    it("gives 409 on a running run, and changes nothing", async () => {
+      const { call, client } = await setup();
+      const run = await agentRun(client);
+      const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "running", error: null, worktree: "/w" });
+      expect(status).toBe(409);
+      expect(body).toEqual({ error: "the run is running" });
+      expect(await client.runs.get(run.id)).toMatchObject({ status: "running", worktree: null });
+    });
+
+    it("sets a waiting run running for one of two changes at the same time", async () => {
+      const { call, client } = await setup();
+      const run = await agentRun(client);
+      await client.questions.create(questionInput(run.id));
+
+      const results = await Promise.all([
+        call("PATCH", `/runs/${run.id}`, { status: "running", error: null }),
+        call("PATCH", `/runs/${run.id}`, { status: "running", error: null }),
+      ]);
+      expect(results.map((r) => r.status).toSorted()).toEqual([200, 409]);
+      expect(results.find((r) => r.status === 409)!.body).toEqual({ error: "the run is running" });
+      expect((await client.runs.get(run.id)).status).toBe("running");
+    });
+
+    it("updates a running run without a status, or with another status, as before", async () => {
+      const { call, client } = await setup();
+      const run = await agentRun(client);
+      expect(await call("PATCH", `/runs/${run.id}`, { sdkSessionId: "sdk-1" })).toMatchObject({
+        status: 200,
+        body: { status: "running", sdkSessionId: "sdk-1" },
+      });
+      expect(await call("PATCH", `/runs/${run.id}`, { status: "done" })).toMatchObject({
+        status: 200,
+        body: { status: "done" },
+      });
+    });
+
+    it("gives one queued run to one of two claims at the same time", async () => {
+      const { call, client } = await setup();
+      const run = await startRun(client, "WT-1");
+
+      const results = await Promise.all([call("POST", "/runs/claim"), call("POST", "/runs/claim")]);
+      expect(results.map((r) => r.status).toSorted()).toEqual([200, 204]);
+      expect(results.find((r) => r.status === 200)!.body).toMatchObject({ id: run.id, status: "running" });
+    });
   });
 });
