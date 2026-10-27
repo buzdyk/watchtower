@@ -1,4 +1,5 @@
 import { render } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
 import { ApiRequestError, type Extraction, type Question, type Run, type Sighting } from "@watchtower/contract";
@@ -169,4 +170,17 @@ export function renderApp(client: WebClient, path = "/") {
       </MemoryRouter>
     </ClientProvider>,
   );
+}
+
+// A user for one test. Vitest aborts the signal of a test at its timeout, but the body of the test goes on.
+// User-event calls advanceTimers before each key and each pointer action. Here advanceTimers throws when the
+// signal is aborted, so the late test sends no more events into the page of the next test.
+export function setupUser(signal: AbortSignal, options: Parameters<typeof userEvent.setup>[0] = {}) {
+  return userEvent.setup({
+    ...options,
+    advanceTimers: (ms) => {
+      signal.throwIfAborted();
+      return options.advanceTimers?.(ms);
+    },
+  });
 }
