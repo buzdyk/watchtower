@@ -553,6 +553,32 @@ describe("publish of a draft", () => {
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
+  it("says only that the agent did not reply when a chat turn of a draft run with no question fails and the issue is closed", async () => {
+    const { fake, state, agent, publish } = setup();
+    // The user closed WT-12 in Linear, so the API gives the draft as out of date.
+    state.draft.outdated = "WT-12 is Done in Linear";
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Split WT-13." })]);
+    state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
+    agent.turnFails = true;
+    await publish();
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: Claude API 500." });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+  });
+
+  it("says only that the agent did not reply when a chat turn of a draft run with no question fails and the draft cannot be read", async () => {
+    const { fake, state, agent, publish } = setup();
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Split WT-13." })]);
+    state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
+    agent.turnFails = true;
+    // The run reads the draft before the turn. The reads after the failed turn fail.
+    agent.onTurn = async () => {
+      fake.drafts.get.mockRejectedValue(new Error("api down"));
+    };
+    await publish();
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: Claude API 500." });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+  });
+
   it("says that the run still waits for the answer when a chat turn of a draft run fails and the questions cannot be read", async () => {
     const { fake, state, agent, publish } = setup();
     // The resume reads the open questions of the run first. The read after the failed turn fails.

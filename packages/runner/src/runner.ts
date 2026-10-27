@@ -883,7 +883,7 @@ export function createRunner({
         const asking =
           !(scoping && r.issue) ||
           (await client.questions.list({ runId: r.id, status: "open" }).then((q) => q.length > 0, () => true));
-        const wait = asking ? " It still waits for your answer." : " The draft waits for Scoping complete.";
+        const wait = asking ? " It still waits for your answer." : await draftWait(r.issue!);
         const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.${wait}`, env);
         await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
       }
@@ -921,6 +921,17 @@ export function createRunner({
       }
     }
     return { outcome: "done", error: null, asked: false };
+  }
+
+  // The sentence of the chat after a failed chat turn of a scoping run with no open question. A draft that
+  // is complete or out of date cannot wait for Scoping complete, for example when the user closed the issue
+  // in Linear: the web then shows no Scoping complete. When the read of the draft fails, the sentence is empty.
+  async function draftWait(root: string): Promise<string> {
+    const draft = await client.drafts.get(root).catch((err) => {
+      log(`read draft ${root}: ${err}`);
+      return null;
+    });
+    return draft && !draft.completedAt && !draft.outdated ? " The draft waits for Scoping complete." : "";
   }
 
   // Publishes the draft at the end of its run. The API refuses a draft with no spec of the root, with
