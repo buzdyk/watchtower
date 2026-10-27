@@ -1,7 +1,7 @@
 # Watch Tower
 
 Web app, API and agent runner for the decision loop in [ADR 0002](docs/adrs/0002-watch-tower-web-app-is-the-decision-surface.md).
-The stack is TypeScript ([ADR 0005](docs/adrs/0005-watch-tower-is-full-typescript.md)). The store is SQLite.
+The stack is TypeScript ([ADR 0005](docs/adrs/0005-watch-tower-is-full-typescript.md)). The store is SQLite and moves to Postgres ([ADR 0014](docs/adrs/0014-the-api-store-is-postgres.md)).
 
 | Package | What | Port |
 |---|---|---|
