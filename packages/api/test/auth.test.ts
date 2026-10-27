@@ -14,6 +14,12 @@ describe("auth", () => {
     expect(wrong).toEqual({ status: 401, body: { error: "unauthorized" } });
   });
 
+  it("rejects a missing token before it reads the path and the query", async () => {
+    const { call } = await setup();
+    expect((await call("GET", "/watches/a%00b", undefined, null)).status).toBe(401);
+    expect((await call("GET", "/reviews?repo=a%00/b", undefined, null)).status).toBe(401);
+  });
+
   it("accepts every request when no token is set", async () => {
     const { call } = await setup({ token: "" });
     expect((await call("GET", "/runs", undefined, null)).status).toBe(200);
