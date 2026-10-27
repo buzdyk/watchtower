@@ -895,6 +895,8 @@ function MarkDone({
     setError(null);
     try {
       const changed = await client.watches.done(watch.id);
+      // The group closes, so Resume shows the Mark done button.
+      setConfirming(false);
       focusNext.current = "done";
       onChange(changed);
     } catch (err) {

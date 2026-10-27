@@ -2487,6 +2487,23 @@ describe("mark a watch done", () => {
     expect(screen.getByRole("textbox", { name: "Message" })).toBeInTheDocument();
   });
 
+  it("shows Mark done with the focus and no confirm group after Mark done, Confirm and Resume", async () => {
+    const user = userEvent.setup();
+    page({
+      doneWatch: async () => watch({ doneAt }),
+      reopenWatch: async () => watch({ doneAt: null }),
+    });
+    await openActions();
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    await user.click(markDone());
+    await user.click(actions().getByRole("button", { name: "Confirm" }));
+    await findDoneLine();
+    await user.click(actions().getByRole("button", { name: "Resume" }));
+
+    await waitFor(() => expect(markDone()).toHaveFocus());
+    expect(actions().queryByRole("group")).not.toBeInTheDocument();
+  });
+
   it("shows the error of a failed Resume and keeps the watch done", async () => {
     const user = userEvent.setup();
     page({
