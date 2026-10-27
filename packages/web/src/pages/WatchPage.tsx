@@ -113,6 +113,11 @@ function WatchChat({ watchId }: { watchId: string }) {
     openQuestions.update((list) => list.filter((o) => o.id !== q.id));
     setFocusId(q.id);
   };
+  // A 409: the question has an answer from another place. The card shows it as answered. When the
+  // get fails, the card stays disabled until the next poll.
+  const gone = (q: Question) => {
+    client.questions.get(q.id).then(answered, () => {});
+  };
   const changed = (extraction: Extraction) =>
     extractions.update((list) => list.map((e) => (e.id === extraction.id ? extraction : e)));
   const unfiled = extractions.data ? unfiledCount(extractions.data) : 0;
@@ -316,6 +321,7 @@ function WatchChat({ watchId }: { watchId: string }) {
             facts={state.data.facts}
             focusId={focusId}
             onAnswered={answered}
+            onGone={gone}
             onStarted={started}
             onLink={onLink}
           />
@@ -1040,11 +1046,12 @@ type ChatLogProps = {
   facts: PickFacts | null;
   focusId: string | null;
   onAnswered: (q: Question) => void;
+  onGone: (q: Question) => void;
   onStarted: (watch: Watch) => void;
   onLink: ((issue: string) => Promise<void>) | null;
 };
 
-function ChatLog({ idPrefix, watchId, entries, facts, focusId, onAnswered, onStarted, onLink }: ChatLogProps) {
+function ChatLog({ idPrefix, watchId, entries, facts, focusId, onAnswered, onGone, onStarted, onLink }: ChatLogProps) {
   return (
     <div role="log" aria-label="Chat">
       {entries.length === 0 ? (
@@ -1071,7 +1078,7 @@ function ChatLog({ idPrefix, watchId, entries, facts, focusId, onAnswered, onSta
                   <AgentMessage message={e.message} />
                 )
               ) : e.question.status === "open" ? (
-                <QuestionCard question={e.question} onAnswered={onAnswered} />
+                <QuestionCard question={e.question} onAnswered={onAnswered} onGone={onGone} />
               ) : (
                 <AnsweredQuestion question={e.question} focus={e.question.id === focusId} />
               )}

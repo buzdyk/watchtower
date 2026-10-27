@@ -3,7 +3,7 @@ import type { Client } from "@watchtower/contract";
 
 // The part of the contract client the web app uses. Tests pass a fake with the same shape.
 export type WebClient = {
-  questions: Pick<Client["questions"], "list" | "answer" | "update">;
+  questions: Pick<Client["questions"], "list" | "get" | "answer" | "update">;
   runs: Pick<Client["runs"], "create" | "list" | "get">;
   watches: Pick<Client["watches"], "create" | "list" | "get" | "extractions" | "done" | "reopen" | "link" | "setPr" | "messages" | "addMessage" | "activity" | "startRun">;
   extractions: Pick<Client["extractions"], "file" | "drop">;
