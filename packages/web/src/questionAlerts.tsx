@@ -66,7 +66,8 @@ export function useQuestionAlerts() {
       let n: Notification;
       try {
         // With the tag, a second tab replaces the notification of this question and does not add one.
-        n = new api(`${q.issue} waits for an answer`, { body: q.question, tag: q.id });
+        // A question in a watch without an issue names the watch.
+        n = new api(`${q.issue ?? "A watch"} waits for an answer`, { body: q.question, tag: q.id });
       } catch {
         // Chrome on Android notifies only from a service worker, so the constructor throws. The title
         // still counts, and the questions page tells the user.
@@ -74,9 +75,11 @@ export function useQuestionAlerts() {
         return;
       }
       markDelivery("shown");
+      // A question without an issue opens its watch: the alert names no issue to find on the questions page.
+      const path = q.issue ? QUESTIONS_PATH : `/watches/${encodeURIComponent(q.watchId)}`;
       n.onclick = () => {
         window.focus();
-        void navigate(QUESTIONS_PATH);
+        void navigate(path);
         n.close();
       };
     }

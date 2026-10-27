@@ -172,6 +172,20 @@ describe("questions", () => {
     expect(within(open).getByRole("link", { name: "Open the chat" })).toHaveAttribute("href", "/watches/w1");
   });
 
+  // WT-444: a question in a watch without an issue names the watch in place of the issue key.
+  it("shows a card without an issue with a link to its watch in place of the issue key", async () => {
+    const chat = run({ id: "r2", watchId: "w2", issue: null, status: "waiting" });
+    renderApp(
+      fakeClient({ runs: async () => [chat], open: async () => [question({ runId: "r2", watchId: "w2", issue: null })] }),
+      "/inbox/questions",
+    );
+    const open = await card();
+    expect(within(open).getByRole("link", { name: "Watch" })).toHaveAttribute("href", "/watches/w2");
+    expect(within(open).queryByText("No issue")).not.toBeInTheDocument();
+    expect(within(open).queryByRole("link", { name: /^WT-/ })).not.toBeInTheDocument();
+    expect(within(open).getByRole("radio", { name: "SQLite file Recommended" })).toBeInTheDocument();
+  });
+
   it("shows a question with a run that is not loaded with the answer form and no chat link", async () => {
     renderApp(fakeClient({ runs: async () => runs, open: async () => [question({ runId: "r404" })] }), "/inbox/questions");
     const orphan = await card();

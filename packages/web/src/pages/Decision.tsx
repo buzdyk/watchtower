@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiRequestError, type Question } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
-import { IssueLink } from "../components/IssueLink.tsx";
+import { QuestionLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
 
 type Props = {
@@ -21,7 +21,7 @@ export function Decision({ question, headingLevel = 2, onUpdated, links }: Props
     <article className="card" aria-label={question.question}>
       <p className="card-meta">
         {/* The issue page is the one page with decisions, and its heading shows the title. */}
-        <IssueLink issue={question.issue} />
+        <QuestionLink question={question} />
         {answer && (
           <time dateTime={answer.answeredAt}>{formatDate(answer.answeredAt)}</time>
         )}

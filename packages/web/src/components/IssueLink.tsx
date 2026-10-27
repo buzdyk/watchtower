@@ -1,4 +1,5 @@
-import { NavLink } from "react-router";
+import { Link, NavLink } from "react-router";
+import type { Question } from "@watchtower/contract";
 import { useIssueTitle } from "../issueTitles.tsx";
 
 export function issueUrl(issue: string): string {
@@ -35,4 +36,14 @@ function IssueTitle({ issue, cardTitle }: { issue: string; cardTitle?: string })
   const title = useIssueTitle(issue);
   if (!title || title.trim() === cardTitle?.trim()) return null;
   return <span className="issue-title">{title}</span>;
+}
+
+// A question in a watch without an issue names the watch in place of the issue key, and links to it.
+export function QuestionLink({ question, withTitle = false }: { question: Question; withTitle?: boolean }) {
+  if (question.issue) return <IssueLink issue={question.issue} withTitle={withTitle} />;
+  return (
+    <Link className="issue" to={`/watches/${encodeURIComponent(question.watchId)}`}>
+      Watch
+    </Link>
+  );
 }

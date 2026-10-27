@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiRequestError, type AnswerQuestion, type Question } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
-import { IssueLink } from "../components/IssueLink.tsx";
+import { QuestionLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
 import type { Focus } from "./SightingCard.tsx";
 
@@ -59,7 +59,7 @@ export function QuestionCard({ question, onAnswered, onGone, headingLevel = 2, w
   return (
     <article ref={ref} className="card" aria-labelledby={`${id}-q`} tabIndex={focus === undefined ? undefined : -1}>
       <p className="card-meta">
-        <IssueLink issue={question.issue} withTitle />
+        <QuestionLink question={question} withTitle />
         {withTime && <time dateTime={question.createdAt}>{formatDate(question.createdAt)}</time>}
       </p>
       <Heading id={`${id}-q`} className="card-title">

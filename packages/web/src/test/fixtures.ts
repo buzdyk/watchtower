@@ -21,6 +21,7 @@ export function question(overrides: Partial<Question> = {}): Question {
   return Question.parse({
     id: "q1",
     runId: "r1",
+    watchId: "w1",
     issue: "WT-12",
     question: "Which store holds agent messages?",
     options: [

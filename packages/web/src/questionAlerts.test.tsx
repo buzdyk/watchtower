@@ -96,6 +96,24 @@ describe("question alerts", () => {
     expect(await screen.findByRole("heading", { name: "Questions" })).toBeInTheDocument();
   });
 
+  // WT-444: a question in a watch without an issue names the watch, and a click opens the watch.
+  it("names the watch for a new question without an issue, and a click opens the watch", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { state, client } = polled([]);
+    renderApp(client, "/watches/done");
+    await waitFor(() => expect(client.questions.list).toHaveBeenCalled());
+    state.list = [question({ id: "q2", issue: null, watchId: "w9", question: "Which channel first?" })];
+    await tick();
+    expect(shown.map((n) => [n.title, n.options.body, n.options.tag])).toEqual([
+      ["A watch waits for an answer", "Which channel first?", "q2"],
+    ]);
+
+    vi.spyOn(window, "focus").mockImplementation(() => {});
+    act(() => shown[0]!.onclick!());
+    expect(shown[0]!.close).toHaveBeenCalled();
+    expect(await screen.findByRole("heading", { level: 1, name: "Watch" })).toBeInTheDocument();
+  });
+
   it("does not notify without permission", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     permission = "denied";
