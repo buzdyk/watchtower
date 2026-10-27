@@ -14,8 +14,10 @@
 #
 # The branch:
 #   - a local branch $BRANCH: the worktree uses it. When origin/$BRANCH is ahead of it, the
-#     script fast-forwards it. When the two have diverged, or git refuses the fast-forward, the
-#     script warns and keeps it.
+#     script fast-forwards it. When the two have diverged, the script warns and keeps it. When
+#     the fast-forward fails, the script resets the worktree to the local tip, removes the
+#     files that the merge wrote for the origin commits, and warns with git's reason. It does
+#     not remove a file through a symlink. When the reset or the removal fails, the run fails.
 #   - else origin/$BRANCH: git makes a local branch that tracks it.
 #   - else a new branch $BRANCH from $BASE.
 # An existing branch is never put on $BASE again.
@@ -135,12 +137,59 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
     if [[ "$local_tip" == "$remote_tip" ]] || git merge-base --is-ancestor "$remote_tip" "$local_tip"; then
       :
     elif git merge-base --is-ancestor "$local_tip" "$remote_tip"; then
-      # git can refuse the fast-forward, e.g. for an untracked file in the way, a signature
-      # check or a hook. The refusal changes nothing, and the local branch is a valid start.
-      if git -C "$WT" merge --ff-only --quiet "refs/remotes/origin/$BRANCH"; then
+      # git can refuse the fast-forward (an untracked file in the way, a hook), or fail in the
+      # middle of the checkout. The reset puts the tracked files back on the local tip. The new
+      # files of origin stay untracked, and a `git add -A` in a run commits them. So the script
+      # removes the ones that were not on disk before the merge. The runner log keeps only the
+      # WARN: lines, so git's reason goes into the WARN line. --no-renames: a rename is not A.
+      mapfile -d '' -t origin_added < <(git diff --no-renames --name-only -z --diff-filter=A "$local_tip" "$remote_tip")
+      wait $! || fail "git diff of $local_tip and $remote_tip failed."
+      # The added paths and their directories that are on disk before the merge.
+      # parent_dir sets REPLY with no subshell: the list can be long.
+      parent_dir() { if [[ "$1" == */* ]]; then REPLY="${1%/*}"; else REPLY=.; fi; }
+      # A parent of a path that is a symlink can point out of $WT. Then the path is not in $WT.
+      link_parent() {
+        local d="$1"
+        while [[ "$d" == */* ]]; do
+          d="${d%/*}"
+          [[ ! -L "$WT/$d" ]] || return 0
+        done
+        return 1
+      }
+      declare -A before=()
+      for p in "${origin_added[@]}"; do
+        [[ -e "$WT/$p" || -L "$WT/$p" ]] && before["$p"]=1
+        parent_dir "$p"
+        while [[ "$REPLY" != . && -z "${before[$REPLY]:-}" ]]; do
+          [[ -d "$WT/$REPLY" ]] && before["$REPLY"]=1
+          parent_dir "$REPLY"
+        done
+      done
+      if ff_out=$(git -C "$WT" merge --ff-only --quiet "refs/remotes/origin/$BRANCH" 2>&1); then
+        [[ -z "$ff_out" ]] || printf '%s\n' "$ff_out" >&2
         echo "    fast-forwarded $BRANCH to origin/$BRANCH"
       else
-        echo "WARN: the fast-forward of $BRANCH to origin/$BRANCH failed; the worktree uses the local branch." >&2
+        reason=$(printf '%s' "$ff_out" | tr -s '[:space:]' ' ')
+        reason="${reason# }"
+        reason="${reason% }"
+        git -C "$WT" reset --hard --quiet "$local_tip" ||
+          fail "the fast-forward of $BRANCH to origin/$BRANCH failed${reason:+ ($reason)}, and the reset of $WT to $local_tip failed."
+        # The local tip does not have the added paths, so after the reset they are untracked.
+        for p in "${origin_added[@]}"; do
+          # The script does not remove a file through a symlink.
+          ! link_parent "$p" || continue
+          [[ -z "${before[$p]:-}" ]] && [[ -e "$WT/$p" || -L "$WT/$p" ]] || continue
+          # An added submodule is an empty directory on disk.
+          if [[ -d "$WT/$p" && ! -L "$WT/$p" ]]; then rmdir -- "$WT/$p"; else rm -f -- "$WT/$p"; fi ||
+            fail "the fast-forward of $BRANCH to origin/$BRANCH failed${reason:+ ($reason)}, and the removal of $p from $WT failed."
+          # Remove the directories that the merge made and that are empty now. git does not
+          # see an empty directory, so a directory that stays is not an error.
+          parent_dir "$p"
+          while [[ "$REPLY" != . && -z "${before[$REPLY]:-}" ]] && rmdir -- "$WT/$REPLY" 2>/dev/null; do
+            parent_dir "$REPLY"
+          done
+        done
+        echo "WARN: the fast-forward of $BRANCH to origin/$BRANCH failed${reason:+ ($reason)}; the worktree uses the local branch." >&2
       fi
     else
       echo "WARN: $BRANCH and origin/$BRANCH have diverged; the worktree uses the local branch." >&2

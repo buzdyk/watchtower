@@ -5,7 +5,8 @@ set -u
 cd "$(dirname "$0")/.."
 src=$(pwd)
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# chmod first: a check makes a directory read-only.
+trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 fails=0
 
 check() {
@@ -86,7 +87,7 @@ git -C "$tmp/up" push -q origin behind 2>/dev/null
 behind_tip=$(git -C "$tmp/up" rev-parse HEAD)
 out=$(mw NAME=behind 2>&1); rc=$?
 check "a local branch behind origin: it is fast-forwarded to origin" \
-  '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/behind" rev-parse HEAD)" = "$behind_tip" ] && [[ $out == *"fast-forwarded"* ]]'
+  '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/behind" rev-parse HEAD)" = "$behind_tip" ] && [[ $out == *"fast-forwarded"* ]] && [[ $out != *WARN* ]]'
 check "the output ends with WORKTREE=<path>" \
   '[ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/behind" ]'
 
@@ -126,6 +127,9 @@ out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$tm
 wb="$repo/.worktrees/blocked"
 check "a fast-forward that git refuses: exit 0, a warning, the local branch, no change to the files" \
   '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of blocked to origin/blocked failed"* ]] && [ "$(git -C "$wb" rev-parse HEAD)" = "$blocked_tip" ] && [ "$(git -C "$repo" rev-parse blocked)" = "$blocked_tip" ] && [ -z "$(git -C "$wb" status --porcelain --untracked-files=no)" ] && [ "$(cat "$wb/blocked.txt")" = local ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$wb" ]'
+warn=$(printf "%s\n" "$out" | grep "^WARN: the fast-forward")
+check "a fast-forward that git refuses: git's reason in the one WARN line, no raw git lines" \
+  '[ "$(printf "%s\n" "$warn" | wc -l)" -eq 1 ] && [[ $warn == *"failed (error: "*"blocked.txt"*"); the worktree uses the local branch." ]] && ! printf "%s\n" "$out" | grep -q "^error:"'
 
 # A local branch ahead of origin/<branch>: no change, no warning.
 git -C "$repo" worktree add -q --no-track -b behind-ahead "$tmp/scratch" origin/behind
@@ -326,6 +330,20 @@ case "\$1" in
   fetch) [ -n "\${GIT_STUB_HANG_FETCH:-}" ] && exec sleep 30 ;;
   worktree) case " \${GIT_STUB_FAIL:-} " in *" \$2 "*) exit 1 ;; esac ;;
 esac
+# git -C <worktree> merge: GIT_STUB_MERGE=dirty changes a tracked file and fails with a message
+# on two lines, as an I/O error in the middle of the checkout. GIT_STUB_MERGE=silent fails with
+# no message. GIT_STUB_MERGE=write writes the files of GIT_STUB_WRITE (paths in the worktree)
+# and fails with a message. GIT_STUB_FAIL=reset makes git -C <worktree> reset fail.
+if [ "\$1" = -C ]; then
+  case "\$3 \${GIT_STUB_MERGE:-}" in
+    "merge write")
+      for f in \${GIT_STUB_WRITE:-}; do mkdir -p "\$2/\$(dirname "\$f")" && echo stub >"\$2/\$f"; done
+      echo 'error: unable to write file' >&2; exit 1 ;;
+    "merge dirty") echo changed >>"\$2/.gitignore"; printf 'error: unable to write file\\n  x.txt\\n' >&2; exit 1 ;;
+    "merge silent") exit 1 ;;
+  esac
+  case "\$3 \${GIT_STUB_FAIL:-}" in "reset reset") exit 1 ;; esac
+fi
 exec "$real_git" "\$@"
 STUB
 chmod +x "$tmp/gitbin/git"
@@ -336,6 +354,139 @@ out=$(PATH="$tmp/gitbin:$tmp/bin:$PATH" GIT_STUB_FAIL="remove prune" WORKTREE_SK
 check "a failed install, a failed remove and a failed prune: no worktree, no branch" \
   '[ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/noremove" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/noremove'
 git -C "$repo" worktree prune
+
+# A local branch one commit behind origin/<name>, for the fast-forward cases with the wrapper.
+# The origin commit adds <name>.txt. With "modify" as the second argument, it only changes
+# .gitignore.
+behind_branch() {
+  git -C "$repo" branch "$1" main
+  git -C "$repo" push -q origin "$1" 2>/dev/null
+  git -C "$tmp/up" fetch -q origin
+  git -C "$tmp/up" checkout -q -B "$1" "origin/$1"
+  if [ "${2:-}" = modify ]; then
+    echo "$1" >>"$tmp/up/.gitignore"
+  else
+    echo "$1" >"$tmp/up/$1.txt"
+  fi
+  git -C "$tmp/up" add -A
+  git -C "$tmp/up" commit -qm "$1 on origin"
+  git -C "$tmp/up" push -q origin "$1" 2>/dev/null
+}
+# A merge that fails in the middle and leaves a tracked file changed: the reset cleans it.
+behind_branch ff-dirty
+dirty_tip=$(git -C "$repo" rev-parse ff-dirty)
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_MERGE=dirty mw NAME=ff-dirty 2>&1); rc=$?
+wd="$repo/.worktrees/ff-dirty"
+check "a fast-forward that fails in the middle: exit 0, the reason on one line, a clean worktree on the local tip" \
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of ff-dirty to origin/ff-dirty failed (error: unable to write file x.txt); the worktree uses the local branch."* ]] && [ "$(git -C "$wd" rev-parse HEAD)" = "$dirty_tip" ] && [ -z "$(git -C "$wd" status --porcelain --untracked-files=no)" ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$wd" ]'
+# git prints no reason: the WARN has no parentheses.
+behind_branch ff-silent
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_MERGE=silent mw NAME=ff-silent 2>&1); rc=$?
+check "a fast-forward that fails with no message: exit 0, a WARN with no parentheses" \
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of ff-silent to origin/ff-silent failed; the worktree uses the local branch."* ]]'
+# The reset after the failed fast-forward fails: the run fails, the undo removes the worktree,
+# and the local branch stays.
+behind_branch ff-noreset
+noreset_tip=$(git -C "$repo" rev-parse ff-noreset)
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_MERGE=dirty GIT_STUB_FAIL=reset mw NAME=ff-noreset 2>&1); rc=$?
+check "a failed fast-forward and a failed reset: exit 1, a message, no worktree, the local branch stays" \
+  '[ $rc -ne 0 ] && [[ $out == *"worktree] Error 1"* ]] && [[ $out == *"scripts/worktree: the fast-forward of ff-noreset to origin/ff-noreset failed (error: unable to write file x.txt), and the reset of"* ]] && [[ $out != *WORKTREE=* ]] && [[ $out != *"WARN: the fast-forward"* ]] && [ ! -e "$repo/.worktrees/ff-noreset" ] && [ "$(git -C "$repo" rev-parse ff-noreset)" = "$noreset_tip" ]'
+# The same, when the origin commits add no file.
+behind_branch ff-noreset-modify modify
+nrm_tip=$(git -C "$repo" rev-parse ff-noreset-modify)
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_MERGE=dirty GIT_STUB_FAIL=reset mw NAME=ff-noreset-modify 2>&1); rc=$?
+check "a failed fast-forward and a failed reset, origin adds no file: exit 1, no worktree, the local branch stays" \
+  '[ $rc -ne 0 ] && [[ $out == *"and the reset of"* ]] && [ ! -e "$repo/.worktrees/ff-noreset-modify" ] && [ "$(git -C "$repo" rev-parse ff-noreset-modify)" = "$nrm_tip" ]'
+git -C "$repo" worktree prune
+# A real merge that fails in the middle of the checkout: origin adds a.txt, d/new.txt,
+# e/f/x.txt, k/x.txt and the submodule sub. A post-checkout hook makes the empty directory k,
+# and makes the directory d read-only. git writes a.txt, e/f/x.txt, k/x.txt and the empty
+# directory sub, but cannot write d/new.txt. The script removes them and the directories e/f and
+# e that the merge made. It keeps d and k. No file of the origin commit stays as an untracked
+# file. chmod has no effect for root, so root skips the check.
+if [ "$(id -u)" -eq 0 ]; then
+  echo "skip a fast-forward that fails in the middle with real git: root ignores chmod"
+else
+  git -C "$repo" branch ff-partial main
+  git -C "$repo" push -q origin ff-partial 2>/dev/null
+  git -C "$tmp/up" fetch -q origin
+  git -C "$tmp/up" checkout -q -B ff-partial origin/ff-partial
+  mkdir -p "$tmp/up/d" "$tmp/up/e/f" "$tmp/up/k"
+  echo a >"$tmp/up/a.txt"; echo new >"$tmp/up/d/new.txt"; echo x >"$tmp/up/e/f/x.txt"; echo x >"$tmp/up/k/x.txt"
+  git -C "$tmp/up" add a.txt d/new.txt e/f/x.txt k/x.txt
+  git -C "$tmp/up" update-index --add --cacheinfo "160000,$(git -C "$repo" rev-parse main),sub"
+  git -C "$tmp/up" commit -qm "ff-partial on origin"
+  git -C "$tmp/up" push -q origin ff-partial 2>/dev/null
+  partial_tip=$(git -C "$repo" rev-parse ff-partial)
+  mkdir -p "$tmp/hooks-ro"
+  printf '#!/bin/sh\nmkdir -p d k && chmod a-w d\n' >"$tmp/hooks-ro/post-checkout"
+  chmod +x "$tmp/hooks-ro/post-checkout"
+  out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$tmp/hooks-ro" mw NAME=ff-partial 2>&1); rc=$?
+  wp="$repo/.worktrees/ff-partial"
+  check "a real fast-forward that fails in the middle: exit 0, a warning, the local tip, no untracked file of origin, the directories of the hook stay" \
+    '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of ff-partial to origin/ff-partial failed ("*"d/new.txt"* ]] && [ "$(git -C "$wp" rev-parse HEAD)" = "$partial_tip" ] && [ -z "$(git -C "$wp" status --porcelain)" ] && [ ! -e "$wp/a.txt" ] && [ ! -e "$wp/e" ] && [ ! -e "$wp/sub" ] && [ -d "$wp/d" ] && [ ! -e "$wp/k/x.txt" ] && [ -d "$wp/k" ]'
+  chmod u+w "$wp/d"
+fi
+# A merge that fails in the middle, with the wrapper, for each user: origin adds w.txt, n/m/x.txt,
+# n/y.txt and z.txt. The wrapper writes w.txt and n/m/x.txt. The script removes them and the
+# directories n/m and n.
+git -C "$repo" branch ff-write main
+git -C "$repo" push -q origin ff-write 2>/dev/null
+git -C "$tmp/up" fetch -q origin
+git -C "$tmp/up" checkout -q -B ff-write origin/ff-write
+mkdir -p "$tmp/up/n/m"
+echo w >"$tmp/up/w.txt"; echo x >"$tmp/up/n/m/x.txt"; echo y >"$tmp/up/n/y.txt"; echo z >"$tmp/up/z.txt"
+git -C "$tmp/up" add w.txt n z.txt
+git -C "$tmp/up" commit -qm "ff-write on origin"
+git -C "$tmp/up" push -q origin ff-write 2>/dev/null
+write_tip=$(git -C "$repo" rev-parse ff-write)
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_MERGE=write GIT_STUB_WRITE="w.txt n/m/x.txt" mw NAME=ff-write 2>&1); rc=$?
+ww="$repo/.worktrees/ff-write"
+check "a fast-forward that fails in the middle, with the wrapper: exit 0, a warning, the local tip, no untracked file of origin, no new directory" \
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of ff-write to origin/ff-write failed (error: unable to write file); the worktree uses the local branch."* ]] && [ "$(git -C "$ww" rev-parse HEAD)" = "$write_tip" ] && [ -z "$(git -C "$ww" status --porcelain)" ] && [ ! -e "$ww/w.txt" ] && [ ! -e "$ww/n" ]'
+# The removal of a file of origin fails: the run fails, the undo removes the worktree, and the
+# local branch stays. An rm wrapper fails for a path that ends with /$RM_STUB_FAIL.
+mkdir -p "$tmp/rmbin"
+printf '#!/bin/sh\nfor a; do case "$a" in */"$RM_STUB_FAIL") exit 1 ;; esac; done\nexec %s "$@"\n' "$(command -v rm)" >"$tmp/rmbin/rm"
+chmod +x "$tmp/rmbin/rm"
+behind_branch ff-norm
+norm_tip=$(git -C "$repo" rev-parse ff-norm)
+out=$(PATH="$tmp/rmbin:$tmp/gitbin:$PATH" RM_STUB_FAIL=ff-norm.txt GIT_STUB_MERGE=write GIT_STUB_WRITE=ff-norm.txt mw NAME=ff-norm 2>&1); rc=$?
+check "a failed fast-forward and a failed removal: exit 1, a message, no worktree, the local branch stays" \
+  '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: the fast-forward of ff-norm to origin/ff-norm failed (error: unable to write file), and the removal of ff-norm.txt from .worktrees/ff-norm failed."* ]] && [[ $out != *WORKTREE=* ]] && [[ $out != *"WARN: the fast-forward"* ]] && [ ! -e "$repo/.worktrees/ff-norm" ] && [ "$(git -C "$repo" rev-parse ff-norm)" = "$norm_tip" ]'
+git -C "$repo" worktree prune
+# The local tip has the symlink lnk to a directory out of the worktree. Origin replaces lnk with
+# the directory lnk and the file lnk/f. The wrapper writes lnk/f through the symlink. The script
+# does not remove the file out of the worktree.
+mkdir -p "$tmp/link-target"
+git -C "$repo" branch ff-link main
+git -C "$repo" worktree add -q "$tmp/scratch" ff-link
+ln -s "$tmp/link-target" "$tmp/scratch/lnk"
+git -C "$tmp/scratch" add lnk
+git -C "$tmp/scratch" commit -qm "the symlink lnk"
+git -C "$tmp/scratch" push -q origin ff-link 2>/dev/null
+git -C "$repo" worktree remove "$tmp/scratch"
+git -C "$tmp/up" fetch -q origin
+git -C "$tmp/up" checkout -q -B ff-link origin/ff-link
+git -C "$tmp/up" rm -q lnk
+mkdir "$tmp/up/lnk"; echo f >"$tmp/up/lnk/f"
+git -C "$tmp/up" add lnk/f
+git -C "$tmp/up" commit -qm "ff-link on origin"
+git -C "$tmp/up" push -q origin ff-link 2>/dev/null
+link_tip=$(git -C "$repo" rev-parse ff-link)
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_MERGE=write GIT_STUB_WRITE=lnk/f mw NAME=ff-link 2>&1); rc=$?
+wl="$repo/.worktrees/ff-link"
+check "a failed fast-forward, a parent that is a symlink: the file out of the worktree stays" \
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of ff-link to origin/ff-link failed"* ]] && [ "$(git -C "$wl" rev-parse HEAD)" = "$link_tip" ] && [ -L "$wl/lnk" ] && [ "$(cat "$tmp/link-target/f")" = stub ]'
+# A fast-forward that succeeds and has output from git: a post-merge hook prints a marker. The
+# script shows the output, with no warning.
+behind_branch ff-hook
+mkdir -p "$tmp/hooks-pm"
+printf '#!/bin/sh\necho post-merge-marker\n' >"$tmp/hooks-pm/post-merge"
+chmod +x "$tmp/hooks-pm/post-merge"
+out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$tmp/hooks-pm" mw NAME=ff-hook 2>&1); rc=$?
+check "a fast-forward with output from git: exit 0, the output is there, no warning" \
+  '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/ff-hook" rev-parse HEAD)" = "$(git -C "$repo" rev-parse origin/ff-hook)" ] && [[ $out == *post-merge-marker* ]] && [[ $out == *fast-forwarded* ]] && [[ $out != *WARN* ]]'
 
 git -C "$repo" branch keep main
 out=$(PATH="$tmp/bin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=keep 2>&1); rc=$?
