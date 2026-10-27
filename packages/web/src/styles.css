@@ -436,6 +436,65 @@ a {
   min-width: 0;
 }
 
+/* A row of a watches page: a checkbox in a narrow column, then the card. The box is faint until the
+   row has the pointer or the focus, or the page has a selection. */
+.selectable {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: start;
+}
+
+.select-box {
+  margin: var(--space-4) 0 0;
+  cursor: pointer;
+  accent-color: var(--accent);
+  opacity: 0.3;
+  transition: opacity 0.15s;
+}
+
+.selectable:hover .select-box,
+.select-box:focus-visible,
+.select-box:checked,
+.page:has(.stack .select-box:checked) .select-box {
+  opacity: 1;
+}
+
+.bulk {
+  margin-bottom: var(--space-3);
+}
+
+.bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  min-height: 2.25rem;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.bulk-all {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  cursor: pointer;
+}
+
+.bulk-all .select-box {
+  margin: 0;
+}
+
+.bulk-bar button.secondary {
+  padding: var(--space-1) var(--space-3);
+  font-size: 0.875rem;
+}
+
+.bulk-result p,
+.bulk-result ul {
+  margin: 0;
+}
+
 .card {
   padding: var(--space-4) var(--space-5);
   overflow-wrap: anywhere;
