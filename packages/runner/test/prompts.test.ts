@@ -3,7 +3,7 @@ import { handoffPrompt, issuePrompt, mergePrompt, prNumber, systemAppend, watchS
 import { issue } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
-  it("tells each session to call record_extraction for work that has no ticket", () => {
+  it("tells each run to call record_extraction for work that has no ticket", () => {
     for (const append of [systemAppend(false, true), systemAppend(true, true), systemAppend(false, false)]) {
       expect(append).toMatch(/^When you find work that has no ticket, call record_extraction for each piece\./m);
     }
@@ -15,13 +15,13 @@ describe("record_extraction in the prompts", () => {
     );
   });
 
-  it("tells each session to file the issue of a skill as an extraction, not in Linear", () => {
+  it("tells each run to file the issue of a skill as an extraction, not in Linear", () => {
     for (const append of [systemAppend(false, true), systemAppend(true, true), systemAppend(false, false)]) {
       expect(append).toMatch(/^When a skill says "file an issue", call record_extraction\. Do not create a Linear issue\.$/m);
     }
   });
 
-  it("tells each session to write the work in its reply when record_extraction fails", () => {
+  it("tells each run to write the work in its reply when record_extraction fails", () => {
     for (const append of [systemAppend(false, true), systemAppend(true, true), systemAppend(false, false)]) {
       expect(append).toMatch(/^If record_extraction fails, write the work in your reply\.$/m);
     }
