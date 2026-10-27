@@ -751,6 +751,90 @@ describe("watch extractions", () => {
     expect(within(card).getByRole("button", { name: "Drop" })).toBeInTheDocument();
   });
 
+  describe("fix here", () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    // The latest run of the watch has a worktree.
+    const inWorktree = run({ kind: "implementation", status: "done", branch: "wt-12", worktree: "/wt/WT-12" });
+
+    function fixable(list: () => Promise<ReturnType<typeof extraction>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
+      return extractions(list, { getWatch: async () => withRuns(started, run({ ...inWorktree, id: "r2" })), ...more });
+    }
+
+    const buttons = (card: HTMLElement) => within(card).queryAllByRole("button").map((b) => b.textContent);
+
+    it("shows Fix here next to File and Drop when the latest run has a worktree", async () => {
+      const user = userEvent.setup();
+      fixable(async () => [extraction()]);
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+      await waitFor(() => expect(buttons(card)).toEqual(["Drop", "Fix here", "File"]));
+    });
+
+    it("shows File and Drop only when the latest run has no worktree", async () => {
+      const user = userEvent.setup();
+      // The run with the worktree is not the latest run.
+      extractions(async () => [extraction()], { getWatch: async () => withRuns(run({ ...inWorktree, id: "r0" }), started) });
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+      // The watch with its runs has loaded.
+      await screen.findByRole("log", { name: "Chat", hidden: true });
+      expect(buttons(card)).toEqual(["Drop", "File"]);
+    });
+
+    it("fixes here: the card shows fixing with no action, and the status element announces it", async () => {
+      const user = userEvent.setup();
+      const client = fixable(async () => [extraction({ id: "e1" })], {
+        fixHere: async (id) => extraction({ id, status: "fixing" }),
+      });
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+      await user.click(await within(card).findByRole("button", { name: "Fix here" }));
+      expect(client.extractions.fixHere).toHaveBeenCalledWith("e1");
+      expect(await within(card).findByText("fixing")).toHaveClass("badge-fixing");
+      expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+      expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus();
+      expect(within(card).getByRole("status")).toHaveTextContent("The extraction is fixing.");
+    });
+
+    it("shows the error when Fix here fails, and keeps the actions", async () => {
+      const user = userEvent.setup();
+      fixable(async () => [extraction({ id: "e1" })], {
+        fixHere: () => Promise.reject(new Error("the latest run of the watch has no worktree")),
+      });
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+      await user.click(await within(card).findByRole("button", { name: "Fix here" }));
+      expect(await within(card).findByRole("alert")).toHaveTextContent(
+        "Could not change the extraction: the latest run of the watch has no worktree",
+      );
+      expect(within(card).getByText("unfiled")).toBeInTheDocument();
+      expect(within(card).getByRole("button", { name: "Fix here" })).toBeEnabled();
+    });
+
+    it("shows a fixing extraction with its badge and no action", async () => {
+      const user = userEvent.setup();
+      fixable(async () => [extraction({ status: "fixing" })]);
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+      // The watch with its runs has loaded.
+      await screen.findByRole("log", { name: "Chat", hidden: true });
+      expect(within(card).getByText("fixing")).toHaveClass("badge-fixing");
+      expect(buttons(card)).toEqual([]);
+    });
+
+    it("shows a fixed extraction with its badge, the short sha and no action", async () => {
+      const user = userEvent.setup();
+      fixable(async () => [extraction({ status: "fixed", sha })]);
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+      // The watch with its runs has loaded.
+      await screen.findByRole("log", { name: "Chat", hidden: true });
+      expect(within(card).getByText("fixed")).toHaveClass("badge-fixed");
+      expect(within(card).getByText("0123456")).toHaveAttribute("title", sha);
+      expect(buttons(card)).toEqual([]);
+    });
+  });
+
   it("cancels the file form without a request, and gives the focus back to File", async () => {
     const user = userEvent.setup();
     const client = extractions(async () => [extraction()]);

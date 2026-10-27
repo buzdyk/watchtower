@@ -30,6 +30,7 @@ export function fakeClient(overrides: {
   extractions?: () => Promise<Extraction[]>;
   fileExtraction?: WebClient["extractions"]["file"];
   dropExtraction?: WebClient["extractions"]["drop"];
+  fixHere?: WebClient["extractions"]["fixHere"];
   // Every question, for a list without a status. Defaults to the open and the answered ones.
   all?: () => Promise<Question[]>;
   // The questions of a list with a run ID.
@@ -123,6 +124,9 @@ export function fakeClient(overrides: {
       ),
       drop: vi.fn<WebClient["extractions"]["drop"]>(
         overrides.dropExtraction ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
+      fixHere: vi.fn<WebClient["extractions"]["fixHere"]>(
+        overrides.fixHere ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
     },
     sightings: {

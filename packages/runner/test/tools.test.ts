@@ -62,10 +62,39 @@ describe("watchtower tools", () => {
     expect(fake.extractions.record).not.toHaveBeenCalled();
   });
 
-  it("gives record_extraction to a run in a watch without an issue", () => {
+  it("fix_extraction sends the fixed request with the run of the agent", async () => {
+    const { fake, toolset, call } = setup();
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    expect(Object.keys(toolset.tools.find((t) => t.name === "fix_extraction")!.inputSchema)).toEqual(["extractionId", "sha"]);
+    const res = await call("fix_extraction", { extractionId: "e1", sha });
+    expect(res.isError).toBeFalsy();
+    expect(fake.extractions.fixed).toHaveBeenCalledWith("e1", { runId: "run1", sha });
+    expect(JSON.parse((res.content[0] as { text: string }).text)).toEqual({ extractionId: "e1", status: "fixed", sha });
+  });
+
+  it("fix_extraction gives a 409 of the api back to the agent as a tool error", async () => {
+    const { fake, call } = setup();
+    fake.extractions.fixed.mockRejectedValueOnce(
+      new ApiRequestError(409, { error: "extraction is unfiled, not fixing" }),
+    );
+    const res = await call("fix_extraction", { extractionId: "e1", sha: "0123456789abcdef0123456789abcdef01234567" });
+    expect(res.isError).toBe(true);
+    expect((res.content[0] as { text: string }).text).toContain("Watch Tower API error 409");
+    expect((res.content[0] as { text: string }).text).toContain("extraction is unfiled, not fixing");
+  });
+
+  it("fix_extraction rejects a short sha without a request", async () => {
+    const { fake, call } = setup();
+    const res = await call("fix_extraction", { extractionId: "e1", sha: "abc1234" });
+    expect(res.isError).toBe(true);
+    expect(fake.extractions.fixed).not.toHaveBeenCalled();
+  });
+
+  it("gives record_extraction and fix_extraction to a run in a watch without an issue", () => {
     const { client } = fakeClient();
     const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null });
     expect(toolset.tools.map((t) => t.name)).toContain("record_extraction");
+    expect(toolset.tools.map((t) => t.name)).toContain("fix_extraction");
   });
 
   it("gives suggest_issues only to a run in a watch without an issue that has the Linear tools", () => {
@@ -486,7 +515,7 @@ describe("scoping tools", () => {
       scoping: { turn: "t1" },
     });
     const names = toolset.tools.map((t) => t.name);
-    expect(names).toEqual(["suggest_issues", "record_extraction", "link_adr", "open_review", "post_finding", "get_review", "answer_finding"]);
+    expect(names).toEqual(["suggest_issues", "record_extraction", "fix_extraction", "link_adr", "open_review", "post_finding", "get_review", "answer_finding"]);
   });
 
   it("give the draft tools and record_extraction only to a scoping toolset, and no write_spec", () => {

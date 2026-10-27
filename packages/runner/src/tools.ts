@@ -5,6 +5,7 @@ import {
   CreateFindingAnswer,
   CreateQuestion,
   CreateReview,
+  FixedExtraction,
   Id,
   RecordDecision,
   RecordExtraction,
@@ -56,6 +57,7 @@ export type Toolset = {
 export const ASK_QUESTION = "ask_question";
 export const RECORD_DECISION = "record_decision";
 export const RECORD_EXTRACTION = "record_extraction";
+export const FIX_EXTRACTION = "fix_extraction";
 export const SUGGEST_ISSUES = "suggest_issues";
 export const LINK_ADR = "link_adr";
 
@@ -67,6 +69,7 @@ const { runId: _ds, issue: _di, toolCallId: _dt, ...decisionShape } = RecordDeci
 const { reviewerRunId: _r, ...reviewShape } = CreateReview.shape;
 const { authorRunId: _a, ...answerShape } = CreateFindingAnswer.shape;
 const { runId: _es, toolCallId: _et, ...extractionShape } = RecordExtraction.shape;
+const { runId: _fs, ...fixedShape } = FixedExtraction.shape;
 
 // Claude Code puts the ID of the tool_use block in the meta of each MCP tool call. The API stores
 // one row for each ID, so a call that the agent sends again after a lost response is no new row.
@@ -143,6 +146,18 @@ export function createToolset({
         call(RecordExtraction, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
           const extraction = await client.extractions.record(input);
           return { extractionId: extraction.id, status: "recorded" };
+        }),
+    ),
+    // The user picked Fix here on an extraction. The api checks that the extraction is fixing and that the
+    // run is a run of its watch.
+    tool(
+      FIX_EXTRACTION,
+      "Mark an extraction fixed after the user asked you to fix it here: the extraction ID and the full sha of the pushed commit of the fix.",
+      { extractionId: Id, ...fixedShape },
+      ({ extractionId, ...args }) =>
+        call(FixedExtraction, { ...args, runId }, async (input) => {
+          const extraction = await client.extractions.fixed(extractionId, input);
+          return { extractionId: extraction.id, status: extraction.status, sha: extraction.sha };
         }),
     ),
     // A question ID is enough, so every run gets it: also a run in a watch without an issue.

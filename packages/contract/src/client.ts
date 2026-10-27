@@ -181,6 +181,12 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // or drop it.
       fail: (extractionId: string, input: s.FailExtraction) =>
         call("POST", `/extractions/${id(extractionId)}/fail`, s.Extraction, input),
+      // Writes a user message to the watch: the latest run of the watch fixes the extraction in its
+      // worktree. The extraction is then fixing.
+      fixHere: (extractionId: string) => call("POST", `/extractions/${id(extractionId)}/fix-here`, s.Extraction),
+      // The agent pushed the fix. The extraction is then fixed, with the commit.
+      fixed: (extractionId: string, input: s.FixedExtraction) =>
+        call("POST", `/extractions/${id(extractionId)}/fixed`, s.Extraction, input),
     },
     runs: {
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),

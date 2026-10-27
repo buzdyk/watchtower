@@ -8,18 +8,21 @@ export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status 
 
 type ListProps = {
   extractions: Extraction[];
+  // True when the latest run of the watch has a worktree: an unfiled extraction then also has "Fix here".
+  fixable: boolean;
   onChange: (extraction: Extraction) => void;
 };
 
 // The extractions of a watch, oldest first. An unfiled one has "File" and "Drop", but not while
 // the runner files it. When a filing failed for good, the card shows the error with "File" and "Drop".
-export function ExtractionList({ extractions, onChange }: ListProps) {
+// A fixing or fixed one has no action. A fixed one shows the short sha of its commit.
+export function ExtractionList({ extractions, fixable, onChange }: ListProps) {
   if (extractions.length === 0) return <p className="state">No extractions yet.</p>;
   return (
     <ol className="stack" aria-label="Extractions">
       {extractions.map((e) => (
         <li key={e.id}>
-          <ExtractionCard extraction={e} onChange={onChange} />
+          <ExtractionCard extraction={e} fixable={fixable} onChange={onChange} />
         </li>
       ))}
     </ol>
@@ -28,18 +31,19 @@ export function ExtractionList({ extractions, onChange }: ListProps) {
 
 type CardProps = {
   extraction: Extraction;
+  fixable: boolean;
   onChange: (extraction: Extraction) => void;
 };
 
-function ExtractionCard({ extraction: e, onChange }: CardProps) {
+function ExtractionCard({ extraction: e, fixable, onChange }: CardProps) {
   const client = useClient();
   const id = useId();
   const [editing, setEditing] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The new state after File or Drop. The status element announces it.
+  // The new state after File, Drop or Fix here. The status element announces it.
   const [announcement, setAnnouncement] = useState("");
-  // After File or Drop, the button goes away. The heading gets the focus.
+  // After File, Drop or Fix here, the button goes away. The heading gets the focus.
   const heading = useRef<HTMLHeadingElement>(null);
   // After Cancel, the form goes away. The File button gets the focus again.
   const focusFile = useRef(false);
@@ -83,6 +87,7 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
         <span className={`badge badge-${status}`}>{status}</span>
         <span>{e.team}</span>
         {e.issue && <IssueLink issue={e.issue} withTitle cardTitle={e.title} />}
+        {e.status === "fixed" && e.sha && <code title={e.sha}>{e.sha.slice(0, 7)}</code>}
         <time dateTime={e.createdAt}>{formatDate(e.createdAt)}</time>
       </p>
       <h2 id={`${id}-title`} ref={heading} className="card-title" tabIndex={-1}>
@@ -110,6 +115,16 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
               <button type="button" className="secondary" disabled={sending} onClick={() => send(() => client.extractions.drop(e.id))}>
                 Drop
               </button>
+              {fixable && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={sending}
+                  onClick={() => send(() => client.extractions.fixHere(e.id))}
+                >
+                  Fix here
+                </button>
+              )}
               <button
                 type="button"
                 className="primary"

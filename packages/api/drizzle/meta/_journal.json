@@ -232,6 +232,13 @@
       "when": 1793034223775,
       "tag": "20261026170343_questions_run_required",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1793093644459,
+      "tag": "20261027093404_extraction_sha",
+      "breakpoints": true
     }
   ]
 }

@@ -1153,12 +1153,14 @@ button.link-button:disabled {
 }
 
 .badge-unfiled,
-.badge-filing {
+.badge-filing,
+.badge-fixing {
   color: var(--warn-text);
   background: var(--warn-soft);
 }
 
-.badge-filed {
+.badge-filed,
+.badge-fixed {
   color: var(--ok-text);
   background: var(--ok-soft);
 }

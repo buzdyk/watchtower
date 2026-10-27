@@ -339,7 +339,11 @@ function WatchChat({ watchId }: { watchId: string }) {
       >
         <LoadState state={extractions} />
         {extractions.data && (
-          <ExtractionList extractions={extractions.data} onChange={changed} />
+          <ExtractionList
+            extractions={extractions.data}
+            fixable={Boolean(state.data?.watch.runs.at(-1)?.worktree)}
+            onChange={changed}
+          />
         )}
       </div>
       <div id={`${id}-activity`} role="tabpanel" aria-labelledby={`${id}-activity-tab`} hidden={tab !== "activity"}>
