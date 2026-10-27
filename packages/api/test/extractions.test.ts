@@ -373,7 +373,7 @@ describe("fix here", () => {
   });
 
   it("returns 409 and writes no message when the latest run of the watch has no worktree", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     // A scoping run on an issue, and a chat in a watch without an issue.
     for (const issue of ["WT-1", null]) {
       const run = await agentRun(client, issue);
@@ -400,7 +400,7 @@ describe("fix here", () => {
   it("returns 409 when the watch is done", async () => {
     const { call, client, db, run, e } = await inWorktree();
     // A done watch has no unfiled extraction through the api. The row stands for a store from before.
-    db.update(watches).set({ doneAt: new Date().toISOString() }).where(eq(watches.id, run.watchId)).run();
+    await db.update(watches).set({ doneAt: new Date().toISOString() }).where(eq(watches.id, run.watchId));
     expect(await call("POST", `/extractions/${e.id}/fix-here`)).toEqual({ status: 409, body: { error: "the watch is done" } });
     expect(await userMessages(client, run.watchId)).toEqual([]);
   });

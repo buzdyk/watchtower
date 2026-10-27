@@ -71,7 +71,7 @@ CREATE TABLE `extractions` (
 	`team` text NOT NULL,
 	`status` text NOT NULL,
 	`issue` text,
-	`created_at` text NOT NULL, `tool_call_id` text, `error` text,
+	`created_at` text NOT NULL, `tool_call_id` text, `error` text, `sha` text,
 	FOREIGN KEY (`watch_id`) REFERENCES `watches`(`id`) ON UPDATE no action ON DELETE no action,
 	FOREIGN KEY (`run_id`) REFERENCES `runs`(`id`) ON UPDATE no action ON DELETE no action
 );

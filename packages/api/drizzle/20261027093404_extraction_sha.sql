@@ -1,1 +1,0 @@
-ALTER TABLE `extractions` ADD `sha` text;
