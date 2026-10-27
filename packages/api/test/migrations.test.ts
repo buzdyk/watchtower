@@ -335,6 +335,24 @@ describe("migrations", () => {
       expect(await rows(db, sql`SELECT created_at FROM watches`)).toEqual([{ created_at: "2026-01-01T10:00:00.123Z" }]);
     });
 
+    // These values start with a date, so the cast refuses them, not the check of the date.
+    it.each([
+      ["2026-01-01Tsoon", "22007"],
+      ["2026-13-45T00:00:00Z", "22008"],
+    ])("fail on %j, which the cast refuses, name the column, and keep the SQLSTATE", async (value, code) => {
+      const { db } = await textStore(value);
+      const columns = await timestampColumns(db);
+
+      const err = await migrate(db, migrationsFolder, silent).then(
+        () => expect.unreachable(),
+        (e: { cause: { message: string; code: string } }) => e.cause,
+      );
+      expect(err.message).toMatch(/^Column runs\.claimed_at has a value that is not a time: /);
+      expect(err.code).toBe(code);
+      expect(await timestampColumns(db)).toEqual(columns);
+      expect(await applied(db)).toHaveLength(journalTags().indexOf(before) + 1);
+    });
+
     // The cast takes these special inputs of Postgres as times. 'infinity' then has no ISO string.
     it.each(["now", "infinity"])("fail on the special input %j, name the column, and change nothing", async (value) => {
       const { db } = await textStore(value);
