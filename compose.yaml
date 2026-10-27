@@ -19,7 +19,8 @@
 
 services:
   watchtower-db:
-    # Postgres 18, the major of PGlite 0.5 (WT-405), so that the api tests and the stack run the same SQL.
+    # Postgres 18, the major of PGlite 0.5 (WT-405), so that the api tests and the stack run the
+    # same SQL.
     image: postgres:18.6-alpine
     restart: unless-stopped
     user: "${WATCHTOWER_UID:-1000}:${WATCHTOWER_GID:-1000}"
