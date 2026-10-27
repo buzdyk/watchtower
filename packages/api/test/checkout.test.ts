@@ -39,7 +39,7 @@ describe("checkout", () => {
   it("rejects a report that is not valid, and keeps the last one", async () => {
     const { call, client } = await setup();
     const first = await client.checkout.report(skipped);
-    for (const body of [{ ...skipped, status: "pulled" }, { ...skipped, behind: -1 }, { ...skipped, base: "" }, {}]) {
+    for (const body of [{ ...skipped, status: "pulled" }, { ...skipped, behind: -1 }, { ...skipped, behind: 3000000000 }, { ...skipped, base: "" }, {}]) {
       expect((await call("PUT", "/checkout", body)).status).toBe(400);
     }
     expect(await client.checkout.get()).toEqual(first);

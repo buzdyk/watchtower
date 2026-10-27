@@ -83,6 +83,7 @@ describe("run activity", () => {
 
     expect((await call("POST", `/runs/${run.id}/activity`, toolCall({ status: null }))).status).toBe(400);
     expect((await call("POST", `/runs/${run.id}/activity`, toolCall({ summary: "x".repeat(201) }))).status).toBe(400);
+    expect((await call("POST", `/runs/${run.id}/activity`, toolCall({ durationMs: 3000000000 }))).status).toBe(400);
     expect((await call("POST", "/runs/nope/activity", toolCall())).status).toBe(404);
     expect((await call("GET", "/runs/nope/activity")).status).toBe(404);
     expect((await call("GET", "/watches/nope/activity")).status).toBe(404);
