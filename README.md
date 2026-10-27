@@ -64,7 +64,39 @@ pnpm dev:web      # proxies /api to the API, and adds the token when one is set
 
 Open http://localhost:4800. The api of compose (`make up`) is the default. `pnpm dev:api` needs a `DATABASE_URL` of its own, because the database of the stack has no host port: give it a Postgres 18 that the devcontainer can reach, for example `DATABASE_URL=postgres://user:password@host:5432/watchtower pnpm dev:api`. Without `DATABASE_URL`, the api stops with an error. The api applies the migrations to an empty database when it starts.
 
-`.data/watchtower.db` is the SQLite store from before ADR 0014. The api does not read it. In a worktree, remove it. In the primary checkout, keep it until WT-406 copies its data into Postgres, then remove it.
+`.data/watchtower.db` is the SQLite store from before ADR 0014. The api does not read it. In a worktree, remove it. In the primary checkout, keep it until the cutover copies its data into Postgres, then remove it.
+
+### Cutover from SQLite to Postgres
+
+Do these steps once, in the primary checkout. A worktree starts with an empty database and needs no copy.
+
+1. Stop the runner and the stack: `make down`.
+2. Back up the SQLite store with its `-wal` and `-shm` files. The `-wal` file holds rows that are not in `watchtower.db` yet.
+
+   ```sh
+   mkdir -p .data/backups/cutover
+   cp -p .data/watchtower.db* .data/backups/cutover/
+   ```
+
+3. Start the new stack without the runner. Do not use the web app yet: a write before the copy stops it.
+
+   ```sh
+   mkdir -p .data/pg
+   WATCHTOWER_UID=$(id -u) WATCHTOWER_GID=$(id -g) docker compose up -d --build --renew-anon-volumes \
+     watchtower-db watchtower-api watchtower-web watchtower-browser
+   ```
+
+4. Copy the SQLite store into Postgres. The script runs in the api container, because the database has no host port. The repo mount puts `.data/` at `/app/.data/`.
+
+   ```sh
+   docker compose exec watchtower-api pnpm --filter @watchtower/api copy-sqlite /app/.data/watchtower.db
+   ```
+
+   The script reads the file and its `-wal` file, and does not change them. It copies each table in one transaction, in foreign key order, and keeps the ids. It stops with an error and writes nothing when the database has rows, when a table or a column of SQLite and of the Postgres schema is not the same, when a JSON value is not valid, or when a foreign key does not hold.
+5. Check the counts. The script prints the row count of each table in SQLite and in Postgres. When a count is not equal, it rolls back.
+6. Start the runner: `make runner`.
+
+After these steps, remove `.data/watchtower.db` and its `-wal` and `-shm` files. The backup stays in `.data/backups/cutover/`.
 
 The runner runs in the devcontainer, because it needs the repo and the Claude login:
 
