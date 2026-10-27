@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
 import type { LinearIssue } from "../src/linear.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
+import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import type { ExecFn } from "../src/worktree.ts";
 import {
   deferred,
@@ -2986,5 +2987,81 @@ describe("Linear access", () => {
     expect(options.allowedTools).not.toContain("mcp__linear");
     expect(append(options)).not.toContain("mcp__linear__");
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+});
+
+describe("serve on the changes of the store", () => {
+  // A stream of GET /events that the test drives.
+  function fakeChanges() {
+    let send: (event: StreamEvent) => void = () => {};
+    let opened!: () => void;
+    const open = new Promise<void>((resolve) => (opened = resolve));
+    const changes: ChangeStream = (onEvent, signal) => {
+      send = onEvent;
+      opened();
+      return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+    };
+    return { changes, open, send: (event: StreamEvent) => send(event) };
+  }
+
+  function serving(pollMs: number) {
+    const { fake, client } = fakeClient();
+    const stream = fakeChanges();
+    const runner = createRunner({
+      client,
+      query: () => (async function* () {})(),
+      linear: fakeLinear(),
+      github: fakeGitHub(),
+      worktrees: fakeWorktrees(),
+      pollMs,
+      changes: stream.changes,
+      log: () => {},
+    });
+    const stop = new AbortController();
+    const done = runner.serve(stop.signal);
+    return { fake, stream, end: async () => (stop.abort(), await done, await runner.stop()) };
+  }
+
+  it("ticks at once on ready and on a change of the runs or the wakeups, and not on another topic", async () => {
+    const { fake, stream, end } = serving(60 * 60_000);
+    await stream.open;
+    await vi.waitFor(() => expect(fake.runs.claim).toHaveBeenCalledTimes(1));
+    expect(fake.wakeups.pending).toHaveBeenCalledTimes(1);
+
+    stream.send({ kind: "change", topic: "messages" });
+    stream.send({ kind: "change", topic: "activity" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+
+    stream.send({ kind: "change", topic: "runs" });
+    await vi.waitFor(() => expect(fake.runs.claim).toHaveBeenCalledTimes(2));
+    stream.send({ kind: "change", topic: "wakeups" });
+    await vi.waitFor(() => expect(fake.wakeups.pending).toHaveBeenCalledTimes(3));
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(fake.runs.claim).toHaveBeenCalledTimes(4));
+    await end();
+  });
+
+  it("ticks again after a wake that comes during a tick", async () => {
+    const { fake, stream, end } = serving(60 * 60_000);
+    await stream.open;
+    let release!: () => void;
+    fake.runs.claim.mockImplementationOnce(async () => {
+      // The run is queued after the claim read the store.
+      stream.send({ kind: "change", topic: "runs" });
+      await new Promise<void>((resolve) => (release = resolve));
+      return null;
+    });
+    await vi.waitFor(() => expect(release).toBeDefined());
+    release();
+    await vi.waitFor(() => expect(fake.runs.claim).toHaveBeenCalledTimes(2));
+    await end();
+  });
+
+  it("polls after pollMs with no change", async () => {
+    const { fake, stream, end } = serving(20);
+    await stream.open;
+    await vi.waitFor(() => expect(fake.runs.claim.mock.calls.length).toBeGreaterThanOrEqual(3));
+    await end();
   });
 });
