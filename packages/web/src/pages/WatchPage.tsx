@@ -86,7 +86,7 @@ function RunRedirectTo({ runId }: { runId: string }) {
   );
 }
 
-type Tab = "chat" | "extractions" | "activity" | "draft";
+type Tab = "chat" | "runs" | "extractions" | "activity" | "draft";
 
 function WatchChat({ watchId }: { watchId: string }) {
   const client = useClient();
@@ -123,6 +123,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   const unfiled = extractions.data ? unfiledCount(extractions.data) : 0;
   const tabs: { key: Tab; label: ReactNode }[] = [
     { key: "chat", label: "Chat" },
+    { key: "runs", label: "Runs" },
     {
       key: "extractions",
       label: (
@@ -262,23 +263,23 @@ function WatchChat({ watchId }: { watchId: string }) {
           {onLink && <LinkIssueForm onLink={onLink} />}
         </header>
       )}
-      {state.data && <RunList runs={state.data.watch.runs} />}
+      {/* The run buttons and Mark done share one row. The reasons and the errors go under it. */}
       {state.data && (
-        <IssueRuns watch={state.data.watch} onStarted={handedOff} />
-      )}
-      {state.data && (
-        <MarkDone
-          watch={state.data.watch}
-          openQuestion={openQuestion?.kind === "question" ? openQuestion.question.id : null}
-          questionLink={(questionId) => `#${id}-question-${questionId}`}
-          onShowQuestion={showQuestion}
-          extractions={extractions.data ?? null}
-          extractionsFailed={Boolean(extractions.error)}
-          extractionsTab={`#${id}-extractions`}
-          onShowExtractions={() => selectTab("extractions")}
-          onChange={changeWatch}
-          onStarted={runStarted}
-        />
+        <div className="watch-actions">
+          <IssueRuns watch={state.data.watch} onStarted={handedOff} />
+          <MarkDone
+            watch={state.data.watch}
+            openQuestion={openQuestion?.kind === "question" ? openQuestion.question.id : null}
+            questionLink={(questionId) => `#${id}-question-${questionId}`}
+            onShowQuestion={showQuestion}
+            extractions={extractions.data ?? null}
+            extractionsFailed={Boolean(extractions.error)}
+            extractionsTab={`#${id}-extractions`}
+            onShowExtractions={() => selectTab("extractions")}
+            onChange={changeWatch}
+            onStarted={runStarted}
+          />
+        </div>
       )}
       {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
           The hold polls the disks only after the watch loads, and not on a done watch. */}
@@ -326,6 +327,9 @@ function WatchChat({ watchId }: { watchId: string }) {
             onLink={onLink}
           />
         )}
+      </div>
+      <div id={`${id}-runs`} role="tabpanel" aria-labelledby={`${id}-runs-tab`} hidden={tab !== "runs"}>
+        {state.data && <RunList runs={state.data.watch.runs} />}
       </div>
       <div
         id={`${id}-extractions`}
@@ -557,38 +561,17 @@ function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: ((url: string)
   );
 }
 
-// The card of the latest run. The earlier runs, oldest first, show after a click, so that they do not
-// push the chat down.
+// The runs of the watch, newest first.
 function RunList({ runs }: { runs: Run[] }) {
-  const id = useId();
-  const [expanded, setExpanded] = useState(false);
-  const latest = runs.at(-1);
-  if (!latest) return null;
-  const earlier = runs.slice(0, -1);
+  if (runs.length === 0) return <p className="state">No runs yet.</p>;
   return (
-    <div className="run-intro">
-      <RunCard run={latest} chatLink={false} />
-      {earlier.length > 0 && (
-        <>
-          <button
-            type="button"
-            className="link-button"
-            aria-expanded={expanded}
-            aria-controls={`${id}-earlier`}
-            onClick={() => setExpanded((open) => !open)}
-          >
-            {plural(earlier.length, "earlier run", "earlier runs")}
-          </button>
-          <ul id={`${id}-earlier`} className="stack" aria-label="Earlier runs" hidden={!expanded}>
-            {earlier.map((r) => (
-              <li key={r.id}>
-                <RunCard run={r} chatLink={false} />
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </div>
+    <ul className="stack" aria-label="Runs">
+      {runs.toReversed().map((r) => (
+        <li key={r.id}>
+          <RunCard run={r} chatLink={false} />
+        </li>
+      ))}
+    </ul>
   );
 }
 
