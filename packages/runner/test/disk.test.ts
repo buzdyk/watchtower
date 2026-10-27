@@ -134,11 +134,14 @@ describe("createDisk", () => {
   });
 
   it("kills a real child that does not answer in time, and settles on time", async () => {
-    const readInChild = (path: string) => statfsInChild(path, "setInterval(() => {}, 1e9)");
+    let child: DiskChild | undefined;
+    const readInChild = (path: string) => (child = statfsInChild(path, "setInterval(() => {}, 1e9)"));
     const started = Date.now();
     const [root] = await createDisk({ minFree: 0, paths: ["/"], timeoutMs: 200, readInChild }).check();
     expect(Date.now() - started).toBeLessThan(2000);
     expect(root).toEqual({ path: "/", free: null, size: null, error: "statfs of / did not answer in 0.2 s" });
+    const exited = await Promise.race([child!.exited.then(() => true), slow(1000).then(() => false)]);
+    expect(exited).toBe(true);
   });
 
   it("lets the runner process exit after stop, while a killed child keeps its pipes open", async () => {
