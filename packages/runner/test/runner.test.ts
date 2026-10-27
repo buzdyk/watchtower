@@ -895,6 +895,22 @@ describe("wakeups", () => {
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
+  // A run without an issue has no draft, so it waits for an answer also with no question open.
+  it("says that a run without an issue still waits for the answer when its chat turn fails with no question open", async () => {
+    const { fake, runner } = setup(async function* () {
+      throw new Error("overloaded");
+    });
+    fake.runs.get.mockImplementation(async (id: string) => stored({ id, issue: null }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
+      text: "The agent could not reply: Error: overloaded. It still waits for your answer.",
+    });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+  });
+
   it("keeps a running run with an open question waiting after the turn of a chat reply", async () => {
     // The runner stopped after the status update of a resume and before its ack: the run is
     // running, and its question is still open.

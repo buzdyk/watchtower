@@ -881,12 +881,12 @@ export function createRunner({
     if (keepWaiting && !tools.handedBack()) {
       if (error) {
         log(`chat turn of run ${r.id}: ${error}. The run waits for its answer again.`);
-        // The user sees in the chat that the agent did not reply. A scoping run on an issue can wait for the
-        // publish of its draft, with no question open.
+        // The user sees in the chat that the agent did not reply, and what the run waits for. A scoping run on
+        // an issue can wait for the publish of its draft, with no question open, or for the turn of an answer.
         const asking =
           !(scoping && r.issue) ||
           (await client.questions.list({ runId: r.id, status: "open" }).then((q) => q.length > 0, () => true));
-        const wait = asking ? " It still waits for your answer." : "";
+        const wait = asking ? " It still waits for your answer." : await draftWait(r.issue!, r.id);
         const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.${wait}`, env);
         await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
       }
@@ -924,6 +924,28 @@ export function createRunner({
       }
     }
     return { outcome: "done", error: null, asked: false };
+  }
+
+  // The sentence of the chat after a failed chat turn of a scoping run with no open question. An answer
+  // whose wakeup is pending resumes the run next, and the publish waits for that turn. A draft that is
+  // complete or out of date cannot wait for Scoping complete, for example when the user closed the issue in
+  // Linear: the web then shows no Scoping complete. A draft that publishes does not wait for it either: the
+  // user clicked Scoping complete in the turn, and the publish starts after it. When the read of the wakeups
+  // fails, the draft gives the sentence. When the read of the draft fails, the sentence is empty.
+  async function draftWait(root: string, runId: string): Promise<string> {
+    const answered = await client.wakeups.pending().then(
+      (pending) => pending.some((w) => w.runId === runId && w.reason === "question-answered"),
+      (err) => {
+        log(`read wakeups of run ${runId}: ${err}`);
+        return false;
+      },
+    );
+    if (answered) return " Your answer resumes it.";
+    const draft = await client.drafts.get(root).catch((err) => {
+      log(`read draft ${root}: ${err}`);
+      return null;
+    });
+    return draft && !draft.completedAt && !draft.outdated && !draft.publishing ? " The draft waits for Scoping complete." : "";
   }
 
   // Publishes the draft at the end of its run. The API refuses a draft with no spec of the root, with
