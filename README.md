@@ -45,6 +45,8 @@ Once each minute, the runner also queues a merge run for each watch whose open P
 
 The API token is optional. Without `WATCHTOWER_TOKEN`, the API accepts every request, and access depends on who can reach port 4800 (the devcontainer and the tailnet). To turn auth on, set `WATCHTOWER_TOKEN` in `.env`. The API, the web app proxy and the runner then use the same token.
 
+The api sends the changes of the store at `GET /events`, a stream of server-sent events. It needs the token, as each route. The first event of each connection is `ready`. After the commit of each transaction that inserts, updates or deletes rows, the stream gets one `change` event for each table of the transaction, with the table as its topic, for example `{"topic":"questions"}`. The event does not hold the rows: the client loads them through the routes it uses. A rolled-back transaction sends no event. A `: ping` comment comes every 15 s, so a proxy does not close the stream. The topics are `CHANGE_TOPICS` in `@watchtower/contract`. A trigger on each table calls `pg_notify('watchtower_changes', <table>)`, and the api listens on one connection of its own, outside its pool. When that connection drops, the api connects again and sends `ready` on each open stream, so each client loads all its data again.
+
 The runner records each tool call of a run, each end of a turn, and the start and end of each subagent. The Activity tab of the watch shows them. A record keeps the tool, a short summary of the input, the result and the duration. The summary of a command is its first line. A URL loses its credentials and its query. The runner masks its secrets in the summary. When the push gate denies a tool call, the record keeps the call with the result Denied. A record also keeps a hash of the input and a hash of the output. It never keeps the contents of a file or the output of a tool. The API shows a record for 30 days, and deletes it when the next record comes in after that. To change the limit, set `WATCHTOWER_ACTIVITY_RETENTION_DAYS` in `.env`, to a number of days up to 36500.
 
 Or compose only (database, api and web). Make `.data/pg` first, else Docker makes it as root and the database cannot start. Give compose your uid and gid: without them, the database runs as 1000:1000 and cannot write to the files of a user with a different uid:
@@ -136,6 +138,19 @@ CI (`.github/workflows/ci.yml`) runs on every PR and on every push to `main`. Th
 The schema is in `packages/api/src/db/schema.ts`. To change it, edit the schema, then run `pnpm --filter @watchtower/api db:generate`. drizzle-kit writes a Postgres migration with the time as its prefix, for example `20261025012231_watch_flags.sql`, and a snapshot. The first migration is the baseline of ADR 0014: it makes the schema in an empty database. A table that a route orders by has a `seq` identity column. The API leaves `seq` out of its responses.
 
 The API applies each migration whose hash is not in the `drizzle.__drizzle_migrations` table of the store, in the order of the journal. A migration that merges after a migration with a later time also applies. All the pending migrations apply in one transaction. The migrator takes an advisory lock (`pg_advisory_xact_lock`) first, so a second api that starts at the same time waits, then applies nothing.
+
+Each table has a trigger that notifies `watchtower_changes` with the name of the table, for `GET /events`. When you add a table:
+
+1. Add these lines to the end of its migration, before you pin the hash:
+
+   ```sql
+   --> statement-breakpoint
+   CREATE TRIGGER "<table>_notify_change" AFTER INSERT OR UPDATE OR DELETE ON "<table>" FOR EACH STATEMENT EXECUTE FUNCTION "watchtower_notify_change"();
+   ```
+
+2. Add the table to `CHANGE_TOPICS` in `packages/contract/src/events.ts`.
+
+A test fails when a table has no trigger or no topic.
 
 A migration can log lines, for example the rows that it drops: it creates `__migration_log` with a `seq` identity column and a `line` text column, and inserts the lines. The API logs them in the order of `seq` after the commit, and drops the table.
 
