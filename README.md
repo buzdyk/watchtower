@@ -19,7 +19,7 @@ make up       # start or restart: api and web in compose, then the runner
 make status   # the compose services, and the runner pid or "runner: not running"
 make logs     # follow .data/runner.log
 make runner   # restart the runner only
-make down     # stop the runner, then the api and the web app
+make down     # stop the runner, then remove the containers, their anonymous volumes and the network of the stack
 ```
 
 On the host:
