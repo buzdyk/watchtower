@@ -70,7 +70,7 @@ Open http://localhost:4800. The api of compose (`make up`) is the default. `pnpm
 
 Do these steps once, in the primary checkout. A worktree starts with an empty database and needs no copy.
 
-Do the cutover in one go. Stop the runner. Merge WT-405 (the store port, PR #97) and WT-406 (this copy, PR #98) together. Then do the steps below before the runner starts again. Do not use `make up` before the copy: in the primary checkout it starts the runner, and a write of the api before the copy makes the copy stop.
+Do the cutover in one go. Stop the runner. Merge the store port and this copy together. Then do the steps below before the runner starts again. Do not use `make up` before the copy: in the primary checkout it starts the runner, and a write of the api before the copy makes the copy stop.
 
 1. Stop the runner and the stack: `make down`.
 2. Back up the SQLite store with its `-wal` and `-shm` files. The `-wal` file holds rows that are not in `watchtower.db` yet.
