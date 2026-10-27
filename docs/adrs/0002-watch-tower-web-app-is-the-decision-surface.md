@@ -32,8 +32,8 @@ the asking agent back to work.
   timeline. The user answers a question in the chat, and the answered question stays in the
   timeline.
 - The inbox has three pages. Routing shows the open sightings. Questions shows each open
-  question and, when it has a watch, a link to the chat of its watch. The user answers it in
-  that chat.
+  question with a link to the chat of its watch. Each question has a run, and so a watch. The
+  user answers it in that chat.
   Events shows the events of all runs: questions, decisions, run status and PRs. Each event of a
   run links to its run chat.
 - The start page of the web app is a dashboard. It shows the number of open sightings and open
