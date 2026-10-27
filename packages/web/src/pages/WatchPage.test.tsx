@@ -161,9 +161,11 @@ describe("watch chat", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("keeps the card disabled with no alert when the answer gets a 409 and the get fails", async () => {
-    const user = userEvent.setup();
-    const client = chat(async () => [question()], {
+  it("keeps the card disabled with no alert when the answer gets a 409 and the get fails, until the next poll shows it as answered", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let questions = [question()];
+    const client = chat(async () => questions, {
       answer: () => Promise.reject(new ApiRequestError(409, { error: "question is already answered" })),
       getQuestion: () => Promise.reject(new Error("network down")),
     });
@@ -175,6 +177,18 @@ describe("watch chat", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(within(card()).getByRole("radio", { name: /SQLite file/ })).toBeDisabled();
     expect(within(card()).getByRole("button", { name: "Sending…" })).toBeDisabled();
+
+    questions = [
+      question({
+        status: "answered",
+        answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+      }),
+    ];
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(within(card()).queryByRole("radio")).not.toBeInTheDocument();
+    expect(within(card()).getByText("answered")).toBeInTheDocument();
+    expect(within(card()).getByText("Linear agent sessions")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("shows the run, then messages and questions newest first", async () => {
