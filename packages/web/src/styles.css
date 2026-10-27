@@ -750,10 +750,6 @@ button.primary:disabled {
   margin: var(--space-2) 0 0;
 }
 
-.pr-form {
-  margin-top: var(--space-2);
-}
-
 /* Runs */
 
 .run-form {
@@ -787,8 +783,7 @@ button.primary:disabled {
   justify-items: start;
 }
 
-.watch-controls > .run-links,
-.watch-controls > .pr-form {
+.watch-controls > .run-links {
   margin: 0;
 }
 
@@ -1033,13 +1028,6 @@ button.link-button:disabled {
 
 /* Watch tabs */
 
-.watch-end {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
-  align-items: center;
-}
-
 /* The buttons of IssueRuns and MarkDone in one row. The reasons and the errors go under the row, at
    full width, and the Start dev run form goes over it. */
 .watch-actions {
@@ -1101,7 +1089,6 @@ button.link-button:disabled {
 }
 
 .watch-end .state-error {
-  flex-basis: 100%;
   margin: 0;
 }
 
