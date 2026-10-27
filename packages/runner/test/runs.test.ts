@@ -2264,22 +2264,27 @@ describe("the primary checkout", () => {
       });
       s.fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
       const endedAtFetch = recordFetches(s, checkoutFetch);
-      await s.runner.claim();
-      await started.promise;
-      // The turn runs in the checkout: the update of the checkout is a check.
-      await s.runner.updateCheckout(true);
-      expect(checkout.check).toHaveBeenCalledTimes(1);
-      s.fake.runs.claim.mockResolvedValueOnce(mergeRun);
-      await s.runner.claim();
-      await expectNoFetch(s, 1);
-      checkoutFetch.release();
-      await vi.waitFor(() => expect(s.calls).toHaveLength(2));
-      expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo/.worktrees/wt-12" }]]);
-      expect(endedAtFetch).toEqual([true]);
-      expect(log.mock.calls.filter(([m]) => m === failure)).toHaveLength(fail ? 1 : 0);
-      expect(s.calls[1]!.options.cwd).toBe("/repo/.worktrees/wt-12");
-      gate.resolve();
-      await s.runner.stop();
+      // A failed assertion must not leave the turn or the checkout fetch open.
+      try {
+        await s.runner.claim();
+        await started.promise;
+        // The turn runs in the checkout: the update of the checkout is a check.
+        await s.runner.updateCheckout(true);
+        expect(checkout.check).toHaveBeenCalledTimes(1);
+        s.fake.runs.claim.mockResolvedValueOnce(mergeRun);
+        await s.runner.claim();
+        await expectNoFetch(s, 1);
+        checkoutFetch.release();
+        await vi.waitFor(() => expect(s.calls).toHaveLength(2));
+        expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo/.worktrees/wt-12" }]]);
+        expect(endedAtFetch).toEqual([true]);
+        expect(log.mock.calls.filter(([m]) => m === failure)).toHaveLength(fail ? 1 : 0);
+        expect(s.calls[1]!.options.cwd).toBe("/repo/.worktrees/wt-12");
+      } finally {
+        checkoutFetch.release();
+        gate.resolve();
+        await s.runner.stop();
+      }
     });
   });
 });
