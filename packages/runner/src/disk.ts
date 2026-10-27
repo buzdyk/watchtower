@@ -33,9 +33,9 @@ export const DISK_TIMEOUT_MS = 10_000;
 // The report carries the limit in bytes as a safe integer, so the limit cannot be more than this.
 const MAX_MIN_FREE_GIB = Math.floor(Number.MAX_SAFE_INTEGER / GIB);
 
-// Each path is read in a child process. A statfs that hangs in the runner itself keeps a thread of the
-// thread pool of node for good, and after a few checks each fs call of the runner waits. The check
-// settles on its own timer, not on the exit of the child.
+// Each path is read in a child process. A statfs that hangs in the runner keeps a thread of the node
+// thread pool for good. After a few checks, each fs call of the runner waits. The check settles on its
+// own timer, not on the exit of the child.
 export function createDisk({
   minFree,
   paths = DISK_PATHS,
@@ -111,7 +111,7 @@ const STATFS_SCRIPT = `require("node:fs").statfs(process.argv[1], (err, s) => {
   process.stdout.write(JSON.stringify({ bsize: s.bsize, blocks: s.blocks, bavail: s.bavail }));
 });`;
 
-// Reads the statfs of one path in a child node process. The script is for the tests.
+// Reads the statfs of one path in a child node process that runs the script.
 export function statfsInChild(path: string, script = STATFS_SCRIPT): DiskChild {
   const child = spawn(process.execPath, ["-e", script, "--", path], { env: {}, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "";
