@@ -2526,6 +2526,49 @@ describe("mark a watch done", () => {
     expect(actions().queryByRole("group")).not.toBeInTheDocument();
   });
 
+  it("closes the confirm group when a poll shows the watch done, so Resume shows Mark done with the focus", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let current: string | null = null;
+    page({
+      getWatch: async () => ({ ...withRuns(run({ status: "done" })), doneAt: current }),
+      reopenWatch: async () => {
+        current = null;
+        return watch({ doneAt: null });
+      },
+    });
+    await openActions();
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    await user.click(markDone());
+    expect(actions().getByRole("group")).toBeInTheDocument();
+    // Another tab marks the watch done.
+    current = doneAt;
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await user.click(await actions().findByRole("button", { name: "Resume" }));
+
+    await waitFor(() => expect(markDone()).toHaveFocus());
+    expect(actions().queryByRole("group")).not.toBeInTheDocument();
+  });
+
+  it("drops the error of a failed Resume when a poll shows the watch open", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let current: string | null = doneAt;
+    page({
+      getWatch: async () => ({ ...withRuns(run({ status: "done" })), doneAt: current }),
+      reopenWatch: async () => Promise.reject(new Error("busy")),
+    });
+    await openActions();
+    await user.click(await actions().findByRole("button", { name: "Resume" }));
+    expect(await actions().findByRole("alert")).toHaveTextContent("Could not resume the watch: busy");
+    // Another tab opens the watch again.
+    current = null;
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    expect(actions().queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("shows the error of a failed Resume and keeps the watch done", async () => {
     const user = userEvent.setup();
     page({

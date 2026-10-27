@@ -790,6 +790,15 @@ function MarkDone({
   const markButton = useRef<HTMLButtonElement>(null);
   const doneLine = useRef<HTMLParagraphElement>(null);
   const reasonsLine = useRef<HTMLParagraphElement>(null);
+  // When the watch goes done or opens again, also by a poll, the confirm group closes and the old error goes.
+  // In the render, so the commit that moves the focus has the Mark done button.
+  const done = Boolean(watch.doneAt);
+  const [wasDone, setWasDone] = useState(done);
+  if (done !== wasDone) {
+    setWasDone(done);
+    setConfirming(false);
+    setError(null);
+  }
 
   const running = watch.runs.some(isActive);
   // The latest run did not start, so a new run reads the message that waits. Null when the page cannot
@@ -896,8 +905,6 @@ function MarkDone({
     setError(null);
     try {
       const changed = await client.watches.done(watch.id);
-      // The group closes, so Resume shows the Mark done button.
-      setConfirming(false);
       focusNext.current = "done";
       onChange(changed);
     } catch (err) {
