@@ -764,9 +764,11 @@ describe("wakeups", () => {
 
   it("resumes the latest run in its worktree on the message of Fix here, and fix_extraction marks the extraction fixed", async () => {
     const sha = "0123456789abcdef0123456789abcdef01234567";
+    // The runner catches an error in the SDK stream, so the test reads the tool result after the run.
+    let fixed: unknown;
     const { fake, runner, calls } = setup(async function* ({ call }) {
       yield init("sdk-1");
-      expect(await call("fix_extraction", { extractionId: "e1", sha })).not.toHaveProperty("isError", true);
+      fixed = await call("fix_extraction", { extractionId: "e1", sha });
       yield result();
     });
     // The latest run of the watch: a done implementation run with its worktree and branch.
@@ -784,6 +786,8 @@ describe("wakeups", () => {
     expect(calls[0]!.prompt).toContain(text);
     expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__fix_extraction");
     expect(fake.extractions.fixed).toHaveBeenCalledWith("e1", { runId: "run1", sha });
+    expect(fixed).toBeDefined();
+    expect(fixed).not.toHaveProperty("isError", true);
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
   });
 
