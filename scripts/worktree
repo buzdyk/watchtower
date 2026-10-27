@@ -146,13 +146,13 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
       # before the merge. It keeps the other untracked files. The runner log keeps only the
       # WARN: lines, so git's reason goes into the WARN line, on one line.
       # --no-renames: else a renamed file is an R entry, not an A entry.
-      mapfile -d '' -t added < <(git diff --no-renames --name-only -z --diff-filter=A "$local_tip" "$remote_tip")
+      mapfile -d '' -t origin_added < <(git diff --no-renames --name-only -z --diff-filter=A "$local_tip" "$remote_tip")
       wait $! || fail "git diff of $local_tip and $remote_tip failed."
       # The added paths and their directories that are on disk before the merge.
       # parent_dir sets REPLY with no subshell: the list can be long.
       parent_dir() { if [[ "$1" == */* ]]; then REPLY="${1%/*}"; else REPLY=.; fi; }
       declare -A before=()
-      for p in "${added[@]}"; do
+      for p in "${origin_added[@]}"; do
         [[ -e "$WT/$p" || -L "$WT/$p" ]] && before["$p"]=1
         parent_dir "$p"
         while [[ "$REPLY" != . && -z "${before[$REPLY]:-}" ]]; do
@@ -170,7 +170,7 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
         git -C "$WT" reset --hard --quiet "$local_tip" ||
           fail "the fast-forward of $BRANCH to origin/$BRANCH failed${reason:+ ($reason)}, and the reset of $WT to $local_tip failed."
         # The local tip does not have the added paths, so after the reset they are untracked.
-        for p in "${added[@]}"; do
+        for p in "${origin_added[@]}"; do
           [[ -z "${before[$p]:-}" ]] && [[ -e "$WT/$p" || -L "$WT/$p" ]] || continue
           # An added submodule is an empty directory on disk.
           if [[ -d "$WT/$p" && ! -L "$WT/$p" ]]; then rmdir -- "$WT/$p"; else rm -f -- "$WT/$p"; fi ||

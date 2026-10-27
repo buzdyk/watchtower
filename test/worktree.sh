@@ -352,13 +352,19 @@ check "a failed install, a failed remove and a failed prune: no worktree, no bra
 git -C "$repo" worktree prune
 
 # A local branch one commit behind origin/<name>, for the fast-forward cases with the wrapper.
+# The origin commit adds <name>.txt. With "modify" as the second argument, it only changes
+# .gitignore.
 behind_branch() {
   git -C "$repo" branch "$1" main
   git -C "$repo" push -q origin "$1" 2>/dev/null
   git -C "$tmp/up" fetch -q origin
   git -C "$tmp/up" checkout -q -B "$1" "origin/$1"
-  echo "$1" >"$tmp/up/$1.txt"
-  git -C "$tmp/up" add "$1.txt"
+  if [ "${2:-}" = modify ]; then
+    echo "$1" >>"$tmp/up/.gitignore"
+  else
+    echo "$1" >"$tmp/up/$1.txt"
+  fi
+  git -C "$tmp/up" add -A
   git -C "$tmp/up" commit -qm "$1 on origin"
   git -C "$tmp/up" push -q origin "$1" 2>/dev/null
 }
@@ -381,6 +387,12 @@ noreset_tip=$(git -C "$repo" rev-parse ff-noreset)
 out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_MERGE=dirty GIT_STUB_FAIL=reset mw NAME=ff-noreset 2>&1); rc=$?
 check "a failed fast-forward and a failed reset: exit 1, a message, no worktree, the local branch stays" \
   '[ $rc -ne 0 ] && [[ $out == *"worktree] Error 1"* ]] && [[ $out == *"scripts/worktree: the fast-forward of ff-noreset to origin/ff-noreset failed (error: unable to write file x.txt), and the reset of"* ]] && [[ $out != *WORKTREE=* ]] && [[ $out != *"WARN: the fast-forward"* ]] && [ ! -e "$repo/.worktrees/ff-noreset" ] && [ "$(git -C "$repo" rev-parse ff-noreset)" = "$noreset_tip" ]'
+# The same, when the origin commits add no file.
+behind_branch ff-noreset-modify modify
+nrm_tip=$(git -C "$repo" rev-parse ff-noreset-modify)
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_MERGE=dirty GIT_STUB_FAIL=reset mw NAME=ff-noreset-modify 2>&1); rc=$?
+check "a failed fast-forward and a failed reset, origin adds no file: exit 1, no worktree, the local branch stays" \
+  '[ $rc -ne 0 ] && [[ $out == *"and the reset of"* ]] && [ ! -e "$repo/.worktrees/ff-noreset-modify" ] && [ "$(git -C "$repo" rev-parse ff-noreset-modify)" = "$nrm_tip" ]'
 git -C "$repo" worktree prune
 # A real merge that fails in the middle of the checkout: origin adds a.txt, d/new.txt,
 # e/f/x.txt and the submodule sub, and a post-checkout hook makes the directory d read-only. git
