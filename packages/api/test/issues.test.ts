@@ -164,7 +164,7 @@ describe("issues", () => {
     expect((await call("GET", "/issues/not-a-key")).status).toBe(400);
   });
 
-  it("sends the blockers of an issue by key, with a blocker of any team, and replaces them all on each set", async () => {
+  it("sends the blockers of an issue by key, with a blocker of any team and its title, and replaces them all on each set", async () => {
     const { client } = setup();
     await client.issues.upsert([issueInput({ key: "WT-1" }), issueInput({ key: "WT-2" })]);
     const open = { key: "WT-2", status: "In Progress", closedAt: null };
@@ -184,17 +184,24 @@ describe("issues", () => {
       { issue: "WT-1", blocker: other },
       { issue: "WT-1", blocker: open },
     ]);
-    expect((await client.issues.get("WT-1")).blockers).toEqual([doneIso, other, open]);
+    // A blocker in the store has its title. A blocker that the store has no row for has a null title.
+    const read = [
+      { ...doneIso, title: null },
+      { ...other, title: null },
+      { ...open, title: "Sync the issues" },
+    ];
+    expect((await client.issues.get("WT-1")).blockers).toEqual(read);
     expect((await client.issues.get("WT-2")).blockers).toEqual([]);
-    expect((await client.issues.list()).find((i) => i.key === "WT-1")?.blockers).toEqual([doneIso, other, open]);
+    expect((await client.issues.list()).find((i) => i.key === "WT-1")?.blockers).toEqual(read);
 
     // A removed relation goes.
     await client.issues.setBlockers([{ issue: "WT-2", blocker: { ...open, key: "WT-1" } }]);
     expect((await client.issues.get("WT-1")).blockers).toEqual([]);
-    expect((await client.issues.get("WT-2")).blockers).toEqual([{ ...open, key: "WT-1" }]);
+    const wt1 = { ...open, key: "WT-1", title: "Sync the issues" };
+    expect((await client.issues.get("WT-2")).blockers).toEqual([wt1]);
     // A written issue comes back with its blockers.
     const [written] = await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: "2026-10-09T00:00:00.000Z" })]);
-    expect(written?.blockers).toEqual([{ ...open, key: "WT-1" }]);
+    expect(written?.blockers).toEqual([wt1]);
   });
 
   it("stores more relations than SQLite accepts as variables in one statement", async () => {
@@ -208,7 +215,7 @@ describe("issues", () => {
     const res = await call("PUT", "/issues/blockers", input);
 
     expect(res.status).toBe(200);
-    expect((await client.issues.get("WT-1")).blockers).toEqual(input.map((r) => r.blocker));
+    expect((await client.issues.get("WT-1")).blockers).toEqual(input.map((r) => ({ ...r.blocker, title: null })));
   });
 
   it("sorts the blockers by team, then by number", async () => {
