@@ -2745,6 +2745,30 @@ describe("hand off", () => {
     expect(handOff()).toBeEnabled();
   });
 
+  it("does not show the error of a failed handoff again after Mark done and Resume", async () => {
+    const user = userEvent.setup();
+    renderApp(
+      fakeClient({
+        getWatch: async () => withRuns(ended),
+        createRun: async () => Promise.reject(new Error("busy")),
+        doneWatch: async () => watch({ doneAt: "2026-10-21T12:00:00.000Z" }),
+        reopenWatch: async () => watch({ doneAt: null }),
+      }),
+      "/watches/w1",
+    );
+    await openActions();
+    await waitFor(() => expect(handOff()).toBeEnabled());
+    await user.click(handOff());
+    expect(await actions().findByRole("alert")).toHaveTextContent("Could not start the handoff: busy");
+    await waitFor(() => expect(actions().getByRole("button", { name: /^Mark done/ })).toBeEnabled());
+    await user.click(actions().getByRole("button", { name: /^Mark done/ }));
+    await user.click(actions().getByRole("button", { name: "Confirm" }));
+    await user.click(await actions().findByRole("button", { name: "Resume" }));
+
+    await waitFor(() => expect(handOff()).toBeEnabled());
+    expect(actions().queryByText(/Could not start the handoff/)).not.toBeInTheDocument();
+  });
+
   it("is not on a watch without an issue, or a done watch", async () => {
     const noIssue = fakeClient({ getWatch: async () => ({ ...withRuns(ended), issue: null }) });
     const { unmount } = renderApp(noIssue, "/watches/w1");

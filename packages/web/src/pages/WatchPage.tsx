@@ -361,7 +361,9 @@ function WatchChat({ watchId }: { watchId: string }) {
             {onLink && <LinkIssueForm onLink={onLink} />}
             {/* The run buttons and Mark done share one row. The reasons and the errors go under it. */}
             <div className="watch-actions">
-              <IssueRuns watch={state.data.watch} onStarted={handedOff} />
+              {/* A new IssueRuns when the watch goes done or opens again, so the error of an old start
+                  does not come back after Resume. */}
+              <IssueRuns key={state.data.watch.doneAt ? "done" : "open"} watch={state.data.watch} onStarted={handedOff} />
               <MarkDone
                 watch={state.data.watch}
                 openQuestion={openQuestion?.kind === "question" ? openQuestion.question.id : null}
