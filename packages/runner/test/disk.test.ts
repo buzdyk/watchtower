@@ -1,7 +1,7 @@
 import { type DiskSpace, ReportDisk } from "@watchtower/contract";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { execFile, execFileSync } from "node:child_process";
-import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -163,6 +163,25 @@ describe("createDisk", () => {
     expect(Date.now() - started).toBeLessThan(2000);
     expect(root).toEqual({ path: "/", free: null, size: null, error: "statfs of / did not answer in 0.2 s" });
     const exited = await Promise.race([child!.exited.then(() => true), slow(1000).then(() => false)]);
+    expect(exited).toBe(true);
+  });
+
+  it("settles exited when the child exits, while a grandchild keeps the pipes open", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "wt-disk-"));
+    const pidFile = join(dir, "pid");
+    onTestFinished(async () => {
+      const pid = Number(await readFile(pidFile, "utf8").catch(() => ""));
+      if (pid > 0) process.kill(pid, "SIGKILL");
+      await rm(dir, { recursive: true, force: true });
+    });
+    // The grandchild gets the stdout and stderr of the child, and sleeps for 5 s after the child exits.
+    const hold = `const g = require("node:child_process").spawn("sleep", ["5"], { stdio: "inherit" });
+require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(g.pid)); process.exit(0);`;
+    const child = statfsInChild("/", hold);
+    // The pipes close only on kill(), and the child printed no values.
+    child.result.catch(() => {});
+    const exited = await Promise.race([child.exited.then(() => true), slow(1000).then(() => false)]);
+    child.kill();
     expect(exited).toBe(true);
   });
 
