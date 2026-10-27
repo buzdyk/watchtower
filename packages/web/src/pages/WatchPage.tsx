@@ -242,6 +242,14 @@ function WatchChat({ watchId }: { watchId: string }) {
       <PrLink url={prUrl} />
     </p>
   );
+  // Mark done and Resume are in the Actions tab, so the header tells on each tab that the watch is done.
+  const doneAt = state.data?.watch.doneAt ?? null;
+  const doneLine = doneAt && (
+    <p className="card-meta">
+      <span className="badge badge-done">done</span>
+      <time dateTime={doneAt}>{formatDate(doneAt)}</time>
+    </p>
+  );
   // The new PR shows in the header at once.
   const setPr = async (url: string) => {
     const watch = await client.watches.setPr(watchId, { prUrl: url });
@@ -252,6 +260,7 @@ function WatchChat({ watchId }: { watchId: string }) {
       {/* A new header for each key, so the data of an old key does not show. */}
       {issue ? (
         <IssueHeader key={issue} issue={issue}>
+          {doneLine}
           {prLink}
         </IssueHeader>
       ) : (
@@ -264,6 +273,7 @@ function WatchChat({ watchId }: { watchId: string }) {
               </span>
             </p>
           )}
+          {doneLine}
           {prLink}
         </header>
       )}

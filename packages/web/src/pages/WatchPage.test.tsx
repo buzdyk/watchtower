@@ -1899,6 +1899,43 @@ describe("watch header", () => {
     expect(client.issues.get).not.toHaveBeenCalled();
   });
 
+  // The done line of the header by its visible text. The badge splits the text into more than one element.
+  const headerDone = () =>
+    screen.getByRole("heading", { level: 1 }).closest("header")!.querySelector("p.card-meta:has(.badge-done)");
+
+  it.each([
+    ["with an issue", {}],
+    ["with no issue", { issue: null }],
+  ] as const)("shows in the header of a watch %s that it is done, with the date, on every tab", async (_, base) => {
+    const doneAt = "2026-10-21T12:00:00.000Z";
+    renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(run({ status: "done" })), ...base, doneAt }) }), "/watches/w1");
+    await screen.findByRole("log", { name: "Chat" });
+    await waitFor(() => expect(headerDone()).toHaveTextContent(`done${formatDate(doneAt)}`));
+    expect(within(headerDone() as HTMLElement).getByText(formatDate(doneAt))).toHaveAttribute("dateTime", doneAt);
+    await openRuns();
+    expect(headerDone()).toBeVisible();
+  });
+
+  it("shows no done line in the header of an open watch, and drops it after Resume", async () => {
+    const user = userEvent.setup();
+    const done = { ...withRuns(run({ status: "done" })), doneAt: "2026-10-21T12:00:00.000Z" as string | null };
+    let current = done;
+    renderApp(
+      fakeClient({
+        getWatch: async () => current,
+        reopenWatch: async () => {
+          current = { ...done, doneAt: null };
+          return watch({ doneAt: null });
+        },
+      }),
+      "/watches/w1",
+    );
+    await waitFor(() => expect(headerDone()).not.toBeNull());
+    await openActions();
+    await user.click(await actions().findByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(headerDone()).toBeNull());
+  });
+
   it("shows no run card in the header", async () => {
     renderApp(fakeClient({ getWatch: async () => withRuns(started) }), "/watches/w1");
     await screen.findByRole("log", { name: "Chat" });
