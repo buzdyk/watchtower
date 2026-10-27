@@ -9,6 +9,8 @@ export const IssueKey = z.string().regex(/^[A-Z]+-\d+$/, "Linear issue key, for 
 // The key of a blocker. The blocker can be in a team that Watch Tower does not store, and the key of
 // such a team can have a digit, for example AB2-3. Only an IssueKey has an issue page.
 export const BlockerKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue key, for example AB2-3");
+// The largest value of an integer column of the store (a Postgres integer has 32 bits).
+export const INT4_MAX = 2_147_483_647;
 
 // --- Messages ----------------------------------------------------------------
 
@@ -79,7 +81,7 @@ const activityShape = {
   // The result of a tool call. Null for the other kinds.
   status: ActivityStatus.nullable().default(null),
   // The time that the tool ran, from the Agent SDK. Null when the SDK did not give it.
-  durationMs: z.number().int().nonnegative().nullable().default(null),
+  durationMs: z.number().int().nonnegative().max(INT4_MAX).nullable().default(null),
   // The hash of the masked input and of the masked output or error. Two calls with the same input or
   // output have the same hash, without the store keeping the text.
   inputHash: Sha256.nullable().default(null),
@@ -257,8 +259,8 @@ export const Finding = z.object({
   label: z.string().regex(/^[BN]\d+$/),
   severity: Severity,
   path: z.string(),
-  line: z.number().int().positive(),
-  endLine: z.number().int().positive().nullable(),
+  line: z.number().int().positive().max(INT4_MAX),
+  endLine: z.number().int().positive().max(INT4_MAX).nullable(),
   side: Side,
   scenario: z.string(),
   fix: z.string(),
@@ -272,8 +274,8 @@ export const CreateFinding = z.object({
   label: z.string().regex(/^[BN]\d+$/),
   severity: Severity,
   path: z.string().min(1),
-  line: z.number().int().positive(),
-  endLine: z.number().int().positive().nullable().default(null),
+  line: z.number().int().positive().max(INT4_MAX),
+  endLine: z.number().int().positive().max(INT4_MAX).nullable().default(null),
   side: Side.default("RIGHT"),
   scenario: z.string().min(1),
   fix: z.string().min(1),
@@ -283,7 +285,7 @@ export const CreateFinding = z.object({
 export const Review = z.object({
   id: Id,
   repo: z.string().regex(/^[^/\s]+\/[^/\s]+$/, "owner/name"),
-  pr: z.number().int().positive(),
+  pr: z.number().int().positive().max(INT4_MAX),
   headSha: z.string().regex(/^[0-9a-f]{7,40}$/),
   reviewerRunId: Id,
   findings: z.array(Finding),
@@ -413,7 +415,7 @@ export const RunStack = z.object({
   // Null when the runner could not read the stack. Empty when the project has no container.
   services: z.array(RunStackService).nullable(),
   // The pid of a runner that runs in the worktree (its .data/runner.pid is alive), or null.
-  worktreeRunnerPid: z.number().int().positive().nullable(),
+  worktreeRunnerPid: z.number().int().positive().max(INT4_MAX).nullable(),
   // Why the runner could not read the stack. Null when services is not null.
   error: z.string().min(1).max(500).nullable(),
   // Set by the api when it stores the report.
@@ -627,7 +629,7 @@ export const ReportCheckout = z.object({
   commit: z.string().min(1).nullable(),
   // The commits of origin/<base> that HEAD does not have, as of the fetch of this update. Null when the
   // fetch failed or git could not count them.
-  behind: z.number().int().nonnegative().nullable(),
+  behind: z.number().int().nonnegative().max(INT4_MAX).nullable(),
   // Why the update was skipped. Null when it was not.
   reason: z.string().min(1).nullable(),
 });

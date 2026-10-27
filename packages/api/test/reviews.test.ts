@@ -57,6 +57,15 @@ describe("reviews", () => {
     expect((await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).status).toBe(409);
   });
 
+  // The pr and the line are integer columns of 32 bits.
+  it("rejects a pr and a line larger than an integer column", async () => {
+    const { call, review, reviewer } = await withReview();
+    expect((await call("POST", "/reviews", { ...reviewInput(reviewer.id), pr: 3000000000 })).status).toBe(400);
+    expect((await call("GET", "/reviews?pr=3000000000")).status).toBe(400);
+    expect((await call("POST", `/reviews/${review.id}/findings`, { ...findingInput("B1"), line: 3000000000 })).status).toBe(400);
+    expect((await call("POST", `/reviews/${review.id}/findings`, { ...findingInput("B2"), endLine: 3000000000 })).status).toBe(400);
+  });
+
   it("lists newest first and filters by repo and pr", async () => {
     const { call, review, reviewer } = await withReview();
     const other = (await call("POST", "/reviews", { ...reviewInput(reviewer.id), pr: 8 })).body;
