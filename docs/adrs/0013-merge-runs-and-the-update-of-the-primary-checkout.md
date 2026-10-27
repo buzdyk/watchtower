@@ -29,9 +29,15 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the PR of
   the PR of the watch. A watch with no PR takes the open PR of the branch. The base of the PR
   must be `main`. Else the run fails before the fetch and the agent. When the run resumes, the
   runner checks the base again.
-- The runner also queues it once each minute, at most 2 at a time, one run for each commit of
-  `origin/main`. The PR of the watch must be the open PR of the branch, with the base `main`,
-  and behind `origin/main`. The watch must have no active run.
+- The runner also queues it once each minute, at most 2 at a time, and at most one run for each
+  commit of `origin/main`, as `merge_main` says. The PR of the watch must be the open PR of the
+  branch, with the base `main`, and behind `origin/main`. The watch must have no active run.
+- `merge_main` in `watchtower.yaml` sets when the runner queues a merge run. The file is at the
+  root of the checkout that runs the runner, not of `WATCHTOWER_REPO`. `never`: the runner queues
+  none. `conflicts`: only when `git merge-tree` finds conflicts in a merge of `origin/main` into
+  the branch. `always`: on each commit of `origin/main`. The default is `conflicts`, also when
+  the file does not exist. A key or a value that the runner does not know stops its start. A
+  merge run that the user starts runs in each mode.
 - A stacked PR has the branch of another PR as its base. A merge of `main` into it adds the
   commits of `main` to its diff. The runner queues no merge run for it, and a merge run that
   the user starts fails. Its retarget is out of this ADR.
@@ -75,8 +81,10 @@ Rejected:
 
 ## Consequences
 
-- A stale branch whose PR has the base `main` gets a merge run with no user action, and no
-  handoff. A stacked PR stays stale until its retarget (WT-121).
+- With `merge_main: conflicts`, a branch whose PR has the base `main` gets a merge run with no
+  user action, and no handoff, when the merge has conflicts. A branch that is only behind stays
+  behind until the user starts a merge run or a handoff run merges the base. A stacked PR stays
+  stale until its retarget (WT-121).
 - A merge run can push conflict fixes that nobody reviewed. The review of the PR covers them.
 - A checkout with local changes, or with a stack up, stays old. The runner log says why, once
   for each reason. The web app shows the reason and how far the checkout is behind.
@@ -87,4 +95,4 @@ Rejected:
 
 - ADRs: [0007](0007-runner-implementation-runs-commit-and-push.md),
   [0009](0009-runner-handoff-runs.md), [0011](0011-chats-run-in-the-primary-checkout.md).
-- Issues: WT-113, WT-228, WT-234, WT-120, WT-121, WT-32.
+- Issues: WT-113, WT-228, WT-234, WT-120, WT-121, WT-32, WT-443.

@@ -1,0 +1,9 @@
+# Settings of the Watch Tower runner. The runner reads this file when it starts: restart it after a
+# change (make runner).
+
+# When the runner queues a merge run that merges origin/main into the branch of an open PR (ADR 0013).
+# A merge run that the user starts ("Merge main") runs in each mode.
+#   never:     the runner queues no merge run.
+#   conflicts: only when a merge of origin/main into the branch has conflicts.
+#   always:    on each new commit of origin/main that the branch does not have.
+merge_main: conflicts

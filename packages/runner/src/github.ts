@@ -14,6 +14,8 @@ export type GitHubPort = {
   head: (input: { cwd: string; ref: string }) => Promise<string | null>;
   // The number of commits on origin/<base> that origin/<branch> does not have.
   behind: (input: { cwd: string; branch: string; base: string }) => Promise<number>;
+  // True when a merge of origin/<base> into origin/<branch> has conflicts. Git makes no commit and changes no file.
+  conflicts: (input: { cwd: string; branch: string; base: string }) => Promise<boolean>;
   // Returns the URL of the PR. Returns the open PR of the branch when there is one.
   openDraftPr: (input: { cwd: string; branch: string; base: string; title: string; body: string }) => Promise<string>;
   // The open PR of the branch and its base branch (baseRefName). Null when the branch has no open PR.
@@ -107,6 +109,18 @@ export function createGitHub({
     async behind({ cwd, branch, base }) {
       const out = await run("git", ["rev-list", "--count", `origin/${branch}..origin/${base}`], cwd);
       return Number(out.trim());
+    },
+
+    async conflicts({ cwd, branch, base }) {
+      try {
+        await exec("git", ["merge-tree", "--write-tree", "--quiet", `origin/${base}`, `origin/${branch}`], { cwd, env });
+        return false;
+      } catch (err) {
+        // --quiet: exit code 1 and no output on a conflict. A bad ref also gives exit code 1, with stderr.
+        const stderr = (err as { stderr?: string }).stderr?.trim();
+        if ((err as { code?: unknown }).code === 1 && !stderr) return true;
+        throw new Error(`git merge-tree failed: ${stderr || String(err)}`);
+      }
     },
 
     findOpenPr({ cwd, branch }) {

@@ -93,6 +93,17 @@ describe("createGitHub", () => {
     expect(exec).toHaveBeenCalledWith("git", ["rev-list", "--count", "origin/greg/wt-12..origin/main"], { cwd: "/repo", env });
   });
 
+  it("reads a merge of origin/<base> into origin/<branch> with git merge-tree: conflicts, none, or an error", async () => {
+    const input = { cwd: "/repo", branch: "greg/wt-12", base: "main" };
+    const { exec, github } = setup(new Error("none"));
+    expect(await github.conflicts(input)).toBe(false);
+    expect(exec).toHaveBeenCalledWith("git", ["merge-tree", "--write-tree", "--quiet", "origin/main", "origin/greg/wt-12"], { cwd: "/repo", env });
+    exec.mockRejectedValueOnce(Object.assign(new Error("Command failed"), { code: 1, stderr: "" }));
+    expect(await github.conflicts(input)).toBe(true);
+    exec.mockRejectedValueOnce(Object.assign(new Error("Command failed"), { code: 1, stderr: "merge-tree: origin/gone - not something we can merge\n" }));
+    await expect(github.conflicts(input)).rejects.toThrow("git merge-tree failed: merge-tree: origin/gone - not something we can merge");
+  });
+
   it("finds the open PR of the branch with its base, and null for a closed PR or none", async () => {
     const open = setup({ stdout: '{"url":"https://github.com/o/r/pull/4","state":"OPEN","baseRefName":"greg/wt-11"}' });
     expect(await open.github.findOpenPr(pr)).toEqual({ url: "https://github.com/o/r/pull/4", base: "greg/wt-11" });

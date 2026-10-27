@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createClient, CreateWatch } from "@watchtower/contract";
 import { createCheckout } from "./checkout.ts";
+import { CONFIG_PATH, type Config, loadConfig } from "./config.ts";
 import { createDisk, minFreeFromEnv } from "./disk.ts";
 import { createGitHub } from "./github.ts";
 import { jevFromEnv } from "./jev.ts";
@@ -54,6 +55,15 @@ async function serve(): Promise<void> {
     fail((err as Error).message);
   }
 
+  let config: Config;
+  try {
+    const loaded = await loadConfig(CONFIG_PATH);
+    config = loaded.config;
+    console.error(`merge_main: ${config.mergeMain} (${loaded.read ? CONFIG_PATH : `default: ${CONFIG_PATH} does not exist`})`);
+  } catch (err) {
+    fail((err as Error).message);
+  }
+
   const repo = await repoRoot();
   const prBase = process.env.WATCHTOWER_PR_BASE || "main";
   const worktrees = createWorktrees({
@@ -71,6 +81,7 @@ async function serve(): Promise<void> {
     checkout: createCheckout({ repo, base: prBase }),
     disk: createDisk({ minFree }),
     maxRuns,
+    mergeMain: config.mergeMain,
     jev: jevFromEnv(process.env),
   });
   const shutdown = new AbortController();
