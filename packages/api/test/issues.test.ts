@@ -239,6 +239,26 @@ describe("issues", () => {
     expect((await client.issues.get("WT-1")).blockers.map((b) => b.key)).toEqual(["WT-2", "WT-11"]);
   });
 
+  it("sorts a blocker with a number larger than a 32-bit integer", async () => {
+    const { client, call } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" })]);
+    const blocker = (key: string) => ({ key, status: "Todo", closedAt: null });
+
+    const res = await call("PUT", "/issues/blockers", [
+      { issue: "WT-1", blocker: blocker("WT-99999999999") },
+      { issue: "WT-1", blocker: blocker("WT-2") },
+    ]);
+
+    expect(res.status).toBe(200);
+    expect(res.body.map((r: { blocker: { key: string } }) => r.blocker.key)).toEqual(["WT-2", "WT-99999999999"]);
+    const list = await call("GET", "/issues");
+    expect(list.status).toBe(200);
+    expect(list.body.find((i: { key: string }) => i.key === "WT-1").blockers.map((b: { key: string }) => b.key)).toEqual([
+      "WT-2",
+      "WT-99999999999",
+    ]);
+  });
+
   it("sorts a blocker with a digit in the team key by team, then by number", async () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1" })]);
