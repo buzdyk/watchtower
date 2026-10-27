@@ -65,6 +65,7 @@ describe("issue title next to the key", () => {
   });
 
   it("shows the title on the run card and the question card of the watch chat", async () => {
+    const user = userEvent.setup();
     renderApp(
       fakeClient({
         getWatch: async () => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run()] }),
@@ -74,10 +75,11 @@ describe("issue title next to the key", () => {
       "/watches/w1",
     );
     const questionCard = await screen.findByRole("article", { name: "Which store holds agent messages?" });
-    const runCard = screen.getByRole("article", { name: "WT-12 scoping" });
-    await within(runCard).findByText("Store the runs");
-    expectTitle(runCard, "WT-12", "Store the runs");
+    await within(questionCard).findByText("Store the runs");
     expectTitle(questionCard, "WT-12", "Store the runs");
+    await user.click(screen.getByRole("tab", { name: "Runs" }));
+    const runCard = screen.getByRole("article", { name: "WT-12 scoping" });
+    expectTitle(runCard, "WT-12", "Store the runs");
   });
 
   it("shows the title in the heading of the issue page, not on its decisions", async () => {
@@ -109,8 +111,8 @@ describe("issue title next to the key", () => {
       }),
       "/watches/w1",
     );
-    // The run card shows "Store the runs" only through IssueLink.
-    await within(await screen.findByRole("article", { name: "WT-12 scoping" })).findByText("Store the runs");
+    // The issue titles have loaded.
+    await screen.findAllByText("Store the runs");
     await user.click(screen.getByRole("tab", { name: /^Extractions/ }));
     return within(screen.getByRole("tabpanel", { name: /^Extractions/ })).getByRole("article");
   }

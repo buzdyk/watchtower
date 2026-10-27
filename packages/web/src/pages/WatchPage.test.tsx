@@ -15,6 +15,8 @@ afterEach(() => {
 });
 
 const card = () => screen.getByRole("article", { name: "Which store holds agent messages?" });
+// The run cards are in the Runs tab.
+const openRuns = async () => userEvent.click(await screen.findByRole("tab", { name: "Runs" }));
 
 const started = run({ status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:58:00.000Z" });
 
@@ -233,6 +235,7 @@ describe("watch chat", () => {
     const client = fakeClient({ getWatch: async () => withRuns(run()) });
     renderApp(client, "/watches/w1");
     expect(await screen.findByText("No messages yet.")).toBeInTheDocument();
+    await openRuns();
     expect(screen.getByRole("article", { name: "WT-12 scoping" })).toHaveTextContent("queued");
   });
 
@@ -286,7 +289,7 @@ describe("watch chat", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: watch not found");
   });
 
-  it("shows the prompt of each run as a user message, the latest run, and the earlier runs after a click", async () => {
+  it("shows the prompt of each run as a user message, and the runs newest first in the Runs tab", async () => {
     const scoping = run({
       issue: null,
       status: "done",
@@ -305,17 +308,14 @@ describe("watch chat", () => {
     const items = within(log).getAllByRole("article");
     expect(items.map((a) => a.getAttribute("aria-label"))).toEqual(["Agent message", "Your message"]);
     expect(items[1]).toHaveTextContent("Look into the runner logs.");
+    expect(screen.queryByRole("article", { name: "No issue scoping" })).not.toBeInTheDocument();
+    await openRuns();
     // Both runs have the same label: the status tells them apart.
-    const shown = () =>
-      screen.getAllByRole("article", { name: "No issue scoping" }).map((a) => within(a).getByText(/^(done|queued)$/).textContent);
-    expect(shown()).toEqual(["queued"]);
-    const earlier = screen.getByRole("button", { name: "1 earlier run" });
-    expect(earlier).toHaveAttribute("aria-expanded", "false");
-    await userEvent.click(earlier);
-    expect(earlier).toHaveAttribute("aria-expanded", "true");
-    const list = screen.getByRole("list", { name: "Earlier runs" });
-    expect(within(list).getByRole("article", { name: "No issue scoping" })).toHaveTextContent("done");
-    expect(shown()).toEqual(["queued", "done"]);
+    const list = screen.getByRole("list", { name: "Runs" });
+    const shown = within(list)
+      .getAllByRole("article", { name: "No issue scoping" })
+      .map((a) => within(a).getByText(/^(done|queued)$/).textContent);
+    expect(shown).toEqual(["queued", "done"]);
     expect(client.watches.messages).toHaveBeenCalledTimes(1);
   });
 
@@ -839,6 +839,8 @@ describe("watch extractions", () => {
     extractions(async () => []);
     await screen.findByRole("log", { name: "Chat" });
     await user.click(screen.getByRole("tab", { name: "Chat" }));
+    await user.keyboard("{ArrowRight}");
+    expect(tab("Runs")).toHaveFocus();
     await user.keyboard("{ArrowRight}");
     expect(tab(/^Extractions/)).toHaveFocus();
     expect(tab(/^Extractions/)).toHaveAttribute("aria-selected", "true");
@@ -1430,11 +1432,13 @@ describe("watch draft", () => {
     expect(client.drafts.get).not.toHaveBeenCalled();
   });
 
-  it("moves between Chat, Extractions and Activity with the arrow keys in a watch without an issue", async () => {
+  it("moves between Chat, Runs, Extractions and Activity with the arrow keys in a watch without an issue", async () => {
     const user = userEvent.setup();
     renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [started] }) }), "/watches/w1");
     await screen.findByRole("log", { name: "Chat" });
     await user.click(tab("Chat"));
+    await user.keyboard("{ArrowRight}");
+    expect(tab("Runs")).toHaveFocus();
     await user.keyboard("{ArrowRight}");
     expect(tab(/^Extractions/)).toHaveFocus();
     await user.keyboard("{ArrowRight}");
@@ -1461,6 +1465,7 @@ describe("watch header", () => {
     expect(link).toHaveAttribute("href", pr);
     expect(link).toHaveAttribute("target", "_blank");
     expect(link.closest("header")).not.toBeNull();
+    await openRuns();
     const card = screen.getByRole("article", { name: "WT-12 handoff" });
     expect(within(card).queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
   });
@@ -1648,32 +1653,24 @@ describe("watch header", () => {
     expect(client.issues.get).not.toHaveBeenCalled();
   });
 
-  it("shows the card of the only run, with no earlier runs", async () => {
+  it("shows no run card in the header", async () => {
     renderApp(fakeClient({ getWatch: async () => withRuns(started) }), "/watches/w1");
-    expect(await screen.findByRole("article", { name: /^WT-12 / })).toHaveTextContent("running");
-    expect(screen.queryByRole("button", { name: /earlier run/ })).not.toBeInTheDocument();
+    await screen.findByRole("log", { name: "Chat" });
+    expect(screen.queryByRole("article", { name: /^WT-12 / })).not.toBeInTheDocument();
   });
 
-  it("counts the earlier runs and shows them oldest first after a click, and hides them again", async () => {
-    const user = userEvent.setup();
+  it("shows the runs newest first in the Runs tab", async () => {
     const runs = [
       run({ id: "r1", kind: "scoping", status: "done" }),
       run({ id: "r2", kind: "implementation", status: "failed", createdAt: "2026-10-20T10:05:00.000Z" }),
       run({ id: "r3", kind: "handoff", status: "running", createdAt: "2026-10-20T10:10:00.000Z" }),
     ];
     renderApp(fakeClient({ getWatch: async () => withRuns(...runs) }), "/watches/w1");
-    expect(await screen.findByRole("article", { name: "WT-12 handoff" })).toBeVisible();
-    const earlier = screen.getByRole("button", { name: "2 earlier runs" });
-    expect(earlier).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("list", { name: "Earlier runs" })).not.toBeInTheDocument();
-    await user.click(earlier);
-    expect(earlier).toHaveAttribute("aria-expanded", "true");
-    const list = screen.getByRole("list", { name: "Earlier runs" });
-    expect(earlier).toHaveAttribute("aria-controls", list.id);
+    await screen.findByRole("log", { name: "Chat" });
+    await openRuns();
+    const list = await screen.findByRole("list", { name: "Runs" });
     const names = within(list).getAllByRole("article").map((a) => a.getAttribute("aria-label"));
-    expect(names).toEqual(["WT-12 scoping", "WT-12 implementation"]);
-    await user.click(earlier);
-    expect(screen.queryByRole("list", { name: "Earlier runs" })).not.toBeInTheDocument();
+    expect(names).toEqual(["WT-12 handoff", "WT-12 implementation", "WT-12 scoping"]);
   });
 });
 
@@ -1714,6 +1711,7 @@ describe("mark a watch done", () => {
     expect(screen.queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
     // The run status does not change.
+    await openRuns();
     expect(within(screen.getByRole("article", { name: /^WT-12 / })).getByText("done")).toBeVisible();
   });
 
@@ -2185,6 +2183,7 @@ describe("start dev run", () => {
     await waitFor(() => expect(screen.queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument());
     expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
     expect(mergeMain()).toBeDisabled();
+    await openRuns();
     expect(screen.getByRole("article", { name: "WT-12 implementation" })).toBeVisible();
   });
 
@@ -2233,7 +2232,7 @@ describe("start dev run", () => {
 
   it("is not on a done watch", async () => {
     renderApp(fakeClient({ getWatch: async () => scoped({ doneAt: "2026-10-21T12:00:00.000Z" }) }), "/watches/w1");
-    await screen.findByRole("article", { name: /scoping$/ });
+    await screen.findByRole("log", { name: "Chat" });
     expect(screen.queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument();
   });
 
@@ -2279,6 +2278,7 @@ describe("merge main", () => {
     expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge" });
     await waitFor(() => expect(mergeMain()).toBeDisabled());
     expect(handOff()).toBeDisabled();
+    await openRuns();
     expect(screen.getByRole("article", { name: "WT-12 merge" })).toBeVisible();
   });
 
@@ -2306,11 +2306,11 @@ describe("merge main", () => {
   it("is not on a watch without an issue, or a done watch", async () => {
     const noIssue = fakeClient({ getWatch: async () => ({ ...withRuns(ended), issue: null }) });
     const { unmount } = renderApp(noIssue, "/watches/w1");
-    await screen.findByRole("article", { name: /implementation$/ });
+    await screen.findByRole("log", { name: "Chat" });
     expect(screen.queryByRole("button", { name: /^Merge main/ })).not.toBeInTheDocument();
     unmount();
     renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(ended), doneAt: "2026-10-21T12:00:00.000Z" }) }), "/watches/w1");
-    await screen.findByRole("article", { name: /implementation$/ });
+    await screen.findByRole("log", { name: "Chat" });
     expect(screen.queryByRole("button", { name: /^Merge main/ })).not.toBeInTheDocument();
   });
 });
@@ -2330,8 +2330,11 @@ describe("hand off", () => {
     await user.click(handOff());
     expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "handoff" });
     await waitFor(() => expect(handOff()).toBeDisabled());
-    expect(screen.getByRole("article", { name: "WT-12 handoff" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "1 earlier run" })).toBeInTheDocument();
+    await openRuns();
+    expect(within(screen.getByRole("list", { name: "Runs" })).getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual([
+      "WT-12 handoff",
+      "WT-12 implementation",
+    ]);
   });
 
   it.each(["queued", "running", "waiting", "interrupted"] as const)("is disabled while a run of the watch is %s", async (status) => {
@@ -2358,11 +2361,11 @@ describe("hand off", () => {
   it("is not on a watch without an issue, or a done watch", async () => {
     const noIssue = fakeClient({ getWatch: async () => ({ ...withRuns(ended), issue: null }) });
     const { unmount } = renderApp(noIssue, "/watches/w1");
-    await screen.findByRole("article", { name: /implementation$/ });
+    await screen.findByRole("log", { name: "Chat" });
     expect(screen.queryByRole("button", { name: /^Hand off/ })).not.toBeInTheDocument();
     unmount();
     renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(ended), doneAt: "2026-10-21T12:00:00.000Z" }) }), "/watches/w1");
-    await screen.findByRole("article", { name: /implementation$/ });
+    await screen.findByRole("log", { name: "Chat" });
     expect(screen.queryByRole("button", { name: /^Hand off/ })).not.toBeInTheDocument();
   });
 });
