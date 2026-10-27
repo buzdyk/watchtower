@@ -1,12 +1,12 @@
 # Watch Tower
 
 Web app, API and agent runner for the decision loop in [ADR 0002](docs/adrs/0002-watch-tower-web-app-is-the-decision-surface.md).
-The stack is TypeScript ([ADR 0005](docs/adrs/0005-watch-tower-is-full-typescript.md)). The store is SQLite and moves to Postgres ([ADR 0014](docs/adrs/0014-the-api-store-is-postgres.md)).
+The stack is TypeScript ([ADR 0005](docs/adrs/0005-watch-tower-is-full-typescript.md)). The store is Postgres ([ADR 0014](docs/adrs/0014-the-api-store-is-postgres.md)).
 
 | Package | What | Port |
 |---|---|---|
 | `packages/contract` | zod schemas and the typed API client. The other packages use it. | |
-| `packages/api` | HTTP API (Hono) and the SQLite store (drizzle) | 8100 |
+| `packages/api` | HTTP API (Hono) and the Postgres store (drizzle, `pg`) | 8100 |
 | `packages/web` | Web app (React, Vite): dashboard, inbox (routing, questions, events), issue page, watches (in progress and done) with their chat | 4800 |
 | `packages/runner` | Claims runs and starts and resumes their agents with the `watchtower` tools and the read-only Linear tools | |
 
@@ -31,7 +31,7 @@ make shell    # open a bash shell in the devcontainer, start it when it is down
 
 `make worktree NAME=<name> [BRANCH=<branch>] [BASE=<ref>]` makes `.worktrees/<name>` on its branch, with a copy of the `.env` files, its own compose project and its own API and web ports. When the local branch is behind `origin/<branch>`, the command fast-forwards it. When the branch has diverged from `origin/<branch>`, or git refuses the fast-forward, the command warns and uses the local branch. When the branch is checked out in another worktree under `.worktrees/`, the command uses that worktree and changes nothing. When the branch is checked out in the primary checkout or outside `.worktrees/`, the command fails. `make up` in the worktree then runs beside the primary stack, with no runner: `make up WORKTREE_RUNNER=1` or `make runner` starts one, against the api of the worktree, also when the shell has another `WATCHTOWER_API_URL`. A run of the runner starts no runner through make: the runner sets `WATCHTOWER_RUN=1` in the env of each run, and with it, `make up` starts no runner and `make runner` fails, in a worktree and in the primary checkout of the runner, where a chat runs.
 
-Each stack has a Postgres service, `watchtower-db` (`postgres:18.6-alpine`). The api gets its `DATABASE_URL`, but uses SQLite until WT-405. `make up` starts the api only after the healthcheck of `watchtower-db` passes. The data is in `.data/pg` of the checkout, so each checkout and each worktree has its own database, and the database of a new worktree starts empty. `make down` keeps the data. The service runs as the user of `make up`, so the files of `.data/pg` belong to that user. The service has no published port: only the services of the compose network reach it. An api from `pnpm dev:api` in the devcontainer cannot reach the database. To remove a worktree, run `make down` in it first, then `git worktree remove --force` or `rm -rf`. The database goes with `.data/`, and no Docker volume stays.
+Each stack has a Postgres service, `watchtower-db` (`postgres:18.6-alpine`). It is the store of the api, and the api gets its `DATABASE_URL`. The api opens a pool of one connection, so its transactions run one at a time. `make up` starts the api only after the healthcheck of `watchtower-db` passes. The data is in `.data/pg` of the checkout, so each checkout and each worktree has its own database, and the database of a new worktree starts empty. `make down` keeps the data. The service runs as the user of `make up`, so the files of `.data/pg` belong to that user. The service has no published port: only the services of the compose network reach it. An api from `pnpm dev:api` in the devcontainer cannot reach the database. To remove a worktree, run `make down` in it first, then `git worktree remove --force` or `rm -rf`. The database goes with `.data/`, and no Docker volume stays.
 
 The runner runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN`. The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.
 
@@ -62,7 +62,9 @@ pnpm dev:api
 pnpm dev:web      # proxies /api to the API, and adds the token when one is set
 ```
 
-Open http://localhost:4800. The SQLite file is `.data/watchtower.db`. Compose and `pnpm dev:api` use the same file, so run one or the other.
+Open http://localhost:4800. The api of compose (`make up`) is the default. `pnpm dev:api` needs a `DATABASE_URL` of its own, because the database of the stack has no host port: give it a Postgres 18 that the devcontainer can reach, for example `DATABASE_URL=postgres://user:password@host:5432/watchtower pnpm dev:api`. Without `DATABASE_URL`, the api stops with an error. The api applies the migrations to an empty database when it starts.
+
+`.data/watchtower.db` is the SQLite store from before ADR 0014. The api does not read it. In a worktree, remove it. In the primary checkout, keep it until WT-406 copies its data into Postgres, then remove it.
 
 The runner runs in the devcontainer, because it needs the repo and the Claude login:
 
@@ -77,9 +79,13 @@ CI (`.github/workflows/ci.yml`) runs on every PR and on every push to `main`. Th
 
 ## Migrations
 
-The schema is in `packages/api/src/db/schema.ts`. To change it, edit the schema, then run `pnpm --filter @watchtower/api db:generate`. drizzle-kit writes a migration with the time as its prefix, for example `20261025012231_watch_flags.sql`, and a snapshot. The files from `0000` to `0014` keep their numbers.
+The schema is in `packages/api/src/db/schema.ts`. To change it, edit the schema, then run `pnpm --filter @watchtower/api db:generate`. drizzle-kit writes a Postgres migration with the time as its prefix, for example `20261025012231_watch_flags.sql`, and a snapshot. The first migration is the baseline of ADR 0014: it makes the schema in an empty database, and it replaces the SQLite migrations. A table that a route orders by has a `seq` identity column, in place of the `rowid` of SQLite. The API leaves `seq` out of its responses.
 
-The API applies each migration whose hash is not in the `__drizzle_migrations` table of the store, in the order of the journal. A migration that merges after a migration with a later time also applies. All the pending migrations apply in one transaction.
+The API applies each migration whose hash is not in the `drizzle.__drizzle_migrations` table of the store, in the order of the journal. A migration that merges after a migration with a later time also applies. All the pending migrations apply in one transaction. The migrator takes an advisory lock (`pg_advisory_xact_lock`) first, so a second api that starts at the same time waits, then applies nothing.
+
+A migration can log lines, for example the rows that it drops: it creates `__migration_log` with a `seq` identity column and a `line` text column, and inserts the lines. The API logs them in the order of `seq` after the commit, and drops the table.
+
+The api tests run on PGlite, a Postgres 18 in the test process, with no container. Each test gets a fresh database.
 
 Do not change a migration after it merges. A store that applied it applies the changed file again. `test/migration-hashes.json` pins the hash of each migration, and a test fails when a file changes. To fix a merged migration, add a new migration.
 
@@ -89,7 +95,7 @@ When `main` gets a new migration before your PR merges, the snapshots of the two
 2. Remove your migration, its snapshot and its journal entry. Keep the files from `main`.
 3. Run `pnpm --filter @watchtower/api db:generate` again.
 4. Put the new hash in `test/migration-hashes.json`. The failed test gives the line.
-5. Remove `.data/watchtower.db` in your worktree. It applied the old migration, and the new migration can fail on it.
+5. Remove the database of your worktree. It applied the old migration, and the new migration can fail on it. Run `make down`, then `rm -rf .data/pg`, then `make up`.
 
 ## Decisions
 

@@ -1,12 +1,11 @@
-# Watch Tower api, web app, database and browser. The SQLite store is .data/, shared with an API
-# started from the devcontainer, so run one or the other. The runner runs in the devcontainer.
+# Watch Tower api, web app, database and browser. The runner runs in the devcontainer.
 #
 #   mkdir -p .data/pg
 #   WATCHTOWER_UID=$(id -u) WATCHTOWER_GID=$(id -g) docker compose up -d --build
 #                                   api on port 8100, web app on port 4800
 #
-# watchtower-db is the Postgres of the stack. The api gets DATABASE_URL, but uses SQLite until
-# WT-405. Its data is in .data/pg, so each checkout and each worktree has its own database. It has
+# watchtower-db is the Postgres of the stack and the store of the api (ADR 0014). The api gets
+# DATABASE_URL. Its data is in .data/pg, so each checkout and each worktree has its own database. It has
 # no published port: only the compose network reaches it. It runs as WATCHTOWER_UID:WATCHTOWER_GID
 # (make exports them, else 1000:1000), so the files of .data/pg belong to that user. Make .data/pg
 # before compose up, else Docker makes it as root and Postgres cannot write to it.
