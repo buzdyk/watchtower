@@ -7,7 +7,8 @@ Date: 2026-10-27
 
 The api keeps its store in SQLite, in `.data/watchtower.db` of the checkout, through drizzle
 and `better-sqlite3`. SQLite has one writer at a time and no `LISTEN/NOTIFY`. The api finds
-the order of rows and the cursors from `rowid`.
+the order of rows and the cursors from `rowid`. The web app polls the api. Growth of the api
+needs more than one writer, and `LISTEN/NOTIFY` in place of the polling.
 
 Each checkout runs its own compose stack: the primary checkout and each worktree. A worktree
 starts with an empty store. The primary checkout holds the live data.
@@ -18,8 +19,9 @@ The store is Postgres, major 18.
 
 - The api is the only long-running process that connects to the store.
   [ADR 0004](0004-watch-tower-owns-the-agent-message-store-and-api.md) stays. The other
-  clients are a one-time maintenance script, such as the SQLite copy of WT-406, and read-only
-  `psql` queries in the container for proof and debug.
+  clients are:
+  - a one-time maintenance script, such as the SQLite copy of WT-406;
+  - read-only `psql` queries in the Postgres container, for proof and debug.
 - Each stack runs its own Postgres container: the primary checkout and each worktree. The
   data of the container is in `.data/pg` of the checkout. A removed worktree removes its
   database.
@@ -30,8 +32,8 @@ The store is Postgres, major 18.
 - The api tests use PGlite in the test process. They need no container.
 - One Postgres baseline migration replaces the SQLite migrations. The migration history before
   the baseline is not kept.
-- An identity column gives the order of rows, in place of `rowid`.
-- Timestamps stay ISO text in the port. A change to `timestamptz` is separate work.
+- An identity column gives the order of rows and the cursors, in place of `rowid`.
+- Timestamps stay ISO text in Postgres. A change to `timestamptz` is separate work.
 - The api opens a pool of one connection, so transactions run one at a time, as on SQLite. A
   larger pool or a second api process needs safe concurrent transactions first. That is
   separate work.
@@ -55,10 +57,12 @@ Rejected:
 - A move to another Postgres major changes the image and the PGlite version together. The new
   major starts an empty cluster in `.data/pg`, so the data of the primary checkout needs a dump
   and a restore.
+- A query inside a transaction uses the transaction, not `db`. On a pool of one, a query on
+  `db` inside a transaction waits forever.
 - `LISTEN/NOTIFY` and a second api process become possible. Each is separate work.
 
 ## Related
 
 - ADRs: [0004](0004-watch-tower-owns-the-agent-message-store-and-api.md).
-- Issues: WT-160 (epic), WT-404 (the Postgres service), WT-405 (the port of the api),
-  WT-406 (the copy of the SQLite data).
+- Issues: WT-160 (epic), WT-404 (the Postgres service), WT-405 (the api on Postgres),
+  WT-406 (the copy of the SQLite data), WT-417 (the `psql` queries of the proof skill).
