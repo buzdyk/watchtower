@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Question, Run, Sighting, Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { useOpenQuestions } from "../openQuestions.tsx";
 import { DiskHold } from "../components/DiskHold.tsx";
 import { NotifyButton } from "../questionAlerts.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
@@ -9,6 +10,7 @@ import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { formatDate, formatRelative } from "../time.ts";
 import { REFRESH_MS, useNow, usePolling } from "../usePolling.ts";
+import { QuestionCard } from "./QuestionCard.tsx";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
 
 // One thing that happened in a watch, built from the runs, the questions and the watches.
@@ -149,11 +151,12 @@ function LastSync() {
 // An open question with the watch of its run. The chat of the run is on the watch page.
 type OpenQuestion = { question: Question; watchId: string | null };
 
-// The open questions, newest first. The user answers each one in the chat of its watch, so the page
-// shows no answer form. The runs give the watch of each question, for the link to its chat. An
-// answered question leaves the page on the next load.
+// The open questions, newest first. The user answers each one in its card, or in the chat of its
+// watch. The runs give the watch of each question, for the link to its chat. A question answered in
+// the chat leaves the page on the next load.
 export function QuestionsPage() {
   const client = useClient();
+  const shared = useOpenQuestions();
   const state = usePolling(async (): Promise<OpenQuestion[]> => {
     const [runs, questions] = await Promise.all([client.runs.list(), client.questions.list({ status: "open" })]);
     const watchFor = new Map(runs.map((r) => [r.id, r.watchId] as const));
@@ -161,6 +164,13 @@ export function QuestionsPage() {
       .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((question) => ({ question, watchId: watchFor.get(question.runId) ?? null }));
   }, REFRESH_MS);
+  const { focus, leave } = useFocusAfterLeave(state.data, (q) => q.question.id);
+  // An answered question leaves the page at once. So does a 409: the question is already answered.
+  const gone = (question: Question, card: HTMLElement | null) => {
+    leave(question.id, card);
+    state.update((list) => list.filter((q) => q.question.id !== question.id));
+    shared.update((list) => list.filter((q) => q.id !== question.id));
+  };
   return (
     <PageBody
       title="Questions"
@@ -179,30 +189,19 @@ export function QuestionsPage() {
         <ul className="stack">
           {list.map(({ question, watchId }) => (
             <li key={question.id}>
-              <QuestionLine question={question} watchId={watchId} />
+              <QuestionCard
+                question={question}
+                withTime
+                onAnswered={gone}
+                onGone={gone}
+                focus={focus?.target === question.id ? focus : null}
+                links={watchId && <Link to={`/watches/${encodeURIComponent(watchId)}`}>Open the chat</Link>}
+              />
             </li>
           ))}
         </ul>
       )}
     </PageBody>
-  );
-}
-
-// A question without a watch has no chat, so the card gives it no link.
-function QuestionLine({ question, watchId }: OpenQuestion) {
-  return (
-    <article className="card" aria-label={question.question}>
-      <p className="card-meta">
-        <IssueLink issue={question.issue} withTitle />
-        <time dateTime={question.createdAt}>{formatDate(question.createdAt)}</time>
-      </p>
-      <h2 className="card-title">{question.question}</h2>
-      {watchId && (
-        <p className="run-links">
-          <Link to={`/watches/${encodeURIComponent(watchId)}`}>Answer in the chat</Link>
-        </p>
-      )}
-    </article>
   );
 }
 

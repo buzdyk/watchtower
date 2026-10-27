@@ -1,22 +1,37 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiRequestError, type AnswerQuestion, type Question } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
+import { formatDate } from "../time.ts";
+import type { Focus } from "./SightingCard.tsx";
 
 type Choice = { kind: "option"; key: string } | { kind: "text" } | null;
 
+// The card gives its element with the answer and with a 409, so that the page knows if the focus
+// is in the card.
 type Props = {
   question: Question;
-  onAnswered: (answered: Question) => void;
+  onAnswered: (answered: Question, card: HTMLElement | null) => void;
   // A 409 from the answer: the question is already answered.
-  onGone: (question: Question) => void;
+  onGone: (question: Question, card: HTMLElement | null) => void;
   headingLevel?: 2 | 3;
+  // The card also shows the time.
+  withTime?: boolean;
+  // A request to move the focus to the card. With this prop, the card can get the focus.
+  focus?: Focus | null;
+  // Links at the bottom of the card.
+  links?: ReactNode;
 };
 
-export function QuestionCard({ question, onAnswered, onGone, headingLevel = 2 }: Props) {
+export function QuestionCard({ question, onAnswered, onGone, headingLevel = 2, withTime = false, focus, links }: Props) {
   const Heading = `h${headingLevel}` as const;
   const client = useClient();
   const id = useId();
+  const ref = useRef<HTMLElement>(null);
+  // The focus comes here after an answer on the card next to it.
+  useEffect(() => {
+    if (focus) ref.current?.focus();
+  }, [focus]);
   const [choice, setChoice] = useState<Choice>(null);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -30,10 +45,10 @@ export function QuestionCard({ question, onAnswered, onGone, headingLevel = 2 }:
     setSending(true);
     setError(null);
     try {
-      onAnswered(await client.questions.answer(question.id, answer));
+      onAnswered(await client.questions.answer(question.id, answer), ref.current);
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 409) {
-        onGone(question);
+        onGone(question, ref.current);
         return;
       }
       setError(err instanceof Error ? err.message : String(err));
@@ -42,9 +57,10 @@ export function QuestionCard({ question, onAnswered, onGone, headingLevel = 2 }:
   };
 
   return (
-    <article className="card" aria-labelledby={`${id}-q`}>
+    <article ref={ref} className="card" aria-labelledby={`${id}-q`} tabIndex={focus === undefined ? undefined : -1}>
       <p className="card-meta">
         <IssueLink issue={question.issue} withTitle />
+        {withTime && <time dateTime={question.createdAt}>{formatDate(question.createdAt)}</time>}
       </p>
       <Heading id={`${id}-q`} className="card-title">
         {question.question}
@@ -110,6 +126,7 @@ export function QuestionCard({ question, onAnswered, onGone, headingLevel = 2 }:
           </button>
         </div>
       </form>
+      {links && <p className="run-links">{links}</p>}
     </article>
   );
 }
