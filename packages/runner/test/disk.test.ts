@@ -493,7 +493,7 @@ describe("the disks of the runner", () => {
     expect(fake.drafts.published).toHaveBeenCalledExactlyOnceWith("WT-12", { runId: "run1", wakeupId: "w9" });
   });
 
-  it("still settles fs calls and publishes after 3 checks with a hung disk, and holds on the readable disk", async () => {
+  it("still settles fs calls and publishes after 3 checks with a hung disk, and the hung disk holds no run", async () => {
     const hung = hangs();
     const readInChild = vi.fn((path: string) =>
       path === "/var/lib/docker" ? hung.child : answers({ bsize: GIB, blocks: 100, bavail: 30 }).child,
