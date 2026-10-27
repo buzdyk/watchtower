@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { isoFromDriver } from "../src/db/schema.ts";
 import { issueInput, setup } from "./helpers.ts";
 
 // The form of toISOString().
@@ -28,6 +29,26 @@ describe("timestamps", () => {
     expect(issue.blockers).toEqual([{ key: "NS-9", title: null, status: "Done", closedAt: "2026-10-02T00:00:00.000Z" }]);
     // The cursor comes from a max().
     expect(await client.issues.cursor()).toEqual({ at: "2026-10-01T05:43:33.430Z", keys: ["WT-1"] });
+  });
+
+  it("come back as the same ISO string for a year before 100, in a session that is not in UTC", async () => {
+    const { client } = await store();
+    await client.issues.upsert([issueInput({ key: "WT-1", updatedAt: "0050-06-01T00:00:00.000Z" })]);
+    await client.issues.setBlockers([{ issue: "WT-1", blocker: { key: "NS-9", status: "Done", closedAt: "0050-06-02T00:00:00.000Z" } }]);
+    const issue = await client.issues.get("WT-1");
+    expect(issue.updatedAt).toBe("0050-06-01T00:00:00.000Z");
+    expect(issue.blockers[0]!.closedAt).toBe("0050-06-02T00:00:00.000Z");
+  });
+
+  it("read the text form of Postgres, with an offset in hours, minutes or seconds", () => {
+    expect(isoFromDriver("2026-10-27 05:43:33.43+00")).toBe("2026-10-27T05:43:33.430Z");
+    expect(isoFromDriver("2026-10-27 11:13:33.123456+05:30")).toBe("2026-10-27T05:43:33.123Z");
+    expect(isoFromDriver("2026-10-26 23:43:33-06")).toBe("2026-10-27T05:43:33.000Z");
+    expect(isoFromDriver("1900-01-01 05:21:10+05:21:10")).toBe("1900-01-01T00:00:00.000Z");
+    expect(isoFromDriver("0050-06-01 00:00:00+00")).toBe("0050-06-01T00:00:00.000Z");
+    expect(isoFromDriver("0001-01-01 00:00:00+00 BC")).toBe(new Date("0000-01-01T00:00:00.000Z").toISOString());
+    expect(isoFromDriver(new Date("2026-10-27T05:43:33.430Z"))).toBe("2026-10-27T05:43:33.430Z");
+    expect(isoFromDriver("2026-10-27T05:43:33.430Z")).toBe("2026-10-27T05:43:33.430Z");
   });
 
   it("are times to Postgres: a column refuses a value that is not a time", async () => {
