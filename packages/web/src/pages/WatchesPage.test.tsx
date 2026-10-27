@@ -868,3 +868,59 @@ describe("done list", () => {
     expect(await screen.findByText("Could not load: HTTP 500")).toBeInTheDocument();
   });
 });
+
+describe("bulk actions", () => {
+  const scoping = () => [
+    inProgressWatch({ id: "w1", issue: "WT-1", latestRun: run({ kind: "scoping" }) }),
+    inProgressWatch({ id: "w2", issue: "WT-2", latestRun: run({ kind: "scoping" }) }),
+    inProgressWatch({ id: "w3", issue: "WT-3", latestRun: run({ kind: "scoping" }) }),
+  ];
+
+  it("shows the actions only when a watch is selected", async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient({ inProgress: async () => scoping() }), "/watches/scoping");
+    await user.click(await screen.findByRole("checkbox", { name: "Select WT-2" }));
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start dev" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Mark done" })).toBeEnabled();
+    await user.click(screen.getByRole("checkbox", { name: "Select WT-2" }));
+    expect(screen.queryByRole("button", { name: "Start dev" })).not.toBeInTheDocument();
+  });
+
+  it("starts dev on all selected watches, drops them from the page, and keeps a failed one selected", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ inProgress: async () => scoping() });
+    client.watches.startRun.mockImplementation(async (id) => {
+      if (id === "w2") throw new ApiRequestError(409, { error: "issue WT-2 has not passed scoping: it is Scoping, not Todo" });
+      return run({ id: `r-${id}`, watchId: id, kind: "implementation" });
+    });
+    renderApp(client, "/watches/scoping");
+    await user.click(await screen.findByRole("checkbox", { name: "Select all" }));
+    expect(screen.getByText("3 selected")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Start dev" }));
+
+    for (const id of ["w1", "w2", "w3"]) {
+      expect(client.watches.startRun).toHaveBeenCalledWith(id, { kind: "implementation", prompt: "" });
+    }
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Started dev on 2 watches.");
+    expect(alert).toHaveTextContent("Failed: WT-2: issue WT-2 has not passed scoping");
+    expect(cardLabels(screen.getAllByRole("article"))).toEqual(["WT-2 watch"]);
+    expect(screen.getByRole("checkbox", { name: "Select WT-2" })).toBeChecked();
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+  });
+
+  it("offers Mark done and no Start dev outside Scoping", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      inProgress: async () => [inProgressWatch({ id: "w5", issue: "WT-5", latestRun: run({ kind: "implementation" }) })],
+      doneWatch: async (id) => watch({ id, issue: "WT-5", doneAt: "2026-10-26T12:00:00.000Z" }),
+    });
+    renderApp(client, "/watches/dev");
+    await user.click(await screen.findByRole("checkbox", { name: "Select WT-5" }));
+    expect(screen.queryByRole("button", { name: "Start dev" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Mark done" }));
+    expect(client.watches.done).toHaveBeenCalledWith("w5");
+    expect(await screen.findByRole("status")).toHaveTextContent("Marked done 1 watch.");
+  });
+});

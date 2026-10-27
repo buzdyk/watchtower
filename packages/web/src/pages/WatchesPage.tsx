@@ -44,24 +44,158 @@ export function StagePage({ stage }: { stage: Stage }) {
     async (): Promise<InProgressWatch[]> => (await client.inProgress.list()).filter((w) => stageOf(w) === stage),
     REFRESH_MS,
   );
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  // The result of the last bulk action. It stays when the action moved the last watch from the page.
+  const [result, setResult] = useState<BulkResult | null>(null);
   const { title, empty } = STAGES[stage];
   return (
     <PageBody
       title={title}
       state={state}
       empty={empty}
-      intro={stage === "scoping" || stage === "chats" ? <CheckoutLine /> : undefined}
+      intro={
+        <>
+          {(stage === "scoping" || stage === "chats") && <CheckoutLine />}
+          {result && <BulkMessage result={result} />}
+        </>
+      }
     >
-      {(rows) => (
-        <ul className="stack">
-          {rows.map((w) => (
-            <li key={w.id}>
-              <InProgressCard watch={w} />
-            </li>
+      {(rows) => {
+        // A watch that left the page leaves the selection.
+        const picked = rows.filter((w) => selected.has(w.id));
+        const toggle = (id: string, on: boolean) =>
+          setSelected((prev) => {
+            const next = new Set(prev);
+            if (on) next.add(id);
+            else next.delete(id);
+            return next;
+          });
+        return (
+          <>
+            <BulkBar
+              stage={stage}
+              rows={rows}
+              picked={picked}
+              onResult={setResult}
+              onSelect={(ids) => setSelected(new Set(ids))}
+              onDone={(ids) => state.update((list) => list.filter((w) => !ids.has(w.id)))}
+            />
+            <ul className="stack">
+              {rows.map((w) => (
+                <li key={w.id} className="selectable">
+                  <input
+                    type="checkbox"
+                    className="select-box"
+                    aria-label={`Select ${w.issue ?? titleOf(w)}`}
+                    checked={selected.has(w.id)}
+                    onChange={(e) => toggle(w.id, e.target.checked)}
+                  />
+                  <InProgressCard watch={w} />
+                </li>
+              ))}
+            </ul>
+          </>
+        );
+      }}
+    </PageBody>
+  );
+}
+
+type BulkResult = { ok: string; failed: string[] };
+
+type BulkAction = { key: string; label: string; verb: string; run: (id: string) => Promise<unknown> };
+
+// The select-all box and the actions for the selected watches. An action runs on each watch in turn. The
+// watches that it fails on stay selected, with the reasons.
+function BulkBar({
+  stage,
+  rows,
+  picked,
+  onResult,
+  onSelect,
+  onDone,
+}: {
+  stage: Stage;
+  rows: InProgressWatch[];
+  picked: InProgressWatch[];
+  onResult: (result: BulkResult | null) => void;
+  onSelect: (ids: string[]) => void;
+  // The watches that the action moved from the page.
+  onDone: (ids: ReadonlySet<string>) => void;
+}) {
+  const client = useClient();
+  const [busy, setBusy] = useState<string | null>(null);
+  const actions: BulkAction[] = [
+    ...(stage === "scoping"
+      ? [
+          {
+            key: "dev",
+            label: "Start dev",
+            verb: "Started dev on",
+            run: (id: string) => client.watches.startRun(id, { kind: "implementation", prompt: "" }),
+          },
+        ]
+      : []),
+    { key: "done", label: "Mark done", verb: "Marked done", run: (id: string) => client.watches.done(id) },
+  ];
+  const all = picked.length === rows.length;
+  const apply = async (action: BulkAction) => {
+    setBusy(action.key);
+    onResult(null);
+    const done = new Set<string>();
+    const failed: string[] = [];
+    for (const w of picked) {
+      try {
+        await action.run(w.id);
+        done.add(w.id);
+      } catch (err) {
+        failed.push(`${w.issue ?? titleOf(w)}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    onDone(done);
+    onSelect(picked.filter((w) => !done.has(w.id)).map((w) => w.id));
+    onResult({ ok: `${action.verb} ${plural(done.size, "watch", "watches")}.`, failed });
+    setBusy(null);
+  };
+  return (
+    <div className="bulk">
+      <div className="bulk-bar">
+        <label className="bulk-all">
+          <input
+            type="checkbox"
+            className="select-box"
+            checked={all}
+            ref={(el) => {
+              if (el) el.indeterminate = picked.length > 0 && !all;
+            }}
+            onChange={() => onSelect(all ? [] : rows.map((w) => w.id))}
+          />
+          {picked.length > 0 ? `${picked.length} selected` : "Select all"}
+        </label>
+        {picked.length > 0 &&
+          actions.map((a) => (
+            <button key={a.key} type="button" className="secondary" disabled={busy !== null} onClick={() => apply(a)}>
+              {busy === a.key ? "Working…" : a.label}
+            </button>
+          ))}
+      </div>
+    </div>
+  );
+}
+
+function BulkMessage({ result }: { result: BulkResult }) {
+  const failed = result.failed.length > 0;
+  return (
+    <div className={`bulk-result ${failed ? "state-error" : "state"}`} role={failed ? "alert" : "status"}>
+      <p>{result.ok}</p>
+      {failed && (
+        <ul>
+          {result.failed.map((f) => (
+            <li key={f}>Failed: {f}</li>
           ))}
         </ul>
       )}
-    </PageBody>
+    </div>
   );
 }
 
