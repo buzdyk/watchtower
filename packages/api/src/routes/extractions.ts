@@ -1,10 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { Hono } from "hono";
-import { FailExtraction, FileExtraction, LinkExtraction, RecordExtraction, type Extraction } from "@watchtower/contract";
+import {
+  FailExtraction,
+  FileExtraction,
+  FixedExtraction,
+  LinkExtraction,
+  RecordExtraction,
+  type Extraction,
+} from "@watchtower/contract";
 import { type Db, first, type Store } from "../db/index.ts";
 import { extractions, fields, type Row, sightings, wakeups } from "../db/schema.ts";
 import { conflict, notFound, now, readBody } from "../http.ts";
+import { addUserMessage, latestRun } from "./messages.ts";
 import { requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
 import { requireNotDone, requireWatch } from "./watches.ts";
@@ -37,7 +45,7 @@ async function requireExtraction(store: Store, id: string): Promise<Extraction> 
   return toExtraction(store, row);
 }
 
-// Throws 409 when the extraction is filed, dropped or waits for the runner to file it.
+// Throws 409 when the extraction is not unfiled, or waits for the runner to file it.
 function requireUnfiled(extraction: Extraction) {
   if (extraction.status !== "unfiled") throw conflict(`extraction is already ${extraction.status}`);
   if (extraction.filing) throw conflict("extraction is already being filed");
@@ -57,6 +65,16 @@ async function dismissFiled(store: Store, extraction: Extraction, issue: string)
     .insert(sightings)
     .values({ id: randomUUID(), issue, status: "dismissed", message, watchId: null, createdAt: at, decidedAt: at })
     .onConflictDoNothing({ target: sightings.issue });
+}
+
+// The user message of Fix here. The agent of the latest run reads it in its worktree.
+export function fixHereMessage(extraction: Pick<Extraction, "id" | "title" | "body">): string {
+  return [
+    `Fix the extraction "${extraction.title}" here (extraction ID: ${extraction.id}).`,
+    ...(extraction.body.trim() ? ["", extraction.body.trim()] : []),
+    "",
+    "Fix it on this branch, in this PR. Commit the fix and push it. Then call fix_extraction with the extraction ID and the full sha of the pushed commit.",
+  ].join("\n");
 }
 
 // The extractions of the watch, oldest first.
@@ -124,6 +142,61 @@ export function extractionRoutes(db: Db) {
         const [row] = await tx
           .update(extractions)
           .set({ status: "dropped", error: null })
+          .where(eq(extractions.id, extraction.id))
+          .returning(fields(extractions));
+        return toExtraction(tx, row!);
+      });
+      return c.json(row satisfies Extraction);
+    })
+    // The latest run of the watch fixes the extraction in its worktree: a user message to the watch resumes
+    // it through a chat-reply wakeup. No new run starts, so a watch whose latest run has no worktree gets 409.
+    .post("/:id/fix-here", async (c) => {
+      const row = await db.transaction(async (tx) => {
+        const extraction = await requireExtraction(tx, c.req.param("id"));
+        requireUnfiled(extraction);
+        requireNotDone(await requireWatch(tx, extraction.watchId));
+        if (!(await latestRun(tx, extraction.watchId))?.worktree) throw conflict("the latest run of the watch has no worktree");
+        const [row] = await tx
+          .update(extractions)
+          .set({ status: "fixing", error: null })
+          .where(eq(extractions.id, extraction.id))
+          .returning(fields(extractions));
+        await addUserMessage(tx, extraction.watchId, fixHereMessage(row!));
+        return toExtraction(tx, row!);
+      });
+      return c.json(row satisfies Extraction);
+    })
+    // Back to unfiled: the fix did not come, so the fixing extraction is unfiled again. File, Drop and Fix
+    // here then work again, and a late fix_extraction gets 409. 409 for each status other than fixing, also
+    // for a repeat call. 409 on a done watch: a done watch has no unfiled extraction. The user reopens it first.
+    .post("/:id/unfix", async (c) => {
+      const row = await db.transaction(async (tx) => {
+        const extraction = await requireExtraction(tx, c.req.param("id"));
+        if (extraction.status !== "fixing") throw conflict(`extraction is ${extraction.status}, not fixing`);
+        requireNotDone(await requireWatch(tx, extraction.watchId));
+        const [row] = await tx
+          .update(extractions)
+          .set({ status: "unfiled", error: null })
+          .where(eq(extractions.id, extraction.id))
+          .returning(fields(extractions));
+        return toExtraction(tx, row!);
+      });
+      return c.json(row satisfies Extraction);
+    })
+    // The agent pushed the fix: fix_extraction of a run of the watch of the extraction. A repeat call with
+    // the same sha gets the extraction as it is.
+    .post("/:id/fixed", async (c) => {
+      const { runId, sha } = await readBody(c, FixedExtraction);
+      const row = await db.transaction(async (tx) => {
+        const extraction = await requireExtraction(tx, c.req.param("id"));
+        const run = await requireRun(tx, runId);
+        if (run.watchId !== extraction.watchId) throw conflict("the run is not a run of the watch of the extraction");
+        if (extraction.status === "fixed" && extraction.sha === sha) return extraction;
+        if (extraction.status === "fixed") throw conflict(`extraction is already fixed in ${extraction.sha}`);
+        if (extraction.status !== "fixing") throw conflict(`extraction is ${extraction.status}, not fixing`);
+        const [row] = await tx
+          .update(extractions)
+          .set({ status: "fixed", sha })
           .where(eq(extractions.id, extraction.id))
           .returning(fields(extractions));
         return toExtraction(tx, row!);

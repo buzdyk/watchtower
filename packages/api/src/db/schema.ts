@@ -333,6 +333,8 @@ export const extractions = pgTable(
     issue: text("issue"),
     // Why the last filing failed for good.
     error: text("error"),
+    // The commit of a fixed extraction.
+    sha: text("sha"),
     // The agent tool call that made the row.
     toolCallId: text("tool_call_id"),
     createdAt: text("created_at").notNull(),

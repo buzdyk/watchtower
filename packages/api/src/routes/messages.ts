@@ -47,10 +47,10 @@ function toMessage(row: Row<typeof messages>): Message {
 }
 
 // The latest run of the watch.
-function latestRun(store: Store, watchId: string) {
+export function latestRun(store: Store, watchId: string) {
   return first(
     store
-      .select({ id: runs.id, status: runs.status, sdkSessionId: runs.sdkSessionId })
+      .select({ id: runs.id, status: runs.status, sdkSessionId: runs.sdkSessionId, worktree: runs.worktree })
       .from(runs)
       .where(eq(runs.watchId, watchId))
       .orderBy(desc(runs.createdAt), desc(runs.seq))

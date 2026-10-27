@@ -8,18 +8,24 @@ export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status 
 
 type ListProps = {
   extractions: Extraction[];
+  // True when the latest run of the watch has a worktree: an unfiled extraction then also has "Fix here".
+  fixable: boolean;
+  // True when the watch has loaded and is not done: a fixing extraction then has "Back to unfiled".
+  open: boolean;
   onChange: (extraction: Extraction) => void;
 };
 
-// The extractions of a watch, oldest first. An unfiled one has "File" and "Drop", but not while
-// the runner files it. When a filing failed for good, the card shows the error with "File" and "Drop".
-export function ExtractionList({ extractions, onChange }: ListProps) {
+// The extractions of a watch, oldest first. An unfiled one has "File" and "Drop", and also "Fix here"
+// when it is fixable. It has no action while the runner files it. When a filing failed for good, the
+// card shows the error with the actions. A fixing one in an open watch has "Back to unfiled" for a fix
+// that does not come. A fixed one has no action and shows the short sha of its commit.
+export function ExtractionList({ extractions, fixable, open, onChange }: ListProps) {
   if (extractions.length === 0) return <p className="state">No extractions yet.</p>;
   return (
     <ol className="stack" aria-label="Extractions">
       {extractions.map((e) => (
         <li key={e.id}>
-          <ExtractionCard extraction={e} onChange={onChange} />
+          <ExtractionCard extraction={e} fixable={fixable} open={open} onChange={onChange} />
         </li>
       ))}
     </ol>
@@ -28,18 +34,20 @@ export function ExtractionList({ extractions, onChange }: ListProps) {
 
 type CardProps = {
   extraction: Extraction;
+  fixable: boolean;
+  open: boolean;
   onChange: (extraction: Extraction) => void;
 };
 
-function ExtractionCard({ extraction: e, onChange }: CardProps) {
+function ExtractionCard({ extraction: e, fixable, open, onChange }: CardProps) {
   const client = useClient();
   const id = useId();
   const [editing, setEditing] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The new state after File or Drop. The status element announces it.
+  // The new state after File, Drop, Fix here or Back to unfiled. The status element announces it.
   const [announcement, setAnnouncement] = useState("");
-  // After File or Drop, the button goes away. The heading gets the focus.
+  // After File, Drop, Fix here or Back to unfiled, the button goes away. The heading gets the focus.
   const heading = useRef<HTMLHeadingElement>(null);
   // After Cancel, the form goes away. The File button gets the focus again.
   const focusFile = useRef(false);
@@ -83,6 +91,7 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
         <span className={`badge badge-${status}`}>{status}</span>
         <span>{e.team}</span>
         {e.issue && <IssueLink issue={e.issue} withTitle cardTitle={e.title} />}
+        {e.status === "fixed" && e.sha && <code title={e.sha}>{e.sha.slice(0, 7)}</code>}
         <time dateTime={e.createdAt}>{formatDate(e.createdAt)}</time>
       </p>
       <h2 id={`${id}-title`} ref={heading} className="card-title" tabIndex={-1}>
@@ -110,6 +119,16 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
               <button type="button" className="secondary" disabled={sending} onClick={() => send(() => client.extractions.drop(e.id))}>
                 Drop
               </button>
+              {fixable && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={sending}
+                  onClick={() => send(() => client.extractions.fixHere(e.id))}
+                >
+                  Fix here
+                </button>
+              )}
               <button
                 type="button"
                 className="primary"
@@ -123,6 +142,13 @@ function ExtractionCard({ extraction: e, onChange }: CardProps) {
                 }}
               >
                 File
+              </button>
+            </div>
+          )}
+          {e.status === "fixing" && open && (
+            <div className="actions">
+              <button type="button" className="secondary" disabled={sending} onClick={() => send(() => client.extractions.unfix(e.id))}>
+                Back to unfiled
               </button>
             </div>
           )}

@@ -762,6 +762,35 @@ describe("wakeups", () => {
     expect(fake.runs.update).toHaveBeenCalledTimes(2);
   });
 
+  it("resumes the latest run in its worktree on the message of Fix here, and fix_extraction marks the extraction fixed", async () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    // The runner catches an error in the SDK stream, so the test reads the tool result after the run.
+    let fixed: unknown;
+    const { fake, runner, calls } = setup(async function* ({ call }) {
+      yield init("sdk-1");
+      fixed = await call("fix_extraction", { extractionId: "e1", sha });
+      yield result();
+    });
+    // The latest run of the watch: a done implementation run with its worktree and branch.
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "done", branch: "greg/wt-12-store-the-runs", worktree: "/wt/WT-12" }),
+    );
+    const text = 'Fix the extraction "Retry the Linear sync" here (extraction ID: e1).';
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", author: "user", runId: null, text })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.cwd).toBe("/wt/WT-12");
+    expect(calls[0]!.options.resume).toBe("sdk-1");
+    expect(calls[0]!.prompt).toContain(text);
+    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__fix_extraction");
+    expect(fake.extractions.fixed).toHaveBeenCalledWith("e1", { runId: "run1", sha });
+    expect(fixed).toBeDefined();
+    expect(fixed).not.toHaveProperty("isError", true);
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+  });
+
   it("gives a chat message to the agent when the turn ends", async () => {
     const gate = deferred();
     let turns = 0;

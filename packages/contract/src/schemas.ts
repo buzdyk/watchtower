@@ -740,8 +740,10 @@ export const DoneQuery = z.object({ limit: z.coerce.number().int().min(1).max(DO
 
 // --- Extractions ----------------------------------------------------------
 
-// Work without a ticket that an agent found during a run. The user files it to Linear or drops it.
-export const ExtractionStatus = z.enum(["unfiled", "filed", "dropped"]);
+// Work without a ticket that an agent found during a run. The user files it to Linear, drops it, or fixes it here.
+// Fixing: the agent of the latest run fixes it on the branch of the watch. Fixed: the agent pushed the fix.
+// When the fix does not come, the user sets a fixing extraction back to unfiled.
+export const ExtractionStatus = z.enum(["unfiled", "filed", "dropped", "fixing", "fixed"]);
 
 export const Extraction = z.object({
   id: Id,
@@ -758,8 +760,11 @@ export const Extraction = z.object({
   // The API gets it from the file-extraction wakeups. The status stays "unfiled".
   filing: z.boolean(),
   // Why the last filing failed for good. The extraction is then unfiled and not filing, so the user can
-  // file it again or drop it. Null when no filing failed, or after File, Drop or the link.
+  // file it again or drop it. Null when no filing failed, or after File, Drop, Fix here, Back to unfiled
+  // or the link.
   error: z.string().nullable(),
+  // The commit of a fixed extraction. Null for the other statuses.
+  sha: Sha.nullable(),
 });
 
 // The API finds the watch from the run.
@@ -787,6 +792,10 @@ export const LinkExtraction = z.object({ issue: IssueKey });
 // The runner stopped the filing: the error does not go away, or the filing failed for too long.
 // wakeupId: the file-extraction wakeup of the filing that failed.
 export const FailExtraction = z.object({ wakeupId: Id, error: z.string().trim().min(1) });
+
+// The agent pushed the fix of a fixing extraction. runId: the run of the agent, a run of the watch of
+// the extraction. sha: the pushed commit of the fix.
+export const FixedExtraction = z.object({ runId: Id, sha: Sha });
 
 // --- Sighting hints ----------------------------------------------------------
 
@@ -1092,6 +1101,7 @@ export type RecordExtraction = z.input<typeof RecordExtraction>;
 export type FileExtraction = z.input<typeof FileExtraction>;
 export type LinkExtraction = z.input<typeof LinkExtraction>;
 export type FailExtraction = z.input<typeof FailExtraction>;
+export type FixedExtraction = z.input<typeof FixedExtraction>;
 export type SuggestIssues = z.input<typeof SuggestIssues>;
 export type Suggestion = z.infer<typeof Suggestion>;
 export type SuggestionItem = Suggestion["items"][number];
