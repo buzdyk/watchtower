@@ -455,7 +455,8 @@ describe("start popup", () => {
     await user.click(v.getByRole("button", { name: "Menu" }));
     await user.click(within(v.getByRole("navigation", { name: "Menu" })).getByRole("button", { name: "Start a watch" }));
     // An Escape that the popup does not get closes the menu. The popup must not stay open in the hidden menu.
-    fireEvent.keyDown(document.body, { key: "Escape" });
+    // The Escape goes to the Menu button of this page, so a late test finds no button and sends no Escape.
+    fireEvent.keyDown(v.getByRole("button", { name: "Menu" }), { key: "Escape" });
     expect(v.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
     expect(v.queryByRole("dialog", { hidden: true })).not.toBeInTheDocument();
     await user.click(v.getByRole("button", { name: "Menu" }));
