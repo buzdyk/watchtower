@@ -410,6 +410,15 @@ else
     '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of ff-partial to origin/ff-partial failed ("*"d/new.txt"* ]] && [ "$(git -C "$wp" rev-parse HEAD)" = "$partial_tip" ] && [ -z "$(git -C "$wp" status --porcelain)" ] && [ ! -e "$wp/a.txt" ] && [ ! -e "$wp/e" ] && [ ! -e "$wp/sub" ] && [ -d "$wp/d" ]'
   chmod u+w "$wp/d"
 fi
+# A fast-forward that succeeds and has output from git: a post-merge hook prints a marker. The
+# script shows the output, with no warning.
+behind_branch ff-hook
+mkdir -p "$tmp/hooks-pm"
+printf '#!/bin/sh\necho post-merge-marker\n' >"$tmp/hooks-pm/post-merge"
+chmod +x "$tmp/hooks-pm/post-merge"
+out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$tmp/hooks-pm" mw NAME=ff-hook 2>&1); rc=$?
+check "a fast-forward with output from git: exit 0, the output is there, no warning" \
+  '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/ff-hook" rev-parse HEAD)" = "$(git -C "$repo" rev-parse origin/ff-hook)" ] && [[ $out == *post-merge-marker* ]] && [[ $out == *fast-forwarded* ]] && [[ $out != *WARN* ]]'
 
 git -C "$repo" branch keep main
 out=$(PATH="$tmp/bin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=keep 2>&1); rc=$?
