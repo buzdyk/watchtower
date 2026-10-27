@@ -22,33 +22,38 @@ The store is Postgres, major 18.
 - Each stack runs its own Postgres container: the primary checkout and each worktree. The
   data of the container is in `.data/pg` of the checkout. A removed worktree removes its
   database.
-- The container has no host port. Only the compose network reaches it.
-- The image is `postgres:18-alpine`. Major 18 is the major of PGlite 0.5.12 (PostgreSQL 18.6),
-  so the tests and the stack run the same SQL.
+- The container publishes no host port. The api reaches it on the compose network.
+- The image is `postgres` alpine, major 18, pinned to a minor in `compose.yaml`. PGlite of the
+  api tests is also PostgreSQL 18, so the tests and the stack run the same SQL.
 - The driver is `pg` (node-postgres), through drizzle.
 - The api tests use PGlite in the test process. They need no container.
 - One Postgres baseline migration replaces the SQLite migrations. The migration history before
   the baseline is not kept.
 - An identity column gives the order of rows, in place of `rowid`.
 - Timestamps stay ISO text in the port. A change to `timestamptz` is separate work.
+- The api opens a pool of one connection, so transactions run one at a time, as on SQLite. A
+  larger pool or a second api process needs safe concurrent transactions first. That is
+  separate work.
 
 Rejected:
 
 - SQLite with more care: it has one writer and no `LISTEN/NOTIFY`.
 - One shared Postgres for all stacks: a worktree must not touch the data of the primary
   checkout.
-- `postgres` (postgres.js) as the driver: it has no feature that the api needs and `pg` does not
-  have, and `pg` has the wider use with drizzle.
+- `postgres` (postgres.js) as the driver: the api needs no feature that only postgres.js has.
+  `pg` is the more common driver with drizzle.
 
 ## Consequences
 
-- `make up` starts a Postgres container in each stack. The api starts after its healthcheck.
-- A process outside the compose network, such as `pnpm dev:api` in the devcontainer, cannot
-  reach the store.
+- `make up` starts a Postgres container in each stack. The api starts after the healthcheck
+  of the container passes.
+- `localhost:5432` does not reach the store. `pnpm dev:api` in the devcontainer has no
+  `DATABASE_URL` for it.
 - The live SQLite data of the primary checkout needs a one-time copy into Postgres at the
   cutover (WT-406). Worktrees start empty.
-- A move to another Postgres major changes the image, the data path in the container and the
-  PGlite version together.
+- A move to another Postgres major changes the image and the PGlite version together. The new
+  major starts an empty cluster in `.data/pg`, so the data of the primary checkout needs a dump
+  and a restore.
 - `LISTEN/NOTIFY` and a second api process become possible. Each is separate work.
 
 ## Related
