@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { Hono } from "hono";
-import { AckWakeup, type Wakeup, type WakeupReason } from "@watchtower/contract";
+import { AckWakeup, type FileThen, type Wakeup, type WakeupReason } from "@watchtower/contract";
 import { type Db, first, type Store } from "../db/index.ts";
 import { fields, wakeups } from "../db/schema.ts";
 import { notFound, now, parseJson, validate } from "../http.ts";
@@ -12,11 +12,16 @@ const columns = {
   runId: wakeups.runId,
   reason: wakeups.reason,
   refId: wakeups.refId,
+  then: wakeups.then,
   createdAt: wakeups.createdAt,
 };
 
-export async function addWakeup(store: Store, wakeup: { reason: WakeupReason; runId: string; refId: string }) {
-  await store.insert(wakeups).values({ id: randomUUID(), ...wakeup, createdAt: now() });
+// then: only a file-extraction wakeup has it.
+export async function addWakeup(
+  store: Store,
+  wakeup: { reason: WakeupReason; runId: string; refId: string; then?: FileThen | null },
+) {
+  await store.insert(wakeups).values({ id: randomUUID(), then: null, ...wakeup, createdAt: now() });
 }
 
 export function wakeupRoutes(db: Db) {

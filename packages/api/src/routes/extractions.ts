@@ -8,14 +8,15 @@ import {
   LinkExtraction,
   RecordExtraction,
   type Extraction,
+  type FileThen,
 } from "@watchtower/contract";
 import { type Db, first, type Store } from "../db/index.ts";
-import { extractions, fields, type Row, sightings, wakeups } from "../db/schema.ts";
+import { extractions, fields, type Row, runs, sightings, wakeups } from "../db/schema.ts";
 import { conflict, notFound, now, readBody } from "../http.ts";
 import { addUserMessage, latestRun } from "./messages.ts";
-import { requireRun } from "./runs.ts";
+import { active, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
-import { requireNotDone, requireWatch } from "./watches.ts";
+import { requireNotDone, requireWatch, startWatch } from "./watches.ts";
 
 type ExtractionRow = Row<typeof extractions>;
 
@@ -27,6 +28,28 @@ async function pendingFiles(store: Store, ids: string[]): Promise<Set<string>> {
     .from(wakeups)
     .where(and(eq(wakeups.reason, "file-extraction"), inArray(wakeups.refId, ids), isNull(wakeups.ackedAt)));
   return new Set(rows.map((r) => r.refId));
+}
+
+// The start after the filing of the extraction: the then of its file-extraction wakeup that waits for the
+// runner. Null for a plain File, or when no filing waits.
+async function pendingThen(store: Store, id: string): Promise<FileThen | null> {
+  const row = await first(
+    store
+      .select({ then: wakeups.then })
+      .from(wakeups)
+      .where(and(eq(wakeups.reason, "file-extraction"), eq(wakeups.refId, id), isNull(wakeups.ackedAt)))
+      .limit(1),
+  );
+  return row?.then ?? null;
+}
+
+// True when the issue has a queued, running, waiting or interrupted run. A second active run of the issue
+// cannot start.
+async function hasActiveRun(store: Store, issue: string): Promise<boolean> {
+  const row = await first(
+    store.select({ id: runs.id }).from(runs).where(and(eq(runs.issue, issue), inArray(runs.status, active))).limit(1),
+  );
+  return row !== undefined;
 }
 
 // filing: the user filed the extraction and the runner has not linked the Linear issue yet.
@@ -122,15 +145,19 @@ export function extractionRoutes(db: Db) {
     })
     .get("/:id", async (c) => c.json(await requireExtraction(db, c.req.param("id"))))
     // Stores the changes of the user and makes a file-extraction wakeup. No run starts:
-    // the runner creates the Linear issue and links it.
+    // the runner creates the Linear issue and links it. The wakeup keeps then (Scope or Dev), so the
+    // runner picks the Linear status from it, and the link starts the watch. A new filing has a new wakeup,
+    // so a plain File after a failed Scope starts no watch.
     .post("/:id/file", async (c) => {
-      const input = await readBody(c, FileExtraction);
+      const { then, ...input } = await readBody(c, FileExtraction);
       const row = await db.transaction(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         requireUnfiled(extraction);
+        requireNotDone(await requireWatch(tx, extraction.watchId));
         // The new filing clears the error of the last one.
         await tx.update(extractions).set({ ...input, error: null }).where(eq(extractions.id, extraction.id));
-        await addWakeup(tx, { reason: "file-extraction", runId: extraction.runId, refId: extraction.id });
+        const wakeup = { reason: "file-extraction", runId: extraction.runId, refId: extraction.id, then: then ?? null } as const;
+        await addWakeup(tx, wakeup);
         return requireExtraction(tx, extraction.id);
       });
       return c.json(row satisfies Extraction);
@@ -203,25 +230,35 @@ export function extractionRoutes(db: Db) {
       });
       return c.json(row satisfies Extraction);
     })
-    // Links the Linear issue. The extraction is filed, and the issue does not become a sighting.
+    // Links the Linear issue. The extraction is filed, and the issue does not become a sighting. After
+    // Scope or Dev, a new watch on the issue starts in the same transaction, with an empty prompt: the run
+    // reads the issue. A repeat link gets the extraction as it is, and starts no second watch.
     .post("/:id/link", async (c) => {
       const { issue } = await readBody(c, LinkExtraction);
       const row = await db.transaction(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         if (extraction.status === "filed" && extraction.issue === issue) return extraction;
         if (extraction.status !== "unfiled") throw conflict(`extraction is already ${extraction.status}`);
+        const then = await pendingThen(tx, extraction.id);
+        await dismissFiled(tx, extraction, issue);
+        // The Linear issue exists, so the link stores it also when the watch cannot start: the extraction is
+        // then filed with no watch, and the user starts one on the issue.
+        const started =
+          then && !(await hasActiveRun(tx, issue))
+            ? await startWatch(tx, { issue, kind: then === "scope" ? "scoping" : "implementation", prompt: "" })
+            : null;
         const [row] = await tx
           .update(extractions)
-          .set({ status: "filed", issue, error: null })
+          .set({ status: "filed", issue, error: null, startedWatchId: started?.watch.id ?? null })
           .where(eq(extractions.id, extraction.id))
           .returning(fields(extractions));
-        await dismissFiled(tx, extraction, issue);
         return toExtraction(tx, row!);
       });
       return c.json(row satisfies Extraction);
     })
-    // Acks the file-extraction wakeup of the filing and stores the error: the filing ends, and File and
-    // Drop work again. 409 when that wakeup is acked: the filing ended, or a newer filing has its own wakeup.
+    // Acks the file-extraction wakeup of the filing and stores the error: the filing ends, and File, Scope,
+    // Dev and Drop work again. No watch starts. 409 when that wakeup is acked: the filing ended, or a newer
+    // filing has its own wakeup.
     .post("/:id/fail", async (c) => {
       const { wakeupId, error } = await readBody(c, FailExtraction);
       const row = await db.transaction(async (tx) => {
