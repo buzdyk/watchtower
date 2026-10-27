@@ -1,4 +1,5 @@
-# Watch Tower stack: the API and the web app in compose, the runner detached in the devcontainer.
+# Watch Tower stack: the API, the web app, the database and the browser in compose, the runner
+# detached in the devcontainer.
 # make up, make down, make logs, make status, make runner, make worktree.
 # make rebuild and make shell run on the host: they drive the devcontainer of this checkout.
 

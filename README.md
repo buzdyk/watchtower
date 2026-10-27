@@ -47,11 +47,11 @@ The API token is optional. Without `WATCHTOWER_TOKEN`, the API accepts every req
 
 The runner records each tool call of a run, each end of a turn, and the start and end of each subagent. The Activity tab of the watch shows them. A record keeps the tool, a short summary of the input, the result and the duration. The summary of a command is its first line. A URL loses its credentials and its query. The runner masks its secrets in the summary. When the push gate denies a tool call, the record keeps the call with the result Denied. A record also keeps a hash of the input and a hash of the output. It never keeps the contents of a file or the output of a tool. The API shows a record for 30 days, and deletes it when the next record comes in after that. To change the limit, set `WATCHTOWER_ACTIVITY_RETENTION_DAYS` in `.env`, to a number of days up to 36500.
 
-Or compose only (database, api and web). Make `.data/pg` first, else Docker makes it as root and the database cannot start:
+Or compose only (database, api and web). Make `.data/pg` first, else Docker makes it as root and the database cannot start. Give compose your uid and gid: without them, the database runs as 1000:1000 and cannot write to the files of a user with a different uid:
 
 ```sh
 mkdir -p .data/pg
-docker compose up -d --build
+WATCHTOWER_UID=$(id -u) WATCHTOWER_GID=$(id -g) docker compose up -d --build
 ```
 
 Or in the devcontainer:

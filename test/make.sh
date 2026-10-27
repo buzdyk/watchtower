@@ -189,7 +189,6 @@ printf '#!/bin/sh\nif [ -d "%s/pg" ]; then echo "pg dir"; else echo "no pg dir";
 rm -rf "$tmp/pg"
 m COMPOSE="sh $tmp/db-compose" up WORKTREE=1 >/dev/null 2>&1
 check "up makes the pg data dir before compose up" '[ "$(head -n 1 "$tmp/db-calls")" = "pg dir" ]'
-check "the pg data dir belongs to the user of make" '[ "$(stat -c %u:%g "$tmp/pg")" = "$(id -u):$(id -g)" ]'
 check "compose gets the uid and gid of the user of make" '[ "$(tail -n 1 "$tmp/db-calls")" = "user $(id -u):$(id -g)" ]'
 echo keep > "$tmp/pg/PG_VERSION"
 m COMPOSE="sh $tmp/db-compose" up WORKTREE=1 >/dev/null 2>&1
@@ -198,6 +197,8 @@ out=$(make -n status ENV_FILE="$tmp/env" 2>/dev/null)
 check "status lists watchtower-db" '[[ $out == *"-p wt-test ps watchtower-db watchtower-api watchtower-web watchtower-browser"* ]]'
 check "compose.yaml gives watchtower-db no published port" '! sed -n "/^  watchtower-db:/,/^  [a-z]/p" compose.yaml | grep -q "ports:"'
 check "compose.yaml mounts .data/pg on the data path of Postgres 18" 'sed -n "/^  watchtower-db:/,/^  [a-z]/p" compose.yaml | grep -q "image: postgres:18\.[0-9]*-alpine" && grep -q -- "- ./.data/pg:/var/lib/postgresql$" compose.yaml'
+check "compose.yaml runs watchtower-db as WATCHTOWER_UID:WATCHTOWER_GID" 'sed -n "/^  watchtower-db:/,/^  [a-z]/p" compose.yaml | grep -qF "user: \"\${WATCHTOWER_UID:-1000}:\${WATCHTOWER_GID:-1000}\""'
+check "the healthcheck of watchtower-db waits for TCP, not only the unix socket" 'sed -n "/^  watchtower-db:/,/^  [a-z]/p" compose.yaml | grep -qF "\"pg_isready\", \"-h\", \"127.0.0.1\""'
 
 # The network prune of up and the compose down of down, with the stub docker. d runs as a worktree
 # with the project wt-test, and no runner starts.
