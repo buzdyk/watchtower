@@ -796,6 +796,24 @@ describe("watch extractions", () => {
       expect(within(card).getByRole("status")).toHaveTextContent("The extraction is fixing.");
     });
 
+    it("disables Mark done after Fix here, before the next poll: the message of Fix here waits for the agent", async () => {
+      const user = userEvent.setup();
+      let waits = false;
+      fixable(async () => [extraction({ id: "e1" })], {
+        getWatch: async () => ({ ...withRuns(inWorktree), messageWaits: waits }),
+        fixHere: async (id) => {
+          waits = true;
+          return extraction({ id, status: "fixing" });
+        },
+      });
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+      await user.click(await within(card).findByRole("button", { name: "Fix here" }));
+      const markDone = screen.getByRole("button", { name: "Mark done" });
+      await waitFor(() => expect(markDone).toHaveAccessibleDescription("Mark done waits for the reply to the message."));
+      expect(markDone).toBeDisabled();
+    });
+
     it("shows the error when Fix here fails, and keeps the actions", async () => {
       const user = userEvent.setup();
       fixable(async () => [extraction({ id: "e1" })], {

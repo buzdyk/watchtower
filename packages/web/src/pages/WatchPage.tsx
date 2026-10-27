@@ -118,8 +118,16 @@ function WatchChat({ watchId }: { watchId: string }) {
   const gone = (q: Question) => {
     client.questions.get(q.id).then(answered, () => {});
   };
-  const changed = (extraction: Extraction) =>
+  // Fix here writes a user message, so Mark done can wait for the agent. The watch tells if it does, as
+  // after a sent message.
+  const changed = (extraction: Extraction) => {
     extractions.update((list) => list.map((e) => (e.id === extraction.id ? extraction : e)));
+    if (extraction.status !== "fixing") return;
+    client.watches.get(watchId).then(
+      (watch) => state.update((chat) => ({ ...chat, watch })),
+      () => {},
+    );
+  };
   const unfiled = extractions.data ? unfiledCount(extractions.data) : 0;
   const tabs: { key: Tab; label: ReactNode }[] = [
     { key: "chat", label: "Chat" },
