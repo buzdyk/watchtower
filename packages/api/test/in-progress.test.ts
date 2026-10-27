@@ -5,7 +5,7 @@ const extraction = { title: "Retry the Linear sync", body: "It stops after one e
 
 describe("in progress", () => {
   it("lists the watches that are not done, newest first, with the title of the issue or the prompt", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1", title: "Sync the issues", status: "In Progress" })]);
     const first = await client.watches.create({ issue: "WT-1" });
     const done = await client.watches.create({ prompt: "Explore", issue: "WT-2" });
@@ -23,7 +23,7 @@ describe("in progress", () => {
   });
 
   it("counts the runs, and gives the newest run with its heartbeat, and the pull request of the watch", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.setPr(watch.id, { prUrl: "https://github.com/buzdyk/watchtower/pull/1" });
@@ -42,14 +42,14 @@ describe("in progress", () => {
   });
 
   it("gives a run that did not start no heartbeat", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     await client.watches.create({ issue: "WT-1" });
     const [row] = await client.inProgress.list();
     expect(row).toMatchObject({ runCount: 1, doneRuns: 0, prUrl: null, latestRun: { status: "queued", lastHeartbeatAt: null } });
   });
 
   it("counts the open questions and the unfiled extractions, and tells when a message waits", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(run.id, { status: "running", sdkSessionId: "sdk-1" });
     await client.runs.heartbeat(run.id);

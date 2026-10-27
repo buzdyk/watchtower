@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { AnswerQuestion, CreateQuestion, Question, RecordDecision, UpdateQuestion } from "@watchtower/contract";
-import type { Db, Store } from "../db/index.ts";
-import { questions, runs } from "../db/schema.ts";
+import { type Db, first, type Store } from "../db/index.ts";
+import { fields, questions, type Row as StoredRow, runs } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
@@ -11,7 +11,7 @@ import { reopenForRun } from "./watches.ts";
 
 const ListQuery = Question.pick({ status: true, issue: true, runId: true }).partial();
 
-type Row = typeof questions.$inferSelect;
+type Row = StoredRow<typeof questions>;
 
 function toQuestion({ answerOptionKey, answerText, answeredBy, answeredAt, toolCallId: _t, ...row }: Row): Question {
   const answer =
@@ -21,53 +21,52 @@ function toQuestion({ answerOptionKey, answerText, answeredBy, answeredAt, toolC
   return { ...row, answer };
 }
 
-function requireQuestion(store: Store, id: string): Row {
-  const row = store.select().from(questions).where(eq(questions.id, id)).get();
+async function requireQuestion(store: Store, id: string): Promise<Row> {
+  const row = await first(store.select(fields(questions)).from(questions).where(eq(questions.id, id)).limit(1));
   if (!row) throw notFound("question");
   return row;
 }
 
 // The row of an earlier call with the same tool call ID. The agent sends a tool call again when
 // the response was lost, and that call must not make a second row.
-function sentBefore(store: Store, toolCallId: string | undefined): Row | undefined {
+async function sentBefore(store: Store, toolCallId: string | undefined): Promise<Row | undefined> {
   if (toolCallId === undefined) return undefined;
-  return store.select().from(questions).where(eq(questions.toolCallId, toolCallId)).get();
+  return first(store.select(fields(questions)).from(questions).where(eq(questions.toolCallId, toolCallId)).limit(1));
 }
 
 export function questionRoutes(db: Db) {
   return new Hono()
     .post("/", async (c) => {
       const input = await readBody(c, CreateQuestion);
-      const { row, repeat } = db.transaction((tx) => {
-        const before = sentBefore(tx, input.toolCallId);
+      const { row, repeat } = await db.transaction(async (tx) => {
+        const before = await sentBefore(tx, input.toolCallId);
         if (before) return { row: before, repeat: true };
         const at = now();
-        const run = requireRun(tx, input.runId);
+        const run = await requireRun(tx, input.runId);
         // Only a running run waits: the agent asks during a turn. An ended run stays as it is, so that it
         // does not become active next to another active run of its issue.
-        tx.update(runs)
+        await tx
+          .update(runs)
           .set({ status: "waiting", updatedAt: at })
-          .where(and(eq(runs.id, run.id), eq(runs.status, "running")))
-          .run();
-        reopenForRun(tx, run);
-        const inserted = tx
+          .where(and(eq(runs.id, run.id), eq(runs.status, "running")));
+        await reopenForRun(tx, run);
+        const [inserted] = await tx
           .insert(questions)
           .values({ id: randomUUID(), ...input, status: "open", createdAt: at })
-          .returning()
-          .get();
-        return { row: inserted, repeat: false };
+          .returning(fields(questions));
+        return { row: inserted!, repeat: false };
       });
       return c.json(toQuestion(row), repeat ? 200 : 201);
     })
     // The run goes on, so its status stays and no wakeup is made.
     .post("/decisions", async (c) => {
       const { pick, reason, ...input } = await readBody(c, RecordDecision);
-      const { row, repeat } = db.transaction((tx) => {
-        const before = sentBefore(tx, input.toolCallId);
+      const { row, repeat } = await db.transaction(async (tx) => {
+        const before = await sentBefore(tx, input.toolCallId);
         if (before) return { row: before, repeat: true };
-        requireRun(tx, input.runId);
+        await requireRun(tx, input.runId);
         const at = now();
-        const inserted = tx
+        const [inserted] = await tx
           .insert(questions)
           .values({
             id: randomUUID(),
@@ -80,16 +79,15 @@ export function questionRoutes(db: Db) {
             answeredAt: at,
             createdAt: at,
           })
-          .returning()
-          .get();
-        return { row: inserted, repeat: false };
+          .returning(fields(questions));
+        return { row: inserted!, repeat: false };
       });
       return c.json(toQuestion(row), repeat ? 200 : 201);
     })
-    .get("/", (c) => {
+    .get("/", async (c) => {
       const { status, issue, runId } = validate(ListQuery, c.req.query());
-      const rows = db
-        .select()
+      const rows = await db
+        .select(fields(questions))
         .from(questions)
         .where(
           and(
@@ -98,24 +96,24 @@ export function questionRoutes(db: Db) {
             runId ? eq(questions.runId, runId) : undefined,
           ),
         )
-        .orderBy(desc(questions.createdAt), desc(sql`rowid`))
-        .all();
+        .orderBy(desc(questions.createdAt), desc(questions.seq));
       return c.json(rows.map(toQuestion));
     })
-    .get("/:id", (c) => c.json(toQuestion(requireQuestion(db, c.req.param("id")))))
+    .get("/:id", async (c) => c.json(toQuestion(await requireQuestion(db, c.req.param("id")))))
     // Links the ADR of an open or answered question. Only the ADR changes: no status, answer, run or wakeup.
     .patch("/:id", async (c) => {
       const { adr } = await readBody(c, UpdateQuestion);
-      const row = db.transaction((tx) => {
-        const question = requireQuestion(tx, c.req.param("id"));
-        return tx.update(questions).set({ adr }).where(eq(questions.id, question.id)).returning().get();
+      const row = await db.transaction(async (tx) => {
+        const question = await requireQuestion(tx, c.req.param("id"));
+        const [row] = await tx.update(questions).set({ adr }).where(eq(questions.id, question.id)).returning(fields(questions));
+        return row!;
       });
       return c.json(toQuestion(row));
     })
     .post("/:id/answer", async (c) => {
       const input = await readBody(c, AnswerQuestion);
-      const row = db.transaction((tx) => {
-        const question = requireQuestion(tx, c.req.param("id"));
+      const row = await db.transaction(async (tx) => {
+        const question = await requireQuestion(tx, c.req.param("id"));
         if (question.status === "answered") throw conflict("question is already answered");
         if (input.optionKey !== null && !question.options.some((o) => o.key === input.optionKey)) {
           throw new HttpError(400, {
@@ -123,7 +121,7 @@ export function questionRoutes(db: Db) {
             issues: [{ path: "optionKey", message: "not an option of this question" }],
           });
         }
-        const updated = tx
+        const [updated] = await tx
           .update(questions)
           .set({
             status: "answered",
@@ -133,10 +131,9 @@ export function questionRoutes(db: Db) {
             answeredAt: now(),
           })
           .where(eq(questions.id, question.id))
-          .returning()
-          .get();
-        addWakeup(tx, { reason: "question-answered", runId: question.runId, refId: question.id });
-        return updated;
+          .returning(fields(questions));
+        await addWakeup(tx, { reason: "question-answered", runId: question.runId, refId: question.id });
+        return updated!;
       });
       return c.json(toQuestion(row));
     });

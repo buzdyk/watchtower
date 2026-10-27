@@ -7,7 +7,7 @@ afterEach(() => {
 
 describe("issues", () => {
   it("stores every issue, open or closed, and lists them by status", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const open = issueInput({ key: "WT-1" });
     const done = issueInput({
       key: "NS-2",
@@ -31,7 +31,7 @@ describe("issues", () => {
   });
 
   it("writes an issue again when its updatedAt is newer", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     await client.issues.upsert([issueInput()]);
     const changed = issueInput({ description: "New text.", updatedAt: "2026-10-05T00:00:00.000Z" });
 
@@ -41,7 +41,7 @@ describe("issues", () => {
   });
 
   it("does not write an issue with the same or an older updatedAt", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const [first] = await client.issues.upsert([issueInput()]);
 
     const same = issueInput({ title: "Same time" });
@@ -51,7 +51,7 @@ describe("issues", () => {
   });
 
   it("compares timestamps in time order whatever their format", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     await client.issues.upsert([issueInput({ updatedAt: "2026-10-01T00:00:00.500Z" })]);
     expect(await client.issues.upsert([issueInput({ updatedAt: "2026-10-01T00:00:00Z" })])).toEqual([]);
     const [stored] = await client.issues.upsert([issueInput({ updatedAt: "2026-10-01T00:00:01Z" })]);
@@ -59,7 +59,7 @@ describe("issues", () => {
   });
 
   it("replaces the row of an issue that moved to another team", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-5" }), issueInput({ key: "WT-6", parent: "WT-5" })]);
     const moved = issueInput({
       key: "NS-12",
@@ -76,7 +76,7 @@ describe("issues", () => {
   });
 
   it("moves the watches, runs and questions of a moved issue to its new key", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-5" })]);
     const done = await startRun(client, "WT-5");
     await client.runs.update(done.id, { status: "done" });
@@ -95,7 +95,7 @@ describe("issues", () => {
   });
 
   it("keeps a queued run on the previous key when the new key has a queued run too", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-5" })]);
     const old = await startRun(client, "WT-5");
     const current = await startRun(client, "NS-12");
@@ -109,7 +109,7 @@ describe("issues", () => {
   });
 
   it("keeps the row of an issue that moved back to its team when it did not change", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const [first] = await client.issues.upsert([issueInput({ key: "WT-5" })]);
     const back = issueInput({ key: "WT-5", title: "Same time", previousKeys: ["WT-5", "NS-12"] });
 
@@ -118,12 +118,12 @@ describe("issues", () => {
   });
 
   it("gives no cursor when no issue is stored", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     expect(await client.issues.cursor()).toEqual({ at: null, keys: [] });
   });
 
   it("gives the highest stored updatedAt as the cursor, with the keys of the issues at it", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     await client.issues.upsert([
       issueInput({ key: "WT-1", updatedAt: "2026-10-01T00:00:00.000Z" }),
       issueInput({ key: "WT-9", updatedAt: "2026-10-05T00:00:00Z" }),
@@ -134,13 +134,13 @@ describe("issues", () => {
   });
 
   it("gives no time of the last successful sync before the first one", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     expect(await client.issues.syncStatus()).toEqual({ lastSyncAt: null });
   });
 
   it("stores the time of the last successful sync with its own clock, and replaces it on the next", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    const { client } = setup();
+    const { client } = await setup();
     const first = { lastSyncAt: "2026-10-24T10:00:00.000Z" };
     vi.setSystemTime(first.lastSyncAt);
     expect(await client.issues.synced()).toEqual(first);
@@ -153,19 +153,43 @@ describe("issues", () => {
   });
 
   it("gives one synced issue by its key", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const [stored] = await client.issues.upsert([issueInput({ key: "WT-7", title: "The header" })]);
     expect(await client.issues.get("WT-7")).toEqual(stored);
   });
 
+  // Postgres does not store U+0000 in text. The runner syncs the description of Linear as it is.
+  it("stores an issue whose description has a NUL character", async () => {
+    const { call, client } = await setup();
+    const res = await call("PUT", "/issues", [issueInput({ key: "WT-1", description: "a\u0000b" })]);
+    expect(res.status).toBe(200);
+    expect((await client.issues.get("WT-1")).description).toBe("ab");
+  });
+
+  // jsonb refuses a lone surrogate, for example the half of an emoji that a cut string keeps.
+  it("stores an issue whose label has a lone surrogate, with U+FFFD in its place", async () => {
+    const { call, client } = await setup();
+    const body = JSON.stringify([issueInput({ key: "WT-1", labels: ["bug"] })]).replace('"bug"', '"bug\\ud83d"');
+    const res = await call("PUT", "/issues", body);
+    expect(res.status).toBe(200);
+    expect((await client.issues.get("WT-1")).labels).toEqual(["bug�"]);
+  });
+
+  it("keeps the title of an issue when the body also has a key with a NUL character in it", async () => {
+    const { call, client } = await setup();
+    const body = JSON.stringify([issueInput({ key: "WT-1", title: "Real" })]).replace('"title":"Real"', '"title":"Real","ti\\u0000tle":"Other"');
+    expect((await call("PUT", "/issues", body)).status).toBe(200);
+    expect((await client.issues.get("WT-1")).title).toBe("Real");
+  });
+
   it("answers 404 for a key with no row, and 400 for a key that is not valid", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     expect(await call("GET", "/issues/WT-404")).toEqual({ status: 404, body: { error: "issue not found" } });
     expect((await call("GET", "/issues/not-a-key")).status).toBe(400);
   });
 
   it("sends the blockers of an issue by key, with a blocker of any team and its title, and replaces them all on each set", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1" }), issueInput({ key: "WT-2" })]);
     const open = { key: "WT-2", status: "In Progress", closedAt: null };
     const done = { key: "NS-9", status: "Done", closedAt: "2026-10-02T00:00:00Z" };
@@ -204,10 +228,11 @@ describe("issues", () => {
     expect(written?.blockers).toEqual([wt1]);
   });
 
-  it("stores more relations than SQLite accepts as variables in one statement", async () => {
-    const { client, call } = setup();
+  // A row has 4 parameters: 16400 rows have 65600, more than the 65535 of Postgres.
+  it("stores more relations than Postgres accepts as parameters in one statement", async () => {
+    const { client, call } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1" })]);
-    const input = Array.from({ length: 8200 }, (_, i) => ({
+    const input = Array.from({ length: 16400 }, (_, i) => ({
       issue: "WT-1",
       blocker: { key: `NS-${i + 1}`, status: "Todo", closedAt: null },
     }));
@@ -219,7 +244,7 @@ describe("issues", () => {
   });
 
   it("sorts the blockers by team, then by number", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1" }), issueInput({ key: "WT-10" }), issueInput({ key: "WT-9" })]);
     const blocker = (key: string) => ({ key, status: "Todo", closedAt: null });
 
@@ -239,8 +264,28 @@ describe("issues", () => {
     expect((await client.issues.get("WT-1")).blockers.map((b) => b.key)).toEqual(["WT-2", "WT-11"]);
   });
 
+  it("sorts a blocker with a number larger than a 32-bit integer", async () => {
+    const { client, call } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" })]);
+    const blocker = (key: string) => ({ key, status: "Todo", closedAt: null });
+
+    const res = await call("PUT", "/issues/blockers", [
+      { issue: "WT-1", blocker: blocker("WT-99999999999") },
+      { issue: "WT-1", blocker: blocker("WT-2") },
+    ]);
+
+    expect(res.status).toBe(200);
+    expect(res.body.map((r: { blocker: { key: string } }) => r.blocker.key)).toEqual(["WT-2", "WT-99999999999"]);
+    const list = await call("GET", "/issues");
+    expect(list.status).toBe(200);
+    expect(list.body.find((i: { key: string }) => i.key === "WT-1").blockers.map((b: { key: string }) => b.key)).toEqual([
+      "WT-2",
+      "WT-99999999999",
+    ]);
+  });
+
   it("sorts a blocker with a digit in the team key by team, then by number", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1" })]);
     const blocker = (key: string) => ({ key, status: "Todo", closedAt: null });
 
@@ -257,7 +302,7 @@ describe("issues", () => {
   });
 
   it("rejects a relation with a key that is not valid", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     const blocker = { key: "AB2-3", status: "Todo", closedAt: null };
     for (const body of [
       [{ issue: "WT-1", blocker: { ...blocker, key: "2B-3" } }],
@@ -270,7 +315,7 @@ describe("issues", () => {
   });
 
   it("rejects an issue of another team", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     const res = await call("PUT", "/issues", [{ ...issueInput(), key: "XX-1", team: "XX" }]);
     expect(res.status).toBe(400);
   });

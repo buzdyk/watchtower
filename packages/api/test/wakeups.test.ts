@@ -3,7 +3,7 @@ import { agentRun, questionInput, setup } from "./helpers.ts";
 
 describe("wakeups", () => {
   it("lists pending wakeups oldest first and drops acked ones", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const run = await agentRun(client);
     const q1 = (await call("POST", "/questions", questionInput(run.id))).body;
     const q2 = (await call("POST", "/questions", questionInput(run.id))).body;
@@ -20,7 +20,7 @@ describe("wakeups", () => {
   });
 
   it("returns 404 when acking an unknown wakeup", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     expect(await call("POST", "/wakeups/missing/ack")).toEqual({
       status: 404,
       body: { error: "wakeup not found" },

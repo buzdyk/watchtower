@@ -1,24 +1,24 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { CreateFinding, CreateReview, Review } from "@watchtower/contract";
-import type { Db, Store } from "../db/index.ts";
-import { findings, reviews } from "../db/schema.ts";
+import { type Db, first, type Store } from "../db/index.ts";
+import { fields, findings, reviews, type Row as StoredRow } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { loadFindings, toFinding } from "./findings.ts";
 import { requireRun } from "./runs.ts";
 
 const ListQuery = Review.pick({ repo: true, pr: true }).partial();
 
-type Row = typeof reviews.$inferSelect;
+type Row = StoredRow<typeof reviews>;
 
-function withFindings(store: Store, rows: Row[]): Review[] {
-  const all = loadFindings(store, rows.map((r) => r.id));
+async function withFindings(store: Store, rows: Row[]): Promise<Review[]> {
+  const all = await loadFindings(store, rows.map((r) => r.id));
   return rows.map((r) => ({ ...r, findings: all.filter((f) => f.reviewId === r.id) }));
 }
 
-function requireReview(store: Store, id: string): Row {
-  const row = store.select().from(reviews).where(eq(reviews.id, id)).get();
+async function requireReview(store: Store, id: string): Promise<Row> {
+  const row = await first(store.select(fields(reviews)).from(reviews).where(eq(reviews.id, id)).limit(1));
   if (!row) throw notFound("review");
   return row;
 }
@@ -27,24 +27,24 @@ export function reviewRoutes(db: Db) {
   return new Hono()
     .post("/", async (c) => {
       const input = await readBody(c, CreateReview);
-      const row = db.transaction((tx) => {
-        requireRun(tx, input.reviewerRunId);
-        return tx
+      const row = await db.transaction(async (tx) => {
+        await requireRun(tx, input.reviewerRunId);
+        const [row] = await tx
           .insert(reviews)
           .values({ id: randomUUID(), ...input, createdAt: now() })
-          .returning()
-          .get();
+          .returning(fields(reviews));
+        return row!;
       });
       return c.json({ ...row, findings: [] } satisfies Review, 201);
     })
-    .get("/", (c) => {
+    .get("/", async (c) => {
       const { pr, ...query } = c.req.query();
       const { repo, pr: prNumber } = validate(ListQuery, {
         ...query,
         pr: pr === undefined ? undefined : Number(pr),
       });
-      const rows = db
-        .select()
+      const rows = await db
+        .select(fields(reviews))
         .from(reviews)
         .where(
           and(
@@ -52,29 +52,30 @@ export function reviewRoutes(db: Db) {
             prNumber !== undefined ? eq(reviews.pr, prNumber) : undefined,
           ),
         )
-        .orderBy(desc(reviews.createdAt), desc(sql`rowid`))
-        .all();
-      return c.json(withFindings(db, rows));
+        .orderBy(desc(reviews.createdAt), desc(reviews.seq));
+      return c.json(await withFindings(db, rows));
     })
-    .get("/:id", (c) => {
-      const row = requireReview(db, c.req.param("id"));
-      return c.json({ ...row, findings: loadFindings(db, [row.id]) } satisfies Review);
+    .get("/:id", async (c) => {
+      const row = await requireReview(db, c.req.param("id"));
+      return c.json({ ...row, findings: await loadFindings(db, [row.id]) } satisfies Review);
     })
     .post("/:id/findings", async (c) => {
       const input = await readBody(c, CreateFinding);
-      const finding = db.transaction((tx) => {
-        const review = requireReview(tx, c.req.param("id"));
-        const taken = tx
-          .select({ id: findings.id })
-          .from(findings)
-          .where(and(eq(findings.reviewId, review.id), eq(findings.label, input.label)))
-          .get();
+      const finding = await db.transaction(async (tx) => {
+        const review = await requireReview(tx, c.req.param("id"));
+        const taken = await first(
+          tx
+            .select({ id: findings.id })
+            .from(findings)
+            .where(and(eq(findings.reviewId, review.id), eq(findings.label, input.label)))
+            .limit(1),
+        );
         if (taken) throw conflict(`label ${input.label} is already used in this review`);
-        return tx
+        const [row] = await tx
           .insert(findings)
           .values({ id: randomUUID(), reviewId: review.id, ...input, createdAt: now() })
-          .returning()
-          .get();
+          .returning(fields(findings));
+        return row!;
       });
       return c.json(toFinding(finding, []), 201);
     });

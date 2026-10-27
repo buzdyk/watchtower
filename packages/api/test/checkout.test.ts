@@ -11,12 +11,12 @@ const skipped = {
 
 describe("checkout", () => {
   it("gives no report before the first one", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     expect(await client.checkout.get()).toEqual({ report: null });
   });
 
   it("stores the last report with the time of the API, and replaces it on the next", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const first = await client.checkout.report(skipped);
     expect(first).toEqual({ report: { ...skipped, reportedAt: expect.any(String) } });
     expect(Date.parse(first.report!.reportedAt)).toBeLessThanOrEqual(Date.now());
@@ -31,22 +31,22 @@ describe("checkout", () => {
   });
 
   it("keeps a report with no commit and no count", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const report = { ...skipped, commit: null, behind: null, reason: "fatal: not a git repository" };
     expect((await client.checkout.report(report)).report).toEqual({ ...report, reportedAt: expect.any(String) });
   });
 
   it("rejects a report that is not valid, and keeps the last one", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const first = await client.checkout.report(skipped);
-    for (const body of [{ ...skipped, status: "pulled" }, { ...skipped, behind: -1 }, { ...skipped, base: "" }, {}]) {
+    for (const body of [{ ...skipped, status: "pulled" }, { ...skipped, behind: -1 }, { ...skipped, behind: 3000000000 }, { ...skipped, base: "" }, {}]) {
       expect((await call("PUT", "/checkout", body)).status).toBe(400);
     }
     expect(await client.checkout.get()).toEqual(first);
   });
 
   it("needs the token", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     expect((await call("GET", "/checkout", undefined, null)).status).toBe(401);
     expect((await call("PUT", "/checkout", skipped, null)).status).toBe(401);
   });

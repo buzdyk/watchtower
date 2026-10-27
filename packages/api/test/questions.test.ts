@@ -4,7 +4,7 @@ import { questions } from "../src/db/schema.ts";
 import { agentRun, questionInput, setup } from "./helpers.ts";
 
 async function withRun() {
-  const ctx = setup();
+  const ctx = await setup();
   const run = await agentRun(ctx.client);
   return { ...ctx, run };
 }
@@ -53,7 +53,7 @@ describe("questions", () => {
   });
 
   it("returns 404 when the run does not exist", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     expect(await call("POST", "/questions", questionInput("missing"))).toEqual({
       status: 404,
       body: { error: "run not found" },
@@ -70,7 +70,7 @@ describe("questions", () => {
   });
 
   it("rejects a question without the run field", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     const { runId: _, ...withoutRun } = questionInput("unused");
     const { status, body } = await call("POST", "/questions", withoutRun);
     expect(status).toBe(400);
@@ -78,9 +78,9 @@ describe("questions", () => {
   });
 
   it("is refused by the store without a run", async () => {
-    const { db } = setup();
+    const { db } = await setup();
     const { options, ...input } = questionInput("unused");
-    expect(() =>
+    await expect(
       db
         .insert(questions)
         .values({
@@ -91,9 +91,8 @@ describe("questions", () => {
           context: "",
           status: "open",
           createdAt: "2026-10-20T10:00:00.000Z",
-        })
-        .run(),
-    ).toThrow(/NOT NULL constraint failed: questions.run_id/);
+        }),
+    ).rejects.toMatchObject({ cause: { message: expect.stringMatching(/null value in column "run_id" of relation "questions"/) } });
   });
 
   it("rejects a recommendation that is not an option", async () => {
@@ -172,7 +171,7 @@ describe("questions", () => {
   });
 
   it("returns 404 for an unknown question", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     expect((await call("GET", "/questions/missing")).status).toBe(404);
     expect((await call("POST", "/questions/missing/answer", { optionKey: "a" })).status).toBe(404);
   });
@@ -192,7 +191,7 @@ describe("recorded decisions", () => {
   });
 
   it("stores an answered question by the agent, without a wakeup or a run change", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const run = await agentRun(client);
 
     const recorded = await client.questions.record(decision(run.id));
@@ -210,7 +209,7 @@ describe("recorded decisions", () => {
   });
 
   it("returns the stored decision for a tool call ID it has, and makes no second row", async () => {
-    const { client, call } = setup();
+    const { client, call } = await setup();
     const run = await agentRun(client);
     const input = { ...decision(run.id), toolCallId: "toolu_1" };
     const first = await call("POST", "/questions/decisions", input);
@@ -222,7 +221,7 @@ describe("recorded decisions", () => {
   });
 
   it("rejects a pick that is not an option", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const run = await agentRun(client);
     const err = await client.questions.record({ ...decision(run.id), pick: "z" }).catch((e) => e);
     expect(err).toBeInstanceOf(ApiRequestError);
@@ -241,13 +240,13 @@ describe("recorded decisions", () => {
   });
 
   it("returns 404 when the run does not exist", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const err = await client.questions.record(decision("missing")).catch((e) => e);
     expect(err).toMatchObject({ status: 404, message: "run not found" });
   });
 
   it("still needs a run", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     const { runId: _, ...withoutRun } = decision("unused");
     for (const body of [withoutRun, { ...withoutRun, runId: null }]) {
       const { status, body: error } = await call("POST", "/questions/decisions", body);
@@ -330,7 +329,7 @@ describe("ADR link", () => {
   });
 
   it("returns 404 for an unknown question", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     expect(await call("PATCH", "/questions/missing", { adr: adrFile })).toEqual({
       status: 404,
       body: { error: "question not found" },

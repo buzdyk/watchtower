@@ -5,7 +5,7 @@ import { agentRun, setup } from "./helpers.ts";
 // Drives the API through the contract client, so every body is parsed with the contract schemas.
 describe("contract client", () => {
   it("runs a question and a review round end to end", async () => {
-    const { client } = setup();
+    const { client } = await setup();
 
     const run = await agentRun(client, "WT-16");
     await client.runs.heartbeat(run.id);
@@ -65,7 +65,7 @@ describe("contract client", () => {
   });
 
   it("surfaces API errors in the ApiError shape", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const error = await client.runs.get("missing").catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiRequestError);
     expect(error).toMatchObject({ status: 404, body: { error: "run not found" } });

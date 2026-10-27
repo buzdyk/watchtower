@@ -1,24 +1,23 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import { FailExtraction, FileExtraction, LinkExtraction, RecordExtraction, type Extraction } from "@watchtower/contract";
-import type { Db, Store } from "../db/index.ts";
-import { extractions, sightings, wakeups } from "../db/schema.ts";
+import { type Db, first, type Store } from "../db/index.ts";
+import { extractions, fields, type Row, sightings, wakeups } from "../db/schema.ts";
 import { conflict, notFound, now, readBody } from "../http.ts";
 import { requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
 import { requireNotDone, requireWatch } from "./watches.ts";
 
-type ExtractionRow = typeof extractions.$inferSelect;
+type ExtractionRow = Row<typeof extractions>;
 
 // The IDs of the extractions that have a file-extraction wakeup that waits for the runner.
-function pendingFiles(store: Store, ids: string[]): Set<string> {
+async function pendingFiles(store: Store, ids: string[]): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
-  const rows = store
+  const rows = await store
     .select({ refId: wakeups.refId })
     .from(wakeups)
-    .where(and(eq(wakeups.reason, "file-extraction"), inArray(wakeups.refId, ids), isNull(wakeups.ackedAt)))
-    .all();
+    .where(and(eq(wakeups.reason, "file-extraction"), inArray(wakeups.refId, ids), isNull(wakeups.ackedAt)));
   return new Set(rows.map((r) => r.refId));
 }
 
@@ -28,12 +27,12 @@ function withFiling(rows: ExtractionRow[], pending: Set<string>): Extraction[] {
   return rows.map(({ toolCallId: _t, ...row }) => ({ ...row, filing: row.status === "unfiled" && pending.has(row.id) }));
 }
 
-function toExtraction(store: Store, row: ExtractionRow): Extraction {
-  return withFiling([row], pendingFiles(store, [row.id]))[0]!;
+async function toExtraction(store: Store, row: ExtractionRow): Promise<Extraction> {
+  return withFiling([row], await pendingFiles(store, [row.id]))[0]!;
 }
 
-function requireExtraction(store: Store, id: string): Extraction {
-  const row = store.select().from(extractions).where(eq(extractions.id, id)).get();
+async function requireExtraction(store: Store, id: string): Promise<Extraction> {
+  const row = await first(store.select(fields(extractions)).from(extractions).where(eq(extractions.id, id)).limit(1));
   if (!row) throw notFound("extraction");
   return toExtraction(store, row);
 }
@@ -47,30 +46,27 @@ function requireUnfiled(extraction: Extraction) {
 // A filed extraction is work of a watch, not a new issue for the inbox. The Linear issue gets a
 // dismissed sighting, so the sync does not open a sighting for it. An open sighting from a sync
 // before the link is dismissed. A decided sighting stays as it is.
-function dismissFiled(store: Store, extraction: Extraction, issue: string) {
+async function dismissFiled(store: Store, extraction: Extraction, issue: string) {
   const at = now();
   const message = `Filed from an extraction in watch ${extraction.watchId}`;
-  store
+  await store
     .update(sightings)
     .set({ status: "dismissed", message, decidedAt: at })
-    .where(and(eq(sightings.issue, issue), eq(sightings.status, "open")))
-    .run();
-  store
+    .where(and(eq(sightings.issue, issue), eq(sightings.status, "open")));
+  await store
     .insert(sightings)
     .values({ id: randomUUID(), issue, status: "dismissed", message, watchId: null, createdAt: at, decidedAt: at })
-    .onConflictDoNothing({ target: sightings.issue })
-    .run();
+    .onConflictDoNothing({ target: sightings.issue });
 }
 
 // The extractions of the watch, oldest first.
-export function listExtractions(store: Store, watchId: string): Extraction[] {
-  const rows = store
-    .select()
+export async function listExtractions(store: Store, watchId: string): Promise<Extraction[]> {
+  const rows = await store
+    .select(fields(extractions))
     .from(extractions)
     .where(eq(extractions.watchId, watchId))
-    .orderBy(asc(extractions.createdAt), asc(sql`rowid`))
-    .all();
-  return withFiling(rows, pendingFiles(store, rows.map((r) => r.id)));
+    .orderBy(asc(extractions.createdAt), asc(extractions.seq));
+  return withFiling(rows, await pendingFiles(store, rows.map((r) => r.id)));
 }
 
 export function extractionRoutes(db: Db) {
@@ -78,17 +74,19 @@ export function extractionRoutes(db: Db) {
     // The extraction goes on the watch of the run.
     .post("/", async (c) => {
       const { runId, ...input } = await readBody(c, RecordExtraction);
-      const { row, repeat } = db.transaction((tx) => {
+      const { row, repeat } = await db.transaction(async (tx) => {
         // The agent sends a tool call again when the response was lost. That call gets the stored
         // row, also when the watch is done now.
         if (input.toolCallId !== undefined) {
-          const before = tx.select().from(extractions).where(eq(extractions.toolCallId, input.toolCallId)).get();
-          if (before) return { row: toExtraction(tx, before), repeat: true };
+          const before = await first(
+            tx.select(fields(extractions)).from(extractions).where(eq(extractions.toolCallId, input.toolCallId)).limit(1),
+          );
+          if (before) return { row: await toExtraction(tx, before), repeat: true };
         }
-        const run = requireRun(tx, runId);
+        const run = await requireRun(tx, runId);
         // A new extraction would be unfiled, and a done watch has no unfiled extraction.
-        requireNotDone(requireWatch(tx, run.watchId));
-        const inserted = tx
+        requireNotDone(await requireWatch(tx, run.watchId));
+        const [inserted] = await tx
           .insert(extractions)
           .values({
             id: randomUUID(),
@@ -99,56 +97,53 @@ export function extractionRoutes(db: Db) {
             issue: null,
             createdAt: now(),
           })
-          .returning()
-          .get();
-        return { row: toExtraction(tx, inserted), repeat: false };
+          .returning(fields(extractions));
+        return { row: await toExtraction(tx, inserted!), repeat: false };
       });
       return c.json(row, repeat ? 200 : 201);
     })
-    .get("/:id", (c) => c.json(requireExtraction(db, c.req.param("id"))))
+    .get("/:id", async (c) => c.json(await requireExtraction(db, c.req.param("id"))))
     // Stores the changes of the user and makes a file-extraction wakeup. No run starts:
     // the runner creates the Linear issue and links it.
     .post("/:id/file", async (c) => {
       const input = await readBody(c, FileExtraction);
-      const row = db.transaction((tx) => {
-        const extraction = requireExtraction(tx, c.req.param("id"));
+      const row = await db.transaction(async (tx) => {
+        const extraction = await requireExtraction(tx, c.req.param("id"));
         requireUnfiled(extraction);
         // The new filing clears the error of the last one.
-        tx.update(extractions).set({ ...input, error: null }).where(eq(extractions.id, extraction.id)).run();
-        addWakeup(tx, { reason: "file-extraction", runId: extraction.runId, refId: extraction.id });
+        await tx.update(extractions).set({ ...input, error: null }).where(eq(extractions.id, extraction.id));
+        await addWakeup(tx, { reason: "file-extraction", runId: extraction.runId, refId: extraction.id });
         return requireExtraction(tx, extraction.id);
       });
       return c.json(row satisfies Extraction);
     })
-    .post("/:id/drop", (c) => {
-      const row = db.transaction((tx) => {
-        const extraction = requireExtraction(tx, c.req.param("id"));
+    .post("/:id/drop", async (c) => {
+      const row = await db.transaction(async (tx) => {
+        const extraction = await requireExtraction(tx, c.req.param("id"));
         requireUnfiled(extraction);
-        const row = tx
+        const [row] = await tx
           .update(extractions)
           .set({ status: "dropped", error: null })
           .where(eq(extractions.id, extraction.id))
-          .returning()
-          .get();
-        return toExtraction(tx, row);
+          .returning(fields(extractions));
+        return toExtraction(tx, row!);
       });
       return c.json(row satisfies Extraction);
     })
     // Links the Linear issue. The extraction is filed, and the issue does not become a sighting.
     .post("/:id/link", async (c) => {
       const { issue } = await readBody(c, LinkExtraction);
-      const row = db.transaction((tx) => {
-        const extraction = requireExtraction(tx, c.req.param("id"));
+      const row = await db.transaction(async (tx) => {
+        const extraction = await requireExtraction(tx, c.req.param("id"));
         if (extraction.status === "filed" && extraction.issue === issue) return extraction;
         if (extraction.status !== "unfiled") throw conflict(`extraction is already ${extraction.status}`);
-        const row = tx
+        const [row] = await tx
           .update(extractions)
           .set({ status: "filed", issue, error: null })
           .where(eq(extractions.id, extraction.id))
-          .returning()
-          .get();
-        dismissFiled(tx, extraction, issue);
-        return toExtraction(tx, row);
+          .returning(fields(extractions));
+        await dismissFiled(tx, extraction, issue);
+        return toExtraction(tx, row!);
       });
       return c.json(row satisfies Extraction);
     })
@@ -156,10 +151,10 @@ export function extractionRoutes(db: Db) {
     // Drop work again. 409 when that wakeup is acked: the filing ended, or a newer filing has its own wakeup.
     .post("/:id/fail", async (c) => {
       const { wakeupId, error } = await readBody(c, FailExtraction);
-      const row = db.transaction((tx) => {
-        const extraction = requireExtraction(tx, c.req.param("id"));
+      const row = await db.transaction(async (tx) => {
+        const extraction = await requireExtraction(tx, c.req.param("id"));
         if (extraction.status !== "unfiled") throw conflict(`extraction is already ${extraction.status}`);
-        const acked = tx
+        const [acked] = await tx
           .update(wakeups)
           .set({ ackedAt: now() })
           .where(
@@ -170,11 +165,10 @@ export function extractionRoutes(db: Db) {
               isNull(wakeups.ackedAt),
             ),
           )
-          .returning({ id: wakeups.id })
-          .get();
+          .returning({ id: wakeups.id });
         if (!acked) throw conflict("the filing of the wakeup already ended");
-        const row = tx.update(extractions).set({ error }).where(eq(extractions.id, extraction.id)).returning().get();
-        return toExtraction(tx, row);
+        const [row] = await tx.update(extractions).set({ error }).where(eq(extractions.id, extraction.id)).returning(fields(extractions));
+        return toExtraction(tx, row!);
       });
       return c.json(row satisfies Extraction);
     });

@@ -1,13 +1,13 @@
 import { Hono } from "hono";
 import { type RunnerReport, type RunnerState, ReportRunner } from "@watchtower/contract";
-import type { Db } from "../db/index.ts";
+import { type Db, first } from "../db/index.ts";
 import { runnerReport } from "../db/schema.ts";
 import { now, readBody } from "../http.ts";
 
 // The last report of the state of the claim of the runner. A new report replaces it.
 export function runnerRoutes(db: Db) {
-  const state = (): RunnerState => {
-    const row = db.select().from(runnerReport).get();
+  const state = async (): Promise<RunnerState> => {
+    const row = await first(db.select().from(runnerReport).limit(1));
     if (!row) return { report: null };
     const { claimStopReason: reason, claimStopSince: since, claimRetryAt: retryAt, reportedAt } = row;
     const claimStop = reason !== null && since !== null && retryAt !== null ? { reason, since, retryAt } : null;
@@ -25,12 +25,12 @@ export function runnerRoutes(db: Db) {
           claimRetryAt: claimStop?.retryAt ?? null,
           reportedAt: now(),
         };
-        db.insert(runnerReport)
+        await db
+          .insert(runnerReport)
           .values({ id: 1, ...row })
-          .onConflictDoUpdate({ target: runnerReport.id, set: row })
-          .run();
-        return c.json(state());
+          .onConflictDoUpdate({ target: runnerReport.id, set: row });
+        return c.json(await state());
       })
-      .get("/", (c) => c.json(state()))
+      .get("/", async (c) => c.json(await state()))
   );
 }
