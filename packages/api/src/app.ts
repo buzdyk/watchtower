@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { bearerAuth } from "./auth.ts";
-import type { Db } from "./db/index.ts";
-import { HttpError } from "./http.ts";
+import { api, type Db } from "./db/index.ts";
+import { HttpError, uniqueConflict } from "./http.ts";
 import { checkoutRoutes } from "./routes/checkout.ts";
 import { diskRoutes } from "./routes/disk.ts";
 import { doneRoutes } from "./routes/done.ts";
@@ -23,8 +23,10 @@ import { watchRoutes } from "./routes/watches.ts";
 // in after that deletes the row.
 export type AppOptions = { db: Db; token?: string; activityRetentionDays?: number };
 
-export function createApp({ db, token, activityRetentionDays }: AppOptions) {
+export function createApp({ db: store, token, activityRetentionDays }: AppOptions) {
   const app = new Hono();
+  // The routes write only through db.write.
+  const db = api(store);
 
   app.get("/health", (c) => c.json({ ok: true }));
   if (token) app.use("*", bearerAuth(token));
@@ -55,7 +57,8 @@ export function createApp({ db, token, activityRetentionDays }: AppOptions) {
 
   app.notFound((c) => c.json({ error: "not found" }, 404));
   app.onError((err, c) => {
-    if (err instanceof HttpError) return c.json(err.body, err.status);
+    const http = err instanceof HttpError ? err : uniqueConflict(err);
+    if (http) return c.json(http.body, http.status);
     console.error(err);
     return c.json({ error: "internal error" }, 500);
   });

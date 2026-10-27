@@ -199,11 +199,12 @@ describe("runs", () => {
     const { client } = await setup();
     const run = await startRun(client, "WT-1");
 
+    // The watch of the run is not done, so a second watch on the issue gets 409 too.
     const queued = await errorOf(startRun(client, "WT-1"));
     expect(queued).toBeInstanceOf(ApiRequestError);
     expect(queued).toMatchObject({
       status: 409,
-      body: { error: "issue WT-1 already has a queued, running, waiting or interrupted run" },
+      body: { error: `issue WT-1 already has a watch that is not done: ${run.watchId}` },
     });
 
     await client.runs.claim();
@@ -215,10 +216,7 @@ describe("runs", () => {
     // A run that the runner resumes after a restart is still active.
     await client.runs.update(run.id, { status: "running" });
     expect((await client.runs.interrupt(run.id, "The runner stopped.")).status).toBe("interrupted");
-    expect(await errorOf(startRun(client, "WT-1"))).toMatchObject({
-      status: 409,
-      body: { error: "issue WT-1 already has a queued, running, waiting or interrupted run" },
-    });
+    expect(await errorOf(startRun(client, "WT-1"))).toMatchObject({ status: 409 });
     expect((await startRun(client, "WT-2")).status).toBe("queued");
 
     await client.runs.update(run.id, { status: "failed", error: "worktree exists" });

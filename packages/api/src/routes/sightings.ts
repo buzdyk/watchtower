@@ -10,7 +10,7 @@ import {
   Sighting,
   SightingHint,
 } from "@watchtower/contract";
-import { type Db, first, type Store } from "../db/index.ts";
+import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issues, sightingHints, sightings, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { blockersOf } from "./blockers.ts";
@@ -40,7 +40,7 @@ const withIssue = {
 // The hint that Jev gave for the current updatedAt of the issue.
 const currentHint = and(eq(sightingHints.sightingId, sightings.id), eq(sightingHints.forUpdatedAt, issues.updatedAt));
 
-function selectSightings(store: Store) {
+function selectSightings(store: Reader) {
   return store
     .select(withIssue)
     .from(sightings)
@@ -70,7 +70,7 @@ export async function sight(store: Store, issue: { key: string; status: string; 
     .values({ id: randomUUID(), issue: issue.key, status: "open", message: null, watchId: null, createdAt: now(), decidedAt: null });
 }
 
-export function sightingRoutes(db: Db) {
+export function sightingRoutes(db: Api) {
   return new Hono()
     .get("/", async (c) => {
       const { status } = validate(ListQuery, c.req.query());
@@ -101,7 +101,7 @@ export function sightingRoutes(db: Db) {
     .post("/:id/hints", async (c) => {
       const input = await readBody(c, CreateSightingHint);
       const id = c.req.param("id");
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const sighting = await requireSighting(tx, id);
         if (sighting.status !== "open") throw conflict(`the sighting is ${sighting.status}`);
         const forUpdatedAt = iso(input.forUpdatedAt);
@@ -124,7 +124,7 @@ export function sightingRoutes(db: Db) {
     .post("/:id/decision", async (c) => {
       const input = await readBody(c, DecideSighting);
       const id = c.req.param("id");
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const sighting = await requireSighting(tx, id);
         if (sighting.status !== "open") throw conflict(`the sighting is already ${sighting.status}`);
         if (input.action === "dismiss") {

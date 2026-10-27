@@ -70,7 +70,7 @@ describe("questions", () => {
   it("stores a question of an ended run and leaves the run as it is", async () => {
     const { client, run } = await withRun();
     await client.runs.update(run.id, { status: "done" });
-    await agentRun(client, "WT-1");
+    await client.runs.create({ watchId: run.watchId, kind: "scoping" });
     const question = await client.questions.create(questionInput(run.id));
     expect(question).toMatchObject({ runId: run.id, status: "open" });
     expect((await client.runs.get(run.id)).status).toBe("done");
@@ -266,7 +266,7 @@ describe("recorded decisions", () => {
   it("records a decision of an ended run and leaves the run as it is", async () => {
     const { client, run } = await withRun();
     await client.runs.update(run.id, { status: "done" });
-    await agentRun(client, "WT-1");
+    await client.runs.create({ watchId: run.watchId, kind: "scoping" });
     const recorded = await client.questions.record(decision(run.id));
     expect(recorded).toMatchObject({ runId: run.id, status: "answered" });
     expect((await client.runs.get(run.id)).status).toBe("done");

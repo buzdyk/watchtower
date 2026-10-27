@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runs } from "../src/db/schema.ts";
+import { runs, watches } from "../src/db/schema.ts";
 import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
@@ -87,6 +87,7 @@ describe("watches", () => {
     const dev = await client.runs.create({ watchId: first.watch.id, kind: "implementation" });
     const other = await client.watches.create({ prompt: "Explore" });
     await client.runs.update(dev.id, { status: "done" });
+    await client.watches.done(first.watch.id);
     const second = await client.watches.create({ issue: "WT-1" });
 
     const got = await client.watches.get(first.watch.id);
@@ -340,6 +341,42 @@ describe("mark a watch done", () => {
     expect(got.runs.map((r) => r.status)).toEqual(["done"]);
     expect((await client.watches.addMessage(watch.id, { text: "One more thing" })).text).toBe("One more thing");
     expect((await client.runs.create({ watchId: watch.id, kind: "handoff" })).watchId).toBe(watch.id);
+  });
+
+  it("returns 409 for a second watch on the issue while the first is not done, and starts it once it is done", async () => {
+    const { client, watch, run, db } = await withRun();
+    await client.runs.update(run.id, { status: "done" });
+    expect(await errorOf(client.watches.create({ issue: "WT-1" }))).toMatchObject({
+      status: 409,
+      body: { error: `issue WT-1 already has a watch that is not done: ${watch.id}` },
+    });
+    expect(await db.select().from(watches)).toHaveLength(1);
+    await client.watches.done(watch.id);
+    expect((await client.watches.create({ issue: "WT-1" })).watch.issue).toBe("WT-1");
+  });
+
+  it("returns 409 on reopen while another watch on the issue is not done", async () => {
+    const { client, watch, run } = await withRun();
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.done(watch.id);
+    const other = await client.watches.create({ issue: "WT-1" });
+    expect(await errorOf(client.watches.reopen(watch.id))).toMatchObject({
+      status: 409,
+      body: { error: `issue WT-1 already has a watch that is not done: ${other.watch.id}` },
+    });
+  });
+
+  // The unique index backs the check of the routes: a write that breaks it gets 409, not 500.
+  it("returns 409 when a run of a done watch asks a question while another watch on the issue is not done", async () => {
+    const { client, watch, run } = await withRun();
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.done(watch.id);
+    await client.watches.create({ issue: "WT-1" });
+    expect(await errorOf(client.questions.create(questionInput(run.id)))).toMatchObject({
+      status: 409,
+      body: { error: "the issue already has a watch that is not done" },
+    });
+    expect((await client.watches.get(watch.id)).doneAt).not.toBeNull();
   });
 
   it("keeps an open watch as it is on reopen", async () => {

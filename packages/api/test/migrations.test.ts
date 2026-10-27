@@ -271,7 +271,7 @@ describe("migrations", () => {
     const db = emptyDb();
     await migrate(db, migrationsFolder, silent);
     const at = "2026-01-01T00:00:00.000Z";
-    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${at}), ('w2', 'WT-1', ${at})`);
+    await db.execute(sql`INSERT INTO watches (id, issue, created_at, done_at) VALUES ('w1', 'WT-1', ${at}, ${at}), ('w2', 'WT-1', ${at}, null)`);
     const addRun = (id: string, watchId: string, status: string) =>
       db.execute(
         sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES (${id}, ${watchId}, 'WT-1', 'implementation', '', ${status}, ${at}, ${at})`,
@@ -279,6 +279,28 @@ describe("migrations", () => {
     await addRun("run1", "w1", "interrupted");
     await expect(addRun("run2", "w2", "running")).rejects.toMatchObject({
       cause: { message: expect.stringMatching(/runs_active_issue_unique/) },
+    });
+  });
+
+  it("block a second active run in a watch, and a second watch that is not done for an issue", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsFolder, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    const addWatch = (id: string, doneAt: string | null) =>
+      db.execute(sql`INSERT INTO watches (id, issue, created_at, done_at) VALUES (${id}, 'WT-1', ${at}, ${doneAt})`);
+    await addWatch("w1", at);
+    await addWatch("w2", null);
+    await expect(addWatch("w3", null)).rejects.toMatchObject({
+      cause: { message: expect.stringMatching(/watches_open_issue_unique/) },
+    });
+    const addRun = (id: string, status: string) =>
+      db.execute(
+        sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES (${id}, 'w2', null, 'scoping', 'p', ${status}, ${at}, ${at})`,
+      );
+    await addRun("run1", "done");
+    await addRun("run2", "waiting");
+    await expect(addRun("run3", "queued")).rejects.toMatchObject({
+      cause: { message: expect.stringMatching(/runs_active_watch_unique/) },
     });
   });
 });

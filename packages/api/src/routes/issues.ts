@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, max, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, max, notInArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   Issue,
@@ -9,7 +9,7 @@ import {
   SetIssueBlockers,
   UpsertIssues,
 } from "@watchtower/contract";
-import { type Db, first, type Store } from "../db/index.ts";
+import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
 import { notFound, now, readBody, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
@@ -37,7 +37,7 @@ async function firstSync(store: Store, at: string): Promise<string> {
   return at;
 }
 
-export function issueRoutes(db: Db) {
+export function issueRoutes(db: Api) {
   return new Hono()
     // Writes an issue only when it is new or its updatedAt is newer than the stored one.
     // An issue that moved to another team gets a new key. The rows of its previous keys go, and
@@ -45,7 +45,7 @@ export function issueRoutes(db: Db) {
     .put("/", async (c) => {
       const input = await readBody(c, UpsertIssues);
       const at = now();
-      const written = await db.transaction(async (tx) => {
+      const written = await db.write(async (tx) => {
         const firstSyncAt = await firstSync(tx, at);
         const written: Issue[] = [];
         for (const { previousKeys, ...issue } of input) {
@@ -61,9 +61,16 @@ export function issueRoutes(db: Db) {
             const sighted = await first(tx.select({ id: sightings.id }).from(sightings).where(eq(sightings.issue, issue.key)).limit(1));
             const moved = await first(tx.select({ id: sightings.id }).from(sightings).where(inArray(sightings.issue, gone)).limit(1));
             if (!sighted && moved) await tx.update(sightings).set({ issue: issue.key }).where(eq(sightings.id, moved.id));
-            for (const table of [watches, questions]) {
-              await tx.update(table).set({ issue: issue.key }).where(inArray(table.issue, gone));
-            }
+            await tx.update(questions).set({ issue: issue.key }).where(inArray(questions.issue, gone));
+            // An issue has one watch that is not done at most, so only one such watch moves to the new key.
+            await tx.update(watches).set({ issue: issue.key }).where(and(inArray(watches.issue, gone), isNotNull(watches.doneAt)));
+            const open = await first(
+              tx.select({ id: watches.id }).from(watches).where(and(eq(watches.issue, issue.key), isNull(watches.doneAt))).limit(1),
+            );
+            const opened = await first(
+              tx.select({ id: watches.id }).from(watches).where(and(inArray(watches.issue, gone), isNull(watches.doneAt))).limit(1),
+            );
+            if (!open && opened) await tx.update(watches).set({ issue: issue.key }).where(eq(watches.id, opened.id));
             const listed = await tx
               .select({ id: suggestions.id, items: suggestions.items })
               .from(suggestions)
@@ -122,7 +129,7 @@ export function issueRoutes(db: Db) {
         status: blocker.status,
         closedAt: blocker.closedAt && iso(blocker.closedAt),
       }));
-      await db.transaction(async (tx) => {
+      await db.write(async (tx) => {
         await tx.delete(issueBlockers);
         // A relation that comes twice is stored once. Postgres has a limit on the parameters of one
         // statement, so each insert has a maximum of BLOCKERS_PER_INSERT rows.
@@ -149,10 +156,12 @@ export function issueRoutes(db: Db) {
     // The API stamps the time with its own clock, as it does for syncedAt.
     .post("/sync", async (c) => {
       const lastSyncAt = now();
-      await db
-        .insert(issueSyncStatus)
-        .values({ id: 1, lastSyncAt })
-        .onConflictDoUpdate({ target: issueSyncStatus.id, set: { lastSyncAt } });
+      await db.write((tx) =>
+        tx
+          .insert(issueSyncStatus)
+          .values({ id: 1, lastSyncAt })
+          .onConflictDoUpdate({ target: issueSyncStatus.id, set: { lastSyncAt } }),
+      );
       return c.json({ lastSyncAt } satisfies IssueSyncStatus);
     })
     .get("/sync", async (c) => {

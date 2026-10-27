@@ -14,6 +14,26 @@ export class HttpError extends Error {
 export const notFound = (what: string) => new HttpError(404, { error: `${what} not found` });
 export const conflict = (error: string) => new HttpError(409, { error });
 
+// The unique indexes that back a check of the routes. The write lock runs the check and the write one at a
+// time, so a route does not break them. A write that still breaks one gets 409, as the check gives.
+const uniqueConflicts: Record<string, string> = {
+  runs_active_issue_unique: "the issue already has a queued, running, waiting or interrupted run",
+  runs_active_watch_unique: "the watch already has a queued, running, waiting or interrupted run",
+  watches_open_issue_unique: "the issue already has a watch that is not done",
+};
+
+// The 409 for a unique violation (SQLSTATE 23505) of one of these indexes, or undefined. drizzle puts the
+// error of the driver in `cause`.
+export function uniqueConflict(err: unknown): HttpError | undefined {
+  for (let e = err; e instanceof Error; e = e.cause) {
+    const { code, constraint } = e as { code?: unknown; constraint?: unknown };
+    if (code === "23505" && typeof constraint === "string" && constraint in uniqueConflicts) {
+      return conflict(uniqueConflicts[constraint]!);
+    }
+  }
+  return undefined;
+}
+
 // The part of a zod schema the API uses. zod itself is a dependency of the contract only.
 type Schema<T> = {
   safeParse(value: unknown):

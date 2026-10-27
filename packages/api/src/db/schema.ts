@@ -178,7 +178,11 @@ export const watches = pgTable(
     prUrl: text("pr_url"),
     prOpenedAt: text("pr_opened_at"),
   },
-  (t) => [index("watches_issue_idx").on(t.issue)],
+  (t) => [
+    index("watches_issue_idx").on(t.issue),
+    // At most one watch that is not done for an issue.
+    uniqueIndex("watches_open_issue_unique").on(t.issue).where(sql`${t.doneAt} is null`),
+  ],
 );
 
 export const runs = pgTable(
@@ -218,6 +222,10 @@ export const runs = pgTable(
     // At most one queued, running, waiting or interrupted run for an issue.
     uniqueIndex("runs_active_issue_unique")
       .on(t.issue)
+      .where(sql`${t.status} in ('queued', 'running', 'waiting', 'interrupted')`),
+    // At most one queued, running, waiting or interrupted run in a watch.
+    uniqueIndex("runs_active_watch_unique")
+      .on(t.watchId)
       .where(sql`${t.status} in ('queued', 'running', 'waiting', 'interrupted')`),
   ],
 );
