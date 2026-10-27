@@ -2508,7 +2508,7 @@ describe("scoping runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "HTTP 500" }]);
   });
 
-  it("go on after save_draft, keep the issue in Scoping, and wait for the publish when the turn ends", async () => {
+  it("go on after save_draft, and publish the draft when the turn ends", async () => {
     const { fake, runner, linear, runUpdates } = setup({
       found: issue({ status: "Scoping" }),
       script: async function* ({ options, call }) {
@@ -2522,12 +2522,39 @@ describe("scoping runs", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.drafts.save).toHaveBeenCalledWith("WT-12", expect.objectContaining({ ref: "WT-12", runId: "run1" }));
-    // Only the user publishes the draft.
-    expect(fake.drafts.complete).not.toHaveBeenCalled();
+    // The run asks the API for the publish. The runner publishes on the scoping-complete wakeup, which ends
+    // the run done. The turn writes nothing to Linear.
+    expect(fake.drafts.complete).toHaveBeenCalledExactlyOnceWith("WT-12");
     expect(fake.drafts.published).not.toHaveBeenCalled();
     expect(linear.setDescription).not.toHaveBeenCalled();
     expect(linear.setStatus).not.toHaveBeenCalled();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
+  });
+
+  it("leave the run waiting for the user when the API refuses the publish, and log it", async () => {
+    const logs: string[] = [];
+    const { fake, runner, runUpdates } = setup({ found: issue({ status: "Scoping" }), log: (m) => logs.push(m) });
+    fake.drafts.complete.mockRejectedValue(new ApiRequestError(409, { error: "ask the agent for the spec of WT-12 first" }));
+    await runner.claim();
+    await runner.idle();
+    expect(fake.drafts.complete).toHaveBeenCalledOnce();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
+    expect(logs).toEqual([expect.stringMatching(/^auto-publish WT-12: .*ask the agent for the spec of WT-12 first/)]);
+  });
+
+  it("do not publish the draft while a chat message waits for the agent or a publish waits", async () => {
+    const message = setup({ found: issue({ status: "Scoping" }) });
+    message.fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await message.runner.claim();
+    await message.runner.idle();
+    expect(message.fake.drafts.complete).not.toHaveBeenCalled();
+    expect(message.runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
+
+    const publishing = setup({ found: issue({ status: "Scoping" }) });
+    publishing.fake.drafts.get.mockResolvedValue(draft({ publishing: true }));
+    await publishing.runner.claim();
+    await publishing.runner.idle();
+    expect(publishing.fake.drafts.complete).not.toHaveBeenCalled();
   });
 
   it("end a turn after the publish done", async () => {
