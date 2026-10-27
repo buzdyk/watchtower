@@ -1,9 +1,8 @@
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createClient, CreateWatch } from "@watchtower/contract";
 import { createCheckout } from "./checkout.ts";
-import { type Config, loadConfig } from "./config.ts";
+import { CONFIG_PATH, type Config, loadConfig } from "./config.ts";
 import { createDisk, minFreeFromEnv } from "./disk.ts";
 import { createGitHub } from "./github.ts";
 import { jevFromEnv } from "./jev.ts";
@@ -56,11 +55,11 @@ async function serve(): Promise<void> {
     fail((err as Error).message);
   }
 
-  // watchtower.yaml at the root of this checkout, not of the target repo of the runner.
-  const configPath = fileURLToPath(new URL("../../../watchtower.yaml", import.meta.url));
   let config: Config;
   try {
-    config = await loadConfig(configPath);
+    const loaded = await loadConfig(CONFIG_PATH);
+    config = loaded.config;
+    console.error(`merge_main: ${config.mergeMain} (${loaded.read ? CONFIG_PATH : `default: ${CONFIG_PATH} does not exist`})`);
   } catch (err) {
     fail((err as Error).message);
   }

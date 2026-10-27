@@ -21,7 +21,7 @@ import {
 } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, toReport } from "./checkout.ts";
-import type { MergeMain } from "./config.ts";
+import { DEFAULT_CONFIG, type MergeMain } from "./config.ts";
 import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
@@ -98,8 +98,8 @@ export type RunnerDeps = {
   // The most merge runs that are active at a time, so that a busy base does not fill maxRuns. The
   // runner queues no merge run while this many are active. 0: the runner queues no merge run.
   maxMergeRuns?: number;
-  // When the runner queues a merge run (merge_main of watchtower.yaml). never: the runner queues no merge run.
-  // conflicts: only when a merge of origin/<prBase> into the branch has conflicts. always: on each new commit.
+  // When the runner queues a merge run: merge_main of watchtower.yaml (MergeMain in config.ts). The default is
+  // DEFAULT_CONFIG.mergeMain.
   mergeMain?: MergeMain;
   // The time in milliseconds, as Date.now gives it.
   now?: () => number;
@@ -183,7 +183,7 @@ export function createRunner({
   claimRetryMs = 60_000,
   mergeMs = 60_000,
   maxMergeRuns = 2,
-  mergeMain = "always",
+  mergeMain = DEFAULT_CONFIG.mergeMain,
   now = Date.now,
   log = console.error,
 }: RunnerDeps) {
@@ -1256,7 +1256,7 @@ export function createRunner({
   }
 
   // Checks for open PRs that are behind origin/<prBase> in the background, at most once each mergeMs, and
-  // queues a merge run for each (WT-228). At most one check at a time.
+  // queues a merge run as mergeMain says (WT-228). At most one check at a time.
   function queueMerges(): Promise<void> {
     if (mergeMain === "never" || maxMergeRuns < 1 || mergeStopped || queueing || now() - lastMergeCheckAt < mergeMs) return Promise.resolve();
     lastMergeCheckAt = now();
@@ -1266,10 +1266,10 @@ export function createRunner({
     return queueing;
   }
 
-  // A watch gets a merge run when it is not done, has an issue, has no active run, and its PR is the open
-  // PR of its branch, has the base prBase and is behind origin/<prBase>. No merge run of the watch may have
-  // the commit of origin/<prBase> already: a failed merge run does not run again until the base moves. A
-  // watch with an active run gets its merge run on a later check, after the run ends.
+  // A watch gets a merge run when it is not done, has an issue, has no active run, and its PR is the open PR
+  // of its branch, has the base prBase, is behind origin/<prBase> and passes mergeMain. No merge run of the
+  // watch may have the commit of origin/<prBase> already: a failed merge run does not run again until the base
+  // moves. A watch with an active run gets its merge run on a later check, after the run ends.
   async function checkMerges(): Promise<void> {
     const root = worktrees.root;
     // One fetch updates the remote refs of all the worktrees.
@@ -1309,13 +1309,13 @@ export function createRunner({
     const head = await github.head({ cwd: root, ref: `origin/${branch}` });
     if (!head) return false;
     if ((await github.behind({ cwd: root, branch, base: prBase })) === 0) return false;
-    // A merge with no conflicts can wait for the user: "Merge main" on the watch page, or a handoff run.
-    if (mergeMain === "conflicts" && !(await github.conflicts({ cwd: root, branch, base: prBase }))) return false;
     // The fetch does not prune, so the branch of a merged or closed PR stays on origin.
     const commits = `${head} ${baseSha}`;
     if (noOpenPr.get(issue) === commits) return false;
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
+    // A merge with no conflicts can wait for the user: "Merge main" on the watch page, or a handoff run.
+    if (mergeMain === "conflicts" && !(await github.conflicts({ cwd: root, branch, base: prBase }))) return false;
     // A merge run works on the PR of the watch, whose base is prBase. Another open PR of the branch, or another
     // base, fails the run at its start.
     const open = await github.findOpenPr({ cwd: root, branch });

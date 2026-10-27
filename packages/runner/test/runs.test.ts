@@ -1558,10 +1558,11 @@ describe("merge runs that the runner queues", () => {
     messageWaits: false,
     ...over,
   });
-  // A runner with a clock that the test moves, and open PRs that are behind main.
+  // A runner with a clock that the test moves, and open PRs that are behind main. mergeMain is always, unless the
+  // test sets it.
   function behind(rows: InProgressWatch[], over: Parameters<typeof setup>[0] = {}) {
     let at = 0;
-    const ctx = setup({ queue: [], now: () => at, ...over });
+    const ctx = setup({ queue: [], now: () => at, mergeMain: "always", ...over });
     ctx.fake.inProgress.list.mockResolvedValue(rows);
     ctx.github.behind.mockResolvedValue(3);
     const later = () => (at += 60_000);
@@ -1730,8 +1731,37 @@ describe("merge runs that the runner queues", () => {
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
   });
 
+  it("queue no merge run with no mergeMain when the merge of origin/main has no conflicts", async () => {
+    // undefined: the default of the runner applies.
+    const { fake, runner, github } = behind([watchRow()], { mergeMain: undefined });
+    await runner.queueMerges();
+    expect(github.behind).toHaveBeenCalled();
+    expect(github.conflicts).toHaveBeenCalledWith({ cwd: "/repo", branch, base: "main" });
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("check for conflicts with mergeMain conflicts only after the merge runs of the watch and the open PR", async () => {
+    const { fake, runner, github, later } = behind([watchRow()], { mergeMain: "conflicts" });
+    await runsOf(fake, [run({ kind: "merge", status: "failed", baseSha: MAIN_SHA })]);
+    await runner.queueMerges();
+    expect(github.conflicts).not.toHaveBeenCalled();
+    // The merge has conflicts, but the branch has no open PR: the next check skips the branch until a commit moves.
+    await runsOf(fake, []);
+    github.conflicts.mockResolvedValue(true);
+    github.findOpenPr.mockResolvedValue(null);
+    later();
+    await runner.queueMerges();
+    expect(github.conflicts).toHaveBeenCalledTimes(1);
+    expect(github.findOpenPr).toHaveBeenCalledTimes(1);
+    later();
+    await runner.queueMerges();
+    expect(github.conflicts).toHaveBeenCalledTimes(1);
+    expect(github.findOpenPr).toHaveBeenCalledTimes(1);
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
   it("check for no conflicts with mergeMain always", async () => {
-    const { fake, runner, github } = behind([watchRow()]);
+    const { fake, runner, github } = behind([watchRow()], { mergeMain: "always" });
     await runner.queueMerges();
     expect(github.conflicts).not.toHaveBeenCalled();
     expect(fake.runs.create).toHaveBeenCalledTimes(1);

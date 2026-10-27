@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
 // When the runner queues a merge run on an open PR that is behind origin/<prBase> (ADR 0013).
@@ -11,21 +12,29 @@ export type Config = { mergeMain: MergeMain };
 
 export const DEFAULT_CONFIG: Config = { mergeMain: "conflicts" };
 
-// The config of the runner, from watchtower.yaml at the root of the Watch Tower checkout. A file that does not
-// exist gives DEFAULT_CONFIG. Throws on a key or a value that the runner does not know.
-export async function loadConfig(path: string): Promise<Config> {
+// watchtower.yaml at the root of this checkout, not of the target repo of the runner.
+export const CONFIG_PATH = fileURLToPath(new URL("../../../watchtower.yaml", import.meta.url));
+
+// The config of the runner, from the file at path. A file that does not exist gives DEFAULT_CONFIG, with read
+// false. Throws on a key or a value that the runner does not know.
+export async function loadConfig(path: string): Promise<{ config: Config; read: boolean }> {
   let text: string;
   try {
     text = await readFile(path, "utf8");
   } catch (err) {
-    if ((err as { code?: unknown }).code === "ENOENT") return DEFAULT_CONFIG;
+    if ((err as { code?: unknown }).code === "ENOENT") return { config: DEFAULT_CONFIG, read: false };
     throw err;
   }
-  return parseConfig(text, path);
+  return { config: parseConfig(text, path), read: true };
 }
 
 export function parseConfig(text: string, path = "watchtower.yaml"): Config {
-  const doc: unknown = parse(text) ?? {};
+  let doc: unknown;
+  try {
+    doc = parse(text) ?? {};
+  } catch (err) {
+    throw new Error(`${path}: ${(err as Error).message}`);
+  }
   if (typeof doc !== "object" || Array.isArray(doc)) throw new Error(`${path} must be a map of settings.`);
   const config = { ...DEFAULT_CONFIG };
   for (const [key, value] of Object.entries(doc as Record<string, unknown>)) {
