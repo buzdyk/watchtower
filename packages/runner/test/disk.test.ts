@@ -573,4 +573,17 @@ describe("the disks of the runner", () => {
     expect(fake.runs.claim).not.toHaveBeenCalled();
     expect(fake.disk.report).not.toHaveBeenCalled();
   });
+
+  it("claims no run and logs nothing when the check throws while the runner stops", async () => {
+    let fail!: (err: Error) => void;
+    const { fake, runner, logs } = setup(() => new Promise<DiskSpace[]>((_, reject) => (fail = reject)));
+    const claiming = runner.claim();
+    await slow(0);
+    const stopping = runner.stop();
+    fail(new Error("boom"));
+    await stopping;
+    await claiming;
+    expect(fake.runs.claim).not.toHaveBeenCalled();
+    expect(logs).toEqual([]);
+  });
 });

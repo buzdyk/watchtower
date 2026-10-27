@@ -239,7 +239,7 @@ export function createRunner({
   // The error of the last report that failed. A failed report sends again on each check, so the same error
   // logs once.
   let lastDiskReportError = "";
-  // After stop(), a check that settles logs and reports nothing.
+  // After stop(), a check that settles holds the claims and the resumes, and logs and reports nothing.
   let diskStopped = false;
   let queueing: Promise<void> | undefined;
   let lastMergeCheckAt = -Infinity;
@@ -1158,7 +1158,8 @@ export function createRunner({
     try {
       disks = await port.check();
     } catch (err) {
-      if (!diskStopped) log(`disk: ${err}`);
+      if (diskStopped) return true;
+      log(`disk: ${err}`);
       return false;
     }
     if (diskStopped) return true;
