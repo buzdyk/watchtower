@@ -1,6 +1,6 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
-import { openDb } from "./db/index.ts";
+import { openDb, storeLabel } from "./db/index.ts";
 import { parseRetentionDays } from "./routes/activity.ts";
 
 const token = process.env.WATCHTOWER_TOKEN || undefined;
@@ -19,10 +19,10 @@ const port = Number(process.env.PORT ?? 8100);
 const activityRetentionDays = parseRetentionDays(process.env.WATCHTOWER_ACTIVITY_RETENTION_DAYS);
 
 const db = await openDb(databaseUrl);
-const store = new URL(databaseUrl);
+const store = storeLabel(databaseUrl);
 const server = serve({ fetch: createApp({ db, token, activityRetentionDays }).fetch, port }, (info) => {
   console.log(
-    `Watch Tower API on http://localhost:${info.port} (store: postgres ${store.host}${store.pathname}, auth: ${token ? "token" : "off"})`,
+    `Watch Tower API on http://localhost:${info.port} (store: ${store}, auth: ${token ? "token" : "off"})`,
   );
 });
 

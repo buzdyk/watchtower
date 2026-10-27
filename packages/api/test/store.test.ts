@@ -1,7 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { describe, expect, it, vi } from "vitest";
-import { openDb } from "../src/db/index.ts";
+import { openDb, storeLabel } from "../src/db/index.ts";
 import { agentRun, questionInput, setup } from "./helpers.ts";
 
 describe("the store", () => {
@@ -32,6 +32,12 @@ describe("the store", () => {
       Pool.mockRestore();
       end.mockRestore();
     }
+  });
+
+  it("names the store for the log without the password, for a URL and for a socket path", () => {
+    expect(storeLabel("postgres://watchtower:secret@db:5432/watchtower")).toBe("postgres db:5432/watchtower");
+    expect(storeLabel("/var/run/postgresql watchtower")).toBe("postgres /var/run/postgresql/watchtower");
+    expect(storeLabel("postgres:///watchtower?host=/var/run/postgresql")).toBe("postgres /var/run/postgresql/watchtower");
   });
 
   it("stores one question for two calls with the same tool call ID at the same time", async () => {

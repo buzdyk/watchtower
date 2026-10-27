@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import type { PgDatabase, PgQueryResultHKT, PgTransaction } from "drizzle-orm/pg-core";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { parse } from "pg-connection-string";
 import { migrate } from "./migrate.ts";
 import * as schema from "./schema.ts";
 
@@ -33,6 +34,17 @@ export async function openDb(url: string): Promise<Db & { $client: pg.Pool }> {
     throw err;
   }
   return db;
+}
+
+// The store at `url` for the log: the host, the port and the database, never the user or the password. The
+// parse of pg reads each form of URL that pg accepts, for example a socket path.
+export function storeLabel(url: string): string {
+  try {
+    const { host, port, database } = parse(url);
+    return `postgres ${host ?? ""}${port ? `:${port}` : ""}/${database ?? ""}`;
+  } catch {
+    return "postgres";
+  }
 }
 
 // The first row of a query, or undefined. A select that wants one row adds .limit(1).
