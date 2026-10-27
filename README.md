@@ -133,7 +133,7 @@ CI (`.github/workflows/ci.yml`) runs on every PR and on every push to `main`. Th
 
 ## Migrations
 
-The schema is in `packages/api/src/db/schema.ts`. To change it, edit the schema, then run `pnpm --filter @watchtower/api db:generate`. drizzle-kit writes a Postgres migration with the time as its prefix, for example `20261025012231_watch_flags.sql`, and a snapshot. The first migration is the baseline of ADR 0014: it makes the schema in an empty database, and it replaces the SQLite migrations. A table that a route orders by has a `seq` identity column, in place of the `rowid` of SQLite. The API leaves `seq` out of its responses.
+The schema is in `packages/api/src/db/schema.ts`. To change it, edit the schema, then run `pnpm --filter @watchtower/api db:generate`. drizzle-kit writes a Postgres migration with the time as its prefix, for example `20261025012231_watch_flags.sql`, and a snapshot. The first migration is the baseline of ADR 0014: it makes the schema in an empty database. A table that a route orders by has a `seq` identity column. The API leaves `seq` out of its responses.
 
 The API applies each migration whose hash is not in the `drizzle.__drizzle_migrations` table of the store, in the order of the journal. A migration that merges after a migration with a later time also applies. All the pending migrations apply in one transaction. The migrator takes an advisory lock (`pg_advisory_xact_lock`) first, so a second api that starts at the same time waits, then applies nothing.
 

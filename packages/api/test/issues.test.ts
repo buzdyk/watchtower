@@ -158,6 +158,30 @@ describe("issues", () => {
     expect(await client.issues.get("WT-7")).toEqual(stored);
   });
 
+  // Postgres does not store U+0000 in text. The runner syncs the description of Linear as it is.
+  it("stores an issue whose description has a NUL character", async () => {
+    const { call, client } = await setup();
+    const res = await call("PUT", "/issues", [issueInput({ key: "WT-1", description: "a\u0000b" })]);
+    expect(res.status).toBe(200);
+    expect((await client.issues.get("WT-1")).description).toBe("ab");
+  });
+
+  // jsonb refuses a lone surrogate, for example the half of an emoji that a cut string keeps.
+  it("stores an issue whose label has a lone surrogate, with U+FFFD in its place", async () => {
+    const { call, client } = await setup();
+    const body = JSON.stringify([issueInput({ key: "WT-1", labels: ["bug"] })]).replace('"bug"', '"bug\\ud83d"');
+    const res = await call("PUT", "/issues", body);
+    expect(res.status).toBe(200);
+    expect((await client.issues.get("WT-1")).labels).toEqual(["bug�"]);
+  });
+
+  it("keeps the title of an issue when the body also has a key with a NUL character in it", async () => {
+    const { call, client } = await setup();
+    const body = JSON.stringify([issueInput({ key: "WT-1", title: "Real" })]).replace('"title":"Real"', '"title":"Real","ti\\u0000tle":"Other"');
+    expect((await call("PUT", "/issues", body)).status).toBe(200);
+    expect((await client.issues.get("WT-1")).title).toBe("Real");
+  });
+
   it("answers 404 for a key with no row, and 400 for a key that is not valid", async () => {
     const { call } = await setup();
     expect(await call("GET", "/issues/WT-404")).toEqual({ status: 404, body: { error: "issue not found" } });
@@ -204,10 +228,11 @@ describe("issues", () => {
     expect(written?.blockers).toEqual([wt1]);
   });
 
-  it("stores more relations than SQLite accepts as variables in one statement", async () => {
+  // A row has 4 parameters: 16400 rows have 65600, more than the 65535 of Postgres.
+  it("stores more relations than Postgres accepts as parameters in one statement", async () => {
     const { client, call } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1" })]);
-    const input = Array.from({ length: 8200 }, (_, i) => ({
+    const input = Array.from({ length: 16400 }, (_, i) => ({
       issue: "WT-1",
       blocker: { key: `NS-${i + 1}`, status: "Todo", closedAt: null },
     }));
@@ -237,6 +262,26 @@ describe("issues", () => {
       ["WT-10", "WT-2"],
     ]);
     expect((await client.issues.get("WT-1")).blockers.map((b) => b.key)).toEqual(["WT-2", "WT-11"]);
+  });
+
+  it("sorts a blocker with a number larger than a 32-bit integer", async () => {
+    const { client, call } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" })]);
+    const blocker = (key: string) => ({ key, status: "Todo", closedAt: null });
+
+    const res = await call("PUT", "/issues/blockers", [
+      { issue: "WT-1", blocker: blocker("WT-99999999999") },
+      { issue: "WT-1", blocker: blocker("WT-2") },
+    ]);
+
+    expect(res.status).toBe(200);
+    expect(res.body.map((r: { blocker: { key: string } }) => r.blocker.key)).toEqual(["WT-2", "WT-99999999999"]);
+    const list = await call("GET", "/issues");
+    expect(list.status).toBe(200);
+    expect(list.body.find((i: { key: string }) => i.key === "WT-1").blockers.map((b: { key: string }) => b.key)).toEqual([
+      "WT-2",
+      "WT-99999999999",
+    ]);
   });
 
   it("sorts a blocker with a digit in the team key by team, then by number", async () => {

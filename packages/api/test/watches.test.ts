@@ -47,6 +47,14 @@ describe("watches", () => {
     expect(await client.watches.list()).toEqual([]);
   });
 
+  // Postgres does not store U+0000.
+  it("returns 400 on U+0000 in the path", async () => {
+    const { call } = await setup();
+    const { status, body } = await call("GET", "/watches/a%00b");
+    expect(status).toBe(400);
+    expect(body.error).toBe("U+0000 in the path or the query");
+  });
+
   it("starts a watch on an issue with an implementation run, and not without an issue", async () => {
     const { call, client } = await setup();
     const { run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });

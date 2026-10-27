@@ -39,8 +39,8 @@ import type {
   WakeupReason,
 } from "@watchtower/contract";
 
-// The order of the rows, in place of the rowid of SQLite: the routes order by it and compare it. An
-// upsert keeps the seq of the row. The API leaves it out of its responses: see fields.
+// The order of the rows: the routes order by it and compare it. An upsert keeps the seq of the row. The
+// API leaves it out of its responses: see fields.
 const seq = bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity();
 
 // The columns of the table without seq, for a select or a returning.

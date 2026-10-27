@@ -1,11 +1,12 @@
 import { PGlite } from "@electric-sql/pglite";
-import { describe, expect, it } from "vitest";
+import pg from "pg";
+import { describe, expect, it, vi } from "vitest";
+import { openDb, storeLabel } from "../src/db/index.ts";
 import { agentRun, questionInput, setup } from "./helpers.ts";
 
 describe("the store", () => {
-  // The routes that check, then write, run in one transaction each. The transactions run one at a
-  // time, on the one connection of the pool of the api and on PGlite, so the second sees the write of
-  // the first, as on SQLite.
+  // The routes that check, then write, run in one transaction each. On PGlite the transactions run one at a
+  // time, so the second sees the write of the first.
   it("runs two requests that check, then write, one after the other", async () => {
     const { call, client } = await setup();
     const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
@@ -17,6 +18,26 @@ describe("the store", () => {
     ]);
     expect(results.map((r) => r.status).toSorted()).toEqual([201, 409]);
     expect((await client.watches.get(watch.id)).runs.filter((r) => r.status === "queued")).toHaveLength(1);
+  });
+
+  // The api has one connection, so its transactions run one at a time (ADR 0014).
+  it("opens a pool of one connection, and ends it when the migrations fail", async () => {
+    const Pool = vi.spyOn(pg, "Pool");
+    const end = vi.spyOn(pg.Pool.prototype, "end");
+    try {
+      await expect(openDb("postgres://127.0.0.1:1/x")).rejects.toThrow();
+      expect(Pool).toHaveBeenCalledWith(expect.objectContaining({ max: 1 }));
+      expect(end).toHaveBeenCalled();
+    } finally {
+      Pool.mockRestore();
+      end.mockRestore();
+    }
+  });
+
+  it("names the store for the log without the password, for a URL and for a socket path", () => {
+    expect(storeLabel("postgres://watchtower:secret@db:5432/watchtower")).toBe("postgres db:5432/watchtower");
+    expect(storeLabel("/var/run/postgresql watchtower")).toBe("postgres /var/run/postgresql/watchtower");
+    expect(storeLabel("postgres:///watchtower?host=/var/run/postgresql")).toBe("postgres /var/run/postgresql/watchtower");
   });
 
   it("stores one question for two calls with the same tool call ID at the same time", async () => {

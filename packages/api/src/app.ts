@@ -28,6 +28,14 @@ export function createApp({ db, token, activityRetentionDays }: AppOptions) {
 
   app.get("/health", (c) => c.json({ ok: true }));
   if (token) app.use("*", bearerAuth(token));
+  // Postgres does not store the character U+0000, so a path or query parameter with it gets a 400 and not a 500.
+  // The URL parser writes U+0000 in the path as %00. The check reads the raw path, so a bad % escape cannot throw.
+  app.use("*", async (c, next) => {
+    const url = new URL(c.req.url);
+    const nul = [...url.searchParams].some(([key, value]) => key.includes("\u0000") || value.includes("\u0000"));
+    if (url.pathname.includes("%00") || nul) throw new HttpError(400, { error: "U+0000 in the path or the query" });
+    await next();
+  });
 
   app.route("/questions", questionRoutes(db));
   app.route("/reviews", reviewRoutes(db));

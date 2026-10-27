@@ -30,14 +30,25 @@ export function validate<T>(schema: Schema<T>, value: unknown): T {
   });
 }
 
-export async function readBody<T>(c: Context, schema: Schema<T>): Promise<T> {
-  let json: unknown;
+// Postgres does not store the character U+0000 in text or in jsonb, and jsonb refuses a lone UTF-16 surrogate.
+// The parse removes U+0000 and puts U+FFFD in place of a lone surrogate, in each string value. A text column
+// also stores U+FFFD for a lone surrogate. The keys stay as they are: the schemas drop a key that they do not name.
+const NUL = /\u0000/g;
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+const storable = (_key: string, value: unknown) =>
+  typeof value === "string" ? value.replace(NUL, "").replace(LONE_SURROGATE, "\uFFFD") : value;
+
+// The JSON of a request body. Each route that reads a body reads it through this function.
+export function parseJson(text: string): unknown {
   try {
-    json = await c.req.json();
+    return JSON.parse(text, storable);
   } catch {
     throw new HttpError(400, { error: "invalid JSON" });
   }
-  return validate(schema, json);
+}
+
+export async function readBody<T>(c: Context, schema: Schema<T>): Promise<T> {
+  return validate(schema, parseJson(await c.req.text()));
 }
 
 export const now = () => new Date().toISOString();

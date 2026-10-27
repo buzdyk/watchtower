@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import type { PgDatabase, PgQueryResultHKT, PgTransaction } from "drizzle-orm/pg-core";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { parse } from "pg-connection-string";
 import { migrate } from "./migrate.ts";
 import * as schema from "./schema.ts";
 
@@ -17,7 +18,7 @@ export type Store = Db | PgTransaction<PgQueryResultHKT, Schema, ExtractTablesWi
 export const migrationsFolder = fileURLToPath(new URL("../../drizzle", import.meta.url));
 
 // Opens a pool of one connection to the store at `url` and applies the pending migrations. With one
-// connection, the transactions run one at a time, as on SQLite: the routes that check, then write,
+// connection, the transactions run one at a time: the routes that check, then write,
 // depend on it (ADR 0014). A query inside a transaction must use the transaction: a query on the
 // database waits for the one connection, so it waits forever.
 export async function openDb(url: string): Promise<Db & { $client: pg.Pool }> {
@@ -33,6 +34,17 @@ export async function openDb(url: string): Promise<Db & { $client: pg.Pool }> {
     throw err;
   }
   return db;
+}
+
+// The store at `url` for the log: the host, the port and the database, never the user or the password. The
+// parse of pg reads each form of URL that pg accepts, for example a socket path.
+export function storeLabel(url: string): string {
+  try {
+    const { host, port, database } = parse(url);
+    return `postgres ${host ?? ""}${port ? `:${port}` : ""}/${database ?? ""}`;
+  } catch {
+    return "postgres";
+  }
 }
 
 // The first row of a query, or undefined. A select that wants one row adds .limit(1).

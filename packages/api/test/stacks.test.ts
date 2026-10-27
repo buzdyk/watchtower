@@ -107,6 +107,7 @@ describe("run stacks", () => {
     ["a worktreeRunnerPid of 0", { worktreeRunnerPid: 0 }],
     ["a negative worktreeRunnerPid", { worktreeRunnerPid: -1 }],
     ["a worktreeRunnerPid that is not an integer", { worktreeRunnerPid: 1.5 }],
+    ["a worktreeRunnerPid larger than an integer column", { worktreeRunnerPid: 3000000000 }],
     ["an empty project", { project: "" }],
     ["an empty service name", { services: [{ ...service, name: "" }] }],
     ["an empty service state", { services: [{ ...service, state: "" }] }],
