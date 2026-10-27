@@ -52,7 +52,7 @@ type SubagentGroup = { kind: "subagent"; subagent: MessageSubagent; messages: Me
 // its questions and the issue lists of the agent, newest first, below the message box. A done watch has no message box. Extractions: the work
 // without a ticket that its agents recorded. Activity: the tool calls and the subagents of its runs, newest
 // first. Draft: the spec drafts of the epic of its issue;
-// a watch without an issue has no draft. The key makes a new chat for each watch.
+// a watch without an issue has no draft. Actions: the controls of the watch. The key makes a new chat for each watch.
 export function WatchPage() {
   const watchId = useParams().id ?? "";
   return <WatchChat key={watchId} watchId={watchId} />;
@@ -86,7 +86,7 @@ function RunRedirectTo({ runId }: { runId: string }) {
   );
 }
 
-type Tab = "chat" | "runs" | "extractions" | "activity" | "draft";
+type Tab = "chat" | "runs" | "extractions" | "activity" | "draft" | "actions";
 
 function WatchChat({ watchId }: { watchId: string }) {
   const client = useClient();
@@ -173,6 +173,7 @@ function WatchChat({ watchId }: { watchId: string }) {
       ),
     });
   }
+  tabs.push({ key: "actions", label: "Actions" });
   const selectTab = (next: Tab) => {
     setTab(next);
     document.getElementById(`${id}-${next}-tab`)?.focus();
@@ -236,26 +237,22 @@ function WatchChat({ watchId }: { watchId: string }) {
   };
   // The PR of the watch shows in the header, not on its run cards.
   const prUrl = state.data?.watch.prUrl ?? null;
+  const prLink = prUrl && (
+    <p className="run-links">
+      <PrLink url={prUrl} />
+    </p>
+  );
   // The new PR shows in the header at once.
   const setPr = async (url: string) => {
     const watch = await client.watches.setPr(watchId, { prUrl: url });
     flushSync(() => changeWatch(watch));
   };
-  // A new control when the watch goes done or opens again, so an open form and its text do not come back
-  // after Resume.
-  const prControl = state.data ? (
-    <WatchPr
-      key={state.data.watch.doneAt ? "done" : "open"}
-      prUrl={prUrl}
-      onSet={state.data.watch.doneAt ? null : setPr}
-    />
-  ) : null;
   return (
     <section className="page" aria-labelledby="page-title">
       {/* A new header for each key, so the data of an old key does not show. */}
       {issue ? (
         <IssueHeader key={issue} issue={issue}>
-          {prControl}
+          {prLink}
         </IssueHeader>
       ) : (
         <header className="watch-header">
@@ -267,27 +264,8 @@ function WatchChat({ watchId }: { watchId: string }) {
               </span>
             </p>
           )}
-          {prControl}
-          {onLink && <LinkIssueForm onLink={onLink} />}
+          {prLink}
         </header>
-      )}
-      {/* The run buttons and Mark done share one row. The reasons and the errors go under it. */}
-      {state.data && (
-        <div className="watch-actions">
-          <IssueRuns watch={state.data.watch} onStarted={handedOff} />
-          <MarkDone
-            watch={state.data.watch}
-            openQuestion={openQuestion?.kind === "question" ? openQuestion.question.id : null}
-            questionLink={(questionId) => `#${id}-question-${questionId}`}
-            onShowQuestion={showQuestion}
-            extractions={extractions.data ?? null}
-            extractionsFailed={Boolean(extractions.error)}
-            extractionsTab={`#${id}-extractions`}
-            onShowExtractions={() => selectTab("extractions")}
-            onChange={changeWatch}
-            onStarted={runStarted}
-          />
-        </div>
       )}
       {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
           The hold polls the disks only after the watch loads, and not on a done watch. */}
@@ -364,6 +342,32 @@ function WatchChat({ watchId }: { watchId: string }) {
           <DraftTab issue={issue} onFailed={setDraftFailed} />
         </div>
       )}
+      <div id={`${id}-actions`} role="tabpanel" aria-labelledby={`${id}-actions-tab`} hidden={tab !== "actions"}>
+        <LoadState state={state} />
+        {state.data && (
+          <div className="watch-controls">
+            {/* A done watch has no PR control, so an open form and its text do not come back after Resume. */}
+            {!state.data.watch.doneAt && <WatchPr prUrl={prUrl} onSet={setPr} />}
+            {onLink && <LinkIssueForm onLink={onLink} />}
+            {/* The run buttons and Mark done share one row. The reasons and the errors go under it. */}
+            <div className="watch-actions">
+              <IssueRuns watch={state.data.watch} onStarted={handedOff} />
+              <MarkDone
+                watch={state.data.watch}
+                openQuestion={openQuestion?.kind === "question" ? openQuestion.question.id : null}
+                questionLink={(questionId) => `#${id}-question-${questionId}`}
+                onShowQuestion={showQuestion}
+                extractions={extractions.data ?? null}
+                extractionsFailed={Boolean(extractions.error)}
+                extractionsTab={`#${id}-extractions`}
+                onShowExtractions={() => selectTab("extractions")}
+                onChange={changeWatch}
+                onStarted={runStarted}
+              />
+            </div>
+          </div>
+        )}
+      </div>
     </section>
   );
 }
@@ -444,10 +448,10 @@ function LinkIssueForm({ onLink }: { onLink: (issue: string) => Promise<void> })
   );
 }
 
-// The PR link of the watch, and the Set PR or Change PR button that opens an inline form for it. A done
-// watch has no button (onSet is null). The form checks the URL with the schema of the API before it sends,
-// and shows the error of the API as it is.
-function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: ((url: string) => Promise<void>) | null }) {
+// The Set PR or Change PR button that opens an inline form for the PR of the watch. The PR link shows in
+// the header. The form checks the URL with the schema of the API before it sends, and shows the error of
+// the API as it is.
+function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: (url: string) => Promise<void> }) {
   const id = useId();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
@@ -480,7 +484,6 @@ function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: ((url: string)
       input.current?.focus();
       return;
     }
-    if (!onSet) return;
     setInvalid(null);
     setSending(true);
     try {
@@ -500,7 +503,7 @@ function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: ((url: string)
     close();
   };
 
-  const button = onSet && !editing && (
+  const button = !editing && (
     <button
       type="button"
       className="link-button"
@@ -523,13 +526,8 @@ function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: ((url: string)
 
   return (
     <>
-      {(prUrl || button) && (
-        <p className="run-links">
-          {prUrl && <PrLink url={prUrl} />}
-          {button}
-        </p>
-      )}
-      {onSet && editing && (
+      {button && <p className="run-links">{button}</p>}
+      {editing && (
         <form className="pr-form" aria-label="Set the PR" onSubmit={submit} onKeyDown={onKeyDown} noValidate>
           <div className="field">
             <label htmlFor={`${id}-pr`}>Pull request URL</label>
