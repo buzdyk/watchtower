@@ -193,51 +193,14 @@ function readRows(sqlite: DatabaseSync, table: Table): { rows: Value[][]; rowids
   const select = table.columns.map((c) => (c.kind === "rowid" ? `"rowid"` : `"${c.name}"`)).join(", ");
   const source = sqlite.prepare(`SELECT "rowid" AS "__rowid", ${select} FROM "${table.name}" ORDER BY "rowid"`);
   source.setReturnArrays(true);
-  let all: (Value | Uint8Array)[][];
-  try {
-    all = source.all() as unknown as (Value | Uint8Array)[][];
-  } catch (err) {
-    // node:sqlite cannot read an integer above 2^53 as a JavaScript number.
-    if (err instanceof RangeError) throw new CopyError(largeIntegers(sqlite, table));
-    throw err;
-  }
   const rowids: number[] = [];
-  const rows = all.map((raw) => {
+  const rows = (source.all() as unknown as (Value | Uint8Array)[][]).map((raw) => {
     const [rowid, ...values] = raw;
     rowids.push(rowid as number);
     return values.map((value, i) => convert(sqlite, table, table.columns[i]!, rowid as number, value));
   });
   const { n } = sqlite.prepare(`SELECT count(*) AS n FROM "${table.name}"`).get() as { n: number };
   return { rows, rowids, count: n };
-}
-
-// The message for the integers of the table that a JavaScript number cannot hold: the table, the row and the
-// column of each. The query reads the rowid and the value as text, so that it can read them.
-function largeIntegers(sqlite: DatabaseSync, table: Table): string {
-  const problems: string[] = [];
-  for (const column of table.columns.filter((c) => c.kind !== "rowid")) {
-    const found = sqlite
-      .prepare(
-        `SELECT CAST("rowid" AS TEXT) AS rowid, CAST("${column.name}" AS TEXT) AS value FROM "${table.name}" WHERE typeof("${column.name}") = 'integer' AND ("${column.name}" > ${Number.MAX_SAFE_INTEGER} OR "${column.name}" < ${Number.MIN_SAFE_INTEGER}) ORDER BY "rowid"`,
-      )
-      .all() as { rowid: string; value: string }[];
-    for (const { rowid, value } of found) {
-      problems.push(`Table ${table.name}, ${safeRowName(sqlite, table, rowid)}: column ${column.name} holds ${value}, which is out of the range of a JavaScript number.`);
-    }
-  }
-  if (problems.length === 0) problems.push(`Table ${table.name}: a rowid is out of the range of a JavaScript number.`);
-  return problems.join("\n");
-}
-
-// The name of the row, or "row <rowid>" when the rowid or the primary key is out of the range of a JavaScript number.
-function safeRowName(sqlite: DatabaseSync, table: Table, rowid: string): string {
-  if (!Number.isSafeInteger(Number(rowid))) return `row ${rowid}`;
-  try {
-    return rowName(sqlite, table, Number(rowid));
-  } catch (err) {
-    if (err instanceof RangeError) return `row ${rowid}`;
-    throw err;
-  }
 }
 
 function convert(sqlite: DatabaseSync, table: Table, column: Column, rowid: number, value: Value | Uint8Array): Value {

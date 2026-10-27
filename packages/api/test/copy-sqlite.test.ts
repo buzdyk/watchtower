@@ -260,18 +260,6 @@ describe("copy-sqlite", () => {
     await expectNothingWritten(db);
   });
 
-  it("stops on an integer above 2^53, names the table, the row and the column, and writes nothing", async () => {
-    const db = await freshDb();
-    const path = sqliteFile(`UPDATE activity SET duration_ms = 9223372036854775807 WHERE id = 'a-1';`);
-
-    const error = copySqlite(path, db, quiet);
-    await expect(error).rejects.toBeInstanceOf(CopyError);
-    await expect(error).rejects.toThrow(
-      `Table activity, row 1 (id = "a-1"): column duration_ms holds 9223372036854775807, which is out of the range of a JavaScript number.`,
-    );
-    await expectNothingWritten(db);
-  });
-
   it("stops on an integer that is larger than a JavaScript number, names the table and the row, and writes nothing", async () => {
     const db = await freshDb();
     // Without the check, node:sqlite throws a RangeError, which is not a CopyError.
