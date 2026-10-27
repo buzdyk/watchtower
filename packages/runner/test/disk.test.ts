@@ -1,6 +1,11 @@
 import { type DiskSpace, ReportDisk } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import { readdir, stat } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
   createDisk,
   type DiskChild,
@@ -54,6 +59,8 @@ function hangs() {
   const child: DiskChild = { result: new Promise(() => {}), exited: new Promise(() => {}), kill };
   return { child, kill };
 }
+
+const execFileAsync = promisify(execFile);
 
 const slow = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -115,6 +122,34 @@ describe("createDisk", () => {
     expect(Date.now() - started).toBeLessThan(2000);
     expect(root).toEqual({ path: "/", free: null, size: null, error: "statfs of / did not answer in 0.2 s" });
   });
+
+  it("lets the runner process exit after stop, while a killed child keeps its pipes open", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "wt-disk-"));
+    try {
+      // The child gives its stdout and stderr to a grandchild that sleeps for 5 s, so the pipes stay open
+      // after the SIGKILL of the child.
+      const hold = `require("node:child_process").spawn("sleep", ["5"], { stdio: "inherit" }); setInterval(() => {}, 1e9);`;
+      const script = join(dir, "runner.mts");
+      await writeFile(
+        script,
+        `import { createDisk, statfsInChild } from ${JSON.stringify(fileURLToPath(new URL("../src/disk.ts", import.meta.url)))};
+const disk = createDisk({ minFree: 0, paths: ["/"], timeoutMs: 100, readInChild: (p) => statfsInChild(p, ${JSON.stringify(hold)}) });
+const [root] = await disk.check();
+process.stdout.write(root.error);
+disk.stop();
+`,
+      );
+      const started = Date.now();
+      const { stdout } = await execFileAsync(process.execPath, ["--import", "tsx", script], {
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
+        timeout: 10_000,
+      });
+      expect(stdout).toBe("statfs of / did not answer in 0.1 s");
+      expect(Date.now() - started).toBeLessThan(2000);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
 
   it("sends SIGKILL to a child that does not answer, and settles while the child stays alive", async () => {
     const hung = hangs();

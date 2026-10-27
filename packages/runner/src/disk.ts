@@ -118,11 +118,18 @@ export function statfsInChild(path: string, script = STATFS_SCRIPT): DiskChild {
   let stderr = "";
   child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
-  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-    child.once("error", reject);
+  // "close" comes after the exit of the child and the end of its pipes, so the result reads all of stdout.
+  // A failed spawn gives "error". A kill() can give one more "error", so the listener stays.
+  const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+    child.on("error", reject);
     child.once("close", (code, signal) => resolve({ code, signal }));
   });
-  const result = exited.then(({ code, signal }) => {
+  // "exit" comes when the child exits, also while a grandchild keeps the pipes open.
+  const exited = new Promise<void>((resolve) => {
+    child.on("error", () => resolve());
+    child.once("exit", () => resolve());
+  });
+  const result = closed.then(({ code, signal }) => {
     if (code !== 0) throw new Error(stderr.trim() || `statfs of ${path} exited with ${signal ?? `code ${code}`}`);
     let value: unknown;
     try {
@@ -138,12 +145,14 @@ export function statfsInChild(path: string, script = STATFS_SCRIPT): DiskChild {
   });
   return {
     result,
-    exited: exited.then(
-      () => undefined,
-      () => undefined,
-    ),
+    exited,
+    // After SIGKILL, the child and its pipes do not keep the event loop of the runner alive. A child in a
+    // stuck syscall, or a grandchild with the pipes, can stay alive, and the runner process can still exit.
     kill: () => {
       child.kill("SIGKILL");
+      child.unref();
+      child.stdout.destroy();
+      child.stderr.destroy();
     },
   };
 }
