@@ -4,6 +4,8 @@
 !.env.example
 # Host ~/.claude.json snapshot staged for the devcontainer.
 .devcontainer/.claude.json.seed
+# Local Claude settings, per user.
+.claude/settings.local.json
 
 # Target repos of the runner, cloned by .devcontainer/post-create.sh.
 /repos/
