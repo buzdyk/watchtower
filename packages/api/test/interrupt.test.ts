@@ -17,7 +17,7 @@ async function interruptAndResume(client: Client, runId: string) {
 
 describe("interrupt", () => {
   it("sets a running run interrupted with the reason and adds a runner-restarted wakeup on the run", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const run = await agentRun(client);
     const { status, body } = await call("POST", `/runs/${run.id}/interrupt`, { reason: REASON });
     expect(status).toBe(200);
@@ -28,7 +28,7 @@ describe("interrupt", () => {
   });
 
   it("keeps the watch busy while the run is interrupted", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const run = await agentRun(client);
     await client.runs.interrupt(run.id, REASON);
     const err = await errorOf(client.watches.done(run.watchId));
@@ -37,7 +37,7 @@ describe("interrupt", () => {
   });
 
   it(`fails the run with no wakeup at the fourth interrupt in a row`, async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const run = await agentRun(client);
     for (let i = 0; i < 3; i++) await interruptAndResume(client, run.id);
     const failed = await client.runs.interrupt(run.id, REASON);
@@ -46,7 +46,7 @@ describe("interrupt", () => {
   });
 
   it("counts again from 0 after an answer wakes the run", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const run = await agentRun(client);
     for (let i = 0; i < 3; i++) await interruptAndResume(client, run.id);
     // The run asks, so it waits. The answer wakes it.
@@ -61,7 +61,7 @@ describe("interrupt", () => {
   });
 
   it("does not count a file-extraction wakeup of the run as a reset", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const run = await agentRun(client);
     for (let i = 0; i < 3; i++) {
       await interruptAndResume(client, run.id);
@@ -72,7 +72,7 @@ describe("interrupt", () => {
   });
 
   it("does not count a scoping-complete wakeup of the run as a reset", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const run = await agentRun(client);
     await client.drafts.open("WT-1", { runId: run.id, members: [{ key: "WT-1", updatedAt: "2026-10-20T10:00:00.000Z" }] });
     const markdown = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
@@ -87,7 +87,7 @@ describe("interrupt", () => {
   });
 
   it.each(["done", "failed", "waiting"] as const)("returns 409 for a %s run and changes nothing", async (status) => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const run = await agentRun(client);
     await client.runs.update(run.id, { status });
     const before = await client.runs.get(run.id);
@@ -98,7 +98,7 @@ describe("interrupt", () => {
   });
 
   it("refuses PATCH with status interrupted and changes nothing, as only the interrupt adds the wakeup", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const run = await agentRun(client);
     const before = await client.runs.get(run.id);
     const res = await call("PATCH", `/runs/${run.id}`, { status: "interrupted" });
@@ -108,7 +108,7 @@ describe("interrupt", () => {
   });
 
   it("returns 400 without a reason and 404 for an unknown run", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const run = await agentRun(client);
     expect((await call("POST", `/runs/${run.id}/interrupt`, { reason: " " })).status).toBe(400);
     expect((await call("POST", "/runs/nope/interrupt", { reason: REASON })).status).toBe(404);

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableColumns, inArray, max, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, max, notInArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   Issue,
@@ -9,8 +9,8 @@ import {
   SetIssueBlockers,
   UpsertIssues,
 } from "@watchtower/contract";
-import type { Db, Store } from "../db/index.ts";
-import { issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
+import { type Db, first, type Store } from "../db/index.ts";
+import { fields, issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
 import { notFound, now, readBody, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
 import { active } from "./runs.ts";
@@ -18,22 +18,22 @@ import { sight } from "./sightings.ts";
 
 const ListQuery = Issue.pick({ status: true }).partial();
 
-// One format for every stored timestamp, so that SQLite compares them as text in time order.
+// One format for every stored timestamp, so that Postgres compares them as text in time order.
 const iso = (at: string) => new Date(at).toISOString();
 
-// The most rows in one insert into issue_blockers. A row has 4 variables, and SQLite accepts a maximum of
-// 32766 variables in one statement.
+// The most rows in one insert into issue_blockers. A row has 4 parameters, and Postgres accepts a maximum of
+// 65535 parameters in one statement.
 const BLOCKERS_PER_INSERT = 1000;
 
 // The columns of the contract Issue.
-const { sightable: _sightable, ...stored } = getTableColumns(issues);
+const { sightable: _sightable, ...stored } = fields(issues);
 const issueColumns = { ...stored, blockers: blockersOf(issues.key) };
 
 // When the API stored the first issues. The first call sets it.
-function firstSync(store: Store, at: string): string {
-  const row = store.select().from(issueSync).get();
+async function firstSync(store: Store, at: string): Promise<string> {
+  const row = await first(store.select().from(issueSync).limit(1));
   if (row) return row.firstSyncAt;
-  store.insert(issueSync).values({ id: 1, firstSyncAt: at }).run();
+  await store.insert(issueSync).values({ id: 1, firstSyncAt: at });
   return at;
 }
 
@@ -45,38 +45,42 @@ export function issueRoutes(db: Db) {
     .put("/", async (c) => {
       const input = await readBody(c, UpsertIssues);
       const at = now();
-      const written = db.transaction((tx) => {
-        const firstSyncAt = firstSync(tx, at);
-        return input.flatMap(({ previousKeys, ...issue }) => {
+      const written = await db.transaction(async (tx) => {
+        const firstSyncAt = await firstSync(tx, at);
+        const written: Issue[] = [];
+        for (const { previousKeys, ...issue } of input) {
           // An issue that moved back has its key in previousKeys too.
           const gone = previousKeys.filter((k) => k !== issue.key);
           const goneRows = gone.length
-            ? tx.select({ sightable: issues.sightable }).from(issues).where(inArray(issues.key, gone)).all()
+            ? await tx.select({ sightable: issues.sightable }).from(issues).where(inArray(issues.key, gone))
             : [];
           if (gone.length) {
-            tx.delete(issues).where(inArray(issues.key, gone)).run();
-            tx.update(issues).set({ parent: issue.key }).where(inArray(issues.parent, gone)).run();
+            await tx.delete(issues).where(inArray(issues.key, gone));
+            await tx.update(issues).set({ parent: issue.key }).where(inArray(issues.parent, gone));
             // The sighting goes with the issue, so a decided issue does not come back with its new key.
-            const sighted = tx.select({ id: sightings.id }).from(sightings).where(eq(sightings.issue, issue.key)).get();
-            const moved = tx.select({ id: sightings.id }).from(sightings).where(inArray(sightings.issue, gone)).get();
-            if (!sighted && moved) tx.update(sightings).set({ issue: issue.key }).where(eq(sightings.id, moved.id)).run();
+            const sighted = await first(tx.select({ id: sightings.id }).from(sightings).where(eq(sightings.issue, issue.key)).limit(1));
+            const moved = await first(tx.select({ id: sightings.id }).from(sightings).where(inArray(sightings.issue, gone)).limit(1));
+            if (!sighted && moved) await tx.update(sightings).set({ issue: issue.key }).where(eq(sightings.id, moved.id));
             for (const table of [watches, questions]) {
-              tx.update(table).set({ issue: issue.key }).where(inArray(table.issue, gone)).run();
+              await tx.update(table).set({ issue: issue.key }).where(inArray(table.issue, gone));
             }
-            const listed = tx
+            const listed = await tx
               .select({ id: suggestions.id, items: suggestions.items })
               .from(suggestions)
-              .where(sql`exists (select 1 from json_each(${suggestions.items}) where json_extract(value, '$.issue') in ${gone})`)
-              .all();
+              .where(sql`exists (select 1 from jsonb_array_elements(${suggestions.items}) item where item ->> 'issue' in ${gone})`);
             for (const { id, items } of listed) {
               const moved = items.map((item) => (gone.includes(item.issue) ? { ...item, issue: issue.key } : item));
-              tx.update(suggestions).set({ items: moved }).where(eq(suggestions.id, id)).run();
+              await tx.update(suggestions).set({ items: moved }).where(eq(suggestions.id, id));
             }
             // An issue has one active run at most, so only one such run moves to the new key.
-            tx.update(runs).set({ issue: issue.key }).where(and(inArray(runs.issue, gone), notInArray(runs.status, active))).run();
-            const busy = tx.select({ id: runs.id }).from(runs).where(and(eq(runs.issue, issue.key), inArray(runs.status, active))).get();
-            const running = tx.select({ id: runs.id }).from(runs).where(and(inArray(runs.issue, gone), inArray(runs.status, active))).get();
-            if (!busy && running) tx.update(runs).set({ issue: issue.key }).where(eq(runs.id, running.id)).run();
+            await tx.update(runs).set({ issue: issue.key }).where(and(inArray(runs.issue, gone), notInArray(runs.status, active)));
+            const busy = await first(
+              tx.select({ id: runs.id }).from(runs).where(and(eq(runs.issue, issue.key), inArray(runs.status, active))).limit(1),
+            );
+            const running = await first(
+              tx.select({ id: runs.id }).from(runs).where(and(inArray(runs.issue, gone), inArray(runs.status, active))).limit(1),
+            );
+            if (!busy && running) await tx.update(runs).set({ issue: issue.key }).where(eq(runs.id, running.id));
           }
           const row = {
             ...issue,
@@ -88,7 +92,7 @@ export function issueRoutes(db: Db) {
           // A moved issue keeps the flag of its previous rows. Any other issue is sightable when
           // Linear changed it after the first sync.
           const sightable = goneRows.length ? goneRows.some((r) => r.sightable) : row.updatedAt > firstSyncAt;
-          const rows = tx
+          const rows = await tx
             .insert(issues)
             .values({ ...row, sightable })
             .onConflictDoUpdate({
@@ -96,14 +100,16 @@ export function issueRoutes(db: Db) {
               set: changes,
               setWhere: sql`excluded.updated_at > ${issues.updatedAt}`,
             })
-            .returning()
-            .all();
-          return rows.map(({ sightable, ...rest }) => {
-            sight(tx, { ...rest, sightable });
-            const { blockers } = tx.select({ blockers: blockersOf(issues.key) }).from(issues).where(eq(issues.key, rest.key)).get() ?? { blockers: [] };
-            return { ...rest, blockers };
-          });
-        });
+            .returning();
+          for (const { sightable, ...rest } of rows) {
+            await sight(tx, { ...rest, sightable });
+            const { blockers } = (await first(
+              tx.select({ blockers: blockersOf(issues.key) }).from(issues).where(eq(issues.key, rest.key)).limit(1),
+            )) ?? { blockers: [] };
+            written.push({ ...rest, blockers });
+          }
+        }
+        return written;
       });
       return c.json(written satisfies Issue[]);
     })
@@ -116,65 +122,57 @@ export function issueRoutes(db: Db) {
         status: blocker.status,
         closedAt: blocker.closedAt && iso(blocker.closedAt),
       }));
-      db.transaction((tx) => {
-        tx.delete(issueBlockers).run();
-        // A relation that comes twice is stored once. SQLite has a limit on the variables of one
+      await db.transaction(async (tx) => {
+        await tx.delete(issueBlockers);
+        // A relation that comes twice is stored once. Postgres has a limit on the parameters of one
         // statement, so each insert has a maximum of BLOCKERS_PER_INSERT rows.
         for (let i = 0; i < rows.length; i += BLOCKERS_PER_INSERT) {
-          tx.insert(issueBlockers).values(rows.slice(i, i + BLOCKERS_PER_INSERT)).onConflictDoNothing().run();
+          await tx.insert(issueBlockers).values(rows.slice(i, i + BLOCKERS_PER_INSERT)).onConflictDoNothing();
         }
       });
-      const all = db
+      const all = await db
         .select()
         .from(issueBlockers)
-        .orderBy(...byKey(issueBlockers.issue), ...byKey(issueBlockers.blocker))
-        .all();
+        .orderBy(...byKey(issueBlockers.issue), ...byKey(issueBlockers.blocker));
       return c.json(
         all.map(({ issue, blocker, status, closedAt }) => ({ issue, blocker: { key: blocker, status, closedAt } })) satisfies IssueBlocking[],
       );
     })
     // The stored updatedAt values have one format, so the text order is the time order.
-    .get("/cursor", (c) => {
-      const at = db.select({ at: max(issues.updatedAt) }).from(issues).get()?.at ?? null;
+    .get("/cursor", async (c) => {
+      const at = (await first(db.select({ at: max(issues.updatedAt) }).from(issues)))?.at ?? null;
       const keys = at
-        ? db
-            .select({ key: issues.key })
-            .from(issues)
-            .where(eq(issues.updatedAt, at))
-            .orderBy(asc(issues.key))
-            .all()
-            .map((r) => r.key)
+        ? (await db.select({ key: issues.key }).from(issues).where(eq(issues.updatedAt, at)).orderBy(asc(issues.key))).map((r) => r.key)
         : [];
       return c.json({ at, keys } satisfies IssueCursor);
     })
     // The API stamps the time with its own clock, as it does for syncedAt.
-    .post("/sync", (c) => {
+    .post("/sync", async (c) => {
       const lastSyncAt = now();
-      db.insert(issueSyncStatus)
+      await db
+        .insert(issueSyncStatus)
         .values({ id: 1, lastSyncAt })
-        .onConflictDoUpdate({ target: issueSyncStatus.id, set: { lastSyncAt } })
-        .run();
+        .onConflictDoUpdate({ target: issueSyncStatus.id, set: { lastSyncAt } });
       return c.json({ lastSyncAt } satisfies IssueSyncStatus);
     })
-    .get("/sync", (c) => {
-      const lastSyncAt = db.select().from(issueSyncStatus).get()?.lastSyncAt ?? null;
+    .get("/sync", async (c) => {
+      const lastSyncAt = (await first(db.select().from(issueSyncStatus).limit(1)))?.lastSyncAt ?? null;
       return c.json({ lastSyncAt } satisfies IssueSyncStatus);
     })
     // One synced issue. 404 when the store has no row for the key.
-    .get("/:key", (c) => {
+    .get("/:key", async (c) => {
       const key = validate(IssueKey, c.req.param("key"));
-      const row = db.select(issueColumns).from(issues).where(eq(issues.key, key)).get();
+      const row = await first(db.select(issueColumns).from(issues).where(eq(issues.key, key)).limit(1));
       if (!row) throw notFound("issue");
       return c.json(row satisfies Issue);
     })
-    .get("/", (c) => {
+    .get("/", async (c) => {
       const { status } = validate(ListQuery, c.req.query());
-      const rows = db
+      const rows = await db
         .select(issueColumns)
         .from(issues)
         .where(status ? eq(issues.status, status) : undefined)
-        .orderBy(desc(issues.updatedAt), desc(issues.key))
-        .all();
+        .orderBy(desc(issues.updatedAt), desc(issues.key));
       return c.json(rows satisfies Issue[]);
     });
 }

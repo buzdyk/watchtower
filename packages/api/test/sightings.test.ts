@@ -20,7 +20,7 @@ afterEach(() => {
 
 // A store after its first sync, with one old issue. The clock then moves to the later syncs.
 async function synced() {
-  const ctx = setup();
+  const ctx = await setup();
   await ctx.client.issues.upsert([issueInput({ key: "WT-1" })]);
   vi.setSystemTime(LATER_SYNC);
   return ctx;
@@ -117,7 +117,7 @@ describe("sightings", () => {
   });
 
   it("opens no sighting for the issues of the first sync, in all its chunks", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1", updatedAt: "2026-10-01T00:00:00.000Z" })]);
     await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: "2026-10-02T00:00:00.000Z" })]);
     vi.setSystemTime(LATER_SYNC);
@@ -414,7 +414,7 @@ describe("sighting hints", () => {
 
     const fresh = await client.sightings.addHint(sighting.id, { forUpdatedAt: after(2), model: MODEL, pDev: 0.95 });
     expect((await client.sightings.list())[0]?.hint).toEqual(fresh);
-    expect(db.select().from(sightingHints).all().map((h) => [h.forUpdatedAt, h.pDev, h.answer])).toEqual([
+    expect((await db.select().from(sightingHints)).map((h) => [h.forUpdatedAt, h.pDev, h.answer])).toEqual([
       [after(1), 0.4, "scoping"],
       [after(2), 0.95, "dev"],
     ]);
@@ -428,7 +428,7 @@ describe("sighting hints", () => {
 
     await client.issues.upsert([issueInput({ key: "WT-2", title: "Changed", updatedAt: after(2) })]);
     expect(await client.sightings.pendingHints()).toEqual([]);
-    expect(db.select().from(sightingHints).all()).toHaveLength(1);
+    expect(await db.select().from(sightingHints)).toHaveLength(1);
   });
 
   it("lists no sighting as pending when the store has no row for its issue", async () => {
@@ -445,7 +445,7 @@ describe("sighting hints", () => {
 
     await client.issues.upsert([issueInput({ key: "WT-2", status: "Done", closedAt: after(2), updatedAt: after(2) })]);
     expect(await client.sightings.list()).toEqual([]);
-    expect(db.select().from(sightingHints).all()).toEqual([]);
+    expect(await db.select().from(sightingHints)).toEqual([]);
   });
 
   it("returns 409 on a second hint for the same updatedAt or on a decided sighting, 404 on an unknown one", async () => {

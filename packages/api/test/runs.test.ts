@@ -6,7 +6,7 @@ const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
 describe("runs", () => {
   it("queues a run in a watch, with the issue of the watch", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const { watch } = await client.watches.create({ issue: "WT-1" });
     const first = await client.runs.list();
     await client.runs.update(first[0]!.id, { status: "done" });
@@ -33,7 +33,7 @@ describe("runs", () => {
   });
 
   it("returns 400 for an implementation run in a watch without an issue", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
     await client.runs.update(run.id, { status: "done" });
     const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "implementation" });
@@ -45,7 +45,7 @@ describe("runs", () => {
   });
 
   it("queues a handoff run in a watch with an issue", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     await client.runs.update(run.id, { status: "done" });
     const handoff = await client.runs.create({ watchId: watch.id, kind: "handoff" });
@@ -53,7 +53,7 @@ describe("runs", () => {
   });
 
   it("returns 400 for a handoff run in a watch without an issue", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
     await client.runs.update(run.id, { status: "done" });
     const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "handoff" });
@@ -63,7 +63,7 @@ describe("runs", () => {
   });
 
   it("queues a merge run in a watch with an issue", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     await client.runs.update(run.id, { status: "done" });
     const merge = await client.runs.create({ watchId: watch.id, kind: "merge" });
@@ -71,7 +71,7 @@ describe("runs", () => {
   });
 
   it("keeps the base commit of a merge run that the runner queues, and lets the runner set it", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     await client.runs.update(run.id, { status: "done" });
     const queued = "a".repeat(40);
@@ -83,7 +83,7 @@ describe("runs", () => {
   });
 
   it("returns 400 for a base commit on a run that is not a merge run, or one that is not a full hash", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     await client.runs.update(run.id, { status: "done" });
     const handoff = await call("POST", "/runs", { watchId: watch.id, kind: "handoff", baseSha: "a".repeat(40) });
@@ -94,7 +94,7 @@ describe("runs", () => {
   });
 
   it("returns 400 for a merge run in a watch without an issue", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
     await client.runs.update(run.id, { status: "done" });
     const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "merge" });
@@ -103,7 +103,7 @@ describe("runs", () => {
   });
 
   it("refuses a handoff run while a run of the watch is queued, running, waiting or interrupted", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     const second = () => errorOf(client.runs.create({ watchId: watch.id, kind: "handoff" }));
     expect(await second()).toMatchObject({ status: 409 });
@@ -118,7 +118,7 @@ describe("runs", () => {
   });
 
   it("returns 400 for a run without a prompt in a watch without an issue", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
     await client.runs.update(run.id, { status: "done" });
     for (const prompt of [undefined, "   "]) {
@@ -131,7 +131,7 @@ describe("runs", () => {
   });
 
   it("returns 409 for a run on a done watch", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.done(watch.id);
@@ -146,7 +146,7 @@ describe("runs", () => {
   });
 
   it("returns 404 for an unknown watch and 400 with issues for an invalid body", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     expect(await call("POST", "/runs", { watchId: "missing", kind: "scoping" })).toMatchObject({
       status: 404,
       body: { error: "watch not found" },
@@ -158,12 +158,12 @@ describe("runs", () => {
   });
 
   it("returns 400 for a body that is not JSON", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     expect(await call("POST", "/runs", "{not json")).toEqual({ status: 400, body: { error: "invalid JSON" } });
   });
 
   it("returns 400 for an invalid status or issue filter", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     for (const [query, path] of [["status=bogus", "status"], ["issue=wt2", "issue"]]) {
       const { status, body } = await call("GET", `/runs?${query}`);
       expect(status).toBe(400);
@@ -173,7 +173,7 @@ describe("runs", () => {
   });
 
   it("lists newest first, filters by issue and gets one run", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const first = await startRun(client, "WT-1");
     const second = await startRun(client, "WT-2");
     expect((await client.runs.list()).map((r) => r.id)).toEqual([second.id, first.id]);
@@ -185,7 +185,7 @@ describe("runs", () => {
   });
 
   it("returns 404 for an unknown run", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     expect(await errorOf(client.runs.get("missing"))).toMatchObject({
       status: 404,
       body: { error: "run not found" },
@@ -196,7 +196,7 @@ describe("runs", () => {
   });
 
   it("allows one queued, running, waiting or interrupted run per issue", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const run = await startRun(client, "WT-1");
 
     const queued = await errorOf(startRun(client, "WT-1"));
@@ -232,7 +232,7 @@ describe("runs", () => {
   });
 
   it("claims the oldest queued run and returns 204 when none is queued", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     expect(await call("POST", "/runs/claim")).toEqual({ status: 204, body: null });
     expect(await client.runs.claim()).toBeNull();
 
@@ -244,7 +244,7 @@ describe("runs", () => {
   });
 
   it("gives two claims at the same time different runs", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const a = await startRun(client, "WT-1");
     const b = await startRun(client, "WT-2");
 
@@ -257,7 +257,7 @@ describe("runs", () => {
 
   // The API keeps no summary of a run. An update strips the key, as it strips each key that it does not know.
   it("drops a summary in an update and gives no summary", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const run = await startRun(client, "WT-1");
     const { status, body } = await call("PATCH", `/runs/${run.id}`, { summary: "Writing tests" });
     expect(status).toBe(200);
@@ -266,7 +266,7 @@ describe("runs", () => {
   });
 
   it("updates the worktree, branch, SDK session ID, PR URL and status", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const run = await startRun(client, "WT-1");
     await client.runs.claim();
 
@@ -292,7 +292,7 @@ describe("runs", () => {
   });
 
   it("rejects an invalid update", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const run = await startRun(client, "WT-1");
     const invalid = await call("PATCH", `/runs/${run.id}`, { status: "paused", prUrl: "not a url", branch: 5 });
     expect(invalid.status).toBe(400);
@@ -301,7 +301,7 @@ describe("runs", () => {
 
   // The runner claims the run, then starts the agent with a first heartbeat. No other record is made.
   it("sets lastHeartbeatAt on a heartbeat, and only then", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const run = await startRun(client, "WT-1");
     const claimed = (await client.runs.claim())!;
     expect(claimed).toMatchObject({ id: run.id, status: "running", lastHeartbeatAt: null });
@@ -316,7 +316,7 @@ describe("runs", () => {
 
   // A chat message or an answer resumes an ended run: the same run runs again, and no run is made.
   it("sets a done or failed run running again, and makes no new run", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const run = await startRun(client, "WT-1");
     await client.runs.claim();
     await client.runs.update(run.id, { status: "failed", error: "Linear is down" });

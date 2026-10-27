@@ -1,5 +1,18 @@
-import { sql } from "drizzle-orm";
-import { index, integer, type AnySQLiteColumn, primaryKey, real, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { getTableColumns, sql, type Table } from "drizzle-orm";
+import {
+  type AnyPgColumn,
+  bigint,
+  boolean,
+  doublePrecision,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  unique,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 import type {
   ActivityKind,
   ActivityStatus,
@@ -26,16 +39,30 @@ import type {
   WakeupReason,
 } from "@watchtower/contract";
 
-export const questions = sqliteTable(
+// The order of the rows, in place of the rowid of SQLite: the routes order by it and compare it. An
+// upsert keeps the seq of the row. The API leaves it out of its responses: see fields.
+const seq = bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity();
+
+// The columns of the table without seq, for a select or a returning.
+export function fields<T extends Table>(table: T): Omit<T["_"]["columns"], "seq"> {
+  const { seq: _, ...columns } = getTableColumns(table) as Record<string, unknown>;
+  return columns as Omit<T["_"]["columns"], "seq">;
+}
+
+// A row of the table without seq, as fields selects it.
+export type Row<T extends Table> = Omit<T["$inferSelect"], "seq">;
+
+export const questions = pgTable(
   "questions",
   {
+    seq,
     id: text("id").primaryKey(),
     runId: text("run_id")
       .notNull()
-      .references((): AnySQLiteColumn => runs.id),
+      .references((): AnyPgColumn => runs.id),
     issue: text("issue").notNull(),
     question: text("question").notNull(),
-    options: text("options", { mode: "json" }).$type<QuestionOption[]>().notNull(),
+    options: jsonb("options").$type<QuestionOption[]>().notNull(),
     recommendation: text("recommendation").notNull(),
     context: text("context").notNull(),
     status: text("status").$type<QuestionStatus>().notNull(),
@@ -56,24 +83,26 @@ export const questions = sqliteTable(
   ],
 );
 
-export const reviews = sqliteTable(
+export const reviews = pgTable(
   "reviews",
   {
+    seq,
     id: text("id").primaryKey(),
     repo: text("repo").notNull(),
     pr: integer("pr").notNull(),
     headSha: text("head_sha").notNull(),
     reviewerRunId: text("reviewer_run_id")
       .notNull()
-      .references((): AnySQLiteColumn => runs.id),
+      .references((): AnyPgColumn => runs.id),
     createdAt: text("created_at").notNull(),
   },
   (t) => [index("reviews_repo_pr_idx").on(t.repo, t.pr)],
 );
 
-export const findings = sqliteTable(
+export const findings = pgTable(
   "findings",
   {
+    seq,
     id: text("id").primaryKey(),
     reviewId: text("review_id")
       .notNull()
@@ -92,9 +121,10 @@ export const findings = sqliteTable(
   (t) => [unique("findings_review_label_unique").on(t.reviewId, t.label)],
 );
 
-export const findingAnswers = sqliteTable(
+export const findingAnswers = pgTable(
   "finding_answers",
   {
+    seq,
     id: text("id").primaryKey(),
     findingId: text("finding_id")
       .notNull()
@@ -106,33 +136,35 @@ export const findingAnswers = sqliteTable(
     linkedIssue: text("linked_issue"),
     authorRunId: text("author_run_id")
       .notNull()
-      .references((): AnySQLiteColumn => runs.id),
+      .references((): AnyPgColumn => runs.id),
     createdAt: text("created_at").notNull(),
   },
   (t) => [index("finding_answers_finding_idx").on(t.findingId)],
 );
 
-export const wakeups = sqliteTable(
+export const wakeups = pgTable(
   "wakeups",
   {
+    seq,
     id: text("id").primaryKey(),
     runId: text("run_id")
       .notNull()
-      .references((): AnySQLiteColumn => runs.id),
+      .references((): AnyPgColumn => runs.id),
     reason: text("reason").$type<WakeupReason>().notNull(),
     refId: text("ref_id").notNull(),
     createdAt: text("created_at").notNull(),
     ackedAt: text("acked_at"),
     // False when the runner acked a chat-reply wakeup and did not give the message to the agent. The
     // message then waits for a run again.
-    delivered: integer("delivered", { mode: "boolean" }).notNull().default(true),
+    delivered: boolean("delivered").notNull().default(true),
   },
   (t) => [index("wakeups_acked_idx").on(t.ackedAt)],
 );
 
-export const watches = sqliteTable(
+export const watches = pgTable(
   "watches",
   {
+    seq,
     id: text("id").primaryKey(),
     issue: text("issue"),
     createdAt: text("created_at").notNull(),
@@ -145,9 +177,10 @@ export const watches = sqliteTable(
   (t) => [index("watches_issue_idx").on(t.issue)],
 );
 
-export const runs = sqliteTable(
+export const runs = pgTable(
   "runs",
   {
+    seq,
     id: text("id").primaryKey(),
     watchId: text("watch_id")
       .notNull()
@@ -186,22 +219,23 @@ export const runs = sqliteTable(
 );
 
 // The last stack report of each run (ADR 0010). A new report replaces the row.
-export const runStacks = sqliteTable("run_stacks", {
+export const runStacks = pgTable("run_stacks", {
   runId: text("run_id")
     .primaryKey()
     .references(() => runs.id),
   project: text("project").notNull(),
   // Null when the runner could not read the stack.
-  services: text("services", { mode: "json" }).$type<RunStackService[]>(),
+  services: jsonb("services").$type<RunStackService[]>(),
   worktreeRunnerPid: integer("worktree_runner_pid"),
   error: text("error"),
   reportedAt: text("reported_at").notNull(),
 });
 
 // The chat of a watch: the messages of the user and the text of the agent in each run of the watch.
-export const messages = sqliteTable(
+export const messages = pgTable(
   "messages",
   {
+    seq,
     id: text("id").primaryKey(),
     watchId: text("watch_id")
       .notNull()
@@ -221,9 +255,10 @@ export const messages = sqliteTable(
 
 // The activity of a run: each tool call, each end of a turn, and the start and end of each subagent.
 // The API deletes a row when it is older than the retention limit.
-export const activity = sqliteTable(
+export const activity = pgTable(
   "activity",
   {
+    seq,
     id: text("id").primaryKey(),
     runId: text("run_id")
       .notNull()
@@ -246,7 +281,7 @@ export const activity = sqliteTable(
 );
 
 // A copy of each Linear issue of the teams.
-export const issues = sqliteTable(
+export const issues = pgTable(
   "issues",
   {
     key: text("key").primaryKey(),
@@ -254,21 +289,21 @@ export const issues = sqliteTable(
     title: text("title").notNull(),
     status: text("status").notNull(),
     parent: text("parent"),
-    labels: text("labels", { mode: "json" }).$type<string[]>().notNull(),
+    labels: jsonb("labels").$type<string[]>().notNull(),
     description: text("description").notNull(),
-    prs: text("prs", { mode: "json" }).$type<IssuePr[]>().notNull(),
+    prs: jsonb("prs").$type<IssuePr[]>().notNull(),
     closedAt: text("closed_at"),
     updatedAt: text("updated_at").notNull(),
     syncedAt: text("synced_at").notNull(),
     // True: the issue came after the first sync, so it can become a sighting.
-    sightable: integer("sightable", { mode: "boolean" }).notNull().default(false),
+    sightable: boolean("sightable").notNull().default(false),
   },
   (t) => [index("issues_status_idx").on(t.status), index("issues_updated_at_idx").on(t.updatedAt)],
 );
 
 // The "blocks" relations of Linear: blocker blocks issue. The blocker can be in a team that Watch Tower
 // does not store, so the row keeps its status and closedAt.
-export const issueBlockers = sqliteTable(
+export const issueBlockers = pgTable(
   "issue_blockers",
   {
     issue: text("issue").notNull(),
@@ -280,9 +315,10 @@ export const issueBlockers = sqliteTable(
 );
 
 // Work without a ticket that an agent recorded in a run.
-export const extractions = sqliteTable(
+export const extractions = pgTable(
   "extractions",
   {
+    seq,
     id: text("id").primaryKey(),
     watchId: text("watch_id")
       .notNull()
@@ -305,9 +341,10 @@ export const extractions = sqliteTable(
 );
 
 // An issue list that the agent of a watch without an issue sent with suggest_issues.
-export const suggestions = sqliteTable(
+export const suggestions = pgTable(
   "suggestions",
   {
+    seq,
     id: text("id").primaryKey(),
     watchId: text("watch_id")
       .notNull()
@@ -316,7 +353,7 @@ export const suggestions = sqliteTable(
       .notNull()
       .references(() => runs.id),
     // In the order of the agent.
-    items: text("items", { mode: "json" }).$type<SuggestionItem[]>().notNull(),
+    items: jsonb("items").$type<SuggestionItem[]>().notNull(),
     // The agent tool call that made the row.
     toolCallId: text("tool_call_id"),
     createdAt: text("created_at").notNull(),
@@ -325,19 +362,19 @@ export const suggestions = sqliteTable(
 );
 
 // One row: when the API stored the first issues. Issues that come after it can become sightings.
-export const issueSync = sqliteTable("issue_sync", {
+export const issueSync = pgTable("issue_sync", {
   id: integer("id").primaryKey(),
   firstSyncAt: text("first_sync_at").notNull(),
 });
 
 // One row: when the last issue sync ended with no error. No row before the first such sync.
-export const issueSyncStatus = sqliteTable("issue_sync_status", {
+export const issueSyncStatus = pgTable("issue_sync_status", {
   id: integer("id").primaryKey(),
   lastSyncAt: text("last_sync_at").notNull(),
 });
 
 // One row: the last report of the update of the primary checkout of the runner. No row before the first report.
-export const checkoutReport = sqliteTable("checkout_report", {
+export const checkoutReport = pgTable("checkout_report", {
   id: integer("id").primaryKey(),
   status: text("status").$type<CheckoutUpdateStatus>().notNull(),
   base: text("base").notNull(),
@@ -348,17 +385,17 @@ export const checkoutReport = sqliteTable("checkout_report", {
 });
 
 // The last check of the disks of the runner, in one row, as the checkout report.
-export const diskReport = sqliteTable("disk_report", {
+export const diskReport = pgTable("disk_report", {
   id: integer("id").primaryKey(),
-  minFree: integer("min_free").notNull(),
-  disks: text("disks", { mode: "json" }).$type<DiskSpace[]>().notNull(),
-  held: integer("held", { mode: "boolean" }).notNull(),
+  minFree: bigint("min_free", { mode: "number" }).notNull(),
+  disks: jsonb("disks").$type<DiskSpace[]>().notNull(),
+  held: boolean("held").notNull(),
   reportedAt: text("reported_at").notNull(),
 });
 
 // One row: the last report of the state of the claim of the runner. No row before the first report. The
 // three claim columns are all null when the runner claims runs.
-export const runnerReport = sqliteTable("runner_report", {
+export const runnerReport = pgTable("runner_report", {
   id: integer("id").primaryKey(),
   claimStopReason: text("claim_stop_reason"),
   claimStopSince: text("claim_stop_since"),
@@ -367,9 +404,10 @@ export const runnerReport = sqliteTable("runner_report", {
 });
 
 // One sighting for each issue at most. A decided sighting stays, so the issue does not come back.
-export const sightings = sqliteTable(
+export const sightings = pgTable(
   "sightings",
   {
+    seq,
     id: text("id").primaryKey(),
     issue: text("issue").notNull(),
     status: text("status").$type<SightingStatus>().notNull(),
@@ -383,7 +421,7 @@ export const sightings = sqliteTable(
 
 // The log of the Jev hints: one for each sighting and updatedAt of its issue. A hint for an older
 // updatedAt stays. A hint is deleted with its sighting.
-export const sightingHints = sqliteTable(
+export const sightingHints = pgTable(
   "sighting_hints",
   {
     id: text("id").primaryKey(),
@@ -392,7 +430,7 @@ export const sightingHints = sqliteTable(
       .references(() => sightings.id, { onDelete: "cascade" }),
     forUpdatedAt: text("for_updated_at").notNull(),
     model: text("model").notNull(),
-    pDev: real("p_dev").notNull(),
+    pDev: doublePrecision("p_dev").notNull(),
     answer: text("answer").$type<HintAnswer>().notNull(),
     createdAt: text("created_at").notNull(),
   },
@@ -400,25 +438,26 @@ export const sightingHints = sqliteTable(
 );
 
 // The spec drafts of an epic during scoping (ADR 0008). One draft for each root issue.
-export const drafts = sqliteTable("drafts", {
+export const drafts = pgTable("drafts", {
   root: text("root").primaryKey(),
   // The run that may change the draft. A later run on the root takes it over.
   runId: text("run_id")
     .notNull()
-    .references((): AnySQLiteColumn => runs.id),
+    .references((): AnyPgColumn => runs.id),
   // The root first, then its children.
-  members: text("members", { mode: "json" }).$type<EpicMember[]>().notNull(),
+  members: jsonb("members").$type<EpicMember[]>().notNull(),
   completedAt: text("completed_at"),
   updatedAt: text("updated_at").notNull(),
   // Why the last publish stopped. A new publish and the open of a new run clear it. The changes of a check
   // stay until a turn of the run reads them.
-  publishFailure: text("publish_failure", { mode: "json" }).$type<PublishFailure>(),
+  publishFailure: jsonb("publish_failure").$type<PublishFailure>(),
 });
 
-// One document of a draft for each ref. The rowid keeps the order of the first save.
-export const draftDocs = sqliteTable(
+// One document of a draft for each ref. The seq keeps the order of the first save.
+export const draftDocs = pgTable(
   "draft_docs",
   {
+    seq,
     root: text("root")
       .notNull()
       .references(() => drafts.root),
@@ -426,8 +465,8 @@ export const draftDocs = sqliteTable(
     action: text("action").$type<DraftAction>().notNull(),
     title: text("title").notNull(),
     markdown: text("markdown").notNull(),
-    blockedBy: text("blocked_by", { mode: "json" }).$type<string[]>().notNull(),
-    problems: text("problems", { mode: "json" }).$type<string[]>().notNull(),
+    blockedBy: jsonb("blocked_by").$type<string[]>().notNull(),
+    problems: jsonb("problems").$type<string[]>().notNull(),
     linearKey: text("linear_key"),
     writtenAt: text("written_at"),
     relatedAt: text("related_at"),

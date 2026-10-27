@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import { AckWakeup, type Wakeup, type WakeupReason } from "@watchtower/contract";
-import type { Db, Store } from "../db/index.ts";
-import { wakeups } from "../db/schema.ts";
+import { type Db, first, type Store } from "../db/index.ts";
+import { fields, wakeups } from "../db/schema.ts";
 import { HttpError, notFound, now, validate } from "../http.ts";
 import { giveBackMessage } from "./messages.ts";
 
@@ -15,22 +15,18 @@ const columns = {
   createdAt: wakeups.createdAt,
 };
 
-export function addWakeup(store: Store, wakeup: { reason: WakeupReason; runId: string; refId: string }) {
-  store
-    .insert(wakeups)
-    .values({ id: randomUUID(), ...wakeup, createdAt: now() })
-    .run();
+export async function addWakeup(store: Store, wakeup: { reason: WakeupReason; runId: string; refId: string }) {
+  await store.insert(wakeups).values({ id: randomUUID(), ...wakeup, createdAt: now() });
 }
 
 export function wakeupRoutes(db: Db) {
   return new Hono()
-    .get("/", (c) => {
-      const rows = db
+    .get("/", async (c) => {
+      const rows = await db
         .select(columns)
         .from(wakeups)
         .where(isNull(wakeups.ackedAt))
-        .orderBy(asc(wakeups.createdAt), asc(sql`rowid`))
-        .all();
+        .orderBy(asc(wakeups.createdAt), asc(wakeups.seq));
       return c.json(rows satisfies Wakeup[]);
     })
     // An ack with no body delivered the wakeup. A chat message that the runner gives back waits for a
@@ -46,15 +42,14 @@ export function wakeupRoutes(db: Db) {
         throw new HttpError(400, { error: "invalid JSON" });
       }
       const { delivered } = validate(AckWakeup, body);
-      const row = db.transaction((tx) => {
-        const acked = tx
+      const row = await db.transaction(async (tx) => {
+        const [acked] = await tx
           .update(wakeups)
           .set({ ackedAt: now(), delivered })
           .where(and(eq(wakeups.id, id), isNull(wakeups.ackedAt)))
-          .returning()
-          .get();
-        if (acked && !delivered && acked.reason === "chat-reply") giveBackMessage(tx, acked, acked.refId);
-        return tx.select(columns).from(wakeups).where(eq(wakeups.id, id)).get();
+          .returning(fields(wakeups));
+        if (acked && !delivered && acked.reason === "chat-reply") await giveBackMessage(tx, acked, acked.refId);
+        return first(tx.select(columns).from(wakeups).where(eq(wakeups.id, id)).limit(1));
       });
       if (!row) throw notFound("wakeup");
       return c.json(row satisfies Wakeup);

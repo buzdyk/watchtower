@@ -13,12 +13,12 @@ const held = {
 
 describe("disk", () => {
   it("gives no report before the first one", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     expect(await client.disk.get()).toEqual({ report: null });
   });
 
   it("stores the last report with the time of the API, and replaces it on the next", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const first = await client.disk.report(held);
     expect(first).toEqual({ report: { ...held, reportedAt: expect.any(String) } });
     expect(Date.parse(first.report!.reportedAt)).toBeLessThanOrEqual(Date.now());
@@ -33,7 +33,7 @@ describe("disk", () => {
   });
 
   it("keeps a disk that the runner could not read", async () => {
-    const { client } = setup();
+    const { client } = await setup();
     const report = {
       ...held,
       disks: [{ path: "/var/lib/docker", free: null, size: null, error: "ENOENT: no such file or directory" }],
@@ -43,7 +43,7 @@ describe("disk", () => {
   });
 
   it("rejects a report that is not valid, and keeps the last one", async () => {
-    const { call, client } = setup();
+    const { call, client } = await setup();
     const first = await client.disk.report(held);
     const disk = held.disks[0]!;
     for (const body of [
@@ -60,7 +60,7 @@ describe("disk", () => {
   });
 
   it("needs the token", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     expect((await call("GET", "/disk", undefined, null)).status).toBe(401);
     expect((await call("PUT", "/disk", held, null)).status).toBe(401);
   });

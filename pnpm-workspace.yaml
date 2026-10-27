@@ -1,5 +1,6 @@
 packages:
   - packages/*
 allowBuilds:
-  better-sqlite3: true
   esbuild: true
+minimumReleaseAgeExclude:
+  - '@electric-sql/pglite@0.5.12'

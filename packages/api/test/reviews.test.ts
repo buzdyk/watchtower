@@ -6,15 +6,15 @@ import { agentRun, answerInput, findingInput, reviewInput, setup } from "./helpe
 // The author opened the PR in its run and ended. The reviewer is a run of kind review in the same watch.
 // No route starts a review run yet, so the test writes it to the store.
 async function withReview() {
-  const ctx = setup();
+  const ctx = await setup();
   const author = await ctx.client.runs.update((await agentRun(ctx.client)).id, { status: "done" });
   await ctx.client.watches.setPr(author.watchId, { prUrl: "https://github.com/buzdyk/rental-ledger/pull/7" });
   const at = new Date().toISOString();
-  const reviewer = ctx.db
+  const [reviewer] = await ctx.db
     .insert(runs)
     .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "review", status: "running", createdAt: at, updatedAt: at })
-    .returning()
-    .get();
+    .returning({ id: runs.id });
+  if (!reviewer) throw new Error("no reviewer run");
   const review = (await ctx.call("POST", "/reviews", reviewInput(reviewer.id))).body;
   return { ...ctx, reviewer, author, review };
 }
@@ -41,7 +41,7 @@ describe("reviews", () => {
   });
 
   it("returns 404 for an unknown reviewer run or review", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     expect((await call("POST", "/reviews", reviewInput("missing"))).status).toBe(404);
     expect((await call("GET", "/reviews/missing")).status).toBe(404);
     expect((await call("POST", "/reviews/missing/findings", findingInput("B1"))).status).toBe(404);

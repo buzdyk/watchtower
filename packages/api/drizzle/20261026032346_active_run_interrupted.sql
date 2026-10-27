@@ -1,2 +1,0 @@
-DROP INDEX `runs_active_issue_unique`;--> statement-breakpoint
-CREATE UNIQUE INDEX `runs_active_issue_unique` ON `runs` (`issue`) WHERE "runs"."status" in ('queued', 'running', 'waiting', 'interrupted');

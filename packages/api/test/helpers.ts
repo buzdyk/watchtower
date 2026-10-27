@@ -1,11 +1,43 @@
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { afterEach } from "vitest";
 import { createClient, type Client, type Run, type UpsertIssue } from "@watchtower/contract";
 import { createApp } from "../src/app.ts";
-import { openDb } from "../src/db/index.ts";
+import { migrationsFolder } from "../src/db/index.ts";
+import { migrate } from "../src/db/migrate.ts";
+import * as schema from "../src/db/schema.ts";
 
 export const TOKEN = "test-token";
 
-export function setup({ token = TOKEN, activityRetentionDays }: { token?: string; activityRetentionDays?: number } = {}) {
-  const db = openDb(":memory:");
+// A store on PGlite, in the test process. No container.
+export const pgliteDb = (client: PGlite) => drizzle({ client, schema });
+
+// One migrated database for each test file. Each setup() gets a clone of it: a fresh database, faster than
+// a new one with the migrations.
+let template: Promise<PGlite> | undefined;
+function migrated(): Promise<PGlite> {
+  template ??= (async () => {
+    const client = new PGlite();
+    await migrate(pgliteDb(client), migrationsFolder, () => {});
+    return client;
+  })();
+  return template;
+}
+
+const open: PGlite[] = [];
+afterEach(async () => {
+  await Promise.all(open.splice(0).map((client) => client.close()));
+});
+
+// A fresh store on PGlite, with the migrations applied. It closes after the test.
+export async function freshDb() {
+  const client = (await (await migrated()).clone()) as PGlite;
+  open.push(client);
+  return pgliteDb(client);
+}
+
+export async function setup({ token = TOKEN, activityRetentionDays }: { token?: string; activityRetentionDays?: number } = {}) {
+  const db = await freshDb();
   const app = createApp({ db, token, activityRetentionDays });
 
   async function call(method: string, path: string, body?: unknown, token: string | null = TOKEN) {

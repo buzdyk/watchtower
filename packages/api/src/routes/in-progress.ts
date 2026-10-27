@@ -1,54 +1,55 @@
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import type { InProgressWatch } from "@watchtower/contract";
-import type { Db } from "../db/index.ts";
-import { extractions, issues, questions, runs, watches } from "../db/schema.ts";
+import { type Db, first } from "../db/index.ts";
+import { extractions, fields, issues, questions, runs, watches } from "../db/schema.ts";
 import { messageWaits } from "./messages.ts";
 import { withStack } from "./runs.ts";
 
 export function inProgressRoutes(db: Db) {
   // The watches that are not done, newest first. Each row tells what the watch is: the title of its
   // issue, or the prompt of its first run. It also tells what the watch waits for.
-  return new Hono().get("/", (c) => {
-    const open = db
-      .select({ watch: watches, issueTitle: issues.title, issueStatus: issues.status })
+  return new Hono().get("/", async (c) => {
+    const open = await db
+      .select({ watch: fields(watches), issueTitle: issues.title, issueStatus: issues.status })
       .from(watches)
       .leftJoin(issues, eq(issues.key, watches.issue))
       .where(isNull(watches.doneAt))
-      .orderBy(desc(watches.createdAt), desc(sql`${watches}.rowid`))
-      .all();
-    const rows = open.map(({ watch, issueTitle, issueStatus }): InProgressWatch => {
-      const list = db
-        .select()
+      .orderBy(desc(watches.createdAt), desc(watches.seq));
+    const rows: InProgressWatch[] = [];
+    for (const { watch, issueTitle, issueStatus } of open) {
+      const list = await db
+        .select(fields(runs))
         .from(runs)
         .where(eq(runs.watchId, watch.id))
-        .orderBy(asc(runs.createdAt), asc(sql`rowid`))
-        .all();
+        .orderBy(asc(runs.createdAt), asc(runs.seq));
       const latest = list.at(-1);
-      const asked = db
-        .select({ count: sql<number>`count(*)` })
-        .from(questions)
-        .innerJoin(runs, eq(runs.id, questions.runId))
-        .where(and(eq(runs.watchId, watch.id), eq(questions.status, "open")))
-        .get();
-      const unfiled = db
-        .select({ count: sql<number>`count(*)` })
-        .from(extractions)
-        .where(and(eq(extractions.watchId, watch.id), eq(extractions.status, "unfiled")))
-        .get();
-      return {
+      const asked = await first(
+        db
+          .select({ count: count() })
+          .from(questions)
+          .innerJoin(runs, eq(runs.id, questions.runId))
+          .where(and(eq(runs.watchId, watch.id), eq(questions.status, "open"))),
+      );
+      const unfiled = await first(
+        db
+          .select({ count: count() })
+          .from(extractions)
+          .where(and(eq(extractions.watchId, watch.id), eq(extractions.status, "unfiled"))),
+      );
+      rows.push({
         ...watch,
         issueTitle,
         issueStatus,
         prompt: list[0]?.prompt ?? "",
         runCount: list.length,
         doneRuns: list.filter((r) => r.status === "done").length,
-        latestRun: latest ? withStack(db, latest) : null,
+        latestRun: latest ? await withStack(db, latest) : null,
         openQuestions: asked?.count ?? 0,
         unfiledExtractions: unfiled?.count ?? 0,
-        messageWaits: messageWaits(db, watch.id),
-      };
-    });
+        messageWaits: await messageWaits(db, watch.id),
+      });
+    }
     return c.json(rows satisfies InProgressWatch[]);
   });
 }
