@@ -1,10 +1,14 @@
 -- Each timestamp column goes from ISO text to timestamptz. A text value with no offset reads as UTC. A
--- value that is not a time stops the migration, and the error names the column.
+-- value that is not a time stops the migration, and the error names the column. The cast takes the special
+-- inputs of Postgres ('now', 'today', 'epoch', 'infinity' and more) as times, so a value must start with a
+-- date. A different error, such as a unique index that refuses two equal times, names the column and keeps
+-- its SQLSTATE.
 SET LOCAL timezone = 'UTC';
 --> statement-breakpoint
 DO $$
 DECLARE
   col text[];
+  bad text;
 BEGIN
   FOREACH col SLICE 1 IN ARRAY ARRAY[
     ['activity', 'at'],
@@ -49,10 +53,17 @@ BEGIN
     ['watches', 'done_at'],
     ['watches', 'pr_opened_at']
   ] LOOP
+    EXECUTE format('SELECT %I FROM %I WHERE %I !~ %L LIMIT 1', col[2], col[1], col[2], '^\d{4}-\d\d-\d\d') INTO bad;
+    IF bad IS NOT NULL THEN
+      RAISE EXCEPTION 'Column %.% has a value that is not a time: "%"', col[1], col[2], bad USING ERRCODE = 'invalid_datetime_format';
+    END IF;
     BEGIN
       EXECUTE format('ALTER TABLE %I ALTER COLUMN %I SET DATA TYPE timestamp with time zone USING %I::timestamp with time zone', col[1], col[2], col[2]);
-    EXCEPTION WHEN others THEN
-      RAISE EXCEPTION 'Column %.% has a value that is not a time: %', col[1], col[2], SQLERRM;
+    EXCEPTION
+      WHEN invalid_datetime_format OR datetime_field_overflow OR invalid_time_zone_displacement_value OR invalid_parameter_value THEN
+        RAISE EXCEPTION 'Column %.% has a value that is not a time: %', col[1], col[2], SQLERRM USING ERRCODE = SQLSTATE;
+      WHEN others THEN
+        RAISE EXCEPTION 'Column %.% does not change to timestamptz: %', col[1], col[2], SQLERRM USING ERRCODE = SQLSTATE;
     END;
   END LOOP;
 END

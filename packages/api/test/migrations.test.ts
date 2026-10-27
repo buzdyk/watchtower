@@ -334,6 +334,41 @@ describe("migrations", () => {
       expect(await applied(db)).toHaveLength(journalTags().indexOf(before) + 1);
       expect(await rows(db, sql`SELECT created_at FROM watches`)).toEqual([{ created_at: "2026-01-01T10:00:00.123Z" }]);
     });
+
+    // The cast takes these special inputs of Postgres as times. 'infinity' then has no ISO string.
+    it.each(["now", "infinity"])("fail on the special input %j, name the column, and change nothing", async (value) => {
+      const { db } = await textStore(value);
+      const columns = await timestampColumns(db);
+
+      await expect(migrate(db, migrationsFolder, silent)).rejects.toMatchObject({
+        cause: { message: expect.stringMatching(new RegExp(`^Column runs\\.claimed_at has a value that is not a time: "${value}"$`)) },
+      });
+      expect(await timestampColumns(db)).toEqual(columns);
+      expect(await applied(db)).toHaveLength(journalTags().indexOf(before) + 1);
+      expect(await rows(db, sql`SELECT claimed_at FROM runs`)).toEqual([{ claimed_at: value }]);
+    });
+
+    it("fail on an error that is not about the values, name the column, and keep the SQLSTATE", async () => {
+      const { db } = await textStore();
+      // Two hints of one sighting: the two texts are not equal, but the times are, so the unique index refuses them.
+      await db.execute(sql`INSERT INTO sightings (id, issue, status, created_at) VALUES ('s1', 'WT-1', 'open', '2026-01-01T10:00:00.000Z')`);
+      await db.execute(
+        sql`INSERT INTO sighting_hints (id, sighting_id, for_updated_at, model, p_dev, answer, created_at) VALUES
+            ('h1', 's1', '2026-01-01T10:00:00Z', 'm', 0.5, 'dev', '2026-01-01T10:00:00.000Z'),
+            ('h2', 's1', '2026-01-01T10:00:00.000Z', 'm', 0.5, 'dev', '2026-01-01T10:00:00.000Z')`,
+      );
+      const columns = await timestampColumns(db);
+
+      const err = await migrate(db, migrationsFolder, silent).then(
+        () => expect.unreachable(),
+        (e: { cause: { message: string; code: string } }) => e.cause,
+      );
+      expect(err.message).toMatch(/^Column sighting_hints\.for_updated_at does not change to timestamptz: .*sighting_hints_sighting_updated_at_unique/);
+      expect(err.message).not.toMatch(/not a time/);
+      expect(err.code).toBe("23505");
+      expect(await timestampColumns(db)).toEqual(columns);
+      expect(await applied(db)).toHaveLength(journalTags().indexOf(before) + 1);
+    });
   });
 
   it("block a second active run of an issue that has an interrupted run", async () => {
