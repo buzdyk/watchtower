@@ -1740,7 +1740,7 @@ describe("merge runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
-  it("check for conflicts with mergeMain conflicts only after the merge runs of the watch and the open PR", async () => {
+  it("check for conflicts with mergeMain conflicts after the merge runs of the watch and before the open PR, and skip a branch with no open PR until a commit moves", async () => {
     const { fake, runner, github, later } = behind([watchRow()], { mergeMain: "conflicts" });
     await runsOf(fake, [run({ kind: "merge", status: "failed", baseSha: MAIN_SHA })]);
     await runner.queueMerges();
