@@ -133,7 +133,7 @@ describe("question alerts", () => {
     permission = "default";
     requestPermission.mockImplementationOnce(async () => (permission = answer));
     renderApp(fakeClient(), "/inbox/questions");
-    expect(await findNotice()).toHaveTextContent("");
+    expect(await findNotice()).toBeEmptyDOMElement();
     await userEvent.click(await screen.findByRole("button", NOTIFY));
     await waitFor(() => expect(getNotice()).toHaveTextContent(text));
     expect(screen.queryByRole("button", NOTIFY)).toBeNull();
