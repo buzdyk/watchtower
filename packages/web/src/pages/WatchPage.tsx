@@ -460,9 +460,8 @@ function LinkIssueForm({ onLink }: { onLink: (issue: string) => Promise<void> })
   );
 }
 
-// The Set PR or Change PR button that opens an inline form for the PR of the watch. The PR link shows in
-// the header. The form checks the URL with the schema of the API before it sends, and shows the error of
-// the API as it is.
+// The Set PR or Change PR button that opens an inline form for the PR of the watch. The form checks the URL
+// with the schema of the API before it sends, and shows the error of the API as it is.
 function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: (url: string) => Promise<void> }) {
   const id = useId();
   const [editing, setEditing] = useState(false);

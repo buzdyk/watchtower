@@ -1963,7 +1963,6 @@ describe("watch header", () => {
 });
 
 describe("the Actions tab", () => {
-  // The controls of a watch: Set PR, Hand off, Merge main, Mark done and Start dev run.
   const controls = [/^Set PR$/, /^Hand off/, /^Merge main/, /^Mark done/, /^Start dev run/];
 
   it("shows the controls of the watch only in the Actions panel", async () => {
@@ -2895,7 +2894,7 @@ describe("set the PR of the watch", () => {
   const pr = "https://github.com/buzdyk/watchtower/pull/9";
   const other = "https://github.com/buzdyk/watchtower/pull/11";
   // The control in the Actions tab is the same in a watch with an issue and in a watch with no issue. The
-  // PR link stays in the header.
+  // PR link shows in the header.
   const headers = [
     ["a watch with an issue", {}],
     ["a watch with no issue", { issue: null }],
