@@ -135,10 +135,7 @@ export function questionRoutes(db: Db) {
           .where(eq(questions.id, question.id))
           .returning()
           .get();
-        // A question without a run has no run to resume. The next scoping run reads the answer.
-        if (question.runId !== null) {
-          addWakeup(tx, { reason: "question-answered", runId: question.runId, refId: question.id });
-        }
+        addWakeup(tx, { reason: "question-answered", runId: question.runId, refId: question.id });
         return updated;
       });
       return c.json(toQuestion(row));

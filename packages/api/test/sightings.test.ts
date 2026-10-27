@@ -48,6 +48,7 @@ describe("sightings", () => {
       createdAt: expect.any(String),
       decidedAt: null,
       issueTitle: "Sync the issues",
+      issueDescription: "Keep a copy.",
       issueStatus: expect.any(String),
       issueBlockers: [],
       hint: null,
@@ -65,27 +66,33 @@ describe("sightings", () => {
     expect(await client.sightings.list()).toMatchObject([{ issue: "WT-2", issueBlockers: [] }]);
   });
 
-  it("sends the title and the status of the issue, and they follow the issue after a sync", async () => {
+  it("sends the title, the description and the status of the issue, and they follow the issue after a sync", async () => {
     const { client } = await synced();
-    await client.issues.upsert([issueInput({ key: "WT-2", title: "Add sightings", status: "Backlog", updatedAt: after(1) })]);
-    expect(await client.sightings.list()).toMatchObject([{ issue: "WT-2", issueTitle: "Add sightings", issueStatus: "Backlog" }]);
+    await client.issues.upsert([
+      issueInput({ key: "WT-2", title: "Add sightings", description: "Show them.", status: "Backlog", updatedAt: after(1) }),
+    ]);
+    expect(await client.sightings.list()).toMatchObject([
+      { issue: "WT-2", issueTitle: "Add sightings", issueDescription: "Show them.", issueStatus: "Backlog" },
+    ]);
 
-    await client.issues.upsert([issueInput({ key: "WT-2", title: "Add the inbox", status: "Todo", updatedAt: after(2) })]);
+    await client.issues.upsert([
+      issueInput({ key: "WT-2", title: "Add the inbox", description: "List them.", status: "Todo", updatedAt: after(2) }),
+    ]);
     const [sighting] = await client.sightings.list();
-    expect(sighting).toMatchObject({ issueTitle: "Add the inbox", issueStatus: "Todo" });
+    expect(sighting).toMatchObject({ issueTitle: "Add the inbox", issueDescription: "List them.", issueStatus: "Todo" });
 
     const decided = await client.sightings.decide(sighting!.id, { action: "dismiss", message: null });
     expect(decided).toMatchObject({ status: "dismissed", issueTitle: "Add the inbox", issueStatus: "Todo" });
     const watched = await client.issues.upsert([issueInput({ key: "WT-3", title: "Start a watch", updatedAt: after(3) })]);
     const open = (await client.sightings.list({ status: "open" })).find((s) => s.issue === watched[0]!.key);
-    expect(await client.sightings.decide(open!.id, { action: "reply", message: "Go." })).toMatchObject({
+    expect(await client.sightings.decide(open!.id, { action: "scope", message: "Go." })).toMatchObject({
       status: "watched",
       issueTitle: "Start a watch",
       issueStatus: "Todo",
     });
   });
 
-  it("sends a null title and status when the store has no row for the issue", async () => {
+  it("sends a null title, description and status when the store has no row for the issue", async () => {
     const { client } = await synced();
     await client.issues.upsert([
       issueInput({ key: "WT-2", updatedAt: after(1) }),
@@ -95,7 +102,7 @@ describe("sightings", () => {
     await client.issues.upsert([issueInput({ key: "NS-9", team: "NS", previousKeys: ["WT-2"], updatedAt: after(2) })]);
 
     const byIssue = new Map((await client.sightings.list()).map((s) => [s.issue, s]));
-    expect(byIssue.get("WT-2")).toMatchObject({ issueTitle: null, issueStatus: null });
+    expect(byIssue.get("WT-2")).toMatchObject({ issueTitle: null, issueDescription: null, issueStatus: null });
     expect(byIssue.get("NS-9")).toMatchObject({ issueTitle: "Sync the issues", issueStatus: "Todo" });
   });
 
@@ -145,7 +152,7 @@ describe("sightings", () => {
     await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after(1) }), issueInput({ key: "WT-3", updatedAt: after(1) })]);
     const byIssue = new Map((await client.sightings.list()).map((s) => [s.issue, s.id]));
     await client.sightings.decide(byIssue.get("WT-2")!, { action: "dismiss", message: null });
-    await client.sightings.decide(byIssue.get("WT-3")!, { action: "reply", message: "Go." });
+    await client.sightings.decide(byIssue.get("WT-3")!, { action: "scope", message: "Go." });
 
     await client.issues.upsert([
       issueInput({ key: "WT-2", status: "Done", closedAt: after(2), updatedAt: after(2) }),
@@ -163,7 +170,7 @@ describe("sightings", () => {
     const [sighting] = await client.sightings.list();
     await client.issues.upsert([issueInput({ key: "WT-2", status: "Canceled", updatedAt: after(2) })]);
 
-    const late = await call("POST", `/sightings/${sighting!.id}/decision`, { action: "reply", message: "Go." });
+    const late = await call("POST", `/sightings/${sighting!.id}/decision`, { action: "scope", message: "Go." });
     expect(late.status).toBe(404);
     expect(await client.watches.list()).toEqual([]);
   });
@@ -176,12 +183,12 @@ describe("sightings", () => {
     expect(await client.sightings.list()).toEqual([]);
   });
 
-  it("starts a watch with a scoping run and the message as its first user message on a reply", async () => {
+  it("starts a watch with a scoping run and the message as its first user message on scope", async () => {
     const { client } = await synced();
     await client.issues.upsert([issueInput({ key: "WT-2", status: "Todo", updatedAt: after() })]);
     const [sighting] = await client.sightings.list();
 
-    const decided = await client.sightings.decide(sighting!.id, { action: "reply", message: "Look at the API first." });
+    const decided = await client.sightings.decide(sighting!.id, { action: "scope", message: "Look at the API first." });
     expect(decided).toMatchObject({ status: "watched", message: "Look at the API first.", decidedAt: expect.any(String) });
     const watch = await client.watches.get(decided.watchId!);
     expect(watch.issue).toBe("WT-2");
@@ -189,29 +196,61 @@ describe("sightings", () => {
     expect(await client.sightings.list({ status: "open" })).toEqual([]);
   });
 
-  it("returns 400 on a reply with no message, and starts no watch", async () => {
-    const { client, call } = await synced();
-    await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after() })]);
-    const [sighting] = await client.sightings.list();
+  it("starts a watch with no message on scope and on dev", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([
+      issueInput({ key: "WT-2", status: "Scoping", updatedAt: after() }),
+      issueInput({ key: "WT-3", status: "Todo", updatedAt: after() }),
+    ]);
+    const byIssue = new Map((await client.sightings.list()).map((s) => [s.issue, s.id]));
 
-    for (const body of [{ action: "reply" }, { action: "reply", message: null }, { action: "reply", message: "  " }]) {
-      const res = await call("POST", `/sightings/${sighting!.id}/decision`, body);
-      expect(res.status).toBe(400);
-      expect(res.body).toEqual({
-        error: "validation failed",
-        issues: [{ path: "message", message: "a reply needs a message" }],
-      });
+    for (const [issue, action, kind] of [
+      ["WT-2", "scope", "scoping"],
+      ["WT-3", "dev", "implementation"],
+    ] as const) {
+      const decided = await client.sightings.decide(byIssue.get(issue)!, { action, message: "  " });
+      expect(decided).toMatchObject({ status: "watched", message: null });
+      expect((await client.watches.get(decided.watchId!)).runs).toMatchObject([{ kind, prompt: "", status: "queued" }]);
     }
-    expect(await client.watches.list()).toEqual([]);
-    expect(await client.sightings.list()).toMatchObject([{ status: "open" }]);
   });
 
-  it("returns 400 on the old actions scoping and implementation", async () => {
+  it("starts a watch with a dev run and the message as its prompt on dev, for an issue in Todo", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "Todo", updatedAt: after() })]);
+    const [sighting] = await client.sightings.list();
+
+    const decided = await client.sightings.decide(sighting!.id, { action: "dev", message: "Keep it small." });
+    expect(decided).toMatchObject({ status: "watched", message: "Keep it small." });
+    const watch = await client.watches.get(decided.watchId!);
+    expect(watch.runs).toMatchObject([{ kind: "implementation", prompt: "Keep it small.", status: "queued" }]);
+  });
+
+  it("returns 409 on dev for an issue that is not in Todo, and starts no watch", async () => {
+    const { client, call } = await synced();
+    await client.issues.upsert([
+      issueInput({ key: "WT-2", status: "Scoping", updatedAt: after() }),
+      issueInput({ key: "WT-3", status: "Backlog", updatedAt: after() }),
+    ]);
+    const byIssue = new Map((await client.sightings.list()).map((s) => [s.issue, s.id]));
+
+    for (const [issue, status] of [
+      ["WT-2", "Scoping"],
+      ["WT-3", "Backlog"],
+    ] as const) {
+      const res = await call("POST", `/sightings/${byIssue.get(issue)}/decision`, { action: "dev" });
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: `issue ${issue} has not passed scoping: it is ${status}, not Todo` });
+    }
+    expect(await client.watches.list()).toEqual([]);
+    expect((await client.sightings.list()).map((s) => s.status)).toEqual(["open", "open"]);
+  });
+
+  it("returns 400 on the old actions reply, scoping and implementation", async () => {
     const { client, call } = await synced();
     await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after() })]);
     const [sighting] = await client.sightings.list();
 
-    for (const action of ["scoping", "implementation"]) {
+    for (const action of ["reply", "scoping", "implementation"]) {
       expect((await call("POST", `/sightings/${sighting!.id}/decision`, { action, message: "Go." })).status).toBe(400);
     }
     expect(await client.watches.list()).toEqual([]);
@@ -238,7 +277,7 @@ describe("sightings", () => {
     ]);
     const byIssue = new Map((await client.sightings.list()).map((s) => [s.issue, s.id]));
     await client.sightings.decide(byIssue.get("WT-2")!, { action: "dismiss", message: null });
-    await client.sightings.decide(byIssue.get("WT-3")!, { action: "reply", message: "Go." });
+    await client.sightings.decide(byIssue.get("WT-3")!, { action: "scope", message: "Go." });
 
     expect((await client.sightings.list({ status: "open" })).map((s) => s.issue)).toEqual(["WT-4"]);
     expect((await client.sightings.list({ status: "dismissed" })).map((s) => s.issue)).toEqual(["WT-2"]);
@@ -301,7 +340,7 @@ describe("sightings", () => {
     const [sighting] = await client.sightings.list();
     await client.sightings.decide(sighting!.id, { action: "dismiss", message: null });
 
-    const again = await call("POST", `/sightings/${sighting!.id}/decision`, { action: "reply", message: "Go." });
+    const again = await call("POST", `/sightings/${sighting!.id}/decision`, { action: "scope", message: "Go." });
     expect(again.status).toBe(409);
     expect(await client.watches.list()).toEqual([]);
     const missing = await call("POST", "/sightings/nope/decision", { action: "dismiss" });

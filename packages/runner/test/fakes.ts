@@ -29,7 +29,7 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { CreateActivity, hintAnswer } from "@watchtower/contract";
+import { CreateActivity, SetWatchPr, hintAnswer } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
@@ -339,12 +339,13 @@ export function fakeClient() {
     },
     watches: {
       get: vi.fn(async (id: string): Promise<WatchWithRuns> => watchWithRuns({ id })),
+      // The rule of the API: a URL that is not a GitHub pull request URL fails, as the 400 of the route does.
       setPr: vi.fn(async (id: string, input: { prUrl: string }) => ({
         id,
         issue: "WT-12",
         createdAt: now,
         doneAt: null,
-        prUrl: input.prUrl,
+        prUrl: SetWatchPr.parse(input).prUrl,
         prOpenedAt: now,
       })),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),

@@ -6,6 +6,7 @@ import {
   CreateMessage,
   LinkWatch,
   SCOPED_STATUS,
+  SetWatchPr,
   StartKind,
   type Extraction,
   type Message,
@@ -226,16 +227,26 @@ function WatchChat({ watchId }: { watchId: string }) {
   };
   // The PR of the watch shows in the header, not on its run cards.
   const prUrl = state.data?.watch.prUrl ?? null;
+  // The new PR shows in the header at once.
+  const setPr = async (url: string) => {
+    const watch = await client.watches.setPr(watchId, { prUrl: url });
+    flushSync(() => changeWatch(watch));
+  };
+  // A new control when the watch goes done or opens again, so an open form and its text do not come back
+  // after Resume.
+  const prControl = state.data ? (
+    <WatchPr
+      key={state.data.watch.doneAt ? "done" : "open"}
+      prUrl={prUrl}
+      onSet={state.data.watch.doneAt ? null : setPr}
+    />
+  ) : null;
   return (
     <section className="page" aria-labelledby="page-title">
       {/* A new header for each key, so the data of an old key does not show. */}
       {issue ? (
         <IssueHeader key={issue} issue={issue}>
-          {prUrl && (
-            <p className="run-links">
-              <PrLink url={prUrl} />
-            </p>
-          )}
+          {prControl}
         </IssueHeader>
       ) : (
         <header className="watch-header">
@@ -247,11 +258,7 @@ function WatchChat({ watchId }: { watchId: string }) {
               </span>
             </p>
           )}
-          {prUrl && (
-            <p className="run-links">
-              <PrLink url={prUrl} />
-            </p>
-          )}
+          {prControl}
           {onLink && <LinkIssueForm onLink={onLink} />}
         </header>
       )}
@@ -417,6 +424,136 @@ function LinkIssueForm({ onLink }: { onLink: (issue: string) => Promise<void> })
         </button>
       </div>
     </form>
+  );
+}
+
+// The PR link of the watch, and the Set PR or Change PR button that opens an inline form for it. A done
+// watch has no button (onSet is null). The form checks the URL with the schema of the API before it sends,
+// and shows the error of the API as it is.
+function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: ((url: string) => Promise<void>) | null }) {
+  const id = useId();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const [invalid, setInvalid] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  // After Save or Cancel, the form goes away. The Set PR or Change PR button gets the focus again.
+  const focusButton = useRef(false);
+  // The disabled field drops the focus while the PR goes out. After a failed save, the focus goes back to
+  // the field when it is enabled again, for a retry.
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!refocus.current || sending) return;
+    refocus.current = false;
+    input.current?.focus();
+  });
+
+  const close = () => {
+    focusButton.current = true;
+    setEditing(false);
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    const parsed = SetWatchPr.safeParse({ prUrl: value.trim() });
+    if (!parsed.success) {
+      setInvalid(parsed.error.issues[0]?.message ?? "not a GitHub pull request URL");
+      input.current?.focus();
+      return;
+    }
+    if (!onSet) return;
+    setInvalid(null);
+    setSending(true);
+    try {
+      await onSet(parsed.data.prUrl);
+      close();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      refocus.current = true;
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLFormElement>) => {
+    if (event.key !== "Escape" || sending) return;
+    event.preventDefault();
+    close();
+  };
+
+  const button = onSet && !editing && (
+    <button
+      type="button"
+      className="link-button"
+      onClick={() => {
+        setValue(prUrl ?? "");
+        setInvalid(null);
+        setError(null);
+        setEditing(true);
+      }}
+      ref={(el) => {
+        if (el && focusButton.current) {
+          focusButton.current = false;
+          el.focus();
+        }
+      }}
+    >
+      {prUrl ? "Change PR" : "Set PR"}
+    </button>
+  );
+
+  return (
+    <>
+      {(prUrl || button) && (
+        <p className="run-links">
+          {prUrl && <PrLink url={prUrl} />}
+          {button}
+        </p>
+      )}
+      {onSet && editing && (
+        <form className="pr-form" aria-label="Set the PR" onSubmit={submit} onKeyDown={onKeyDown} noValidate>
+          <div className="field">
+            <label htmlFor={`${id}-pr`}>Pull request URL</label>
+            <input
+              ref={input}
+              id={`${id}-pr`}
+              // A text field with the URL keyboard: the value keeps the spaces of a paste, and the trim drops them.
+              type="text"
+              inputMode="url"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              placeholder="https://github.com/owner/repo/pull/12"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={sending}
+              aria-invalid={invalid ? true : undefined}
+              aria-describedby={invalid ? `${id}-pr-error` : undefined}
+              autoFocus
+            />
+            {invalid && (
+              <span id={`${id}-pr-error`} className="field-error">
+                {invalid}
+              </span>
+            )}
+          </div>
+          {error && (
+            <p className="state-error" role="alert">
+              Could not set the PR: {error}
+            </p>
+          )}
+          <div className="actions">
+            <button type="button" className="secondary" disabled={sending} onClick={close}>
+              Cancel
+            </button>
+            <button type="submit" className="primary" disabled={sending}>
+              {sending ? "Saving…" : "Save"}
+            </button>
+          </div>
+        </form>
+      )}
+    </>
   );
 }
 
