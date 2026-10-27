@@ -1,5 +1,6 @@
 -- The schema of the SQLite store at the cutover, from sqlite_master of the primary database. The tests of copy-sqlite
--- build their SQLite files from it.
+-- build their SQLite files from it. It follows the Postgres schema: it also has the columns that the Postgres store
+-- got after the cutover (extractions.sha). The real SQLite store does not have them.
 CREATE TABLE "__drizzle_migrations" (
 				id SERIAL PRIMARY KEY,
 				hash text NOT NULL,
