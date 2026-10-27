@@ -2,7 +2,3 @@ packages:
   - packages/*
 allowBuilds:
   esbuild: true
-# pglite 0.5.12 was published 2026-10-26T13:57Z. Until it is one day old (the minimum release age), the
-# install fails without this entry. Remove the entry after 2026-10-27T13:57Z.
-minimumReleaseAgeExclude:
-  - '@electric-sql/pglite@0.5.12'

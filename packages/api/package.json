@@ -10,7 +10,7 @@
     "db:generate": "drizzle-kit generate"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "~0.5.12",
+    "@electric-sql/pglite": "~0.5.11",
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15"
