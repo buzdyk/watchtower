@@ -30,8 +30,9 @@ export const questions = sqliteTable(
   "questions",
   {
     id: text("id").primaryKey(),
-    // Null for a question that was posted without a run.
-    runId: text("run_id").references((): AnySQLiteColumn => runs.id),
+    runId: text("run_id")
+      .notNull()
+      .references((): AnySQLiteColumn => runs.id),
     issue: text("issue").notNull(),
     question: text("question").notNull(),
     options: text("options", { mode: "json" }).$type<QuestionOption[]>().notNull(),
