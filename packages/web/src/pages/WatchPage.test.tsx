@@ -1009,7 +1009,7 @@ describe("watch draft", () => {
       getDraft: async () => epic,
       ofIssue: async () => [
         question({ question: "Which store holds agent messages?" }),
-        question({ id: "q2", question: "Who owns the sync?", createdAt: "2026-10-20T08:00:00.000Z" }),
+        question({ id: "q2", runId: "r9", question: "Who owns the sync?", createdAt: "2026-10-20T08:00:00.000Z" }),
       ],
     });
     await user.click(await screen.findByRole("tab", { name: "Draft" }));

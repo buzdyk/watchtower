@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   ACTIVITY_NAME_MAX,
   ACTIVITY_SUMMARY_MAX,
@@ -14,6 +14,7 @@ import {
   hintAnswer,
   isClosed,
   OpenDraft,
+  Question,
   SaveDraftDoc,
   SuggestIssues,
   UpdateQuestion,
@@ -57,6 +58,26 @@ describe("CreateQuestion", () => {
 
   it("rejects an issue that is not a Linear key", () => {
     expect(CreateQuestion.safeParse({ ...question, issue: "wt12" }).success).toBe(false);
+  });
+});
+
+describe("Question", () => {
+  const stored = {
+    ...question,
+    id: "q1",
+    options: question.options.map((o) => ({ ...o, description: null })),
+    context: "",
+    status: "open",
+    answer: null,
+    adr: null,
+    createdAt: "2026-10-20T10:00:00.000Z",
+  };
+
+  // Each question has a run: its answer goes to the chat of the run (WT-257).
+  it("has a run", () => {
+    expect(Question.safeParse(stored).success).toBe(true);
+    expect(Question.safeParse({ ...stored, runId: null }).success).toBe(false);
+    expectTypeOf<Question["runId"]>().toEqualTypeOf<string>();
   });
 });
 
