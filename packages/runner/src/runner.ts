@@ -246,9 +246,9 @@ export function createRunner({
   const mergeErrors = new Map<string, string>();
   // The branch of each issue that the merge check took from Linear. The branch of an issue does not change.
   const mergeBranches = new Map<string, string>();
-  // The commits of origin/<branch> and origin/<prBase> of each issue whose branch had no open PR at the
-  // last check, or an open PR that is not the PR of the watch. GitHub gets no new question, and the log no
-  // new line, until one of the two commits moves.
+  // The commits of origin/<branch> and origin/<prBase> of each issue that got no merge run at the last
+  // check: its branch had no open PR, another open PR, or a PR whose base is not prBase. GitHub gets no
+  // new question, and the log no new line, until one of the two commits moves.
   const noOpenPr = new Map<string, string>();
   // The fetches of the runner and the updates and checks of the checkout run one at a time, in one queue: the
   // worktrees share the refs of the repo, and two fetches at a time can fail on a ref lock.
@@ -288,7 +288,7 @@ export function createRunner({
       if (r.kind === "handoff") {
         // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
         const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
-        const prUrl = await watchPr(r.watchId, cwd, issue.branch);
+        const { url: prUrl } = await watchPr(r.watchId, cwd, issue.branch);
         const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
         await startRun(r, { kind: "handoff", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl });
         return;
@@ -297,7 +297,10 @@ export function createRunner({
         // The run merges the base into the PR of the watch, in the worktree of the issue (ADR 0013).
         // The agent has no token, so the runner fetches the base for it. The issue stays in its status.
         const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
-        const prUrl = await watchPr(r.watchId, cwd, issue.branch);
+        const open = await watchPr(r.watchId, cwd, issue.branch);
+        const baseError = mergeBaseError(open);
+        if (baseError) throw new Error(baseError);
+        const prUrl = open.url;
         await fetchOrigin(cwd);
         // The runner queues no second merge run on this commit.
         const baseSha = (await github.head({ cwd, ref: `origin/${prBase}` })) ?? undefined;
@@ -949,25 +952,35 @@ export function createRunner({
   // branch, for example a PR that a user opened. Throws when the branch has no open PR, or another one.
   // After a rename or a move of the repo, gh gives the PR a new URL. The run works on that URL, and the watch
   // keeps its URL and the time of the open: GitHub redirects the old URL.
-  async function watchPr(watchId: string, cwd: string, branch: string): Promise<string> {
+  async function watchPr(watchId: string, cwd: string, branch: string): Promise<{ url: string; base: string }> {
     const open = await github.findOpenPr({ cwd, branch });
     if (!open) throw new Error(`${branch} has no open PR.`);
     const { prUrl } = await client.watches.get(watchId);
     if (!prUrl) {
-      await client.watches.setPr(watchId, { prUrl: open });
+      await client.watches.setPr(watchId, { prUrl: open.url });
       return open;
     }
-    if (!samePr(open, prUrl)) throw new Error(`The open PR of ${branch} changed from ${prUrl} to ${open}.`);
+    if (!samePr(open.url, prUrl)) throw new Error(`The open PR of ${branch} changed from ${prUrl} to ${open.url}.`);
     return open;
   }
 
+  // The error of a merge run on a PR whose base is not prBase, else null. A stacked PR has the branch of
+  // another PR as its base: a merge of prBase adds its commits to the diff.
+  function mergeBaseError({ url, base }: { url: string; base: string }): string | null {
+    if (base === prBase) return null;
+    return `The base of ${url} is ${base}, not ${prBase}. A merge of ${prBase} would add its commits to the diff.`;
+  }
+
   // The PR that a handoff or merge run works on in this turn: the PR that the start checked, or on a resume
-  // the PR of the watch, checked again. Else the reason that the run fails.
+  // the PR of the watch, checked again. Else the reason that the run fails. On a resume, a merge run also
+  // needs the base prBase: the user can retarget the PR while the run waits.
   async function runPr(r: Working, cwd: string): Promise<{ url: string } | { error: string }> {
     if (r.checkedPr) return { url: r.checkedPr };
     if (!r.branch) return { error: `A ${r.kind} run has no branch.` };
     try {
-      return { url: await watchPr(r.watchId, cwd, r.branch) };
+      const open = await watchPr(r.watchId, cwd, r.branch);
+      const error = r.kind === "merge" ? mergeBaseError(open) : null;
+      return error ? { error } : { url: open.url };
     } catch (err) {
       return { error: message(err) };
     }
@@ -1222,10 +1235,10 @@ export function createRunner({
     return queueing;
   }
 
-  // A watch gets a merge run when it is not done, has an issue, has no active run, and its PR is the open PR
-  // of its branch and is behind origin/<prBase>. No merge run of the watch may have the commit of origin/<prBase>
-  // already: a failed merge run does not run again until the base moves. A watch with an active run gets
-  // its merge run on a later check, after the run ends.
+  // A watch gets a merge run when it is not done, has an issue, has no active run, and its PR is the open
+  // PR of its branch, has the base prBase and is behind origin/<prBase>. No merge run of the watch may have
+  // the commit of origin/<prBase> already: a failed merge run does not run again until the base moves. A
+  // watch with an active run gets its merge run on a later check, after the run ends.
   async function checkMerges(): Promise<void> {
     const root = worktrees.root;
     // One fetch updates the remote refs of all the worktrees.
@@ -1270,10 +1283,16 @@ export function createRunner({
     if (noOpenPr.get(issue) === commits) return false;
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
-    // A merge run works on the PR of the watch. Another open PR of the branch fails the run at its start.
+    // A merge run works on the PR of the watch, whose base is prBase. Another open PR of the branch, or another
+    // base, fails the run at its start.
     const open = await github.findOpenPr({ cwd: root, branch });
-    if (!open || !w.prUrl || !samePr(open, w.prUrl)) {
-      if (open) log(`merge check ${issue}: the open PR of ${branch} is ${open}, not the PR of the watch ${w.prUrl}`);
+    if (!open || !w.prUrl || !samePr(open.url, w.prUrl)) {
+      if (open) log(`merge check ${issue}: the open PR of ${branch} is ${open.url}, not the PR of the watch ${w.prUrl}`);
+      noOpenPr.set(issue, commits);
+      return false;
+    }
+    if (open.base !== prBase) {
+      log(`merge check ${issue}: the base of ${open.url} is ${open.base}, not ${prBase}`);
       noOpenPr.set(issue, commits);
       return false;
     }
