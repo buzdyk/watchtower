@@ -1433,9 +1433,9 @@ describe("watch header", () => {
 
   it("shows the blockers of the issue with the status of each: open, Done or Canceled", async () => {
     const blockers = [
-      { key: "NS-4", status: "Done", closedAt: "2026-10-20T08:00:00.000Z" },
-      { key: "OPS-2", status: "Canceled", closedAt: "2026-10-20T09:00:00.000Z" },
-      { key: "WT-11", status: "In Progress", closedAt: null },
+      { key: "NS-4", title: null, status: "Done", closedAt: "2026-10-20T08:00:00.000Z" },
+      { key: "OPS-2", title: null, status: "Canceled", closedAt: "2026-10-20T09:00:00.000Z" },
+      { key: "WT-11", title: null, status: "In Progress", closedAt: null },
     ];
     const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12", blockers }) });
     renderApp(client, "/watches/w1");
@@ -1446,8 +1446,8 @@ describe("watch header", () => {
 
   it("shows a closed blocker with no status name as closed, and one with a status name by that name", async () => {
     const blockers = [
-      { key: "NS-5", status: "", closedAt: "2026-10-20T08:00:00.000Z" },
-      { key: "NS-6", status: "Shipped", closedAt: "2026-10-20T09:00:00.000Z" },
+      { key: "NS-5", title: null, status: "", closedAt: "2026-10-20T08:00:00.000Z" },
+      { key: "NS-6", title: null, status: "Shipped", closedAt: "2026-10-20T09:00:00.000Z" },
     ];
     const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12", blockers }) });
     renderApp(client, "/watches/w1");
@@ -1456,7 +1456,7 @@ describe("watch header", () => {
   });
 
   it("shows a blocker with a digit in the team key as text with its status, with no link", async () => {
-    const blockers = [{ key: "AB2-3", status: "In Progress", closedAt: null }];
+    const blockers = [{ key: "AB2-3", title: null, status: "In Progress", closedAt: null }];
     const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12", blockers }) });
     renderApp(client, "/watches/w1");
     const list = await screen.findByRole("list", { name: "Blocked by" });
