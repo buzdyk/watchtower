@@ -214,7 +214,7 @@ reset watchtower-wt-test_default
 out=$(d down 2>&1); rc=$?
 check "down stops the runner, then runs compose down for the project" '[ $rc -eq 0 ] && ! alive "$old" && [ "$(cat "$ds/calls")" = "docker compose -p wt-test down" ]'
 check "down does not stop the services only" '[[ $out != *" stop "* ]]'
-check "down removes no bind mount" '[ -d "$tmp" ] && [ -e "$tmp/runner.log" ]'
+check "down leaves the data dir" '[ -d "$tmp" ] && [ -e "$tmp/runner.log" ]'
 reset
 out=$(d down 2>&1); rc=$?
 check "down on a stack that is not up exits 0" '[ $rc -eq 0 ]'
