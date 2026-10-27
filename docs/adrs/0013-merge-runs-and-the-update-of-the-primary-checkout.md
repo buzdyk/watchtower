@@ -32,7 +32,8 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the PR of
 - The runner also queues it once each minute, at most 2 at a time, one run for each commit of
   `origin/main`. The PR of the watch must be the open PR of the branch, with the base `main`,
   and behind `origin/main`. The watch must have no active run.
-- `merge_main` in `watchtower.yaml` sets when the runner queues a merge run. `never`: it queues
+- `merge_main` in `watchtower.yaml` sets when the runner queues a merge run. The file is at the
+  root of the checkout that runs the runner, not of `WATCHTOWER_REPO`. `never`: the runner queues
   none. `conflicts`: only when `git merge-tree` finds conflicts in a merge of `origin/main` into
   the branch. `always`: on each commit of `origin/main`. The default is `conflicts`, also when
   the file does not exist. A key or a value that the runner does not know stops its start. A
