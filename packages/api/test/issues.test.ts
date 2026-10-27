@@ -175,6 +175,13 @@ describe("issues", () => {
     expect((await client.issues.get("WT-1")).labels).toEqual(["bug�"]);
   });
 
+  it("keeps the title of an issue when the body also has a key with a NUL character in it", async () => {
+    const { call, client } = await setup();
+    const body = JSON.stringify([issueInput({ key: "WT-1", title: "Real" })]).replace('"title":"Real"', '"title":"Real","ti\\u0000tle":"Other"');
+    expect((await call("PUT", "/issues", body)).status).toBe(200);
+    expect((await client.issues.get("WT-1")).title).toBe("Real");
+  });
+
   it("answers 404 for a key with no row, and 400 for a key that is not valid", async () => {
     const { call } = await setup();
     expect(await call("GET", "/issues/WT-404")).toEqual({ status: 404, body: { error: "issue not found" } });

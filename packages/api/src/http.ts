@@ -31,17 +31,12 @@ export function validate<T>(schema: Schema<T>, value: unknown): T {
 }
 
 // Postgres does not store the character U+0000 in text or in jsonb, and jsonb refuses a lone UTF-16 surrogate.
-// The parse removes U+0000 and puts U+FFFD in place of a lone surrogate, in each string and in each key. A text
-// column also stores U+FFFD for a lone surrogate.
+// The parse removes U+0000 and puts U+FFFD in place of a lone surrogate, in each string value. A text column
+// also stores U+FFFD for a lone surrogate. The keys stay as they are: the schemas drop a key that they do not name.
 const NUL = /\u0000/g;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
-const clean = (text: string) => text.replace(NUL, "").replace(LONE_SURROGATE, "\uFFFD");
-function storable(_key: string, value: unknown): unknown {
-  if (typeof value === "string") return clean(value);
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
-  if (Object.keys(value).every((k) => clean(k) === k)) return value;
-  return Object.fromEntries(Object.entries(value).map(([k, v]) => [clean(k), v]));
-}
+const storable = (_key: string, value: unknown) =>
+  typeof value === "string" ? value.replace(NUL, "").replace(LONE_SURROGATE, "\uFFFD") : value;
 
 // The JSON of a request body. Each route that reads a body reads it through this function.
 export function parseJson(text: string): unknown {
