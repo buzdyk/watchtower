@@ -53,6 +53,7 @@ export function question(over: Partial<Question> = {}): Question {
   return {
     id: "q1",
     runId: "run1",
+    watchId: "w1",
     issue: "WT-12",
     question: "SQLite or Postgres?",
     options: [

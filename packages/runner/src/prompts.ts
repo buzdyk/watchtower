@@ -43,20 +43,16 @@ function mergeLines(pr: number): string[] {
   ];
 }
 
-// `issue` is false in a watch without an issue. That run has no ask_question and no record_decision.
+// `issue` is false in a watch without an issue. That run has the same ask_question and record_decision,
+// and also suggest_issues when it reads Linear.
 // `handoff` is the PR of a handoff run, or of a merge run with merge: true.
 export function systemAppend(linear = false, issue = true, handoff?: { pr: number; merge?: boolean }): string {
-  const decide = issue
-    ? [
-        "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
-        "The run pauses after ask_question. It resumes with the answer in a new message.",
-        RECORD_BAR,
-      ]
-    : [
-        "This watch has no Linear issue, so you have no ask_question and no record_decision.",
-        "Write the decisions that you cannot settle yourself in your reply, with options and your recommendation.",
-        ...(linear ? [SUGGEST_LINE] : []),
-      ];
+  const decide = [
+    "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
+    "The run pauses after ask_question. It resumes with the answer in a new message.",
+    RECORD_BAR,
+    ...(!issue && linear ? [SUGGEST_LINE] : []),
+  ];
   const read = linear
     ? [
         "Use the mcp__linear__ tools to read Linear: other issues, projects, milestones, relations and comments.",

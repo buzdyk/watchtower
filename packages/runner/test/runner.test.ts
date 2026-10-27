@@ -611,6 +611,23 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack.mock.invocationCallOrder[0]).toBeLessThan(linear.comment.mock.invocationCallOrder[0]!);
   });
 
+  // WT-444: a question in a watch without an issue has no issue to comment on.
+  it("resumes a run in a watch without an issue with the answer, and logs no Linear comment", async () => {
+    const { fake, runner, linear, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockImplementation(async (id: string) => stored({ id, issue: null }));
+    fake.questions.get.mockResolvedValue(question({ issue: null }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls[0]!.options.resume).toBe("sdk-1");
+    expect(calls[0]!.prompt).toContain("Keep it local.");
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+    expect(linear.comment).not.toHaveBeenCalled();
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
+  });
+
   it("goes on with the resume when the answer comment fails", async () => {
     const { fake, runner, linear } = setup(async function* () {
       yield result();

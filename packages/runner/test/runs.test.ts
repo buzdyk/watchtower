@@ -605,7 +605,7 @@ describe("implementation runs", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.questions.record).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: "run1", issue: "WT-12", pick: "a", reason: "Keep it local." }),
+      expect.objectContaining({ runId: "run1", pick: "a", reason: "Keep it local." }),
     );
     expect(fake.questions.create).not.toHaveBeenCalled();
     expect(fake.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-12" });
@@ -1305,7 +1305,7 @@ describe("handoff runs", () => {
     });
     await runner.claim();
     await runner.idle();
-    expect(fake.questions.record).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1", issue: "WT-12", pick: "b" }));
+    expect(fake.questions.record).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1", pick: "b" }));
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 });
@@ -2707,25 +2707,28 @@ describe("watches", () => {
     ]);
   });
 
-  it("give a scoping run in a watch without an issue no draft tools and no issue tools", async () => {
+  // WT-444: a question of a chat belongs to its run and watch, so the run asks as a run on an issue.
+  it("give a scoping run in a watch without an issue no draft tools and no issue tools, but the question tools", async () => {
     const { runner, calls } = setup({ queue: [unlinked()] });
     await runner.claim();
     await runner.idle();
     const options = calls[0]!.options;
     expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
     expect(options.allowedTools).toContain("mcp__watchtower__get_review");
-    for (const name of ["save_draft", "drop_draft", "get_draft", "ask_question", "record_decision", "open_pr", "hand_back"]) {
+    for (const name of ["save_draft", "drop_draft", "get_draft", "open_pr", "hand_back"]) {
       expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
     }
-    expect(append(options)).toContain("This watch has no Linear issue");
-    expect(append(options)).not.toContain("call ask_question");
+    expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
+    expect(options.allowedTools).toContain("mcp__watchtower__record_decision");
+    expect(append(options)).not.toContain("This watch has no Linear issue");
+    expect(append(options)).toContain("call ask_question");
   });
 
   it("give a run of a watch that got its issue by a link the question tools on its next turn, and no draft tools", async () => {
     const { fake, runner, calls, stored } = setup({ queue: [unlinked()] });
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.options.allowedTools).not.toContain("mcp__watchtower__ask_question");
+    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__ask_question");
     // The user linked WT-7 to the watch. The run has no draft on it.
     fake.runs.get.mockResolvedValueOnce(stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
     fake.drafts.get.mockRejectedValue(new ApiRequestError(404, { error: "draft not found" }));

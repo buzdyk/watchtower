@@ -25,13 +25,13 @@ export type ToolContext = {
   client: Client;
   runId: string;
   watchId: string;
-  // Null in a watch without an issue. Questions and decisions belong to an issue, so that
-  // run gets no ask_question and no record_decision. Only that run gets suggest_issues.
+  // Null in a watch without an issue. Only that run gets suggest_issues. Each run gets
+  // ask_question and record_decision, but only a run with an issue comments in Linear.
   issue: string | null;
   // True when the run has the Linear read tools. The agent reads Linear for the list of
   // suggest_issues, so a run without them gets no suggest_issues.
   readsLinear?: boolean;
-  // Gets a comment for each recorded decision.
+  // Gets a comment for each recorded decision of a run with an issue.
   linear?: LinearPort;
   // Only an implementation or a handoff run with a branch and a worktree gets the issue tools.
   work?: Omit<IssueToolContext, "client" | "issue">;
@@ -64,8 +64,8 @@ export const LINK_ADR = "link_adr";
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 
 // The runner supplies these fields. The model never sees them.
-const { runId: _s, issue: _i, toolCallId: _qt, ...questionShape } = CreateQuestion.shape;
-const { runId: _ds, issue: _di, toolCallId: _dt, ...decisionShape } = RecordDecision.shape;
+const { runId: _s, toolCallId: _qt, ...questionShape } = CreateQuestion.shape;
+const { runId: _ds, toolCallId: _dt, ...decisionShape } = RecordDecision.shape;
 const { reviewerRunId: _r, ...reviewShape } = CreateReview.shape;
 const { authorRunId: _a, ...answerShape } = CreateFindingAnswer.shape;
 const { runId: _es, toolCallId: _et, ...extractionShape } = RecordExtraction.shape;
@@ -92,13 +92,14 @@ export function createToolset({
 }: ToolContext): Toolset {
   let asked = false;
 
-  const questionTools = (issue: string): SdkMcpToolDefinition<any>[] => {
+  // The API takes the issue of the watch, so a run without an issue asks too.
+  const questionTools = (): SdkMcpToolDefinition<any>[] => {
     const askQuestion = tool(
       ASK_QUESTION,
       "Ask the user a decision question with options and your recommendation. The run pauses after this call and resumes with the answer.",
       questionShape,
       (args, extra) =>
-        call(CreateQuestion, { ...args, runId, issue, toolCallId: toolCallId(extra) }, async (input) => {
+        call(CreateQuestion, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
           const question = await client.questions.create(input);
           asked = true;
           return { questionId: question.id, status: "waiting for an answer" };
@@ -110,13 +111,17 @@ export function createToolset({
       "Record a decision you took without asking: the question, the options, your pick and the reason. The run goes on.",
       decisionShape,
       (args, extra) =>
-        call(RecordDecision, { ...args, runId, issue, toolCallId: toolCallId(extra) }, async (input) => {
+        call(RecordDecision, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
           const decision = await client.questions.record(input);
-          // The decision is stored. A failed comment must not make the agent record it again.
-          const logged = await linear?.comment(issue, decisionComment(input)).then(
-            () => true,
-            () => false,
-          );
+          // The decision is stored. A failed comment must not make the agent record it again. The API
+          // gives the issue of the watch: a decision without an issue gets no comment.
+          const key = decision.issue;
+          const logged = key
+            ? await linear?.comment(key, decisionComment(input)).then(
+                () => true,
+                () => false,
+              )
+            : undefined;
           return { questionId: decision.id, status: logged === false ? "recorded, the Linear comment failed" : "recorded" };
         }),
     );
@@ -136,7 +141,8 @@ export function createToolset({
       }),
   );
 
-  const tools: SdkMcpToolDefinition<any>[] = issue ? questionTools(issue) : readsLinear ? [suggestIssues] : [];
+  const tools: SdkMcpToolDefinition<any>[] = questionTools();
+  if (!issue && readsLinear) tools.push(suggestIssues);
   tools.push(
     tool(
       RECORD_EXTRACTION,
