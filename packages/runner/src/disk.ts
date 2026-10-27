@@ -7,7 +7,7 @@ export type Statfs = { bsize: number; blocks: number; bavail: number };
 export type DiskChild = {
   // Settles with the statfs values, or rejects with the error of the child.
   result: Promise<Statfs>;
-  // Settles when the child exits. A child in a stuck syscall can stay alive after SIGKILL.
+  // Settles when the child exits, or when it does not start. A child in a stuck syscall can stay alive after SIGKILL.
   exited: Promise<void>;
   kill: () => void;
 };
