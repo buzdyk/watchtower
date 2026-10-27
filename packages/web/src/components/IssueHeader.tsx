@@ -9,10 +9,9 @@ import { IssueLink } from "./IssueLink.tsx";
 
 // The key, the title and the Linear status of the issue. A 404 tells that the issue is not synced, so
 // the header shows only the key, also after an earlier load gave the issue. A failed load keeps the
-// last answer. With no answer, the key gets the failed mark. The blockers of the issue show below the
-// status, and the children below them.
-// With titleLine (the watch page), the heading shows the title, or the key with no title. An icon link to
-// the issue and an icon link to the PR (when prUrl is set) follow it on the same line.
+// last answer. With no answer, the key gets the failed mark. The blockers show below the status, and
+// the children below them. With titleLine, the heading shows the title, or the key with no title, then
+// an issue icon link and a PR icon link when prUrl is set.
 export function IssueHeader({
   issue,
   titleLine = false,
