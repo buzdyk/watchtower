@@ -569,7 +569,13 @@ describe("the disks of the runner", () => {
         path === "/var/lib/docker" ? statfsInChild(path, blocks) : answers({ bsize: GIB, blocks: 100, bavail: 30 }).child,
       );
       const { fake, runner, logs, disk } = setup(createDisk({ minFree: MIN_FREE, timeoutMs: 100, readInChild }));
-      for (let i = 0; i < 5; i++) await runner.claim();
+      const dockerChildren = () =>
+        readInChild.mock.calls.flatMap(([path], i) => (path === "/var/lib/docker" ? [readInChild.mock.results[i]!.value as DiskChild] : []));
+      for (let i = 0; i < 5; i++) {
+        await runner.claim();
+        // The exit of a killed child comes some ms after the SIGKILL. Without the wait, the next check can come first.
+        await Promise.race([Promise.all(dockerChildren().map((child) => child.exited)), slow(500)]);
+      }
       expect(fake.runs.claim).toHaveBeenCalledTimes(5);
       const fsCalls = Promise.all([stat("/"), readdir("/"), stat(import.meta.filename), stat(dir), readdir(dir), stat(fifo)]);
       const settled = await Promise.race([fsCalls.then(() => true), slow(2000).then(() => false)]);
@@ -581,7 +587,8 @@ describe("the disks of the runner", () => {
       await runner.stop();
       expect(disk.check).toHaveBeenCalledTimes(6);
       expect(fake.drafts.published).toHaveBeenCalledExactlyOnceWith("WT-12", { runId: "run1", wakeupId: "w9" });
-      expect(readInChild.mock.calls.filter(([path]) => path === "/var/lib/docker").length).toBeGreaterThanOrEqual(1);
+      // The killed child exits and frees the path, so a later check starts a new child.
+      expect(readInChild.mock.calls.filter(([path]) => path === "/var/lib/docker").length).toBeGreaterThanOrEqual(2);
       expect(logs.length).toBeGreaterThanOrEqual(1);
       for (const line of logs) {
         expect(line).toMatch(/^disk: cannot read \/var\/lib\/docker: statfs of \/var\/lib\/docker (did not answer in 0\.1 s|still hangs from an earlier check)$/);
