@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   ACTIVITY_NAME_MAX,
   ACTIVITY_SUMMARY_MAX,
