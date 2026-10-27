@@ -1,11 +1,13 @@
 import { Hono } from "hono";
 import { bearerAuth } from "./auth.ts";
+import type { ChangeFeed } from "./changes.ts";
 import type { Db } from "./db/index.ts";
 import { HttpError } from "./http.ts";
 import { checkoutRoutes } from "./routes/checkout.ts";
 import { diskRoutes } from "./routes/disk.ts";
 import { doneRoutes } from "./routes/done.ts";
 import { draftRoutes } from "./routes/drafts.ts";
+import { eventRoutes } from "./routes/events.ts";
 import { extractionRoutes } from "./routes/extractions.ts";
 import { findingRoutes } from "./routes/findings.ts";
 import { inProgressRoutes } from "./routes/in-progress.ts";
@@ -21,9 +23,10 @@ import { watchRoutes } from "./routes/watches.ts";
 // Without a token, the API accepts every request. Access is then limited by who can reach it.
 // activityRetentionDays: the API lists an activity row for this many days. The next activity that comes
 // in after that deletes the row.
-export type AppOptions = { db: Db; token?: string; activityRetentionDays?: number };
+// changes: the feed of GET /events. eventPingMs: the interval of its ping comment.
+export type AppOptions = { db: Db; changes: ChangeFeed; token?: string; activityRetentionDays?: number; eventPingMs?: number };
 
-export function createApp({ db, token, activityRetentionDays }: AppOptions) {
+export function createApp({ db, changes, token, activityRetentionDays, eventPingMs }: AppOptions) {
   const app = new Hono();
 
   app.get("/health", (c) => c.json({ ok: true }));
@@ -37,6 +40,7 @@ export function createApp({ db, token, activityRetentionDays }: AppOptions) {
     await next();
   });
 
+  app.route("/events", eventRoutes(changes, { pingMs: eventPingMs }));
   app.route("/questions", questionRoutes(db));
   app.route("/reviews", reviewRoutes(db));
   app.route("/findings", findingRoutes(db));

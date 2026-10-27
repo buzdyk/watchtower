@@ -1,0 +1,236 @@
+import { CHANGE_TOPICS } from "@watchtower/contract";
+import { sql } from "drizzle-orm";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Db } from "../src/db/index.ts";
+import { setup, TOKEN } from "./helpers.ts";
+
+type Frame = { event: string; data: string } | { comment: string };
+
+// An open GET /events stream. next(n) reads the next n frames: an event or a comment.
+async function connect(app: Awaited<ReturnType<typeof setup>>["app"], token: string | null = TOKEN) {
+  const res = await app.request("/events", { headers: token === null ? {} : { authorization: `Bearer ${token}` } });
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  streams.push(reader);
+  let buffer = "";
+  const frames: Frame[] = [];
+  async function next(n = 1, { pings = false } = {}): Promise<Frame[]> {
+    const wanted = () => frames.filter((f) => pings || !("comment" in f)).length >= n;
+    while (!wanted()) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error("the stream ended");
+      buffer += value;
+      let end: number;
+      while ((end = buffer.indexOf("\n\n")) >= 0) {
+        const block = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        if (block.startsWith(":")) frames.push({ comment: block.slice(1).trim() });
+        else {
+          const field = (name: string) =>
+            block
+              .split("\n")
+              .find((line) => line.startsWith(`${name}:`))
+              ?.slice(name.length + 1)
+              .trim() ?? "";
+          frames.push({ event: field("event"), data: field("data") });
+        }
+      }
+    }
+    const taken: Frame[] = [];
+    while (taken.filter((f) => pings || !("comment" in f)).length < n) {
+      const frame = frames.shift()!;
+      if (pings || !("comment" in frame)) taken.push(frame);
+    }
+    return taken;
+  }
+  return { res, next, cancel: () => reader.cancel() };
+}
+
+const streams: ReadableStreamDefaultReader<string>[] = [];
+afterEach(async () => {
+  await Promise.all(streams.splice(0).map((reader) => reader.cancel().catch(() => {})));
+});
+
+const ready = { event: "ready", data: "{}" };
+const change = (topic: string) => ({ event: "change", data: JSON.stringify({ topic }) });
+
+const at = "2026-01-01T00:00:00.000Z";
+const addWatch = (db: Pick<Db, "execute">, id: string) =>
+  db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES (${id}, 'WT-1', ${at})`);
+// A change of another table: the events before it are all the events of the changes before it.
+const mark = (db: Db) => db.execute(sql`DELETE FROM issue_sync`);
+
+describe("GET /events", () => {
+  it("sends ready first, then a change after the commit of each insert, update and delete", async () => {
+    const { app, db } = await setup();
+    const stream = await connect(app);
+    expect(stream.res.status).toBe(200);
+    expect(stream.res.headers.get("content-type")).toMatch(/^text\/event-stream/);
+    expect(await stream.next()).toEqual([ready]);
+    await addWatch(db, "w1");
+    expect(await stream.next()).toEqual([change("watches")]);
+    await db.execute(sql`UPDATE watches SET issue = 'WT-2' WHERE id = 'w1'`);
+    expect(await stream.next()).toEqual([change("watches")]);
+    await db.execute(sql`DELETE FROM watches WHERE id = 'w1'`);
+    expect(await stream.next()).toEqual([change("watches")]);
+  });
+
+  it("sends a change from a route of the api", async () => {
+    const { app, db, client } = await setup();
+    const stream = await connect(app);
+    expect(await stream.next()).toEqual([ready]);
+    await client.watches.create({ issue: "WT-1" });
+    await mark(db);
+    const topics: string[] = [];
+    while (topics.at(-1) !== "issue_sync") topics.push(...(await stream.next()).map((f) => JSON.parse((f as { data: string }).data).topic));
+    expect(topics).toEqual(expect.arrayContaining(["watches", "runs"]));
+  });
+
+  it("sends one change for each table of a transaction", async () => {
+    const { app, db } = await setup();
+    const stream = await connect(app);
+    expect(await stream.next()).toEqual([ready]);
+    await db.transaction(async (tx) => {
+      await addWatch(tx, "w1");
+      await addWatch(tx, "w2");
+      await tx.execute(sql`UPDATE watches SET issue = 'WT-2'`);
+      await tx.execute(sql`DELETE FROM watches WHERE id = 'w1'`);
+      await tx.execute(sql`DELETE FROM drafts`);
+      await tx.execute(sql`DELETE FROM drafts`);
+    });
+    await mark(db);
+    expect(await stream.next(3)).toEqual([change("watches"), change("drafts"), change("issue_sync")]);
+  });
+
+  it("sends nothing for a transaction that rolls back", async () => {
+    const { app, db } = await setup();
+    const stream = await connect(app);
+    expect(await stream.next()).toEqual([ready]);
+    await expect(
+      db.transaction(async (tx) => {
+        await addWatch(tx, "w1");
+        throw new Error("roll back");
+      }),
+    ).rejects.toThrow("roll back");
+    await mark(db);
+    expect(await stream.next()).toEqual([change("issue_sync")]);
+  });
+
+  it("does not send a change from before the connection", async () => {
+    const { app, db } = await setup();
+    const before = await connect(app);
+    expect(await before.next()).toEqual([ready]);
+    await addWatch(db, "w1");
+    expect(await before.next()).toEqual([change("watches")]);
+    const stream = await connect(app);
+    await mark(db);
+    expect(await stream.next(2)).toEqual([ready, change("issue_sync")]);
+  });
+
+  it("sends each change to each open stream, and ready again to a stream that connects again", async () => {
+    const { app, db } = await setup();
+    const one = await connect(app);
+    const two = await connect(app);
+    expect(await one.next()).toEqual([ready]);
+    expect(await two.next()).toEqual([ready]);
+    await addWatch(db, "w1");
+    expect(await one.next()).toEqual([change("watches")]);
+    expect(await two.next()).toEqual([change("watches")]);
+    await two.cancel();
+    const again = await connect(app);
+    await mark(db);
+    expect(await one.next()).toEqual([change("issue_sync")]);
+    expect(await again.next(2)).toEqual([ready, change("issue_sync")]);
+  });
+
+  it("sends a ping comment when no change comes", async () => {
+    const { app } = await setup({ eventPingMs: 20 });
+    const stream = await connect(app);
+    expect(await stream.next(3, { pings: true })).toEqual([ready, { comment: "ping" }, { comment: "ping" }]);
+  });
+
+  it("sends ping comments every 15 s by default", async () => {
+    const { EVENT_PING_MS } = await import("../src/routes/events.ts");
+    expect(EVENT_PING_MS).toBe(15_000);
+  });
+
+  it("connects again when the LISTEN connection drops, and sends ready on each open stream", async () => {
+    const { app, db, listener } = await setup();
+    const one = await connect(app);
+    const two = await connect(app);
+    expect(await one.next()).toEqual([ready]);
+    expect(await two.next()).toEqual([ready]);
+    // The first two connects after the drop fail: the feed tries again.
+    listener.state.fail = 2;
+    const connects = listener.state.connects;
+    listener.drop();
+    expect(await one.next()).toEqual([ready]);
+    expect(await two.next()).toEqual([ready]);
+    expect(listener.state.connects).toBe(connects + 3);
+    await addWatch(db, "w1");
+    // One change: the old connection listens no more.
+    await mark(db);
+    expect(await one.next(2)).toEqual([change("watches"), change("issue_sync")]);
+    expect(await two.next(2)).toEqual([change("watches"), change("issue_sync")]);
+  });
+
+  it("ends each open stream when the feed closes", async () => {
+    const { app, changes } = await setup();
+    const stream = await connect(app);
+    expect(await stream.next()).toEqual([ready]);
+    await changes.close();
+    await expect(stream.next()).rejects.toThrow("the stream ended");
+  });
+
+  it("answers 401 with no token or a wrong token", async () => {
+    const { call } = await setup();
+    expect(await call("GET", "/events", undefined, null)).toEqual({ status: 401, body: { error: "unauthorized" } });
+    expect(await call("GET", "/events", undefined, "nope")).toEqual({ status: 401, body: { error: "unauthorized" } });
+  });
+
+  it("serves the stream with no token when the api has no token", async () => {
+    const { app } = await setup({ token: "" });
+    const stream = await connect(app, null);
+    expect(await stream.next()).toEqual([ready]);
+  });
+});
+
+describe("the change triggers", () => {
+  const tables = async (db: Db) =>
+    ((await db.execute(sql`SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`)) as {
+      rows: { name: string }[];
+    }).rows.map((r) => r.name);
+
+  it("have a topic in CHANGE_TOPICS for each table of the store, and no other topic", async () => {
+    const { db } = await setup();
+    const missing = (await tables(db)).filter((t) => !(CHANGE_TOPICS as readonly string[]).includes(t));
+    expect(missing, "Add each table to CHANGE_TOPICS in @watchtower/contract.").toEqual([]);
+    expect([...CHANGE_TOPICS].sort()).toEqual(await tables(db));
+  });
+
+  // tgtype: 1 row, 2 before, 4 insert, 8 delete, 16 update. 28 is an after statement trigger on all three.
+  it("are on each table of the store: after each insert, update and delete statement", async () => {
+    const { db } = await setup();
+    const { rows } = (await db.execute(sql`
+      SELECT c.relname AS name, t.tgtype AS type FROM pg_trigger t
+      JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_proc p ON p.oid = t.tgfoid
+      WHERE p.proname = 'watchtower_notify_change' AND NOT t.tgisinternal ORDER BY c.relname`)) as {
+      rows: { name: string; type: number }[];
+    };
+    const missing = (await tables(db)).filter((t) => !rows.some((r) => r.name === t));
+    expect(missing, "Add the change trigger of each new table in its migration. See Migrations in README.md.").toEqual([]);
+    expect(rows.filter((r) => r.type !== 28)).toEqual([]);
+  });
+
+  it("notify with the name of each table", async () => {
+    const { app, db } = await setup();
+    const stream = await connect(app);
+    expect(await stream.next()).toEqual([ready]);
+    const names = await tables(db);
+    // A delete statement fires a statement trigger also when it deletes no row.
+    await db.transaction(async (tx) => {
+      for (const name of names) await tx.execute(sql.raw(`DELETE FROM "${name}"`));
+    });
+    const topics = (await stream.next(names.length)).map((f) => JSON.parse((f as { data: string }).data).topic);
+    expect(topics.sort()).toEqual(names);
+  });
+});

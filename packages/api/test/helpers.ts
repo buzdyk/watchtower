@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { afterEach } from "vitest";
 import { createClient, type Client, type Run, type UpsertIssue } from "@watchtower/contract";
 import { createApp } from "../src/app.ts";
+import { ChangeFeed, CHANGES_CHANNEL, type Listen } from "../src/changes.ts";
 import { migrationsFolder } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
 import * as schema from "../src/db/schema.ts";
@@ -25,7 +26,10 @@ function migrated(): Promise<PGlite> {
 }
 
 const open: PGlite[] = [];
+const feeds: ChangeFeed[] = [];
+// The feeds first: each unlistens on its client.
 afterEach(async () => {
+  await Promise.all(feeds.splice(0).map((feed) => feed.close()));
   await Promise.all(open.splice(0).map((client) => client.close()));
 });
 
@@ -36,9 +40,47 @@ export async function freshDb() {
   return pgliteDb(client);
 }
 
-export async function setup({ token = TOKEN, activityRetentionDays }: { token?: string; activityRetentionDays?: number } = {}) {
+// A Listen on PGlite. drop() ends each open connection as a drop of the server would. fail: the next connects
+// that throw.
+export function pgliteListen(client: PGlite) {
+  const drops = new Set<(err: Error) => void>();
+  const state = { connects: 0, fail: 0 };
+  const listen: Listen = async ({ notify, drop }) => {
+    state.connects++;
+    if (state.fail > 0) {
+      state.fail--;
+      throw new Error("connection refused");
+    }
+    const unlisten = await client.listen(CHANGES_CHANNEL, notify);
+    const dropped = (err: Error) => {
+      drops.delete(dropped);
+      void unlisten().then(() => drop(err));
+    };
+    drops.add(dropped);
+    return {
+      close: async () => {
+        drops.delete(dropped);
+        await unlisten();
+      },
+    };
+  };
+  const drop = () => {
+    for (const dropped of [...drops]) dropped(new Error("terminating connection"));
+  };
+  return { listen, drop, state };
+}
+
+export async function setup({
+  token = TOKEN,
+  activityRetentionDays,
+  eventPingMs,
+}: { token?: string; activityRetentionDays?: number; eventPingMs?: number } = {}) {
   const db = await freshDb();
-  const app = createApp({ db, token, activityRetentionDays });
+  const listener = pgliteListen(db.$client);
+  const changes = new ChangeFeed(listener.listen, { retryMs: 10, log: () => {} });
+  feeds.push(changes);
+  await changes.start();
+  const app = createApp({ db, changes, token, activityRetentionDays, eventPingMs });
 
   async function call(method: string, path: string, body?: unknown, token: string | null = TOKEN) {
     const headers: Record<string, string> = {};
@@ -58,7 +100,7 @@ export async function setup({ token = TOKEN, activityRetentionDays }: { token?: 
     fetch: (input, init) => Promise.resolve(app.request(input instanceof Request ? input : String(input), init)),
   });
 
-  return { app, db, call, client };
+  return { app, db, call, client, changes, listener };
 }
 
 // A run whose agent started: running, with a heartbeat. An issue has one active run at a time, so two

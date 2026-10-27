@@ -1,5 +1,6 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
+import { ChangeFeed, pgListen } from "./changes.ts";
 import { openDb, storeLabel } from "./db/index.ts";
 import { parseRetentionDays } from "./routes/activity.ts";
 
@@ -19,8 +20,11 @@ const port = Number(process.env.PORT ?? 8100);
 const activityRetentionDays = parseRetentionDays(process.env.WATCHTOWER_ACTIVITY_RETENTION_DAYS);
 
 const db = await openDb(databaseUrl);
+// One LISTEN connection for the process, outside the pool: GET /events sends each change of the store.
+const changes = new ChangeFeed(pgListen(databaseUrl));
+await changes.start();
 const store = storeLabel(databaseUrl);
-const server = serve({ fetch: createApp({ db, token, activityRetentionDays }).fetch, port }, (info) => {
+const server = serve({ fetch: createApp({ db, changes, token, activityRetentionDays }).fetch, port }, (info) => {
   console.log(
     `Watch Tower API on http://localhost:${info.port} (store: ${store}, auth: ${token ? "token" : "off"})`,
   );
@@ -28,6 +32,8 @@ const server = serve({ fetch: createApp({ db, token, activityRetentionDays }).fe
 
 function shutdown(signal: string) {
   console.log(`${signal}: shutting down`);
+  // The close of the feed ends each open /events stream, so the server can close.
+  void changes.close();
   server.close(() => {
     db.$client.end().finally(() => process.exit(0));
   });
