@@ -7,11 +7,18 @@ import { fields, questions, type Row as StoredRow, runs } from "../db/schema.ts"
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
-import { reopenForRun } from "./watches.ts";
+import { reopenForRun, requireWatch } from "./watches.ts";
 
 const ListQuery = Question.pick({ status: true, issue: true, runId: true }).partial();
 
-type Row = StoredRow<typeof questions>;
+// The watch comes from the run: a question in a watch without an issue links to its watch.
+type Row = StoredRow<typeof questions> & { watchId: string };
+
+const selectQuestions = (store: Store) =>
+  store
+    .select({ ...fields(questions), watchId: runs.watchId })
+    .from(questions)
+    .innerJoin(runs, eq(runs.id, questions.runId));
 
 function toQuestion({ answerOptionKey, answerText, answeredBy, answeredAt, toolCallId: _t, ...row }: Row): Question {
   const answer =
@@ -21,8 +28,14 @@ function toQuestion({ answerOptionKey, answerText, answeredBy, answeredAt, toolC
   return { ...row, answer };
 }
 
+// The issue of the watch of the run, or null in a watch without an issue. The input has no issue: the
+// contract drops an issue that an old client sends.
+async function watchIssue(store: Store, run: { watchId: string }): Promise<string | null> {
+  return (await requireWatch(store, run.watchId)).issue;
+}
+
 async function requireQuestion(store: Store, id: string): Promise<Row> {
-  const row = await first(store.select(fields(questions)).from(questions).where(eq(questions.id, id)).limit(1));
+  const row = await first(selectQuestions(store).where(eq(questions.id, id)).limit(1));
   if (!row) throw notFound("question");
   return row;
 }
@@ -31,7 +44,7 @@ async function requireQuestion(store: Store, id: string): Promise<Row> {
 // the response was lost, and that call must not make a second row.
 async function sentBefore(store: Store, toolCallId: string | undefined): Promise<Row | undefined> {
   if (toolCallId === undefined) return undefined;
-  return first(store.select(fields(questions)).from(questions).where(eq(questions.toolCallId, toolCallId)).limit(1));
+  return first(selectQuestions(store).where(eq(questions.toolCallId, toolCallId)).limit(1));
 }
 
 export function questionRoutes(db: Db) {
@@ -50,11 +63,12 @@ export function questionRoutes(db: Db) {
           .set({ status: "waiting", updatedAt: at })
           .where(and(eq(runs.id, run.id), eq(runs.status, "running")));
         await reopenForRun(tx, run);
+        const issue = await watchIssue(tx, run);
         const [inserted] = await tx
           .insert(questions)
-          .values({ id: randomUUID(), ...input, status: "open", createdAt: at })
+          .values({ id: randomUUID(), ...input, issue, status: "open", createdAt: at })
           .returning(fields(questions));
-        return { row: inserted!, repeat: false };
+        return { row: { ...inserted!, watchId: run.watchId }, repeat: false };
       });
       return c.json(toQuestion(row), repeat ? 200 : 201);
     })
@@ -64,13 +78,15 @@ export function questionRoutes(db: Db) {
       const { row, repeat } = await db.transaction(async (tx) => {
         const before = await sentBefore(tx, input.toolCallId);
         if (before) return { row: before, repeat: true };
-        await requireRun(tx, input.runId);
+        const run = await requireRun(tx, input.runId);
+        const issue = await watchIssue(tx, run);
         const at = now();
         const [inserted] = await tx
           .insert(questions)
           .values({
             id: randomUUID(),
             ...input,
+            issue,
             recommendation: pick,
             status: "answered",
             answerOptionKey: pick,
@@ -80,15 +96,13 @@ export function questionRoutes(db: Db) {
             createdAt: at,
           })
           .returning(fields(questions));
-        return { row: inserted!, repeat: false };
+        return { row: { ...inserted!, watchId: run.watchId }, repeat: false };
       });
       return c.json(toQuestion(row), repeat ? 200 : 201);
     })
     .get("/", async (c) => {
       const { status, issue, runId } = validate(ListQuery, c.req.query());
-      const rows = await db
-        .select(fields(questions))
-        .from(questions)
+      const rows = await selectQuestions(db)
         .where(
           and(
             status ? eq(questions.status, status) : undefined,
@@ -106,7 +120,7 @@ export function questionRoutes(db: Db) {
       const row = await db.transaction(async (tx) => {
         const question = await requireQuestion(tx, c.req.param("id"));
         const [row] = await tx.update(questions).set({ adr }).where(eq(questions.id, question.id)).returning(fields(questions));
-        return row!;
+        return { ...row!, watchId: question.watchId };
       });
       return c.json(toQuestion(row));
     })
@@ -133,7 +147,7 @@ export function questionRoutes(db: Db) {
           .where(eq(questions.id, question.id))
           .returning(fields(questions));
         await addWakeup(tx, { reason: "question-answered", runId: question.runId, refId: question.id });
-        return updated!;
+        return { ...updated!, watchId: question.watchId };
       });
       return c.json(toQuestion(row));
     });

@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runs } from "../src/db/schema.ts";
-import { agentRun, issueInput, questionInput, setup } from "./helpers.ts";
+import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -235,7 +235,7 @@ describe("mark a watch done", () => {
 
     // An open question of a run in another watch does not block.
     const otherRun = await agentRun(client, "WT-2");
-    await client.questions.create({ ...questionInput(otherRun.id), issue: "WT-2" });
+    await client.questions.create(questionInput(otherRun.id));
     await client.questions.answer(question.id, { optionKey: "a", text: null });
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
   });
@@ -377,10 +377,28 @@ describe("link an issue to a watch", () => {
     expect((await client.watches.list({ issue: "WT-7" })).map((w) => w.id)).toEqual([watch.id]);
     expect((await client.runs.list({ issue: "WT-7" })).map((r) => r.id)).toEqual([run.id]);
     // A run of the watch can now ask a question on the issue.
-    expect(await client.questions.create({ ...questionInput(run.id), issue: "WT-7" })).toMatchObject({ issue: "WT-7" });
+    expect(await client.questions.create(questionInput(run.id))).toMatchObject({ issue: "WT-7" });
     // The next run takes the issue too, and can be an implementation run.
     await client.runs.update(run.id, { status: "done" });
     expect(await client.runs.create({ watchId: watch.id, kind: "implementation" })).toMatchObject({ issue: "WT-7" });
+  });
+
+  // WT-444: a question of a chat has no issue until the link.
+  it("gives the issue to each question of the watch without an issue, and to no other question", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-7" })]);
+    const run = await agentRun(client, null);
+    const asked = await client.questions.create(questionInput(run.id));
+    const decided = await client.questions.record({ ...decisionInput(run.id), toolCallId: "toolu_d" });
+    expect([asked.issue, decided.issue]).toEqual([null, null]);
+    await client.runs.update(run.id, { status: "done" });
+    const other = await client.questions.create(questionInput((await agentRun(client, null)).id));
+
+    await client.watches.link(run.watchId, { issue: "WT-7" });
+    expect(await client.questions.get(asked.id)).toEqual({ ...asked, issue: "WT-7" });
+    expect(await client.questions.get(decided.id)).toEqual({ ...decided, issue: "WT-7" });
+    expect((await client.questions.list({ issue: "WT-7" })).map((q) => q.id).sort()).toEqual([asked.id, decided.id].sort());
+    expect((await client.questions.get(other.id)).issue).toBeNull();
   });
 
   it("gives the watch as it is for the same issue again", async () => {
@@ -470,12 +488,14 @@ describe("link an issue to a watch", () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-7", status: "Todo", closedAt: "2026-10-02T00:00:00.000Z" })]);
     const { watch, run } = await client.watches.create({ prompt: "Explore" });
+    const question = await client.questions.create(questionInput(run.id));
     expect(await errorOf(client.watches.link(watch.id, { issue: "WT-7" }))).toMatchObject({
       status: 409,
       body: { error: "issue WT-7 is closed" },
     });
     expect((await client.watches.get(watch.id)).issue).toBeNull();
     expect(await client.runs.get(run.id)).toMatchObject({ issue: null });
+    expect((await client.questions.get(question.id)).issue).toBeNull();
   });
 
   it("returns 409 for an issue with a closed status and no close time", async () => {

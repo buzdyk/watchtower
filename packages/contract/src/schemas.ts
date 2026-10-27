@@ -143,7 +143,10 @@ export const AdrUrl = z.url({ protocol: /^https?$/, error: "an http or https URL
 export const Question = z.object({
   id: Id,
   runId: Id,
-  issue: IssueKey,
+  // The watch of the run.
+  watchId: Id,
+  // The issue of the watch of the run. Null in a watch without an issue, until the user links an issue.
+  issue: IssueKey.nullable(),
   question: z.string(),
   options: z.array(QuestionOption),
   // Key of the recommended option.
@@ -159,7 +162,7 @@ export const CreateQuestion = z
   .object({
     // A question without a run has no chat to answer it in, so the run is required.
     runId: Id,
-    issue: IssueKey,
+    // No issue: the API takes the issue of the watch of the run. It drops an issue that an old client sends.
     question: z.string().min(1),
     options: z.array(QuestionOption).min(2),
     recommendation: z.string().min(1),
@@ -181,7 +184,7 @@ export const CreateQuestion = z
 export const RecordDecision = z
   .object({
     runId: Id,
-    issue: IssueKey,
+    // As in CreateQuestion: no issue.
     question: z.string().min(1),
     options: z.array(QuestionOption).min(2),
     // Key of the option the agent took.
