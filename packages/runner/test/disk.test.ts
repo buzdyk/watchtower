@@ -115,6 +115,24 @@ describe("createDisk", () => {
     expect(root).toEqual({ path: "/", free: null, size: null, error: expect.stringContaining(error) });
   });
 
+  it("gives the spawn error of a child that does not start, and starts a new child on the next check", async () => {
+    const execPath = process.execPath;
+    process.execPath = "/no/such/node";
+    try {
+      const child = statfsInChild("/");
+      await expect(child.result).rejects.toThrow(/ENOENT/);
+      await child.exited;
+      const readInChild = vi.fn((path: string) => statfsInChild(path));
+      const disk = createDisk({ minFree: 0, paths: ["/"], timeoutMs: 5000, readInChild });
+      expect(await disk.check()).toEqual([{ path: "/", free: null, size: null, error: expect.stringMatching(/ENOENT/) }]);
+      await slow(0);
+      expect(await disk.check()).toEqual([{ path: "/", free: null, size: null, error: expect.stringMatching(/ENOENT/) }]);
+      expect(readInChild).toHaveBeenCalledTimes(2);
+    } finally {
+      process.execPath = execPath;
+    }
+  });
+
   it("kills a real child that does not answer in time, and settles on time", async () => {
     const readInChild = (path: string) => statfsInChild(path, "setInterval(() => {}, 1e9)");
     const started = Date.now();
