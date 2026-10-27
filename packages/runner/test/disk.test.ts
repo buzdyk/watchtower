@@ -116,6 +116,8 @@ describe("createDisk", () => {
   it.each([
     ["bad output", 'process.stdout.write("nope")', 'statfs of / gave bad output: "nope"'],
     ["values that are not numbers", 'process.stdout.write(JSON.stringify({ bsize: "1", blocks: 1, bavail: 1 }))', "statfs of / gave bad output"],
+    ["fractions", 'process.stdout.write(JSON.stringify({ bsize: 1.5, blocks: 1, bavail: 1 }))', "statfs of / gave bad output"],
+    ["negative values", 'process.stdout.write(JSON.stringify({ bsize: 1, blocks: 1, bavail: -1 }))', "statfs of / gave bad output"],
     ["a non-zero exit", "process.exit(3)", "statfs of / exited with code 3"],
   ])("gives an error for %s of the child", async (_, script, error) => {
     const readInChild = (path: string) => statfsInChild(path, script);

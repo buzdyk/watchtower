@@ -138,7 +138,7 @@ export function statfsInChild(path: string, script = STATFS_SCRIPT): DiskChild {
       value = undefined;
     }
     const { bsize, blocks, bavail } = (value ?? {}) as Partial<Statfs>;
-    if (![bsize, blocks, bavail].every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0)) {
+    if (![bsize, blocks, bavail].every((n) => Number.isSafeInteger(n) && (n as number) >= 0)) {
       throw new Error(`statfs of ${path} gave bad output: ${JSON.stringify(stdout.slice(0, 200))}`);
     }
     return { bsize, blocks, bavail } as Statfs;
