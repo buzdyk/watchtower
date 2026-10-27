@@ -70,6 +70,8 @@ Open http://localhost:4800. The api of compose (`make up`) is the default. `pnpm
 
 Do these steps once, in the primary checkout. A worktree starts with an empty database and needs no copy.
 
+Do the cutover in one go. Stop the runner. Merge the Postgres change, the store port and this copy, together. Then start the stack and run the copy before the runner starts again.
+
 1. Stop the runner and the stack: `make down`.
 2. Back up the SQLite store with its `-wal` and `-shm` files. The `-wal` file holds rows that are not in `watchtower.db` yet.
 
@@ -94,7 +96,7 @@ Do these steps once, in the primary checkout. A worktree starts with an empty da
    docker compose ${PROJECT:+-p "$PROJECT"} exec watchtower-api pnpm --filter @watchtower/api copy-sqlite /app/.data/watchtower.db
    ```
 
-   The script reads the file and its `-wal` file, and does not change them. It copies each table in one transaction, in foreign key order, and keeps the ids. The script locks the tables until the commit, so a write of the api waits.
+   The script reads the file and its `-wal` file, and does not change them. It copies all the tables in one transaction, in foreign key order, and keeps the ids. The script locks the tables until the commit, so a write of the api waits.
    It stops with an error and writes nothing in these conditions:
 
    - The database has rows.
@@ -102,10 +104,19 @@ Do these steps once, in the primary checkout. A worktree starts with an empty da
    - A text value holds a NUL byte, or a value is a blob.
    - A JSON value is not valid.
    - A foreign key does not hold.
+   - An integer is above 2^53. JavaScript cannot read it.
    - Postgres refuses a value, for example a text in an integer column. The error names the row.
 
 5. Check the counts. The script prints the row count of each table in SQLite and in Postgres. When a count is not equal, it rolls back.
 6. Start the runner: `make runner`.
+
+When the copy stops because the Postgres database has rows, for example because the stack ran with the runner first:
+
+1. Stop the stack: `make down`.
+2. Move the Postgres data aside: `mv .data/pg .data/backups/cutover/pg`.
+3. Do step 3 again, then run the copy again.
+
+The rows that Postgres got before the copy are not in the new database. They stay in the moved directory. The SQLite store has each row from before the cutover.
 
 After these steps, remove `.data/watchtower.db` and its `-wal` and `-shm` files. The backup stays in `.data/backups/cutover/`.
 
