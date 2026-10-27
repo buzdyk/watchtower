@@ -579,6 +579,39 @@ describe("publish of a draft", () => {
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
+  it("says that the answer resumes the run when a chat turn of a draft run fails before the turn of the answer", async () => {
+    const { fake, state, agent, publish } = setup();
+    // The user chats, then answers the question. The poll starts the chat turn, and the answer waits for it.
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Split WT-13." })]);
+    state.pending = [
+      wakeup({ id: "w2", reason: "chat-reply", refId: "m1" }),
+      wakeup({ id: "w3", reason: "question-answered", refId: "q1" }),
+    ];
+    agent.turnFails = true;
+    await publish();
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
+      text: "The agent could not reply: Error: Claude API 500. Your answer resumes it.",
+    });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+    expect(state.pending.map((w) => w.id)).toEqual(["w3"]);
+  });
+
+  it("says that the draft waits for Scoping complete when a chat turn of a draft run fails and the wakeups cannot be read", async () => {
+    const { fake, state, agent, publish } = setup();
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Split WT-13." })]);
+    state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
+    agent.turnFails = true;
+    // The poll reads the wakeups before the turn. The reads after the failed turn fail.
+    agent.onTurn = async () => {
+      fake.wakeups.pending.mockRejectedValue(new Error("api down"));
+    };
+    await publish();
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
+      text: "The agent could not reply: Error: Claude API 500. The draft waits for Scoping complete.",
+    });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+  });
+
   it("says that the run still waits for the answer when a chat turn of a draft run fails and the questions cannot be read", async () => {
     const { fake, state, agent, publish } = setup();
     // The resume reads the open questions of the run first. The read after the failed turn fails.
