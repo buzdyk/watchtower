@@ -100,6 +100,7 @@ export function extraction(overrides: Partial<Extraction> = {}): Extraction {
     filing: false,
     error: null,
     sha: null,
+    startedWatchId: null,
     ...overrides,
   });
 }

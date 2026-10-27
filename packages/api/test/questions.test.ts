@@ -176,6 +176,7 @@ describe("questions", () => {
         runId: run.id,
         reason: "question-answered",
         refId: question.id,
+        then: null,
         createdAt: expect.any(String),
       },
     ]);

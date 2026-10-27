@@ -41,7 +41,7 @@ Before each claim, and before it resumes a run on a wakeup, the runner reads the
 
 When a claimed run has no readable ID, the runner stops claiming runs and tries again after 1 minute. Each stop in a row doubles the wait, up to 1 hour. The Dashboard shows the stop, its cause and the next try.
 
-Once each minute, the runner also queues a merge run for each watch whose open PR has the base `main` and is behind `origin/main`. It queues one run for each commit of `origin/main`, at most 2 at a time.
+Once each minute, the runner also queues a merge run for each watch whose open PR has the base `main` and is behind `origin/main`. It queues at most one run for each commit of `origin/main`, and at most 2 at a time. `merge_main` in `watchtower.yaml` sets when the runner queues these runs: `never`, `conflicts` (only when the merge has conflicts, the default) or `always`. The file is at the root of the checkout that runs the runner, not of `WATCHTOWER_REPO`. The runner reads the file when it starts. A key or a value that the runner does not know stops its start. With no file, `merge_main` is `conflicts`. The start log names the value and its source.
 
 The API token is optional. Without `WATCHTOWER_TOKEN`, the API accepts every request, and access depends on who can reach port 4800 (the devcontainer and the tailnet). To turn auth on, set `WATCHTOWER_TOKEN` in `.env`. The API, the web app proxy and the runner then use the same token.
 

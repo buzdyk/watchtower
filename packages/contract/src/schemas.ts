@@ -320,6 +320,11 @@ export const WakeupReason = z.enum([
   "scoping-complete",
 ]);
 
+// What starts after the filing of an extraction. scope: the new issue is in Scoping, and the link starts
+// a watch with a scoping run. dev: the new issue is in SCOPED_STATUS, and the link starts a watch with an
+// implementation run.
+export const FileThen = z.enum(["scope", "dev"]);
+
 export const Wakeup = z.object({
   id: Id,
   // file-extraction: the run that recorded the extraction.
@@ -328,6 +333,9 @@ export const Wakeup = z.object({
   // The answered question, the answered review, the extraction to file, the user message, the run or
   // the root of the draft.
   refId: Id,
+  // file-extraction: what starts after the filing (FileExtraction). Null for a plain File and for the
+  // other reasons.
+  then: FileThen.nullable(),
   createdAt: Timestamp,
 });
 
@@ -744,6 +752,7 @@ export const DoneQuery = z.object({ limit: z.coerce.number().int().min(1).max(DO
 // --- Extractions ----------------------------------------------------------
 
 // Work without a ticket that an agent found during a run. The user files it to Linear, drops it, or fixes it here.
+// Scope and Dev file it, then start a watch on the new issue.
 // Fixing: the agent of the latest run fixes it on the branch of the watch. Fixed: the agent pushed the fix.
 // When the fix does not come, the user sets a fixing extraction back to unfiled.
 export const ExtractionStatus = z.enum(["unfiled", "filed", "dropped", "fixing", "fixed"]);
@@ -768,6 +777,8 @@ export const Extraction = z.object({
   error: z.string().nullable(),
   // The commit of a fixed extraction. Null for the other statuses.
   sha: Sha.nullable(),
+  // The watch that the link started on the new issue, after Scope or Dev. Null for a plain File.
+  startedWatchId: Id.nullable(),
 });
 
 // The API finds the watch from the run.
@@ -781,11 +792,13 @@ export const RecordExtraction = z.object({
 });
 
 // The user can change the title, the body and the team before the runner files the extraction.
+// Without then, the issue is in Backlog and no watch starts.
 export const FileExtraction = z
   .object({
     title: z.string().trim().min(1),
     body: z.string(),
     team: Team,
+    then: FileThen,
   })
   .partial();
 
@@ -1102,6 +1115,7 @@ export type Extraction = z.infer<typeof Extraction>;
 export type ExtractionStatus = z.infer<typeof ExtractionStatus>;
 export type RecordExtraction = z.input<typeof RecordExtraction>;
 export type FileExtraction = z.input<typeof FileExtraction>;
+export type FileThen = z.infer<typeof FileThen>;
 export type LinkExtraction = z.input<typeof LinkExtraction>;
 export type FailExtraction = z.input<typeof FailExtraction>;
 export type FixedExtraction = z.input<typeof FixedExtraction>;

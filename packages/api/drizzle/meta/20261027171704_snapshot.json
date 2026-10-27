@@ -1,5 +1,5 @@
 {
-  "id": "fd125398-edf8-4f49-bd61-b45200c03cd1",
+  "id": "409e04ce-c2a4-49b7-816a-3cb906a28465",
   "prevId": "db270261-99fa-4b65-8463-8b4718bb57f5",
   "version": "7",
   "dialect": "postgresql",
@@ -541,6 +541,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "started_watch_id": {
+          "name": "started_watch_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "tool_call_id": {
           "name": "tool_call_id",
           "type": "text",
@@ -606,6 +612,19 @@
           "tableTo": "runs",
           "columnsFrom": [
             "run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "extractions_started_watch_id_watches_id_fk": {
+          "name": "extractions_started_watch_id_watches_id_fk",
+          "tableFrom": "extractions",
+          "tableTo": "watches",
+          "columnsFrom": [
+            "started_watch_id"
           ],
           "columnsTo": [
             "id"
@@ -1242,7 +1261,7 @@
           "name": "issue",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "question": {
           "name": "question",
@@ -2212,6 +2231,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": true
+        },
+        "then_start": {
+          "name": "then_start",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {

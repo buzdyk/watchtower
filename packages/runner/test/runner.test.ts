@@ -1178,6 +1178,25 @@ describe("wakeups", () => {
     expect(fake.extractions.link.mock.invocationCallOrder[0]).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
   });
 
+  it.each([
+    ["scope", "Scoping"],
+    ["dev", "Todo"],
+  ] as const)("files an extraction with then %s to Linear in %s", async (then, status) => {
+    const { fake, runner, calls, linear } = setup(async function* () {
+      yield result();
+    });
+    fake.extractions.get.mockResolvedValueOnce(extraction());
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1", then })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(linear.createIssue).toHaveBeenCalledWith(expect.objectContaining({ id: "e1", status }));
+    // The api starts the watch on the link. The runner starts no run.
+    expect(fake.extractions.link).toHaveBeenCalledWith("e1", { issue: "WT-200" });
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("wk1");
+  });
+
   it("files an extraction while the run that recorded it runs", async () => {
     const gate = deferred();
     const { fake, runner, calls, linear } = setup(async function* () {

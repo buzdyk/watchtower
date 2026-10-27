@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Team, type Extraction } from "@watchtower/contract";
+import { Link } from "react-router";
+import { Team, type Extraction, type FileThen } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
@@ -15,10 +16,12 @@ type ListProps = {
   onChange: (extraction: Extraction) => void;
 };
 
-// The extractions of a watch, oldest first. An unfiled one has "File" and "Drop", and also "Fix here"
-// when it is fixable. It has no action while the runner files it. When a filing failed for good, the
-// card shows the error with the actions. A fixing one in an open watch has "Back to unfiled" for a fix
-// that does not come. A fixed one has no action and shows the short sha of its commit.
+// The extractions of a watch, oldest first. An unfiled one has "File", "Scope", "Dev" and "Drop", and also
+// "Fix here" when it is fixable. Scope and Dev file it as File does, then the api starts a watch on the new
+// issue. It has no action while the runner files it. When a filing failed for good, the card shows the
+// error with the actions. A filed one shows its issue, and a link to the watch that Scope or Dev started.
+// A fixing one in an open watch has "Back to unfiled" for a fix that does not come. A fixed one has no
+// action and shows the short sha of its commit.
 export function ExtractionList({ extractions, fixable, open, onChange }: ListProps) {
   if (extractions.length === 0) return <p className="state">No extractions yet.</p>;
   return (
@@ -39,18 +42,27 @@ type CardProps = {
   onChange: (extraction: Extraction) => void;
 };
 
+// The button that opens the file form, and so the start after the filing.
+type FileAction = "file" | FileThen;
+const FILE_ACTIONS: { action: FileAction; label: string }[] = [
+  { action: "scope", label: "Scope" },
+  { action: "dev", label: "Dev" },
+  { action: "file", label: "File" },
+];
+
 function ExtractionCard({ extraction: e, fixable, open, onChange }: CardProps) {
   const client = useClient();
   const id = useId();
-  const [editing, setEditing] = useState(false);
+  // The action whose form is open. Null when no form is open.
+  const [editing, setEditing] = useState<FileAction | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The new state after File, Drop, Fix here or Back to unfiled. The status element announces it.
   const [announcement, setAnnouncement] = useState("");
   // After File, Drop, Fix here or Back to unfiled, the button goes away. The heading gets the focus.
   const heading = useRef<HTMLHeadingElement>(null);
-  // After Cancel, the form goes away. The File button gets the focus again.
-  const focusFile = useRef(false);
+  // After Cancel, the form goes away. The button that opened it gets the focus again.
+  const focusFile = useRef<FileAction | null>(null);
 
   const send = async (action: () => Promise<Extraction>) => {
     setSending(true);
@@ -58,7 +70,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange }: CardProps) {
     try {
       const changed = await action();
       onChange(changed);
-      setEditing(false);
+      setEditing(null);
       setAnnouncement(`The extraction is ${changed.filing ? "filing" : changed.status}.`);
       heading.current?.focus();
     } catch (err) {
@@ -75,7 +87,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange }: CardProps) {
   // send does these steps.
   useEffect(() => {
     if (!editing || fileable || sending) return;
-    setEditing(false);
+    setEditing(null);
     setAnnouncement(`The extraction is ${status} in another tab.`);
     heading.current?.focus();
   }, [editing, fileable, sending, status]);
@@ -91,6 +103,9 @@ function ExtractionCard({ extraction: e, fixable, open, onChange }: CardProps) {
         <span className={`badge badge-${status}`}>{status}</span>
         <span>{e.team}</span>
         {e.issue && <IssueLink issue={e.issue} withTitle cardTitle={e.title} />}
+        {e.status === "filed" && e.startedWatchId && (
+          <Link to={`/watches/${encodeURIComponent(e.startedWatchId)}`}>Open the watch of {e.issue}</Link>
+        )}
         {e.status === "fixed" && e.sha && <code title={e.sha}>{e.sha.slice(0, 7)}</code>}
         <time dateTime={e.createdAt}>{formatDate(e.createdAt)}</time>
       </p>
@@ -103,12 +118,15 @@ function ExtractionCard({ extraction: e, fixable, open, onChange }: CardProps) {
       {editing && fileable ? (
         <FileForm
           extraction={e}
+          action={editing}
           sending={sending}
           onCancel={() => {
-            focusFile.current = true;
-            setEditing(false);
+            focusFile.current = editing;
+            setEditing(null);
           }}
-          onSubmit={(input) => send(() => client.extractions.file(e.id, input))}
+          onSubmit={(input) =>
+            send(() => client.extractions.file(e.id, editing === "file" ? input : { ...input, then: editing }))
+          }
         />
       ) : (
         <>
@@ -129,20 +147,23 @@ function ExtractionCard({ extraction: e, fixable, open, onChange }: CardProps) {
                   Fix here
                 </button>
               )}
-              <button
-                type="button"
-                className="primary"
-                disabled={sending}
-                onClick={() => setEditing(true)}
-                ref={(button) => {
-                  if (button && focusFile.current) {
-                    focusFile.current = false;
-                    button.focus();
-                  }
-                }}
-              >
-                File
-              </button>
+              {FILE_ACTIONS.map(({ action, label }) => (
+                <button
+                  key={action}
+                  type="button"
+                  className={action === "file" ? "primary" : "secondary"}
+                  disabled={sending}
+                  onClick={() => setEditing(action)}
+                  ref={(button) => {
+                    if (button && focusFile.current === action) {
+                      focusFile.current = null;
+                      button.focus();
+                    }
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           )}
           {e.status === "fixing" && open && (
@@ -165,13 +186,18 @@ function ExtractionCard({ extraction: e, fixable, open, onChange }: CardProps) {
 
 type FormProps = {
   extraction: Extraction;
+  action: FileAction;
   sending: boolean;
   onCancel: () => void;
   onSubmit: (input: { title: string; body: string; team: Team }) => void;
 };
 
-// The user can change the title, the body and the team before the runner files the extraction.
-function FileForm({ extraction, sending, onCancel, onSubmit }: FormProps) {
+// The label of the submit button for each action.
+const SUBMIT: Record<FileAction, string> = { file: "File to Linear", scope: "File and scope", dev: "File and dev" };
+
+// The user can change the title, the body and the team before the runner files the extraction. Scope and
+// Dev use the same form.
+function FileForm({ extraction, action, sending, onCancel, onSubmit }: FormProps) {
   const id = useId();
   const [title, setTitle] = useState(extraction.title);
   const [body, setBody] = useState(extraction.body);
@@ -211,7 +237,7 @@ function FileForm({ extraction, sending, onCancel, onSubmit }: FormProps) {
           Cancel
         </button>
         <button type="submit" className="primary" disabled={sending || !title.trim()}>
-          {sending ? "Filing…" : "File to Linear"}
+          {sending ? "Filing…" : SUBMIT[action]}
         </button>
       </div>
     </form>
