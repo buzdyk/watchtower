@@ -751,6 +751,93 @@ describe("watch extractions", () => {
     expect(within(card).getByRole("button", { name: "Drop" })).toBeInTheDocument();
   });
 
+  describe("scope and dev", () => {
+    it("shows Scope and Dev next to File and Drop on an unfiled extraction, also after a failed filing", async () => {
+      const user = userEvent.setup();
+      extractions(async () => [
+        extraction({ id: "e1" }),
+        extraction({ id: "e2", title: "Failed one", error: "Linear is down." }),
+        extraction({ id: "e3", title: "Filing one", filing: true }),
+        extraction({ id: "e4", title: "Filed one", status: "filed", issue: "WT-200" }),
+      ]);
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      for (const name of ["Retry the Linear sync", "Failed one"]) {
+        const card = screen.getByRole("article", { name });
+        expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Drop", "Scope", "Dev", "File"]);
+      }
+      for (const name of ["Filing one", "Filed one"]) {
+        expect(within(screen.getByRole("article", { name })).queryByRole("button")).not.toBeInTheDocument();
+      }
+    });
+
+    it.each([
+      ["Scope", "File and scope", "scope"],
+      ["Dev", "File and dev", "dev"],
+    ] as const)("%s opens the file form and files with the changes of the user and then %s", async (button, submit, then) => {
+      const user = userEvent.setup();
+      const client = extractions(async () => [extraction()], {
+        fileExtraction: async (_id, input) => extraction({ ...input, filing: true }),
+      });
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(screen.getByRole("button", { name: button }));
+      const title = screen.getByRole("textbox", { name: "Title" });
+      await user.clear(title);
+      await user.type(title, "Retry the sync");
+      await user.type(screen.getByRole("textbox", { name: "Body" }), " Twice.");
+      await user.selectOptions(screen.getByRole("combobox", { name: "Team" }), "NS");
+      expect(screen.queryByRole("button", { name: "File to Linear" })).not.toBeInTheDocument();
+      expect(client.extractions.file).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole("button", { name: submit }));
+      expect(client.extractions.file).toHaveBeenCalledWith("e1", {
+        title: "Retry the sync",
+        body: "It stops after one error. Twice.",
+        team: "NS",
+        then,
+      });
+      const card = await screen.findByRole("article", { name: "Retry the sync" });
+      expect(within(card).getByText("filing")).toBeInTheDocument();
+      expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+      expect(within(card).getByRole("status")).toHaveTextContent("The extraction is filing.");
+    });
+
+    it("files with no then from File", async () => {
+      const user = userEvent.setup();
+      const client = extractions(async () => [extraction()], {
+        fileExtraction: async (id) => extraction({ id, filing: true }),
+      });
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(screen.getByRole("button", { name: "File" }));
+      await user.click(screen.getByRole("button", { name: "File to Linear" }));
+      expect(client.extractions.file).toHaveBeenCalledWith("e1", expect.not.objectContaining({ then: expect.anything() }));
+    });
+
+    it("cancels the form of Dev without a request, and gives the focus back to Dev", async () => {
+      const user = userEvent.setup();
+      const client = extractions(async () => [extraction()]);
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(screen.getByRole("button", { name: "Dev" }));
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("textbox", { name: "Title" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Dev" })).toHaveFocus();
+      expect(client.extractions.file).not.toHaveBeenCalled();
+    });
+
+    it("shows the issue and a link to the watch that Scope or Dev started on a filed extraction", async () => {
+      const user = userEvent.setup();
+      extractions(async () => [
+        extraction({ id: "e1", status: "filed", issue: "WT-200", startedWatchId: "w2" }),
+        extraction({ id: "e2", title: "Filed one", status: "filed", issue: "WT-201" }),
+      ]);
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      const started = screen.getByRole("article", { name: "Retry the Linear sync" });
+      expect(within(started).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/issues/WT-200");
+      expect(within(started).getByRole("link", { name: "Open the watch of WT-200" })).toHaveAttribute("href", "/watches/w2");
+      const filed = screen.getByRole("article", { name: "Filed one" });
+      expect(within(filed).getAllByRole("link").map((l) => l.textContent)).toEqual(["WT-201"]);
+    });
+  });
+
   describe("fix here", () => {
     const sha = "0123456789abcdef0123456789abcdef01234567";
     // The latest run of the watch has a worktree.
@@ -762,15 +849,15 @@ describe("watch extractions", () => {
 
     const buttons = (card: HTMLElement) => within(card).queryAllByRole("button").map((b) => b.textContent);
 
-    it("shows Fix here next to File and Drop when the latest run has a worktree", async () => {
+    it("shows Fix here next to File, Scope, Dev and Drop when the latest run has a worktree", async () => {
       const user = userEvent.setup();
       fixable(async () => [extraction()]);
       await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
       const card = screen.getByRole("article", { name: "Retry the Linear sync" });
-      await waitFor(() => expect(buttons(card)).toEqual(["Drop", "Fix here", "File"]));
+      await waitFor(() => expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]));
     });
 
-    it("shows File and Drop only when the latest run has no worktree", async () => {
+    it("shows no Fix here when the latest run has no worktree", async () => {
       const user = userEvent.setup();
       // The run with the worktree is not the latest run.
       extractions(async () => [extraction()], { getWatch: async () => withRuns(run({ ...inWorktree, id: "r0" }), started) });
@@ -778,7 +865,7 @@ describe("watch extractions", () => {
       const card = screen.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await screen.findByRole("log", { name: "Chat", hidden: true });
-      expect(buttons(card)).toEqual(["Drop", "File"]);
+      expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
     });
 
     it("fixes here: the card shows fixing with Back to unfiled only, and the status element announces it", async () => {
@@ -865,7 +952,7 @@ describe("watch extractions", () => {
       await user.click(within(card).getByRole("button", { name: "Back to unfiled" }));
       expect(client.extractions.unfix).toHaveBeenCalledWith("e1");
       expect(await within(card).findByText("unfiled")).toHaveClass("badge-unfiled");
-      expect(buttons(card)).toEqual(["Drop", "Fix here", "File"]);
+      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
       expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus();
       expect(within(card).getByRole("status")).toHaveTextContent("The extraction is unfiled.");
     });

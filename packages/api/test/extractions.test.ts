@@ -293,6 +293,165 @@ describe("extractions", () => {
   });
 });
 
+describe("scope and dev", () => {
+  // The watches and the runs on the issue of the filing.
+  const startedOn = async (client: Client, issue = "WT-200") => ({
+    watches: await client.watches.list({ issue }),
+    runs: await client.runs.list({ issue }),
+  });
+
+  it("files without then: the wakeup has no then, and the link starts no watch", async () => {
+    const { client, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    expect(e.startedWatchId).toBeNull();
+    await client.extractions.file(e.id);
+    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ refId: e.id, then: null })]);
+    expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", startedWatchId: null });
+    expect(await startedOn(client)).toEqual({ watches: [], runs: [] });
+  });
+
+  it("Scope: the link starts a watch on the issue with a scoping run and an empty prompt", async () => {
+    const { client, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    expect(await client.extractions.file(e.id, { title: "Retry the sync", then: "scope" })).toMatchObject({
+      title: "Retry the sync",
+      filing: true,
+      startedWatchId: null,
+    });
+    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ reason: "file-extraction", refId: e.id, then: "scope" })]);
+    const linked = await client.extractions.link(e.id, { issue: "WT-200" });
+    const { watches: started, runs } = await startedOn(client);
+    expect(started).toEqual([expect.objectContaining({ issue: "WT-200", doneAt: null })]);
+    expect(runs).toEqual([expect.objectContaining({ watchId: started[0]!.id, kind: "scoping", prompt: "", status: "queued" })]);
+    expect(linked).toMatchObject({ status: "filed", issue: "WT-200", startedWatchId: started[0]!.id });
+    expect(await client.watches.extractions(run.watchId)).toEqual([expect.objectContaining({ startedWatchId: started[0]!.id })]);
+  });
+
+  it("Dev: the link starts a watch on the issue with an implementation run and an empty prompt", async () => {
+    const { client, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    await client.extractions.file(e.id, { then: "dev" });
+    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ refId: e.id, then: "dev" })]);
+    const linked = await client.extractions.link(e.id, { issue: "WT-200" });
+    const { watches: started, runs } = await startedOn(client);
+    expect(runs).toEqual([expect.objectContaining({ watchId: started[0]!.id, kind: "implementation", prompt: "" })]);
+    expect(linked.startedWatchId).toBe(started[0]!.id);
+  });
+
+  it("Dev runs on an extraction with a short body", async () => {
+    const { client, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, title: "Retry the sync", team: "WT" });
+    expect(e.body).toBe("");
+    await client.extractions.file(e.id, { then: "dev" });
+    await client.extractions.link(e.id, { issue: "WT-200" });
+    expect((await startedOn(client)).runs).toEqual([expect.objectContaining({ kind: "implementation", prompt: "" })]);
+  });
+
+  it("dismisses the sighting of the new issue, as File does, and the watch does not make it watched", async () => {
+    const { client, run } = await running();
+    await client.issues.upsert([issueInput({ key: "WT-1" })]);
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    const other = await client.extractions.record({ runId: run.id, ...extraction, title: "Other" });
+    await client.extractions.file(e.id, { then: "scope" });
+    await client.extractions.file(other.id, { then: "dev" });
+    // The sync gets WT-200 before the link, and WT-201 after it.
+    const later = new Date(Date.now() + 60_000).toISOString();
+    await client.issues.upsert([issueInput({ key: "WT-200", status: "Scoping", updatedAt: later })]);
+    await client.extractions.link(e.id, { issue: "WT-200" });
+    await client.extractions.link(other.id, { issue: "WT-201" });
+    await client.issues.upsert([issueInput({ key: "WT-201", status: "Todo", updatedAt: later })]);
+    const message = `Filed from an extraction in watch ${run.watchId}`;
+    expect(await client.sightings.list()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ issue: "WT-200", status: "dismissed", message, watchId: null }),
+        expect.objectContaining({ issue: "WT-201", status: "dismissed", message, watchId: null }),
+      ]),
+    );
+    expect(await client.sightings.list({ status: "open" })).toEqual([]);
+  });
+
+  it("starts no second watch when the link comes again", async () => {
+    const { call, client, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    await client.extractions.file(e.id, { then: "scope" });
+    const linked = await client.extractions.link(e.id, { issue: "WT-200" });
+    // The runner links again after a crash before its ack, and after the ack.
+    expect(await client.extractions.link(e.id, { issue: "WT-200" })).toEqual(linked);
+    await client.wakeups.ack((await client.wakeups.pending())[0]!.id);
+    expect(await client.extractions.link(e.id, { issue: "WT-200" })).toEqual(linked);
+    expect((await call("POST", `/extractions/${e.id}/link`, { issue: "WT-201" })).status).toBe(409);
+    const { watches: started, runs } = await startedOn(client);
+    expect(started).toHaveLength(1);
+    expect(runs).toHaveLength(1);
+    expect(await startedOn(client, "WT-201")).toEqual({ watches: [], runs: [] });
+  });
+
+  it("starts no watch when the filing fails, and Scope and Dev work again", async () => {
+    const { client, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    await client.extractions.file(e.id, { then: "scope" });
+    const w1 = (await client.wakeups.pending())[0]!.id;
+    expect(await client.extractions.fail(e.id, { wakeupId: w1, error: "Linear is down." })).toMatchObject({
+      status: "unfiled",
+      filing: false,
+      error: "Linear is down.",
+      startedWatchId: null,
+    });
+    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await startedOn(client)).toEqual({ watches: [], runs: [] });
+    // Dev after the failed Scope: the new wakeup has the then of Dev.
+    expect(await client.extractions.file(e.id, { then: "dev" })).toMatchObject({ filing: true, error: null });
+    const w2 = (await client.wakeups.pending())[0]!;
+    expect(w2).toMatchObject({ then: "dev" });
+    await client.extractions.fail(e.id, { wakeupId: w2.id, error: "Linear is down." });
+    // Scope again, and the link starts the scoping watch.
+    await client.extractions.file(e.id, { then: "scope" });
+    await client.extractions.link(e.id, { issue: "WT-200" });
+    expect((await startedOn(client)).runs).toEqual([expect.objectContaining({ kind: "scoping" })]);
+  });
+
+  it("starts no watch on a plain File after a failed Scope", async () => {
+    const { client, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    const w1 = await file(client, e.id);
+    await client.extractions.fail(e.id, { wakeupId: w1, error: "Linear is down." });
+    await client.extractions.file(e.id, { then: "scope" });
+    const w2 = (await client.wakeups.pending())[0]!.id;
+    await client.extractions.fail(e.id, { wakeupId: w2, error: "Linear is down." });
+    await client.extractions.file(e.id);
+    expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", startedWatchId: null });
+    expect(await startedOn(client)).toEqual({ watches: [], runs: [] });
+  });
+
+  it("links the issue and starts no watch when the issue has an active run", async () => {
+    const { client, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    await client.extractions.file(e.id, { then: "scope" });
+    // A watch on WT-200 with a queued run blocks a second active run of the issue.
+    const blocker = await client.watches.create({ issue: "WT-200" });
+    expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", issue: "WT-200", startedWatchId: null });
+    expect((await startedOn(client)).watches).toEqual([expect.objectContaining({ id: blocker.watch.id })]);
+  });
+
+  it("returns 409 for File, Scope and Dev when the watch is done", async () => {
+    const { call, client, db, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    // A done watch has no unfiled extraction through the api, so the test sets doneAt in the store.
+    await db.update(watches).set({ doneAt: new Date().toISOString() }).where(eq(watches.id, run.watchId));
+    for (const body of [{}, { then: "scope" }, { then: "dev" }]) {
+      expect(await call("POST", `/extractions/${e.id}/file`, body)).toEqual({ status: 409, body: { error: "the watch is done" } });
+    }
+    expect(await client.wakeups.pending()).toEqual([]);
+  });
+
+  it("returns 400 for a then other than scope and dev", async () => {
+    const { call, client, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    expect((await call("POST", `/extractions/${e.id}/file`, { then: "merge" })).status).toBe(400);
+    expect(await client.wakeups.pending()).toEqual([]);
+  });
+});
+
 describe("fix here", () => {
   const sha = "0123456789abcdef0123456789abcdef01234567";
   const other = "fedcba9876543210fedcba9876543210fedcba98";

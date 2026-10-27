@@ -21,6 +21,7 @@ import type {
   DraftAction,
   EpicMember,
   ExtractionStatus,
+  FileThen,
   Finding,
   HintAnswer,
   IssuePr,
@@ -157,6 +158,8 @@ export const wakeups = pgTable(
     // False when the runner acked a chat-reply wakeup and did not give the message to the agent. The
     // message then waits for a run again.
     delivered: boolean("delivered").notNull().default(true),
+    // file-extraction: what starts after the filing. THEN is a keyword of SQL, so the column has another name.
+    then: text("then_start").$type<FileThen>(),
   },
   (t) => [index("wakeups_acked_idx").on(t.ackedAt)],
 );
@@ -335,6 +338,8 @@ export const extractions = pgTable(
     error: text("error"),
     // The commit of a fixed extraction.
     sha: text("sha"),
+    // The watch that the link started after Scope or Dev.
+    startedWatchId: text("started_watch_id").references(() => watches.id),
     // The agent tool call that made the row.
     toolCallId: text("tool_call_id"),
     createdAt: text("created_at").notNull(),

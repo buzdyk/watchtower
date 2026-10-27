@@ -157,6 +157,13 @@ const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   [SCOPED_STATUS]: "implementation",
 };
 
+// The Linear status of the issue of a filed extraction, from the then of its file-extraction wakeup.
+export function filingStatus(then: Wakeup["then"]): string {
+  if (then === "scope") return "Scoping";
+  if (then === "dev") return SCOPED_STATUS;
+  return "Backlog";
+}
+
 export function createRunner({
   client,
   query,
@@ -451,7 +458,8 @@ export function createRunner({
     };
   }
 
-  // Files the extraction to Linear: a new issue in Backlog, with no model call. No run resumes.
+  // Files the extraction to Linear: a new issue, with no model call. No run resumes. The issue is in
+  // Backlog, in Scoping after Scope, or in SCOPED_STATUS after Dev. The link then starts the watch.
   async function fileExtraction(wakeup: Wakeup): Promise<void> {
     const extraction = await client.extractions.get(wakeup.refId);
     // A filed extraction: the runner stopped after the link and before the ack.
@@ -463,7 +471,7 @@ export function createRunner({
         team: extraction.team,
         title: extraction.title,
         description: extraction.body,
-        status: "Backlog",
+        status: filingStatus(wakeup.then),
       });
       await client.extractions.link(extraction.id, { issue: key });
     }

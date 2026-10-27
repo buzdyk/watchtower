@@ -170,11 +170,13 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // An unfiled extraction on the watch of the run.
       record: (input: s.RecordExtraction) => call("POST", "/extractions", s.Extraction, input),
       get: (extractionId: string) => call("GET", `/extractions/${id(extractionId)}`, s.Extraction),
-      // Makes a file-extraction wakeup. The runner creates the Linear issue. No run starts.
+      // Makes a file-extraction wakeup. The runner creates the Linear issue. No run starts. With then
+      // (Scope or Dev), the link starts a watch on the new issue.
       file: (extractionId: string, input: s.FileExtraction = {}) =>
         call("POST", `/extractions/${id(extractionId)}/file`, s.Extraction, input),
       drop: (extractionId: string) => call("POST", `/extractions/${id(extractionId)}/drop`, s.Extraction),
-      // Links the Linear issue. The extraction is then filed.
+      // Links the Linear issue. The extraction is then filed. After Scope or Dev, the watch on the issue
+      // starts, once.
       link: (extractionId: string, input: s.LinkExtraction) =>
         call("POST", `/extractions/${id(extractionId)}/link`, s.Extraction, input),
       // Stores the error and ends the filing of the wakeup. The user can then file the extraction again
