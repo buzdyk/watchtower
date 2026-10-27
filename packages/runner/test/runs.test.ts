@@ -48,6 +48,7 @@ function setup({
   checkout,
   checkoutMs,
   maxMergeRuns,
+  prBase,
   now,
   log = () => {},
 }: {
@@ -61,6 +62,7 @@ function setup({
   checkout?: RunnerDeps["checkout"];
   checkoutMs?: number;
   maxMergeRuns?: number;
+  prBase?: string;
   now?: () => number;
   log?: (message: string) => void;
 } = {}) {
@@ -84,6 +86,7 @@ function setup({
     checkout,
     checkoutMs,
     maxMergeRuns,
+    prBase,
     now,
     log,
   });
@@ -1447,6 +1450,25 @@ describe("merge runs", () => {
     ]);
   });
 
+  it("merge prBase into a PR whose base is prBase, and fail a PR whose base is main, when prBase is not main", async () => {
+    for (const base of ["develop", "main"]) {
+      const { fake, runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview, prBase: "develop" });
+      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+      github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base });
+      await runner.claim();
+      await runner.idle();
+      if (base === "develop") {
+        expect(calls[0]!.prompt).toContain("Merge origin/develop into the branch of PR #9.");
+      } else {
+        expect(calls).toHaveLength(0);
+        expect(runUpdates().at(-1)).toEqual([
+          "run1",
+          { status: "failed", error: `The base of ${prUrl} is main, not develop. A merge of develop would add its commits to the diff.` },
+        ]);
+      }
+    }
+  });
+
   it("fail with the error of git when the fetch fails, and start no agent", async () => {
     const { runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
     github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
@@ -1474,6 +1496,21 @@ describe("merge runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR." }]);
+  });
+
+  it("fail a resume of a merge run whose PR now has another base, and start no agent", async () => {
+    const { fake, runner, calls, github, stored, runUpdates } = setup();
+    fake.runs.get.mockResolvedValue(stored({ kind: "merge", branch: "greg/wt-12-store-the-runs", worktree: "/repo/.worktrees/wt-12" }));
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11" });
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates().at(-1)).toEqual([
+      "run1",
+      { status: "failed", error: `The base of ${prUrl} is greg/wt-11, not main. A merge of main would add its commits to the diff.` },
+    ]);
   });
 
   it("fail a resume of a merge run that has no branch, and start no agent", async () => {
@@ -1607,6 +1644,23 @@ describe("merge runs that the runner queues", () => {
     await runner.queueMerges();
     expect(github.findOpenPr).toHaveBeenCalledTimes(3);
     expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("queue a merge run on a PR whose base is prBase, and skip a PR whose base is main, when prBase is not main", async () => {
+    const lines: string[] = [];
+    const { fake, runner, github, later } = behind([watchRow()], { prBase: "develop", log: (line) => lines.push(line) });
+    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "main" });
+    await runner.queueMerges();
+    expect(github.head).toHaveBeenCalledWith({ cwd: "/repo", ref: "origin/develop" });
+    expect(github.behind).toHaveBeenCalledWith({ cwd: "/repo", branch, base: "develop" });
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    expect(lines).toContain(`merge check WT-12: the base of ${prUrl} is main, not develop`);
+    // The PR gets the base develop, and develop moves.
+    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "develop" });
+    github.head.mockResolvedValue("c".repeat(40));
+    later();
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: "c".repeat(40) });
   });
 
   it("queue a merge run when the repo moved and the open PR of the branch is the PR of the watch", async () => {
