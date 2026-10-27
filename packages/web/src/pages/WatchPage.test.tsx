@@ -1899,9 +1899,11 @@ describe("watch header", () => {
     expect(client.issues.get).not.toHaveBeenCalled();
   });
 
-  // The done line of the header by its visible text. The badge splits the text into more than one element.
+  // The done line in the header, by its visible text. The badge splits the text into more than one element.
   const headerDone = () =>
-    screen.getByRole("heading", { level: 1 }).closest("header")!.querySelector("p.card-meta:has(.badge-done)");
+    within(screen.getByRole("heading", { level: 1 }).closest("header")!).queryByText(
+      (_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""),
+    );
 
   it.each([
     ["with an issue", {}],
@@ -1912,8 +1914,11 @@ describe("watch header", () => {
     await screen.findByRole("log", { name: "Chat" });
     await waitFor(() => expect(headerDone()).toHaveTextContent(`Watch done ${formatDate(doneAt)}`));
     expect(within(headerDone() as HTMLElement).getByText(formatDate(doneAt))).toHaveAttribute("dateTime", doneAt);
-    await openRuns();
-    expect(headerDone()).toBeVisible();
+    for (const tab of screen.getAllByRole("tab")) {
+      await userEvent.click(tab);
+      expect(tab).toHaveAttribute("aria-selected", "true");
+      expect(headerDone()).toBeVisible();
+    }
   });
 
   it("shows no done line in the header of an open watch, and drops it after Resume", async () => {
