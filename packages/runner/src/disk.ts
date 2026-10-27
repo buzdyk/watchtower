@@ -56,7 +56,13 @@ export function createDisk({
   async function read(path: string): Promise<DiskSpace> {
     try {
       const { bsize, blocks, bavail } = await readOnce(path);
-      return { path, free: bavail * bsize, size: blocks * bsize, error: null };
+      const free = bavail * bsize;
+      const size = blocks * bsize;
+      // The report carries the bytes as safe integers. A product that is larger cannot go in the report.
+      if (!Number.isSafeInteger(free) || !Number.isSafeInteger(size)) {
+        throw new Error(`statfs of ${path} gave more bytes than a safe integer`);
+      }
+      return { path, free, size, error: null };
     } catch (err) {
       return { path, free: null, size: null, error: (err instanceof Error ? err.message : String(err)) || "unknown error" };
     }

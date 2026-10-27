@@ -97,6 +97,18 @@ describe("createDisk", () => {
     ]);
   });
 
+  it("gives an error for a path with more bytes than a safe integer, and reads the other paths", async () => {
+    const readInChild = vi.fn((path: string) =>
+      answers(path === "/" ? { bsize: 4096, blocks: 1000, bavail: 250 } : { bsize: 4096, blocks: 2 ** 50, bavail: 1 }).child,
+    );
+    const disks = await createDisk({ minFree: MIN_FREE, readInChild }).check();
+    expect(disks).toEqual([
+      { path: "/var/lib/docker", free: null, size: null, error: "statfs of /var/lib/docker gave more bytes than a safe integer" },
+      { path: "/", free: 250 * 4096, size: 1000 * 4096, error: null },
+    ]);
+    expect(ReportDisk.safeParse({ held: false, minFree: MIN_FREE, disks }).success).toBe(true);
+  });
+
   it("reads the real disk of / in a child with the statfs of node", async () => {
     const [root] = await createDisk({ minFree: 0, paths: ["/"] }).check();
     expect(root!.error).toBeNull();
