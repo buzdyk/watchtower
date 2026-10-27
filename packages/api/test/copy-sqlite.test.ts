@@ -253,10 +253,37 @@ describe("copy-sqlite", () => {
 
   it("stops on a blob, names the table and the row, and writes nothing", async () => {
     const db = await freshDb();
-    // Without the check, the text column gets "65,66,67" and the counts are equal.
+    // Without the check, the text column gets the bytes of the blob and the counts are equal.
     const path = sqliteFile(`UPDATE watches SET issue = X'414243' WHERE id = 'w-1';`);
 
     await expect(copySqlite(path, db, quiet)).rejects.toThrow(`Table watches, row 1 (id = "w-1"): column issue holds a blob.`);
+    await expectNothingWritten(db);
+  });
+
+  it("stops on an integer above 2^53, names the table, the row and the column, and writes nothing", async () => {
+    const db = await freshDb();
+    const path = sqliteFile(`UPDATE activity SET duration_ms = 9223372036854775807 WHERE id = 'a-1';`);
+
+    const error = copySqlite(path, db, quiet);
+    await expect(error).rejects.toBeInstanceOf(CopyError);
+    await expect(error).rejects.toThrow(
+      `Table activity, row 1 (id = "a-1"): column duration_ms holds 9223372036854775807, which is out of the range of a JavaScript number.`,
+    );
+    await expectNothingWritten(db);
+  });
+
+  it("stops on an integer that is larger than a JavaScript number, names the table and the row, and writes nothing", async () => {
+    const db = await freshDb();
+    // Without the check, node:sqlite throws a RangeError, which is not a CopyError.
+    const path = sqliteFile(`
+      UPDATE activity SET duration_ms = 9223372036854775807 WHERE id = 'a-1';
+      INSERT INTO messages (rowid, id, watch_id, author, text, created_at) VALUES (9007199254740993, 'm-l', 'w-1', 'user', 'late', 't3');
+    `);
+
+    const error = copySqlite(path, db, quiet);
+    await expect(error).rejects.toBeInstanceOf(CopyError);
+    await expect(error).rejects.toThrow("Table activity, row 1: column duration_ms holds 9223372036854775807, which is larger than a JavaScript number can hold.");
+    await expect(error).rejects.toThrow("Table messages, row 9007199254740993: the rowid is larger than a JavaScript number can hold.");
     await expectNothingWritten(db);
   });
 
