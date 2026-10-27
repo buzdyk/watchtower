@@ -14,9 +14,13 @@ not complete.
 ## Decision
 
 - During scoping, Watch Tower holds the spec draft and the chat. Linear becomes the source of
-  truth for the spec when the user clicks "Scoping complete".
-- The agent saves the draft in Watch Tower. The runner writes the draft to Linear on "Scoping
-  complete". This publish makes no model call.
+  truth for the spec at the publish.
+- The agent saves the draft in Watch Tower. The runner writes the draft to Linear at the publish.
+  This publish makes no model call.
+- A clean draft publishes at the end of the turn of its run, with no click. A clean draft has the
+  spec of the root, no problems, no open questions and no chat message that waits for the agent.
+  The user publishes any other draft with "Scoping complete". The gate of the user is the start of
+  the dev run, not the publish.
 - The chat and `ask_question` both stay. Every question and answer of a scoping run is a
   question in Watch Tower, with a status: open, answered or dropped.
 - A decision that the chat settles is recorded as an answered question. Thus the decision log
