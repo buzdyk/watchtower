@@ -1720,15 +1720,23 @@ describe("merge runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
-  it("queue a merge run with mergeMain conflicts only when the merge of origin/main has conflicts", async () => {
+  it("queue a merge run with mergeMain conflicts only when the merge of origin/main has conflicts, and check again only when a commit moves", async () => {
     const { fake, runner, github, later } = behind([watchRow()], { mergeMain: "conflicts" });
     await runner.queueMerges();
     expect(github.conflicts).toHaveBeenCalledWith({ cwd: "/repo", branch, base: "main" });
     expect(fake.runs.create).not.toHaveBeenCalled();
+    // The same commits give the same merge: the API and git merge-tree get no new call.
+    later();
+    await runner.queueMerges();
+    expect(github.conflicts).toHaveBeenCalledTimes(1);
+    expect(fake.watches.get).toHaveBeenCalledTimes(1);
+    // main moves, and the merge now has conflicts.
+    github.head.mockResolvedValue("c".repeat(40));
     github.conflicts.mockResolvedValue(true);
     later();
     await runner.queueMerges();
-    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+    expect(github.conflicts).toHaveBeenCalledTimes(2);
+    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: "c".repeat(40) });
   });
 
   it("queue no merge run with no mergeMain when the merge of origin/main has no conflicts", async () => {
@@ -1758,6 +1766,12 @@ describe("merge runs that the runner queues", () => {
     expect(github.conflicts).toHaveBeenCalledTimes(1);
     expect(github.findOpenPr).toHaveBeenCalledTimes(1);
     expect(fake.runs.create).not.toHaveBeenCalled();
+    // main moves: the branch gets the checks again.
+    github.head.mockResolvedValue("c".repeat(40));
+    later();
+    await runner.queueMerges();
+    expect(github.conflicts).toHaveBeenCalledTimes(2);
+    expect(github.findOpenPr).toHaveBeenCalledTimes(2);
   });
 
   it("check for no conflicts with mergeMain always", async () => {

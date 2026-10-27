@@ -98,8 +98,7 @@ export type RunnerDeps = {
   // The most merge runs that are active at a time, so that a busy base does not fill maxRuns. The
   // runner queues no merge run while this many are active. 0: the runner queues no merge run.
   maxMergeRuns?: number;
-  // When the runner queues a merge run: merge_main of watchtower.yaml (MergeMain in config.ts). The default is
-  // DEFAULT_CONFIG.mergeMain.
+  // When the runner queues a merge run: merge_main of watchtower.yaml (MergeMain in config.ts).
   mergeMain?: MergeMain;
   // The time in milliseconds, as Date.now gives it.
   now?: () => number;
@@ -257,6 +256,9 @@ export function createRunner({
   // check: its branch had no open PR, another open PR, or a PR whose base is not prBase. GitHub gets no
   // new question, and the log no new line, until one of the two commits moves.
   const noOpenPr = new Map<string, string>();
+  // The same commits of each issue whose merge had no conflicts at the last check, with mergeMain conflicts.
+  // The API and git merge-tree get no new call until one of the two commits moves.
+  const noConflicts = new Map<string, string>();
   // The fetches of the runner and the updates and checks of the checkout run one at a time, in one queue: the
   // worktrees share the refs of the repo, and two fetches at a time can fail on a ref lock.
   let fetching: Promise<unknown> = Promise.resolve();
@@ -1279,7 +1281,7 @@ export function createRunner({
     const watches = await client.inProgress.list();
     // An issue that left the list loses its entries, so that the maps do not grow.
     const issues = new Set(watches.map((w) => w.issue));
-    for (const map of [mergeErrors, mergeBranches, noOpenPr]) {
+    for (const map of [mergeErrors, mergeBranches, noOpenPr, noConflicts]) {
       for (const issue of map.keys()) if (!issues.has(issue)) map.delete(issue);
     }
     let merging = watches.filter((w) => w.latestRun?.kind === "merge" && ACTIVE.includes(w.latestRun.status)).length;
@@ -1311,11 +1313,14 @@ export function createRunner({
     if ((await github.behind({ cwd: root, branch, base: prBase })) === 0) return false;
     // The fetch does not prune, so the branch of a merged or closed PR stays on origin.
     const commits = `${head} ${baseSha}`;
-    if (noOpenPr.get(issue) === commits) return false;
+    if (noOpenPr.get(issue) === commits || noConflicts.get(issue) === commits) return false;
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
     // A merge with no conflicts can wait for the user: "Merge main" on the watch page, or a handoff run.
-    if (mergeMain === "conflicts" && !(await github.conflicts({ cwd: root, branch, base: prBase }))) return false;
+    if (mergeMain === "conflicts" && !(await github.conflicts({ cwd: root, branch, base: prBase }))) {
+      noConflicts.set(issue, commits);
+      return false;
+    }
     // A merge run works on the PR of the watch, whose base is prBase. Another open PR of the branch, or another
     // base, fails the run at its start.
     const open = await github.findOpenPr({ cwd: root, branch });
