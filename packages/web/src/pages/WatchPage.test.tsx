@@ -840,6 +840,19 @@ describe("watch extractions", () => {
       expect(buttons(card)).toEqual(["Back to unfiled"]);
     });
 
+    it("shows no Back to unfiled on a fixing extraction of a done watch: the api gives 409 there", async () => {
+      const user = userEvent.setup();
+      fixable(async () => [extraction({ status: "fixing" })], {
+        getWatch: async () => ({ ...withRuns(inWorktree), doneAt: "2026-10-20T12:00:00.000Z" }),
+      });
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+      // The done watch has loaded.
+      await screen.findByRole("button", { name: "Resume" });
+      expect(within(card).getByText("fixing")).toHaveClass("badge-fixing");
+      expect(buttons(card)).toEqual([]);
+    });
+
     it("sets a fixing extraction back to unfiled: the card shows the unfiled actions, and the status element announces it", async () => {
       const user = userEvent.setup();
       const client = fixable(async () => [extraction({ id: "e1", status: "fixing" })], {

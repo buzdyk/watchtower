@@ -10,20 +10,22 @@ type ListProps = {
   extractions: Extraction[];
   // True when the latest run of the watch has a worktree: an unfiled extraction then also has "Fix here".
   fixable: boolean;
+  // True when the watch has loaded and is not done: a fixing extraction then has "Back to unfiled".
+  open: boolean;
   onChange: (extraction: Extraction) => void;
 };
 
 // The extractions of a watch, oldest first. An unfiled one has "File" and "Drop", and also "Fix here"
 // when it is fixable. It has no action while the runner files it. When a filing failed for good, the
-// card shows the error with the actions. A fixing one has "Back to unfiled" for a fix that does not
-// come. A fixed one has no action and shows the short sha of its commit.
-export function ExtractionList({ extractions, fixable, onChange }: ListProps) {
+// card shows the error with the actions. A fixing one in an open watch has "Back to unfiled" for a fix
+// that does not come. A fixed one has no action and shows the short sha of its commit.
+export function ExtractionList({ extractions, fixable, open, onChange }: ListProps) {
   if (extractions.length === 0) return <p className="state">No extractions yet.</p>;
   return (
     <ol className="stack" aria-label="Extractions">
       {extractions.map((e) => (
         <li key={e.id}>
-          <ExtractionCard extraction={e} fixable={fixable} onChange={onChange} />
+          <ExtractionCard extraction={e} fixable={fixable} open={open} onChange={onChange} />
         </li>
       ))}
     </ol>
@@ -33,10 +35,11 @@ export function ExtractionList({ extractions, fixable, onChange }: ListProps) {
 type CardProps = {
   extraction: Extraction;
   fixable: boolean;
+  open: boolean;
   onChange: (extraction: Extraction) => void;
 };
 
-function ExtractionCard({ extraction: e, fixable, onChange }: CardProps) {
+function ExtractionCard({ extraction: e, fixable, open, onChange }: CardProps) {
   const client = useClient();
   const id = useId();
   const [editing, setEditing] = useState(false);
@@ -142,7 +145,7 @@ function ExtractionCard({ extraction: e, fixable, onChange }: CardProps) {
               </button>
             </div>
           )}
-          {e.status === "fixing" && (
+          {e.status === "fixing" && open && (
             <div className="actions">
               <button type="button" className="secondary" disabled={sending} onClick={() => send(() => client.extractions.unfix(e.id))}>
                 Back to unfiled
