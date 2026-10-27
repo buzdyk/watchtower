@@ -297,6 +297,35 @@ describe("copy-sqlite", () => {
     await expectNothingWritten(db);
   });
 
+  it("reads a time with no offset as UTC, in a session that is not in UTC", async () => {
+    const db = await freshDb();
+    await db.execute(sql`SET timezone = 'Asia/Kolkata'`);
+    const path = sqliteFile(`UPDATE watches SET pr_opened_at = '2026-01-02T03:04:05' WHERE id = 'w-1';`);
+
+    await copySqlite(path, db, quiet);
+
+    const iso = (column: string) => sql.raw(`to_char("${column}" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "${column}"`);
+    expect(await rows(db, sql`SELECT ${iso("created_at")}, ${iso("pr_opened_at")} FROM watches`)).toEqual([
+      { created_at: "2026-01-01T00:00:01.000Z", pr_opened_at: "2026-01-02T03:04:05.000Z" },
+    ]);
+    expect(await rows(db, sql`SELECT ${iso("created_at")}, ${iso("updated_at")} FROM runs`)).toEqual([
+      { created_at: "2026-01-01T00:00:01.000Z", updated_at: "2026-01-01T00:00:02.000Z" },
+    ]);
+    // The SET LOCAL of the copy ends with its transaction.
+    expect(await rows(db, sql`SHOW timezone`)).toEqual([{ TimeZone: "Asia/Kolkata" }]);
+  });
+
+  // 'infinity' is a time to Postgres, but it has no ISO string.
+  it.each(["later", "infinity", "now"])("stops on the time %j, names the table and the row, and writes nothing", async (value) => {
+    const db = await freshDb();
+    const path = sqliteFile(`UPDATE runs SET claimed_at = '${value}' WHERE id = 'r-1';`);
+
+    const error = copySqlite(path, db, quiet);
+    await expect(error).rejects.toBeInstanceOf(CopyError);
+    await expect(error).rejects.toThrow(`Table runs, row 1 (id = "r-1"): column claimed_at is "${value}", not a time.`);
+    await expectNothingWritten(db);
+  });
+
   it("names the table when Postgres refuses a batch but no row of it", async () => {
     const db = await freshDb();
     // A trigger that refuses a statement of more than one row.
