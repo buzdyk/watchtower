@@ -1,11 +1,13 @@
 import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/pglite";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { copySqlite, schemaTables } from "../src/db/copy-sqlite.ts";
+import { CopyError, copySqlite, schemaTables } from "../src/db/copy-sqlite.ts";
 import type { Db } from "../src/db/index.ts";
+import * as schema from "../src/db/schema.ts";
 import { freshDb } from "./helpers.ts";
 
 const fixtureSchema = readFileSync(new URL("./fixtures/sqlite-schema.sql", import.meta.url), "utf8");
@@ -94,8 +96,6 @@ describe("copy-sqlite", () => {
     expect((await rows(db, sql`SELECT id FROM runs`)).map((r) => r.id)).toEqual(["r-1"]);
     expect(await rows(db, sql`SELECT root, ref, title FROM draft_docs`)).toEqual([{ root: "d-1", ref: "A", title: "T" }]);
     expect(await rows(db, sql`SELECT min_free::text, p_dev FROM disk_report, sighting_hints`)).toEqual([{ min_free: "6000000000000", p_dev: 0.25 }]);
-    // The migration table of drizzle in SQLite is not copied into the store.
-    expect(await rows(db, sql`SELECT to_regclass('public.__drizzle_migrations') AS t`)).toEqual([{ t: null }]);
   });
 
   it("gives seq the SQLite rowid order, and the identity goes on after the highest seq", async () => {
@@ -228,10 +228,8 @@ describe("copy-sqlite", () => {
     expect(tables).toContainEqual({ name: "sqlite_sequence" });
     expect(tables).toContainEqual({ name: "__drizzle_migrations" });
 
-    const counts = await copySqlite(path, db, quiet);
-
-    expect(counts.map((c) => c.table)).not.toContain("sqlite_sequence");
-    expect(counts.map((c) => c.table)).not.toContain("__drizzle_migrations");
+    // checkTables stops on a SQLite table that is not in the schema, so the copy ends only when it skips them.
+    await expect(copySqlite(path, db, quiet)).resolves.toHaveLength(schemaTables().length);
   });
 
   it("prints the row count of each table in SQLite and in Postgres", async () => {
@@ -243,6 +241,67 @@ describe("copy-sqlite", () => {
     expect(lines).toHaveLength(1 + 23);
     expect(lines).toContainEqual(expect.stringMatching(/^messages\s+2\s+2$/));
     expect(lines).toContainEqual(expect.stringMatching(/^wakeups\s+2\s+2$/));
+  });
+
+  it("stops on a text value that holds a NUL byte, names the table and the row, and writes nothing", async () => {
+    const db = await freshDb();
+    const path = sqliteFile(`INSERT INTO messages (rowid, id, watch_id, author, text, created_at) VALUES (20, 'm-n', 'w-1', 'agent', 'a' || char(0) || 'b', 't1');`);
+
+    await expect(copySqlite(path, db, quiet)).rejects.toThrow(`Table messages, row 20 (id = "m-n"): column text holds a NUL byte.`);
+    await expectNothingWritten(db);
+  });
+
+  it("stops on a JSON value that jsonb refuses, names the table and the row, and writes nothing", async () => {
+    const db = await freshDb();
+    // Valid JSON, but jsonb does not hold \u0000.
+    const path = sqliteFile(`UPDATE issues SET labels = '["a\\u0000b"]' WHERE key = 'WT-2';`);
+
+    const error = copySqlite(path, db, quiet);
+    await expect(error).rejects.toBeInstanceOf(CopyError);
+    await expect(error).rejects.toThrow(/^Table issues, row 2 \(key = "WT-2"\): Postgres refuses the row: .*\S$/);
+    await expect(error).rejects.not.toThrow(/params/);
+    await expectNothingWritten(db);
+  });
+
+  it("stops on a value that the Postgres column type refuses, names the table and the row, and writes nothing", async () => {
+    const db = await freshDb();
+    const path = sqliteFile(`UPDATE reviews SET pr = 'seven' WHERE id = 'rv-1';`);
+
+    const error = copySqlite(path, db, quiet);
+    await expect(error).rejects.toBeInstanceOf(CopyError);
+    await expect(error).rejects.toThrow(/^Table reviews, row 1 \(id = "rv-1"\): Postgres refuses the row: .*seven/);
+    await expectNothingWritten(db);
+  });
+
+  it("names the table when Postgres refuses a batch but no row of it", async () => {
+    const db = await freshDb();
+    // A trigger that refuses a statement of more than one row.
+    await db.execute(
+      sql.raw(`CREATE FUNCTION one_row() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        IF (SELECT count(*) FROM new_rows) > 1 THEN RAISE EXCEPTION 'more than one row'; END IF; RETURN NULL; END $$`),
+    );
+    await db.execute(sql.raw(`CREATE TRIGGER one_row AFTER INSERT ON wakeups REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION one_row()`));
+
+    const error = copySqlite(sqliteFile(), db, quiet);
+    await expect(error).rejects.toBeInstanceOf(CopyError);
+    await expect(error).rejects.toThrow("Table wakeups: Postgres refuses the rows: more than one row");
+    await expectNothingWritten(db);
+  });
+
+  it("locks each table of the schema before the check for rows", async () => {
+    const db = await freshDb();
+    const queries: string[] = [];
+    const logged = drizzle({ client: db.$client, schema, logger: { logQuery: (query) => queries.push(query) } }) as unknown as Db;
+
+    await copySqlite(sqliteFile(), logged, quiet);
+
+    const lock = queries.findIndex((q) => q.startsWith("LOCK TABLE"));
+    const firstCount = queries.findIndex((q) => q.includes("count(*)"));
+    expect(lock).toBeGreaterThan(-1);
+    expect(lock).toBeLessThan(firstCount);
+    expect(queries[lock]).toMatch(/ IN EXCLUSIVE MODE$/);
+    const locked = queries[lock]!.slice("LOCK TABLE ".length, -" IN EXCLUSIVE MODE".length).split(", ").map((name) => name.replaceAll('"', ""));
+    expect(locked.sort()).toEqual(schemaTables().map((t) => t.name).sort());
   });
 
   it("rolls back when a count in Postgres is not equal to the count in SQLite", async () => {

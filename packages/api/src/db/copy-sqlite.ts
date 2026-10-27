@@ -1,4 +1,4 @@
-import { getTableName, is, sql } from "drizzle-orm";
+import { getTableName, is, sql, type SQL } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { DatabaseSync } from "node:sqlite";
 import type { Db } from "./index.ts";
@@ -58,10 +58,11 @@ export function schemaTables(): Table[] {
 export async function copySqlite(path: string, db: Db, log: (line: string) => void = console.log): Promise<TableCount[]> {
   // Read-only: SQLite reads the WAL, and the close does not checkpoint it into the file.
   const sqlite = new DatabaseSync(path, { readOnly: true });
-  let read: { table: Table; columns: string[]; rows: Value[][]; count: number }[];
+  let read: { table: Table; columns: string[]; rows: Value[][]; rowids: number[]; count: number }[];
   try {
     const tables = schemaTables();
     checkTables(sqlite, tables);
+    checkNulBytes(sqlite, tables);
     checkForeignKeys(sqlite, tables);
     read = tables.map((table) => ({ table, columns: table.columns.map((c) => c.name), ...readRows(sqlite, table) }));
   } finally {
@@ -69,15 +70,17 @@ export async function copySqlite(path: string, db: Db, log: (line: string) => vo
   }
 
   return db.transaction(async (tx) => {
+    // The lock makes a write of the api wait until the commit, so no row comes in after the check for rows.
+    await tx.execute(sql`LOCK TABLE ${sql.join(read.map(({ table }) => sql.identifier(table.name)), sql`, `)} IN EXCLUSIVE MODE`);
     for (const { table } of read) {
       const [row] = await select<{ n: number }>(tx, sql`SELECT count(*)::int AS n FROM ${sql.identifier(table.name)}`);
       if (row!.n > 0) throw new CopyError(`The Postgres database has rows in table ${table.name}. The copy needs a database with only the schema.`);
     }
-    for (const { table, columns, rows } of read) {
+    for (const { table, columns, rows, rowids } of read) {
       // The bind parameters of one statement stay well under the limit of 65535.
       const size = Math.max(1, Math.floor(30000 / columns.length));
       for (let i = 0; i < rows.length; i += size) {
-        await tx.execute(insert(table, columns, rows.slice(i, i + size)));
+        await insertBatch(tx, table, columns, rows.slice(i, i + size), rowids.slice(i, i + size));
       }
       const seq = table.columns.find((c) => c.kind === "rowid");
       if (seq && rows.length > 0) {
@@ -128,6 +131,23 @@ function checkTables(sqlite: DatabaseSync, tables: Table[]): void {
   if (problems.length > 0) throw new CopyError(problems.join("\n"));
 }
 
+// No text value holds a NUL byte. node:sqlite reads a text value only up to its first NUL byte, and a
+// Postgres text cannot hold one.
+function checkNulBytes(sqlite: DatabaseSync, tables: Table[]): void {
+  const problems: string[] = [];
+  for (const table of tables) {
+    for (const column of table.columns.filter((c) => c.kind !== "rowid")) {
+      const found = sqlite
+        .prepare(`SELECT "rowid" AS rowid FROM "${table.name}" WHERE typeof("${column.name}") = 'text' AND instr(CAST("${column.name}" AS BLOB), X'00') > 0 ORDER BY "rowid"`)
+        .all() as { rowid: number }[];
+      for (const { rowid } of found) {
+        problems.push(`Table ${table.name}, ${rowName(sqlite, table, rowid)}: column ${column.name} holds a NUL byte.`);
+      }
+    }
+  }
+  if (problems.length > 0) throw new CopyError(problems.join("\n"));
+}
+
 // Each foreign key of the SQLite data holds. SQLite does not check them on rows that it wrote with the
 // foreign keys off, and Postgres refuses such a row.
 function checkForeignKeys(sqlite: DatabaseSync, tables: Table[]): void {
@@ -141,17 +161,19 @@ function checkForeignKeys(sqlite: DatabaseSync, tables: Table[]): void {
   if (problems.length > 0) throw new CopyError(problems.join("\n"));
 }
 
-// The rows of the table in rowid order, as Postgres values, and the row count.
-function readRows(sqlite: DatabaseSync, table: Table): { rows: Value[][]; count: number } {
+// The rows of the table in rowid order, as Postgres values, their rowids, and the row count.
+function readRows(sqlite: DatabaseSync, table: Table): { rows: Value[][]; rowids: number[]; count: number } {
   const select = table.columns.map((c) => (c.kind === "rowid" ? `"rowid"` : `"${c.name}"`)).join(", ");
   const source = sqlite.prepare(`SELECT "rowid" AS "__rowid", ${select} FROM "${table.name}" ORDER BY "rowid"`);
   source.setReturnArrays(true);
+  const rowids: number[] = [];
   const rows = (source.all() as unknown as Value[][]).map((raw) => {
     const [rowid, ...values] = raw;
+    rowids.push(rowid as number);
     return values.map((value, i) => convert(sqlite, table, table.columns[i]!, rowid as number, value));
   });
   const { n } = sqlite.prepare(`SELECT count(*) AS n FROM "${table.name}"`).get() as { n: number };
-  return { rows, count: n };
+  return { rows, rowids, count: n };
 }
 
 function convert(sqlite: DatabaseSync, table: Table, column: Column, rowid: number, value: Value): Value {
@@ -177,13 +199,51 @@ function rowName(sqlite: DatabaseSync, table: Table, rowid: number): string {
   const key = sqlite
     .prepare(`SELECT ${table.primaryKey.map((c) => `"${c}"`).join(", ")} FROM "${table.name}" WHERE "rowid" = ?`)
     .get(rowid) as Record<string, Value> | undefined;
-  if (!key) return `row ${rowid}`;
+  return key ? keyName(table, rowid, key) : `row ${rowid}`;
+}
+
+// The name of a row that copySqlite read: the SQLite file is closed by then, and the row holds its key.
+function readRowName(table: Table, rowid: number, row: Value[]): string {
+  if (table.primaryKey.length === 0) return `row ${rowid}`;
+  return keyName(table, rowid, Object.fromEntries(table.columns.map((c, i) => [c.name, row[i]!])));
+}
+
+function keyName(table: Table, rowid: number, key: Record<string, Value>): string {
   return `row ${rowid} (${table.primaryKey.map((c) => `${c} = ${JSON.stringify(key[c])}`).join(", ")})`;
 }
 
-// OVERRIDING SYSTEM VALUE writes the seq of each row into its identity column. A JSON value goes as text, so
-// pg does not take a JS array for a Postgres array.
-function insert(table: Table, columns: string[], rows: Value[][]) {
+// Inserts a batch of rows in a savepoint. When Postgres refuses the batch, it inserts the rows one at a time,
+// each in a savepoint, to find the row that Postgres refuses. The message of the error does not hold the
+// values of the batch.
+async function insertBatch(tx: Transaction, table: Table, columns: string[], rows: Value[][], rowids: number[]): Promise<void> {
+  try {
+    await tx.transaction(async (sp) => {
+      await sp.execute(insert(table, columns, rows));
+    });
+    return;
+  } catch (err) {
+    for (const [i, row] of rows.entries()) {
+      try {
+        await tx.transaction(async (sp) => {
+          await sp.execute(insert(table, columns, [row]));
+        });
+      } catch (rowErr) {
+        throw new CopyError(`Table ${table.name}, ${readRowName(table, rowids[i]!, row)}: Postgres refuses the row: ${pgMessage(rowErr)}`);
+      }
+    }
+    throw new CopyError(`Table ${table.name}: Postgres refuses the rows: ${pgMessage(err)}`);
+  }
+}
+
+// The message of the Postgres error under a drizzle error, which holds the query and its values.
+function pgMessage(err: unknown): string {
+  const cause = err instanceof Error && err.cause instanceof Error ? err.cause : err;
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+// OVERRIDING SYSTEM VALUE writes the seq of each row into its identity column. A JSON value goes as the text
+// that SQLite holds, and Postgres parses it into jsonb.
+function insert(table: Table, columns: string[], rows: Value[][]): SQL {
   const values = rows.map(
     (row) => sql`(${sql.join(row.map((value, i) => (table.columns[i]!.kind === "json" && value !== null ? sql`${value}::text::jsonb` : sql`${value}`)), sql`, `)})`,
   );
@@ -191,6 +251,7 @@ function insert(table: Table, columns: string[], rows: Value[][]) {
 }
 
 type Execute = Pick<Db, "execute">;
+type Transaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 async function select<T>(tx: Execute, query: ReturnType<typeof sql>): Promise<T[]> {
   return ((await tx.execute(query)) as { rows: T[] }).rows;
