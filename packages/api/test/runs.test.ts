@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
-import { questionInput, setup, startRun } from "./helpers.ts";
+import { questionInput, scopingWatchWithoutIssue, setup, startRun } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -33,8 +33,8 @@ describe("runs", () => {
   });
 
   it("returns 400 for an implementation run in a watch without an issue", async () => {
-    const { call, client } = await setup();
-    const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
+    const { call, client, db } = await setup();
+    const { watch, run } = await scopingWatchWithoutIssue(client, db);
     await client.runs.update(run.id, { status: "done" });
     const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "implementation" });
     expect(status).toBe(400);
@@ -53,8 +53,8 @@ describe("runs", () => {
   });
 
   it("returns 400 for a handoff run in a watch without an issue", async () => {
-    const { call, client } = await setup();
-    const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
+    const { call, client, db } = await setup();
+    const { watch, run } = await scopingWatchWithoutIssue(client, db);
     await client.runs.update(run.id, { status: "done" });
     const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "handoff" });
     expect(status).toBe(400);
@@ -94,8 +94,8 @@ describe("runs", () => {
   });
 
   it("returns 400 for a merge run in a watch without an issue", async () => {
-    const { call, client } = await setup();
-    const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
+    const { call, client, db } = await setup();
+    const { watch, run } = await scopingWatchWithoutIssue(client, db);
     await client.runs.update(run.id, { status: "done" });
     const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "merge" });
     expect(status).toBe(400);
@@ -122,7 +122,7 @@ describe("runs", () => {
     const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
     await client.runs.update(run.id, { status: "done" });
     for (const prompt of [undefined, "   "]) {
-      const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt });
+      const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "chat", prompt });
       expect(status).toBe(400);
       expect(body).toMatchObject({ error: "a run in a watch without an issue needs a prompt" });
       expect(body.issues).toEqual([{ path: "prompt", message: "a run in a watch without an issue needs a prompt" }]);

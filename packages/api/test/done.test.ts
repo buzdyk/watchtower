@@ -48,7 +48,7 @@ describe("done", () => {
     for (const { watch, run } of [withIssue, chat]) {
       await client.runs.update(run.id, { status: "done" });
       // A later run has another prompt: the row keeps the prompt of the first run.
-      const later = await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Again" });
+      const later = await client.runs.create({ watchId: watch.id, kind: run.kind === "chat" ? "chat" : "scoping", prompt: "Again" });
       await client.runs.update(later.id, { status: "done" });
       await client.watches.done(watch.id);
     }

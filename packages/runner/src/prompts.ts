@@ -5,11 +5,26 @@ import type { LinearIssue } from "./linear.ts";
 const RECORD_BAR =
   "Call record_decision for a choice that you took without asking only when it departs from the spec, or when the user will probably want to know it. Do not record small choices.";
 
-const EXTRACTION_LINE = [
+const EXTRACTION_LINES = [
   "When you find work that has no ticket, call record_extraction for each piece. The user files it to Linear later.",
   'When a skill says "file an issue", call record_extraction. Do not create a Linear issue.',
   "If record_extraction fails, write the work in your reply.",
-].join("\n");
+];
+
+// A chat writes to Linear with the login of the devcontainer, when the person asks (ADR 0011).
+const CHAT_EXTRACTION_LINES = [
+  EXTRACTION_LINES[0]!,
+  'When a skill says "file an issue", call record_extraction. Create a Linear issue only when the person asks for it.',
+  EXTRACTION_LINES[2]!,
+];
+
+// The lines of a chat: a person leads it in the primary checkout of the runner (ADR 0011).
+const CHAT_LINES = [
+  "This is a chat in the primary checkout of the runner, on main. A person leads it from Watch Tower.",
+  "Commit on main and push main to origin only when the person asks. AGENTS.md still applies: a feature goes to its own worktree and lands on main through a reviewed PR.",
+  "Do not merge a PR from a chat.",
+  "gh and git use the GitHub login of the devcontainer. The linear server of .mcp.json uses the Linear login of the devcontainer.",
+];
 
 // Only a watch without an issue has suggest_issues, and only with the Linear tools. The cards replace the list in prose.
 const SUGGEST_LINE = [
@@ -46,14 +61,15 @@ function mergeLines(pr: number): string[] {
 // `issue` is false in a watch without an issue. That run has the same ask_question and record_decision,
 // and also suggest_issues when it reads Linear.
 // `handoff` is the PR of a handoff run, or of a merge run with merge: true.
-export function systemAppend(linear = false, issue = true, handoff?: { pr: number; merge?: boolean }): string {
+// `chat` is true for a chat run. Its Linear server is the server of .mcp.json, not the read proxy.
+export function systemAppend(linear = false, issue = true, handoff?: { pr: number; merge?: boolean }, chat = false): string {
   const decide = [
     "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
     "The run pauses after ask_question. It resumes with the answer in a new message.",
     RECORD_BAR,
     ...(!issue && linear ? [SUGGEST_LINE] : []),
   ];
-  const read = linear
+  const read = linear && !chat
     ? [
         "Use the mcp__linear__ tools to read Linear: other issues, projects, milestones, relations and comments.",
         "Linear is read-only for you. The mcp__linear__ tools only read.",
@@ -62,7 +78,8 @@ export function systemAppend(linear = false, issue = true, handoff?: { pr: numbe
   return [
     "You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.",
     ...decide,
-    EXTRACTION_LINE,
+    ...(chat ? CHAT_EXTRACTION_LINES : EXTRACTION_LINES),
+    ...(chat ? CHAT_LINES : []),
     ...(handoff ? (handoff.merge ? mergeLines(handoff.pr) : handoffLines(handoff.pr)) : []),
     ...read,
   ].join("\n");
@@ -108,21 +125,11 @@ export function withUserMessage(prompt: string, message: string): string {
   return [prompt, "", "Message from the user:", "", message.trim()].join("\n");
 }
 
-// A scoping run in a watch without an issue. It has no draft: a draft belongs to an issue.
-export function watchScopingPrompt(message: string): string {
-  return [
-    "Scope this work with the user. Do not change the code. The work has no Linear issue.",
-    "",
-    "Message from the user:",
-    "",
-    message.trim(),
-    "",
-    "Steps:",
-    "1. Read AGENTS.md, the ADRs in docs/adrs/ and the code that the message touches.",
-    "2. Answer the message. Say what the work is, how it splits into issues, and which decisions it needs.",
-    "3. Call record_extraction for each piece of unfiled work that you find, with a short title and what it is. The user files it to Linear later.",
-    "4. End with a short summary of the work.",
-  ].join("\n");
+// The first message of a chat run, or of a run in a watch without an issue: the message of the user as it
+// is, as in a session in the terminal. So a message such as "/adr" runs the skill. The chat lines of
+// systemAppend tell the rest.
+export function chatPrompt(message: string): string {
+  return message.trim() || "The user started this run with no message. Ask what to do.";
 }
 
 // What a scoping prompt on an issue gets besides the issue. `children` are the sub-issues of the

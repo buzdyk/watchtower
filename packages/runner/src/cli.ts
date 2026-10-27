@@ -12,7 +12,8 @@ import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
   cli serve [--max-runs 8]
-  cli run [WT-12] [--kind scoping|implementation|handoff|merge] [--prompt "text"]`;
+  cli run [WT-12] [--kind scoping|implementation|handoff|merge|chat] [--prompt "text"]
+  A run without an issue starts a chat.`;
 
 const client = createClient({
   baseUrl: process.env.WATCHTOWER_API_URL ?? "http://localhost:8100",

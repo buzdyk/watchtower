@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ApiRequestError, ApiTimeoutError, CreateWatch, type StartedWatch } from "@watchtower/contract";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { Link } from "react-router";
+import { ApiRequestError, ApiTimeoutError, CreateWatch, type InProgressWatch, type StartedWatch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 
 // The parent holds the prompt, "sending" and the error of the API, so that they can outlive the form.
@@ -18,15 +19,38 @@ type Errors = { prompt?: string; issue?: string };
 // A start that the API does not answer in this time stops, so that "Starting…" does not stay until a reload.
 export const START_TIMEOUT_MS = 30_000;
 
-// Starts a watch with a scoping run. The issue key is optional, under "Advanced ›".
+// A watch whose latest run is a chat run is a chat (ADR 0011). A chat takes only chat runs.
+export const isChatWatch = (watch: InProgressWatch) => watch.latestRun?.kind === "chat";
+
+// Starts a chat without an issue key, and a watch with a scoping run with one. The issue key is optional,
+// under "Advanced ›". One chat at a time is open, so the form links to the open chat.
 export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChange, error, onErrorChange, onStarted }: Props) {
   const client = useClient();
   const id = useId();
   const [key, setKey] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
+  // The open chat, or null. A failed load shows no link: the API still refuses a second chat.
+  const [openChat, setOpenChat] = useState<InProgressWatch | null>(null);
+  // True after the API refused a second chat. The error then links to the open chat.
+  const [chatConflict, setChatConflict] = useState(false);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const keyRef = useRef<HTMLInputElement>(null);
+  // A closed "Advanced ›" sends no issue key.
+  const issueKey = advanced ? key.trim().toUpperCase() : "";
+  const chat = issueKey === "";
+
+  const loadOpenChat = useCallback(
+    () =>
+      client.inProgress.list().then(
+        (list) => setOpenChat(list.find(isChatWatch) ?? null),
+        () => {},
+      ),
+    [client],
+  );
+  useEffect(() => {
+    void loadOpenChat();
+  }, [loadOpenChat]);
 
   // Moves focus to the first invalid field, so that a screen reader reads its error.
   useEffect(() => {
@@ -36,10 +60,9 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    // A closed "Advanced ›" sends no issue key.
-    const issue = advanced ? key.trim().toUpperCase() : "";
-    const parsed = CreateWatch.safeParse({ prompt, issue: issue || null });
+    const parsed = CreateWatch.safeParse({ prompt, issue: issueKey || null });
     onErrorChange(null);
+    setChatConflict(false);
     if (!parsed.success) {
       const found = fieldErrors(parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
       setErrors(found);
@@ -58,7 +81,11 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
     } catch (err) {
       const found = err instanceof ApiRequestError && err.status === 400 ? fieldErrors(err.body?.issues ?? []) : {};
       if (found.prompt || found.issue) setErrors(found);
-      else if (err instanceof ApiTimeoutError)
+      else if (chat && err instanceof ApiRequestError && err.status === 409) {
+        setChatConflict(true);
+        void loadOpenChat();
+        onErrorChange(err.message);
+      } else if (err instanceof ApiTimeoutError)
         onErrorChange(`${err.message}. The API can still have started the watch: look in Watches before you start it again.`);
       else onErrorChange(err instanceof Error ? err.message : String(err));
     } finally {
@@ -122,16 +149,30 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
       {error && (
         <p className="state-error" role="alert">
           Could not start the watch: {error}
+          {chatConflict && openChat && (
+            <>
+              {" "}
+              <Link to={chatPath(openChat)}>Open the chat</Link>
+            </>
+          )}
+        </p>
+      )}
+      {openChat && !chatConflict && (
+        <p className="card-meta">
+          A chat is open: <Link to={chatPath(openChat)}>{openChat.prompt.trim() || openChat.issue || "Open the chat"}</Link>. Mark it
+          done to start a new chat.
         </p>
       )}
       <div className="actions">
         <button type="submit" className="primary" disabled={sending}>
-          {sending ? "Starting…" : "Start watch"}
+          {sending ? "Starting…" : chat ? "Start chat" : "Start watch"}
         </button>
       </div>
     </form>
   );
 }
+
+const chatPath = (watch: InProgressWatch) => `/watches/${encodeURIComponent(watch.id)}`;
 
 function fieldErrors(issues: { path: string; message: string }[]): Errors {
   const errors: Errors = {};

@@ -25,7 +25,7 @@ import { conflict, HttpError, notFound, now, readBody, validate } from "../http.
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { addWakeup } from "./wakeups.ts";
-import { requireNotDone, requireWatch } from "./watches.ts";
+import { isChat, requireNotDone, requireWatch } from "./watches.ts";
 
 // A waiting run is active: the answer to its question resumes it. An interrupted run is active: its
 // runner-restarted wakeup resumes it.
@@ -108,7 +108,24 @@ async function interruptsInARow(store: Store, runId: string): Promise<number> {
   return other === -1 ? reasons.length : other;
 }
 
-// Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run.
+const badKind = (error: string) => new HttpError(400, { error, issues: [{ path: "kind", message: error }] });
+
+// The watch has a run.
+const hasRun = async (store: Store, watchId: string) =>
+  Boolean(await first(store.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watchId)).limit(1)));
+
+// Throws 400 on kind when the run does not fit the watch: a chat takes only chat runs, and a chat run goes
+// only in a chat, or as the first run of a watch without an issue (ADR 0011).
+export async function requireChatFits(store: Store, watch: Watch, kind: StartKind) {
+  const chat = await isChat(store, watch.id);
+  if (chat && kind !== "chat") throw badKind(`a chat takes only chat runs, not a ${kind} run`);
+  if (!chat && kind === "chat" && (watch.issue || (await hasRun(store, watch.id)))) {
+    throw badKind("a chat run needs a chat: start a new chat");
+  }
+}
+
+// Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run. A chat takes
+// only chat runs, and a chat run goes only in a chat, or as the first run of a watch without an issue.
 export async function insertRun(
   store: Store,
   watch: Watch,
@@ -117,11 +134,11 @@ export async function insertRun(
   baseSha: string | null = null,
 ): Promise<Run> {
   requireNotDone(watch);
+  await requireChatFits(store, watch, kind);
   // An implementation run builds an issue: it needs its spec, its branch and its worktree. A handoff run
   // and a merge run work on the PR of the branch of the issue.
-  if (kind !== "scoping" && !watch.issue) {
-    const error = `${kind === "implementation" ? "an" : "a"} ${kind} run needs a watch with an issue`;
-    throw new HttpError(400, { error, issues: [{ path: "kind", message: error }] });
+  if (kind !== "scoping" && kind !== "chat" && !watch.issue) {
+    throw badKind(`${kind === "implementation" ? "an" : "a"} ${kind} run needs a watch with an issue`);
   }
   // Without an issue, the prompt is the only message to the agent.
   if (!watch.issue && !prompt.trim()) {
