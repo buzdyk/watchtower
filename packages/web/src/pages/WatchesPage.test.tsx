@@ -62,7 +62,8 @@ describe("start form", () => {
 
     expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Look into the logs", issue: null }, { timeoutMs: 30_000 });
     expect(await v.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
-    expect(client.watches.get).toHaveBeenCalledWith("w9");
+    // The heading shows before the effect of the page loads the watch.
+    await waitFor(() => expect(client.watches.get).toHaveBeenCalledWith("w9"));
   });
 
   it("starts a watch on an issue without a prompt, with the key trimmed and upper-cased", async ({ signal }) => {
