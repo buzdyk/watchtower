@@ -246,6 +246,7 @@ export function wakeup(over: Partial<Wakeup> = {}): Wakeup {
     runId: "run1",
     reason: "question-answered",
     refId: "q1",
+    then: null,
     createdAt: now,
     ...over,
   };
@@ -265,6 +266,7 @@ export function extraction(over: Partial<Extraction> = {}): Extraction {
     filing: false,
     error: null,
     sha: null,
+    startedWatchId: null,
     ...over,
   };
 }
