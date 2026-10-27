@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { isClosed, type Issue, type StartKind, type Suggestion, type SuggestionItem, type Watch } from "@watchtower/contract";
+import { ApiRequestError, isClosed, type Issue, type StartKind, type Suggestion, type SuggestionItem, type Watch } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
@@ -81,7 +81,9 @@ type CardProps = {
 // watch, the user confirms the issue that the agent suggests: the issue links to the watch of the chat.
 // A closed issue gets no Link this watch. The link of a started watch gets the focus. After a failure, the
 // button of the failed action gets the focus back when it is enabled again, but only when no other element
-// has the focus.
+// has the focus. A 409 on a start means that a watch of the issue exists. When a poll finds that watch after
+// the 409, its link gets the focus, but only when no other element has the focus. A watch that the card
+// showed when the 409 came does not move the focus. The next start or link, or the watch, clears the wait.
 function SuggestionCard({ item, issue, openWatch: watch, chatWatchId, onStarted, onLink }: CardProps) {
   const client = useClient();
   const link = useRef<HTMLAnchorElement>(null);
@@ -93,6 +95,9 @@ function SuggestionCard({ item, issue, openWatch: watch, chatWatchId, onStarted,
   const [linkError, setLinkError] = useState<string | null>(null);
   const [focusLink, setFocusLink] = useState(false);
   const [refocus, setRefocus] = useState<"start" | "link" | null>(null);
+  const [focusLinkAfter409, setFocusLinkAfter409] = useState(false);
+  // The watch of the last render. The watch in the closure of onStart is the watch of the click.
+  const watchNow = useRef(watch);
   const start = issue && !watch ? START[issue.status] : undefined;
   const linkable = onLink && issue && !isClosed(issue) && !watch ? onLink : null;
   useEffect(() => {
@@ -100,6 +105,16 @@ function SuggestionCard({ item, issue, openWatch: watch, chatWatchId, onStarted,
     link.current?.focus();
     setFocusLink(false);
   }, [focusLink, watch]);
+  useEffect(() => {
+    watchNow.current = watch;
+  }, [watch]);
+  // The removed buttons leave the focus on the page. A watch of the chat has no link, so the focus does not move.
+  useEffect(() => {
+    if (!focusLinkAfter409 || !watch) return;
+    const active = document.activeElement;
+    if (!active || active === document.body) link.current?.focus();
+    setFocusLinkAfter409(false);
+  }, [focusLinkAfter409, watch]);
   // Without its button, for example under a watch of the issue, the focus does not move.
   useEffect(() => {
     if (!refocus || sending || linking) return;
@@ -117,12 +132,14 @@ function SuggestionCard({ item, issue, openWatch: watch, chatWatchId, onStarted,
   const onStart = async (kind: StartKind) => {
     setSending(true);
     setError(null);
+    setFocusLinkAfter409(false);
     try {
       onStarted((await client.watches.create({ issue: item.issue, kind })).watch);
       setFocusLink(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setRefocus("start");
+      if (err instanceof ApiRequestError && err.status === 409 && !watchNow.current) setFocusLinkAfter409(true);
     } finally {
       setSending(false);
     }
@@ -131,6 +148,7 @@ function SuggestionCard({ item, issue, openWatch: watch, chatWatchId, onStarted,
   const onLinkClick = async (linkIssue: (issue: string) => Promise<void>) => {
     setLinking(true);
     setLinkError(null);
+    setFocusLinkAfter409(false);
     try {
       await linkIssue(item.issue);
     } catch (err) {

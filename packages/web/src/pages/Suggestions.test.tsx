@@ -314,6 +314,54 @@ describe("suggestion cards", () => {
     expect(document.body).toHaveFocus();
   });
 
+  it("moves the focus to the link of the watch when a poll finds it after a 409", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { held, call } = heldFailure();
+    let open: Watch[] = [];
+    page([suggestion()], {
+      issues: async () => [issue({ key: "WT-20", status: "Todo" })],
+      watches: async () => open,
+      createWatch: call,
+    });
+    const c = await card("WT-20");
+    const button = await within(c).findByRole("button", { name: "Start dev" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await blurWhenDisabled(button);
+    act(() => held.reject(new ApiRequestError(409, { error: "the issue has an active run" })));
+    await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
+    open = [watch({ id: "w5", issue: "WT-20" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveFocus();
+  });
+
+  it("keeps the focus in the message box when a poll finds a watch after a 409", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { held, call } = heldFailure();
+    let open: Watch[] = [];
+    page([suggestion()], {
+      issues: async () => [issue({ key: "WT-20", status: "Todo" })],
+      watches: async () => open,
+      createWatch: call,
+    });
+    const c = await card("WT-20");
+    const button = await within(c).findByRole("button", { name: "Start dev" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await blurWhenDisabled(button);
+    act(() => held.reject(new ApiRequestError(409, { error: "the issue has an active run" })));
+    await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
+    const box = screen.getByRole("textbox", { name: "Message" });
+    await user.click(box);
+    open = [watch({ id: "w5", issue: "WT-20" })];
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    const link = await within(c).findByRole("link", { name: "Go to the watch of WT-20" });
+    expect(link).not.toHaveFocus();
+    expect(box).toHaveFocus();
+  });
+
   it("removes the error of a start when a poll finds a watch of the issue, also after that watch is done", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
