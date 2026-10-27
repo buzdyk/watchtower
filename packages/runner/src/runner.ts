@@ -12,7 +12,6 @@ import {
   type EpicMember,
   type InProgressWatch,
   type MessageSubagent,
-  type Question,
   type ReportDisk,
   type Run,
   RunKind,
@@ -316,11 +315,8 @@ export function createRunner({
       }
       if (kind === "scoping") {
         // The epic: the issue and its children, one level. A child is an epic without children.
-        const [children, { answered, open }] = await Promise.all([
-          linear.children(issue.key),
-          questionsWithoutRun(issue.key),
-        ]);
-        const prompt = withUserMessage(issuePrompt(kind, issue, { children, answers: answered, open }), r.prompt);
+        const children = await linear.children(issue.key);
+        const prompt = withUserMessage(issuePrompt(kind, issue, { children }), r.prompt);
         const epic = [issue, ...children].map((i) => ({ key: i.key, updatedAt: i.updatedAt }));
         await updateCheckout(true);
         await startRun(r, { kind, prompt, cwd: worktrees.root, branch: null, worktree: null, epic });
@@ -334,16 +330,6 @@ export function createRunner({
       // The error of gh can hold a secret value, as the other run errors can.
       await client.runs.update(r.id, { status: "failed", error: masked(message(err), env) });
     }
-  }
-
-  // The answered and open questions of the issue that no run asked, oldest first.
-  async function questionsWithoutRun(issue: string): Promise<{ answered: Question[]; open: Question[] }> {
-    const [answered, open] = await Promise.all([
-      client.questions.list({ status: "answered", issue }),
-      client.questions.list({ status: "open", issue }),
-    ]);
-    const withoutRun = (list: Question[]) => list.filter((q) => q.runId === null).reverse();
-    return { answered: withoutRun(answered), open: withoutRun(open) };
   }
 
   async function claim(): Promise<void> {
@@ -738,7 +724,7 @@ export function createRunner({
     // Before the toolset. Without the proxy, the agent runs without Linear: no server, no allow rule,
     // no prompt lines and no suggest_issues.
     const linearServer = linearRemote
-      ? await linearProxy(linearRemote).catch((err) => {
+      ? await linearProxy(linearRemote, (text) => masked(text, env)).catch((err) => {
           log(`Linear MCP for run ${r.id}: ${err}. The agent runs without Linear.`);
           return undefined;
         })
