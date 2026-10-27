@@ -184,7 +184,7 @@ function scopingPrompt(issue: LinearIssue, { children = [], answers = [], open =
     `5. Call save_draft for each document: action "update" for the parent and for each child that changes, and action "cancel" for a child that the epic does not need. A save does not end the run. Save a document again to change it. Call get_draft to read the draft.`,
     `6. New work inside the epic is a proposed child: call save_draft with action "create" and a ref "new-<slug>". Use blockedBy for the order of the children. Call drop_draft to drop a proposed child. Work outside the epic is an extraction: call record_extraction.`,
     "7. When save_draft returns problems, fix the spec and save it again.",
-    "8. End the turn with a short summary of the draft. The user publishes it with Scoping complete.",
+    "8. End the turn with a short summary of the draft. At the end of the turn, Watch Tower publishes a draft that has the spec of the parent, no problems and no open questions. To stop the publish, call ask_question.",
     "",
     "Template:",
     "",
