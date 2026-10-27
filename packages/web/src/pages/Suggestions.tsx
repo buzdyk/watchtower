@@ -80,8 +80,8 @@ type CardProps = {
 // the store does not have, or whose status does not wait for work, gets no start button. With Link this
 // watch, the user confirms the issue that the agent suggests: the issue links to the watch of the chat.
 // A closed issue gets no Link this watch. The link of a started watch gets the focus. After a failure, the
-// button of the failed action gets the focus back when it is enabled again, but only when the focus is on
-// the page.
+// button of the failed action gets the focus back when it is enabled again, but only when no other element
+// has the focus.
 function SuggestionCard({ item, issue, openWatch: watch, chatWatchId, onStarted, onLink }: CardProps) {
   const client = useClient();
   const link = useRef<HTMLAnchorElement>(null);
