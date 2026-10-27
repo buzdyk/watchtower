@@ -455,6 +455,29 @@ out=$(PATH="$tmp/rmbin:$tmp/gitbin:$PATH" RM_STUB_FAIL=ff-norm.txt GIT_STUB_MERG
 check "a failed fast-forward and a failed removal: exit 1, a message, no worktree, the local branch stays" \
   '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: the fast-forward of ff-norm to origin/ff-norm failed (error: unable to write file), and the removal of ff-norm.txt from .worktrees/ff-norm failed."* ]] && [[ $out != *WORKTREE=* ]] && [[ $out != *"WARN: the fast-forward"* ]] && [ ! -e "$repo/.worktrees/ff-norm" ] && [ "$(git -C "$repo" rev-parse ff-norm)" = "$norm_tip" ]'
 git -C "$repo" worktree prune
+# The local tip has the symlink lnk to a directory out of the worktree. Origin replaces lnk with
+# the directory lnk and the file lnk/f. The wrapper writes lnk/f through the symlink. The script
+# does not remove the file out of the worktree.
+mkdir -p "$tmp/link-target"
+git -C "$repo" branch ff-link main
+git -C "$repo" worktree add -q "$tmp/scratch" ff-link
+ln -s "$tmp/link-target" "$tmp/scratch/lnk"
+git -C "$tmp/scratch" add lnk
+git -C "$tmp/scratch" commit -qm "the symlink lnk"
+git -C "$tmp/scratch" push -q origin ff-link 2>/dev/null
+git -C "$repo" worktree remove "$tmp/scratch"
+git -C "$tmp/up" fetch -q origin
+git -C "$tmp/up" checkout -q -B ff-link origin/ff-link
+git -C "$tmp/up" rm -q lnk
+mkdir "$tmp/up/lnk"; echo f >"$tmp/up/lnk/f"
+git -C "$tmp/up" add lnk/f
+git -C "$tmp/up" commit -qm "ff-link on origin"
+git -C "$tmp/up" push -q origin ff-link 2>/dev/null
+link_tip=$(git -C "$repo" rev-parse ff-link)
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_MERGE=write GIT_STUB_WRITE=lnk/f mw NAME=ff-link 2>&1); rc=$?
+wl="$repo/.worktrees/ff-link"
+check "a failed fast-forward, a parent that is a symlink: the file out of the worktree stays" \
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of ff-link to origin/ff-link failed"* ]] && [ "$(git -C "$wl" rev-parse HEAD)" = "$link_tip" ] && [ -L "$wl/lnk" ] && [ "$(cat "$tmp/link-target/f")" = stub ]'
 # A fast-forward that succeeds and has output from git: a post-merge hook prints a marker. The
 # script shows the output, with no warning.
 behind_branch ff-hook

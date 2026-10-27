@@ -16,8 +16,8 @@
 #   - a local branch $BRANCH: the worktree uses it. When origin/$BRANCH is ahead of it, the
 #     script fast-forwards it. When the two have diverged, the script warns and keeps it. When
 #     the fast-forward fails, the script resets the worktree to the local tip, removes the
-#     files that the merge wrote for the origin commits, and warns with git's reason. When the
-#     reset or the removal fails, the run fails.
+#     files that the merge wrote for the origin commits, and warns with git's reason. It does
+#     not remove a file through a symlink. When the reset or the removal fails, the run fails.
 #   - else origin/$BRANCH: git makes a local branch that tracks it.
 #   - else a new branch $BRANCH from $BASE.
 # An existing branch is never put on $BASE again.
@@ -147,6 +147,15 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
       # The added paths and their directories that are on disk before the merge.
       # parent_dir sets REPLY with no subshell: the list can be long.
       parent_dir() { if [[ "$1" == */* ]]; then REPLY="${1%/*}"; else REPLY=.; fi; }
+      # A parent of a path that is a symlink can point out of $WT. Then the path is not in $WT.
+      link_parent() {
+        local d="$1"
+        while [[ "$d" == */* ]]; do
+          d="${d%/*}"
+          [[ ! -L "$WT/$d" ]] || return 0
+        done
+        return 1
+      }
       declare -A before=()
       for p in "${origin_added[@]}"; do
         [[ -e "$WT/$p" || -L "$WT/$p" ]] && before["$p"]=1
@@ -167,6 +176,8 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
           fail "the fast-forward of $BRANCH to origin/$BRANCH failed${reason:+ ($reason)}, and the reset of $WT to $local_tip failed."
         # The local tip does not have the added paths, so after the reset they are untracked.
         for p in "${origin_added[@]}"; do
+          # The script does not remove a file through a symlink.
+          ! link_parent "$p" || continue
           [[ -z "${before[$p]:-}" ]] && [[ -e "$WT/$p" || -L "$WT/$p" ]] || continue
           # An added submodule is an empty directory on disk.
           if [[ -d "$WT/$p" && ! -L "$WT/$p" ]]; then rmdir -- "$WT/$p"; else rm -f -- "$WT/$p"; fi ||
