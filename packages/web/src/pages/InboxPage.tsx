@@ -160,7 +160,7 @@ export function QuestionsPage() {
     const watchFor = new Map(runs.map((r) => [r.id, r.watchId] as const));
     return questions
       .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map((question) => ({ question, watchId: (question.runId && watchFor.get(question.runId)) || null }));
+      .map((question) => ({ question, watchId: watchFor.get(question.runId) ?? null }));
   }, REFRESH_MS);
   const { focus, leave } = useFocusAfterLeave(state.data, (q) => q.question.id);
   // An answered question leaves the page at once. So does a 409: the question is already answered.
@@ -191,7 +191,7 @@ export function QuestionsPage() {
   );
 }
 
-// The chat of the watch. A question without a run has no chat, so the page gives it no link.
+// The chat of the watch. The page gives a question a link only when the list of runs has its run.
 function QuestionLink({ watchId }: { watchId: string }) {
   return <Link to={`/watches/${encodeURIComponent(watchId)}`}>Answer in the chat</Link>;
 }
@@ -232,7 +232,7 @@ function EventCard({ event }: { event: Event }) {
       </p>
       <p className="summary">{event.text}</p>
       <p className="run-links">
-        {/* A question without a run has no chat, so it gets no link. */}
+        {/* A question gets a link only when the list of runs has its run. */}
         {event.watchId && (
           <Link to={`/watches/${encodeURIComponent(event.watchId)}`}>
             {event.open ? "Answer in the chat" : "Open chat"}
@@ -268,7 +268,7 @@ export function toEvents(runs: Run[], questions: Question[], watches: Watch[]): 
     events.push({ ...base, key: `${w.id}-pr`, at: w.prOpenedAt, text: "Pull request opened.", prUrl: w.prUrl });
   }
   for (const q of questions) {
-    const base = { issue: q.issue, watchId: (q.runId && watchFor.get(q.runId)) || null, prUrl: null };
+    const base = { issue: q.issue, watchId: watchFor.get(q.runId) ?? null, prUrl: null };
     if (q.answer?.answeredBy === "agent") {
       events.push({ ...base, key: `${q.id}-decided`, at: q.answer.answeredAt, open: false, text: `Agent decided: ${q.question}` });
       continue;
