@@ -13,8 +13,8 @@ The primary checkout of the runner (`WATCHTOWER_REPO`) stays on `main`. `make wo
 fetches `origin`, but nothing moves the checkout. Scoping runs and the runs of a watch without
 an issue read it, so they read old code.
 
-[ADR 0007](0007-runner-implementation-sessions-commit-and-push.md) and
-[ADR 0009](0009-runner-handoff-sessions.md) say which runs push, and through which tools. A
+[ADR 0007](0007-runner-implementation-runs-commit-and-push.md) and
+[ADR 0009](0009-runner-handoff-runs.md) say which runs push, and through which tools. A
 run of the runner gets no token.
 
 The api of a compose stack runs `tsx watch` on a bind mount. New files restart it. The runner
@@ -82,6 +82,6 @@ Rejected:
 
 ## Related
 
-- ADRs: [0007](0007-runner-implementation-sessions-commit-and-push.md),
-  [0009](0009-runner-handoff-sessions.md), [0011](0011-chats-run-in-the-primary-checkout.md).
+- ADRs: [0007](0007-runner-implementation-runs-commit-and-push.md),
+  [0009](0009-runner-handoff-runs.md), [0011](0011-chats-run-in-the-primary-checkout.md).
 - Issues: WT-113, WT-228, WT-234, WT-120, WT-121, WT-32.
