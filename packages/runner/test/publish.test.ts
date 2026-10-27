@@ -541,7 +541,7 @@ describe("publish of a draft", () => {
     expect(state.draft.publishFailure).toBeNull();
   });
 
-  it("says only that the agent did not reply when a chat turn of a draft run with no question fails", async () => {
+  it("says that the draft waits for Scoping complete when a chat turn of a draft run with no question fails", async () => {
     const { fake, state, agent, publish } = setup();
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Split WT-13." })]);
     state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
@@ -555,7 +555,7 @@ describe("publish of a draft", () => {
 
   it("says that the run still waits for the answer when a chat turn of a draft run fails and the questions cannot be read", async () => {
     const { fake, state, agent, publish } = setup();
-    // The start of the turn reads the open questions of the run. The read after the failed turn fails.
+    // The resume reads the open questions of the run first. The read after the failed turn fails.
     let reads = 0;
     fake.questions.list.mockImplementation(async (params) => {
       if (params?.runId === "run1" && params.status === "open" && ++reads > 1) throw new Error("api down");
