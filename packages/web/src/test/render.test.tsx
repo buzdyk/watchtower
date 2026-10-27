@@ -35,12 +35,35 @@ describe("setupUser", () => {
     expect(input).toHaveValue("ab");
   });
 
+  it("sends no key whose delay ends after the signal aborts", async () => {
+    const input = box();
+    const controller = new AbortController();
+    input.addEventListener("input", () => {
+      if (input.value === "a") setTimeout(() => controller.abort(new Error("test timed out")), 5);
+    });
+    await expect(setupUser(controller.signal, { delay: 20 }).type(input, "abc")).rejects.toThrow("test timed out");
+    expect(input).toHaveValue("a");
+  });
+
   it("passes advanceTimers through, for fake timers", async () => {
     const advanceTimers = vi.fn();
     const input = box();
     await setupUser(new AbortController().signal, { advanceTimers }).type(input, "ab");
     expect(input).toHaveValue("ab");
     expect(advanceTimers).toHaveBeenCalledWith(0);
+  });
+
+  // The delay is 10 s and the test stops after 1 s, so only advanceTimers can end the delay in time.
+  it("ends a long delay with fake timers that advance", { timeout: 1000 }, async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const input = box();
+      const user = setupUser(new AbortController().signal, { delay: 10_000, advanceTimers: vi.advanceTimersByTime });
+      await user.type(input, "ab");
+      expect(input).toHaveValue("ab");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // The typecheck runs this test: a null delay skips advanceTimers, and with it the check of the signal.

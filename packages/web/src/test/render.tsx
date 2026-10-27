@@ -173,16 +173,21 @@ export function renderApp(client: WebClient, path = "/") {
 }
 
 // A user for one test. Vitest aborts the signal of a test at its timeout, but the body of the test goes on.
-// User-event calls advanceTimers before each key and each pointer action. Here advanceTimers throws when the
-// signal is aborted, so the late test sends no more events into the page of the next test.
+// User-event waits for the delay before each key and each pointer action, and sends the action when the wait
+// ends. The wait ends when its timer fires and its advanceTimers promise resolves. Here advanceTimers checks
+// the signal at the end of the delay, and rejects when the signal is aborted. Thus the late test sends no more
+// events into the page of the next test, also when the signal aborts during a delay.
+// The timer of the delay starts before options.advanceTimers, so fake timers that advance fire it.
 // User-event calls advanceTimers only when the delay is a number, so the options do not accept a null delay.
 type UserOptions = NonNullable<Parameters<typeof userEvent.setup>[0]>;
 export function setupUser(signal: AbortSignal, options: Omit<UserOptions, "delay"> & { delay?: number } = {}) {
   return userEvent.setup({
     ...options,
-    advanceTimers: (ms) => {
+    advanceTimers: async (ms) => {
+      const delay = new Promise((resolve) => globalThis.setTimeout(resolve, ms));
+      await options.advanceTimers?.(ms);
+      await delay;
       signal.throwIfAborted();
-      return options.advanceTimers?.(ms);
     },
   });
 }
