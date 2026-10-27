@@ -130,9 +130,8 @@ export function watchScopingPrompt(message: string): string {
 }
 
 // What a scoping prompt on an issue gets besides the issue. `children` are the sub-issues of the
-// issue, one level. `answers` and `open` are the answered and open questions of the issue that have
-// no run.
-export type ScopingContext = { children?: LinearIssue[]; answers?: Question[]; open?: Question[] };
+// issue, one level.
+export type ScopingContext = { children?: LinearIssue[] };
 
 export function issuePrompt(kind: RunKind, issue: LinearIssue, context: ScopingContext = {}): string {
   return kind === "implementation" ? implementationPrompt(issue) : scopingPrompt(issue, context);
@@ -158,7 +157,7 @@ const SPEC_TEMPLATE = [
 ];
 
 // One run scopes the whole epic (ADR 0008). Watch Tower holds the drafts until the publish.
-function scopingPrompt(issue: LinearIssue, { children = [], answers = [], open = [] }: ScopingContext): string {
+function scopingPrompt(issue: LinearIssue, { children = [] }: ScopingContext): string {
   const epic = children.length
     ? [
         "The epic is the parent issue and its sub-issues. Scope them as one. Put the shared contracts in the parent spec, and let the children point to them.",
@@ -174,8 +173,6 @@ function scopingPrompt(issue: LinearIssue, { children = [], answers = [], open =
     "Scope this epic and save its spec drafts in Watch Tower. Do not change the code.",
     "",
     ...epic,
-    ...answersSection(answers),
-    ...openSection(open),
     "Steps:",
     "1. Read the issues, AGENTS.md, the ADRs in docs/adrs/ and the code that the epic touches.",
     "2. Draft each spec in the sections of the template below. Keep each spec short: a reader sees the whole change in a minute.",
@@ -210,33 +207,6 @@ function implementationPrompt(issue: LinearIssue): string {
     "7. Call open_pr with a title and a short body: what changed, and how you tested it.",
     `   ${OPEN_FINDING_LINE}`,
   ].join("\n");
-}
-
-// The user answered these questions in Watch Tower. No run asked them, so no run got the answers.
-function answersSection(answers: Question[]): string[] {
-  if (!answers.length) return [];
-  const items = answers.map((q) => {
-    const lines = [`- Question: ${q.question}`, `  Chosen option: ${chosenOption(q)}`];
-    if (q.answer?.text) lines.push(`  Answer text: ${q.answer.text}`);
-    return lines.join("\n");
-  });
-  return ["Answered questions on this issue. Use the answers. Do not ask these questions again.", "", ...items, ""];
-}
-
-// A later answer makes no wakeup, so a question that changes the build stops the spec.
-function openSection(open: Question[]): string[] {
-  if (!open.length) return [];
-  const items = open.map((q) =>
-    [`- Question: ${q.question}`, ...q.options.map((o) => `  Option ${o.key}: ${o.label}`)].join("\n"),
-  );
-  return [
-    "Open questions on this issue. The user has not answered these questions yet. Do not decide them. Do not ask these questions again.",
-    "If an open question is a narrow pick that does not change what gets built, put it under Open in the spec.",
-    "If an open question changes what gets built, do not decide it in the draft. End the run, and name the open questions that stop the spec.",
-    "",
-    ...items,
-    "",
-  ];
 }
 
 function childHeader(issue: LinearIssue): string[] {
