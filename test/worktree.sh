@@ -332,9 +332,13 @@ case "\$1" in
 esac
 # git -C <worktree> merge: GIT_STUB_MERGE=dirty changes a tracked file and fails with a message
 # on two lines, as an I/O error in the middle of the checkout. GIT_STUB_MERGE=silent fails with
-# no message. GIT_STUB_FAIL=reset makes git -C <worktree> reset fail.
+# no message. GIT_STUB_MERGE=write writes the files of GIT_STUB_WRITE (paths in the worktree)
+# and fails with a message. GIT_STUB_FAIL=reset makes git -C <worktree> reset fail.
 if [ "\$1" = -C ]; then
   case "\$3 \${GIT_STUB_MERGE:-}" in
+    "merge write")
+      for f in \${GIT_STUB_WRITE:-}; do mkdir -p "\$2/\$(dirname "\$f")" && echo stub >"\$2/\$f"; done
+      echo 'error: unable to write file' >&2; exit 1 ;;
     "merge dirty") echo changed >>"\$2/.gitignore"; printf 'error: unable to write file\\n  x.txt\\n' >&2; exit 1 ;;
     "merge silent") exit 1 ;;
   esac
@@ -423,6 +427,34 @@ else
     '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of ff-partial to origin/ff-partial failed ("*"d/new.txt"* ]] && [ "$(git -C "$wp" rev-parse HEAD)" = "$partial_tip" ] && [ -z "$(git -C "$wp" status --porcelain)" ] && [ ! -e "$wp/a.txt" ] && [ ! -e "$wp/e" ] && [ ! -e "$wp/sub" ] && [ -d "$wp/d" ] && [ ! -e "$wp/k/x.txt" ] && [ -d "$wp/k" ]'
   chmod u+w "$wp/d"
 fi
+# A merge that fails in the middle, with the wrapper, for each user: origin adds w.txt, n/m/x.txt,
+# n/y.txt and z.txt. The wrapper writes w.txt and n/m/x.txt. The script removes them and the
+# directories n/m and n.
+git -C "$repo" branch ff-write main
+git -C "$repo" push -q origin ff-write 2>/dev/null
+git -C "$tmp/up" fetch -q origin
+git -C "$tmp/up" checkout -q -B ff-write origin/ff-write
+mkdir -p "$tmp/up/n/m"
+echo w >"$tmp/up/w.txt"; echo x >"$tmp/up/n/m/x.txt"; echo y >"$tmp/up/n/y.txt"; echo z >"$tmp/up/z.txt"
+git -C "$tmp/up" add w.txt n z.txt
+git -C "$tmp/up" commit -qm "ff-write on origin"
+git -C "$tmp/up" push -q origin ff-write 2>/dev/null
+write_tip=$(git -C "$repo" rev-parse ff-write)
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_MERGE=write GIT_STUB_WRITE="w.txt n/m/x.txt" mw NAME=ff-write 2>&1); rc=$?
+ww="$repo/.worktrees/ff-write"
+check "a fast-forward that fails in the middle, with the wrapper: exit 0, a warning, the local tip, no untracked file of origin, no new directory" \
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of ff-write to origin/ff-write failed (error: unable to write file); the worktree uses the local branch."* ]] && [ "$(git -C "$ww" rev-parse HEAD)" = "$write_tip" ] && [ -z "$(git -C "$ww" status --porcelain)" ] && [ ! -e "$ww/w.txt" ] && [ ! -e "$ww/n" ]'
+# The removal of a file of origin fails: the run fails, the undo removes the worktree, and the
+# local branch stays. An rm wrapper fails for a path that ends with /$RM_STUB_FAIL.
+mkdir -p "$tmp/rmbin"
+printf '#!/bin/sh\nfor a; do case "$a" in */"$RM_STUB_FAIL") exit 1 ;; esac; done\nexec %s "$@"\n' "$(command -v rm)" >"$tmp/rmbin/rm"
+chmod +x "$tmp/rmbin/rm"
+behind_branch ff-norm
+norm_tip=$(git -C "$repo" rev-parse ff-norm)
+out=$(PATH="$tmp/rmbin:$tmp/gitbin:$PATH" RM_STUB_FAIL=ff-norm.txt GIT_STUB_MERGE=write GIT_STUB_WRITE=ff-norm.txt mw NAME=ff-norm 2>&1); rc=$?
+check "a failed fast-forward and a failed removal: exit 1, a message, no worktree, the local branch stays" \
+  '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: the fast-forward of ff-norm to origin/ff-norm failed (error: unable to write file), and the removal of ff-norm.txt from .worktrees/ff-norm failed."* ]] && [[ $out != *WORKTREE=* ]] && [[ $out != *"WARN: the fast-forward"* ]] && [ ! -e "$repo/.worktrees/ff-norm" ] && [ "$(git -C "$repo" rev-parse ff-norm)" = "$norm_tip" ]'
+git -C "$repo" worktree prune
 # A fast-forward that succeeds and has output from git: a post-merge hook prints a marker. The
 # script shows the output, with no warning.
 behind_branch ff-hook
