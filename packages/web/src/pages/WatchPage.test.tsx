@@ -1910,7 +1910,7 @@ describe("watch header", () => {
     const doneAt = "2026-10-21T12:00:00.000Z";
     renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(run({ status: "done" })), ...base, doneAt }) }), "/watches/w1");
     await screen.findByRole("log", { name: "Chat" });
-    await waitFor(() => expect(headerDone()).toHaveTextContent(`done${formatDate(doneAt)}`));
+    await waitFor(() => expect(headerDone()).toHaveTextContent(`Watch done ${formatDate(doneAt)}`));
     expect(within(headerDone() as HTMLElement).getByText(formatDate(doneAt))).toHaveAttribute("dateTime", doneAt);
     await openRuns();
     expect(headerDone()).toBeVisible();
@@ -3138,7 +3138,7 @@ describe("the disk hold on the watch page", () => {
       disk,
       getWatch: async () => ({ ...withRuns(run({ status: "done" })), doneAt: "2026-10-20T12:00:00.000Z" }),
     });
-    await screen.findByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""));
+    await screen.findAllByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""));
     await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
     expect(disk).not.toHaveBeenCalled();
     expect(hold()).toBeNull();

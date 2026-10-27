@@ -246,7 +246,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   const doneAt = state.data?.watch.doneAt ?? null;
   const doneLine = doneAt && (
     <p className="card-meta">
-      <span className="badge badge-done">done</span>
+      Watch <span className="badge badge-done">done</span>{" "}
       <time dateTime={doneAt}>{formatDate(doneAt)}</time>
     </p>
   );
