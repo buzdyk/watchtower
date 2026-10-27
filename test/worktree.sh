@@ -395,9 +395,10 @@ check "a failed fast-forward and a failed reset, origin adds no file: exit 1, no
   '[ $rc -ne 0 ] && [[ $out == *"and the reset of"* ]] && [ ! -e "$repo/.worktrees/ff-noreset-modify" ] && [ "$(git -C "$repo" rev-parse ff-noreset-modify)" = "$nrm_tip" ]'
 git -C "$repo" worktree prune
 # A real merge that fails in the middle of the checkout: origin adds a.txt, d/new.txt,
-# e/f/x.txt and the submodule sub, and a post-checkout hook makes the directory d read-only. git
-# writes a.txt, e/f/x.txt and the empty directory sub, but cannot write d/new.txt. The script
-# removes them and the directories e/f and e that the merge made, and keeps d. No file of the origin commit stays as an untracked
+# e/f/x.txt, k/x.txt and the submodule sub. A post-checkout hook makes the empty directory k,
+# and makes the directory d read-only. git writes a.txt, e/f/x.txt, k/x.txt and the empty
+# directory sub, but cannot write d/new.txt. The script removes them and the directories e/f and
+# e that the merge made. It keeps d and k. No file of the origin commit stays as an untracked
 # file. chmod has no effect for root, so root skips the check.
 if [ "$(id -u)" -eq 0 ]; then
   echo "skip a fast-forward that fails in the middle with real git: root ignores chmod"
@@ -406,20 +407,20 @@ else
   git -C "$repo" push -q origin ff-partial 2>/dev/null
   git -C "$tmp/up" fetch -q origin
   git -C "$tmp/up" checkout -q -B ff-partial origin/ff-partial
-  mkdir -p "$tmp/up/d" "$tmp/up/e/f"
-  echo a >"$tmp/up/a.txt"; echo new >"$tmp/up/d/new.txt"; echo x >"$tmp/up/e/f/x.txt"
-  git -C "$tmp/up" add a.txt d/new.txt e/f/x.txt
+  mkdir -p "$tmp/up/d" "$tmp/up/e/f" "$tmp/up/k"
+  echo a >"$tmp/up/a.txt"; echo new >"$tmp/up/d/new.txt"; echo x >"$tmp/up/e/f/x.txt"; echo x >"$tmp/up/k/x.txt"
+  git -C "$tmp/up" add a.txt d/new.txt e/f/x.txt k/x.txt
   git -C "$tmp/up" update-index --add --cacheinfo "160000,$(git -C "$repo" rev-parse main),sub"
   git -C "$tmp/up" commit -qm "ff-partial on origin"
   git -C "$tmp/up" push -q origin ff-partial 2>/dev/null
   partial_tip=$(git -C "$repo" rev-parse ff-partial)
   mkdir -p "$tmp/hooks-ro"
-  printf '#!/bin/sh\nmkdir -p d && chmod a-w d\n' >"$tmp/hooks-ro/post-checkout"
+  printf '#!/bin/sh\nmkdir -p d k && chmod a-w d\n' >"$tmp/hooks-ro/post-checkout"
   chmod +x "$tmp/hooks-ro/post-checkout"
   out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$tmp/hooks-ro" mw NAME=ff-partial 2>&1); rc=$?
   wp="$repo/.worktrees/ff-partial"
-  check "a real fast-forward that fails in the middle: exit 0, a warning, the local tip, no untracked file of origin" \
-    '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of ff-partial to origin/ff-partial failed ("*"d/new.txt"* ]] && [ "$(git -C "$wp" rev-parse HEAD)" = "$partial_tip" ] && [ -z "$(git -C "$wp" status --porcelain)" ] && [ ! -e "$wp/a.txt" ] && [ ! -e "$wp/e" ] && [ ! -e "$wp/sub" ] && [ -d "$wp/d" ]'
+  check "a real fast-forward that fails in the middle: exit 0, a warning, the local tip, no untracked file of origin, the directories of the hook stay" \
+    '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of ff-partial to origin/ff-partial failed ("*"d/new.txt"* ]] && [ "$(git -C "$wp" rev-parse HEAD)" = "$partial_tip" ] && [ -z "$(git -C "$wp" status --porcelain)" ] && [ ! -e "$wp/a.txt" ] && [ ! -e "$wp/e" ] && [ ! -e "$wp/sub" ] && [ -d "$wp/d" ] && [ ! -e "$wp/k/x.txt" ] && [ -d "$wp/k" ]'
   chmod u+w "$wp/d"
 fi
 # A fast-forward that succeeds and has output from git: a post-merge hook prints a marker. The

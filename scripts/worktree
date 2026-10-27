@@ -137,15 +137,11 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
     if [[ "$local_tip" == "$remote_tip" ]] || git merge-base --is-ancestor "$remote_tip" "$local_tip"; then
       :
     elif git merge-base --is-ancestor "$local_tip" "$remote_tip"; then
-      # git can refuse the fast-forward, e.g. for an untracked file in the way, a signature
-      # check or a hook. A merge can also fail in the middle of the checkout. Then it can leave
-      # tracked files changed, and new files of the origin commits on disk. The reset puts the
-      # tracked files back on the local tip, a valid start. The reset does not remove the new
-      # files: the local index does not track them, and a `git add -A` in a run commits them.
-      # So the script removes each file that the origin commits add and that was not on disk
-      # before the merge. It keeps the other untracked files. The runner log keeps only the
-      # WARN: lines, so git's reason goes into the WARN line, on one line.
-      # --no-renames: else a renamed file is an R entry, not an A entry.
+      # git can refuse the fast-forward (an untracked file in the way, a hook), or fail in the
+      # middle of the checkout. The reset puts the tracked files back on the local tip. The new
+      # files of origin stay untracked, and a `git add -A` in a run commits them. So the script
+      # removes the ones that were not on disk before the merge. The runner log keeps only the
+      # WARN: lines, so git's reason goes into the WARN line. --no-renames: a rename is not A.
       mapfile -d '' -t origin_added < <(git diff --no-renames --name-only -z --diff-filter=A "$local_tip" "$remote_tip")
       wait $! || fail "git diff of $local_tip and $remote_tip failed."
       # The added paths and their directories that are on disk before the merge.
