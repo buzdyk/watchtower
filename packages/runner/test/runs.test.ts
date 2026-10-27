@@ -1190,6 +1190,14 @@ describe("handoff runs", () => {
     expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__update_pr");
   });
 
+  it("resume a handoff run on a stacked PR, whose base is not main", async () => {
+    const { runner, calls, github } = resumeHandoff({});
+    github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11" });
+    await runner.poll();
+    await runner.idle();
+    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__update_pr");
+  });
+
   it("give a watch with no PR the open PR of the branch on a resume of a handoff run, and work on it", async () => {
     const { fake, runner, calls } = resumeHandoff({});
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: null }));
