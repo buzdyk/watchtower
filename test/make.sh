@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 # below set it only where they test it. pnpm test runs this file with the marker.
 unset WATCHTOWER_RUN
 tmp=$(mktemp -d)
-mkdir -p "$tmp/docker/ps" && : > "$tmp/docker/networks"
+mkdir -p "$tmp/docker/ps" "$tmp/docker/created" && : > "$tmp/docker/networks"
 fails=0
 port=$((20000 + RANDOM % 20000))
 
@@ -187,7 +187,7 @@ check "runner with the run marker does not stop the runner of the checkout" '[ $
 m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
 d() { m ENV_FILE="$tmp/env" WORKTREE=1 "$@"; }
 ds="$tmp/docker"
-reset() { : > "$ds/calls"; rm -f "$ds/rm-fails" "$ds"/ps/*; printf '%s\n' "$@" > "$ds/networks"; }
+reset() { : > "$ds/calls"; rm -f "$ds/rm-fails" "$ds"/ps/* "$ds"/created/*; printf '%s\n' "$@" > "$ds/networks"; }
 reset watchtower-wt-1_default watchtower-wt-2_default watchtower-wt-3_default other_default bridge
 echo c-stopped > "$ds/ps/watchtower-wt-2_default"
 echo c-running > "$ds/ps/watchtower-wt-3_default"
@@ -197,12 +197,20 @@ check "up keeps a watchtower network with a stopped container" 'grep -qx watchto
 check "up keeps a watchtower network with a running container" 'grep -qx watchtower-wt-3_default "$ds/networks" && [[ $out != *"removed watchtower-wt-3_default"* ]]'
 check "up does not touch a network that does not start with watchtower" 'grep -qx other_default "$ds/networks" && grep -qx bridge "$ds/networks" && ! grep -E "(other_default|bridge)" "$ds/calls"'
 check "up checks stopped containers too" 'grep -qx "docker ps -aq --filter network=watchtower-wt-2_default" "$ds/calls"'
+check "up checks the age of a network with no container" 'grep -qx "docker network inspect -f {{.Created.Unix}} watchtower-wt-1_default" "$ds/calls"'
 check "up prunes before compose up" '[ "$(grep -n "network rm" "$ds/calls" | cut -d: -f1)" -lt "$(grep -n "compose -p wt-test up -d" "$ds/calls" | cut -d: -f1)" ]'
 
 reset watchtower-wt-1_default watchtower-wt-4_default
 echo watchtower-wt-1_default > "$ds/rm-fails"
 out=$(d up 2>&1); rc=$?
 check "up warns when a network removal fails and goes on" '[ $rc -eq 0 ] && [[ $out == *"warning, could not remove watchtower-wt-1_default"* ]] && [[ $out == *"networks: removed watchtower-wt-4_default"* ]] && grep -q "compose -p wt-test up -d" "$ds/calls"'
+
+reset watchtower-wt-5_default watchtower-wt-6_default
+date +%s > "$ds/created/watchtower-wt-5_default"
+echo $(( $(date +%s) - 300 )) > "$ds/created/watchtower-wt-6_default"
+out=$(d up 2>&1); rc=$?
+check "up keeps a watchtower network with no container that is younger than 5 minutes" '[ $rc -eq 0 ] && grep -qx watchtower-wt-5_default "$ds/networks" && [[ $out != *"removed watchtower-wt-5_default"* ]]'
+check "up removes a watchtower network with no container that is 5 minutes old" '! grep -qx watchtower-wt-6_default "$ds/networks" && [[ $out == *"networks: removed watchtower-wt-6_default"* ]]'
 
 reset; rm -f "$ds/networks"
 out=$(d up 2>&1); rc=$?
@@ -212,7 +220,7 @@ m runner >/dev/null
 old=$(cat "$tmp/runner.pid")
 reset watchtower-wt-test_default
 out=$(d down 2>&1); rc=$?
-check "down stops the runner, then runs compose down for the project" '[ $rc -eq 0 ] && ! alive "$old" && [ "$(cat "$ds/calls")" = "docker compose -p wt-test down" ]'
+check "down stops the runner, then runs compose down -v for the project" '[ $rc -eq 0 ] && ! alive "$old" && [ "$(cat "$ds/calls")" = "docker compose -p wt-test down -v" ]'
 check "down does not stop the services only" '[[ $out != *" stop "* ]]'
 check "down leaves the data dir" '[ -d "$tmp" ] && [ -e "$tmp/runner.log" ]'
 reset
