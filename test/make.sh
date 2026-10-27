@@ -187,7 +187,7 @@ check "runner with the run marker does not stop the runner of the checkout" '[ $
 m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
 d() { m ENV_FILE="$tmp/env" WORKTREE=1 "$@"; }
 ds="$tmp/docker"
-reset() { : > "$ds/calls"; rm -f "$ds/rm-fails" "$ds"/ps/* "$ds"/created/*; printf '%s\n' "$@" > "$ds/networks"; }
+reset() { : > "$ds/calls"; rm -f "$ds/rm-fails" "$ds/inspect-fails" "$ds"/ps/* "$ds"/created/*; printf '%s\n' "$@" > "$ds/networks"; }
 reset watchtower-wt-1_default watchtower-wt-2_default watchtower-wt-3_default other_default bridge
 echo c-stopped > "$ds/ps/watchtower-wt-2_default"
 echo c-running > "$ds/ps/watchtower-wt-3_default"
@@ -211,6 +211,13 @@ echo $(( $(date +%s) - 300 )) > "$ds/created/watchtower-wt-6_default"
 out=$(d up 2>&1); rc=$?
 check "up keeps a watchtower network with no container that is younger than 5 minutes" '[ $rc -eq 0 ] && grep -qx watchtower-wt-5_default "$ds/networks" && [[ $out != *"removed watchtower-wt-5_default"* ]]'
 check "up removes a watchtower network with no container that is 5 minutes old" '! grep -qx watchtower-wt-6_default "$ds/networks" && [[ $out == *"networks: removed watchtower-wt-6_default"* ]]'
+
+reset watchtower-wt-7_default watchtower-wt-8_default watchtower-wt-9_default
+echo watchtower-wt-7_default > "$ds/inspect-fails"
+echo x > "$ds/created/watchtower-wt-8_default"
+out=$(d up 2>&1); rc=$?
+check "up keeps a watchtower network when the age check fails and goes on" '[ $rc -eq 0 ] && grep -qx watchtower-wt-7_default "$ds/networks" && [[ $out == *"kept watchtower-wt-7_default, the age check failed"* ]] && [[ $out == *"networks: removed watchtower-wt-9_default"* ]]'
+check "up keeps a watchtower network with an age that is not a number and runs compose up" 'grep -qx watchtower-wt-8_default "$ds/networks" && [[ $out == *"kept watchtower-wt-8_default, the age check failed"* ]] && grep -q "compose -p wt-test up -d" "$ds/calls"'
 
 reset; rm -f "$ds/networks"
 out=$(d up 2>&1); rc=$?

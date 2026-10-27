@@ -67,8 +67,8 @@ export WATCHTOWER_API_URL WATCHTOWER_TOKEN
 ## The prune removes each watchtower-* network with no container, running or stopped. Each network
 ## holds a subnet of the Docker address pools: leftover networks use up the pools, and compose up
 ## fails. A stopped container needs its network to start again, so its network stays. A network
-## younger than 5 minutes stays too: it can belong to the compose up of another worktree that has
-## not yet made its containers.
+## younger than NET_GRACE seconds (default 300) stays too: it can belong to the compose up of
+## another worktree that has not yet made its containers.
 up:
 	@$(stop_runner)
 	@$(prune_networks)
@@ -147,8 +147,9 @@ echo "runner: $$(cat $(PID)), log in $(LOG)"
 endef
 
 # Remove each network whose name starts with watchtower, that no container uses, running or
-# stopped, and that is NET_GRACE seconds old or older. A failure warns and the prune goes on: compose up runs after it in all cases. When Docker
-# is not reachable, compose up fails after the warning, as it does without the prune.
+# stopped, and that is NET_GRACE seconds old or older. A failure warns and the prune goes on:
+# compose up runs after it in all cases. When Docker is not reachable, compose up fails after
+# the warning, as it does without the prune.
 define prune_networks
 if ! nets=$$($(DOCKER) network ls --format '{{.Name}}' 2>/dev/null); then \
 	echo "networks: not pruned, docker is not reachable" >&2; \
@@ -162,6 +163,7 @@ for net in $$nets; do \
 	if ! created=$$($(DOCKER) network inspect -f '{{.Created.Unix}}' "$$net" 2>/dev/null); then \
 		echo "networks: kept $$net, the age check failed" >&2; continue; \
 	fi; \
+	case "$$created" in ''|*[!0-9]*) echo "networks: kept $$net, the age check failed" >&2; continue ;; esac; \
 	[ $$(( $$(date +%s) - created )) -ge $(NET_GRACE) ] || continue; \
 	if $(DOCKER) network rm "$$net" >/dev/null 2>&1; then echo "networks: removed $$net"; \
 	else echo "networks: warning, could not remove $$net" >&2; fi; \

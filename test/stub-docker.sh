@@ -3,7 +3,8 @@
 #   networks    the network names, one for each line. Without the file, docker is not reachable.
 #   ps/<name>   the container ids on the network <name>.
 #   rm-fails    the network names that network rm does not remove.
-#   created/<name>  the creation time of the network <name>, in Unix seconds. Without it, 0.
+#   created/<name> the creation time of the network <name>, in Unix seconds. Without it, 0.
+#   inspect-fails  the network names that network inspect fails on.
 # It writes each call to the calls file of the state dir.
 dir=$1; shift
 echo "docker $*" >> "$dir/calls"
@@ -15,7 +16,8 @@ case "$1 $2" in
     net=${4#network=}; cat "$dir/ps/$net" 2>/dev/null || true ;;
   "network inspect")
     [ -e "$dir/networks" ] || unreachable
-    net=$5; grep -qx "$net" "$dir/networks" || { echo "error: no such network: $net" >&2; exit 1; }
+    net=$5; grep -qx "$net" "$dir/inspect-fails" 2>/dev/null && { echo "error: inspect failed" >&2; exit 1; }
+    grep -qx "$net" "$dir/networks" || { echo "error: no such network: $net" >&2; exit 1; }
     cat "$dir/created/$net" 2>/dev/null || echo 0 ;;
   "network rm")
     if grep -qx "$3" "$dir/rm-fails" 2>/dev/null; then echo "error: network $3 is in use" >&2; exit 1; fi
