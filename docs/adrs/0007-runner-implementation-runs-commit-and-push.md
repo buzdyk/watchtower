@@ -1,6 +1,6 @@
 # 0007. Runner implementation runs commit and push
 
-[ADR 0009](0009-runner-handoff-sessions.md) adds runner tools that push the PR branch, change the PR and write the proof to Linear, for handoff runs.
+[ADR 0009](0009-runner-handoff-runs.md) adds runner tools that push the PR branch, change the PR and write the proof to Linear, for handoff runs.
 
 [ADR 0011](0011-chats-run-in-the-primary-checkout.md) runs chat sessions without the push gate: a chat commits and pushes `main` when the person asks.
 

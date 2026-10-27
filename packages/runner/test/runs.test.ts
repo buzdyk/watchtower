@@ -2166,6 +2166,127 @@ describe("the primary checkout", () => {
     await runner.updateCheckout(true);
     expect(checkout.update).not.toHaveBeenCalled();
   });
+
+  // The fetch of a merge run waits in the queue of the fetches behind a fetch of the checkout (WT-356). The
+  // checkout fetch ends with a result or with an error: the merge run fetches after it in both cases.
+  describe.each([
+    { end: "ends", fail: false },
+    { end: "fails", fail: true },
+  ])("a merge run while a fetch of the checkout runs and then $end", ({ fail }) => {
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+    const mergeRun = run({ id: "r2", kind: "merge" });
+
+    const error = "git fetch failed: cannot lock ref";
+    const failure = `checkout: Error: ${error}`;
+
+    // A checkout fetch that settles only when the test lets it go. It records its end before the error.
+    function held() {
+      const gate = deferred();
+      const checkoutFetch = {
+        release: gate.resolve,
+        ended: false,
+        settle: async () => {
+          await gate.promise;
+          checkoutFetch.ended = true;
+          if (fail) throw new Error(error);
+        },
+      };
+      return checkoutFetch;
+    }
+
+    // Each fetch of the merge run records if the checkout fetch has ended at its start.
+    function recordFetches(s: ReturnType<typeof setup>, checkoutFetch: ReturnType<typeof held>) {
+      const endedAtFetch: boolean[] = [];
+      s.github.fetch.mockImplementation(async () => {
+        endedAtFetch.push(checkoutFetch.ended);
+      });
+      return endedAtFetch;
+    }
+
+    // The merge run asks for the open PR just before its fetch. After settled(), a fetch that does not wait in the
+    // queue has started.
+    async function expectNoFetch(s: ReturnType<typeof setup>, agents: number) {
+      await vi.waitFor(() => expect(s.github.findOpenPr).toHaveBeenCalled());
+      await settled();
+      expect(s.github.fetch).not.toHaveBeenCalled();
+      expect(s.calls).toHaveLength(agents);
+    }
+
+    it("fetches in its worktree and starts its agent only after an update of the checkout settles", async () => {
+      const checkoutFetch = held();
+      const checkout = fakeCheckout(async () => {
+        await checkoutFetch.settle();
+        return { status: "current", commit: "3333333cccc" };
+      });
+      const log = vi.fn();
+      const s = setup({ queue: [mergeRun], found: issue({ status: "In Review" }), checkout, log });
+      s.fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+      const endedAtFetch = recordFetches(s, checkoutFetch);
+      const update = s.runner.updateCheckout(true);
+      await s.runner.claim();
+      await expectNoFetch(s, 0);
+      checkoutFetch.release();
+      await update;
+      await s.runner.idle();
+      expect(checkout.update).toHaveBeenCalledTimes(1);
+      expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo/.worktrees/wt-12" }]]);
+      expect(endedAtFetch).toEqual([true]);
+      expect(log.mock.calls.filter(([m]) => m === failure)).toHaveLength(fail ? 1 : 0);
+      expect(s.calls).toHaveLength(1);
+      expect(s.calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
+    });
+
+    it("fetches in its worktree and starts its agent only after a check of the checkout during a turn settles", async () => {
+      const checkoutFetch = held();
+      const checkout = fakeCheckout();
+      checkout.check.mockImplementation(async (reason) => {
+        await checkoutFetch.settle();
+        return { status: "skipped", reason, commit: "3333333cccc", behind: 2 };
+      });
+      const gate = deferred();
+      const started = deferred();
+      const log = vi.fn();
+      const s = setup({
+        found: scoping,
+        checkout,
+        log,
+        maxRuns: 2,
+        queue: [run({ id: "r1", issue: "WT-1" })],
+        script: async function* ({ options }) {
+          yield init("sdk-1");
+          // Only the scoping run holds its turn in the checkout.
+          if (options.cwd === "/repo") {
+            started.resolve();
+            await gate.promise;
+          }
+          yield result();
+        },
+      });
+      s.fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+      const endedAtFetch = recordFetches(s, checkoutFetch);
+      // A failed assertion must not leave the turn or the checkout fetch open.
+      try {
+        await s.runner.claim();
+        await started.promise;
+        // The turn runs in the checkout: the update of the checkout is a check.
+        await s.runner.updateCheckout(true);
+        expect(checkout.check).toHaveBeenCalledTimes(1);
+        s.fake.runs.claim.mockResolvedValueOnce(mergeRun);
+        await s.runner.claim();
+        await expectNoFetch(s, 1);
+        checkoutFetch.release();
+        await vi.waitFor(() => expect(s.calls).toHaveLength(2));
+        expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo/.worktrees/wt-12" }]]);
+        expect(endedAtFetch).toEqual([true]);
+        expect(log.mock.calls.filter(([m]) => m === failure)).toHaveLength(fail ? 1 : 0);
+        expect(s.calls[1]!.options.cwd).toBe("/repo/.worktrees/wt-12");
+      } finally {
+        checkoutFetch.release();
+        gate.resolve();
+        await s.runner.stop();
+      }
+    });
+  });
 });
 
 describe("scoping runs", () => {
@@ -2241,17 +2362,13 @@ describe("scoping runs", () => {
     for (const heading of ["## What", "## Contract", "## Scope", "## Done when", "## Open"]) expect(prompt).toContain(heading);
   });
 
-  // Each question has a run, and its answer goes to the chat of that run (WT-257).
-  it("get no questions of the issue in the prompt", async () => {
-    const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }) });
-    fake.questions.list.mockResolvedValue([question({ question: "Asked by a run?" })]);
+  it("list no questions of the issue to build the scoping prompt", async () => {
+    const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run()] });
     await runner.claim();
     await runner.idle();
     expect(fake.questions.list).not.toHaveBeenCalled();
-    const prompt = calls[0]!.prompt;
-    expect(prompt).not.toContain("Answered questions on this issue");
-    expect(prompt).not.toContain("Open questions on this issue");
-    expect(prompt).not.toContain("Asked by a run?");
+    expect(calls[0]!.prompt).not.toContain("Answered questions on this issue");
+    expect(calls[0]!.prompt).not.toContain("Open questions on this issue");
   });
 
   it("get ask_question and record_decision", async () => {

@@ -562,8 +562,8 @@ describe("migrations", () => {
     expect(client.prepare("SELECT id, run_id, status FROM questions ORDER BY id").all()).toEqual([
       { id: "q1", run_id: "run1", status: "open" },
       { id: "q2", run_id: "run2", status: "answered" },
-      // q3 had no session, and the session of q4 was dropped. The merge kept them without a run, and a
-      // later migration drops each question without a run.
+      // q3 had no session, and the session of q4 was dropped. The questions_run_required migration drops
+      // a question without a run.
       { id: "q5", run_id: "s3", status: "answered" },
     ]);
     expect(client.prepare("SELECT id, watch_id, author, run_id, text, created_at FROM messages ORDER BY id").all()).toEqual(messagesBefore);
@@ -581,8 +581,8 @@ describe("migrations", () => {
     expect(client.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(logged).toEqual([
       "migration: Session s4 (WT-9, review, done) has no run and no watch. It is dropped, with 1 wakeups, 1 reviews, 1 findings, 1 finding answers, 1 drafts and 1 draft docs. Its questions stay, without a run.",
-      "migration: Question q3 (WT-1, open) has no run. It is dropped. Question: Which store?",
-      "migration: Question q4 (WT-9, open) has no run. It is dropped. Question: Which store?",
+      "migration: Question q3 (WT-1, open) has no run. It is dropped.",
+      "migration: Question q4 (WT-9, open) has no run. It is dropped.",
     ]);
     // An active run blocks a second active run of its issue, and a waiting run is active.
     expect(() =>
@@ -747,60 +747,6 @@ describe("migrations", () => {
     ]);
   });
 
-  it("drop each question without a run and log it with its answer, and keep the questions of a run", () => {
-    const client = new Database(":memory:");
-    client.pragma("foreign_keys = ON");
-    const before = migrationsUpTo("20261026120548_issue_blockers");
-    dirs.push(before);
-    migrate(client, before);
-    const at = "2026-01-01T00:00:00.000Z";
-    const later = "2026-01-02T00:00:00.000Z";
-    client.prepare(`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ?)`).run(at);
-    client
-      .prepare(
-        `INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at)
-         VALUES ('run1', 'w1', 'WT-1', 'scoping', '', 'waiting', ?, ?)`,
-      )
-      .run(at, at);
-    const addQuestion = client.prepare(
-      `INSERT INTO questions (id, run_id, issue, question, options, recommendation, context, status,
-         answer_option_key, answer_text, answered_by, answered_at, adr, tool_call_id, created_at)
-       VALUES (?, ?, ?, ?, '[{"key":"a","label":"A"},{"key":"b","label":"B"}]', 'a', 'Why.', ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    addQuestion.run("q1", "run1", "WT-1", "Which store?", "open", null, null, null, null, null, "call-1", at);
-    addQuestion.run("q2", "run1", "WT-1", "Which port?", "answered", "b", "8100", "user", later, "https://github.com/o/r/pull/1", null, at);
-    addQuestion.run("q3", null, "WT-2", "Who owns the sync?", "open", null, null, null, null, null, null, at);
-    addQuestion.run("q4", null, "WT-3", "Which queue?", "answered", "a", "Use SQS.", "user", later, null, null, later);
-    addQuestion.run("q5", null, "WT-3", "Which region?", "answered", null, "Any.", "user", later, null, null, later);
-    const kept = client.prepare("SELECT * FROM questions WHERE run_id IS NOT NULL ORDER BY id").all();
-
-    const logged: string[] = [];
-    migrate(client, migrationsFolder, (line) => logged.push(line));
-
-    expect(client.prepare("SELECT * FROM questions ORDER BY id").all()).toEqual(kept);
-    expect(logged).toEqual([
-      "migration: Question q3 (WT-2, open) has no run. It is dropped. Question: Who owns the sync?",
-      "migration: Question q4 (WT-3, answered) has no run. It is dropped. Question: Which queue? Answer: a, Use SQS.",
-      "migration: Question q5 (WT-3, answered) has no run. It is dropped. Question: Which region? Answer: no option, Any.",
-    ]);
-    expect(tables(client)).not.toContain("__migration_log");
-    expect(tables(client)).not.toContain("__new_questions");
-    const indexes = client.prepare("SELECT name FROM pragma_index_list('questions')").all() as { name: string }[];
-    expect(indexes.map((i) => i.name).sort()).toEqual(
-      expect.arrayContaining(["questions_issue_idx", "questions_run_idx", "questions_status_idx", "questions_tool_call_idx"]),
-    );
-    expect(client.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
-    // The run is required.
-    expect(() =>
-      client
-        .prepare(
-          `INSERT INTO questions (id, run_id, issue, question, options, recommendation, context, status, created_at)
-           VALUES ('q6', NULL, 'WT-1', 'Which?', '[]', 'a', '', 'open', ?)`,
-        )
-        .run(at),
-    ).toThrow(/NOT NULL/);
-  });
-
   it("block a second active run of an issue that has an interrupted run", () => {
     const client = new Database(":memory:");
     client.pragma("foreign_keys = ON");
@@ -813,5 +759,72 @@ describe("migrations", () => {
     );
     addRun.run("run1", "w1", "interrupted", at, at);
     expect(() => addRun.run("run2", "w2", "running", at, at)).toThrow(/UNIQUE/);
+  });
+
+  it("keep each question that has a run, and the indexes of questions, when run_id becomes NOT NULL", () => {
+    const client = new Database(":memory:");
+    client.pragma("foreign_keys = ON");
+    const before = migrationsUpTo("20261026120548_issue_blockers");
+    dirs.push(before);
+    migrate(client, before);
+    const at = "2026-01-01T00:00:00.000Z";
+    client.prepare(`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ?)`).run(at);
+    client
+      .prepare(`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES ('run1', 'w1', 'WT-1', 'scoping', '', 'done', ?, ?)`)
+      .run(at, at);
+    const addQuestion = client.prepare(
+      `INSERT INTO questions (id, run_id, issue, question, options, recommendation, context, status, answer_option_key, answer_text, answered_by, answered_at, adr, tool_call_id, created_at)
+       VALUES (?, 'run1', 'WT-1', ?, '[{"key":"a","label":"A"},{"key":"b","label":"B"}]', 'a', 'Why', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    addQuestion.run("q1", "Which store?", "open", null, null, null, null, null, "call-1", at);
+    addQuestion.run("q2", "Which port?", "answered", "b", "Use 8100.", "agent", at, "https://github.com/buzdyk/watchtower/pull/1", null, at);
+    const rowsBefore = client.prepare("SELECT * FROM questions ORDER BY id").all();
+    const indexesBefore = client.prepare("SELECT name, \"unique\" FROM pragma_index_list('questions') ORDER BY name").all();
+
+    const logged: string[] = [];
+    migrate(client, migrationsFolder, (line) => logged.push(line));
+
+    expect(client.prepare("SELECT * FROM questions ORDER BY id").all()).toEqual(rowsBefore);
+    expect(client.prepare("SELECT name, \"unique\" FROM pragma_index_list('questions') ORDER BY name").all()).toEqual(indexesBefore);
+    expect(indexesBefore).toEqual(
+      expect.arrayContaining([
+        { name: "questions_tool_call_idx", unique: 1 },
+        { name: "questions_status_idx", unique: 0 },
+        { name: "questions_issue_idx", unique: 0 },
+        { name: "questions_run_idx", unique: 0 },
+      ]),
+    );
+    expect(client.prepare("SELECT \"notnull\" FROM pragma_table_info('questions') WHERE name = 'run_id'").pluck().get()).toBe(1);
+    expect(client.prepare("SELECT \"table\", \"from\", \"to\" FROM pragma_foreign_key_list('questions')").all()).toEqual([
+      { table: "runs", from: "run_id", to: "id" },
+    ]);
+    expect(logged).toEqual([]);
+  });
+
+  it("drop a question without a run, then refuse one, when run_id becomes NOT NULL", () => {
+    const client = new Database(":memory:");
+    client.pragma("foreign_keys = ON");
+    const before = migrationsUpTo("20261026120548_issue_blockers");
+    dirs.push(before);
+    migrate(client, before);
+    const at = "2026-01-01T00:00:00.000Z";
+    client.prepare(`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ?)`).run(at);
+    client
+      .prepare(`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES ('run1', 'w1', 'WT-1', 'scoping', '', 'done', ?, ?)`)
+      .run(at, at);
+    const addQuestion = client.prepare(
+      `INSERT INTO questions (id, run_id, issue, question, options, recommendation, context, status, created_at)
+       VALUES (?, ?, 'WT-1', 'Which store?', '[{"key":"a","label":"A"},{"key":"b","label":"B"}]', 'a', '', ?, ?)`,
+    );
+    addQuestion.run("q1", "run1", "open", at);
+    addQuestion.run("q2", null, "answered", at);
+
+    const logged: string[] = [];
+    migrate(client, migrationsFolder, (line) => logged.push(line));
+
+    expect(client.prepare("SELECT id, run_id FROM questions ORDER BY id").all()).toEqual([{ id: "q1", run_id: "run1" }]);
+    expect(logged).toEqual(["migration: Question q2 (WT-1, answered) has no run. It is dropped."]);
+    expect(tables(client)).not.toContain("__migration_log");
+    expect(() => addQuestion.run("q3", null, "open", at)).toThrow(/NOT NULL constraint failed: questions.run_id/);
   });
 });

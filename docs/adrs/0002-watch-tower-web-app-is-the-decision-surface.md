@@ -18,9 +18,9 @@ the asking agent back to work.
   rough issues.
 - Watch Tower does not pick up work on its own. Each new issue in Backlog, Scoping or Todo (see
   [ADR 0003](0003-workflow-statuses.md)) becomes a sighting in the inbox. The user decides on each
-  sighting: reply or dismiss.
-- A reply starts a watch on the issue with a scoping run. A reply needs a message. The message is
-  the first user message of the run. A dev run is a later decision on the watch.
+  sighting: scope, dev or dismiss.
+- Scope starts a watch on the issue with a scoping run. Dev starts a watch with a dev run, and only
+  for an issue in Todo. The message is optional. It is the first user message of the run.
 - A dismiss can have a message: the reason for the dismiss.
 - A dismiss changes only Watch Tower, not Linear. A dismissed issue does not come back as a
   sighting. The user can start a watch from its issue page.
@@ -28,14 +28,15 @@ the asking agent back to work.
 - Every decision the agent cannot settle on its own becomes a question with options and a
   recommendation, shown in the Watch Tower web app. The user answers there and the same run
   resumes.
-- Each run has a chat page. The page shows the agent's messages and its questions in one
-  timeline. The user answers a question in the chat, and the answered question stays in the
-  timeline.
+- Each watch has a chat on the watch page. The chat shows the agent's messages and the
+  questions of the watch's runs in one timeline. An answered question stays in the timeline.
+- Each new question has a run, so it has a chat. The api refuses a question without a run.
+- The user answers a question in the watch chat, and in no other place.
 - The inbox has three pages. Routing shows the open sightings. Questions shows each open
-  question with a link to the chat of its watch. Each question has a run, and so a watch. The
-  user answers it in that chat.
-  Events shows the events of all runs: questions, decisions, run status and PRs. Each event of a
-  run links to its run chat.
+  question with a link to the chat of its watch. Events shows the events of all runs: questions,
+  decisions, run status and PRs. Each event of a run links to the chat of its watch.
+- Inbox → Questions, the issue page and Events show a question with a link to the chat of its
+  watch, and no answer form.
 - The start page of the web app is a dashboard. It shows the number of open sightings and open
   questions, and links to each inbox page.
 - The agent writes the resulting spec into the Linear issue. Decisions at ground-rule level are
@@ -47,6 +48,6 @@ the asking agent back to work.
 ## Consequences
 
 - Watch Tower needs its own web app; a Linear-only setup is ruled out.
-- The user's attention goes to the inbox, the run chats and the decision log. The user decides
+- The user's attention goes to the inbox, the watch chats and the decision log. The user decides
   once on each new issue, as a sighting, and does not read the full queue.
 - Scoping agents need repo access. A run pauses for an answer and resumes after it, as the same run.

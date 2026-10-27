@@ -229,7 +229,7 @@ function EventCard({ event }: { event: Event }) {
       </p>
       <p className="summary">{event.text}</p>
       <p className="run-links">
-        {/* A question whose run is not loaded has no watch, so it gets no chat link. */}
+        {/* A question gets a link only when the list of runs has its run. */}
         {event.watchId && (
           <Link to={`/watches/${encodeURIComponent(event.watchId)}`}>
             {event.open ? "Answer in the chat" : "Open chat"}

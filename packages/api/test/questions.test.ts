@@ -77,6 +77,25 @@ describe("questions", () => {
     expect(body.issues).toEqual([{ path: "runId", message: expect.any(String) }]);
   });
 
+  it("is refused by the store without a run", async () => {
+    const { db } = setup();
+    const { options, ...input } = questionInput("unused");
+    expect(() =>
+      db
+        .insert(questions)
+        .values({
+          ...input,
+          id: "00000000-0000-4000-8000-000000000001",
+          runId: null as unknown as string,
+          options: options.map((o) => ({ ...o, description: null })),
+          context: "",
+          status: "open",
+          createdAt: "2026-10-20T10:00:00.000Z",
+        })
+        .run(),
+    ).toThrow(/NOT NULL constraint failed: questions.run_id/);
+  });
+
   it("rejects a recommendation that is not an option", async () => {
     const { call, run } = await withRun();
     const { status, body } = await call("POST", "/questions", {

@@ -1,14 +1,10 @@
--- Each question has a run (WT-257). The answer of a question goes to the chat of its run, and a question
--- without a run has no chat. The merge of sessions into runs left such questions. The migration drops
--- them, and logs each one with its answer.
+-- Each question has a run (WT-348). The API makes no question without a run, so a row with no run
+-- is old: the migration logs it and deletes it. No table refers to questions, so the rebuild needs
+-- no change to the foreign key checks.
 CREATE TABLE IF NOT EXISTS `__migration_log` (`line` text NOT NULL);--> statement-breakpoint
 INSERT INTO `__migration_log`("line")
-SELECT 'Question ' || "id" || ' (' || "issue" || ', ' || "status" || ') has no run. It is dropped. Question: '
-  || "question"
-  || CASE WHEN "status" = 'answered'
-       THEN ' Answer: ' || COALESCE("answer_option_key", 'no option') || ', ' || COALESCE("answer_text", 'no text')
-       ELSE '' END
-FROM `questions` WHERE "run_id" IS NULL ORDER BY "created_at", rowid;--> statement-breakpoint
+SELECT 'Question ' || "id" || ' (' || "issue" || ', ' || "status" || ') has no run. It is dropped.'
+FROM `questions` WHERE "run_id" IS NULL;--> statement-breakpoint
 DELETE FROM `questions` WHERE "run_id" IS NULL;--> statement-breakpoint
 CREATE TABLE `__new_questions` (
 	`id` text PRIMARY KEY NOT NULL,
