@@ -99,7 +99,7 @@ check "up starts one new runner after compose" '! alive "$old" && alive "$(cat "
 printf 'COMPOSE_PROJECT_NAME=wt-test\nWATCHTOWER_API_PORT=10100\n' > "$tmp/env"
 out=$(COMPOSE_PROJECT_NAME=primary WATCHTOWER_API_PORT=8100 make -n up ENV_FILE="$tmp/env" 2>/dev/null)
 check "the project name of .env wins over the shell" '[[ $out == *"-p wt-test up -d --build"* ]]'
-check "up renews the anonymous node_modules volumes" '[[ $out == *"up -d --build --renew-anon-volumes watchtower-api watchtower-web"* ]]'
+check "up renews the anonymous node_modules volumes" '[[ $out == *"up -d --build --renew-anon-volumes watchtower-db watchtower-api watchtower-web watchtower-browser"* ]]'
 out=$(COMPOSE_PROJECT_NAME=primary WATCHTOWER_API_PORT=8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" print <<<'print: ; @echo $$WATCHTOWER_API_PORT $$WATCHTOWER_API_URL')
 check "the port of .env wins over the shell" '[ "$out" = "10100 http://localhost:10100" ]'
 out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE= print <<<'print: ; @echo $$WATCHTOWER_API_URL')
@@ -181,6 +181,24 @@ m runner >/dev/null
 old=$(cat "$tmp/runner.pid")
 out=$(WATCHTOWER_RUN=1 m runner 2>&1); rc=$?
 check "runner with the run marker does not stop the runner of the checkout" '[ $rc -ne 0 ] && alive "$old" && [ "$(cat "$tmp/runner.pid")" = "$old" ]'
+
+# watchtower-db: up makes its data dir before compose up, and compose gets the uid and gid of the
+# user of make. The fake compose records both.
+m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+printf '#!/bin/sh\nif [ -d "%s/pg" ]; then echo "pg dir"; else echo "no pg dir"; fi > "%s/db-calls"\necho "user $WATCHTOWER_UID:$WATCHTOWER_GID" >> "%s/db-calls"\n' "$tmp" "$tmp" "$tmp" > "$tmp/db-compose"
+rm -rf "$tmp/pg"
+m COMPOSE="sh $tmp/db-compose" up WORKTREE=1 >/dev/null 2>&1
+check "up makes the pg data dir before compose up" '[ "$(head -n 1 "$tmp/db-calls")" = "pg dir" ]'
+check "compose gets the uid and gid of the user of make" '[ "$(tail -n 1 "$tmp/db-calls")" = "user $(id -u):$(id -g)" ]'
+echo keep > "$tmp/pg/PG_VERSION"
+m COMPOSE="sh $tmp/db-compose" up WORKTREE=1 >/dev/null 2>&1
+check "up again keeps the files of the pg data dir" '[ "$(cat "$tmp/pg/PG_VERSION")" = keep ]'
+out=$(make -n status ENV_FILE="$tmp/env" 2>/dev/null)
+check "status lists watchtower-db" '[[ $out == *"-p wt-test ps watchtower-db watchtower-api watchtower-web watchtower-browser"* ]]'
+check "compose.yaml gives watchtower-db no published port" '! sed -n "/^  watchtower-db:/,/^  [a-z]/p" compose.yaml | grep -q "ports:"'
+check "compose.yaml mounts .data/pg on the data path of Postgres 18" 'sed -n "/^  watchtower-db:/,/^  [a-z]/p" compose.yaml | grep -q "image: postgres:18\.[0-9]*-alpine" && grep -q -- "- ./.data/pg:/var/lib/postgresql$" compose.yaml'
+check "compose.yaml runs watchtower-db as WATCHTOWER_UID:WATCHTOWER_GID" 'sed -n "/^  watchtower-db:/,/^  [a-z]/p" compose.yaml | grep -qF "user: \"\${WATCHTOWER_UID:-1000}:\${WATCHTOWER_GID:-1000}\""'
+check "the healthcheck of watchtower-db waits for TCP, not only the unix socket" 'sed -n "/^  watchtower-db:/,/^  [a-z]/p" compose.yaml | grep -qF "\"pg_isready\", \"-h\", \"127.0.0.1\""'
 
 # The network prune of up and the compose down of down, with the stub docker. d runs as a worktree
 # with the project wt-test, and no runner starts.

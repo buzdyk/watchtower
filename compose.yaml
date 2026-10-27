@@ -1,7 +1,15 @@
-# Watch Tower api and web app. The SQLite store is .data/, shared with an API started from the
-# devcontainer, so run one or the other. The runner runs in the devcontainer.
+# Watch Tower api, web app, database and browser. The SQLite store is .data/, shared with an API
+# started from the devcontainer, so run one or the other. The runner runs in the devcontainer.
 #
-#   docker compose up -d --build    api on port 8100, web app on port 4800
+#   mkdir -p .data/pg
+#   WATCHTOWER_UID=$(id -u) WATCHTOWER_GID=$(id -g) docker compose up -d --build
+#                                   api on port 8100, web app on port 4800
+#
+# watchtower-db is the Postgres of the stack. The api gets DATABASE_URL, but uses SQLite until
+# WT-405. Its data is in .data/pg, so each checkout and each worktree has its own database. It has
+# no published port: only the compose network reaches it. It runs as WATCHTOWER_UID:WATCHTOWER_GID
+# (make exports them, else 1000:1000), so the files of .data/pg belong to that user. Make .data/pg
+# before compose up, else Docker makes it as root and Postgres cannot write to it.
 #
 # watchtower-browser is a Playwright browser server for screenshots and e2e specs. It opens the
 # web app at http://watchtower-web:4800. Its port on the host is random, so each worktree stack
@@ -10,6 +18,26 @@
 # version as docker/browser/Dockerfile.
 
 services:
+  watchtower-db:
+    # Postgres 18, the major of PGlite 0.5 (WT-405), so that the api tests and the stack run the
+    # same SQL.
+    image: postgres:18.6-alpine
+    restart: unless-stopped
+    user: "${WATCHTOWER_UID:-1000}:${WATCHTOWER_GID:-1000}"
+    # A fixed local login. DATABASE_URL of watchtower-api uses the same values.
+    environment:
+      POSTGRES_USER: watchtower
+      POSTGRES_PASSWORD: watchtower
+      POSTGRES_DB: watchtower
+    # From 18, the data path is /var/lib/postgresql, with the cluster in 18/docker under it.
+    volumes:
+      - ./.data/pg:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "watchtower", "-d", "watchtower"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
   watchtower-api:
     build: .
     restart: unless-stopped
@@ -18,6 +46,7 @@ services:
       WATCHTOWER_TOKEN: ${WATCHTOWER_TOKEN:-}
       WATCHTOWER_ACTIVITY_RETENTION_DAYS: ${WATCHTOWER_ACTIVITY_RETENTION_DAYS:-}
       PORT: 8100
+      DATABASE_URL: postgres://watchtower:watchtower@watchtower-db:5432/watchtower
     volumes:
       - .:/app
       - /app/node_modules
@@ -30,6 +59,9 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+    depends_on:
+      watchtower-db:
+        condition: service_healthy
 
   watchtower-web:
     build: .
