@@ -70,7 +70,6 @@ function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}
 }
 
 describe("startRun", () => {
-  // No other record is made: the fake client has no sessions.
   it("starts the agent with a heartbeat on the run, stores the SDK session ID on the run and ends done", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield init("sdk-1");
