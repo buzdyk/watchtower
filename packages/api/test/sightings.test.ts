@@ -407,6 +407,45 @@ describe("sightings", () => {
       expect(byId.get(wt2.id)).toMatchObject({ issue: "WT-2", status: "dismissed" });
       expect(byId.get(ns9.id)).toMatchObject({ issue: "NS-9", status: "dismissed" });
     });
+
+    it("moves the decided sighting of the previous key when the new key has no sighting", async () => {
+      const { client } = await synced();
+      await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after(1) })]);
+      const [sighting] = await client.sightings.list();
+      await client.sightings.decide(sighting!.id, { action: "dismiss", message: "WT-2" });
+
+      await move(client);
+      expect(await client.sightings.list()).toMatchObject([{ id: sighting!.id, issue: "NS-9", status: "dismissed", message: "WT-2" }]);
+    });
+
+    // WT-2 and WT-3, each with an open sighting. NS-9 has no sighting before the move.
+    async function twoPrevious() {
+      const ctx = await synced();
+      await ctx.client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after(1) }), issueInput({ key: "WT-3", updatedAt: after(1) })]);
+      const byIssue = new Map((await ctx.client.sightings.list()).map((s) => [s.issue, s]));
+      return { ...ctx, wt2: byIssue.get("WT-2")!, wt3: byIssue.get("WT-3")! };
+    }
+    const moveFromTwo = (client: Awaited<ReturnType<typeof synced>>["client"]) =>
+      client.issues.upsert([issueInput({ key: "NS-9", team: "NS", previousKeys: ["WT-2", "WT-3"], updatedAt: after(2) })]);
+
+    it("keeps the decided sighting of two previous keys and deletes the open one, with its hints", async () => {
+      const { client, db, wt2, wt3 } = await twoPrevious();
+      await client.sightings.addHint(wt2.id, { forUpdatedAt: after(1), model: "jev-latest@1.14.0", pDev: 0.3 });
+      await client.sightings.decide(wt3.id, { action: "dismiss", message: "WT-3" });
+
+      await moveFromTwo(client);
+      expect(await client.sightings.list()).toMatchObject([{ id: wt3.id, issue: "NS-9", status: "dismissed", message: "WT-3" }]);
+      expect(await db.select().from(sightingHints)).toEqual([]);
+    });
+
+    it("keeps one open sighting when two previous keys have open sightings", async () => {
+      const { client, wt2, wt3 } = await twoPrevious();
+
+      await moveFromTwo(client);
+      const moved = await client.sightings.list();
+      expect(moved).toMatchObject([{ issue: "NS-9", status: "open" }]);
+      expect([wt2.id, wt3.id]).toContain(moved[0]!.id);
+    });
   });
 
   it("returns 409 on a decided sighting and 404 on an unknown one", async () => {
