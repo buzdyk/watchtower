@@ -1322,7 +1322,7 @@ describe("watch extractions", () => {
     expect(within(card).queryByRole("button", { name: "File to Linear" })).not.toBeInTheDocument();
   });
 
-  // WT-397: with WATCHTOWER_EXTRACTION_AUTO=1, Jev can drop or file the extraction while the form is open.
+  // With WATCHTOWER_EXTRACTION_AUTO=1, Jev can drop or file the extraction while the form is open.
   it("closes the scope form when the next load shows that Jev dropped or filed the extraction, and names Jev", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });

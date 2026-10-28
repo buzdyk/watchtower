@@ -95,7 +95,6 @@ describe("question alerts", () => {
     expect(await screen.findByRole("heading", { name: "Questions" })).toBeInTheDocument();
   });
 
-  // WT-444: a question in a watch without an issue names the watch, and a click opens the watch.
   it("names the watch for a new question without an issue, and a click opens the watch", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { state, client } = loaded([]);

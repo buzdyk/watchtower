@@ -740,7 +740,7 @@ describe("watches in progress", () => {
     expect(within(card).getByRole("link", { name: "No issue: Look at the logs" })).toHaveAttribute("href", "/watches/w3");
   });
 
-  it("shows the blockers that hold the queued dev run of a watch (WT-120)", async () => {
+  it("shows the blockers that hold the queued dev run of a watch", async () => {
     const latestRun = run({ kind: "implementation", heldBy: ["WT-7", "WT-8"] });
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun })] }), "/watches/dev");
     const card = await v.findByRole("article");
