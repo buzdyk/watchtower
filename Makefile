@@ -107,8 +107,9 @@ export WATCHTOWER_UID WATCHTOWER_GID
 ## In a worktree, no runner starts unless WORKTREE_RUNNER=1. With WATCHTOWER_RUN, no runner starts.
 ## With WATCHTOWER_RUN, the runner does not stop: a run of the runner never stops the runner (see
 ## UP_RUNNER).
-## The runner stops first: an old runner must not claim a run from a new api that it cannot read.
-## If compose fails, no runner runs until the next make up or make runner.
+## Without WATCHTOWER_RUN, the runner stops first: an old runner must not claim a run from a new
+## api that it cannot read.
+## Without WATCHTOWER_RUN, if compose fails, no runner runs until the next make up or make runner.
 ## --renew-anon-volumes gives each container the node_modules of the new image. Without it, a
 ## recreated container keeps the old anonymous node_modules volumes and misses a new package.
 ## The prune removes each watchtower-* network with no container, running or stopped. Each network
@@ -135,9 +136,9 @@ else
 	@echo "runner: not started, this checkout is a worktree. Use make up WORKTREE_RUNNER=1 or make runner to start one."
 endif
 
-## Stop the runner, then remove the containers, their anonymous node_modules volumes and the
-## <project>_default network of the stack. The bind mounts (.data/, with the database in .data/pg)
-## stay. On a stack that is not up, compose down does nothing.
+## Without WATCHTOWER_RUN, stop the runner. Then remove the containers, their anonymous
+## node_modules volumes and the <project>_default network of the stack. The bind mounts (.data/,
+## with the database in .data/pg) stay. On a stack that is not up, compose down does nothing.
 ## With WATCHTOWER_RUN, the runner does not stop: a run of the runner never stops the runner (see
 ## UP_RUNNER).
 down:

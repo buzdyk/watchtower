@@ -122,7 +122,7 @@ export function mergePrompt(pr: number, base: string): string {
     "4. Follow the instructions of the repo (AGENTS.md, README.md) for the steps after a merge of the base, for example new migrations on the base.",
     "5. Run the checks of the repo. Fix what the merge broke, in a separate commit. A failure that the base also has is not yours: call record_extraction for it.",
     "6. Commit the merge, then call push_branch.",
-    "7. Reply with each conflict and how you resolved it, the results of the checks, and the pushed commit. Say what `make down` stopped: the stack of the worktree, and the runner of the worktree when one ran. Or say that the repo has no `make down`.",
+    "7. Reply with each conflict and how you resolved it, the results of the checks, and the pushed commit. Say what `make down` stopped: the stack of the worktree. In a run, `make down` does not stop a runner of the worktree: say when one still runs. Or say that the repo has no `make down`.",
   ].join("\n");
 }
 
