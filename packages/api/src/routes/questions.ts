@@ -7,7 +7,7 @@ import { fields, questions, type Row as StoredRow, runs } from "../db/schema.ts"
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
-import { reopenForRun, requireWatch } from "./watches.ts";
+import { lockWatch, reopenForRun } from "./watches.ts";
 
 const ListQuery = Question.pick({ status: true, issue: true, runId: true }).partial();
 
@@ -29,9 +29,10 @@ function toQuestion({ answerOptionKey, answerText, answeredBy, answeredAt, toolC
 }
 
 // The issue of the watch of the run, or null in a watch without an issue. The input has no issue: the
-// contract drops an issue that an old client sends.
-async function watchIssue(store: Reader, run: { watchId: string }): Promise<string | null> {
-  return (await requireWatch(store, run.watchId)).issue;
+// contract drops an issue that an old client sends. The read locks the watch row, so a link of an issue to the
+// watch waits for the commit of the new row, or the read waits for the commit of the link.
+async function watchIssue(store: Store, run: { watchId: string }): Promise<string | null> {
+  return (await lockWatch(store, run.watchId)).issue;
 }
 
 async function requireQuestion(store: Reader, id: string): Promise<Row> {
