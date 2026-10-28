@@ -38,13 +38,15 @@ export function OpsPage() {
   // The timers of the clock can stop (a hidden tab, a sleep), so the time uses the later of the clock and the time now.
   const clock = useNow(CLOCK_MS);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // The error of the last start that failed, with its action and the time of the press.
+  const [failure, setFailure] = useState<{ action: OpsAction; at: number; message: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const { data } = state;
 
   const start = async (action: OpsAction) => {
+    const at = Date.now();
     setSending(true);
-    setError(null);
+    setFailure(null);
     // A screen reader reads the status only when its text changes. The same text again must first go away.
     setAnnouncement("");
     try {
@@ -54,7 +56,7 @@ export function OpsPage() {
       const label = result.run.opsAction ? OPS_ACTIONS[result.run.opsAction] : "An op";
       setAnnouncement(result.started ? `${label} started.` : `${label} is active. Wait until it ends.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setFailure({ action, at, message: err instanceof Error ? err.message : String(err) });
     } finally {
       setSending(false);
     }
@@ -65,6 +67,10 @@ export function OpsPage() {
   const supervisorUp = report != null && now - Date.parse(report.reportedAt) <= SUPERVISOR_STALE_MS;
   const active = data ? Object.values(data.last).some((run) => run !== null && ACTIVE.includes(run.status)) : false;
   const disabled = !supervisorUp || active || sending;
+  // A start can fail after the api made the op, for example when the response does not arrive. The error goes when a
+  // load shows an op of that action that the api made after the press.
+  const later = failure && data?.last[failure.action];
+  const error = failure && !(later && Date.parse(later.createdAt) > failure.at) ? failure.message : null;
 
   return (
     <section className="page" aria-labelledby="page-title">

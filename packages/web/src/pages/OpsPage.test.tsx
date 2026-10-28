@@ -234,6 +234,32 @@ describe("ops page", () => {
     expect(runner).toBeEnabled();
   });
 
+  it("removes the error of a failed start when a load shows an op of that action made after the press", async () => {
+    const user = userEvent.setup();
+    let state = ops({ last: { runner: op({ opsAction: "runner", createdAt: ago(60_000) }), pull: null, up: null } });
+    renderApp(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), "/ops");
+    const [runner] = await buttons();
+    await user.click(runner!);
+    expect(await within(page()).findByRole("alert")).toHaveTextContent("Could not start the op: network down");
+    state = ops({ last: { runner: op({ id: "op2", opsAction: "runner", status: "running", createdAt: new Date(Date.now() + 1_000).toISOString() }), pull: null, up: null } });
+    await act(async () => changes.change("runs"));
+    expect(await within(card("Restart the runner")).findByText("running")).toBeInTheDocument();
+    expect(within(page()).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the error of a failed start when a load shows only the op from before the press", async () => {
+    const user = userEvent.setup();
+    let state = ops({ last: { runner: op({ opsAction: "runner", createdAt: ago(60_000) }), pull: null, up: null } });
+    renderApp(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), "/ops");
+    const [runner] = await buttons();
+    await user.click(runner!);
+    expect(await within(page()).findByRole("alert")).toHaveTextContent("Could not start the op: network down");
+    state = ops({ last: { runner: op({ opsAction: "runner", summary: "Loaded again.", createdAt: ago(60_000) }), pull: null, up: null } });
+    await act(async () => changes.change("runs"));
+    expect(await within(card("Restart the runner")).findByText("Loaded again.")).toBeInTheDocument();
+    expect(within(page()).getByRole("alert")).toHaveTextContent("Could not start the op: network down");
+  });
+
   it("loads again on a change of the supervisor report", async () => {
     let state = ops({ supervisor: null });
     renderApp(fakeClient({ ops: async () => state }), "/ops");
