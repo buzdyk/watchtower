@@ -21,9 +21,18 @@ const ListQuery = Issue.pick({ status: true }).partial();
 // The millisecond precision of toISOString(), so a time that a route reads back is equal to the stored time.
 const iso = (at: string) => new Date(at).toISOString();
 
-// The most rows in one insert into issue_blockers. A row has 4 parameters, and Postgres accepts a maximum of
-// 65535 parameters in one statement.
+// The most rows in one statement on issue_blockers. A row has a maximum of 4 parameters, and Postgres accepts a
+// maximum of 65535 parameters in one statement.
 const BLOCKERS_PER_INSERT = 1000;
+
+// The rows in slices of a maximum of BLOCKERS_PER_INSERT rows.
+const chunks = <T>(rows: T[]) =>
+  Array.from({ length: Math.ceil(rows.length / BLOCKERS_PER_INSERT) }, (_, i) =>
+    rows.slice(i * BLOCKERS_PER_INSERT, (i + 1) * BLOCKERS_PER_INSERT),
+  );
+
+// The key of a "blocks" relation in a Map.
+const relation = (issue: string, blocker: string) => `${issue} ${blocker}`;
 
 // The columns of the contract Issue.
 const { sightable: _sightable, ...stored } = fields(issues);
@@ -113,21 +122,49 @@ export function issueRoutes(db: Db) {
       });
       return c.json(written satisfies Issue[]);
     })
-    // Replaces all the stored "blocks" relations, so a relation that is not in the input goes.
+    // Replaces all the stored "blocks" relations, so a relation that is not in the input goes. Only the
+    // difference with the stored rows is written: a set with no change writes no row, so GET /events sends no
+    // change of issue_blockers.
     .put("/blockers", async (c) => {
       const input = await readBody(c, SetIssueBlockers);
-      const rows = input.map(({ issue, blocker }) => ({
-        issue,
-        blocker: blocker.key,
-        status: blocker.status,
-        closedAt: blocker.closedAt && iso(blocker.closedAt),
-      }));
+      // A relation that comes twice is stored once, with its first value.
+      const wanted = new Map<string, typeof issueBlockers.$inferInsert>();
+      for (const { issue, blocker } of input) {
+        const key = relation(issue, blocker.key);
+        if (wanted.has(key)) continue;
+        wanted.set(key, { issue, blocker: blocker.key, status: blocker.status, closedAt: blocker.closedAt && iso(blocker.closedAt) });
+      }
       await db.transaction(async (tx) => {
-        await tx.delete(issueBlockers);
-        // A relation that comes twice is stored once. Postgres has a limit on the parameters of one
-        // statement, so each insert has a maximum of BLOCKERS_PER_INSERT rows.
-        for (let i = 0; i < rows.length; i += BLOCKERS_PER_INSERT) {
-          await tx.insert(issueBlockers).values(rows.slice(i, i + BLOCKERS_PER_INSERT)).onConflictDoNothing();
+        const gone: { issue: string; blocker: string }[] = [];
+        const changed: (typeof issueBlockers.$inferInsert)[] = [];
+        for (const row of await tx.select().from(issueBlockers)) {
+          const key = relation(row.issue, row.blocker);
+          const next = wanted.get(key);
+          if (!next) gone.push(row);
+          else if (next.status !== row.status || (next.closedAt ?? null) !== row.closedAt) changed.push(next);
+          wanted.delete(key);
+        }
+        const added = [...wanted.values()];
+        // Postgres has a limit on the parameters of one statement, so each statement has a maximum of
+        // BLOCKERS_PER_INSERT rows.
+        for (const chunk of chunks(gone)) {
+          const pairs = sql.join(
+            chunk.map((r) => sql`(${r.issue}, ${r.blocker})`),
+            sql`, `,
+          );
+          await tx.delete(issueBlockers).where(sql`(${issueBlockers.issue}, ${issueBlockers.blocker}) in (${pairs})`);
+        }
+        // A set at the same time can insert a relation after the select: that row stays.
+        for (const chunk of chunks(added)) await tx.insert(issueBlockers).values(chunk).onConflictDoNothing();
+        for (const chunk of chunks(changed)) {
+          const values = sql.join(
+            chunk.map((r) => sql`(${r.issue}, ${r.blocker}, ${r.status}, ${r.closedAt ?? null}::timestamptz)`),
+            sql`, `,
+          );
+          await tx.execute(sql`
+            update ${issueBlockers} set status = v.status, closed_at = v.closed_at
+            from (values ${values}) as v(issue, blocker, status, closed_at)
+            where ${issueBlockers.issue} = v.issue and ${issueBlockers.blocker} = v.blocker`);
         }
       });
       const all = await db

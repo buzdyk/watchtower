@@ -243,6 +243,20 @@ describe("issues", () => {
     expect((await client.issues.get("WT-1")).blockers).toEqual(input.map((r) => ({ ...r.blocker, title: null })));
   });
 
+  // An update has 4 parameters for each row: 16400 changed rows are more than one statement accepts.
+  it("updates and deletes more relations than Postgres accepts as parameters in one statement", async () => {
+    const { client, call } = await setup();
+    const input = (status: string) =>
+      Array.from({ length: 16400 }, (_, i) => ({ issue: "WT-1", blocker: { key: `NS-${i + 1}`, status, closedAt: null } }));
+    expect((await call("PUT", "/issues/blockers", input("Todo"))).status).toBe(200);
+
+    const res = await call("PUT", "/issues/blockers", input("Done"));
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(input("Done"));
+    expect(await client.issues.setBlockers([])).toEqual([]);
+  });
+
   it("sorts the blockers by team, then by number", async () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1" }), issueInput({ key: "WT-10" }), issueInput({ key: "WT-9" })]);
