@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp, reload } from "../test/render.tsx";
+import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
 afterEach(() => {
@@ -452,6 +452,16 @@ describe("routing", () => {
     await user.click(badge);
     await user.click(screen.getByRole("dialog").parentElement!);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  // PUT /issues/blockers changes only issue_blockers, and GET /sightings reads the blockers from it.
+  it("loads the sightings again on an issue_blockers change", async () => {
+    const client = fakeClient({ sightings: async () => [sighting()] });
+    renderApp(client, "/inbox/routing");
+    await screen.findByRole("article", { name: "WT-30 New issue" });
+    const loads = client.sightings.list.mock.calls.length;
+    await act(async () => changes.change("issue_blockers"));
+    expect(client.sightings.list.mock.calls.length).toBeGreaterThan(loads);
   });
 
   it("shows no blocked badge when every blocker is closed", async () => {

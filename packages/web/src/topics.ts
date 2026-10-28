@@ -3,10 +3,10 @@ import type { ChangeTopic } from "@watchtower/contract";
 // The tables that each read of the api reads, from the routes of packages/api. A view loads again on a
 // change of a table of its reads. A table too many costs a load. A table too few leaves the view old.
 export const READS = {
-  issues: ["issues"],
+  issues: ["issues", "issue_blockers"],
   syncStatus: ["issue_sync_status"],
   questions: ["questions", "runs"],
-  sightings: ["sightings", "sighting_hints", "issues"],
+  sightings: ["sightings", "sighting_hints", "issues", "issue_blockers"],
   runs: ["runs", "run_stacks"],
   watches: ["watches"],
   watch: ["watches", "runs", "run_stacks", "suggestions", "messages", "wakeups", "issues"],

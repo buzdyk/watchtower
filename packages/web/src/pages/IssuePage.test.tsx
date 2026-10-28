@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { issue, question, run, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp, reload } from "../test/render.tsx";
+import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -77,6 +77,16 @@ describe("issue page header", () => {
     expect(status()).not.toBeInTheDocument();
     expect(within(header()).getByRole("link", { name: "Open in Linear" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  // PUT /issues/blockers changes only issue_blockers, and GET /issues/:key reads the blockers from it.
+  it("loads the blockers again on an issue_blockers change", async () => {
+    const client = issueClient();
+    renderApp(client, "/issues/WT-86");
+    await screen.findByRole("heading", { level: 1, name: "WT-86 Issue page tabs" });
+    expect(client.issues.get).toHaveBeenCalledTimes(1);
+    await act(async () => changes.change("issue_blockers"));
+    expect(client.issues.get).toHaveBeenCalledTimes(2);
   });
 
   it("links to the newest open watch with the status of its latest run, next to Start dev run", async () => {
