@@ -2,6 +2,7 @@ import {
   Activity,
   DraftDoc,
   Extraction,
+  ExtractionHint,
   InProgressWatch,
   Issue,
   Message,
@@ -82,6 +83,8 @@ export function watch(overrides: Partial<Watch> = {}): Watch {
     doneAt: null,
     prUrl: null,
     prOpenedAt: null,
+    prMergedAt: null,
+    mergeDoneAt: null,
     ...overrides,
   });
 }
@@ -101,6 +104,7 @@ export function extraction(overrides: Partial<Extraction> = {}): Extraction {
     error: null,
     sha: null,
     startedWatchId: null,
+    hint: null,
     ...overrides,
   });
 }
@@ -119,6 +123,18 @@ export function sighting(overrides: Partial<Sighting> = {}): Sighting {
     issueStatus: "Todo",
     issueBlockers: [],
     hint: null,
+    ...overrides,
+  });
+}
+
+export function extractionHint(overrides: Partial<ExtractionHint> = {}): ExtractionHint {
+  return ExtractionHint.parse({
+    extractionId: "e1",
+    question: "extraction@v1",
+    model: "jev-latest@1.14.0",
+    probabilities: { file: 0.02, drop: 0.94, fix: 0.02, scope: 0.01, dev: 0.01 },
+    answer: "drop",
+    createdAt: "2026-10-20T10:03:00.000Z",
     ...overrides,
   });
 }

@@ -153,37 +153,36 @@ function LastSync() {
 type OpenQuestion = { question: Question; watchId: string | null };
 
 // The open questions, newest first. The user answers each one in its card, or on the page of its
-// watch. The runs give the watch of each question, for the link to the watch page. A question
-// answered on the watch page leaves the page on the next load. The link says "chat" only for a watch
-// without an issue.
+// watch. The list comes from the shared load of the open questions, so the page and the count in the
+// nav show the same list. The runs give the watch of each question, for the link to the watch page. A
+// failed load of the runs does not fail the page: a question with no loaded run shows no link to a
+// watch. A question answered on the watch page leaves the page on the next load. The link says
+// "chat" only for a watch without an issue.
 export function QuestionsPage() {
   const client = useClient();
   const shared = useOpenQuestions();
-  const state = useLive(async (): Promise<OpenQuestion[]> => {
-    const [runs, questions] = await Promise.all([client.runs.list(), client.questions.list({ status: "open" })]);
-    const watchFor = new Map(runs.map((r) => [r.id, r.watchId] as const));
-    return questions
-      .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map((question) => ({ question, watchId: watchFor.get(question.runId) ?? null }));
-  }, topicsOf("runs", "questions"));
-  const { focus, leave } = useFocusAfterLeave(state.data, (q) => q.question.id);
+  const runs = useLive(() => client.runs.list(), topicsOf("runs"));
+  const watchFor = new Map(runs.data?.map((r) => [r.id, r.watchId] as const));
+  const shown = shared.data
+    ?.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map((question): OpenQuestion => ({ question, watchId: watchFor.get(question.runId) ?? null }));
+  const { focus, leave } = useFocusAfterLeave(shown, (q) => q.question.id);
   // An answered question leaves the page at once. So does a 409: the question is already answered.
   const gone = (question: Question, card: HTMLElement | null) => {
     leave(question.id, card);
-    state.update((list) => list.filter((q) => q.question.id !== question.id));
     shared.update((list) => list.filter((q) => q.id !== question.id));
   };
   return (
     <PageBody
       title="Questions"
-      state={state}
+      state={{ ...shared, data: shown }}
       empty="No open questions."
       intro={
         <>
           <NotifyButton />
           {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
               The hold loads the disks only while the page has an open question: with none, no answer waits. */}
-          <div role="status">{state.data && state.data.length > 0 && <DiskHold />}</div>
+          <div role="status">{shown && shown.length > 0 && <DiskHold />}</div>
         </>
       }
     >

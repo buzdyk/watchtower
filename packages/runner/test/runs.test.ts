@@ -6,6 +6,7 @@ import { ApiRequestError, type InProgressWatch, Run, UnreadableBodyError, Unread
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
 import type { LinearIssue } from "../src/linear.ts";
+import { textHash } from "../src/publish.ts";
 import { createRunner, GH_LOGIN_NOTE, linearNote, type RunnerDeps } from "../src/runner.ts";
 import { chatReplyPrompt } from "../src/prompts.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
@@ -54,6 +55,7 @@ function setup({
   mergeMain,
   prBase,
   now,
+  heartbeatMs,
   log = () => {},
 }: {
   script?: Script;
@@ -69,6 +71,7 @@ function setup({
   mergeMain?: RunnerDeps["mergeMain"];
   prBase?: string;
   now?: () => number;
+  heartbeatMs?: number;
   log?: (message: string) => void;
 } = {}) {
   const { fake, client } = fakeClient();
@@ -94,6 +97,7 @@ function setup({
     mergeMain,
     prBase,
     now,
+    heartbeatMs,
     log,
   });
   const runUpdates = () => fake.runs.update.mock.calls;
@@ -194,6 +198,78 @@ describe("claim", () => {
       ["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }],
       ["run1", { status: "failed", error: "HTTP 500" }],
     ]);
+  });
+
+  it("sends heartbeats each heartbeatMs while work() hangs before the run starts, and stops them when work() ends", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const { fake, runner, linear, runUpdates } = setup({ heartbeatMs: 1_000 });
+      const slow = deferred();
+      linear.getIssue.mockImplementationOnce(async () => {
+        await slow.promise;
+        throw new Error("Linear could not get WT-12: timeout");
+      });
+      await runner.claim();
+      await vi.waitFor(() => expect(linear.getIssue).toHaveBeenCalled());
+      expect(fake.runs.heartbeat).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(fake.runs.heartbeat.mock.calls).toEqual([["run1"], ["run1"], ["run1"]]);
+      slow.resolve();
+      await runner.idle();
+      expect(runUpdates()).toEqual([["run1", { status: "failed", error: "Linear could not get WT-12: timeout" }]]);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(fake.runs.heartbeat).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives the beats of the claim to the turn: one timer beats while the turn runs, and none after it ends", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const gate = deferred();
+      const started = deferred();
+      const { fake, runner } = setup({
+        heartbeatMs: 1_000,
+        script: async function* ({ tools, call }) {
+          yield init("sdk-1");
+          started.resolve();
+          await gate.promise;
+          if (tools.tools.some((t) => t.name === "open_pr")) await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+          yield result();
+        },
+      });
+      await runner.claim();
+      await started.promise;
+      // The direct beat of startRun only.
+      expect(fake.runs.heartbeat).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(3_000);
+      // One timer: three beats in 3 heartbeatMs, not six.
+      expect(fake.runs.heartbeat).toHaveBeenCalledTimes(4);
+      gate.resolve();
+      await runner.idle();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(fake.runs.heartbeat).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not interrupt a run whose work() hangs in this process, though its heartbeat and claim are old", async () => {
+    const at = new Date(0).toISOString();
+    const { fake, runner, linear } = setup({ queue: [run({ claimedAt: at })], heartbeatMs: 1_000, now: () => 60_000 });
+    const slow = deferred();
+    linear.getIssue.mockImplementationOnce(async () => {
+      await slow.promise;
+      throw new Error("Linear could not get WT-12: timeout");
+    });
+    await runner.claim();
+    await vi.waitFor(() => expect(linear.getIssue).toHaveBeenCalled());
+    fake.runs.list.mockResolvedValue([run({ lastHeartbeatAt: at, claimedAt: at })]);
+    await runner.poll();
+    expect(fake.runs.interrupt).not.toHaveBeenCalled();
+    slow.resolve();
+    await runner.idle();
   });
 
   it("fails a review run: the runner does not start one", async () => {
@@ -1575,6 +1651,8 @@ describe("merge runs that the runner queues", () => {
     createdAt: run().createdAt,
     doneAt: null,
     prOpenedAt: run().createdAt,
+    prMergedAt: null,
+    mergeDoneAt: null,
     issueTitle: "Store the runs",
     issueStatus: "In Review",
     prompt: "",
@@ -1981,6 +2059,212 @@ describe("merge runs that the runner queues", () => {
     await runner.stop();
     await runner.queueMerges();
     expect(github.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("watches that the merge of their PR ends", () => {
+  const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+  const mergedAt = "2026-10-28T09:00:00.000Z";
+  const watchRow = (over: Partial<InProgressWatch> = {}): InProgressWatch => ({
+    id: "w1",
+    issue: "WT-12",
+    createdAt: run().createdAt,
+    doneAt: null,
+    prUrl,
+    prOpenedAt: run().createdAt,
+    prMergedAt: null,
+    mergeDoneAt: null,
+    issueTitle: "Store the runs",
+    issueStatus: "In Review",
+    prompt: "",
+    runCount: 1,
+    doneRuns: 1,
+    latestRun: run({ kind: "handoff", status: "done" }),
+    openQuestions: 0,
+    unfiledExtractions: 0,
+    messageWaits: false,
+    ...over,
+  });
+  // A runner with a clock that the test moves. mergeMain is never, so the check of merged PRs runs alone.
+  function open(rows: InProgressWatch[]) {
+    let at = 0;
+    const lines: string[] = [];
+    const ctx = setup({ queue: [], now: () => at, mergeMain: "never", log: (line) => lines.push(line) });
+    ctx.fake.inProgress.list.mockResolvedValue(rows);
+    const later = () => (at += 60_000);
+    return { ...ctx, lines, later };
+  }
+
+  it("call the route with the merge time when the PR merged, also in a watch without an issue", async () => {
+    const { fake, runner, github, lines } = open([watchRow(), watchRow({ id: "w2", issue: null })]);
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    await runner.checkMergedPrs();
+    expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
+    expect(fake.watches.merged.mock.calls).toEqual([
+      ["w1", { prUrl, mergedAt }],
+      ["w2", { prUrl, mergedAt }],
+    ]);
+    expect(lines).toEqual([
+      `merged check WT-12: ${prUrl} merged, so the watch is done`,
+      `merged check watch w2: ${prUrl} merged, so the watch is done`,
+    ]);
+  });
+
+  it("log the blocked check once while it stays the same", async () => {
+    const { fake, runner, github, lines, later } = open([watchRow()]);
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    const blocked = (reason: string) =>
+      fake.watches.merged.mockImplementation(async (id, input) => ({
+        watch: { ...watchRow({ id }), prMergedAt: input.mergedAt },
+        blocked: reason,
+      }));
+    blocked("a run of the watch has an open question");
+    await runner.checkMergedPrs();
+    later();
+    await runner.checkMergedPrs();
+    blocked("the watch has 1 unfiled extraction");
+    later();
+    await runner.checkMergedPrs();
+    expect(fake.watches.merged).toHaveBeenCalledTimes(3);
+    expect(lines).toEqual([
+      `merged check WT-12: ${prUrl} merged, but the watch stays open: a run of the watch has an open question`,
+      `merged check WT-12: ${prUrl} merged, but the watch stays open: the watch has 1 unfiled extraction`,
+    ]);
+  });
+
+  it("call the route with prMergedAt and ask GitHub nothing when the API has the merge", async () => {
+    const { fake, runner, github } = open([watchRow({ prMergedAt: mergedAt })]);
+    await runner.checkMergedPrs();
+    expect(github.prState).not.toHaveBeenCalled();
+    expect(fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl, mergedAt });
+  });
+
+  it("do nothing for an open or closed PR, a watch without a PR, or a watch that the merge ended once", async () => {
+    const { fake, runner, github, lines, later } = open([
+      watchRow(),
+      watchRow({ id: "w2", prUrl: null }),
+      watchRow({ id: "w3", prMergedAt: mergedAt, mergeDoneAt: "2026-10-28T09:01:00.000Z" }),
+    ]);
+    await runner.checkMergedPrs();
+    github.prState.mockResolvedValue({ state: "CLOSED", mergedAt: null });
+    later();
+    await runner.checkMergedPrs();
+    expect(github.prState).toHaveBeenCalledTimes(2);
+    expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
+    expect(fake.watches.merged).not.toHaveBeenCalled();
+    expect(lines).toEqual([]);
+  });
+
+  it("log a failure of gh or of the route, go on to the next watch, and try again on the next check", async () => {
+    const other = "https://github.com/buzdyk/watchtower/pull/11";
+    const { fake, runner, github, lines, later } = open([watchRow(), watchRow({ id: "w2", issue: "WT-13", prUrl: other })]);
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    github.prState.mockRejectedValueOnce(new Error("gh pr view failed: HTTP 502"));
+    await runner.checkMergedPrs();
+    expect(fake.watches.merged.mock.calls).toEqual([["w2", { prUrl: other, mergedAt }]]);
+    expect(lines[0]).toBe("merged check WT-12: Error: gh pr view failed: HTTP 502");
+
+    fake.watches.merged.mockRejectedValueOnce(new Error("500 Internal Server Error"));
+    later();
+    await runner.checkMergedPrs();
+    expect(lines).toContain("merged check WT-12: Error: 500 Internal Server Error");
+    later();
+    await runner.checkMergedPrs();
+    expect(fake.watches.merged.mock.calls.filter(([id]) => id === "w1")).toHaveLength(2);
+  });
+
+  it("check at most once each mergeMs, also while mergeMain is never, and nothing after stop", async () => {
+    const { runner, github, later } = open([watchRow()]);
+    await runner.checkMergedPrs();
+    await runner.checkMergedPrs();
+    expect(github.prState).toHaveBeenCalledTimes(1);
+    later();
+    await runner.checkMergedPrs();
+    expect(github.prState).toHaveBeenCalledTimes(2);
+    await runner.stop();
+    later();
+    await runner.checkMergedPrs();
+    expect(github.prState).toHaveBeenCalledTimes(2);
+  });
+
+  it("serve checks the merged PRs", async () => {
+    const { fake, runner, github } = open([watchRow()]);
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    const stop = new AbortController();
+    const serving = runner.serve(stop.signal);
+    await vi.waitFor(() => expect(fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl, mergedAt }));
+    stop.abort();
+    await serving;
+  });
+
+  it("log a failure of the list, and try again on the next check", async () => {
+    const { fake, runner, github, lines, later } = open([watchRow()]);
+    fake.inProgress.list.mockRejectedValueOnce(new Error("503"));
+    await runner.checkMergedPrs();
+    expect(lines).toEqual(["merged check: Error: 503"]);
+    expect(github.prState).not.toHaveBeenCalled();
+    later();
+    await runner.checkMergedPrs();
+    expect(github.prState).toHaveBeenCalledTimes(1);
+  });
+
+  it("stop waits for a check that runs, and checks no more watches", async () => {
+    const { fake, runner, github } = open([watchRow(), watchRow({ id: "w2" })]);
+    const pending = deferred();
+    github.prState.mockImplementationOnce(async () => {
+      await pending.promise;
+      return { state: "MERGED", mergedAt };
+    });
+    void runner.checkMergedPrs();
+    await vi.waitFor(() => expect(github.prState).toHaveBeenCalledTimes(1));
+    let stopped = false;
+    const stopping = runner.stop().then(() => (stopped = true));
+    await settled();
+    expect(stopped).toBe(false);
+    pending.resolve();
+    await stopping;
+    expect(fake.watches.merged.mock.calls.map(([id]) => id)).toEqual(["w1"]);
+    expect(github.prState).toHaveBeenCalledTimes(1);
+  });
+
+  it("log the blocked check again after the watch left the list and came back", async () => {
+    const { fake, runner, github, lines, later } = open([watchRow()]);
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    fake.watches.merged.mockImplementation(async (id, input) => ({
+      watch: { ...watchRow({ id }), prMergedAt: input.mergedAt },
+      blocked: "a message waits for the agent",
+    }));
+    await runner.checkMergedPrs();
+    fake.inProgress.list.mockResolvedValueOnce([]);
+    later();
+    await runner.checkMergedPrs();
+    later();
+    await runner.checkMergedPrs();
+    const line = `merged check WT-12: ${prUrl} merged, but the watch stays open: a message waits for the agent`;
+    expect(lines).toEqual([line, line]);
+  });
+
+  it("log the blocked check again after a check that the block did not stop", async () => {
+    const { fake, runner, github, lines, later } = open([watchRow()]);
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    const blocked = async (id: string, input: { prUrl: string; mergedAt: string }) => ({
+      watch: { ...watchRow({ id }), prMergedAt: input.mergedAt },
+      blocked: "a message waits for the agent",
+    });
+    fake.watches.merged.mockImplementationOnce(blocked);
+    await runner.checkMergedPrs();
+    // The user reopened the watch that the merge ended, so the route writes nothing and blocks nothing.
+    fake.watches.merged.mockImplementationOnce(async (id, input) => ({
+      watch: { ...watchRow({ id }), prMergedAt: input.mergedAt },
+      blocked: null,
+    }));
+    later();
+    await runner.checkMergedPrs();
+    fake.watches.merged.mockImplementationOnce(blocked);
+    later();
+    await runner.checkMergedPrs();
+    const line = `merged check WT-12: ${prUrl} merged, but the watch stays open: a message waits for the agent`;
+    expect(lines).toEqual([line, line]);
   });
 });
 
@@ -2620,9 +2904,9 @@ describe("scoping runs", () => {
     expect(fake.drafts.open).toHaveBeenCalledWith("WT-12", {
       runId: "run1",
       members: [
-        { key: "WT-12", updatedAt: "2026-10-22T09:00:00.000Z" },
-        { key: "WT-13", updatedAt: "2026-10-22T09:13:00.000Z" },
-        { key: "WT-14", updatedAt: "2026-10-22T09:14:00.000Z" },
+        { key: "WT-12", updatedAt: "2026-10-22T09:00:00.000Z", textHash: textHash({ title: "Store the runs", description: "Keep each run in SQLite." }) },
+        { key: "WT-13", updatedAt: "2026-10-22T09:13:00.000Z", textHash: textHash({ title: "Store the steps", description: "One row for each step." }) },
+        { key: "WT-14", updatedAt: "2026-10-22T09:14:00.000Z", textHash: textHash({ title: "Show the runs", description: "" }) },
       ],
     });
     const prompt = calls[0]!.prompt;
@@ -2642,7 +2926,9 @@ describe("scoping runs", () => {
     expect(linear.children).toHaveBeenCalledWith("WT-13");
     expect(fake.drafts.open).toHaveBeenCalledWith("WT-13", {
       runId: "run1",
-      members: [{ key: "WT-13", updatedAt: "2026-10-22T09:00:00.000Z" }],
+      members: [
+        { key: "WT-13", updatedAt: "2026-10-22T09:00:00.000Z", textHash: textHash({ title: "Store the steps", description: "Keep each run in SQLite." }) },
+      ],
     });
     const prompt = calls[0]!.prompt;
     expect(prompt).toContain("The issue has no sub-issues. It is an epic without children.");
@@ -3260,6 +3546,7 @@ describe("chats", () => {
     await runner.poll();
     await runner.idle();
     expect(calls[0]!.prompt).toBe(chatReplyPrompt("Go on."));
+    expect(append(calls[0]!.options)).not.toContain("This watch is on");
     expect(linkNotes(fake)).toEqual([]);
   });
 
@@ -3342,6 +3629,125 @@ describe("chats", () => {
     await s.runner.idle();
     await resumeLinked(s);
     expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+  });
+
+  // WT-493: a new chat run on a watch that has its issue.
+  const keyLine = /^This watch is on WT-7\.$/m;
+  const onIssue = () => chat({ issue: "WT-7" });
+
+  it("gives a new chat run on an issue the key in the system prompt, the message as it is, and the note at init", async () => {
+    // The notes before the init, and after it.
+    const seen: number[] = [];
+    const script: Script = async function* () {
+      seen.push(linkNotes(s.fake).length);
+      yield init("sdk-1", connected);
+      seen.push(linkNotes(s.fake).length);
+      yield result();
+    };
+    const s = setup({ queue: [onIssue()], env, script });
+    await s.runner.claim();
+    await s.runner.idle();
+    expect(append(s.calls[0]!.options)).toMatch(keyLine);
+    // A first message "/adr" still runs the skill.
+    expect(s.calls[0]!.prompt).toBe("/adr Chats in the checkout");
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+    expect(seen).toEqual([0, 1]);
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("posts the note of a new chat run once when the first turn gets two init messages", async () => {
+    const script: Script = async function* () {
+      yield init("sdk-1", connected);
+      yield init("sdk-1", connected);
+      yield result();
+    };
+    const s = setup({ queue: [onIssue()], env, script });
+    await s.runner.claim();
+    await s.runner.idle();
+    expect(linkNotes(s.fake)).toHaveLength(1);
+  });
+
+  it("gives a later turn of a new chat run on an issue the key in the system prompt, and no line and no second note", async () => {
+    const s = setup({ queue: [onIssue()], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    s.fake.runs.addMessage.mockClear();
+    await resumeLinked(s, {}, [
+      message({ id: "m0", author: "agent", runId: "run1", text: "This watch is now on WT-7." }),
+      message({ id: "m1", text: "Go on." }),
+    ]);
+    expect(append(s.calls[1]!.options)).toMatch(keyLine);
+    expect(s.calls[1]!.prompt).toBe(chatReplyPrompt("Go on."));
+    expect(linkNotes(s.fake)).toEqual([]);
+  });
+
+  it("gives the key in the system prompt also on the first turn after a link", async () => {
+    const s = setup({ queue: [chat()], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    expect(append(s.calls[0]!.options)).not.toMatch(keyLine);
+    await resumeLinked(s);
+    expect(append(s.calls[1]!.options)).toMatch(keyLine);
+    expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+  });
+
+  it.each(["scoping", "implementation", "handoff", "merge"] as const)(
+    "gives no key line and no note to a new %s run on an issue",
+    async (kind) => {
+      const pr = kind === "handoff" || kind === "merge";
+      const s = setup({
+        queue: [run({ kind, issue: "WT-7" })],
+        env,
+        script: chatDone,
+        ...(pr ? { found: issue({ status: "In Review" }) } : {}),
+      });
+      if (pr) s.fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
+      await s.runner.claim();
+      await s.runner.idle();
+      expect(s.calls).toHaveLength(1);
+      expect(append(s.calls[0]!.options)).not.toContain("This watch is on");
+      expect(linkNotes(s.fake)).toEqual([]);
+    },
+  );
+
+  it("gives a chat run with no issue no key line and no note", async () => {
+    const s = setup({ queue: [chat()], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    await resumeLinked(s, { issue: null });
+    for (const c of s.calls) expect(append(c.options)).not.toContain("This watch is on");
+    expect(linkNotes(s.fake)).toEqual([]);
+  });
+
+  it("posts no note when the first turn of a new chat run fails before the init, and gives the line next turn", async () => {
+    let turns = 0;
+    const script: Script = async function* (ctx) {
+      turns += 1;
+      if (turns === 1) throw new Error("start failed");
+      yield* chatDone(ctx);
+    };
+    const s = setup({ queue: [onIssue()], env, script });
+    await s.runner.claim();
+    await s.runner.idle();
+    expect(linkNotes(s.fake)).toEqual([]);
+    await resumeLinked(s);
+    expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+  });
+
+  it("logs a failed post of the note on the first turn of a new chat run, goes on, and gives the line next turn", async () => {
+    const lines: string[] = [];
+    const s = setup({ queue: [onIssue()], env, script: chatDone, log: (line) => lines.push(line) });
+    s.fake.runs.addMessage.mockRejectedValueOnce(new Error("api down"));
+    await s.runner.claim();
+    await s.runner.idle();
+    expect(lines).toContain("note run1: Error: api down");
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    await resumeLinked(s);
+    expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
+    expect(linkNotes(s.fake)).toHaveLength(2);
+    expect(linkNotes(s.fake)[1]).toEqual(["run1", { text: "This watch is now on WT-7." }]);
   });
 
   // Each resume gives the issue line, not only a chat message. A restart resumes only an interrupted run.

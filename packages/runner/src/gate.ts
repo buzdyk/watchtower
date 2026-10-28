@@ -32,7 +32,17 @@ const WRAPPERS = new Set(["env", "command", "exec", "nohup", "time", "nice", "su
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "eval"]);
 const GIT_OPTIONS_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"]);
 const GH_PR_WRITES = new Set(["create", "merge", "close", "edit", "ready", "reopen"]);
-const GH_API_FIELDS = new Set(["-f", "-F", "--field", "--raw-field", "--input"]);
+// The gh commands that only read. Each other gh command is blocked.
+const GH_READS: Record<string, Set<string>> = {
+  pr: new Set(["view", "list", "diff", "checks"]),
+  run: new Set(["list", "view"]),
+  auth: new Set(["status"]),
+  repo: new Set(["view"]),
+};
+const GH_READ_LIST = "gh pr view, list, diff and checks, gh run list and view, gh api with GET, gh auth status and gh repo view";
+const GH_OPTIONS_WITH_VALUE = new Set(["-R", "--repo", "--hostname"]);
+// The short flags of gh api that take a value: -f and -F are fields, -X is the method.
+const GH_API_SHORT_WITH_VALUE = new Set(["f", "F", "H", "X", "p", "q", "t"]);
 export const LINEAR_SERVER = "linear";
 const LINEAR_PREFIX = `mcp__${LINEAR_SERVER}__`;
 export const WATCHTOWER_SERVER = "watchtower";
@@ -165,9 +175,12 @@ function checkGit(args: string[], ctx: GateContext): string | null {
   return null;
 }
 
-function checkGh(args: string[], ctx: GateContext): string | null {
-  const [group, action, ...rest] = args;
-  if (group === "pr" && action && GH_PR_WRITES.has(action)) {
+// gh is deny by default: a run uses it only to read. A handoff run has GH_TOKEN (ADR 0012), and it changes
+// its PR only through the runner tools.
+function checkGh(all: string[], ctx: GateContext): string | null {
+  const { words, args } = ghCommand(all);
+  const [group = "", action = ""] = words;
+  if (group === "pr" && GH_PR_WRITES.has(action)) {
     if (!ctx.handoff) return `gh pr ${action} is blocked. Call open_pr to open the draft PR. Nothing merges from a run.`;
     if (ctx.handoff.merge && (action === "edit" || action === "ready")) {
       return `gh pr ${action} is blocked. A merge run does not change the PR. Merge the base, commit, then call push_branch.`;
@@ -177,26 +190,56 @@ function checkGh(args: string[], ctx: GateContext): string | null {
     return `gh pr ${action} is blocked. The run works on the open PR #${ctx.handoff.pr}. Nothing merges, closes or opens a PR from a run.`;
   }
   if (group === "api") {
-    const method = apiMethod([action ?? "", ...rest]);
+    const method = apiMethod(args.slice(args.indexOf("api") + 1));
     if (method === "GET") return null;
     if (ctx.handoff && !ctx.handoff.merge) {
       return `gh api with method ${method} is blocked. Only GET calls are allowed. Call update_pr to set the PR body or to mark the PR ready.`;
     }
     return `gh api with method ${method} is blocked. Only GET calls are allowed.`;
   }
-  return null;
+  if (!group || GH_READS[group]?.has(action)) return null;
+  const blocked = `gh ${[group, action].filter(Boolean).join(" ")} is blocked. A run uses gh only to read: ${GH_READ_LIST}.`;
+  if (!ctx.handoff) return `${blocked} Call open_pr to open the draft PR.`;
+  if (ctx.handoff.merge) return `${blocked} Commit, then call push_branch. Nothing posts to GitHub from a merge run.`;
+  return `${blocked} Call push_branch to push, and update_pr to set the PR body or to mark the PR ready. Nothing posts a comment or a review to GitHub from a run.`;
 }
 
-// gh api uses POST when the call has fields and no method.
-function apiMethod(args: string[]): string {
+// The words of a gh command with no flags, and the arguments after the global flags. A flag such as -R
+// before the command does not hide the command from the gate.
+function ghCommand(args: string[]): { words: string[]; args: string[] } {
+  const words: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (arg === "-X" || arg === "--method") return (args[i + 1] ?? "").toUpperCase();
-    if (arg.startsWith("--method=")) return arg.slice(9).toUpperCase();
-    if (arg.startsWith("-X") && arg.length > 2) return arg.slice(2).toUpperCase();
+    if (!arg.startsWith("-")) words.push(arg);
+    else if (GH_OPTIONS_WITH_VALUE.has(arg)) i++;
   }
-  const hasFields = args.some((a) => GH_API_FIELDS.has(a) || /^(--field|--raw-field|--input)=/.test(a));
-  return hasFields ? "POST" : "GET";
+  return { words, args };
+}
+
+// gh api uses POST when the call has fields and no method. Short flags can be in one word, as in -iXPOST
+// or -fbody=x: a flag that takes a value takes the rest of the word, or the next word. gh uses the last
+// method of the call, as in -X GET -X POST.
+function apiMethod(args: string[]): string {
+  let fields = false;
+  let method: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--method") method = args[++i] ?? "";
+    if (arg.startsWith("--method=")) method = arg.slice(9);
+    if (/^--(field|raw-field|input)(=|$)/.test(arg)) fields = true;
+    if (arg.startsWith("--") || !arg.startsWith("-")) continue;
+    for (let j = 1; j < arg.length; j++) {
+      const flag = arg[j]!;
+      if (!GH_API_SHORT_WITH_VALUE.has(flag)) continue;
+      const rest = arg.slice(j + 1).replace(/^=/, "");
+      const value = rest || (args[i + 1] ?? "");
+      if (flag === "X") method = value;
+      if (flag === "f" || flag === "F") fields = true;
+      if (!rest) i++;
+      break;
+    }
+  }
+  return method?.toUpperCase() ?? (fields ? "POST" : "GET");
 }
 
 // The text inside $(...) and backticks, which the shell runs as commands.

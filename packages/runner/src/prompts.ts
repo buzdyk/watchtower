@@ -69,7 +69,14 @@ function mergeLines(pr: number): string[] {
 // `handoff` is the PR of a handoff run, or of a merge run with merge: true.
 // `chat` is true for a chat run. Its linear server is the server of .mcp.json with LINEAR_TOKEN of the
 // devcontainer, not the read proxy.
-export function systemAppend(linear = false, issue = true, handoff?: { pr: number; merge?: boolean }, chat = false): string {
+// `key` is the issue of a chat run. Only a chat run gets its line (WT-493).
+export function systemAppend(
+  linear = false,
+  issue = true,
+  handoff?: { pr: number; merge?: boolean },
+  chat = false,
+  key: string | null = null,
+): string {
   const decide = [
     "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
     "The run pauses after ask_question. It resumes with the answer in a new message.",
@@ -88,6 +95,7 @@ export function systemAppend(linear = false, issue = true, handoff?: { pr: numbe
     ...decide,
     ...(chat ? CHAT_EXTRACTION_LINES : EXTRACTION_LINES),
     ...(chat ? CHAT_LINES : []),
+    ...(chat && key ? [issueKeyLine(key)] : []),
     ...(handoff ? (handoff.merge ? mergeLines(handoff.pr) : handoffLines(handoff.pr)) : []),
     ...read,
   ].join("\n");
@@ -123,14 +131,6 @@ export function prNumber(url: string): number {
   const found = /\/pull\/(\d+)/.exec(url)?.[1];
   if (!found) throw new Error(`${url} is not the URL of a GitHub PR.`);
   return Number(found);
-}
-
-// True when the two URLs name the same PR. The branch is in one repo, so the number names its PR: a rename
-// or a move of the repo changes the URL that gh gives, not the number.
-// A URL with no PR number names no PR but itself.
-export function samePr(a: string, b: string): boolean {
-  const number = (url: string) => /\/pull\/(\d+)/.exec(url)?.[1];
-  return a === b || (number(a) !== undefined && number(a) === number(b));
 }
 
 // Adds the run prompt (message) after the issue prompt, as the first user message.
@@ -216,7 +216,7 @@ function implementationPrompt(issue: LinearIssue): string {
     "2. Call ask_question only when a decision stops you: it changes what you build, and the spec, the code and the conventions do not settle it. For other choices, take the conventional option and go on.",
     `   ${RECORD_BAR}`,
     "   If the spec does not cover the work at all, call hand_back. Say what is missing.",
-    "3. `make worktree` installed the dependencies when it created this worktree. If they are missing, run `pnpm install --frozen-lockfile` in the worktree root.",
+    "3. `make worktree` installed the dependencies when it created this worktree. If they are missing, run `make install` in the worktree root.",
     "4. Make the change. Add tests for it. Do not build work outside the spec: call record_extraction for each piece of it.",
     "5. Run the tests. Fix what fails.",
     "6. Commit on the current branch with a clear message. Do not push. Do not change the branch.",
@@ -261,6 +261,11 @@ export async function resumePrompt(client: Client, wakeup: Wakeup, questionOpen 
     return questionPrompt(await client.questions.get(wakeup.refId));
   }
   return reviewPrompt(await client.reviews.get(wakeup.refId));
+}
+
+// The system prompt line of a chat run that has an issue.
+export function issueKeyLine(key: string): string {
+  return `This watch is on ${key}.`;
 }
 
 // The note and the first prompt line of a chat run after its watch got its issue by a link (WT-231).

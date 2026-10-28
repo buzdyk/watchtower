@@ -2,9 +2,11 @@ import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   Activity,
   Client,
+  CreateExtractionHint,
   CreateSightingHint,
   DraftDoc,
   Extraction,
+  ExtractionHint,
   FailPublish,
   FinishPublish,
   InProgressWatch,
@@ -13,12 +15,14 @@ import type {
   IssueCursor,
   IssueSyncStatus,
   MarkDraftDoc,
+  MergedWatchResult,
   ReportCheckout,
   ReportDisk,
   ReportRunner,
   RunnerLease,
   TakeLease,
   Message,
+  PendingExtractionHint,
   PendingHint,
   Question,
   Review,
@@ -31,7 +35,7 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { CreateActivity, SetWatchPr, hintAnswer } from "@watchtower/contract";
+import { CreateActivity, SetWatchPr, extractionHintAnswer, hintAnswer } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
@@ -42,8 +46,11 @@ import type {
   ListIssuesInput,
   SaveDocumentInput,
   UploadInput,
+  WrittenIssue,
 } from "../src/linear.ts";
 import type { CheckoutPort } from "../src/checkout.ts";
+import { epicMember } from "../src/publish.ts";
+import type { PrState } from "../src/github.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
@@ -144,6 +151,8 @@ export function watchWithRuns(over: Partial<WatchWithRuns> = {}): WatchWithRuns 
     doneAt: null,
     prUrl: null,
     prOpenedAt: null,
+    prMergedAt: null,
+    mergeDoneAt: null,
     runs: [],
     suggestions: [],
     messageWaits: false,
@@ -175,6 +184,7 @@ export function issue(over: Partial<LinearIssue> = {}): LinearIssue {
     team: "WT",
     branch: "greg/wt-12-store-the-runs",
     updatedAt: "2026-10-22T09:00:00.000Z",
+    archived: false,
     ...over,
   };
 }
@@ -190,9 +200,13 @@ export function fakeLinear(found: LinearIssue = issue()) {
     children: vi.fn(async (_key: string): Promise<LinearIssue[]> => []),
     setStatus: vi.fn(async (_key: string, _state: string) => now),
     comment: vi.fn(async (_key: string, _body: string) => {}),
-    // An issue whose updatedAt moved has an edit in its history.
-    editedSince: vi.fn(async (_key: string, _since: string) => true),
-    setDescription: vi.fn(async (_key: string, _markdown: string, _title?: string) => now),
+    setDescription: vi.fn(
+      async (_key: string, markdown: string, title?: string): Promise<WrittenIssue> => ({
+        updatedAt: now,
+        title: title ?? found.title,
+        description: markdown,
+      }),
+    ),
     setBlockedBy: vi.fn(async (_key: string, _blockers: string[]) => now),
     createIssue: vi.fn(async (input: CreateIssueInput) => {
       if (!created.has(input.id)) created.set(input.id, `WT-${200 + created.size}`);
@@ -228,6 +242,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     pushHead: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
     setPrBody: vi.fn(async (_input: { cwd: string; url: string; body: string }) => {}),
     markPrReady: vi.fn(async (_input: { cwd: string; url: string }) => {}),
+    prState: vi.fn(async (_input: { cwd: string; url: string }): Promise<PrState> => ({ state: "OPEN", mergedAt: null })),
   };
 }
 
@@ -271,6 +286,7 @@ export function extraction(over: Partial<Extraction> = {}): Extraction {
     error: null,
     sha: null,
     startedWatchId: null,
+    hint: null,
     ...over,
   };
 }
@@ -279,7 +295,7 @@ export function draft(over: Partial<ScopingDraft> = {}): ScopingDraft {
   return {
     root: "WT-12",
     runId: "run1",
-    members: [{ key: "WT-12", updatedAt: "2026-10-22T09:00:00.000Z" }],
+    members: [epicMember(issue())],
     docs: [],
     completedAt: null,
     updatedAt: now,
@@ -361,7 +377,25 @@ export function fakeClient() {
         doneAt: null,
         prUrl: SetWatchPr.parse(input).prUrl,
         prOpenedAt: now,
+        prMergedAt: null,
+        mergeDoneAt: null,
       })),
+      // A merge that passes the checks of Mark done.
+      merged: vi.fn(
+        async (id: string, input: { prUrl: string; mergedAt: string }): Promise<MergedWatchResult> => ({
+          watch: {
+            id,
+            issue: "WT-12",
+            createdAt: now,
+            doneAt: now,
+            prUrl: input.prUrl,
+            prOpenedAt: now,
+            prMergedAt: input.mergedAt,
+            mergeDoneAt: now,
+          },
+          blocked: null,
+        }),
+      ),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
       suggest: vi.fn(
         async (watchId: string, input: { runId: string; items: Suggestion["items"] }): Promise<Suggestion> => ({
@@ -407,6 +441,13 @@ export function fakeClient() {
       link: vi.fn(async (_id: string, input: { issue: string }) => extraction({ status: "filed", issue: input.issue })),
       fail: vi.fn(async (_id: string, input: { wakeupId: string; error: string }) => extraction({ error: input.error })),
       fixed: vi.fn(async (id: string, input: { runId: string; sha: string }) => extraction({ id, status: "fixed", sha: input.sha })),
+      pendingHints: vi.fn(async (_question: string): Promise<PendingExtractionHint[]> => []),
+      addHint: vi.fn(async (extractionId: string, input: CreateExtractionHint): Promise<ExtractionHint> => ({
+        extractionId,
+        ...input,
+        answer: extractionHintAnswer(input.probabilities),
+        createdAt: now,
+      })),
     },
     drafts: {
       open: vi.fn(async (root: string, input: { runId: string; members: ScopingDraft["members"] }) =>

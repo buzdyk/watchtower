@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# scripts/install-deps: pnpm install --frozen-lockfile in a checkout, one install at a time.
+#
+# Usage: scripts/install-deps [DIR]. DIR: default the top level of the current checkout.
+#   INSTALL_DEPS_NAME  the prefix of the error lines. Default: scripts/install-deps.
+#
+# The install lock: the worktrees of /workspace and of the runner clone repos/watchtower share
+# one pnpm store. Two installs at the same time can fail in the store. So the script holds a
+# flock on <dir of `pnpm store path`>/worktree-install.lock around pnpm install. When another
+# install holds the lock, the script logs one line and waits, with no time limit. The script
+# releases the lock after the install, also when the install fails.
+#
+# The fallback lock is in the common git dir. The script uses it when pnpm store path fails or
+# gives no absolute path. It also uses it when it cannot read the dir of the store or write the
+# lock file there. When it cannot write the fallback lock either, it fails.
+set -euo pipefail
+
+fail() {
+  echo "${INSTALL_DEPS_NAME:-scripts/install-deps}: $*" >&2
+  exit 1
+}
+
+DIR="${1:-}"
+if [[ -z "$DIR" ]]; then
+  DIR=$(git rev-parse --show-toplevel 2>/dev/null) || fail "not in a git repo. Give the dir: scripts/install-deps <dir>."
+fi
+[[ -d "$DIR" ]] || fail "$DIR is not a directory."
+common=$(git -C "$DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+  fail "$DIR is not in a git repo."
+
+# The last line of pnpm store path is the path.
+lock=""
+store=$(cd "$DIR" && pnpm store path 2>/dev/null | tail -1) || store=""
+if [[ "$store" == /* ]]; then
+  lock_dir=$(dirname "$store")
+  mkdir -p "$lock_dir" 2>/dev/null || true
+  if [[ -r "$lock_dir" && -w "$lock_dir" ]] && : 2>/dev/null >>"$lock_dir/worktree-install.lock"; then
+    lock="$lock_dir/worktree-install.lock"
+  fi
+fi
+if [[ -z "$lock" ]]; then
+  lock="$common/worktree-install.lock"
+  : 2>/dev/null >>"$lock" || fail "cannot write the install lock $lock."
+fi
+exec {lock_fd}>>"$lock"
+if ! flock -n "$lock_fd"; then
+  echo "==> pnpm install: waiting for another pnpm install to finish (lock $lock)"
+  flock "$lock_fd"
+fi
+echo "==> pnpm install"
+# pnpm does not get the lock fd: a process that pnpm leaves running must not hold the lock.
+install_rc=0
+(cd "$DIR" && pnpm install --frozen-lockfile {lock_fd}>&-) || install_rc=$?
+exec {lock_fd}>&-
+[[ $install_rc -eq 0 ]] || fail "pnpm install --frozen-lockfile failed in $DIR."

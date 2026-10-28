@@ -31,6 +31,9 @@ const answered = question({
   answer: { optionKey: null, text: "Use 8100.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z" },
 });
 
+// The run r1 of the questions, in the runs of the issue.
+const runs = async () => [run({ issue: "WT-86" })];
+
 // w2 is the newest watch of the issue. Its latest run, r3, is running. w1 has the run r1 of the questions.
 function issueClient() {
   return fakeClient({
@@ -144,7 +147,7 @@ describe("issue page tabs", () => {
   });
 
   it("selects the Watches tab when the issue has no open question", async () => {
-    renderApp(fakeClient({ answered: async () => [answered] }), "/issues/WT-86");
+    renderApp(fakeClient({ answered: async () => [answered], runs }), "/issues/WT-86");
     expect(await screen.findByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Questions" })).toHaveTextContent(/^Questions$/);
   });
@@ -153,7 +156,7 @@ describe("issue page tabs", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let open = false;
     renderApp(
-      fakeClient({ open: async () => (open ? [question({ issue: "WT-86" })] : []) }),
+      fakeClient({ open: async () => (open ? [question({ issue: "WT-86" })] : []), runs }),
       "/issues/WT-86",
     );
     expect(await screen.findByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "true");
@@ -225,13 +228,6 @@ describe("issue page tabs", () => {
     expect(client.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-86" });
   });
 
-  it("shows an open question with a run that is not found as its text with no link", async () => {
-    renderApp(fakeClient({ open: async () => [question({ issue: "WT-86", runId: "r404" })] }), "/issues/WT-86");
-    const card = await screen.findByRole("article", { name: "Which store holds agent messages?" });
-    expect(within(card).getByRole("heading", { name: "Which store holds agent messages?" })).toBeInTheDocument();
-    expect(within(card).queryByRole("link")).not.toBeInTheDocument();
-  });
-
   it("links a question to the watch of a run on another issue key, by the ID of the run", async () => {
     // The issue moved to WT-86. Its questions moved, but its busy run r1 stayed on the old key.
     const client = fakeClient({
@@ -249,15 +245,12 @@ describe("issue page tabs", () => {
     expect(client.runs.get).toHaveBeenCalledWith("r1");
   });
 
-  it("gets a run that is not found, or that is found, by its ID only once over two loads", async () => {
+  it("gets a run by its ID only once over two loads", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const client = fakeClient({
       open: async () => [question({ issue: "WT-86", runId: "r1" })],
-      answered: async () => [{ ...answered, runId: "r-gone" }],
-      getRun: async (id) => {
-        if (id === "r-gone") throw new ApiRequestError(404, { error: "run not found" });
-        return run({ id, watchId: "w1", issue: "WT-12", status: "running" });
-      },
+      answered: async () => [{ ...answered, runId: "r2" }],
+      getRun: async (id) => run({ id, watchId: id === "r1" ? "w1" : "w2", issue: "WT-12", status: "running" }),
     });
     renderApp(client, "/issues/WT-86");
     const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
@@ -266,11 +259,11 @@ describe("issue page tabs", () => {
     expect(client.questions.list.mock.calls.filter(([p]) => p?.issue === "WT-86")).toHaveLength(4);
     expect(client.runs.get).toHaveBeenCalledTimes(2);
     expect(client.runs.get).toHaveBeenCalledWith("r1");
-    expect(client.runs.get).toHaveBeenCalledWith("r-gone");
+    expect(client.runs.get).toHaveBeenCalledWith("r2");
     expect(within(open).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
     await openTab("Answers");
     const card = within(panel("Answers")).getByRole("article", { name: "Which port?" });
-    expect(within(card).queryAllByRole("link").filter((l) => l.getAttribute("href")?.startsWith("/watches/"))).toEqual([]);
+    expect(within(card).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w2");
   });
 
   it("does not get by its ID a run of a question that is in the runs of the issue", async () => {
@@ -290,6 +283,17 @@ describe("issue page tabs", () => {
       "/issues/WT-86",
     );
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: HTTP 500");
+  });
+
+  it("shows the error state when the run of a question is not found", async () => {
+    renderApp(
+      fakeClient({
+        open: async () => [question({ issue: "WT-86", runId: "r1" })],
+        getRun: () => Promise.reject(new ApiRequestError(404, { error: "run not found" })),
+      }),
+      "/issues/WT-86",
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: run not found");
   });
 
   it("shows the answered questions newest first, with a link to the watch", async () => {
@@ -449,6 +453,7 @@ describe("ADR of a decision", () => {
     let current = { ...answered, adr };
     return fakeClient({
       answered: async () => [current],
+      runs,
       update: async (id, input) => {
         current = { ...current, id, adr: input.adr };
         return current;

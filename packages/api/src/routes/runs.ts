@@ -230,9 +230,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           .set({ ...input, ...(input.status === "running" ? { lastHeartbeatAt: at } : {}), updatedAt: at })
           .where(and(eq(runs.id, run.id), input.status === "running" ? ne(runs.status, "running") : undefined))
           .returning(fields(runs));
-        // With one connection (ADR 0014), the read check above stops a second change to running. The WHERE
-        // protects the lock on a pool of more than one connection: there, another change can come between
-        // the read and the update.
+        // The global write lock of db.write (ADR 0014, WT-419) runs the writes one after the other on any pool
+        // size, so the read check above stops a second change to running. The WHERE is a second protection.
         if (!row) throw conflict(RUN_IS_RUNNING);
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
         // watch that waits then gets a chat-reply wakeup for the run.

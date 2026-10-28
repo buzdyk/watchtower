@@ -15,6 +15,12 @@ describe("record_extraction in the prompts", () => {
     );
   });
 
+  it("tells the implementation to install missing dependencies with make install, not pnpm install", () => {
+    const prompt = issuePrompt("implementation", issue());
+    expect(prompt).toMatch(/^3\. .*If they are missing, run `make install` in the worktree root\.$/m);
+    expect(prompt).not.toContain("pnpm install");
+  });
+
   it("tells each run to file the issue of a skill as an extraction, not in Linear", () => {
     for (const append of [systemAppend(false, true), systemAppend(true, true), systemAppend(false, false)]) {
       expect(append).toMatch(/^When a skill says "file an issue", call record_extraction\. Do not create a Linear issue\.$/m);
@@ -233,6 +239,13 @@ describe("chats in the prompts", () => {
     expect(append).toContain("suggest_issues");
     expect(append).not.toContain("Linear is read-only for you.");
     expect(systemAppend(true, true, undefined, true)).not.toContain("suggest_issues");
+  });
+
+  it("gives the key line only to a chat run that has an issue", () => {
+    const line = /^This watch is on WT-7\.$/m;
+    expect(systemAppend(true, true, undefined, true, "WT-7")).toMatch(line);
+    expect(systemAppend(true, false, undefined, true)).not.toContain("This watch is on");
+    expect(systemAppend(true, true, undefined, false, "WT-7")).not.toContain("This watch is on");
   });
 
   it("tells a chat that the linear server of .mcp.json uses LINEAR_TOKEN of the devcontainer", () => {

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
+import type { Logger } from "drizzle-orm";
 import { afterEach, beforeAll } from "vitest";
 import { createClient, type Client, type Run, type UpsertIssue, type Watch } from "@watchtower/contract";
 import { createApp } from "../src/app.ts";
@@ -37,11 +38,12 @@ afterEach(async () => {
   await Promise.all(open.splice(0).map((client) => client.close()));
 });
 
-// A fresh store on PGlite, with the migrations applied. It closes after the test.
-export async function freshDb() {
+// A fresh store on PGlite, with the migrations applied. It closes after the test. The logger gets each query
+// that the store sends.
+export async function freshDb(logger?: Logger) {
   const client = (await (await migrated()).clone()) as PGlite;
   open.push(client);
-  return pgliteDb(client);
+  return pgliteDb(client, logger);
 }
 
 // A Listen on PGlite. drop() ends each open connection as a drop of the server would. fail: the next connects
@@ -78,8 +80,9 @@ export async function setup({
   token = TOKEN,
   activityRetentionDays,
   eventPingMs,
-}: { token?: string; activityRetentionDays?: number; eventPingMs?: number } = {}) {
-  const db = await freshDb();
+  logger,
+}: { token?: string; activityRetentionDays?: number; eventPingMs?: number; logger?: Logger } = {}) {
+  const db = await freshDb(logger);
   const listener = pgliteListen(db.$client);
   const changes = new ChangeFeed(listener.listen, { retryMs: 10, log: () => {} });
   feeds.push(changes);
@@ -125,7 +128,7 @@ export async function scopingWatchWithoutIssue(client: Client, db: Awaited<Retur
   await db
     .insert(schema.runs)
     .values({ id: runId, watchId, issue: null, kind: "scoping", prompt, status: "queued", createdAt: at, updatedAt: at });
-  const watch: Watch = { id: watchId, issue: null, createdAt: at, doneAt: null, prUrl: null, prOpenedAt: null };
+  const watch: Watch = { id: watchId, issue: null, createdAt: at, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null };
   return { watch, run: await client.runs.get(runId) };
 }
 
