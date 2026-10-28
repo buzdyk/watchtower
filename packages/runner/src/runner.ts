@@ -377,8 +377,8 @@ export function createRunner({
   // new question, and the log no new line, until one of the two commits moves. base: the base of the PR of the
   // watch at that check, null when the branch had no open PR or another open PR.
   const noOpenPr = new Map<string, { commits: string; base: string | null }>();
-  // The count of retargets. A merge check that a retarget passed keeps no entry in noOpenPr: gh can give it the
-  // base from before the retarget.
+  // The count of retargets. A merge check that a retarget passed keeps no entry of a base that is not prBase: gh
+  // can give it the base from before the retarget.
   let retargets = 0;
   // The same commits of each issue whose merge had no conflicts at the last check, with mergeMain conflicts.
   // The API and git merge-tree get no new call until one of the two commits moves.
