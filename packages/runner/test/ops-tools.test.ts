@@ -282,8 +282,17 @@ describe("op_execute once", () => {
     const { tools, exec } = await opsSetup("up");
     const answers = await Promise.all([callTool(tools, OP_EXECUTE), callTool(tools, OP_EXECUTE)]);
     expect(answers.map((a) => a.error).sort()).toEqual([false, true]);
-    expect(answers.find((a) => a.error)!.text).toBe("op_execute already ran in this run. It runs once. Nothing ran.");
+    expect(answers.find((a) => a.error)!.text).toBe("Another op_execute call is in progress. Nothing ran.");
     expect(exec.lines().filter((l) => l === "make up")).toHaveLength(1);
+  });
+
+  // The first call refuses after the second call came: the second call does not say that the command ran.
+  it("says that another call is in progress when the first call then refuses", async () => {
+    const { tools, fake, exec } = await opsSetup("up");
+    fake.runs.list.mockResolvedValue(running);
+    const answers = await Promise.all([callTool(tools, OP_EXECUTE), callTool(tools, OP_EXECUTE)]);
+    expect(answers.map((a) => a.text)).toEqual([expect.stringContaining("these runs are running"), "Another op_execute call is in progress. Nothing ran."]);
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([]);
   });
 
   it("posts the note of the command before it runs, and refuses in a later turn that finds the note", async () => {

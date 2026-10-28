@@ -65,6 +65,8 @@ export type OpsToolset = {
 };
 
 const ONCE = "op_execute already ran in this run. It runs once. Nothing ran.";
+// A call while another call runs: the first call can still refuse, so this call does not say that it ran.
+const IN_PROGRESS = "Another op_execute call is in progress. Nothing ran.";
 
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 
@@ -146,7 +148,8 @@ export function createOpsTools({
     {},
     async () => {
       // The guard is set before the first await, so a concurrent call refuses too.
-      if (executing || executed) return refuse(ONCE);
+      if (executing) return refuse(IN_PROGRESS);
+      if (executed) return refuse(ONCE);
       executing = true;
       try {
         if (await ranBefore()) return refuse(ONCE);
