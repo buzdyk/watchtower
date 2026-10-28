@@ -15,6 +15,12 @@ describe("record_extraction in the prompts", () => {
     );
   });
 
+  it("tells the implementation to install missing dependencies with make install, not pnpm install", () => {
+    const prompt = issuePrompt("implementation", issue());
+    expect(prompt).toMatch(/^3\. .*If they are missing, run `make install` in the worktree root\.$/m);
+    expect(prompt).not.toContain("pnpm install");
+  });
+
   it("tells each run to file the issue of a skill as an extraction, not in Linear", () => {
     for (const append of [systemAppend(false, true), systemAppend(true, true), systemAppend(false, false)]) {
       expect(append).toMatch(/^When a skill says "file an issue", call record_extraction\. Do not create a Linear issue\.$/m);
