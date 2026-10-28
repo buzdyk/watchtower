@@ -162,6 +162,18 @@ check "--github: a ::warning for each hit, and exit 1" \
 check "--github: skips files of another type and files that do not exist" \
   'scripts/prose-lint --github "$tmp/dir/d.yml" "$tmp/dir/e.js" "$tmp/src/pytool" "$tmp/gone.md"'
 check "--github: no file is no hit" 'scripts/prose-lint --github'
+# A copy of the script without comments-ts.awk: the comments of a .ts file cannot be extracted.
+mkdir -p "$tmp/broken/scripts/prose-lint.d"
+cp scripts/prose-lint "$tmp/broken/scripts/"
+cp scripts/prose-lint.d/patterns scripts/prose-lint.d/comments-sh.awk "$tmp/broken/scripts/prose-lint.d/"
+printf '// the guard\n' >"$tmp/broken/a.ts"
+check "file mode: a file whose comments cannot be extracted gives exit 2 and a message" \
+  '"$tmp/broken/scripts/prose-lint" "$tmp/broken/a.ts" >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -qx "prose-lint: cannot extract the comments of $tmp/broken/a.ts" "$tmp/err"'
+check "--github: a file whose comments cannot be extracted gives exit 2 and a message" \
+  '"$tmp/broken/scripts/prose-lint" --github "$tmp/broken/a.ts" >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -qx "prose-lint: cannot extract the comments of $tmp/broken/a.ts" "$tmp/err"'
+check "hook: a write that cannot be checked is not refused, and the user sees that it was not checked" \
+  'out=$(jq -n "{tool_name: \"Write\", session_id: \"s\", tool_input: {file_path: \"/x/a.ts\", content: \"// the guard\"}}" | "$tmp/broken/scripts/prose-lint" --hook 2>/dev/null); [ $? = 0 ] && [ "$(jq -r .systemMessage <<<"$out")" = "prose-lint: cannot extract the comments of /x/a.ts, not checked" ] && [ "$(jq -r ".hookSpecificOutput // empty" <<<"$out")" = "" ]'
+
 check "--help: prints the usage on stdout and exits 0" \
   'scripts/prose-lint --help >"$tmp/out" 2>"$tmp/err" && grep -qF -- "--github PATH..." "$tmp/out" && [ ! -s "$tmp/err" ]'
 check "no argument: prints the usage on stderr and exits 2" \

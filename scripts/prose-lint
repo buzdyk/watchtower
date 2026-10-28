@@ -27,7 +27,9 @@
 # so the usual prompt still applies), with the remaining hits shown to the user, so
 # prose can never stall the flow indefinitely. A clean write resets the counter. State lives under ${TMPDIR:-/tmp}/prose-lint/<session_id>/.
 #
-# File mode and --github exit 1 if anything was flagged.
+# File mode and --github exit 1 if anything was flagged, and exit 2 if the comments of
+# a file cannot be extracted. The hook does not refuse a write that it cannot check:
+# it tells the user that the file was not checked.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -79,7 +81,8 @@ targets() {
 
 # lint_files PATH... → TSV "file<TAB>line<TAB>label<TAB>fragment<TAB>hint"
 # The text of file number N goes to $work/N, so that each rule runs one grep for all
-# the files.
+# the files. If the comments of a file cannot be extracted, lint_files creates
+# $work/failed and prints no hits: the caller exits 2.
 lint_files() {
   local f kind n=0 prose=() code=()
   : > "$work/names"
@@ -87,10 +90,14 @@ lint_files() {
     [ -r "$f" ] || continue
     n=$((n + 1))
     kind=$(kind_of "$f")
-    extract "$kind" < "$f" > "$work/$n"
+    if ! extract "$kind" < "$f" > "$work/$n"; then
+      printf 'prose-lint: cannot extract the comments of %s\n' "$f" >&2
+      : > "$work/failed"
+    fi
     printf '%s\n' "$f" >> "$work/names"
     case "$kind" in ts|sh|make) code+=("$n") ;; *) prose+=("$n") ;; esac
   done < <(targets "$@")
+  [ ! -e "$work/failed" ] || return 2
   { [ ${#prose[@]} -eq 0 ] || lint_text 0 "${prose[@]}"
     [ ${#code[@]} -eq 0 ] || lint_text 1 "${code[@]}"
   } | awk -F'\t' -v OFS='\t' 'NR == FNR { name[FNR] = $0; next } { $1 = name[$1]; print }' "$work/names" - \
@@ -166,7 +173,12 @@ case "${1:-}" in
       kind=$(kind_of "$path")
     fi
     [ -n "$kind" ] || exit 0
-    printf '%s' "${text%.}" | extract "$kind" > "$work/1"
+    rel=${path#"$PWD/"}
+    # A write that cannot be checked is not refused: the user sees that it was not checked.
+    if ! printf '%s' "${text%.}" | extract "$kind" > "$work/1"; then
+      jq -n --arg path "$rel" '{systemMessage: ("prose-lint: cannot extract the comments of " + $path + ", not checked")}'
+      exit 0
+    fi
     code=0; case "$kind" in ts|sh|make) code=1 ;; esac
 
     state_dir="${TMPDIR:-/tmp}/prose-lint/$session"
@@ -174,7 +186,6 @@ case "${1:-}" in
     counter="$state_dir/$(cksum <<<"$path" | cut -d' ' -f1)"
     max=${PROSE_LINT_MAX_REFUSALS:-2}
 
-    rel=${path#"$PWD/"}
     hits=$(lint_text "$code" 1 | cut -f2- | sort -t"$(printf '\t')" -k1,1n -s | group_by_line | head -12)
     if [ -z "$hits" ]; then
       rm -f "$counter"
@@ -216,6 +227,7 @@ case "${1:-}" in
     for f in "$@"; do [ -f "$f" ] && [ -n "$(kind_of "$f")" ] && files+=("$f"); done
     [ ${#files[@]} -gt 0 ] || exit 0
     out=$(lint_files "${files[@]}")
+    [ ! -e "$work/failed" ] || exit 2
     [ -z "$out" ] && exit 0
     # A GitHub annotation: "%", CR and LF in the message, and also "," and ":" in a
     # property, are escaped.
@@ -227,6 +239,7 @@ case "${1:-}" in
 
   *)
     out=$(lint_files "$@" | awk -F'\t' '{ printf "%s:%s: %s: \"%s\"%s\n", $1, $2, $3, $4, ($5 != "" ? "  -> " $5 : "") }')
+    [ ! -e "$work/failed" ] || exit 2
     [ -z "$out" ] && exit 0
     printf '%s\n' "$out"
     exit 1 ;;
