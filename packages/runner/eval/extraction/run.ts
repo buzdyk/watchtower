@@ -80,7 +80,8 @@ export async function storedExtractions(api: { baseUrl: string; token?: string; 
   return StoredList.parse(json).toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
 }
 
-async function exportStored(client: Client, extractions: StoredExtraction[], base: string): Promise<Case[]> {
+// The cases of the stored extractions, in the order of the extractions: oldest first.
+export async function exportStored(client: Client, extractions: StoredExtraction[], base: string): Promise<Case[]> {
   const watches = new Map<string, Promise<WatchWithRuns>>();
   const watch = (id: string) => {
     if (!watches.has(id)) watches.set(id, client.watches.get(id));
