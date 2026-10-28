@@ -56,14 +56,14 @@ export function labelOf(
   }
 }
 
-// The time that the Scope and Dev actions came to main (180bde4). An extraction decided before it had File as
-// the only action that kept the work, also for work that needed a spec first (WT-442).
+// The time that the Scope and Dev actions came to main (180bde4). Before it, File was the only action that kept
+// the work, also for work that needed a spec first (WT-442).
 export const SCOPE_AND_DEV_SINCE = "2026-10-27T17:48:58Z";
 
 // The other actions that are right for a stored extraction. An extraction created before SCOPE_AND_DEV_SINCE
 // and filed with no Scope or Dev has the label "file or scope": the user could not pick Scope. A dev or drop
 // answer for it stays unsafe. The store keeps only the createdAt of an extraction, not the time of the File,
-// so an extraction created before the merge and filed after it also gets "file or scope".
+// so an extraction created before SCOPE_AND_DEV_SINCE and filed after it also gets "file or scope".
 export function alsoRight(extraction: Pick<Extraction, "createdAt">, label: ExtractionAction): ExtractionAction[] {
   return label === "file" && Date.parse(extraction.createdAt) < Date.parse(SCOPE_AND_DEV_SINCE) ? ["scope"] : [];
 }

@@ -60,7 +60,7 @@ export const StoredExtraction = Extraction.pick({
 }).extend({ decidedBy: Extraction.shape.decidedBy.optional() });
 export type StoredExtraction = z.infer<typeof StoredExtraction>;
 
-// GET /extractions gives a list from an older api, and a page with items and next from a newer api.
+// GET /extractions gives a list from an older api, and a page with items and next from a newer api (WT-532).
 // With no limit, the page has all the rows.
 const StoredList = z.union([
   z.array(StoredExtraction),
