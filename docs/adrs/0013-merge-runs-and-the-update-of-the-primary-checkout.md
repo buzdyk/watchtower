@@ -15,7 +15,8 @@ an issue read it, so they read old code.
 
 [ADR 0007](0007-runner-implementation-runs-commit-and-push.md) and
 [ADR 0009](0009-runner-handoff-runs.md) say which runs push, and through which tools. A
-run of the runner gets no token.
+scoping, implementation or merge run gets no token. [ADR 0012](0012-handoff-runs-and-chats-get-the-github-token.md)
+gives `GH_TOKEN` to the session of a handoff run and of a chat.
 
 The api of a compose stack runs `tsx watch` on a bind mount. New files restart it. The runner
 has no recovery of the runs that a restart stops (WT-32).
