@@ -108,6 +108,13 @@ describe("the runner lease", () => {
     expect((await client.runner.lease(A)).held).toBe(false);
   });
 
+  it("gives a lease with a holder and no expiry to another runner", async () => {
+    const { db, client } = await setup();
+    await client.runner.lease(A);
+    await db.update(runnerReport).set({ leaseExpiresAt: null });
+    expect(await client.runner.lease(B, { timeoutMs: 2_000 })).toEqual({ held: true, lease: { ...B, expiresAt: expect.any(String) } });
+  });
+
   it("takes the lease again when it expires between the take and the read of the holder", async () => {
     const { call, client, db } = await setup();
     const { lease } = await client.runner.lease(A);

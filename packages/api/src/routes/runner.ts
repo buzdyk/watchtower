@@ -55,8 +55,8 @@ export function runnerRoutes(db: Db) {
         return c.json(await state());
       })
       .get("/", async (c) => c.json(await state()))
-      // One conditional upsert: the caller takes the lease when no runner holds it, when it expired, or when
-      // the caller holds it. Else the update changes no row, and the API answers 409 with the holder. Two
+      // One conditional upsert: the caller takes the lease when no runner holds it, when it expired or has no
+      // expiry, or when the caller holds it. Else the update changes no row, and the API answers 409 with the holder. Two
       // takes at the same time on one row: Postgres runs the second upsert after the first, and the
       // condition of the second sees the lease of the first.
       .put("/lease", async (c) => {
@@ -73,7 +73,7 @@ export function runnerRoutes(db: Db) {
               .onConflictDoUpdate({
                 target: runnerReport.id,
                 set,
-                setWhere: sql`${runnerReport.leaseRunner} is null or ${runnerReport.leaseExpiresAt} <= ${at.toISOString()} or ${runnerReport.leaseRunner} = ${runner}`,
+                setWhere: sql`${runnerReport.leaseRunner} is null or ${runnerReport.leaseExpiresAt} is null or ${runnerReport.leaseExpiresAt} <= ${at.toISOString()} or ${runnerReport.leaseRunner} = ${runner}`,
               })
               .returning(leaseColumns),
           );
