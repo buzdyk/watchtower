@@ -30,6 +30,7 @@ import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import type { ChangeStream } from "./events.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
+import { createBranchFiles } from "./branch-files.ts";
 import { createHints } from "./hints.ts";
 import type { JevPort } from "./jev.ts";
 import { HAND_BACK } from "./issue-tools.ts";
@@ -83,7 +84,8 @@ export type RunnerDeps = {
   // The least time between two syncs of the Linear issues. A tick of the serve loop starts a sync
   // when this time has passed since the last one started.
   syncMs?: number;
-  // Gives each open sighting a hint: dev or scoping. Without it (no JEV_API_TOKEN), sightings get no hint.
+  // Gives each open sighting a hint (dev or scoping), and each unfiled extraction a probability for each action.
+  // Without it (no JEV_API_TOKEN), sightings and extractions get no hint.
   jev?: JevPort;
   // The least time between two rounds of hints.
   hintMs?: number;
@@ -311,7 +313,9 @@ export function createRunner({
   const syncStop = new AbortController();
   let syncing: Promise<void> | undefined;
   let lastSyncAt = -Infinity;
-  const hints = jev ? createHints({ client, jev, log }) : undefined;
+  const hints = jev
+    ? createHints({ client, jev, branchFiles: createBranchFiles({ base: `origin/${prBase}`, log }), log })
+    : undefined;
   const hintStop = new AbortController();
   let hinting: Promise<void> | undefined;
   let lastHintAt = -Infinity;
@@ -1356,7 +1360,8 @@ export function createRunner({
       .finally(() => (syncing = undefined));
   }
 
-  // Asks Jev about the open sightings in the background, as the sync does. At most one round at a time.
+  // Asks Jev about the open sightings and the unfiled extractions in the background, as the sync does. At most
+  // one round at a time.
   function hintSightings(): void {
     if (!hints || hinting || hintStop.signal.aborted || Date.now() - lastHintAt < hintMs) return;
     lastHintAt = Date.now();

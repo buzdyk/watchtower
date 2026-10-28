@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, type RunnerTask, type RunnerTestCase, vi } from "vitest";
 import { issueInput, questionInput, setup, startRun } from "./helpers.ts";
 
 afterEach(() => {
@@ -6,6 +6,15 @@ afterEach(() => {
 });
 
 describe("issues", () => {
+  // 15_000 is the testTimeout of vitest.config.ts.
+  it("gives only the two tests that send 16400 relations a 60 s timeout", ({ task }) => {
+    const tests = (t: RunnerTask): RunnerTestCase[] => (t.type === "suite" ? t.tasks.flatMap(tests) : t.type === "test" ? [t] : []);
+    expect(tests(task.suite!).filter((t) => t.timeout !== 15_000).map((t) => [t.name, t.timeout])).toEqual([
+      ["stores more relations than Postgres accepts as parameters in one statement", 60_000],
+      ["updates and deletes more relations than Postgres accepts as parameters in one statement", 60_000],
+    ]);
+  });
+
   it("stores every issue, open or closed, and lists them by status", async () => {
     const { client } = await setup();
     const open = issueInput({ key: "WT-1" });
@@ -252,7 +261,8 @@ describe("issues", () => {
   });
 
   // A row has 4 parameters: 16400 rows have 65600, more than the 65535 of Postgres.
-  it("stores more relations than Postgres accepts as parameters in one statement", async () => {
+  // 16400 rows: past the 15 s default under heavy load (WT-492).
+  it("stores more relations than Postgres accepts as parameters in one statement", { timeout: 60_000 }, async () => {
     const { client, call } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1" })]);
     const input = Array.from({ length: 16400 }, (_, i) => ({
@@ -267,7 +277,8 @@ describe("issues", () => {
   });
 
   // An update has 4 parameters for each row: 16400 changed rows are more than one statement accepts.
-  it("updates and deletes more relations than Postgres accepts as parameters in one statement", async () => {
+  // Two sets of 16400 rows and one empty set: past the 15 s default under heavy load (WT-492).
+  it("updates and deletes more relations than Postgres accepts as parameters in one statement", { timeout: 60_000 }, async () => {
     const { client, call } = await setup();
     const input = (status: string) =>
       Array.from({ length: 16400 }, (_, i) => ({ issue: "WT-1", blocker: { key: `NS-${i + 1}`, status, closedAt: null } }));

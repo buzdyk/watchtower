@@ -2,9 +2,11 @@ import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   Activity,
   Client,
+  CreateExtractionHint,
   CreateSightingHint,
   DraftDoc,
   Extraction,
+  ExtractionHint,
   FailPublish,
   FinishPublish,
   InProgressWatch,
@@ -20,6 +22,7 @@ import type {
   RunnerLease,
   TakeLease,
   Message,
+  PendingExtractionHint,
   PendingHint,
   Question,
   Review,
@@ -32,7 +35,7 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { CreateActivity, SetWatchPr, hintAnswer } from "@watchtower/contract";
+import { CreateActivity, SetWatchPr, extractionHintAnswer, hintAnswer } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
@@ -283,6 +286,7 @@ export function extraction(over: Partial<Extraction> = {}): Extraction {
     error: null,
     sha: null,
     startedWatchId: null,
+    hint: null,
     ...over,
   };
 }
@@ -437,6 +441,13 @@ export function fakeClient() {
       link: vi.fn(async (_id: string, input: { issue: string }) => extraction({ status: "filed", issue: input.issue })),
       fail: vi.fn(async (_id: string, input: { wakeupId: string; error: string }) => extraction({ error: input.error })),
       fixed: vi.fn(async (id: string, input: { runId: string; sha: string }) => extraction({ id, status: "fixed", sha: input.sha })),
+      pendingHints: vi.fn(async (_question: string): Promise<PendingExtractionHint[]> => []),
+      addHint: vi.fn(async (extractionId: string, input: CreateExtractionHint): Promise<ExtractionHint> => ({
+        extractionId,
+        ...input,
+        answer: extractionHintAnswer(input.probabilities),
+        createdAt: now,
+      })),
     },
     drafts: {
       open: vi.fn(async (root: string, input: { runId: string; members: ScopingDraft["members"] }) =>
