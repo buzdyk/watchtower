@@ -11,18 +11,13 @@ import { IssueLink } from "./IssueLink.tsx";
 // the header shows only the key, also after an earlier load gave the issue. A failed load keeps the
 // last answer. With no answer, the key gets the failed mark. The blockers show below the status, and
 // the children below them. With titleLine, the heading shows the title, or the key with no title, then
-// an issue icon link and a PR icon link when prUrl is set.
-export function IssueHeader({
-  issue,
-  titleLine = false,
-  prUrl = null,
-  children,
-}: {
-  issue: string;
-  titleLine?: boolean;
-  prUrl?: string | null;
-  children?: ReactNode;
-}) {
+// an issue icon link and a PR icon link when prUrl is set. The type accepts prUrl only with titleLine.
+type IssueHeaderProps = { issue: string; children?: ReactNode } & (
+  | { titleLine: true; prUrl: string | null }
+  | { titleLine?: false; prUrl?: never }
+);
+
+export function IssueHeader({ issue, titleLine = false, prUrl = null, children }: IssueHeaderProps) {
   const client = useClient();
   // Null when the store has no row for the key.
   const { data, error } = usePolling(
