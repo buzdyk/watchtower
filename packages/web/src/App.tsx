@@ -10,6 +10,7 @@ import { ExtractionsPage } from "./pages/Extractions.tsx";
 import { EventsPage, QuestionsPage, RoutingPage } from "./pages/InboxPage.tsx";
 import { IssueRoute } from "./pages/IssuePage.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
+import { OpsPage } from "./pages/OpsPage.tsx";
 import { RunRedirect, WatchPage } from "./pages/WatchPage.tsx";
 import { DonePage, StagePage } from "./pages/WatchesPage.tsx";
 import { UnfiledExtractionsProvider } from "./unfiledExtractions.tsx";
@@ -30,6 +31,7 @@ export function App() {
                   <Route path="inbox/asks" element={<AsksPage />} />
                   <Route path="events" element={<EventsPage />} />
                   <Route path="inbox/events" element={<Navigate to="/events" replace />} />
+                  <Route path="ops" element={<OpsPage />} />
                   <Route path="watches" element={<Navigate to="/watches/scoping" replace />} />
                   <Route path="watches/scoping" element={<StagePage key="scoping" stage="scoping" />} />
                   <Route path="watches/dev" element={<StagePage key="dev" stage="dev" />} />

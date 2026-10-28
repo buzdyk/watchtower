@@ -104,6 +104,9 @@ export function fakeClient(overrides: {
   disk?: WebClient["disk"]["get"];
   // The state of the claim of the runner. Defaults to no report yet.
   runner?: WebClient["runner"]["get"];
+  // The supervisor report and the last op of each action. Defaults to no report and no ops.
+  ops?: WebClient["ops"]["get"];
+  startOps?: WebClient["ops"]["start"];
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -238,6 +241,12 @@ export function fakeClient(overrides: {
     },
     runner: {
       get: vi.fn<WebClient["runner"]["get"]>(overrides.runner ?? (() => Promise.resolve({ report: null, lease: null }))),
+    },
+    ops: {
+      get: vi.fn<WebClient["ops"]["get"]>(
+        overrides.ops ?? (() => Promise.resolve({ supervisor: null, last: { runner: null, pull: null, up: null } })),
+      ),
+      start: vi.fn<WebClient["ops"]["start"]>(overrides.startOps ?? (() => Promise.reject(new Error("not stubbed")))),
     },
   } satisfies WebClient;
 }

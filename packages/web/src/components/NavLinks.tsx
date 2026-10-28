@@ -1,3 +1,4 @@
+import { Wrench } from "lucide-react";
 import { useCallback, useEffect, useId, useRef } from "react";
 import { NavLink, useMatch } from "react-router";
 import { useOpenAsks } from "../openAsks.tsx";
@@ -97,7 +98,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           ))}
         </ul>
       </li>
-      {/* The pages for a look back, not for work: they go last, in a quieter color. */}
+      {/* The pages for a look back and the ops page, not for work on an issue: they go last, in a quieter color. */}
       <li className="nav-minor">
         <ul className="nav-links">
           <li>
@@ -108,6 +109,14 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           <li>
             <NavLink to="/events" onClick={onNavigate}>
               Events
+            </NavLink>
+          </li>
+          <li>
+            <NavLink to="/ops" onClick={onNavigate}>
+              <span className="nav-icon-label">
+                <Wrench size={14} aria-hidden="true" />
+                Ops
+              </span>
             </NavLink>
           </li>
         </ul>
