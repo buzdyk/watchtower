@@ -272,7 +272,9 @@ function WatchChat({ watchId }: { watchId: string }) {
     document.getElementById("page-title")?.focus();
     reloadWatch();
   };
-  const onLink = state.data && !state.data.watch.issue && !state.data.watch.doneAt ? linkIssue : null;
+  // An ops watch takes no issue (ADR 0017).
+  const onLink =
+    state.data && !state.data.watch.issue && !state.data.watch.doneAt && !isOps(state.data.watch) ? linkIssue : null;
   // The new run shows at once. The watch then tells what waits, as after a sent message.
   const runStarted = (run: Run) => {
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, run], latestRunUnstarted: false } }));
@@ -1083,6 +1085,9 @@ function MarkDone({
 
 // A watch with a chat run is a chat (ADR 0011).
 const isChat = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "chat");
+
+// A watch with an ops run is an ops watch: it takes no other run and no issue (ADR 0017).
+const isOps = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "ops");
 
 // The kind of a new run that does the work of the run. A run from before the kind was stored is an
 // implementation run when it has a branch, as in the runner. Null for a kind that the page cannot start.

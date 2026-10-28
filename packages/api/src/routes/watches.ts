@@ -82,11 +82,20 @@ async function requireNoOpenWatch(store: Reader, issue: string) {
 
 // A watch with a chat run is a chat (ADR 0011).
 export async function isChat(store: Reader, watchId: string): Promise<boolean> {
+  return hasRunOfKind(store, watchId, "chat");
+}
+
+// An ops watch holds one ops run: it takes no other run and no issue (ADR 0017).
+export async function isOps(store: Reader, watchId: string): Promise<boolean> {
+  return hasRunOfKind(store, watchId, "ops");
+}
+
+async function hasRunOfKind(store: Reader, watchId: string, kind: "chat" | "ops"): Promise<boolean> {
   const row = await first(
     store
       .select({ id: runs.id })
       .from(runs)
-      .where(and(eq(runs.watchId, watchId), eq(runs.kind, "chat")))
+      .where(and(eq(runs.watchId, watchId), eq(runs.kind, kind)))
       .limit(1),
   );
   return Boolean(row);
@@ -275,6 +284,7 @@ async function linkIssue(store: Store, id: string, issue: string): Promise<Watch
   const watch = await lockWatch(store, id);
   if (watch.issue === issue) return watch;
   if (watch.issue) throw conflict(`the watch already has issue ${watch.issue}`);
+  if (await isOps(store, watch.id)) throw conflict("an ops watch takes no issue");
   requireNotDone(watch);
   const row = await first(store.select().from(issues).where(eq(issues.key, issue)).limit(1));
   if (!row) throw new HttpError(404, { error: `issue ${issue} is not synced or does not exist` });

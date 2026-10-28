@@ -13,6 +13,7 @@ import { extractionRoutes } from "./routes/extractions.ts";
 import { findingRoutes } from "./routes/findings.ts";
 import { inProgressRoutes } from "./routes/in-progress.ts";
 import { issueRoutes } from "./routes/issues.ts";
+import { opsRoutes, supervisorRoutes } from "./routes/ops.ts";
 import { questionRoutes } from "./routes/questions.ts";
 import { reviewRoutes } from "./routes/reviews.ts";
 import { runRoutes } from "./routes/runs.ts";
@@ -68,6 +69,8 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/checkout", checkoutRoutes(db));
   app.route("/disk", diskRoutes(db));
   app.route("/runner", runnerRoutes(db));
+  app.route("/ops", opsRoutes(db));
+  app.route("/supervisor", supervisorRoutes(db));
 
   app.notFound((c) => c.json({ error: "not found" }, 404));
   app.onError((err, c) => {
