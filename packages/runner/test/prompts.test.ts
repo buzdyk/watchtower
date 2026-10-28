@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { handoffPrompt, issuePrompt, mergePrompt, prNumber, systemAppend, chatPrompt } from "../src/prompts.ts";
-import { issue } from "./fakes.ts";
+import { answersPrompt, handoffPrompt, issuePrompt, mergePrompt, prNumber, systemAppend, chatPrompt } from "../src/prompts.ts";
+import { issue, question } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
   it("tells each run to call record_extraction for work that has no ticket", () => {
@@ -288,5 +288,52 @@ describe("chats in the prompts", () => {
 
   it("gives no chat lines to the other runs", () => {
     expect(systemAppend(true, false)).not.toContain("This is a chat");
+  });
+});
+
+describe("answer prompts", () => {
+  it("keeps the prompt of one answer", () => {
+    expect(answersPrompt([question()])).toBe(
+      [
+        "Your question has an answer. Continue the work.",
+        "",
+        "Question: SQLite or Postgres?",
+        "Chosen option: a (SQLite)",
+        "Answer text: Keep it local.",
+      ].join("\n"),
+    );
+  });
+
+  // WT-449: one block for each answer, in the given order. The runner gives the order of the questions: two
+  // questions can have the same time.
+  it("gives one block for each answer, in the given order", () => {
+    const later = question({
+      id: "q2",
+      question: "REST or RPC?",
+      options: [
+        { key: "r", label: "REST", description: null },
+        { key: "p", label: "RPC", description: null },
+      ],
+      answer: { optionKey: "p", text: "", answeredBy: "greg", answeredAt: "2026-10-23T10:00:00.000Z" },
+      createdAt: "2026-10-23T10:00:01.000Z",
+    });
+    expect(answersPrompt([later, question()])).toBe(
+      [
+        "Your questions have answers. Continue the work.",
+        "",
+        "Question: REST or RPC?",
+        "Chosen option: p (RPC)",
+        "",
+        "Question: SQLite or Postgres?",
+        "Chosen option: a (SQLite)",
+        "Answer text: Keep it local.",
+      ].join("\n"),
+    );
+  });
+
+  it("tells the agent that the run resumes when each of its questions has an answer", () => {
+    expect(systemAppend()).toContain(
+      "The run pauses after ask_question. It resumes when each of its questions has an answer, with all the answers in one message.",
+    );
   });
 });

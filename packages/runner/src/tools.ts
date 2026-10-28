@@ -99,7 +99,7 @@ export function createToolset({
   const questionTools = (): SdkMcpToolDefinition<any>[] => {
     const askQuestion = tool(
       ASK_QUESTION,
-      "Ask the user a decision question with options and your recommendation. The run pauses after this call and resumes with the answer.",
+      "Ask the user a decision question with options and your recommendation. The run pauses after this call. It resumes when each of its questions has an answer, with all the answers in one message.",
       questionShape,
       (args, extra) =>
         call(CreateQuestion, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {

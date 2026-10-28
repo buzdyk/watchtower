@@ -140,7 +140,7 @@ pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; th
 
 Agents post questions through the `watchtower` tools, not the API ([ADR 0004](docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)). Each question belongs to a run. The user answers it in the inbox or on the page of its watch.
 
-CI (`.github/workflows/ci.yml`) runs on every PR and on every push to `main`. The check `CI / Watch Tower` runs `pnpm install --frozen-lockfile`, `pnpm -r typecheck` and `pnpm test` (Node 22, pnpm 12). A failed test makes the check red. The job runs on `ubuntu-latest`, or on a RunsOn runner in our AWS account when the repo variable `CI_RUNNER` is `runs-on`. [docs/ci.md](docs/ci.md) has the setup steps and the fallback.
+CI (`.github/workflows/ci.yml`) runs on every PR and on every push to `main`. The check `CI / Watch Tower` runs `pnpm install --frozen-lockfile`, `pnpm -r typecheck` and `pnpm test` (Node 22, pnpm 12). A failed test makes the check red. The job runs on `ubuntu-latest`, on a RunsOn runner in our AWS account when the repo variable `CI_RUNNER` is `runs-on`, or on the self-hosted runner on the Mac mini when it is `self-hosted`. [docs/ci.md](docs/ci.md) has the setup steps and the fallback.
 
 ## Migrations
 

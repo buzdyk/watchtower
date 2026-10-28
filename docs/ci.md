@@ -1,15 +1,18 @@
 # CI
 
-The check `CI / Watch Tower` (`.github/workflows/ci.yml`) runs on a GitHub-hosted runner or on a
-RunsOn runner. [RunsOn](https://runs-on.com) is a CloudFormation stack in our own AWS account
-and a GitHub App. It starts one EC2 runner for each job, so the job uses no GitHub-hosted minutes.
+The check `CI / Watch Tower` (`.github/workflows/ci.yml`) runs on a GitHub-hosted runner, on a
+RunsOn runner or on the self-hosted runner on the Mac mini. [RunsOn](https://runs-on.com) is a
+CloudFormation stack in our own AWS account and a GitHub App. It starts one EC2 runner for each
+job, so the job uses no GitHub-hosted minutes.
 
 The repo variable `CI_RUNNER` selects the runner. A change of the variable needs no commit.
+The case of the value does not matter.
 
 | `vars.CI_RUNNER` | The job runs on |
 | -- | -- |
-| `runs-on` | A RunsOn runner: 2 vCPU, x64, image `ubuntu24-full-x64`. The image matches `ubuntu-latest` and has Docker for the Postgres service and the shell tests. |
-| Not set, or a different value | `ubuntu-latest` (GitHub-hosted) |
+| `runs-on` | A RunsOn runner: 2 vCPU, x64, image `ubuntu24-full-x64`. The image matches `ubuntu-latest` and has Docker for the Postgres service. |
+| `self-hosted` | A self-hosted runner with the labels `self-hosted`, `linux` and `arm64`: the runner in the Colima profile `ci` on the Mac mini. |
+| Not set, or a different value (for example `selfhosted`) | `ubuntu-latest` (GitHub-hosted) |
 
 The RunsOn label is `runs-on=<run id>/runner=2cpu-linux-x64/image=ubuntu24-full-x64`. The run id
 ties the runner to this workflow run. The AWS region is a property of the stack, not of the
@@ -41,8 +44,108 @@ Delete the repo variable `CI_RUNNER`, or set it to `github`. The next run goes t
 `ubuntu-latest`. Set `CI_RUNNER=runs-on` again to go back to RunsOn.
 
 If the stack or the App is down, a job with `CI_RUNNER=runs-on` stays in the queue and the check
-stays pending. GitHub cancels it after 24 hours. A change of the variable does not move a job
-that is in the queue: do the fallback, then cancel the run and re-run it.
+stays pending. After 24 hours in the queue, GitHub ends the job and the check fails. A change of
+the variable does not move a job that is in the queue: do the fallback, then cancel the run and
+re-run it.
 
 If the job is slower on RunsOn than on `ubuntu-latest`, change `2cpu-linux-x64` to
 `4cpu-linux-x64` in the workflow and in `test/ci.sh`.
+
+## Set up the self-hosted runner
+
+The self-hosted runner is a GitHub Actions runner in a Linux VM on the Mac mini (WT-523). The VM
+is the Colima profile `ci`. It has 4 vCPU, 8 GB of memory and 100 GB of disk. The runner is a
+systemd service in the VM, with the labels `self-hosted`, `linux`, `arm64`. The VM has no
+mounts: a CI job cannot read or write the files of the Mac.
+
+Two scripts do the setup. Run them on the Mac mini, not in the devcontainer. They need
+`colima` 0.10.0 or later (`brew install colima`). An earlier Colima reads `--mount none` as a
+directory with the name `none`.
+
+1. Get a registration token. Open Settings > Actions > Runners > New self-hosted runner, and
+   select Linux and ARM64. The token is in the `config.sh` command. It is valid for one hour.
+2. Run `scripts/ci-runner/setup <registration-token>`.
+3. Tools: the VM image is a minimal Ubuntu image without the apt package lists. The script does
+   not install the tools that the job uses. In the VM (`colima ssh --profile ci`), run
+   `sudo apt-get update && sudo apt-get install -y make git python3`. `pnpm test` runs
+   `test/make.sh`, which calls `make` and `python3`, and the shell tests call `git`.
+4. Login: the LaunchAgent runs only after the user logs in. Turn on automatic login for the user
+   (System Settings > Users & Groups). FileVault turns automatic login off. Without automatic
+   login, the profile and the runner start only at the next login.
+5. Switch: set the repo variable `CI_RUNNER=self-hosted` (Settings > Secrets and variables >
+   Actions > Variables). Keep workflows of fork PRs off: in Settings > Actions > General, under
+   "Fork pull request workflows in private repositories", do not select "Run workflows from fork
+   pull requests". The job of a PR runs the code of the PR in the VM.
+6. Check: the runner is Idle on Settings > Actions > Runners. Open a PR, or re-run the check of
+   a PR. The job log shows the name of the runner in the VM.
+
+The script does each step only when its result is not there. Each step prints a line that
+starts with `ok` (no change) or `do` (a change). A second run changes nothing. A VM with a local
+registration (the file `.runner`) needs no token: `scripts/ci-runner/setup` with no argument
+starts the profile and makes sure that the service runs. When the VM is lost, run the script
+again with a new token. `config.sh --replace` replaces the old registration with the same name.
+The resources are variables at the start of the script.
+
+To remove the runner, get a removal token: on Settings > Actions > Runners, open the runner and
+select Remove. Run `scripts/ci-runner/remove <removal-token>`. It starts the profile when it
+does not run, stops the service, removes the registration and the LaunchAgent, and deletes the
+profile `ci` with its container data. When no profile exists, the script cannot remove the
+registration: a line that starts with `you` tells you to remove the runner on the page by hand.
+
+### The manual steps
+
+The script does these steps. Use them as a reference, or when the script fails.
+
+1. Start the profile with no mounts:
+   `colima start --profile ci --arch aarch64 --cpu 4 --memory 8 --disk 100 --mount none`.
+2. Write `~/Library/LaunchAgents/com.buzdyk.watchtower.colima-ci.plist`. At login
+   (`RunAtLoad`), it runs the `colima start` command of step 1, with the same flags: when the VM
+   is lost, the profile comes back with these resources and no mounts. Its `PATH` has the dir of
+   `colima`.
+   Load it: `launchctl bootstrap gui/$(id -u) <plist>`.
+3. In the VM (`colima ssh --profile ci`), make the dir of the runner:
+   `sudo install -d -o $USER /opt/actions-runner`. Download the runner for `linux-arm64` to it.
+   Check its SHA-256 with the value on the release page. Run `sudo ./bin/installdependencies.sh`.
+4. Register the runner: `./config.sh --unattended --replace --url
+   https://github.com/buzdyk/watchtower --token <token> --labels self-hosted,linux,arm64
+   --name <name>`.
+5. Add the VM user to the group `docker`: `sudo usermod -aG docker $USER`.
+6. Install and start the service: `sudo ./svc.sh install $USER`, then `sudo ./svc.sh start`.
+7. Install a weekly systemd timer that runs `docker system prune -af --filter until=168h`. The
+   script writes `/etc/systemd/system/docker-prune.service` and `docker-prune.timer`. Then run
+   `sudo systemctl daemon-reload && sudo systemctl enable --now docker-prune.timer`.
+
+### How the runner gets a job
+
+The runner opens an outbound HTTPS connection to GitHub and waits on it (a long poll). GitHub
+needs no inbound connection to the Mac mini, so no port is open and no public address is
+necessary.
+
+GitHub sends the job to an idle runner that has all the labels of `runs-on`. GitHub ignores the
+case of labels, so `linux` and `arm64` also match the default labels `Linux` and `ARM64` of a
+runner that you registered by hand.
+
+One runner does one job at a time. A second job stays in the queue until the first job ends.
+The job ends after 30 minutes (`timeout-minutes`), so a job that hangs does not hold the runner.
+
+The VM keeps its state between jobs: the work directory, the Docker images and the caches stay.
+A job must not depend on files that a previous job left. The workflow does a new checkout for
+each job, and the tests make a database of their own.
+
+A job can also change the VM for the jobs after it. A job can use Docker in the VM, so it has
+root access there: it can change the pnpm store, the tool cache, the Docker images or the
+runner. The jobs of `main` then run on the changed VM. We accept this risk: the repo is private,
+fork PRs do not run workflows (step 5), and only trusted authors and the agents open PRs. The
+warm VM, with its Docker images and its pnpm store, is a goal of the runner, so the runner is not
+ephemeral. If you think that a job changed the VM, reset it: run `colima delete --profile ci`,
+remove the old runner in Settings > Actions > Runners, then run `scripts/ci-runner/setup` again with a new token.
+
+### Fall back from the self-hosted runner
+
+If the Mac mini, the VM or the runner is down, a job with `CI_RUNNER=self-hosted` stays in the
+queue and the check stays pending. After 24 hours in the queue, GitHub ends the job and the
+check fails. Settings > Actions > Runners shows the runner as offline.
+
+Delete the repo variable `CI_RUNNER`, or set it to `github` or `runs-on`. A change of the
+variable does not move a job that is in the queue: do the fallback, then cancel the run and
+re-run it. When the runner is active again, set `CI_RUNNER=self-hosted` to go back to it.
