@@ -192,6 +192,28 @@ describe("a usage limit", () => {
     expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
   });
 
+  // A query that ends with error_max_turns after the messages.
+  const endsWithError = (...messages: SDKMessage[]): Script =>
+    async function* () {
+      yield init("sdk-1");
+      yield* messages;
+      yield result({ subtype: "error_max_turns", is_error: true, result: "max turns" });
+    };
+
+  it.each([
+    ["a rejected event on overage", () => [rejected({ isUsingOverage: true })]],
+    ["a rejected event, then an allowed event", () => [rejected(), rejected({ status: "allowed" })]],
+    ["a subagent message with the rate_limit error", () => [{ ...limitError(), parent_tool_use_id: "tool-1" } as SDKMessage]],
+  ])("fails the run as today on a later error after %s", async (_case, messages) => {
+    const { fake, runner } = setup(endsWithError(...messages()));
+    expect(await runner.startRun(claimed, start)).toBe("failed");
+    expect(fake.runs.interrupt).not.toHaveBeenCalled();
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "error_max_turns" });
+    await runner.claim();
+    expect(fake.runs.claim).toHaveBeenCalled();
+    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
+  });
+
   it("fails the run as today on any other error", async () => {
     const { fake, runner } = setup(async function* () {
       yield init("sdk-1");
