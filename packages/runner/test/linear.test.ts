@@ -432,11 +432,10 @@ describe("setBlockedBy", () => {
 });
 
 describe("setDescription", () => {
-  it("changes the description and the title, and returns the updatedAt of the issue after the change", async () => {
-    const bodies = [
-      { data: { issue: { id: "uuid-wt-7" } } },
-      { data: { issueUpdate: { success: true, issue: { updatedAt: "2026-10-07T00:00:00.000Z" } } } },
-    ];
+  it("changes the description and the title, and returns the updatedAt and the text that Linear stored", async () => {
+    // Linear stores other Markdown than it got: the "*" list marker becomes "-".
+    const issue = { updatedAt: "2026-10-07T00:00:00.000Z", title: "Ship it", description: "## What\n- Run" };
+    const bodies = [{ data: { issue: { id: "uuid-wt-7" } } }, { data: { issueUpdate: { success: true, issue } } }];
     const requests: { query: string; variables: Record<string, unknown> }[] = [];
     vi.stubGlobal(
       "fetch",
@@ -445,8 +444,20 @@ describe("setDescription", () => {
         return new Response(JSON.stringify(bodies[requests.length - 1]), { headers: { "Content-Type": "application/json" } });
       }),
     );
-    expect(await createLinear("lin_api_test").setDescription("WT-7", "## What", "Ship it")).toBe("2026-10-07T00:00:00.000Z");
-    expect(requests[1]!.variables).toEqual({ id: "uuid-wt-7", input: { description: "## What", title: "Ship it" } });
+    expect(await createLinear("lin_api_test").setDescription("WT-7", "## What\n* Run", "Ship it")).toEqual(issue);
+    expect(requests[1]!.query).toContain("issue { updatedAt title description }");
+    expect(requests[1]!.variables).toEqual({ id: "uuid-wt-7", input: { description: "## What\n* Run", title: "Ship it" } });
+  });
+
+  it("returns an empty description when Linear stored none", async () => {
+    const issue = { updatedAt: "2026-10-07T00:00:00.000Z", title: "Ship it", description: null };
+    const bodies = [{ data: { issue: { id: "uuid-wt-7" } } }, { data: { issueUpdate: { success: true, issue } } }];
+    let n = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(bodies[n++]), { headers: { "Content-Type": "application/json" } })),
+    );
+    expect(await createLinear("lin_api_test").setDescription("WT-7", "")).toEqual({ ...issue, description: "" });
   });
 });
 

@@ -40,6 +40,7 @@ import type {
   ListIssuesInput,
   SaveDocumentInput,
   UploadInput,
+  WrittenIssue,
 } from "../src/linear.ts";
 import type { CheckoutPort } from "../src/checkout.ts";
 import { epicMember } from "../src/publish.ts";
@@ -190,7 +191,13 @@ export function fakeLinear(found: LinearIssue = issue()) {
     children: vi.fn(async (_key: string): Promise<LinearIssue[]> => []),
     setStatus: vi.fn(async (_key: string, _state: string) => now),
     comment: vi.fn(async (_key: string, _body: string) => {}),
-    setDescription: vi.fn(async (_key: string, _markdown: string, _title?: string) => now),
+    setDescription: vi.fn(
+      async (_key: string, markdown: string, title?: string): Promise<WrittenIssue> => ({
+        updatedAt: now,
+        title: title ?? found.title,
+        description: markdown,
+      }),
+    ),
     setBlockedBy: vi.fn(async (_key: string, _blockers: string[]) => now),
     createIssue: vi.fn(async (input: CreateIssueInput) => {
       if (!created.has(input.id)) created.set(input.id, `WT-${200 + created.size}`);

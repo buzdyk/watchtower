@@ -185,9 +185,10 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
           throw new Error(`${err.message} Save the doc of ${doc.ref} under a new ref, then drop ${doc.ref}.`);
         });
       await mark(doc, "create", { linearKey: key });
-      // The create wrote the title and the spec. The draft gets a member for the new issue only at a later
-      // open, which reads the hash from Linear. Until then, the API has no member to give the hash to.
-      await mark(doc, "write", { textHash: textHash({ title: doc.title, description: doc.markdown }) });
+      // The create wrote the title and the spec. The mark gives no hash: createIssue does not return the text
+      // that Linear stored, and it can return an issue of an earlier click. The draft gets a member for the new
+      // issue only at a later open, which reads the hash from Linear.
+      await mark(doc, "write");
     });
   }
   // The issue of a ref: the issue that step 1 made for a "new-" doc, also when the doc is a cancel now.
@@ -196,14 +197,11 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
   // 2. The spec of each doc. A cancel has no spec, so the description of the issue stays.
   for (const doc of draft.docs.filter((d) => d.action !== "cancel" && d.writtenAt === null)) {
     await step("write", doc.ref, async () => {
-      const key = keyOf(doc.ref);
       const title = doc.action === "create" ? doc.title : undefined;
-      // With no title, Linear keeps the title of the issue: the title that the check read. A doc with no write
-      // has no publish, so the check read the epic.
-      const kept = title ?? epic.find((i) => i.key === key)?.title;
-      const linearUpdatedAt = await linear.setDescription(key, doc.markdown, title);
-      const hash = kept === undefined ? {} : { textHash: textHash({ title: kept, description: doc.markdown }) };
-      await mark(doc, "write", { linearUpdatedAt, ...hash });
+      // The hash is of the text that Linear stored, not of the Markdown that the write sent: Linear can change
+      // the Markdown, and the check of the next publish hashes the text that it reads from Linear.
+      const { updatedAt: linearUpdatedAt, ...stored } = await linear.setDescription(keyOf(doc.ref), doc.markdown, title);
+      await mark(doc, "write", { linearUpdatedAt, textHash: textHash(stored) });
     });
   }
 

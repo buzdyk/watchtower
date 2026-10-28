@@ -45,6 +45,9 @@ function drafted(over: Partial<ScopingDraft> = {}): ScopingDraft {
   });
 }
 
+// The Markdown that the fake Linear stores for the Markdown it gets.
+const stored = (markdown: string) => markdown.replace(/^\* /gm, "- ");
+
 const STEP_COLUMN = { create: "linearKey", write: "writtenAt", relate: "relatedAt", move: "publishedAt" } as const;
 
 // A runner with a draft store and a Linear that keep their state, as the API and Linear would.
@@ -75,17 +78,20 @@ function setup(start: ScopingDraft = drafted(), env: NodeJS.ProcessEnv = {}) {
   };
   linear.getIssue.mockImplementation(async (key) => issues.get(key)!);
   linear.children.mockImplementation(async () => [...issues.values()].filter((i) => i.key !== "WT-12"));
-  // The write puts the description, and the title when given, in the issue, as Linear does.
-  linear.setDescription.mockImplementation(async (key, description, title) =>
-    touch(key, { description, ...(title !== undefined ? { title } : {}) }),
-  );
+  // The write puts the description, and the title when given, in the issue, as Linear does. Like Linear, the
+  // fake stores Markdown that is not always the Markdown it got: a "*" list marker becomes "-".
+  linear.setDescription.mockImplementation(async (key, markdown, title) => {
+    const updatedAt = touch(key, { description: stored(markdown), ...(title !== undefined ? { title } : {}) });
+    const { title: kept, description } = issues.get(key)!;
+    return { updatedAt, title: kept, description };
+  });
   linear.setStatus.mockImplementation(async (key, status) => touch(key, { status }));
   linear.setBlockedBy.mockImplementation(async (key) => touch(key));
   linear.createIssue.mockImplementation(async (input) => {
     if (!linear.created.has(input.id)) {
       const key = `WT-${200 + linear.created.size}`;
       linear.created.set(input.id, key);
-      issues.set(key, issue({ key, title: input.title, description: input.description, updatedAt: later }));
+      issues.set(key, issue({ key, title: input.title, description: stored(input.description), updatedAt: later }));
     }
     return linear.created.get(input.id)!;
   });
@@ -409,6 +415,52 @@ describe("publish of a draft", () => {
     expect(state.draft.completedAt).not.toBeNull();
     expect(linear.createIssue).not.toHaveBeenCalled();
     expect(linear.setDescription.mock.calls.filter(([key]) => key === "WT-200")).toHaveLength(2);
+  });
+
+  it("does not read its own write as a change when Linear stores other Markdown than the write sent", async () => {
+    const list = "## What\n* Store the runs.";
+    const start = drafted();
+    start.docs[0] = draftDoc({ ref: "WT-12", markdown: list });
+    const { fake, linear, state, issues, click, publish } = setup(start);
+    linear.setBlockedBy.mockRejectedValueOnce(new Error("HTTP 503"));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "relate", ref: "new-a", changed: [] });
+    // Linear holds other Markdown than the write sent, and the member of WT-12 holds the hash of that text.
+    expect(issues.get("WT-12")!.description).toBe("## What\n- Store the runs.");
+    expect(state.draft.members[0]!.textHash).toBe(textHash(issues.get("WT-12")!));
+
+    await fake.drafts.save("WT-12", { runId: "run1", turn: "t2", ref: "WT-12", action: "update", title: "", markdown: `${list}\n* And the logs.`, blockedBy: [] });
+    click("w2");
+    await publish();
+    expect(state.draft.publishFailure).toBeNull();
+    expect(state.draft.completedAt).not.toBeNull();
+  });
+
+  it("does not read the issue of a create doc as a change after a later run took the draft and the doc is saved again", async () => {
+    const start = drafted();
+    start.docs[2] = { ...start.docs[2]!, markdown: "* Retry the run." };
+    const { fake, linear, state, issues, click, publish } = setup(start);
+    // The first click makes WT-200, and the API does not store its key.
+    fake.drafts.markDoc.mockRejectedValueOnce(new Error("HTTP 503"));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "create", ref: "new-a" });
+
+    // A new scoping run opens the draft with the epic as Linear has it now: WT-200 is a member.
+    state.draft.runId = "run2";
+    state.draft.members = [...issues.values()].map(epicMember);
+    linear.setBlockedBy.mockRejectedValueOnce(new Error("HTTP 503"));
+    click("w2");
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "relate", ref: "new-a", changed: [] });
+    // The second click found WT-200 and wrote its spec. The member holds the hash of the text that Linear stored.
+    expect(state.draft.members.find((m) => m.key === "WT-200")!.textHash).toBe(textHash(issues.get("WT-200")!));
+
+    await fake.drafts.save("WT-12", { runId: "run2", turn: "t2", ref: "new-a", action: "create", title: "Retry", markdown: "* Retry the run.\n* And the logs.", blockedBy: [] });
+    click("w3");
+    await publish();
+    expect(state.draft.publishFailure).toBeNull();
+    expect(state.draft.completedAt).not.toBeNull();
+    expect(linear.createIssue).toHaveBeenCalledTimes(1);
   });
 
   it("writes nothing when the issue of a cancel started in Linear, also with the same text", async () => {
