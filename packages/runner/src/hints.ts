@@ -1,12 +1,14 @@
 import type { Client, PendingExtractionHint, PendingHint } from "@watchtower/contract";
 import { abortable } from "./abort.ts";
+import { BranchFilesError } from "./branch-files.ts";
 import { EXTRACTION_HINT_QUESTION, JevError, type JevPort } from "./jev.ts";
 
 export type HintDeps = {
   client: Client;
   jev: JevPort;
   // The paths that the branch of the worktree changes. Empty for a null worktree. It rejects when git
-  // fails. The base is origin/<prBase> of the runner, so the caller gives it.
+  // fails, with a BranchFilesError when it logged the failure itself. The base is origin/<prBase> of the
+  // runner, so the caller gives it.
   branchFiles: (worktree: string | null) => Promise<string[]>;
   log?: (message: string) => void;
 };
@@ -83,6 +85,8 @@ export function createHints({ client, jev, branchFiles, log = console.error }: H
           return false;
         }
         if (err instanceof JevError && err.failure === "rejected") refused.add(kind.key(pending));
+        // branchFiles logged the git failure, once for each worktree. The next round asks again.
+        if (err instanceof BranchFilesError) continue;
         log(`hint ${kind.label(pending)}: ${err}`);
       }
     }

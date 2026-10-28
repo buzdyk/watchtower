@@ -253,10 +253,35 @@ describe("extraction hints", () => {
     await hints.hint();
     expect(jev.extraction).not.toHaveBeenCalled();
     expect(fake.extractions.addHint).not.toHaveBeenCalled();
-    expect(logs).toEqual(["branch files /wt/wt-440: fatal: bad revision", "hint extraction e1: Error: git"]);
+    expect(logs).toEqual(["branch files /wt/wt-440: fatal: bad revision"]);
 
     await hints.hint();
     expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  it("logs a git failure once for each worktree until git works again for that worktree", async () => {
+    const { fake, client } = fakeClient();
+    fake.extractions.pendingHints.mockResolvedValue([pending(), pending({ extractionId: "e2" })]);
+    const jev = jevWith(async () => ({ model: MODEL, probabilities }));
+    let works = false;
+    const exec = vi.fn(async () => {
+      if (works) return { stdout: "", stderr: "" };
+      throw Object.assign(new Error("git"), { stderr: "fatal: bad revision" });
+    });
+    const logs: string[] = [];
+    const branchFiles = createBranchFiles({ base: "origin/main", exec, exists: () => true, log: (m) => logs.push(m) });
+    const hints = createHints({ client, jev, branchFiles, log: (m) => logs.push(m) });
+
+    await hints.hint();
+    await hints.hint();
+    expect(exec).toHaveBeenCalledTimes(4);
+    expect(logs).toEqual(["branch files /wt/wt-440: fatal: bad revision"]);
+
+    works = true;
+    await hints.hint();
+    works = false;
+    await hints.hint();
+    expect(logs).toEqual(["branch files /wt/wt-440: fatal: bad revision", "branch files /wt/wt-440: fatal: bad revision"]);
   });
 
   it("sends no part of a key block that the cut to 8,000 characters would split", async () => {
