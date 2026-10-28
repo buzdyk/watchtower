@@ -455,6 +455,7 @@ day=86400
 prune_set() {
   reset other_default
   ctr bad-date exited "$(ago $((5 * day)))" not-a-time
+  ctr zero-finished dead "$(ago $((5 * day)))" $zero
   ctr created-old created "$(ago $((4 * day)))" $zero
   ctr created-young created "$(ago 3600)" $zero
   ctr exited-old exited "$(ago $((5 * day)))" "$(ago $((4 * day)))"
@@ -469,7 +470,7 @@ mkdir -p "$tmp/pg" && echo keep > "$tmp/pg/PG_VERSION"
 out=$(d prune 2>&1); rc=$?
 check "prune lists the stopped containers, inspects them in one call, removes the old ones, then runs the two prunes" '[ $rc -eq 0 ] && [ "$(cat "$ds/calls")" = "docker info
 docker ps -aq --filter status=exited --filter status=created --filter status=dead
-docker inspect -f {{.Id}} {{.State.Status}} {{.Created}} {{.State.FinishedAt}} {{.Name}} id-bad-date id-created-old id-created-young id-exited-old id-pin id-running-stale
+docker inspect -f {{.Id}} {{.State.Status}} {{.Created}} {{.State.FinishedAt}} {{.Name}} id-bad-date id-created-old id-created-young id-exited-old id-pin id-running-stale id-zero-finished
 docker rm id-created-old id-exited-old
 docker volume prune -f
 docker builder prune -f --filter until=72h" ]'
@@ -479,6 +480,7 @@ check "prune removes a container that never started, created more than PRUNE_AGE
 check "prune keeps a container that never started, created less than PRUNE_AGE ago" 'has created-young && [[ $out != *"removed created-young"* ]]'
 check "prune keeps a running container, also one that started after the ps, and calls rm without -f or -v" 'has running && has running-stale && ! grep -E "^docker rm .*(-f|-v|--force|--volumes)" "$ds/calls"'
 check "prune keeps a container whose time date cannot read and warns" 'has bad-date && [[ $out == *"prune: kept id-bad-date, the age check failed"* ]]'
+check "prune keeps an exited or dead container with the zero FinishedAt of Docker and warns" 'has zero-finished && [[ $out == *"prune: kept id-zero-finished, the age check failed"* ]]'
 check "prune prints the number of removed containers in place of the Docker total of the container step" '[[ $out == *"prune: removed 2 containers"* ]] && [[ $out != *"(container)"* ]]'
 check "prune removes no named volume and no build cache in use: no -a, no --all" '! grep -E -- " (-a|--all)( |$)" "$ds/calls"'
 check "prune touches no image, network, other container or bind mount" '! grep -E "docker (image|network|system|container|stop|kill|compose)" "$ds/calls" && [ "$(grep "^docker rm" "$ds/calls")" = "docker rm id-created-old id-exited-old" ] && grep -qx other_default "$ds/networks" && [ "$(cat "$tmp/pg/PG_VERSION")" = keep ]'

@@ -238,7 +238,8 @@ endef
 
 # The container step of make prune. The until filter of container prune compares the creation
 # time, so the step selects by FinishedAt, or by Created for a container that never started.
-# rm has no -f, so a container that started after the ps stays. A time that date cannot read keeps it.
+# rm has no -f, so a container that started after the ps stays. A zero time, or a time that date
+# cannot read, keeps it.
 define prune_containers
 echo "prune: containers that stopped more than $(PRUNE_AGE) ago"; \
 if ! ids=$$($(DOCKER) ps -aq --filter status=exited --filter status=created --filter status=dead) || \
@@ -248,7 +249,7 @@ else \
 	now=$$(date +%s); \
 	old=$$(printf '%s\n' "$$rows" | while read -r id status created finished name; do \
 		case "$$status" in created) at=$$created ;; exited|dead) at=$$finished ;; *) continue ;; esac; \
-		if [ -z "$$at" ] || ! t=$$(date -d "$$at" +%s 2>/dev/null); then \
+		if [ -z "$$at" ] || [ "$$at" = 0001-01-01T00:00:00Z ] || ! t=$$(date -d "$$at" +%s 2>/dev/null); then \
 			echo "prune: kept $$id, the age check failed" >&2; continue; \
 		fi; \
 		[ $$((now - t)) -gt $$max ] && echo "$$id $${name#/}"; \
