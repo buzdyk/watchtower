@@ -89,7 +89,7 @@ describe("a 2xx body that is not JSON", () => {
     expect((err as UnreadableBodyError).name).toBe("UnreadableBodyError");
     expect((err as UnreadableBodyError).status).toBe(201);
     expect((err as UnreadableBodyError).cause).toBeInstanceOf(SyntaxError);
-    expect((err as UnreadableBodyError).message).toMatch(/^The API answered 201 with a body that is not JSON: /);
+    expect((err as UnreadableBodyError).message).toMatch(/^The API answered 201 with a body that the client cannot read as JSON: /);
   });
 
   // A real server that sends part of the body and then closes the socket. The fetch of Node stops the read with a TypeError.
@@ -106,6 +106,7 @@ describe("a 2xx body that is not JSON", () => {
       expect(err).toBeInstanceOf(UnreadableBodyError);
       expect((err as UnreadableBodyError).status).toBe(200);
       expect((err as UnreadableBodyError).cause).toBeInstanceOf(TypeError);
+      expect((err as UnreadableBodyError).message).toMatch(/^The API answered 200 with a body that the client cannot read as JSON: /);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));

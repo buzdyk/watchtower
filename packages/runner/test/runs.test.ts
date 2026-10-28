@@ -425,7 +425,7 @@ describe("claim", () => {
     const log = vi.fn();
     const { fake, runner } = setup({ queue: [], log, now: () => clock });
     const cutOff = () => new UnreadableBodyError(200, new SyntaxError("Unterminated string in JSON at position 25"));
-    const reason = "The claim response body is not JSON: Unterminated string in JSON at position 25";
+    const reason = "The claim response body cannot be read as JSON: Unterminated string in JSON at position 25";
     fake.runs.claim.mockRejectedValueOnce(cutOff()).mockRejectedValueOnce(cutOff());
     await runner.claim();
     expect(log).toHaveBeenCalledWith(`claim: ${reason}. The runner stops claiming runs until 2026-10-26T09:01:00.000Z.`);
@@ -452,7 +452,7 @@ describe("claim", () => {
     fake.runs.claim.mockRejectedValueOnce(new UnreadableRunError(null, null, Run.safeParse(null).error!));
     await runner.claim();
     expect(log).toHaveBeenCalledWith(expect.stringMatching(/^claim: The claimed run without an ID does not parse: /));
-    expect(log).not.toHaveBeenCalledWith(expect.stringContaining("is not JSON"));
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining("cannot be read as JSON"));
     expect(fake.runner.report).toHaveBeenLastCalledWith({
       claimStop: expect.objectContaining({ reason: expect.stringMatching(/^The claimed run without an ID does not parse: /) }),
     });

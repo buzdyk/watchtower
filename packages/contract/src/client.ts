@@ -23,14 +23,14 @@ export class ApiTimeoutError extends Error {
   }
 }
 
-// The API answered 2xx, and the body is not JSON: for example a response cut off mid-body. The API can
-// still have done the request. cause is the error of res.json().
+// The API answered 2xx, and the client cannot read the body as JSON: for example a body that is not JSON,
+// or a response cut off mid-body. The API can still have done the request. cause is the error of res.json().
 export class UnreadableBodyError extends Error {
   constructor(
     readonly status: number,
     readonly cause: unknown,
   ) {
-    super(`The API answered ${status} with a body that is not JSON: ${cause instanceof Error ? cause.message : String(cause)}`);
+    super(`The API answered ${status} with a body that the client cannot read as JSON: ${cause instanceof Error ? cause.message : String(cause)}`);
     this.name = "UnreadableBodyError";
   }
 }

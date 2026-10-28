@@ -412,7 +412,7 @@ export function createRunner({
         r = await client.runs.claim();
       } catch (err) {
         if (err instanceof UnreadableBodyError) {
-          await stopClaim(`The claim response body is not JSON: ${message(err.cause)}`);
+          await stopClaim(`The claim response body cannot be read as JSON: ${message(err.cause)}`);
           return;
         }
         if (!(err instanceof UnreadableRunError)) throw err;
