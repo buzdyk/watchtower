@@ -1,24 +1,26 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import {
+  Extraction,
   FailExtraction,
   FileExtraction,
   FixedExtraction,
   LinkExtraction,
   RecordExtraction,
-  type Extraction,
   type FileThen,
 } from "@watchtower/contract";
 import { type Db, first, type Store } from "../db/index.ts";
 import { extractions, fields, type Row, runs, sightings, wakeups } from "../db/schema.ts";
-import { conflict, notFound, now, readBody } from "../http.ts";
+import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { addUserMessage, latestRun } from "./messages.ts";
 import { active, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
 import { requireNotDone, requireWatch, startWatch } from "./watches.ts";
 
 type ExtractionRow = Row<typeof extractions>;
+
+const ListQuery = Extraction.pick({ status: true }).partial();
 
 // The IDs of the extractions that have a file-extraction wakeup that waits for the runner.
 async function pendingFiles(store: Store, ids: string[]): Promise<Set<string>> {
@@ -112,6 +114,16 @@ export async function listExtractions(store: Store, watchId: string): Promise<Ex
 
 export function extractionRoutes(db: Db) {
   return new Hono()
+    // The extractions of all the watches. Newest first.
+    .get("/", async (c) => {
+      const { status } = validate(ListQuery, c.req.query());
+      const rows = await db
+        .select(fields(extractions))
+        .from(extractions)
+        .where(status ? eq(extractions.status, status) : undefined)
+        .orderBy(desc(extractions.createdAt), desc(extractions.seq));
+      return c.json(withFiling(rows, await pendingFiles(db, rows.map((r) => r.id))) satisfies Extraction[]);
+    })
     // The extraction goes on the watch of the run.
     .post("/", async (c) => {
       const { runId, ...input } = await readBody(c, RecordExtraction);

@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { question, sighting } from "../test/fixtures.ts";
+import { extraction, question, sighting } from "../test/fixtures.ts";
 import { fakeClient, renderApp, reload } from "../test/render.tsx";
 
 afterEach(() => {
@@ -20,19 +20,24 @@ describe("layout", () => {
       "Dashboard",
       "Routing",
       "Questions",
-      "Events",
+      "Extractions",
       "Scoping",
       "Dev",
       "Handoff",
       "Chats",
       "Done",
+      "Events",
     ]);
     expect(within(side).getByText("Inbox").closest("a")).toBeNull();
     const inbox = within(side).getByRole("list", { name: "Inbox" });
-    expect(within(inbox).getAllByRole("link").map((l) => l.textContent)).toEqual(["Routing", "Questions", "Events"]);
+    expect(within(inbox).getAllByRole("link").map((l) => l.textContent)).toEqual(["Routing", "Questions", "Extractions"]);
     expect(within(side).getByText("Watches").closest("a")).toBeNull();
     const watches = within(side).getByRole("list", { name: "Watches" });
-    expect(within(watches).getAllByRole("link").map((l) => l.textContent)).toEqual(["Scoping", "Dev", "Handoff", "Chats", "Done"]);
+    expect(within(watches).getAllByRole("link").map((l) => l.textContent)).toEqual(["Scoping", "Dev", "Handoff", "Chats"]);
+    // Done and Events are for a look back: they go last, apart from the titles.
+    const done = within(side).getByRole("link", { name: "Done" });
+    expect(done.closest(".nav-minor")).toBe(within(side).getByRole("link", { name: "Events" }).closest(".nav-minor"));
+    expect(done.closest(".nav-minor")).not.toBeNull();
     expect(within(side).getByRole("button", { name: "Start a watch" })).toBeInTheDocument();
   });
 
@@ -40,7 +45,8 @@ describe("layout", () => {
     ["/", "Dashboard"],
     ["/inbox/routing", "Routing"],
     ["/inbox/questions", "Questions"],
-    ["/inbox/events", "Events"],
+    ["/inbox/extractions", "Extractions"],
+    ["/events", "Events"],
     ["/watches", "Scoping"],
     ["/watches/scoping", "Scoping"],
     ["/watches/dev", "Dev"],
@@ -69,12 +75,27 @@ describe("layout", () => {
     expect(within(side).getByRole("link", { name: "Events" })).toBeInTheDocument();
   });
 
+  it("shows the unfiled extraction count on Extractions", async () => {
+    renderApp(
+      fakeClient({
+        allExtractions: async () => [extraction(), extraction({ id: "e2" }), extraction({ id: "e3", status: "dropped" })],
+      }),
+    );
+    const side = screen.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("link", { name: /^Extractions\s*2\s*open$/ })).toBeInTheDocument();
+  });
+
+  it("sends an old link of the events to the new page", async () => {
+    renderApp(fakeClient(), "/inbox/events");
+    expect(await screen.findByRole("heading", { level: 1, name: "Events" })).toBeInTheDocument();
+  });
+
   it("shows no count when nothing is open", async () => {
     renderApp(fakeClient());
     const side = screen.getByRole("navigation", { name: "Main" });
-    // The dashboard shows "0 open" for each list when both lists have loaded.
+    // The dashboard shows "0 open" for each list when the lists have loaded.
     const main = screen.getByRole("main");
-    await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(2));
+    await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(3));
     expect(within(side).getByRole("link", { name: "Routing" })).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Questions" })).toBeInTheDocument();
   });

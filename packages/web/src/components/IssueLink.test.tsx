@@ -40,7 +40,7 @@ async function titlesLanded() {
 // Loads the titles on the Events page, then goes to the page through the main menu.
 async function openAfterTitles(client: ReturnType<typeof fakeClient>, link: string) {
   const user = userEvent.setup();
-  renderApp(client, "/inbox/events");
+  renderApp(client, "/events");
   await titlesLanded();
   const menu = screen.getAllByRole("navigation", { name: "Main" })[0]!;
   await user.click(within(menu).getByRole("link", { name: new RegExp(`^${link}`) }));
@@ -55,7 +55,7 @@ describe("issue title next to the key", () => {
   it("shows the title on the run and the question events of the Events page", async () => {
     renderApp(
       fakeClient({ runs: async () => [done()], all: async () => [question()], issues: async () => synced }),
-      "/inbox/events",
+      "/events",
     );
     const cards = await screen.findAllByRole("article");
     expect(cards).toHaveLength(2);
@@ -129,14 +129,14 @@ describe("issue title next to the key", () => {
   });
 
   it("shows only the key when the store has no row for the issue", async () => {
-    renderApp(fakeClient({ runs: async () => [done("WT-99"), done()], issues: async () => synced }), "/inbox/events");
+    renderApp(fakeClient({ runs: async () => [done("WT-99"), done()], issues: async () => synced }), "/events");
     await titlesLanded();
     const card = screen.getByRole("article", { name: "WT-99 Run done." });
     expectNoTitle(within(card).getByRole("link", { name: "WT-99" }));
   });
 
   it("shows No issue and no title for a run of a watch without an issue", async () => {
-    renderApp(fakeClient({ runs: async () => [done(null), done()], issues: async () => synced }), "/inbox/events");
+    renderApp(fakeClient({ runs: async () => [done(null), done()], issues: async () => synced }), "/events");
     await titlesLanded();
     const card = screen.getByRole("article", { name: "No issue Run done." });
     expectNoTitle(within(card).getByText("No issue"));
@@ -144,7 +144,7 @@ describe("issue title next to the key", () => {
 
   it("gives the title the rule that wraps a long word", async () => {
     const long = "A".repeat(300);
-    renderApp(fakeClient({ runs: async () => [done()], issues: async () => [issue({ key: "WT-12", title: long })] }), "/inbox/events");
+    renderApp(fakeClient({ runs: async () => [done()], issues: async () => [issue({ key: "WT-12", title: long })] }), "/events");
     const title = await screen.findByText(long);
     expect(title).toHaveClass("issue-title");
     // jsdom does no layout: the rule of the class is what wraps a word longer than the card.
@@ -159,7 +159,7 @@ describe("issue title next to the key", () => {
     let title = "Store the runs";
     renderApp(
       fakeClient({ runs: async () => [done()], issues: async () => [issue({ key: "WT-12", title })] }),
-      "/inbox/events",
+      "/events",
     );
     const card = await screen.findByRole("article");
     await within(card).findByText("Store the runs");

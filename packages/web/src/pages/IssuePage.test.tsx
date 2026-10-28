@@ -330,7 +330,7 @@ describe("issue page tabs", () => {
 
   it("opens from the issue key of an inbox card", async () => {
     const user = userEvent.setup();
-    renderApp(fakeClient({ all: async () => [question({ issue: "WT-86" })] }), "/inbox/events");
+    renderApp(fakeClient({ all: async () => [question({ issue: "WT-86" })] }), "/events");
     const card = await screen.findByRole("article", { name: "WT-86 Agent asks: Which store holds agent messages?" });
     const link = within(card).getByRole("link", { name: "WT-86" });
     expect(link).not.toHaveAttribute("aria-current");

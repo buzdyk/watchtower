@@ -39,7 +39,7 @@ describe("events", () => {
     const watches = [
       watch({ id: "w7", issue: "WT-7", prUrl: "https://github.com/buzdyk/watchtower/pull/9", prOpenedAt: "2026-10-20T11:30:00.000Z" }),
     ];
-    renderApp(fakeClient({ runs: async () => runs, all: async () => questions, watches: async () => watches }), "/inbox/events");
+    renderApp(fakeClient({ runs: async () => runs, all: async () => questions, watches: async () => watches }), "/events");
 
     const cards = await screen.findAllByRole("article");
     expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual([
@@ -64,7 +64,7 @@ describe("events", () => {
   it("shows a failed run with its error and an agent decision", async () => {
     const runs = [run({ status: "failed", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", error: "boom", updatedAt: "2026-10-20T12:00:00.000Z" })];
     const questions = [question({ status: "answered", answer: answer("agent") })];
-    renderApp(fakeClient({ runs: async () => runs, all: async () => questions }), "/inbox/events");
+    renderApp(fakeClient({ runs: async () => runs, all: async () => questions }), "/events");
     expect(await screen.findByRole("article", { name: "WT-12 Run failed: boom" })).toBeInTheDocument();
     const decided = screen.getByRole("article", { name: "WT-12 Agent decided: Which store holds agent messages?" });
     expect(within(decided).queryByText("needs answer")).not.toBeInTheDocument();
@@ -74,7 +74,7 @@ describe("events", () => {
   it("shows the pull request of a watch at the time the watch got it", async () => {
     const pr = "https://github.com/buzdyk/watchtower/pull/9";
     const at = "2026-10-20T09:30:00.000Z";
-    renderApp(fakeClient({ watches: async () => [watch({ prUrl: pr, prOpenedAt: at }), watch({ id: "w2" })] }), "/inbox/events");
+    renderApp(fakeClient({ watches: async () => [watch({ prUrl: pr, prOpenedAt: at }), watch({ id: "w2" })] }), "/events");
     const opened = await screen.findByRole("article", { name: "WT-12 Pull request opened." });
     expect(within(opened).getByRole("link", { name: "Pull request" })).toHaveAttribute("href", pr);
     expect(within(opened).getByRole("time")).toHaveAttribute("dateTime", at);
@@ -83,7 +83,7 @@ describe("events", () => {
 
   it("gives an open question whose run is not loaded no link: it has no chat and no issue page link", async () => {
     const orphan = question({ runId: "r-orphan" });
-    renderApp(fakeClient({ open: async () => [orphan], all: async () => [orphan] }), "/inbox/events");
+    renderApp(fakeClient({ open: async () => [orphan], all: async () => [orphan] }), "/events");
     const asked = await screen.findByRole("article", { name: "WT-12 Agent asks: Which store holds agent messages?" });
     expect(within(asked).getByText("needs answer")).toBeInTheDocument();
     expect(within(asked).queryByRole("button")).not.toBeInTheDocument();
@@ -94,7 +94,7 @@ describe("events", () => {
 
   it("puts the links at the bottom of each card", async () => {
     const pr = "https://github.com/buzdyk/watchtower/pull/9";
-    renderApp(fakeClient({ watches: async () => [watch({ prUrl: pr, prOpenedAt: "2026-10-20T09:30:00.000Z" })] }), "/inbox/events");
+    renderApp(fakeClient({ watches: async () => [watch({ prUrl: pr, prOpenedAt: "2026-10-20T09:30:00.000Z" })] }), "/events");
     const done = await screen.findByRole("article", { name: "WT-12 Pull request opened." });
     const last = done.lastElementChild!;
     expect(within(last as HTMLElement).getAllByRole("link").map((l) => l.textContent)).toEqual(["Open chat", "Pull request"]);
@@ -108,7 +108,7 @@ describe("events", () => {
       getWatch: async () => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [r] }),
       all: async () => [question()],
     });
-    renderApp(client, "/inbox/events");
+    renderApp(client, "/events");
     const link = await screen.findByRole("link", { name: "Answer in the chat" });
     expect(link).toHaveAttribute("href", "/watches/w1");
     await user.click(link);
@@ -118,20 +118,20 @@ describe("events", () => {
 
   it("shows a run in a watch without an issue, with a link to its chat", async () => {
     const runs = [run({ issue: null, status: "done", updatedAt: "2026-10-20T12:00:00.000Z" })];
-    renderApp(fakeClient({ runs: async () => runs }), "/inbox/events");
+    renderApp(fakeClient({ runs: async () => runs }), "/events");
     const card = await screen.findByRole("article", { name: "No issue Run done." });
     expect(within(card).getByText("No issue")).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
   });
 
   it("shows a loading state, then the empty state", async () => {
-    renderApp(fakeClient(), "/inbox/events");
+    renderApp(fakeClient(), "/events");
     expect(screen.getByRole("status")).toHaveTextContent("Loading");
     expect(await screen.findByText("Nothing happened yet.")).toBeInTheDocument();
   });
 
   it("shows the error state", async () => {
-    renderApp(fakeClient({ runs: () => Promise.reject(new Error("HTTP 500")) }), "/inbox/events");
+    renderApp(fakeClient({ runs: () => Promise.reject(new Error("HTTP 500")) }), "/events");
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: HTTP 500");
   });
 });
