@@ -642,6 +642,61 @@ describe("extractions page", () => {
       expect(fields(await card("Retry the Linear sync"))).toEqual({ title: "My draft", body: extraction().body + " more", team: "NS" });
     });
 
+    describe("a send that a change of tab interrupts", () => {
+      // The answer of the api comes when the test settles it.
+      const deferred = () => {
+        let settle!: { resolve: (e: ReturnType<typeof extraction>) => void; reject: (err: Error) => void };
+        const promise = new Promise<ReturnType<typeof extraction>>((resolve, reject) => (settle = { resolve, reject }));
+        return { promise, ...settle };
+      };
+      const sendAndLeave = async (user: User) => {
+        const answer = deferred();
+        const client = open(() => [extraction()], { fileExtraction: () => answer.promise });
+        await edit(user, await card("Retry the Linear sync"), "File", "My draft");
+        await user.click(within(page()).getByRole("button", { name: "File to Linear" }));
+        await user.click(tab("Processed"));
+        await within(page()).findByText("No processed extractions.");
+        return { answer, client };
+      };
+
+      it("shows the send on the card that mounts again, and its success", async () => {
+        const user = userEvent.setup();
+        const { answer, client } = await sendAndLeave(user);
+        await user.click(tab("Open"));
+        const c = await card("Retry the Linear sync");
+        expect(within(c).getByRole("button", { name: "Filing…" })).toBeDisabled();
+        expect(within(c).getByLabelText("Title")).toBeDisabled();
+        expect(fields(c).title).toBe("My draft");
+        await act(async () => answer.resolve(extraction({ filing: true })));
+        await waitFor(() => expect(within(c).queryByLabelText("Title")).toBeNull());
+        expect(within(c).getByText("filing")).toBeInTheDocument();
+        expect(within(c).getByRole("status")).toHaveTextContent("The extraction is filing.");
+        expect(within(c).getByRole("heading")).toHaveFocus();
+        expect(client.extractions.file).toHaveBeenCalledTimes(1);
+      });
+
+      it("shows the error and the draft on the card that mounts again, when the send fails", async () => {
+        const user = userEvent.setup();
+        const { answer } = await sendAndLeave(user);
+        await act(async () => answer.reject(new Error("Linear is down")));
+        await user.click(tab("Open"));
+        const c = await card("Retry the Linear sync");
+        expect(within(c).getByRole("alert")).toHaveTextContent("Could not change the extraction: Linear is down");
+        expect(fields(c)).toEqual({ title: "My draft", body: extraction().body + " more", team: "NS" });
+        expect(within(c).getByRole("button", { name: "File to Linear" })).toBeEnabled();
+      });
+
+      it("drops the draft when the send succeeds while the card does not mount", async () => {
+        const user = userEvent.setup();
+        const { answer } = await sendAndLeave(user);
+        await act(async () => answer.resolve(extraction({ filing: true })));
+        await user.click(tab("Open"));
+        const c = await card("Retry the Linear sync");
+        await within(c).findByRole("button", { name: "File" });
+        expect(within(c).queryByLabelText("Title")).toBeNull();
+      });
+    });
+
     it("drops the draft when a load closes the form, with the announcement and the focus as before", async () => {
       const user = userEvent.setup();
       let status: "unfiled" | "fixing" = "unfiled";

@@ -370,7 +370,10 @@ type CardProps = {
 // The button that opens the file form, and so the start after the filing.
 type FileAction = "file" | FileThen;
 // The open form of a card: its action and the fields as the user edited them.
-type FileDraft = { action: FileAction; title: string; body: string; team: Team };
+type DraftFields = { action: FileAction; title: string; body: string; team: Team };
+// sending: the send of the form while the api has not answered. error: the error of the last send. A card that
+// mounts again during the send shows the send, and its result.
+type FileDraft = DraftFields & { sending: Promise<Extraction> | null; error: string | null };
 type Drafts = Map<string, FileDraft>;
 const FILE_ACTIONS: { action: FileAction; label: string }[] = [
   { action: "scope", label: "Scope" },
@@ -415,6 +418,8 @@ function DecidedByWatchTower() {
   );
 }
 
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
 function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit, draft, onDraft }: CardProps) {
   const client = useClient();
   const id = useId();
@@ -429,8 +434,10 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
   // True while the form is the one of the draft. That form does not take the focus: the focus stays on the
   // control that changed the tab or the page.
   const [fromDraft, setFromDraft] = useState(editing !== null);
-  const [sending, setSending] = useState(false);
+  const [sendingHere, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const sending = sendingHere || Boolean(draft?.sending);
+  const shownError = error ?? draft?.error ?? null;
   // The new state after File, Drop, Fix here or Back to unfiled. The status element announces it.
   const [announcement, setAnnouncement] = useState("");
   // After File, Drop, Fix here or Back to unfiled, the button goes away. The heading gets the focus.
@@ -440,23 +447,51 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
   // The status of the card when the form opened: unfiled, or dropped for File that undoes the drop.
   const openedOn = useRef<string | null>(editing && status);
 
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const sent = (changed: Extraction) => {
+    onChange(changed);
+    setEditing(null);
+    setAnnouncement(`The extraction is ${changed.filing ? "filing" : changed.status}.`);
+    heading.current?.focus();
+  };
   const send = async (action: () => Promise<Extraction>) => {
     setSending(true);
     setError(null);
     try {
-      const changed = await action();
-      onChange(changed);
-      setEditing(null);
-      // Also when a change of tab or page unmounted the card.
-      onDraft?.(e.id, null);
-      setAnnouncement(`The extraction is ${changed.filing ? "filing" : changed.status}.`);
-      heading.current?.focus();
+      sent(await action());
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setSending(false);
     }
   };
+  // The send of a form with a draft. The draft keeps the send until the api answers: a success removes the
+  // draft, a failure keeps it with the error. This runs also when a change of tab or page unmounted the card.
+  const sendDraft = (request: Promise<Extraction>, was: FileDraft, set: NonNullable<CardProps["onDraft"]>) => {
+    setError(null);
+    set(e.id, { ...was, sending: request, error: null });
+    request.then(
+      () => set(e.id, null),
+      (err) => set(e.id, { ...was, sending: null, error: errorText(err) }),
+    );
+  };
+  // The card that started the send, or a card that mounted during it, shows the result while it mounts.
+  const pending = draft?.sending ?? null;
+  const watched = useRef<Promise<Extraction> | null>(null);
+  useEffect(() => {
+    if (!pending || watched.current === pending) return;
+    watched.current = pending;
+    pending.then(
+      (changed) => mounted.current && sent(changed),
+      (err) => mounted.current && setError(errorText(err)),
+    );
+  }, [pending]);
 
   // A decided card shows the time of the decision, the order of the Processed tab. Another card shows the
   // time of its creation.
@@ -470,11 +505,12 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
     openedOn.current = status;
     setEditing(action);
     setFromDraft(false);
-    onDraft?.(e.id, { action, title: e.title, body: e.body, team: e.team });
+    onDraft?.(e.id, { action, title: e.title, body: e.body, team: e.team, sending: null, error: null });
   };
-  // A card with no open form has no draft: after Cancel, a send, the close below, or a mount where it cannot file.
+  // A card with no open form has no draft: after Cancel, the close below, or a mount where it cannot file. The
+  // draft of a send stays until the api answers.
   useEffect(() => {
-    if (draft && !editing) onDraft?.(e.id, null);
+    if (draft && !draft.sending && !editing) onDraft?.(e.id, null);
   }, [draft, editing, e.id, onDraft]);
   // A load can show that Jev, the merge filing or another tab changed the status of the extraction, or that the
   // watch is done. Then the form closes, the status element announces the new state, and the heading gets the
@@ -530,15 +566,17 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
           action={editing}
           draft={draft}
           autoFocus={!fromDraft}
-          onDraft={onDraft && ((next) => onDraft(e.id, next))}
+          onDraft={onDraft && ((next) => onDraft(e.id, { sending: null, error: null, ...draft, ...next }))}
           sending={sending}
           onCancel={() => {
             focusFile.current = editing;
             setEditing(null);
           }}
-          onSubmit={(input) =>
-            send(() => client.extractions.file(e.id, editing === "file" ? input : { ...input, then: editing }))
-          }
+          onSubmit={(input) => {
+            const request = () => client.extractions.file(e.id, editing === "file" ? input : { ...input, then: editing });
+            if (draft && onDraft) sendDraft(request(), draft, onDraft);
+            else send(request);
+          }}
         />
       ) : (
         <>
@@ -608,9 +646,9 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
           )}
         </>
       )}
-      {error && (
+      {shownError && (
         <p className="state-error" role="alert">
-          Could not change the extraction: {error}
+          Could not change the extraction: {shownError}
         </p>
       )}
       {links && <p className="run-links">{links}</p>}
@@ -624,7 +662,7 @@ type FormProps = {
   // The fields of the form start from the draft, else from the extraction. Each edit goes to onDraft.
   draft: FileDraft | undefined;
   autoFocus: boolean;
-  onDraft: ((draft: FileDraft) => void) | undefined;
+  onDraft: ((draft: DraftFields) => void) | undefined;
   sending: boolean;
   onCancel: () => void;
   onSubmit: (input: { title: string; body: string; team: Team }) => void;
