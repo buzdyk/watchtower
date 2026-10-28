@@ -383,13 +383,18 @@ export const Watch = z.object({
   id: Id,
   issue: IssueKey.nullable(),
   createdAt: Timestamp,
-  // When the user marked the watch done. Null while the watch is open. The run statuses do not set it.
-  // A new question of a run of the watch sets it back to null.
+  // When the user marked the watch done, or the merge of its PR did. Null while the watch is open. The run
+  // statuses do not set it. A new question of a run of the watch sets it back to null.
   doneAt: Timestamp.nullable(),
   // The pull request of the watch, and the PR that a handoff or merge run works on. Null until the watch has a PR.
   prUrl: z.string().url().nullable(),
   // When the watch got its PR. Null while the watch has no PR.
   prOpenedAt: Timestamp.nullable(),
+  // When the PR of the watch merged. Null until the runner sees the merge. A new PR sets it back to null.
+  prMergedAt: Timestamp.nullable(),
+  // When the merge of the PR marked the watch done. The merge marks a watch done only once: a reopen keeps
+  // this time, so a watch that the user reopens stays open. A new PR sets it back to null.
+  mergeDoneAt: Timestamp.nullable(),
 });
 
 // --- Runs --------------------------------------------------------------------
@@ -527,6 +532,14 @@ export const SetWatchPr = z.object({
   prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
 });
 
+// True when the two URLs name the same PR. The branch is in one repo, so the number names its PR: a rename
+// or a move of the repo changes the URL that gh gives, not the number.
+// A URL with no PR number names no PR but itself.
+export function samePr(a: string, b: string): boolean {
+  const number = (url: string) => /\/pull\/(\d+)/.exec(url)?.[1];
+  return a === b || (number(a) !== undefined && number(a) === number(b));
+}
+
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
   runs: z.array(Run),
@@ -542,6 +555,13 @@ export const WatchWithRuns = Watch.extend({
 });
 
 export const StartedWatch = z.object({ watch: Watch, run: Run });
+
+// The body of POST /watches/:id/merged: the runner saw the merge of the PR at prUrl, the PR of the watch in
+// the list that the runner read.
+export const MergedWatch = z.object({ prUrl: SetWatchPr.shape.prUrl, mergedAt: Timestamp });
+// The response of POST /watches/:id/merged. blocked: the Mark done check that keeps the watch open, with the
+// text of the 409 of Mark done. Null when the merge marked the watch done, or had nothing to do.
+export const MergedWatchResult = z.object({ watch: Watch, blocked: z.string().nullable() });
 
 // No interrupted: only POST /runs/:id/interrupt sets it, with the runner-restarted wakeup that resumes the run.
 export const UpdateRun = z
@@ -1104,6 +1124,8 @@ export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
 export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type DoneWatch = z.infer<typeof DoneWatch>;
 export type StartedWatch = z.infer<typeof StartedWatch>;
+export type MergedWatch = z.input<typeof MergedWatch>;
+export type MergedWatchResult = z.infer<typeof MergedWatchResult>;
 export type Run = z.infer<typeof Run>;
 export type RunStackService = z.infer<typeof RunStackService>;
 export type RunStack = z.infer<typeof RunStack>;

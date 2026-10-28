@@ -206,11 +206,15 @@ export const watches = pgTable(
     id: text("id").primaryKey(),
     issue: text("issue"),
     createdAt: timestamptz("created_at").notNull(),
-    // Set when the user marks the watch done.
+    // Set when the user marks the watch done, or when the merge of its PR does.
     doneAt: timestamptz("done_at"),
     // The pull request of the watch, and when the watch got it.
     prUrl: text("pr_url"),
     prOpenedAt: timestamptz("pr_opened_at"),
+    // When the PR merged, and when the merge marked the watch done. A reopen keeps mergeDoneAt, so the merge
+    // marks a watch done only once. A new PR clears both.
+    prMergedAt: timestamptz("pr_merged_at"),
+    mergeDoneAt: timestamptz("merge_done_at"),
   },
   (t) => [
     index("watches_issue_idx").on(t.issue),
@@ -345,7 +349,7 @@ export const issues = pgTable(
     closedAt: timestamptz("closed_at"),
     updatedAt: timestamptz("updated_at").notNull(),
     syncedAt: timestamptz("synced_at").notNull(),
-    // True: the issue came after the first sync, so it can become a sighting.
+    // True: the issue came after the first sync, or its status changed after it, so it can become a sighting.
     sightable: boolean("sightable").notNull().default(false),
   },
   (t) => [index("issues_status_idx").on(t.status), index("issues_updated_at_idx").on(t.updatedAt)],
