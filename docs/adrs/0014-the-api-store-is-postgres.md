@@ -34,7 +34,8 @@ is also PostgreSQL 18, so the tests and the stack run the same SQL.
 
 One Postgres baseline migration replaces the SQLite migrations, and the migration history before
 the baseline is not kept. An identity column gives the order of rows and the cursors, in place
-of `rowid`. Timestamps stay ISO text in Postgres. A change to `timestamptz` is separate work.
+of `rowid`. Each timestamp column is `timestamptz` (WT-418), so Postgres checks, compares and
+orders the values as times. The api sends and gets the ISO string of `toISOString()`.
 
 Rejected:
 
@@ -63,4 +64,5 @@ Each is separate work.
 
 - ADRs: [0004](0004-watch-tower-owns-the-agent-message-store-and-api.md).
 - Issues: WT-160 (epic), WT-404 (the Postgres service), WT-405 (the api on Postgres),
-  WT-406 (the copy of the SQLite data), WT-417 (the `psql` queries of the proof skill).
+  WT-406 (the copy of the SQLite data), WT-417 (the `psql` queries of the proof skill),
+  WT-418 (the timestamps as `timestamptz`).
