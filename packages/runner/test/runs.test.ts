@@ -2070,6 +2070,86 @@ describe("watches that the merge of their PR ends", () => {
     await runner.checkMergedPrs();
     expect(github.prState).toHaveBeenCalledTimes(2);
   });
+
+  it("serve checks the merged PRs", async () => {
+    const { fake, runner, github } = open([watchRow()]);
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    const stop = new AbortController();
+    const serving = runner.serve(stop.signal);
+    await vi.waitFor(() => expect(fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl, mergedAt }));
+    stop.abort();
+    await serving;
+  });
+
+  it("log a failure of the list, and try again on the next check", async () => {
+    const { fake, runner, github, lines, later } = open([watchRow()]);
+    fake.inProgress.list.mockRejectedValueOnce(new Error("503"));
+    await runner.checkMergedPrs();
+    expect(lines).toEqual(["merged check: Error: 503"]);
+    expect(github.prState).not.toHaveBeenCalled();
+    later();
+    await runner.checkMergedPrs();
+    expect(github.prState).toHaveBeenCalledTimes(1);
+  });
+
+  it("stop waits for a check that runs, and checks no more watches", async () => {
+    const { fake, runner, github } = open([watchRow(), watchRow({ id: "w2" })]);
+    const pending = deferred();
+    github.prState.mockImplementationOnce(async () => {
+      await pending.promise;
+      return { state: "MERGED", mergedAt };
+    });
+    void runner.checkMergedPrs();
+    await vi.waitFor(() => expect(github.prState).toHaveBeenCalledTimes(1));
+    let stopped = false;
+    const stopping = runner.stop().then(() => (stopped = true));
+    await settled();
+    expect(stopped).toBe(false);
+    pending.resolve();
+    await stopping;
+    expect(fake.watches.merged.mock.calls.map(([id]) => id)).toEqual(["w1"]);
+    expect(github.prState).toHaveBeenCalledTimes(1);
+  });
+
+  it("log the blocked check again after the watch left the list and came back", async () => {
+    const { fake, runner, github, lines, later } = open([watchRow()]);
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    fake.watches.merged.mockImplementation(async (id, input) => ({
+      watch: { ...watchRow({ id }), prMergedAt: input.mergedAt },
+      blocked: "a message waits for the agent",
+    }));
+    await runner.checkMergedPrs();
+    fake.inProgress.list.mockResolvedValueOnce([]);
+    later();
+    await runner.checkMergedPrs();
+    later();
+    await runner.checkMergedPrs();
+    const line = `merged check WT-12: ${prUrl} merged, but the watch stays open: a message waits for the agent`;
+    expect(lines).toEqual([line, line]);
+  });
+
+  it("log the blocked check again after a check that the block did not stop", async () => {
+    const { fake, runner, github, lines, later } = open([watchRow()]);
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    const blocked = async (id: string, input: { prUrl: string; mergedAt: string }) => ({
+      watch: { ...watchRow({ id }), prMergedAt: input.mergedAt },
+      blocked: "a message waits for the agent",
+    });
+    fake.watches.merged.mockImplementationOnce(blocked);
+    await runner.checkMergedPrs();
+    // The user reopened the watch that the merge ended, so the route writes nothing and blocks nothing.
+    fake.watches.merged.mockImplementationOnce(async (id, input) => ({
+      watch: { ...watchRow({ id }), prMergedAt: input.mergedAt },
+      blocked: null,
+    }));
+    later();
+    await runner.checkMergedPrs();
+    fake.watches.merged.mockImplementationOnce(blocked);
+    later();
+    await runner.checkMergedPrs();
+    const line = `merged check WT-12: ${prUrl} merged, but the watch stays open: a message waits for the agent`;
+    expect(lines).toEqual([line, line]);
+  });
 });
 
 describe("the primary checkout", () => {
