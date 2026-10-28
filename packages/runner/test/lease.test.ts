@@ -127,7 +127,7 @@ describe("the runner lease", () => {
     const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
     fake.inProgress.list.mockResolvedValue([{ id: "w1", prUrl, prMergedAt: null, mergeDoneAt: null } as InProgressWatch]);
     const b = runnerOn(client, B);
-    b.github.prState.mockResolvedValue({ state: "MERGED", mergedAt: "2026-10-28T09:00:00.000Z" });
+    b.github.prState.mockResolvedValue({ state: "MERGED", mergedAt: "2026-10-28T09:00:00.000Z", base: "main" });
     lease.holder = { ...A, expiresAt: new Date(Date.now() + 60_000).toISOString() };
     const stop = new AbortController();
     const serving = b.runner.serve(stop.signal);

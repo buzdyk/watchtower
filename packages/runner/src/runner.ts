@@ -32,7 +32,7 @@ import { DEFAULT_CONFIG, type HandoffAfterDev, type MergeMain } from "./config.t
 import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import type { ChangeStream } from "./events.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
-import type { GitHubPort } from "./github.ts";
+import type { GitHubPort, PrState } from "./github.ts";
 import { createBranchFiles } from "./branch-files.ts";
 import { createHints } from "./hints.ts";
 import type { JevPort } from "./jev.ts";
@@ -204,6 +204,8 @@ const STOPPED = "The runner stopped before the turn ended.";
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
 // The missed heartbeats after which a running run that no runner process runs is interrupted.
 const STALE_BEATS = 3;
+// The most base PRs that the merged check follows from the base of a stacked PR.
+const MAX_BASE_LEVELS = 5;
 // The longest time that the end of a turn waits for the activity posts. An API that does not answer does
 // not hold the status of the run.
 export const ACTIVITY_FLUSH_MS = 30_000;
@@ -405,8 +407,12 @@ export function createRunner({
   const mergeBranches = new Map<string, string>();
   // The commits of origin/<branch> and origin/<prBase> of each issue that got no merge run at the last
   // check: its branch had no open PR, another open PR, or a PR whose base is not prBase. GitHub gets no
-  // new question, and the log no new line, until one of the two commits moves.
-  const noOpenPr = new Map<string, string>();
+  // new question, and the log no new line, until one of the two commits moves. base: the base of the PR of the
+  // watch at that check, null when the branch had no open PR or another open PR.
+  const noOpenPr = new Map<string, { commits: string; base: string | null }>();
+  // The count of retargets. A merge check that a retarget passed keeps no entry of a base that is not prBase: gh
+  // can give it the base from before the retarget.
+  let retargets = 0;
   // The same commits of each issue whose merge had no conflicts at the last check, with mergeMain conflicts.
   // The API and git merge-tree get no new call until one of the two commits moves.
   const noConflicts = new Map<string, string>();
@@ -1881,6 +1887,7 @@ export function createRunner({
   // True when the runner queued a merge run in the watch.
   async function queueMerge(w: InProgressWatch, issue: string, baseSha: string): Promise<boolean> {
     const root = worktrees.root;
+    const retargetsAtStart = retargets;
     let branch = w.latestRun?.branch ?? mergeBranches.get(issue);
     if (!branch) {
       branch = (await linear.getIssue(issue)).branch;
@@ -1891,7 +1898,7 @@ export function createRunner({
     if ((await github.behind({ cwd: root, branch, base: prBase })) === 0) return false;
     // The fetch does not prune, so the branch of a merged or closed PR stays on origin.
     const commits = `${head} ${baseSha}`;
-    if (noOpenPr.get(issue) === commits || noConflicts.get(issue) === commits) return false;
+    if (noOpenPr.get(issue)?.commits === commits || noConflicts.get(issue) === commits) return false;
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
     // A merge with no conflicts can wait for the user: "Merge main" on the watch page, or a handoff run.
@@ -1904,12 +1911,13 @@ export function createRunner({
     const open = await github.findOpenPr({ cwd: root, branch });
     if (!open || !w.prUrl || !samePr(open.url, w.prUrl)) {
       if (open) log(`merge check ${issue}: the open PR of ${branch} is ${open.url}, not the PR of the watch ${w.prUrl}`);
-      noOpenPr.set(issue, commits);
+      // A retarget changes the base of the PR, not which PR is open.
+      noOpenPr.set(issue, { commits, base: null });
       return false;
     }
     if (open.base !== prBase) {
       log(`merge check ${issue}: the base of ${open.url} is ${open.base}, not ${prBase}`);
-      noOpenPr.set(issue, commits);
+      if (retargets === retargetsAtStart) noOpenPr.set(issue, { commits, base: open.base });
       return false;
     }
     noOpenPr.delete(issue);
@@ -1959,18 +1967,119 @@ export function createRunner({
 
   // The line to log when the watch stays open after the merge of its PR, else null. A watch whose merge the
   // API stored (prMergedAt) gets no new question to GitHub: only the checks of Mark done can still fail.
+  // A stacked PR has the branch of another PR as its base (WT-120). Its merge ends the watch only when its
+  // code is on prBase: each base PR of the chain merged at or after the PR above it merged into its branch, and the
+  // lowest base PR merged into prBase (WT-555). An open stacked PR whose base PR landed gets the base prBase.
   async function endMergedWatch(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
     let mergedAt = w.prMergedAt;
     if (!mergedAt) {
       const pr = await github.prState({ cwd: worktrees.root, url: prUrl });
-      if (pr.state !== "MERGED") return null;
-      mergedAt = pr.mergedAt;
+      if (pr.state === "CLOSED") return null;
+      if (pr.state === "OPEN" && pr.base === prBase) {
+        // GitHub can retarget a stacked PR when it deletes the branch of the merged base PR. The entry of a merge
+        // check that saw the old base then stays, because the commits do not move. Without the entry, the next
+        // merge check asks GitHub again. An entry of no open PR, or of another open PR, stays.
+        const entry = w.issue ? noOpenPr.get(w.issue) : undefined;
+        if (w.issue && entry?.base && entry.base !== prBase) noOpenPr.delete(w.issue);
+        return null;
+      }
+      if (pr.state === "MERGED" && pr.base === prBase) {
+        mergedAt = pr.mergedAt;
+      } else {
+        // An open PR has no merge time, so the order of the merges does not apply to it.
+        const chain = await landing(pr.base, pr.state === "MERGED" ? { url: prUrl, mergedAt: pr.mergedAt } : null);
+        if (pr.state === "OPEN") {
+          if (chain.landed) return await retarget(w, prUrl, name);
+          return chain.line && `merged check ${name}: no retarget of ${prUrl}: ${chain.line}`;
+        }
+        if (!chain.landed) {
+          return chain.line && `merged check ${name}: ${prUrl} merged into ${pr.base}, but the watch stays open: ${chain.line}`;
+        }
+        mergedAt = chain.mergedAt;
+      }
     }
     const { watch, blocked } = await client.watches.merged(w.id, { prUrl, mergedAt });
     if (blocked && isUnfiledBlock(blocked)) await fileLeftovers(w.id, prUrl, name);
     if (blocked) return `merged check ${name}: ${prUrl} merged, but the watch stays open: ${blocked}`;
     if (watch.mergeDoneAt) log(`merged check ${name}: ${prUrl} merged, so the watch is done`);
     return null;
+  }
+
+  // Sets the base of an open stacked PR to prBase, after its base PR landed. The merge queue of WT-228 then
+  // applies. The line of a failure, else null: the next check tries again.
+  async function retarget(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
+    try {
+      await github.retargetPr({ cwd: worktrees.root, url: prUrl, base: prBase });
+    } catch (err) {
+      return `merged check ${name}: retarget of ${prUrl} to ${prBase} failed: ${err}`;
+    }
+    // The merge check kept "no open PR on prBase" for the commits of the branch and of prBase. The new base does
+    // not change them, so the next merge check asks GitHub again.
+    retargets++;
+    if (w.issue) noOpenPr.delete(w.issue);
+    log(`merged check ${name}: the base PR of ${prUrl} landed, so the runner retargets it to ${prBase}`);
+    return null;
+  }
+
+  // Follows the chain of base PRs from the branch until a PR merged into prBase. landed: the merge time of
+  // that PR. Else a line for the log, or null while a base PR is open: a later check looks again. The walk
+  // stops after MAX_BASE_LEVELS levels, or at a branch that it saw before, so that a cycle of bases cannot loop.
+  // child is the PR that merged into the branch, null for an open PR. A base PR carries the code of the child
+  // only when the child merged at or before the base PR merged.
+  async function landing(
+    branch: string,
+    child: { url: string; mergedAt: string } | null,
+  ): Promise<{ landed: true; mergedAt: string } | { landed: false; line: string | null }> {
+    const seen = new Set<string>();
+    for (let level = 0; level < MAX_BASE_LEVELS; level++) {
+      if (seen.has(branch)) return { landed: false, line: `the chain of base PRs comes back to ${branch}` };
+      seen.add(branch);
+      const step = carrier(branch, child, await github.branchPrs({ cwd: worktrees.root, branch }));
+      if (!step.pr) return { landed: false, line: step.line };
+      const pr = step.pr;
+      child = { url: pr.url, mergedAt: pr.mergedAt };
+      if (pr.base === prBase) return { landed: true, mergedAt: pr.mergedAt };
+      branch = pr.base;
+    }
+    return { landed: false, line: `the chain of base PRs has more than ${MAX_BASE_LEVELS} levels` };
+  }
+
+  // The merged PR of the branch that carries the code of the child to the next base, from the PRs of the branch,
+  // the newest first. A branch can have more than one PR. For a merged child: the first PR that merged at or after
+  // the child, so the earliest PR with its code. For an open child: the newest merged PR, and only when no PR of
+  // the branch is open. An open PR can carry new commits of the branch that the child builds on, and a retarget
+  // would then show them in the diff of the child. Else a line for the log, or null while the code of the child
+  // can still land through an open PR.
+  function carrier(
+    branch: string,
+    child: { url: string; mergedAt: string } | null,
+    prs: Array<PrState & { url: string; base: string }>,
+  ): { pr: { url: string; mergedAt: string; base: string }; line?: never } | { pr?: never; line: string | null } {
+    const merged = prs.flatMap((pr) => (pr.state === "MERGED" ? [{ url: pr.url, mergedAt: pr.mergedAt, base: pr.base }] : []));
+    const newestMerged = merged[0];
+    const open = prs.find((pr) => pr.state === "OPEN");
+    if (child) {
+      const childAt = Date.parse(child.mergedAt);
+      let earliest: (typeof merged)[number] | undefined;
+      for (const pr of merged) {
+        const at = Date.parse(pr.mergedAt);
+        if (at >= childAt && (!earliest || at < Date.parse(earliest.mergedAt))) earliest = pr;
+      }
+      if (earliest) return { pr: earliest };
+      if (open) return { line: null };
+      if (newestMerged) {
+        return {
+          line: `${child.url} merged into ${branch} after the PR of ${branch} merged into ${newestMerged.base}, so its code is not on ${prBase}`,
+        };
+      }
+    } else {
+      if (open && newestMerged) return { line: `${branch} has the open PR ${open.url}, so its code can change` };
+      if (open) return { line: null };
+      if (newestMerged) return { pr: newestMerged };
+    }
+    const newest = prs[0];
+    if (!newest) return { line: `${branch} has no PR` };
+    return { line: `the PR of ${branch}, ${newest.url}, closed without a merge` };
   }
 
   // Files each leftover extraction of the watch of a merged PR to Backlog, in the team of the extraction
