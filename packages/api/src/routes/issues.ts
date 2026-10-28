@@ -105,15 +105,19 @@ export function issueRoutes(db: Api) {
             syncedAt: at,
           };
           const { key: _key, ...changes } = row;
-          // A moved issue keeps the flag of its previous rows. Any other issue is sightable when
-          // Linear changed it after the first sync.
+          // A moved issue keeps the flag of its previous rows. A new issue is sightable when Linear
+          // changed it after the first sync. A stored issue becomes sightable when a change after the
+          // first sync gives it another status, and never stops being sightable.
           const sightable = goneRows.length ? goneRows.some((r) => r.sightable) : row.updatedAt > firstSyncAt;
           const rows = await tx
             .insert(issues)
             .values({ ...row, sightable })
             .onConflictDoUpdate({
               target: issues.key,
-              set: changes,
+              set: {
+                ...changes,
+                sightable: sql`${issues.sightable} or (excluded.updated_at > ${firstSyncAt}::timestamptz and excluded.status <> ${issues.status})`,
+              },
               setWhere: sql`excluded.updated_at > ${issues.updatedAt}`,
             })
             .returning();
