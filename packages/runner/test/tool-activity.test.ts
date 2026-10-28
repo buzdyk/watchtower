@@ -115,6 +115,12 @@ describe("toolSummary", () => {
       expect(bash("echo `a \\` b` <<x\nKEY=v")).toBe("echo `a \\` b`");
     });
 
+    it("escapes a backtick in a single quote in a backtick", () => {
+      const command = "echo `echo '\\` <<x '` && rm -rf y";
+      expect(bash(command)).toBe(command);
+      expect(bash("echo `echo '\\'` <<x\nKEY=v")).toBe("echo `echo '\\'`");
+    });
+
     it("goes back to the start of a $((…)) or ((…)) that a backtick closes before its ))", () => {
       for (const command of [
         "echo `$(( $'\\' $(cat <<x) ' ` && rm -rf y",

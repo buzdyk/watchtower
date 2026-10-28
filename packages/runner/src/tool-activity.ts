@@ -75,7 +75,8 @@ interface Context {
 // - A backtick closes at the next backtick that is not escaped, also in a context above it, '…' and $'…'
 //   too. That backtick closes each context above it. So a backtick opens only when no backtick is open.
 // - "…" opens $(…), a backtick, ${…}, $((…)) and $[…]. A << in it does not cut.
-// - '…' and $'…' open nothing. In '…', a backslash does not escape. In $'…', it escapes.
+// - '…' and $'…' open nothing. In '…', a backslash does not escape, but in a backtick it escapes a backtick
+//   or a backslash. In $'…', it escapes.
 // - ${…} opens '…', "…", $'…', $(…), a backtick, ${…}, $((…)) and $[…], and closes at the } that matches.
 //   A << in it is a part of a pattern.
 // - Arithmetic opens '…', "…", $(…), a backtick, ${…}, $((…)) and $[…], and closes at the )) or ] that
@@ -119,7 +120,7 @@ function heredocOrNewline(text: string): number {
     const top = stack[stack.length - 1]!;
     const kind = top.kind;
     if (c === "\n") return end(i);
-    // An escaped backtick does not come here: the backslash skips it. In '…', a backslash does not escape.
+    // An escaped backtick does not come here: the backslash skips it, also in '…' in a backtick.
     if (c === "`" && tick) {
       const next = closeTick(i);
       if (next === i && open === 0 && cut !== -1) return cut;
@@ -127,7 +128,9 @@ function heredocOrNewline(text: string): number {
       continue;
     }
     if (kind === "single") {
-      if (c === "'") stack.pop();
+      // In a backtick, a backslash escapes a backtick or a backslash, also in '…'.
+      if (tick && c === "\\" && (text[i + 1] === "`" || text[i + 1] === "\\")) i++;
+      else if (c === "'") stack.pop();
       continue;
     }
     if (c === "\\") {
