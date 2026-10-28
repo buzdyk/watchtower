@@ -21,7 +21,7 @@ const WAITING = ["Backlog", "Scoping", "Todo"];
 
 const ListQuery = Sighting.pick({ status: true }).partial();
 
-// One format for every stored timestamp, so that Postgres compares them as text.
+// The precision of toISOString(), as issues.updated_at has, so that a hint matches its issue.
 const iso = (at: string) => new Date(at).toISOString();
 
 const { id: _hintId, ...hintColumns } = fields(sightingHints);

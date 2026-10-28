@@ -13,7 +13,7 @@ WITH "ranked" AS (
 	FROM "watches" "w"
 	WHERE "w"."issue" IS NOT NULL AND "w"."done_at" IS NULL
 ), "closed" AS (
-	UPDATE "watches" SET "done_at" = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+	UPDATE "watches" SET "done_at" = now()
 	FROM "ranked" WHERE "watches"."id" = "ranked"."id" AND "ranked"."n" > 1
 	RETURNING "watches"."id", "watches"."issue", "watches"."seq"
 )

@@ -55,6 +55,12 @@ export async function openDb(url: string): Promise<Db & { $client: pg.Pool }> {
   // An idle connection that the server closes, for example on a restart of Postgres, emits an error. The
   // pool opens a new connection for the next query, so the api logs it and goes on.
   pool.on("error", (err) => console.error("store: idle connection error:", err.message));
+  // The store reads the text form of a timestamptz with DateStyle ISO (see isoFromDriver). The database or the
+  // role can set a different DateStyle, so each new connection sets ISO before its first query. The
+  // options of the pool do not do this: pg uses the options of the URL in their place.
+  pool.on("connect", (client) => {
+    client.query("SET DateStyle = ISO").catch((err: Error) => console.error("store: SET DateStyle failed:", err.message));
+  });
   const db = drizzle({ client: pool, schema });
   try {
     await migrate(db, migrationsFolder);

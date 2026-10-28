@@ -34,6 +34,33 @@ describe("the store", () => {
     }
   });
 
+  // The database or the role can set a DateStyle that puts the day first: "27/10/2026 05:43:33.43 UTC". The
+  // tests reach only PGlite, which has one session, so the test sets the DateStyle on the session. Then it
+  // gives the session to the connect listener of the pool of openDb.
+  it("reads times as ISO strings when the database sets DateStyle 'SQL, DMY'", async () => {
+    const { db, call, client } = await setup();
+    const { watch } = await client.watches.create({ prompt: "Look into the logs" });
+    await db.$client.exec("SET DateStyle = 'SQL, DMY'");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await call("GET", `/watches/${watch.id}`)).status).toBe(500);
+      expect(error).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringMatching(/^store: a timestamptz in a text form that is not DateStyle ISO: "\d\d\/\d\d\/\d{4} /) }));
+    } finally {
+      error.mockRestore();
+    }
+
+    const Pool = vi.spyOn(pg, "Pool");
+    try {
+      await expect(openDb("postgres://127.0.0.1:1/x")).rejects.toThrow();
+      const pool = Pool.mock.results[0]!.value as pg.Pool;
+      pool.emit("connect", db.$client);
+    } finally {
+      Pool.mockRestore();
+    }
+    expect((await client.watches.get(watch.id)).createdAt).toBe(watch.createdAt);
+    expect(watch.createdAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+  });
+
   it("names the store for the log without the password, for a URL and for a socket path", () => {
     expect(storeLabel("postgres://watchtower:secret@db:5432/watchtower")).toBe("postgres db:5432/watchtower");
     expect(storeLabel("/var/run/postgresql watchtower")).toBe("postgres /var/run/postgresql/watchtower");

@@ -15,34 +15,34 @@ const fixtureSchema = readFileSync(new URL("./fixtures/sqlite-schema.sql", impor
 // One row in each table of the store, and the rows of a migration table, which the copy skips.
 const seed = `
 INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('h1', 1);
-INSERT INTO watches (rowid, id, issue, created_at, done_at, pr_url, pr_opened_at) VALUES (1, 'w-1', 'WT-1', 't1', NULL, 'https://pr/1', 't2');
-INSERT INTO runs (rowid, id, watch_id, issue, kind, prompt, status, created_at, updated_at, base_sha) VALUES (1, 'r-1', 'w-1', 'WT-1', 'dev', '', 'done', 't1', 't2', 'abc');
-INSERT INTO messages (rowid, id, watch_id, author, run_id, text, created_at) VALUES (9, 'm-a', 'w-1', 'user', 'r-1', 'second', 't2');
-INSERT INTO messages (rowid, id, watch_id, author, run_id, text, created_at) VALUES (5, 'm-b', 'w-1', 'agent', 'r-1', 'first', 't1');
+INSERT INTO watches (rowid, id, issue, created_at, done_at, pr_url, pr_opened_at) VALUES (1, 'w-1', 'WT-1', '2026-01-01T00:00:01.000Z', NULL, 'https://pr/1', '2026-01-01T00:00:02.000Z');
+INSERT INTO runs (rowid, id, watch_id, issue, kind, prompt, status, created_at, updated_at, base_sha) VALUES (1, 'r-1', 'w-1', 'WT-1', 'dev', '', 'done', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:02.000Z', 'abc');
+INSERT INTO messages (rowid, id, watch_id, author, run_id, text, created_at) VALUES (9, 'm-a', 'w-1', 'user', 'r-1', 'second', '2026-01-01T00:00:02.000Z');
+INSERT INTO messages (rowid, id, watch_id, author, run_id, text, created_at) VALUES (5, 'm-b', 'w-1', 'agent', 'r-1', 'first', '2026-01-01T00:00:01.000Z');
 INSERT INTO questions (id, run_id, issue, question, options, recommendation, context, status, created_at)
-  VALUES ('q-1', 'r-1', 'WT-1', 'Which store?', '[{"key":"a","label":"SQLite"},{"key":"b","label":"Postgres ✓"}]', 'b', '', 'open', 't1');
-INSERT INTO reviews (id, repo, pr, head_sha, reviewer_run_id, created_at) VALUES ('rv-1', 'o/r', 7, 'sha', 'r-1', 't1');
-INSERT INTO findings (id, review_id, label, severity, path, line, side, scenario, fix, created_at) VALUES ('f-1', 'rv-1', 'B1', 'blocking', 'a.ts', 3, 'RIGHT', 's', 'x', 't1');
-INSERT INTO finding_answers (id, finding_id, triage, body, author_run_id, created_at) VALUES ('fa-1', 'f-1', 'fix', 'done', 'r-1', 't1');
-INSERT INTO wakeups (id, run_id, reason, ref_id, created_at, delivered) VALUES ('wk-1', 'r-1', 'answer', 'q-1', 't1', 0);
-INSERT INTO wakeups (id, run_id, reason, ref_id, created_at, delivered) VALUES ('wk-2', 'r-1', 'answer', 'q-1', 't2', 1);
-INSERT INTO run_stacks (run_id, project, services, reported_at) VALUES ('r-1', 'wt-1', '[{"service":"api","state":"running"}]', 't1');
-INSERT INTO activity (id, run_id, kind, summary, at, created_at) VALUES ('a-1', 'r-1', 'tool', 'Read', 't1', 't1');
+  VALUES ('q-1', 'r-1', 'WT-1', 'Which store?', '[{"key":"a","label":"SQLite"},{"key":"b","label":"Postgres ✓"}]', 'b', '', 'open', '2026-01-01T00:00:01.000Z');
+INSERT INTO reviews (id, repo, pr, head_sha, reviewer_run_id, created_at) VALUES ('rv-1', 'o/r', 7, 'sha', 'r-1', '2026-01-01T00:00:01.000Z');
+INSERT INTO findings (id, review_id, label, severity, path, line, side, scenario, fix, created_at) VALUES ('f-1', 'rv-1', 'B1', 'blocking', 'a.ts', 3, 'RIGHT', 's', 'x', '2026-01-01T00:00:01.000Z');
+INSERT INTO finding_answers (id, finding_id, triage, body, author_run_id, created_at) VALUES ('fa-1', 'f-1', 'fix', 'done', 'r-1', '2026-01-01T00:00:01.000Z');
+INSERT INTO wakeups (id, run_id, reason, ref_id, created_at, delivered) VALUES ('wk-1', 'r-1', 'answer', 'q-1', '2026-01-01T00:00:01.000Z', 0);
+INSERT INTO wakeups (id, run_id, reason, ref_id, created_at, delivered) VALUES ('wk-2', 'r-1', 'answer', 'q-1', '2026-01-01T00:00:02.000Z', 1);
+INSERT INTO run_stacks (run_id, project, services, reported_at) VALUES ('r-1', 'wt-1', '[{"service":"api","state":"running"}]', '2026-01-01T00:00:01.000Z');
+INSERT INTO activity (id, run_id, kind, summary, at, created_at) VALUES ('a-1', 'r-1', 'tool', 'Read', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:01.000Z');
 INSERT INTO issues (key, team, title, status, labels, description, prs, updated_at, synced_at, sightable)
-  VALUES ('WT-1', 'WT', 'One', 'Todo', '["api","db"]', '', '[]', 't1', 't1', 1);
+  VALUES ('WT-1', 'WT', 'One', 'Todo', '["api","db"]', '', '[]', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:01.000Z', 1);
 INSERT INTO issues (key, team, title, status, labels, description, prs, updated_at, synced_at, sightable)
-  VALUES ('WT-2', 'WT', 'Two', 'Done', '[]', '', '[]', 't1', 't1', 0);
+  VALUES ('WT-2', 'WT', 'Two', 'Done', '[]', '', '[]', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:01.000Z', 0);
 INSERT INTO issue_blockers (issue, blocker, status) VALUES ('WT-1', 'WT-2', 'Done');
-INSERT INTO extractions (id, watch_id, run_id, title, body, team, status, created_at) VALUES ('e-1', 'w-1', 'r-1', 'T', 'B', 'WT', 'open', 't1');
-INSERT INTO suggestions (id, watch_id, run_id, items, created_at) VALUES ('s-1', 'w-1', 'r-1', '[{"issue":"WT-2"}]', 't1');
-INSERT INTO issue_sync (id, first_sync_at) VALUES (1, 't1');
-INSERT INTO issue_sync_status (id, last_sync_at) VALUES (1, 't1');
-INSERT INTO checkout_report (id, status, base, reported_at) VALUES (1, 'ok', 'main', 't1');
-INSERT INTO disk_report (id, min_free, disks, held, reported_at) VALUES (1, 6000000000000, '[{"path":"/","free":1}]', 0, 't1');
-INSERT INTO runner_report (id, reported_at) VALUES (1, 't1');
-INSERT INTO sightings (id, issue, status, watch_id, created_at) VALUES ('si-1', 'WT-2', 'open', 'w-1', 't1');
-INSERT INTO sighting_hints (id, sighting_id, for_updated_at, model, p_dev, answer, created_at) VALUES ('h-1', 'si-1', 't1', 'm', 0.25, 'dev', 't1');
-INSERT INTO drafts (root, run_id, members, updated_at, publish_failure) VALUES ('d-1', 'r-1', '[]', 't1', '{"error":"x"}');
+INSERT INTO extractions (id, watch_id, run_id, title, body, team, status, created_at) VALUES ('e-1', 'w-1', 'r-1', 'T', 'B', 'WT', 'open', '2026-01-01T00:00:01.000Z');
+INSERT INTO suggestions (id, watch_id, run_id, items, created_at) VALUES ('s-1', 'w-1', 'r-1', '[{"issue":"WT-2"}]', '2026-01-01T00:00:01.000Z');
+INSERT INTO issue_sync (id, first_sync_at) VALUES (1, '2026-01-01T00:00:01.000Z');
+INSERT INTO issue_sync_status (id, last_sync_at) VALUES (1, '2026-01-01T00:00:01.000Z');
+INSERT INTO checkout_report (id, status, base, reported_at) VALUES (1, 'ok', 'main', '2026-01-01T00:00:01.000Z');
+INSERT INTO disk_report (id, min_free, disks, held, reported_at) VALUES (1, 6000000000000, '[{"path":"/","free":1}]', 0, '2026-01-01T00:00:01.000Z');
+INSERT INTO runner_report (id, reported_at) VALUES (1, '2026-01-01T00:00:01.000Z');
+INSERT INTO sightings (id, issue, status, watch_id, created_at) VALUES ('si-1', 'WT-2', 'open', 'w-1', '2026-01-01T00:00:01.000Z');
+INSERT INTO sighting_hints (id, sighting_id, for_updated_at, model, p_dev, answer, created_at) VALUES ('h-1', 'si-1', '2026-01-01T00:00:01.000Z', 'm', 0.25, 'dev', '2026-01-01T00:00:01.000Z');
+INSERT INTO drafts (root, run_id, members, updated_at, publish_failure) VALUES ('d-1', 'r-1', '[]', '2026-01-01T00:00:01.000Z', '{"error":"x"}');
 INSERT INTO draft_docs (root, ref, action, title, markdown, blocked_by, problems, turn) VALUES ('d-1', 'A', 'create', 'T', '# T', '["B"]', '[]', 'u1');
 `;
 
@@ -108,7 +108,7 @@ describe("copy-sqlite", () => {
     ]);
     const [next] = await rows<{ seq: number }>(
       db,
-      sql`INSERT INTO messages (id, watch_id, author, text, created_at) VALUES ('m-c', 'w-1', 'user', 'third', 't3') RETURNING seq::int`,
+      sql`INSERT INTO messages (id, watch_id, author, text, created_at) VALUES ('m-c', 'w-1', 'user', 'third', '2026-01-01T00:00:03.000Z') RETURNING seq::int`,
     );
     expect(next!.seq).toBe(10);
   });
@@ -186,7 +186,7 @@ describe("copy-sqlite", () => {
 
   it("stops on a database that has rows, and writes nothing", async () => {
     const db = await freshDb();
-    await db.execute(sql`INSERT INTO issue_sync (id, first_sync_at) VALUES (1, 'already')`);
+    await db.execute(sql`INSERT INTO issue_sync (id, first_sync_at) VALUES (1, '2026-01-01T00:00:00.000Z')`);
 
     await expect(copySqlite(sqliteFile(), db, quiet)).rejects.toThrow("The Postgres database has rows in table issue_sync.");
     expect(await pgCounts(db)).toMatchObject({ issue_sync: 1, watches: 0, runs: 0, messages: 0 });
@@ -194,7 +194,7 @@ describe("copy-sqlite", () => {
 
   it("stops on a foreign key that does not hold, names the table and the row, and writes nothing", async () => {
     const db = await freshDb();
-    const path = sqliteFile(`INSERT INTO messages (rowid, id, watch_id, author, text, created_at) VALUES (12, 'm-x', 'w-gone', 'user', 'lost', 't1');`);
+    const path = sqliteFile(`INSERT INTO messages (rowid, id, watch_id, author, text, created_at) VALUES (12, 'm-x', 'w-gone', 'user', 'lost', '2026-01-01T00:00:01.000Z');`);
 
     await expect(copySqlite(path, db, quiet)).rejects.toThrow(`Table messages, row 12 (id = "m-x"): a foreign key to table watches does not hold.`);
     await expectNothingWritten(db);
@@ -245,7 +245,7 @@ describe("copy-sqlite", () => {
 
   it("stops on a text value that holds a NUL byte, names the table and the row, and writes nothing", async () => {
     const db = await freshDb();
-    const path = sqliteFile(`INSERT INTO messages (rowid, id, watch_id, author, text, created_at) VALUES (20, 'm-n', 'w-1', 'agent', 'a' || char(0) || 'b', 't1');`);
+    const path = sqliteFile(`INSERT INTO messages (rowid, id, watch_id, author, text, created_at) VALUES (20, 'm-n', 'w-1', 'agent', 'a' || char(0) || 'b', '2026-01-01T00:00:01.000Z');`);
 
     await expect(copySqlite(path, db, quiet)).rejects.toThrow(`Table messages, row 20 (id = "m-n"): column text holds a NUL byte.`);
     await expectNothingWritten(db);
@@ -265,7 +265,7 @@ describe("copy-sqlite", () => {
     // Without the check, node:sqlite throws a RangeError, which is not a CopyError.
     const path = sqliteFile(`
       UPDATE activity SET duration_ms = 9223372036854775807 WHERE id = 'a-1';
-      INSERT INTO messages (rowid, id, watch_id, author, text, created_at) VALUES (9007199254740993, 'm-l', 'w-1', 'user', 'late', 't3');
+      INSERT INTO messages (rowid, id, watch_id, author, text, created_at) VALUES (9007199254740993, 'm-l', 'w-1', 'user', 'late', '2026-01-01T00:00:03.000Z');
     `);
 
     const error = copySqlite(path, db, quiet);
@@ -294,6 +294,35 @@ describe("copy-sqlite", () => {
     const error = copySqlite(path, db, quiet);
     await expect(error).rejects.toBeInstanceOf(CopyError);
     await expect(error).rejects.toThrow(/^Table reviews, row 1 \(id = "rv-1"\): Postgres refuses the row: .*seven/);
+    await expectNothingWritten(db);
+  });
+
+  it("reads a time with no offset as UTC, in a session that is not in UTC", async () => {
+    const db = await freshDb();
+    await db.execute(sql`SET timezone = 'Asia/Kolkata'`);
+    const path = sqliteFile(`UPDATE watches SET pr_opened_at = '2026-01-02T03:04:05' WHERE id = 'w-1';`);
+
+    await copySqlite(path, db, quiet);
+
+    const iso = (column: string) => sql.raw(`to_char("${column}" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "${column}"`);
+    expect(await rows(db, sql`SELECT ${iso("created_at")}, ${iso("pr_opened_at")} FROM watches`)).toEqual([
+      { created_at: "2026-01-01T00:00:01.000Z", pr_opened_at: "2026-01-02T03:04:05.000Z" },
+    ]);
+    expect(await rows(db, sql`SELECT ${iso("created_at")}, ${iso("updated_at")} FROM runs`)).toEqual([
+      { created_at: "2026-01-01T00:00:01.000Z", updated_at: "2026-01-01T00:00:02.000Z" },
+    ]);
+    // The SET LOCAL of the copy ends with its transaction.
+    expect(await rows(db, sql`SHOW timezone`)).toEqual([{ TimeZone: "Asia/Kolkata" }]);
+  });
+
+  // 'infinity' is a time to Postgres, but it has no ISO string.
+  it.each(["later", "infinity", "now"])("stops on the time %j, names the table and the row, and writes nothing", async (value) => {
+    const db = await freshDb();
+    const path = sqliteFile(`UPDATE runs SET claimed_at = '${value}' WHERE id = 'r-1';`);
+
+    const error = copySqlite(path, db, quiet);
+    await expect(error).rejects.toBeInstanceOf(CopyError);
+    await expect(error).rejects.toThrow(`Table runs, row 1 (id = "r-1"): column claimed_at is "${value}", not a time.`);
     await expectNothingWritten(db);
   });
 

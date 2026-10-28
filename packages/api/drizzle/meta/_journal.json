@@ -33,8 +33,15 @@
     {
       "idx": 4,
       "version": "7",
-      "when": 1793125220926,
-      "tag": "20261027182020_partial_unique_indexes",
+      "when": 1793125062489,
+      "tag": "20261027181742_timestamptz",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1793162316754,
+      "tag": "20261028043836_partial_unique_indexes",
       "breakpoints": true
     }
   ]
