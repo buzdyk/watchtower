@@ -40,7 +40,8 @@ export async function requireWatch(store: Reader, id: string): Promise<Watch> {
 
 // requireWatch with a row lock (`for update`) until the commit. A link of an issue and a create of a question
 // in the watch both take it before they read the issue, so they run one after the other: a create that commits
-// during a link does not keep a null issue. On the pool of one connection (ADR 0014) the race cannot happen.
+// during a link does not keep a null issue. Each request takes it before it writes a run of the watch, so two
+// requests do not deadlock. On the pool of one connection (ADR 0014) the race cannot happen.
 export async function lockWatch(store: Store, id: string): Promise<Watch> {
   const row = await first(store.select(fields(watches)).from(watches).where(eq(watches.id, id)).limit(1).for("update"));
   if (!row) throw notFound("watch");
@@ -202,7 +203,8 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
 // issue becomes watched, as in startWatch. The same issue again gives the watch as it is, also when
 // the issue closed after the link: the request writes nothing. The issue must be in the issue store
 // and not closed.
-// The lock comes first: a question that a create inserts in the watch during the link gets the issue.
+// The lock comes first: a question that a create inserts in the watch during the link gets the issue. A create
+// of a question also locks the watch before it writes the run, so the two requests do not deadlock.
 async function linkIssue(store: Store, id: string, issue: string): Promise<Watch> {
   const watch = await lockWatch(store, id);
   if (watch.issue === issue) return watch;

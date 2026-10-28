@@ -30,7 +30,8 @@ function toQuestion({ answerOptionKey, answerText, answeredBy, answeredAt, toolC
 
 // The issue of the watch of the run, or null in a watch without an issue. The input has no issue: the
 // contract drops an issue that an old client sends. The read locks the watch row, so a link of an issue to the
-// watch waits for the commit of the new row, or the read waits for the commit of the link.
+// watch waits for the commit of the new row, or the read waits for the commit of the link. Call it before a
+// write of a run of the watch: a link locks the watch and then writes its runs.
 async function watchIssue(store: Store, run: { watchId: string }): Promise<string | null> {
   return (await lockWatch(store, run.watchId)).issue;
 }
@@ -57,6 +58,9 @@ export function questionRoutes(db: Api) {
         if (before) return { row: before, repeat: true };
         const at = now();
         const run = await requireRun(tx, input.runId);
+        // The watch lock comes before the write of the run, as in a link of an issue. In the opposite order the
+        // two requests can deadlock.
+        const issue = await watchIssue(tx, run);
         // Only a running run waits: the agent asks during a turn. An ended run stays as it is, so that it
         // does not become active next to another active run of its issue.
         await tx
@@ -64,7 +68,6 @@ export function questionRoutes(db: Api) {
           .set({ status: "waiting", updatedAt: at })
           .where(and(eq(runs.id, run.id), eq(runs.status, "running")));
         await reopenForRun(tx, run);
-        const issue = await watchIssue(tx, run);
         const [inserted] = await tx
           .insert(questions)
           .values({ id: randomUUID(), ...input, issue, status: "open", createdAt: at })
