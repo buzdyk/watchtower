@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, type RunnerTask, type RunnerTestCase } from "vitest";
 import { type Db, migrationsFolder } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { activeRunStatuses } from "../src/db/schema.ts";
@@ -78,7 +78,13 @@ const applied = (db: Db) => rows<{ hash: string; created_at: string }>(db, sql`S
 
 const silent = () => {};
 
-describe("migrations", () => {
+// Most tests migrate an empty PGlite of their own: about 5 s on CI, past the 15 s default under heavy load.
+describe("migrations", { timeout: 60_000 }, () => {
+  it("give each test a 60 s timeout", ({ task }) => {
+    const tests = (t: RunnerTask): RunnerTestCase[] => (t.type === "suite" ? t.tasks.flatMap(tests) : t.type === "test" ? [t] : []);
+    expect(tests(task.suite!).filter((t) => t.timeout !== 60_000).map((t) => t.name)).toEqual([]);
+  });
+
   // drizzle-kit generates a snapshot from the last one. Two branches that each generate a migration
   // from the same snapshot fork the chain, and the branch that merges second must generate again.
   it("have one chain of snapshots, from the first migration to the last", () => {
@@ -150,7 +156,7 @@ describe("migrations", () => {
     addMigrations(before, [{ tag: "20990101000000_earlier", when: 4_000_000_000_000, sql: `CREATE TABLE "earlier" ("id" text);` }]);
     await drizzleMigrate(stock, { migrationsFolder: before });
     expect(await tables(stock)).not.toContain("earlier");
-  }, 30_000);
+  });
 
   it("apply nothing again to a store that the migrator of drizzle-orm migrated", async () => {
     const db = emptyDb();
