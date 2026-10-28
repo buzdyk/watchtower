@@ -302,10 +302,11 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // The global write lock of db.write (ADR 0014) runs the writes one after the other on any pool
         // size, so the read check above stops a second change to running. The WHERE is a second protection.
         if (!row) throw conflict(RUN_IS_RUNNING);
-        await endOpsWatch(tx, run, row);
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
-        // watch that waits then gets a chat-reply wakeup for the run.
+        // watch that waits then gets a chat-reply wakeup for the run. The wakeups come before the end of an
+        // ops watch, so that its checks of Mark done see them and the watch stays open.
         if (!run.sdkSessionId && row.sdkSessionId) await wakeForWaitingMessages(tx, row);
+        await endOpsWatch(tx, run, row);
         return withStack(tx, row);
       });
       return c.json(run satisfies Run);
