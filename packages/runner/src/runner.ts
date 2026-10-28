@@ -509,8 +509,9 @@ export function createRunner({
     if (storedPause === undefined) storedPause = pauseOf(await client.wakeups.pending());
     const paused = usagePaused();
     await reportClaim();
-    if (paused) return;
-    if (await diskHeld()) return;
+    // The disk check also reports the disks, so it runs also during a pause.
+    const diskFull = await diskHeld();
+    if (paused || diskFull) return;
     if (claimStop && now() < claimStop.retryAt) return;
     while (working.size < maxRuns) {
       let r: Run | null;
@@ -1513,7 +1514,7 @@ export function createRunner({
     // A usage limit and a full disk hold the agent turns. A publish and a filing write only to Linear, so
     // they go on.
     const paused = usagePaused();
-    const held = pending.some((w) => !NO_TURN.has(w.reason)) && (paused || (await diskHeld()));
+    const held = pending.some((w) => !NO_TURN.has(w.reason)) && ((await diskHeld()) || paused);
     for (const wakeup of [...pending.filter(restarted), ...pending.filter((w) => !restarted(w))]) {
       if (wakeup.reason === "scoping-complete") {
         // No agent turn and no publish of the run at the same time.

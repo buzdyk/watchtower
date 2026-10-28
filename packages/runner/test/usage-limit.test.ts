@@ -1,6 +1,7 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
 import type { UpdateRun, Wakeup } from "@watchtower/contract";
+import type { DiskPort } from "../src/disk.ts";
 import { createRunner, USAGE_LIMIT_DELAY_MS } from "../src/runner.ts";
 import {
   assistant,
@@ -55,7 +56,7 @@ const hitsLimit: Script = async function* () {
 
 // A runner on one store: the runs and the wakeups that the API keeps. The interrupt adds the wakeup as the API
 // does: usage-limit with resumeAt, else runner-restarted.
-function setup(script: Script, store = createStore()) {
+function setup(script: Script, store = createStore(), disk?: DiskPort) {
   const { fake, client } = fakeClient();
   wire(fake, store);
   const q = fakeQuery(script);
@@ -69,6 +70,8 @@ function setup(script: Script, store = createStore()) {
     github: fakeGitHub(),
     worktrees: fakeWorktrees(),
     heartbeatMs: 60_000,
+    disk,
+    diskReportMs: 60_000,
     log: (line) => logs.push(line),
     now: () => clock.now,
   });
@@ -227,6 +230,22 @@ describe("a usage limit", () => {
       claimStop: null,
       usageLimit: { since: iso(T0), resetsAt: iso(RESET), limit: null },
     });
+  });
+
+  it("checks and reports the disks while a wakeup is not due", async () => {
+    const disks = [{ path: "/", free: 50 * 2 ** 30, error: null }];
+    const disk = { minFree: 5 * 2 ** 30, check: vi.fn(async () => disks) };
+    const { fake, runner, store } = setup(hitsLimit, createStore(), disk);
+    store.pending.push(limitWakeup());
+    for (const at of [T0, T0 + 60_000, T0 + 120_000]) {
+      store.clock.now = at;
+      await runner.poll();
+      await runner.claim();
+    }
+    expect(disk.check).toHaveBeenCalled();
+    expect(fake.disk.report).toHaveBeenCalledTimes(3);
+    expect(fake.disk.report).toHaveBeenLastCalledWith({ minFree: 5 * 2 ** 30, disks, held: false });
+    expect(fake.runs.claim).not.toHaveBeenCalled();
   });
 
   it("pauses until the latest dueAt of the wakeups that are not due", async () => {
