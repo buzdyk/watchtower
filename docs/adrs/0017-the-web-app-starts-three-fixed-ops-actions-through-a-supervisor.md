@@ -46,7 +46,8 @@ The agent of an ops run has only fixed tools:
 
 - `op_check` reads the state for the action: the running runs, the branch, the changed tracked
   files, the commits ahead of and behind `origin/main`, the compose stack, the runner pid.
-- `op_execute` runs the one command of the action of the run, at most once.
+- `op_execute` runs the one command of the action of the run, at most once. It checks the
+  conditions of the action again and refuses when one fails.
 - `op_health` reads the health of the compose services, of the api and of the runner.
 - `ask_question` asks the user, as in the other runs.
 - `op_finish` ends the run with a status, a summary and an optional follow-up action.
@@ -54,9 +55,12 @@ The agent of an ops run has only fixed tools:
 The agent has no Bash, `Read`, `Edit`, `Write`, `Agent`, `Skill`, Linear or GitHub tools. So no
 route and no chat message can run a command that is not on the list.
 
-The pull uses `git merge --ff-only` only. It never merges, resets, stashes or forces. It does
-not run when the checkout is on another branch, has changes to tracked files, or has commits
-that `origin/main` does not have.
+The pull uses `git merge --ff-only` only. It never merges, resets, stashes or forces.
+`op_execute` refuses the pull when the checkout is not on `main`, has changes to tracked files,
+or has commits that `origin/main` does not have.
+
+`op_execute` refuses `runner` and `up` while other runs are running. It runs them only when the
+user approved the action in an answer to a question of this ops run.
 
 An ops run does not start another action. `op_finish` names the follow-up action, and the user
 presses its button.
@@ -80,8 +84,9 @@ Rejected:
 - `make up` recreates the api and the web app. The api runs `tsx watch` on a bind mount, so a
   pull that changes the code of the api restarts it. When the api does not answer, the supervisor
   tries its api calls again until the api answers.
-- `make runner` and `make up` stop the runs in a turn. The runs resume as WT-32 says. The agent
-  asks the user before it executes when `op_check` finds running runs.
+- `make runner` and `make up` stop the runs in a turn. The runs resume as WT-32 says. When
+  `op_check` finds running runs, the agent asks the user before it executes. When the user does
+  not approve, `op_execute` refuses.
 - When the supervisor does not run, the web app disables the buttons. The user runs
   `make supervisor` or `make up` in a console.
 - A pull that changes the code of the api or of the web app takes effect at once: `tsx watch` and
