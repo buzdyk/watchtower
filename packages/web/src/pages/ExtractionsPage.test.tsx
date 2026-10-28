@@ -603,6 +603,20 @@ describe("extractions page", () => {
       await act(async () => changes.change("extractions"));
       await waitFor(() => expect(client.extractions.list.mock.calls.length).toBeGreaterThan(loads));
       expect(fields(await card("Retry the Linear sync"))).toEqual({ title: "My draft", body: extraction().body + " more", team: "NS" });
+      // The live load also keeps the draft of the page.
+      await roundTrip(user);
+      expect(fields(await card("Retry the Linear sync"))).toEqual({ title: "My draft", body: extraction().body + " more", team: "NS" });
+    });
+
+    it("moves the focus to the title of a new form after Cancel of the form of a draft", async () => {
+      const user = userEvent.setup();
+      open(() => [extraction()]);
+      await edit(user, await card("Retry the Linear sync"), "File", "My draft");
+      await roundTrip(user);
+      const c = await card("Retry the Linear sync");
+      await user.click(within(c).getByRole("button", { name: "Cancel" }));
+      await user.click(within(c).getByRole("button", { name: "File" }));
+      expect(within(c).getByLabelText("Title")).toHaveFocus();
     });
 
     it("drops the draft on Cancel: the next open starts from the extraction", async () => {
@@ -703,6 +717,34 @@ describe("extractions page", () => {
         expect(within(c).getByRole("alert")).toHaveTextContent("Could not change the extraction: Linear is down");
         expect(fields(c)).toEqual({ title: "My draft", body: extraction().body + " more", team: "NS" });
         expect(within(c).getByRole("button", { name: "File to Linear" })).toBeEnabled();
+      });
+
+      it("shows the filing row with no form on the card that mounts again, and drops the draft after the success", async () => {
+        const user = userEvent.setup();
+        const answer = deferred();
+        // As the api does, the list gives the row as filing after the POST of the file.
+        let filing = false;
+        const client = open(() => [extraction({ filing })], {
+          fileExtraction: () => {
+            filing = true;
+            return answer.promise;
+          },
+        });
+        await edit(user, await card("Retry the Linear sync"), "File", "My draft");
+        await user.click(within(page()).getByRole("button", { name: "File to Linear" }));
+        await roundTrip(user);
+        const c = await card("Retry the Linear sync");
+        expect(within(c).getByText("filing")).toBeInTheDocument();
+        expect(within(c).queryByLabelText("Title")).toBeNull();
+        await act(async () => answer.resolve(extraction({ filing: true })));
+        await waitFor(() => expect(within(c).getByRole("status")).toHaveTextContent("The extraction is filing."));
+        expect(client.extractions.file).toHaveBeenCalledTimes(1);
+        // The runner stops the filing: the row is unfiled again. The draft is gone, so no form opens.
+        filing = false;
+        await roundTrip(user);
+        const again = await card("Retry the Linear sync");
+        await within(again).findByRole("button", { name: "File" });
+        expect(within(again).queryByLabelText("Title")).toBeNull();
       });
 
       it("drops the draft when the send succeeds while the card does not mount", async () => {
