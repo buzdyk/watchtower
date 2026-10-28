@@ -60,7 +60,7 @@ stopped)
     --mount none ;;
 esac
 need_vm
-# Without a token, the runner must be registered. Find that out before the next change.
+# Without a token, the runner must be registered. Find that out before the LaunchAgent and the runner.
 if [ -z "$token" ] && ! vm_has "$RUNNER_DIR/.runner"; then
   die "no token, and no runner in the profile $PROFILE. Get a token on $TOKEN_PAGE"
 fi
