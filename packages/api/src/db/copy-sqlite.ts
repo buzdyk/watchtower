@@ -16,7 +16,7 @@ export type TableCount = { table: string; sqlite: number; postgres: number };
 // SQLite tables that are not part of the store: the migration tables of drizzle and the tables of SQLite.
 const skipped = (name: string) => name.startsWith("__drizzle") || name.startsWith("sqlite_");
 
-type Kind = "rowid" | "json" | "boolean" | "plain";
+type Kind = "rowid" | "json" | "boolean" | "time" | "plain";
 type Column = { name: string; kind: Kind };
 type Table = { name: string; columns: Column[]; primaryKey: string[]; parents: string[] };
 type Value = string | number | boolean | null;
@@ -32,7 +32,15 @@ export function schemaTables(): Table[] {
       // An identity column (seq) takes the rowid of the SQLite row: it keeps the order of the rows.
       columns: config.columns.map((c) => ({
         name: c.name,
-        kind: c.generatedIdentity ? "rowid" : c.columnType === "PgJsonb" ? "json" : c.columnType === "PgBoolean" ? "boolean" : "plain",
+        kind: c.generatedIdentity
+          ? "rowid"
+          : c.columnType === "PgJsonb"
+            ? "json"
+            : c.columnType === "PgBoolean"
+              ? "boolean"
+              : c.getSQLType() === "timestamp with time zone"
+                ? "time"
+                : "plain",
       })),
       primaryKey: [...config.columns.filter((c) => c.primary).map((c) => c.name), ...config.primaryKeys.flatMap((pk) => pk.columns.map((c) => c.name))],
       parents: config.foreignKeys.map((fk) => getTableName(fk.reference().foreignTable)).filter((parent) => parent !== config.name),
@@ -71,6 +79,8 @@ export async function copySqlite(path: string, db: Db, log: (line: string) => vo
   }
 
   return db.transaction(async (tx) => {
+    // A time with no offset reads as UTC, as in the migration to timestamptz, not in the time zone of the session.
+    await tx.execute(sql`SET LOCAL timezone = 'UTC'`);
     // The lock makes a write of the api wait until the commit, so no row comes in after the check for rows.
     await tx.execute(sql`LOCK TABLE ${sql.join(read.map(({ table }) => sql.identifier(table.name)), sql`, `)} IN EXCLUSIVE MODE`);
     for (const { table } of read) {
@@ -203,6 +213,8 @@ function readRows(sqlite: DatabaseSync, table: Table): { rows: Value[][]; rowids
   return { rows, rowids, count: n };
 }
 
+const isoDate = /^\d{4}-\d\d-\d\d/;
+
 function convert(sqlite: DatabaseSync, table: Table, column: Column, rowid: number, value: Value | Uint8Array): Value {
   if (value === null) return null;
   // The store holds no blob. A blob goes to Postgres as the text of its bytes, so the copy stops on one.
@@ -218,6 +230,11 @@ function convert(sqlite: DatabaseSync, table: Table, column: Column, rowid: numb
   if (column.kind === "boolean") {
     if (value === 0 || value === 1) return value === 1;
     throw new CopyError(`Table ${table.name}, ${rowName(sqlite, table, rowid)}: column ${column.name} is ${JSON.stringify(value)}, not 0 or 1.`);
+  }
+  // A time starts with its date. Postgres takes special inputs such as 'now' and 'infinity' as times, and the
+  // migration to timestamptz refuses them too.
+  if (column.kind === "time" && !(typeof value === "string" && isoDate.test(value))) {
+    throw new CopyError(`Table ${table.name}, ${rowName(sqlite, table, rowid)}: column ${column.name} is ${JSON.stringify(value)}, not a time.`);
   }
   return value;
 }
