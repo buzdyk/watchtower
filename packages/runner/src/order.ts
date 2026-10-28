@@ -89,14 +89,24 @@ export function createOrder({
     return lastDevRun((await client.runs.list({ issue })).filter((r) => r.id !== runId));
   }
 
+  // True when the primary checkout or origin has the branch.
+  async function branchExists(branch: string, pass: Pass) {
+    if ((await github.head({ cwd: root, ref: `refs/heads/${branch}` })) !== null) return true;
+    return (await pass.remote()).has(branch);
+  }
+
   async function orderOf(run: Run, atClaim: boolean, pass: Pass): Promise<Order> {
     // Only a dev run gets a worktree, so only a dev run has an order. A run with a worktree keeps its base.
     if (run.kind !== "implementation" || !run.issue || run.worktree) return free;
     // An earlier dev run of the issue made its branch: the worktree keeps its branch, and the run takes the base
     // of that run from the API. A worktree that is made again from origin/<branch> has no other record of it.
-    // When origin does not have that base anymore, its PR merged, and the default base has its code.
+    // When origin does not have that base, the run takes the default base. The run keeps its branch and its base
+    // before make worktree makes the branch. When make failed before that, the checkout and origin do not have the
+    // branch, and the blockers give the order again.
     const earlier = await earlierRun(run.issue, run.id);
-    if (earlier) return { base: await onOrigin(earlier.base, pass), heldBy: [] };
+    if (earlier?.branch && (await branchExists(earlier.branch, pass))) {
+      return { base: await onOrigin(earlier.base, pass), heldBy: [] };
+    }
     let found;
     if (atClaim) found = await linear.blockers(run.issue);
     else {

@@ -425,6 +425,45 @@ describe("the order of a dev run (WT-120)", () => {
     expect(again.github.openDraftPr.mock.calls[0]![0].base).toBe("greg/wt-7-work");
   });
 
+  it("an earlier run whose make worktree failed before it made the branch: the blockers give the order again", async () => {
+    // run0 kept its branch and the base greg/wt-7-work, and then make worktree failed. Now WT-7 and WT-8 are open.
+    const earlier = [stackedRun({ id: "run0", status: "failed", worktree: null })];
+    const local = (t: ReturnType<typeof setup>, has: boolean) =>
+      t.github.head.mockImplementation(async ({ ref }) => (ref.startsWith("refs/heads/") && !has ? null : "abc123"));
+
+    const gone = setup({ blockers: [blocker("WT-7"), blocker("WT-8")], branches: ["WT-7", "WT-8"], earlier });
+    local(gone, false);
+    await claimOnce(gone.runner);
+    expect(gone.fake.runs.update.mock.calls).toEqual([["run1", { status: "queued", heldBy: ["WT-7", "WT-8"] }]]);
+    expect(gone.github.head).toHaveBeenCalledWith({ cwd: "/repo", ref: "refs/heads/greg/wt-12-store-the-runs" });
+    expect(gone.worktrees.ensureWorktree).not.toHaveBeenCalled();
+
+    // The branch is on origin, and not in the checkout: the run takes the base of run0.
+    const onOrigin = setup({
+      blockers: [blocker("WT-7"), blocker("WT-8")],
+      branches: ["WT-7", "WT-8"],
+      remote: ["main", "greg/wt-7-work", "greg/wt-8-work", "greg/wt-12-store-the-runs"],
+      earlier,
+    });
+    local(onOrigin, false);
+    await claimOnce(onOrigin.runner);
+    expect(onOrigin.worktrees.ensureWorktree).toHaveBeenCalledWith({
+      key: "WT-12",
+      branch: "greg/wt-12-store-the-runs",
+      base: "origin/greg/wt-7-work",
+    });
+
+    // The checkout has the branch: the run takes the base of run0.
+    const inCheckout = setup({ blockers: [blocker("WT-7"), blocker("WT-8")], branches: ["WT-7", "WT-8"], earlier });
+    local(inCheckout, true);
+    await claimOnce(inCheckout.runner);
+    expect(inCheckout.worktrees.ensureWorktree).toHaveBeenCalledWith({
+      key: "WT-12",
+      branch: "greg/wt-12-store-the-runs",
+      base: "origin/greg/wt-7-work",
+    });
+  });
+
   describe("a held run with a copy that does not show its blockers", () => {
     // WT-12 is held by WT-7 and WT-8 in Linear. The copy has no blockers for it. The fake API claims the run
     // only when it is not held, as the API does.
