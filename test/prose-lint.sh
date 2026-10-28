@@ -225,9 +225,54 @@ check "--github --base: the notice gives the number of the hits on changed lines
 check "--github --base: a file with hits on unchanged lines only gives no output and exit 0" \
   'out=$(gh_base c.md); [ $? = 0 ] && [ -z "$out" ]'
 check "--github --base: a failed git diff gives exit 2 and a message" \
-  '(cd "$tmp/repo" && "$OLDPWD/scripts/prose-lint" --github --base nosuchsha a.md) >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -qF "prose-lint: git diff nosuchsha HEAD -- a.md failed" "$tmp/err"'
+  '(cd "$tmp/repo" && "$OLDPWD/scripts/prose-lint" --github --base nosuchsha a.md) >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -qx "prose-lint: git diff -M nosuchsha HEAD failed" "$tmp/err"'
 check "--github --base: no SHA prints the usage and exits 2" \
   'scripts/prose-lint --github --base >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -q "Usage:" "$tmp/err"'
+check "--github: an option after a path prints the usage and exits 2" \
+  '(cd "$tmp/repo" && "$OLDPWD/scripts/prose-lint" --github a.md --base HEAD~1) >"$tmp/out" 2>"$tmp/err"; [ $? = 2 ] && grep -q "Usage:" "$tmp/err" && [ ! -s "$tmp/out" ]'
+check "--github --base: \"--\" ends the options, and the paths after it are linted" \
+  'out=$(gh_base -- a.md); [ $? = 1 ] && [ "$(grep "^::warning" <<<"$out" | sed -E "s/::warning file=([^,]+),line=([0-9]+)::.*/\1:\2/")" = "a.md:3" ]'
+
+# gr REPO ARG... runs git in $tmp/REPO. gh_in REPO PATH... runs --github --base HEAD~1 in it.
+gr() { local r=$1; shift; git -C "$tmp/$r" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@" >/dev/null; }
+gh_in() { local r=$1; shift; (cd "$tmp/$r" && "$OLDPWD/scripts/prose-lint" --github --base HEAD~1 "$@"); }
+
+# A repo where the PR renames old.md, which has a hit on line 1, and changes no line. The PR
+# also renames old2.md to sub/new2.md and adds a hit on line 12.
+mkdir -p "$tmp/rn"
+gr rn init -q
+{ echo "an old guard"; for i in $(seq 10); do echo "plain $i"; done; } >"$tmp/rn/old.md"
+cp "$tmp/rn/old.md" "$tmp/rn/old2.md"
+gr rn add . && gr rn commit -q -m base
+mkdir -p "$tmp/rn/sub"
+gr rn mv old.md new.md && gr rn mv old2.md sub/new2.md
+echo "a new guard" >>"$tmp/rn/sub/new2.md"
+gr rn add . && gr rn commit -q -m pr
+check "--github --base: a renamed file with no changed line gives no output and exit 0" \
+  'out=$(gh_in rn new.md); [ $? = 0 ] && [ -z "$out" ]'
+check "--github --base: a renamed file keeps only the hit on its changed line" \
+  'out=$(gh_in rn sub/new2.md); [ $? = 1 ] && [ "$(grep "^::warning" <<<"$out" | sed -E "s/::warning file=([^,]+),line=([0-9]+)::.*/\1:\2/")" = "sub/new2.md:12" ]'
+
+# A repo where the PR adds a hit on line 2 of a file whose name has a backslash.
+mkdir -p "$tmp/bs"
+gr bs init -q
+printf 'plain\n' >"$tmp/bs/"'x\tb.md'
+gr bs add . && gr bs commit -q -m base
+printf 'plain\na guard\n' >"$tmp/bs/"'x\tb.md'
+gr bs add . && gr bs commit -q -m pr
+check "--github --base: a backslash in the file name keeps the hits of the file" \
+  'out=$(gh_in bs '"'"'x\tb.md'"'"'); [ $? = 1 ] && grep -qF "::warning file=x\tb.md,line=2::" <<<"$out"'
+
+# A repo where a[1].md has a hit and no change, and the PR changes line 1 of a1.md.
+mkdir -p "$tmp/gl"
+gr gl init -q
+printf 'a guard\n' >"$tmp/gl/a[1].md"
+printf 'plain\n' >"$tmp/gl/a1.md"
+gr gl add . && gr gl commit -q -m base
+printf 'changed\n' >"$tmp/gl/a1.md"
+gr gl add . && gr gl commit -q -m pr
+check "--github --base: a path is not a glob: a[1].md does not get the changed lines of a1.md" \
+  'out=$(gh_in gl "a[1].md"); [ $? = 0 ] && [ -z "$out" ]'
 
 # A copy of the script with a rule that has no hint, so the message is the fragment.
 mkdir -p "$tmp/esc/scripts/prose-lint.d"
