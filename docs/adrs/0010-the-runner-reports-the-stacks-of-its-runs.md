@@ -1,5 +1,7 @@
 # 0010. The runner reports the stacks of its runs
 
+[ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md) lets the web app start the stack of the checkout with `make up`, through a supervisor.
+
 Status: accepted
 Date: 2026-10-25
 

@@ -1,0 +1,83 @@
+# 0017. The web app starts three fixed ops actions through a supervisor
+
+Status: accepted
+Date: 2026-10-28
+
+## Context
+
+The user keeps a console open on the devcontainer to run three commands: `make runner`,
+a fast-forward of `main` in the checkout of the stack, and `make up`.
+
+[ADR 0010](0010-the-runner-reports-the-stacks-of-its-runs.md) says that nothing in Watch Tower
+starts, stops or removes a stack. [ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md)
+says that a restart of the runner stays manual until the runner recovers the runs that a restart
+stops (WT-32). WT-32 is done.
+
+The runner cannot run these commands: `make runner` and `make up` stop it. The api cannot run
+them: it runs in a container with no Docker access.
+
+## Decision
+
+The web app has one button for each of three fixed actions. Each action has one fixed command.
+The cwd is the checkout of the stack. The env has no `WATCHTOWER_RUN`.
+
+| Action   | Command                                              |
+| -------- | ---------------------------------------------------- |
+| `runner` | `make runner`                                        |
+| `pull`   | `git fetch origin main && git merge --ff-only origin/main` |
+| `up`     | `make up`                                            |
+
+Each button press makes a run of the kind `ops`, in a new watch without an issue. Only
+`POST /ops` makes an ops run, and its body has only the action. At most one ops run is active at
+a time. The agent, its questions and its report show in the timeline of the watch, as for the
+other runs.
+
+A supervisor process runs the ops runs. It runs in the checkout of the stack, outside the runner
+and outside compose. It claims ops runs and their wakeups, one run at a time. The runner never
+claims an ops run, and its stale-heartbeat check skips ops runs. `make up` and `make runner` do
+not stop the supervisor. Only `make supervisor` restarts it. The supervisor reports to the api
+each minute. When no current report exists, the web app disables the buttons.
+
+The agent of an ops run has only fixed tools:
+
+- `op_check` reads the state for the action: the running runs, the branch, the changed tracked
+  files, the commits ahead of and behind `origin/main`, the compose stack, the runner pid.
+- `op_execute` runs the one command of the action of the run, at most once.
+- `op_health` reads the health of the compose services, of the api and of the runner.
+- `ask_question` asks the user, as in the other runs.
+- `op_finish` ends the run with a status, a summary and an optional follow-up action.
+
+The agent has no Bash, `Read`, `Edit`, `Write`, `Agent`, `Skill`, Linear or GitHub tools. So no
+route and no chat message can run a command that is not on the list.
+
+The pull uses `git merge --ff-only` only. It never merges, resets, stashes or forces. It does
+not run when the checkout is on another branch, has changes to tracked files, or has commits
+that `origin/main` does not have.
+
+An ops run does not start another action. `op_finish` names the follow-up action, and the user
+presses its button.
+
+Rejected:
+
+- A pty or a free-text command in the web app: it can run any command.
+- An agent with Bash: a prompt or a chat message can make it run any command.
+- A new op store: a run already has a watch, a timeline, questions and wakeups.
+- Docker access for the api: a route bug or a wrong project name can then stop any stack,
+  also the stack that serves the api.
+
+## Consequences
+
+- The web app can start the stack of the checkout and restart the runner. This changes ADR 0010
+  and ADR 0013 for these actions only.
+- `make runner` and `make up` stop the runs in a turn. The runs resume as WT-32 says. The agent
+  asks the user before it executes when `op_check` finds running runs.
+- When the supervisor does not run, the web app disables the buttons. The user runs
+  `make supervisor` in a console.
+- A pull that changes code takes effect only after the follow-up action.
+- A new action, or a change to the tools of the ops agent, needs a new ADR.
+
+## Related
+
+- ADRs: [0010](0010-the-runner-reports-the-stacks-of-its-runs.md),
+  [0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md).
+- Issues: WT-466 (epic), WT-527 (ADR), WT-528 (api), WT-529 (supervisor), WT-530 (web), WT-32.
