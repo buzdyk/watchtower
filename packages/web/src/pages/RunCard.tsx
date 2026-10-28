@@ -30,7 +30,7 @@ export function RunCard({ run, chatLink = true }: RunCardProps) {
       {run.error && <p className={run.status === "interrupted" ? "run-reason" : "run-error"}>{run.error}</p>}
       {chatLink && (
         <p className="run-links">
-          <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>Open chat</Link>
+          <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>Open watch</Link>
         </p>
       )}
     </article>

@@ -30,7 +30,8 @@ describe("run card", () => {
     expect(within(queued).getByText("queued")).toBeInTheDocument();
     expect(within(queued).getByText(/^Queued for 2m/)).toBeInTheDocument();
     expect(within(queued).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
-    expect(within(queued).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(queued).getByRole("link", { name: "Open watch" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(queued).queryByRole("link", { name: "Open chat" })).not.toBeInTheDocument();
   });
 
   it("shows no PR link on a run with a PR: the PR belongs to the watch", () => {
