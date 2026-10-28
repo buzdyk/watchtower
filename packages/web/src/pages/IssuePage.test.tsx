@@ -149,7 +149,7 @@ describe("issue page tabs", () => {
     expect(screen.getByRole("tab", { name: "Questions" })).toHaveTextContent(/^Questions$/);
   });
 
-  it("keeps the selected tab when a poll brings an open question", async () => {
+  it("keeps the selected tab when a load brings an open question", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let open = false;
     renderApp(
@@ -249,7 +249,7 @@ describe("issue page tabs", () => {
     expect(client.runs.get).toHaveBeenCalledWith("r1");
   });
 
-  it("gets a run that is not found, or that is found, by its ID only once over two polls", async () => {
+  it("gets a run that is not found, or that is found, by its ID only once over two loads", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const client = fakeClient({
       open: async () => [question({ issue: "WT-86", runId: "r1" })],
@@ -262,7 +262,7 @@ describe("issue page tabs", () => {
     renderApp(client, "/issues/WT-86");
     const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
     await reload();
-    // Two polls of the page, each with a list of the open and of the answered questions.
+    // Two loads of the page, each with a list of the open and of the answered questions.
     expect(client.questions.list.mock.calls.filter(([p]) => p?.issue === "WT-86")).toHaveLength(4);
     expect(client.runs.get).toHaveBeenCalledTimes(2);
     expect(client.runs.get).toHaveBeenCalledWith("r1");

@@ -285,7 +285,7 @@ describe("suggestion cards", () => {
     expect(box).toHaveValue("Hi");
   });
 
-  it("moves no focus after a 409 when a poll found a watch of the issue, also after that watch is done", async () => {
+  it("moves no focus after a 409 when a load found a watch of the issue, also after that watch is done", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const { held, call } = heldFailure();
@@ -314,7 +314,7 @@ describe("suggestion cards", () => {
     expect(document.body).toHaveFocus();
   });
 
-  it("moves the focus to the link of the watch when a poll finds it after a 409", async () => {
+  it("moves the focus to the link of the watch when a load finds it after a 409", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const { held, call } = heldFailure();
@@ -336,7 +336,7 @@ describe("suggestion cards", () => {
     expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveFocus();
   });
 
-  it("keeps the focus in the message box when a poll finds a watch after a 409", async () => {
+  it("keeps the focus in the message box when a load finds a watch after a 409", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const { held, call } = heldFailure();
@@ -362,7 +362,7 @@ describe("suggestion cards", () => {
     expect(box).toHaveFocus();
   });
 
-  it("removes the error of a start when a poll finds a watch of the issue, also after that watch is done", async () => {
+  it("removes the error of a start when a load finds a watch of the issue, also after that watch is done", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let open: Watch[] = [];
@@ -387,7 +387,7 @@ describe("suggestion cards", () => {
     expect(within(c).queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("keeps the last facts and shows one status note when a poll cannot load them, and a later load removes the note", async () => {
+  it("keeps the last facts and shows one status note when a load cannot load them, and a later load removes the note", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let fail = false;
     const client = page([suggestion()], {

@@ -1070,7 +1070,7 @@ describe("the disk hold on the questions page", () => {
     expect(hold()).toBeNull();
   });
 
-  it("polls no disk report and shows no line with no open questions", async () => {
+  it("loads no disk report and shows no line with no open questions", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     renderApp(fakeClient({ runs: async () => [run()], open: async () => [], disk }), "/inbox/questions");
@@ -1089,7 +1089,7 @@ describe("the disk hold on the questions page", () => {
     expect(before).toContain(line.closest("[role=status]"));
   });
 
-  it("removes the line and stops the disk polls when the last question leaves", async () => {
+  it("removes the line and stops the disk loads when the last question leaves", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     let open = [question()];
@@ -1105,7 +1105,7 @@ describe("the disk hold on the questions page", () => {
     expect(hold()).toBeNull();
   });
 
-  it("removes the line when a poll clears the hold", async () => {
+  it("removes the line when a load clears the hold", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let state = held();
     await page({ disk: async () => state });

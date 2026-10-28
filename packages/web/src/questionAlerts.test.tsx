@@ -42,7 +42,7 @@ afterEach(() => {
 
 // The open questions change when the test sets `list`. Each load gives a new array, as the api does.
 // A load fails while `fail` is true.
-function polled(initial: Question[]) {
+function loaded(initial: Question[]) {
   const state = { list: initial, fail: false };
   const open = () => (state.fail ? Promise.reject(new Error("api down")) : Promise.resolve([...state.list]));
   return { state, client: fakeClient({ open }) };
@@ -58,7 +58,7 @@ const tick = () => reload();
 describe("question alerts", () => {
   it("shows the count of open questions in the document title, and the app name with none", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { state, client } = polled([question({ id: "q1" }), question({ id: "q2" })]);
+    const { state, client } = loaded([question({ id: "q1" }), question({ id: "q2" })]);
     renderApp(client);
     await waitFor(() => expect(document.title).toBe("(2) Watch Tower"));
     state.list = [];
@@ -68,7 +68,7 @@ describe("question alerts", () => {
 
   it("does not notify for the questions of the first load", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { client } = polled([question({ id: "q1" })]);
+    const { client } = loaded([question({ id: "q1" })]);
     renderApp(client);
     await waitFor(() => expect(document.title).toBe("(1) Watch Tower"));
     await tick();
@@ -77,7 +77,7 @@ describe("question alerts", () => {
 
   it("notifies once for a new open question, and a click opens the questions", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { state, client } = polled([question({ id: "q1" })]);
+    const { state, client } = loaded([question({ id: "q1" })]);
     renderApp(client, "/watches/done");
     await waitFor(() => expect(document.title).toBe("(1) Watch Tower"));
     state.list = [question({ id: "q1" }), question({ id: "q2", issue: "WT-9", question: "Which channel first?" })];
@@ -98,7 +98,7 @@ describe("question alerts", () => {
   // WT-444: a question in a watch without an issue names the watch, and a click opens the watch.
   it("names the watch for a new question without an issue, and a click opens the watch", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { state, client } = polled([]);
+    const { state, client } = loaded([]);
     renderApp(client, "/watches/done");
     await waitFor(() => expect(client.questions.list).toHaveBeenCalled());
     state.list = [question({ id: "q2", issue: null, watchId: "w9", question: "Which channel first?" })];
@@ -116,7 +116,7 @@ describe("question alerts", () => {
   it("does not notify without permission", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     permission = "denied";
-    const { state, client } = polled([]);
+    const { state, client } = loaded([]);
     renderApp(client);
     await waitFor(() => expect(client.questions.list).toHaveBeenCalled());
     state.list = [question({ id: "q1" })];
@@ -158,7 +158,7 @@ describe("question alerts", () => {
 
   it("says notifications are allowed until one notification shows, then says they are on", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { state, client } = polled([]);
+    const { state, client } = loaded([]);
     renderApp(client, "/inbox/questions");
     expect(await findNotice()).toHaveTextContent("Notifications are allowed.");
     state.list = [question({ id: "q1" })];
@@ -199,7 +199,7 @@ describe("question alerts", () => {
   });
 
   it("marks the title when the first load fails", async () => {
-    const { state, client } = polled([question({ id: "q1" })]);
+    const { state, client } = loaded([question({ id: "q1" })]);
     state.fail = true;
     renderApp(client);
     await waitFor(() => expect(document.title).toBe("(?) Watch Tower"));
@@ -207,7 +207,7 @@ describe("question alerts", () => {
 
   it("marks the count of the last load in the title when a later load fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { state, client } = polled([question({ id: "q1" }), question({ id: "q2" })]);
+    const { state, client } = loaded([question({ id: "q1" }), question({ id: "q2" })]);
     renderApp(client);
     await waitFor(() => expect(document.title).toBe("(2) Watch Tower"));
     state.fail = true;
@@ -245,7 +245,7 @@ describe("question alerts", () => {
         }
       },
     );
-    const { state, client } = polled([]);
+    const { state, client } = loaded([]);
     renderApp(client, "/inbox/questions");
     expect(await findNotice()).toHaveTextContent("Notifications are allowed.");
     state.list = [question({ id: "q1" })];

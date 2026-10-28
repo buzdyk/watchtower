@@ -162,7 +162,7 @@ describe("watch chat", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("keeps the card disabled with no alert when the answer gets a 409 and the get fails, until the next poll shows it as answered", async () => {
+  it("keeps the card disabled with no alert when the answer gets a 409 and the get fails, until the next load shows it as answered", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let questions = [question()];
@@ -435,7 +435,7 @@ describe("watch chat", () => {
     expect(inGroup[1]).toHaveTextContent("State 1.");
   });
 
-  it("moves a subagent group to its newest message and keeps its open or closed state when a poll adds a message", async () => {
+  it("moves a subagent group to its newest message and keeps its open or closed state when a load adds a message", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const state = { id: "a1", label: "Grill: State" };
@@ -528,7 +528,7 @@ describe("watch chat", () => {
     expect(box).not.toHaveAttribute("aria-describedby");
   });
 
-  it("keeps the text on the page when the next poll shows that the watch is done", async () => {
+  it("keeps the text on the page when the next load shows that the watch is done", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let current = withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }));
@@ -686,7 +686,7 @@ describe("watch extractions", () => {
     expect(within(card).getByRole("status")).toHaveTextContent("The extraction is filing.");
   });
 
-  it("shows filed with the issue when the next poll has the link, and filing no more", async () => {
+  it("shows filed with the issue when the next load has the link, and filing no more", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let list = [extraction({ id: "e1" })];
@@ -733,7 +733,7 @@ describe("watch extractions", () => {
     expect(within(card).queryByText(/could not file it/)).not.toBeInTheDocument();
   });
 
-  it("announces the error when the next poll shows that the filing failed", async () => {
+  it("announces the error when the next load shows that the filing failed", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let list = [extraction({ id: "e1", filing: true })];
@@ -882,7 +882,7 @@ describe("watch extractions", () => {
       expect(within(card).getByRole("status")).toHaveTextContent("The extraction is fixing.");
     });
 
-    it("disables Mark done after Fix here, before the next poll: the message of Fix here waits for the agent", async () => {
+    it("disables Mark done after Fix here, before the next load: the message of Fix here waits for the agent", async () => {
       const user = userEvent.setup();
       let waits = false;
       fixable(async () => [extraction({ id: "e1" })], {
@@ -995,7 +995,7 @@ describe("watch extractions", () => {
     expect(screen.getByRole("button", { name: "File" })).toHaveFocus();
   });
 
-  it("closes the file form when the next poll shows the extraction as filing", async () => {
+  it("closes the file form when the next load shows the extraction as filing", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let list = [extraction({ id: "e1" })];
@@ -1019,7 +1019,7 @@ describe("watch extractions", () => {
     expect(within(card).queryByRole("button", { name: "File to Linear" })).not.toBeInTheDocument();
   });
 
-  it("does not name another tab when a poll shows the extraction as filing while this tab files it", async () => {
+  it("does not name another tab when a load shows the extraction as filing while this tab files it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let list = [extraction({ id: "e1" })];
@@ -1144,7 +1144,7 @@ describe("watch activity", () => {
     expect(row).toHaveClass("activity-denied");
   });
 
-  it("shows a new tool call on the next poll", async () => {
+  it("shows a new tool call on the next load", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let list: ReturnType<typeof activity>[] = [];
@@ -1335,7 +1335,7 @@ describe("watch draft", () => {
     ]);
   });
 
-  it("fetches the questions one time for each poll, by the issue only", async () => {
+  it("fetches the questions one time for each load, by the issue only", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const client = drafted({ getDraft: async () => epic, ofIssue: async () => [] });
@@ -1509,7 +1509,7 @@ describe("watch draft", () => {
     );
   });
 
-  it("drops the error of the last click when a poll shows a publish that waits", async () => {
+  it("drops the error of the last click when a load shows a publish that waits", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let current = ready;
@@ -1563,7 +1563,7 @@ describe("watch draft", () => {
     expect(await publishButton()).toBeEnabled();
   });
 
-  it("reads out the failure of a publish that a poll shows", async () => {
+  it("reads out the failure of a publish that a load shows", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let current = draft({ ...ready, publishing: true });
@@ -1960,7 +1960,7 @@ describe("mark a watch done", () => {
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
-  it("closes the confirm group when a poll shows a queued run, and moves the focus to the reasons", async () => {
+  it("closes the confirm group when a load shows a queued run, and moves the focus to the reasons", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })];
@@ -1978,7 +1978,7 @@ describe("mark a watch done", () => {
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
-  it("moves the focus to the reasons when a poll disables Mark done while it has the focus", async () => {
+  it("moves the focus to the reasons when a load disables Mark done while it has the focus", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })];
     const client = page({ getWatch: async () => withRuns(...runs) });
@@ -2007,7 +2007,7 @@ describe("mark a watch done", () => {
     expect(markDone()).toHaveFocus();
   });
 
-  it("removes the error of a failed Mark done when a poll shows that the condition changed", async () => {
+  it("removes the error of a failed Mark done when a load shows that the condition changed", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     // The API has a queued run that the page did not load yet.
@@ -2245,7 +2245,7 @@ describe("mark a watch done", () => {
     expect(screen.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
   });
 
-  it("disables the button when a sent message waits for the agent, before the next poll", async () => {
+  it("disables the button when a sent message waits for the agent, before the next load", async () => {
     const user = userEvent.setup();
     let waits = false;
     const sent = message({ id: "m9", author: "user", runId: null, text: "Use SQLite.", createdAt: "2026-10-20T10:30:00.000Z" });
@@ -2298,7 +2298,7 @@ describe("mark a watch done", () => {
     );
   });
 
-  it("enables the button when a poll shows the last extraction as filed", async () => {
+  it("enables the button when a load shows the last extraction as filed", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let list = [extraction({ id: "e1" })];
     page({ extractions: async () => list });
@@ -2329,7 +2329,7 @@ describe("mark a watch done", () => {
     expect(markDone()).toBeDisabled();
   });
 
-  it("shows Mark done and the question again when a poll shows that a question opened the done watch again", async () => {
+  it("shows Mark done and the question again when a load shows that a question opened the done watch again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let current = { ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
     let questions: ReturnType<typeof question>[] = [];
@@ -2829,7 +2829,7 @@ describe("set the PR of the watch", () => {
     );
     await user.click(await screen.findByRole("button", { name: "Change PR" }));
     await user.type(within(form()).getByLabelText("Pull request URL"), "x");
-    // A poll shows that the watch is done, for example from another tab.
+    // A load shows that the watch is done, for example from another tab.
     current = { ...open, doneAt: "2026-10-21T12:00:00.000Z" };
     await reload();
     await user.click(await screen.findByRole("button", { name: "Resume" }));
@@ -2894,7 +2894,7 @@ describe("the disk hold on the watch page", () => {
     expect(hold()).toBeNull();
   });
 
-  it("keeps the line when a poll fails after a held report", async () => {
+  it("keeps the line when a load fails after a held report", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let fail = false;
     await page({
@@ -2909,7 +2909,7 @@ describe("the disk hold on the watch page", () => {
     expect(hold()).toBeInTheDocument();
   });
 
-  it("polls no disk report and shows no line before the watch loads", async () => {
+  it("loads no disk report and shows no line before the watch loads", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     render({ disk, getWatch: () => new Promise<never>(() => {}) });
@@ -2918,7 +2918,7 @@ describe("the disk hold on the watch page", () => {
     expect(hold()).toBeNull();
   });
 
-  it("polls no disk report and shows no line when the watch does not load", async () => {
+  it("loads no disk report and shows no line when the watch does not load", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     render({ disk, getWatch: () => Promise.reject(new Error("watch not found")) });
@@ -2928,7 +2928,7 @@ describe("the disk hold on the watch page", () => {
     expect(hold()).toBeNull();
   });
 
-  it("polls no disk report and shows no line on a done watch", async () => {
+  it("loads no disk report and shows no line on a done watch", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     await page({
@@ -2950,7 +2950,7 @@ describe("the disk hold on the watch page", () => {
     expect(before).toContain(line.closest("[role=status]"));
   });
 
-  it("removes the line when a poll clears the hold", async () => {
+  it("removes the line when a load clears the hold", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let state = held();
     await page({ disk: async () => state });

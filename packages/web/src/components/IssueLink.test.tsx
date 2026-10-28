@@ -154,7 +154,7 @@ describe("issue title next to the key", () => {
     expect(css).toMatch(/\.card-meta\s*\{[^}]*flex-wrap:\s*wrap/);
   });
 
-  it("shows the new title after the next poll when the title changes in Linear", async () => {
+  it("shows the new title after the next load when the title changes in Linear", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let title = "Store the runs";
     renderApp(
