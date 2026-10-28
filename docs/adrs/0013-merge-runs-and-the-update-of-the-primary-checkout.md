@@ -43,7 +43,12 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the PR of
   merge run that the user starts runs in each mode.
 - A stacked PR has the branch of another PR as its base. A merge of `main` into it adds the
   commits of `main` to its diff. The runner queues no merge run for it, and a merge run that
-  the user starts fails. Its retarget to `main`, after its base PR lands, is WT-555.
+  the user starts fails.
+- After the base PR of a stacked PR lands, the merged-PR check retargets the PR to `main`
+  (WT-555). Then the PR gets merge runs as the other PRs do.
+- The merge of a stacked PR ends its watch only when each base PR of its chain merged after the
+  PR above it merged into its branch, and the lowest base PR merged into `main`. The watch gets
+  the merge time of the PR that merged into `main`.
 - The run runs in the worktree of the issue, on the branch of the PR.
 - The runner fetches `origin` in the worktree before the agent starts. The agent has no token.
 - The agent has `Read`, `Glob`, `Grep`, `Edit`, `Write` and `Bash`, the `watchtower` tools,
