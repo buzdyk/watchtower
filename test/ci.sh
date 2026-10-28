@@ -43,6 +43,7 @@ check "CI_RUNNER=RUNS-ON: the RunsOn label" '[ "$(runner_for RUNS-ON)" = "$runs_
 check "CI_RUNNER=self-hosted: the self-hosted labels" '[ "$(runner_for self-hosted)" = "$self_hosted" ]'
 check "CI_RUNNER=Self-Hosted: the self-hosted labels" '[ "$(runner_for Self-Hosted)" = "$self_hosted" ]'
 check "CI_RUNNER=selfhosted: ubuntu-latest" '[ "$(runner_for selfhosted)" = ubuntu-latest ]'
+check "the job ends after 30 minutes" '[ "$(grep -c "^ *timeout-minutes:" .github/workflows/ci.yml)" = 1 ] && grep -qx "    timeout-minutes: 30" .github/workflows/ci.yml'
 # The version of the image is free to change (WT-494): only the service and its image stay.
 check "the Postgres service stays" 'grep -qx "      postgres:" .github/workflows/ci.yml && grep -qE "^        image: postgres:[^ ]+$" .github/workflows/ci.yml'
 

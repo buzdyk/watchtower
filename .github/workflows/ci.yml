@@ -20,6 +20,9 @@ jobs:
     # RunsOn stack in our AWS account; `self-hosted` sends it to the self-hosted runner in the Colima
     # profile ci on the Mac mini; any other value, or no value, uses ubuntu-latest. See docs/ci.md.
     runs-on: ${{ vars.CI_RUNNER == 'runs-on' && format('runs-on={0}/runner=2cpu-linux-x64/image=ubuntu24-full-x64', github.run_id) || vars.CI_RUNNER == 'self-hosted' && fromJSON('["self-hosted","linux","arm64"]') || 'ubuntu-latest' }}
+    # One self-hosted runner does one job at a time: a job that hangs must not hold it for the default
+    # 360 minutes, while the checks of the other PRs wait in the queue.
+    timeout-minutes: 30
     # A real Postgres for the concurrency tests of the api: PGlite has one connection. The tests create a
     # database of their own on it.
     services:
