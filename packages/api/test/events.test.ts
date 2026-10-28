@@ -177,12 +177,16 @@ describe("GET /events", () => {
   });
 
   it("sends ping comments every 15 s by default", async () => {
-    const { app } = await setup();
+    const { app, db } = await setup();
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
       const stream = await connect(app);
       expect(await stream.next()).toEqual([ready]);
-      vi.advanceTimersByTime(15_000);
+      // No ping before 15 s: the change comes first.
+      vi.advanceTimersByTime(14_999);
+      await mark(db);
+      expect(await stream.next(1, { pings: true })).toEqual([change("issue_sync")]);
+      vi.advanceTimersByTime(1);
       expect(await stream.next(1, { pings: true })).toEqual([{ comment: "ping" }]);
     } finally {
       vi.useRealTimers();
