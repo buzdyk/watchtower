@@ -598,7 +598,7 @@ function RunList({ runs }: { runs: Run[] }) {
     <ul className="stack" aria-label="Runs">
       {runs.toReversed().map((r) => (
         <li key={r.id}>
-          <RunCard run={r} watchLink={false} />
+          <RunCard run={r} />
         </li>
       ))}
     </ul>
