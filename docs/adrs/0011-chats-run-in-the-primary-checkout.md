@@ -42,8 +42,9 @@ from its next turn. It gets the draft tools only when it holds the draft of the 
 
 The run of a chat works in `worktrees.root`, on `main`. It loads the setup of a normal Claude Code
 session: the user, project and local settings, `AGENTS.md`, the repo skills, and the MCP servers
-of `.mcp.json`, which include Linear. It has the default Claude Code tools and the `watchtower`
-tools. It has no `Agent` tool, so a chat has no subagents.
+of `.mcp.json`. The runner gives the run its own `linear` server in place of the `linear` server of
+`.mcp.json`: the same URL with no `Authorization` header. It has the default Claude Code tools and
+the `watchtower` tools. It has no `Agent` tool, so a chat has no subagents.
 [ADR 0009](0009-runner-handoff-runs.md) stays as it is.
 
 The run of a chat has no push gate. The runner still gives it no token, and `SECRETS` stays as
@@ -77,8 +78,10 @@ Rejected:
 
 - A chat writes to the user's GitHub and Linear accounts with the logins of the devcontainer.
   When a login is missing, the chat has no access of that kind.
-- `.mcp.json` sends `LINEAR_TOKEN` in a header. A chat does not get it, so its Linear server
-  depends on the OAuth login.
+- The `linear` server of `.mcp.json` sends `LINEAR_TOKEN` in a header. A chat does not get
+  `LINEAR_TOKEN`, so that server fails in a chat. The `linear` server of the runner sends no
+  header, so the OAuth login of the devcontainer applies. A change to the Linear server in
+  `.mcp.json` does not change the Linear server of a chat.
 - A scoping run of an issue can read changes of a chat that are not committed or not pushed.
 - A person who leaves a chat open blocks the next chat. Uncommitted changes of a chat that is
   done stay in the checkout for the next chat.
