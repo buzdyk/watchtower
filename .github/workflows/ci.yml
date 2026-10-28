@@ -43,8 +43,9 @@ jobs:
       TEST_DATABASE_URL: postgres://test:test@localhost:5432/test
     steps:
       - uses: actions/checkout@v4
-      # A soft check: the hits of prose-lint on the changed files of the PR show as warnings on the
-      # diff. continue-on-error keeps the job green and the real exit code in the log.
+      # A soft check: prose-lint lints the changed files of the PR. GitHub shows the first 10 hits as
+      # warnings on the diff, and a notice gives the number of all hits. continue-on-error keeps the
+      # job green and the real exit code in the log. A failed git diff fails the step.
       - name: Prose lint
         if: github.event_name == 'pull_request'
         continue-on-error: true
@@ -52,7 +53,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          mapfile -t files < <(git diff --name-only --diff-filter=d "$BASE_SHA" HEAD)
+          git -c core.quotePath=false diff -z --name-only --diff-filter=d "$BASE_SHA" HEAD > "$RUNNER_TEMP/files" || exit 2
+          mapfile -d '' -t files < "$RUNNER_TEMP/files"
           scripts/prose-lint --github "${files[@]}"
       - uses: pnpm/action-setup@v4
         with:
