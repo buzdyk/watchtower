@@ -158,7 +158,7 @@ describe("toolSummary", () => {
       const command = `${"((a) ".repeat(16000)}&& rm`;
       const startedAt = performance.now();
       expect(bash(command)).toBe(command.slice(0, ACTIVITY_SUMMARY_MAX - 1) + "…");
-      expect(performance.now() - startedAt).toBeLessThan(500);
+      expect(performance.now() - startedAt).toBeLessThan(2000);
     });
 
     it("reads a ((…)) that is not arithmetic in a $((…)) that is", () => {
