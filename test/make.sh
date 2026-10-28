@@ -397,6 +397,9 @@ out=$(hc LLM_URL="http://localhost:$closed"); rc=$?
 check "host-check says unreachable and exits 0" '[ $rc -eq 0 ] && [[ $out == *"LLM_URL: unreachable, http://localhost:$closed"* ]]'
 out=$(SHELL_URL="http://localhost:$closed" hc)
 check "the URL of the shell wins over the file" '[[ $out == *"WHISPER_URL: unreachable, http://localhost:$closed"* ]]'
+printf 'WHISPER_URL=http://localhost:%s\nWHISPER_URL=http://localhost:%s\n' "$closed" "$port" > "$tmp/host.env"
+out=$(hc)
+check "the last line of a key in the file wins" '[[ $out == *"WHISPER_URL: reachable, http://localhost:$port"* ]]'
 rm -f "$tmp/host.env"
 out=$(hc); rc=$?
 check "host-check without the file says not set for each URL" '[ $rc -eq 0 ] && [[ $out == *"WHISPER_URL: not set"* && $out == *"LLM_URL: not set"* ]]'

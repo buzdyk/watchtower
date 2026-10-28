@@ -8,7 +8,8 @@
 # without it, a worktree takes over the containers of the primary checkout.
 # The test points ENV_FILE at a temp file.
 ENV_FILE ?= .env
-env_of = $(shell sed -n 's/^$(2)=//p' $(1) 2>/dev/null)
+# The last line of a key wins, as with docker --env-file and compose.
+env_of = $(shell sed -n 's/^$(2)=//p' $(1) 2>/dev/null | tail -n 1)
 env = $(call env_of,$(ENV_FILE),$(1))
 # make host-check reads the host service URLs from this file when the shell has none.
 # The test points HOST_ENV_FILE at a temp file.
