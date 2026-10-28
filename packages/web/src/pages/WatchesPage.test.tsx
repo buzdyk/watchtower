@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow } from "@watchtower/contract";
@@ -241,6 +243,115 @@ describe("start a chat", () => {
     const alert = await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert");
     expect(alert).toHaveTextContent(`Could not start the watch: ${message}`);
     expect(await within(alert).findByRole("link", { name: "Open the chat" })).toHaveAttribute("href", "/watches/w5");
+  });
+
+  it("clears the 409 when a later poll finds the chat done", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal);
+    let open: ReturnType<typeof inProgressWatch>[] = [openChat];
+    const client = fakeClient({
+      inProgress: async () => open,
+      createWatch: () => Promise.reject(new ApiRequestError(409, { error: "chat w5 is not done: mark it done first" })),
+    });
+    const v = view(client, "/watches/dev");
+    await openForm(user, v);
+    await user.type(promptBox(v), "Commit the docs");
+    await user.click(start(v));
+    const form = v.getByRole("form", { name: "Start a watch" });
+    expect(await within(form).findByRole("link", { name: "Open the chat" })).toBeInTheDocument();
+
+    open = [];
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(within(form).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(form).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("clears the 409 in a popup that opens again after the chat is done", async ({ signal }) => {
+    const user = setupUser(signal);
+    let open: ReturnType<typeof inProgressWatch>[] = [openChat];
+    const client = fakeClient({
+      inProgress: async () => open,
+      createWatch: () => Promise.reject(new ApiRequestError(409, { error: "chat w5 is not done: mark it done first" })),
+    });
+    const v = view(client, "/watches/dev");
+    await openForm(user, v);
+    await user.type(promptBox(v), "Commit the docs");
+    await user.click(start(v));
+    expect(await within(v.getByRole("form", { name: "Start a watch" })).findByRole("link", { name: "Open the chat" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    open = [];
+    await openForm(user, v);
+    const form = v.getByRole("form", { name: "Start a watch" });
+    await waitFor(() => expect(within(form).queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("keeps the 409 when a poll that started before it finds no chat", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal);
+    const pending: ((list: ReturnType<typeof inProgressWatch>[]) => void)[] = [];
+    let hold = false;
+    const client = fakeClient({
+      // After the first loads, each load waits.
+      inProgress: () => (hold ? new Promise((done) => pending.push(done)) : Promise.resolve([])),
+      createWatch: () => Promise.reject(new ApiRequestError(409, { error: "chat w5 is not done: mark it done first" })),
+    });
+    const v = view(client, "/watches/dev");
+    await openForm(user, v);
+    await v.findByText("No watches in dev.");
+    hold = true;
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    const polls = pending.length;
+    expect(polls).toBeGreaterThan(0);
+    await user.type(promptBox(v), "Commit the docs");
+    await user.click(start(v));
+    const form = v.getByRole("form", { name: "Start a watch" });
+    expect(await within(form).findByRole("alert")).toBeInTheDocument();
+    await waitFor(() => expect(pending).toHaveLength(polls + 1));
+    // The polls from before the 409 end first, without the chat.
+    await act(async () => pending.slice(0, polls).forEach((done) => done([])));
+    expect(within(form).getByRole("alert")).toBeInTheDocument();
+    await act(async () => pending[polls]!([openChat]));
+    expect(within(form).getByRole("link", { name: "Open the chat" })).toBeInTheDocument();
+  });
+
+  it.for(["Write an ADR", "Open the chat"])("closes the popup and the mobile menu on a click on the link %s", async (name, { signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      inProgress: async () => [openChat],
+      createWatch: () => Promise.reject(new ApiRequestError(409, { error: "chat w5 is not done: mark it done first" })),
+    });
+    onWatchPage(client, null);
+    const v = view(client, "/watches/w5");
+    await user.click(v.getByRole("button", { name: "Menu" }));
+    const menu = v.getByRole("navigation", { name: "Menu" });
+    await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
+    if (name === "Open the chat") {
+      await user.type(promptBox(v), "Commit the docs");
+      await user.click(start(v));
+    }
+    // The page of the link is the page that is open, so no new page closes the popup.
+    await user.click(await within(v.getByRole("dialog")).findByRole("link", { name }));
+    expect(v.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(v.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
+  });
+
+  it("gives the links of the form the text link style, not the style of the nav links", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ inProgress: async () => [openChat] }), "/watches/dev");
+    await openForm(user, v);
+    const link = await within(v.getByRole("dialog")).findByRole("link", { name: "Write an ADR" });
+    const nav = v.getAllByRole("link", { name: "Dev" })[0]!;
+    const style = document.createElement("style");
+    // Vitest gives an empty string for a CSS import, so the test reads the file.
+    style.textContent = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+    document.head.append(style);
+    try {
+      expect(getComputedStyle(nav).display).toBe("flex");
+      expect(getComputedStyle(link).display).not.toBe("flex");
+    } finally {
+      style.remove();
+    }
   });
 });
 

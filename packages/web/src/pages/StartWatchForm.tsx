@@ -12,7 +12,12 @@ type Props = {
   onSendingChange: (sending: boolean) => void;
   error: string | null;
   onErrorChange: (error: string | null) => void;
+  // True after the API refused a second chat. The error then links to the open chat.
+  chatConflict: boolean;
+  onChatConflictChange: (chatConflict: boolean) => void;
   onStarted: (started: StartedWatch) => void;
+  // A click on a link to the open chat. The popup and the mobile menu close.
+  onLinkClick?: () => void;
 };
 
 type Errors = { prompt?: string; issue?: string };
@@ -25,7 +30,18 @@ export const isChatWatch = (watch: InProgressWatch) => watch.latestRun?.kind ===
 
 // Starts a chat without an issue key, and a watch with a scoping run with one. The issue key is optional,
 // under "Advanced ›". One chat at a time is open, so the form links to the open chat.
-export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChange, error, onErrorChange, onStarted }: Props) {
+export function StartWatchForm({
+  prompt,
+  onPromptChange,
+  sending,
+  onSendingChange,
+  error,
+  onErrorChange,
+  chatConflict,
+  onChatConflictChange,
+  onStarted,
+  onLinkClick,
+}: Props) {
   const client = useClient();
   const id = useId();
   const [key, setKey] = useState("");
@@ -35,13 +51,22 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
   // done. A failed first load shows no link: the API still refuses a second chat.
   const watches = usePolling(() => client.inProgress.list(), REFRESH_MS);
   const openChat = watches.data?.find(isChatWatch) ?? null;
-  // True after the API refused a second chat. The error then links to the open chat.
-  const [chatConflict, setChatConflict] = useState(false);
+  const latestList = useRef(watches.data);
+  latestList.current = watches.data;
+  // The list when the API refused a second chat. A newer list without an open chat clears the error, as the
+  // chat is done. A form that opens again has no list of the refusal, so its first list can clear the error.
+  const conflictList = useRef<InProgressWatch[] | undefined>(undefined);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const keyRef = useRef<HTMLInputElement>(null);
   // A closed "Advanced ›" sends no issue key.
   const issueKey = advanced ? key.trim().toUpperCase() : "";
   const chat = issueKey === "";
+
+  useEffect(() => {
+    if (!chatConflict || watches.data === undefined || watches.data === conflictList.current || openChat) return;
+    onChatConflictChange(false);
+    onErrorChange(null);
+  }, [chatConflict, watches.data, openChat, onChatConflictChange, onErrorChange]);
 
   // Moves focus to the first invalid field, so that a screen reader reads its error.
   useEffect(() => {
@@ -53,7 +78,7 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
     event.preventDefault();
     const parsed = CreateWatch.safeParse({ prompt, issue: issueKey || null });
     onErrorChange(null);
-    setChatConflict(false);
+    onChatConflictChange(false);
     if (!parsed.success) {
       const found = fieldErrors(parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
       setErrors(found);
@@ -73,7 +98,10 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
       const found = err instanceof ApiRequestError && err.status === 400 ? fieldErrors(err.body?.issues ?? []) : {};
       if (found.prompt || found.issue) setErrors(found);
       else if (chat && err instanceof ApiRequestError && err.status === 409) {
-        setChatConflict(true);
+        conflictList.current = latestList.current;
+        // An empty change drops the loads that started before the refusal. The chat can be newer than them.
+        watches.update((list) => list);
+        onChatConflictChange(true);
         // The chat can be newer than the last poll.
         void client.inProgress.list().then(
           (list) => watches.update(() => list),
@@ -147,15 +175,20 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
           {chatConflict && openChat && (
             <>
               {" "}
-              <Link to={chatPath(openChat)}>Open the chat</Link>
+              <Link to={chatPath(openChat)} onClick={onLinkClick}>
+                Open the chat
+              </Link>
             </>
           )}
         </p>
       )}
       {openChat && !chatConflict && (
         <p className="card-meta">
-          A chat is open: <Link to={chatPath(openChat)}>{openChat.prompt.trim() || openChat.issue || "Open the chat"}</Link>. Mark it
-          done to start a new chat.
+          A chat is open:{" "}
+          <Link to={chatPath(openChat)} onClick={onLinkClick}>
+            {openChat.prompt.trim() || openChat.issue || "Open the chat"}
+          </Link>
+          . Mark it done to start a new chat.
         </p>
       )}
       <div className="actions">
