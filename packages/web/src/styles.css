@@ -1253,6 +1253,21 @@ button.badge-blocked:hover {
   border: 1px solid var(--border);
 }
 
+/* Five buttons with a percent each do not fit in one row on a phone: a row wraps, and a label stays whole. */
+.extraction-actions {
+  flex-wrap: wrap;
+}
+
+.extraction-actions button {
+  white-space: nowrap;
+}
+
+.hint-percent {
+  margin-left: var(--space-1);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+
 .sighting-note {
   margin: var(--space-1) 0 0;
   color: var(--muted);

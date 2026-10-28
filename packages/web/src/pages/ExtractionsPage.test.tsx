@@ -1,7 +1,8 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { extraction, run, watch } from "../test/fixtures.ts";
+import { extraction, extractionHint, run, watch } from "../test/fixtures.ts";
+import { percentText } from "./Extractions.tsx";
 import { changes, fakeClient, renderApp } from "../test/render.tsx";
 
 const page = () => screen.getByRole("region", { name: "Extractions" });
@@ -81,5 +82,66 @@ describe("extractions page", () => {
   it("shows the empty state", async () => {
     renderApp(fakeClient(), "/inbox/extractions");
     expect(await within(page()).findByText("No extractions yet.")).toBeInTheDocument();
+  });
+
+  describe("the Jev hint", () => {
+    // An open watch whose latest run has a worktree, so the card has Fix here.
+    const withHint = (hint: ReturnType<typeof extractionHint> | null, worktree: string | null = "/repos/wt-12") =>
+      fakeClient({
+        allExtractions: async () => [extraction({ hint })],
+        watches: async () => [watch()],
+        runs: async () => [run({ watchId: "w1", worktree })],
+      });
+
+    const buttons = async () => {
+      const card = await within(page()).findByRole("article");
+      await waitFor(() => expect(within(card).getAllByRole("button")).toHaveLength(5));
+      return within(card)
+        .getAllByRole("button")
+        .map((b) => [b.textContent, b.className]);
+    };
+
+    it("shows the percent of each action, and the answer is the primary button", async () => {
+      renderApp(withHint(extractionHint()), "/inbox/extractions");
+      expect(await buttons()).toEqual([
+        ["Drop, Jev hint 94%", "primary"],
+        ["Fix here, Jev hint 2%", "secondary"],
+        ["Scope, Jev hint 1%", "secondary"],
+        ["Dev, Jev hint 1%", "secondary"],
+        ["File, Jev hint 2%", "secondary"],
+      ]);
+    });
+
+    it("keeps File primary when the hint has no answer", async () => {
+      const hint = extractionHint({ answer: null, probabilities: { file: 0.5, drop: 0.2, fix: 0.1, scope: 0.1, dev: 0.1 } });
+      renderApp(withHint(hint), "/inbox/extractions");
+      expect((await buttons()).filter(([, c]) => c === "primary")).toEqual([["File, Jev hint 50%", "primary"]]);
+    });
+
+    it("shows no Fix here and no fix percent without a worktree, and File is primary when the answer is fix", async () => {
+      const hint = extractionHint({ answer: "fix", probabilities: { file: 0.02, drop: 0.02, fix: 0.93, scope: 0.02, dev: 0.01 } });
+      renderApp(withHint(hint, null), "/inbox/extractions");
+      const card = await within(page()).findByRole("article");
+      await within(card).findByRole("button", { name: /^File/ });
+      expect(within(card).queryByRole("button", { name: /Fix here/ })).toBeNull();
+      expect(card.textContent).not.toContain("93%");
+      expect(within(card).getByRole("button", { name: /^File/ }).className).toBe("primary");
+    });
+
+    it("runs the action that the user picks, also when it is not the answer", async () => {
+      const user = userEvent.setup();
+      const client = withHint(extractionHint());
+      renderApp(client, "/inbox/extractions");
+      await user.click(await within(page()).findByRole("button", { name: /^File/ }));
+      expect(within(page()).getByRole("button", { name: "File to Linear" })).toBeInTheDocument();
+    });
+
+    it("rounds each percent down, and an action that is not the answer never shows the cutoff", () => {
+      const hint = extractionHint({ answer: null, probabilities: { file: 0.8999999, drop: 0.29, fix: 0.0, scope: 0.1, dev: 0.0001 } });
+      expect(percentText(hint, "file")).toBe("89%");
+      expect(percentText(hint, "drop")).toBe("29%");
+      expect(percentText(hint, "dev")).toBe("0%");
+      expect(percentText(extractionHint({ answer: "drop", probabilities: { file: 0, drop: 0.9, fix: 0, scope: 0, dev: 0.1 } }), "drop")).toBe("90%");
+    });
   });
 });

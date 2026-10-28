@@ -6,6 +6,7 @@ export const CHANGE_TOPICS = [
   "disk_report",
   "draft_docs",
   "drafts",
+  "extraction_hints",
   "extractions",
   "finding_answers",
   "findings",

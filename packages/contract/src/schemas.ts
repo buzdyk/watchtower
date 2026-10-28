@@ -803,6 +803,79 @@ export const DoneQuery = z.object({ limit: z.coerce.number().int().min(1).max(DO
 // When the fix does not come, the user sets a fixing extraction back to unfiled.
 export const ExtractionStatus = z.enum(["unfiled", "filed", "dropped", "fixing", "fixed"]);
 
+// --- Extraction hints --------------------------------------------------------
+
+// Jev reads an unfiled extraction and gives a probability for each action of the user: File, Drop, Fix here,
+// Scope and Dev. The hint is advice for the user. Nothing acts on it. Each hint stays, so the hints and the
+// actions of the user are the data to calibrate the question.
+export const ExtractionAction = z.enum(["file", "drop", "fix", "scope", "dev"]);
+
+// The question of the current hints: the decision and the variant of packages/runner/src/jev-extraction.json.
+// A new variant makes each unfiled extraction pending again. The old hints stay.
+export const EXTRACTION_QUESTION = "extraction@v1";
+
+export const ExtractionHint = z.object({
+  extractionId: Id,
+  // The question that Jev answered, for example "extraction@v1".
+  question: z.string(),
+  // The Jev version, for example "jev-latest@1.14.0".
+  model: z.string(),
+  probabilities: z.record(ExtractionAction, z.number().min(0).max(1)),
+  // The most probable action when its probability is DEV_CUTOFF or more, else null. The API sets it.
+  answer: ExtractionAction.nullable(),
+  createdAt: Timestamp,
+});
+
+// The API sets the answer from the probabilities.
+export const CreateExtractionHint = z.object({
+  question: z.string().min(1),
+  model: z.string().min(1),
+  probabilities: z.record(ExtractionAction, z.number().min(0).max(1)),
+});
+
+// The answer is an action only when Jev gives it a probability of DEV_CUTOFF or more (WT-22).
+export function extractionHintAnswer(probabilities: Record<ExtractionAction, number>): ExtractionAction | null {
+  const [action, p] = Object.entries(probabilities).reduce((a, b) => (b[1] > a[1] ? b : a));
+  return p >= DEV_CUTOFF ? (action as ExtractionAction) : null;
+}
+
+// The dialog before an extraction: the last DIALOG_MESSAGES messages, to DIALOG_CHARS characters.
+export const DIALOG_MESSAGES = 20;
+export const DIALOG_CHARS = 8_000;
+
+export const DialogMessage = z.object({ author: MessageAuthor, text: z.string() });
+
+// The dialog that Jev reads, from the messages of the user and the main agent before the extraction, oldest
+// first. The newest messages stay. The oldest message that stays can lose the start of its text, so the runner
+// cuts the dialog only after the secret filter (WT-441).
+export function extractionDialog(messages: DialogMessage[]): DialogMessage[] {
+  const out: DialogMessage[] = [];
+  let left = DIALOG_CHARS;
+  for (const message of messages.slice(-DIALOG_MESSAGES).reverse()) {
+    if (left <= 0) break;
+    out.push(message.text.length <= left ? message : { ...message, text: message.text.slice(-left) });
+    left -= message.text.length;
+  }
+  return out.reverse();
+}
+
+// An unfiled extraction that is not filing, on a watch that is not done, with no hint for the question, with
+// the text that Jev reads.
+export const PendingExtractionHint = z.object({
+  extractionId: Id,
+  // The issue of the watch. Null in a watch without an issue. An extraction on a watch that names an issue
+  // with no row in the store is not pending.
+  issue: z.object({ key: IssueKey, title: z.string(), description: z.string() }).nullable(),
+  title: z.string(),
+  body: z.string(),
+  team: Team,
+  // The last DIALOG_MESSAGES messages of the watch before the extraction, whole. The runner filters the secrets
+  // out of each message, then cuts the dialog with extractionDialog.
+  dialog: z.array(DialogMessage),
+  // The worktree of the latest run of the watch. The runner reads the branch files from it.
+  worktree: z.string().nullable(),
+});
+
 export const Extraction = z.object({
   id: Id,
   watchId: Id,
@@ -825,6 +898,8 @@ export const Extraction = z.object({
   sha: Sha.nullable(),
   // The watch that the link started on the new issue, after Scope or Dev. Null for a plain File.
   startedWatchId: Id.nullable(),
+  // The hint for EXTRACTION_QUESTION. Null until Jev answers.
+  hint: ExtractionHint.nullable(),
 });
 
 // The API finds the watch from the run.
@@ -1191,6 +1266,11 @@ export type FileThen = z.infer<typeof FileThen>;
 export type LinkExtraction = z.input<typeof LinkExtraction>;
 export type FailExtraction = z.input<typeof FailExtraction>;
 export type FixedExtraction = z.input<typeof FixedExtraction>;
+export type ExtractionAction = z.infer<typeof ExtractionAction>;
+export type ExtractionHint = z.infer<typeof ExtractionHint>;
+export type CreateExtractionHint = z.input<typeof CreateExtractionHint>;
+export type DialogMessage = z.infer<typeof DialogMessage>;
+export type PendingExtractionHint = z.infer<typeof PendingExtractionHint>;
 export type SuggestIssues = z.input<typeof SuggestIssues>;
 export type Suggestion = z.infer<typeof Suggestion>;
 export type SuggestionItem = Suggestion["items"][number];

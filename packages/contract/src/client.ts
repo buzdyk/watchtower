@@ -227,6 +227,11 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The agent pushed the fix. The extraction is then fixed, with the commit.
       fixed: (extractionId: string, input: s.FixedExtraction) =>
         call("POST", `/extractions/${id(extractionId)}/fixed`, s.Extraction, input),
+      // The unfiled extractions with no hint for the question, oldest first.
+      pendingHints: (question: string) =>
+        call("GET", `/extractions/hints/pending${query({ question })}`, z.array(s.PendingExtractionHint)),
+      addHint: (extractionId: string, input: s.CreateExtractionHint) =>
+        call("POST", `/extractions/${id(extractionId)}/hints`, s.ExtractionHint, input),
     },
     runs: {
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),
