@@ -409,16 +409,18 @@ describe("createCheckout", () => {
       ["only the stacks of worktrees are up", [{ Name: "watchtower-runner-wt-12", Status: "running(3)", ConfigFiles: "/repo/.worktrees/wt-12/compose.yaml" }]],
       ["the environment has no docker", Object.assign(new Error("spawn docker ENOENT"), { code: "ENOENT" })],
     ])("gives only the reason of the check when %s", async (_, stacks) => {
-      const { checkout } = setup({ stacks, behind: "3" });
+      const { checkout, exec } = setup({ stacks, behind: "3" });
       expect(await checkout.check(TURN)).toEqual({ status: "skipped", reason: TURN, commit: OLD, behind: 3 });
+      expect(exec.mock.calls.some(([file]) => file === "docker")).toBe(true);
     });
 
     it.each([
       ["fails", Object.assign(new Error("exit 1"), { stderr: "Cannot connect to the Docker daemon" })],
       ["times out", Object.assign(new Error("Command failed: docker compose ls --format json"), { killed: true, signal: "SIGTERM", code: null, stderr: "" })],
     ])("gives only the reason of the check when docker compose ls %s", async (_, stacks) => {
-      const { checkout } = setup({ stacks, behind: "3" });
+      const { checkout, exec } = setup({ stacks, behind: "3" });
       expect(await checkout.check(TURN)).toEqual({ status: "skipped", reason: TURN, commit: OLD, behind: 3 });
+      expect(exec.mock.calls.some(([file]) => file === "docker")).toBe(true);
     });
 
     it("gives the stack, the reason of the check and the error of the fetch when the fetch fails and the stack is up", async () => {
