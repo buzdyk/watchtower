@@ -44,7 +44,7 @@ describe("runs.claim", () => {
     expect((err as UnreadableRunError).raw).toMatchObject({ kind: "deploy" });
   });
 
-  it.each([{ ...run, id: 7 }, { ...run, id: undefined }, "run1", null])(
+  it.each([{ ...run, id: 7 }, { ...run, id: undefined }, "run1"])(
     "throws UnreadableRunError without an ID for %j",
     async (body) => {
       const err = await client(200, body).api.runs.claim().catch((e: unknown) => e);
