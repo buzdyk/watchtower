@@ -214,12 +214,9 @@ echo "$dead" > "$tmp/runner.pid"
 out=$(m runner 2>&1); rc=$?
 check "a stale pid file is replaced, no error" '[ $rc -eq 0 ] && alive "$(cat "$tmp/runner.pid")" && [[ $out != *stopping* ]]'
 
-# A reused pid (WT-495): the pid of the pid file or of an entry of the scan now belongs to another
-# process. The stand-in is a live process that is not a stub: a sleep that leads a session of its own,
-# with a second sleep in its group and session. A signal to it, its group or its session kills one of
-# them. For the pid file, the stand-in started after the mtime of the file. For an entry of the scan,
-# STOP_HOOK adds the pid of the stand-in to the scan, with a start time that is not its own: as when the
-# scan found a process that exited, and the stand-in then got its pid.
+# A reused pid (WT-495). The stand-in is a sleep that leads its own session, with a second sleep in it.
+# The pid file gets its pid with an older mtime, or STOP_HOOK adds it to the scan with a start time
+# that is not its own.
 standin() {
   setsid sh -c 'sleep 600 & exec sleep 600' </dev/null >/dev/null 2>&1 &
   disown

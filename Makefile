@@ -289,14 +289,11 @@ endef
 # SIGKILL to the other processes of its session.
 # Runs that are running when the runner stops are lost until WT-32 resumes them. An api from before
 # the status filter lists every run, so jq keeps only the running ones.
-# A pid can go to a new process when its process exits: after a crash of the runner, or in the wait of
-# STOP_TIMEOUT. A signal to that pid, its group or its session then kills a process that is not of the
-# runner (WT-495). So the stop records the start time (field 22 of /proc/<pid>/stat) of each pid when
-# it finds it, and before each signal it reads the start time again: a pid with a different start time
-# gets no signal, and left does not count it. The session leader writes the pid file after it starts,
-# so the process of the pid file is the runner only when it started at or before the mtime of the file.
-# The check allows 1 s for the clock: btime and the mtime have a resolution of 1 s.
-# The test sets STOP_HOOK to a shell file that the stop sources between the scan and the signals.
+# A pid can go to a new process after the runner exits (WT-495). The stop records the start time
+# (field 22 of /proc/<pid>/stat) of each pid when it first finds it, and signals a pid only when the
+# start time is the same. The process of the pid file is the runner only when it started at or before
+# the mtime of the file, plus 1 s for the 1 s resolution of btime and the mtime. STOP_HOOK, when it is
+# on the command line of make, is a shell file that the stop sources after the scan.
 define stop_runner
 pid=$$(cat $(PID) 2>/dev/null); sids=""; tops=""; procs=""; others=""; exited=""; starts=""; \
 st() { sed 's/^.*) //' "/proc/$$1/stat" 2>/dev/null | cut -d' ' -f20; }; \
