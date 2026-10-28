@@ -243,9 +243,10 @@ function WatchChat({ watchId }: { watchId: string }) {
     </p>
   );
   // Mark done and Resume are in the Actions tab, so the header tells on each tab that the watch is done.
+  // The line gets the focus after Mark done.
   const doneAt = state.data?.watch.doneAt ?? null;
   const doneLine = doneAt && (
-    <p className="card-meta">
+    <p id={`${id}-done`} className="card-meta" tabIndex={-1}>
       Watch <span className="badge badge-done">done</span>{" "}
       <time dateTime={doneAt}>{formatDate(doneAt)}</time>
     </p>
@@ -373,6 +374,7 @@ function WatchChat({ watchId }: { watchId: string }) {
                 extractionsFailed={Boolean(extractions.error)}
                 extractionsTab={`#${id}-extractions`}
                 onShowExtractions={() => selectTab("extractions")}
+                doneLine={`${id}-done`}
                 onChange={changeWatch}
                 onStarted={runStarted}
               />
@@ -751,6 +753,8 @@ type MarkDoneProps = {
   extractionsFailed: boolean;
   extractionsTab: string;
   onShowExtractions: () => void;
+  // The ID of the done line in the header.
+  doneLine: string;
   onChange: (watch: Watch) => void;
   onStarted: (run: Run) => void;
 };
@@ -763,8 +767,8 @@ const list = (items: string[]) =>
 
 // The user ends the watch after a confirm. The button is disabled while a run is active, a question is open, a
 // message waits for the agent or an extraction is unfiled, and until the extractions load. One line next to the
-// button tells why, with links to the open question and the Extractions tab. A done watch shows when it was
-// done, and Resume, which opens the watch again.
+// button tells why, with links to the open question and the Extractions tab. A done watch shows Resume, which
+// opens the watch again. The header tells when the watch was done.
 function MarkDone({
   watch,
   openQuestion,
@@ -774,6 +778,7 @@ function MarkDone({
   extractionsFailed,
   extractionsTab,
   onShowExtractions,
+  doneLine,
   onChange,
   onStarted,
 }: MarkDoneProps) {
@@ -783,12 +788,11 @@ function MarkDone({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The element that gets the focus after the next render: the Confirm button, the Mark done button,
-  // the reasons, or the done line.
+  // the reasons, or the done line in the header.
   const focusNext = useRef<"confirm" | "button" | "reason" | "done" | null>(null);
   const confirmGroup = useRef<HTMLDivElement>(null);
   const confirmButton = useRef<HTMLButtonElement>(null);
   const markButton = useRef<HTMLButtonElement>(null);
-  const doneLine = useRef<HTMLParagraphElement>(null);
   const reasonsLine = useRef<HTMLParagraphElement>(null);
   // When the watch goes done or opens again, also by a poll, the confirm group closes and the old error goes.
   // In the render, so the commit that moves the focus has the Mark done button.
@@ -856,7 +860,7 @@ function MarkDone({
     if (target === "confirm") confirmButton.current?.focus();
     if (target === "button") markButton.current?.focus();
     if (target === "reason") reasonsLine.current?.focus();
-    if (target === "done") doneLine.current?.focus();
+    if (target === "done") document.getElementById(doneLine)?.focus();
   });
 
   if (watch.doneAt) {
@@ -875,10 +879,6 @@ function MarkDone({
     };
     return (
       <div className="watch-end">
-        <p ref={doneLine} className="watch-done" tabIndex={-1}>
-          Watch <span className="badge badge-done">done</span>{" "}
-          <time dateTime={watch.doneAt}>{formatDate(watch.doneAt)}</time>
-        </p>
         <button type="button" className="secondary" disabled={sending} onClick={resume}>
           {sending ? "Resuming…" : "Resume"}
         </button>

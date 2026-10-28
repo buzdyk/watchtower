@@ -2013,9 +2013,11 @@ describe("the Actions tab", () => {
 describe("mark a watch done", () => {
   const markDone = () => actions().getByRole("button", { name: /^Mark done/ });
   const doneAt = "2026-10-21T12:00:00.000Z";
-  // The done line by its visible text. The badge splits the text into more than one element.
+  // The done lines by their visible text. The badge splits the text into more than one element.
+  const isDoneLine = (_: string, el: Element | null) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? "");
+  // The done line is in the header, on every tab.
   const findDoneLine = () =>
-    actions().findByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""));
+    within(screen.getByRole("heading", { level: 1 }).closest("header")!).findByText(isDoneLine);
   // The line of the reasons, which gets the focus. Its sentence and its links are more than one element.
   const reasonsLine = () =>
     actions().getByText((_, el) => el?.tagName === "P" && /^Mark done waits for /.test(el.textContent ?? ""));
@@ -2026,11 +2028,15 @@ describe("mark a watch done", () => {
     return client;
   }
 
-  it("asks to confirm, then marks the watch done: the button goes away and the page shows when it was done", async () => {
+  it.each([
+    ["with an issue", {}],
+    ["with no issue", { issue: null }],
+  ] as const)("asks to confirm, then marks a watch %s done: the button goes away and the header shows when it was done", async (_, base) => {
     const user = userEvent.setup();
     const client = page({
+      getWatch: async () => ({ ...withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })), ...base }),
       extractions: async () => [extraction({ status: "filed", issue: "WT-200" })],
-      doneWatch: async () => watch({ doneAt }),
+      doneWatch: async () => watch({ ...base, doneAt }),
     });
     await openActions();
     await waitFor(() => expect(markDone()).toBeEnabled());
@@ -2040,9 +2046,10 @@ describe("mark a watch done", () => {
     await user.click(actions().getByRole("button", { name: "Confirm" }));
     expect(client.watches.done).toHaveBeenCalledWith("w1");
 
-    // The focused element reads as a whole: "Watch done" and the time.
+    // The focused element reads as a whole: "Watch done" and the time. The page shows it once.
     const done = await findDoneLine();
     expect(done).toHaveFocus();
+    expect(screen.getAllByText(isDoneLine)).toEqual([done]);
     expect(done).toHaveTextContent(`Watch done ${formatDate(doneAt)}`);
     expect(within(done).getByText(formatDate(doneAt))).toHaveAttribute("dateTime", doneAt);
     expect(actions().queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
@@ -2479,7 +2486,7 @@ describe("mark a watch done", () => {
     expect(markDone()).toHaveAccessibleDescription(
       "Mark done waits for an answer to the open question.",
     );
-    expect(actions().queryByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""))).toBeNull();
+    expect(screen.queryByText(isDoneLine)).toBeNull();
     await userEvent.click(screen.getByRole("tab", { name: "Chat" }));
     expect(card()).toBeInTheDocument();
   });
@@ -2504,7 +2511,7 @@ describe("mark a watch done", () => {
     await waitFor(() => expect(markDone()).toHaveFocus());
     expect(actions().queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
     expect(actions().getByRole("button", { name: /^Hand off/ })).toBeInTheDocument();
-    expect(actions().queryByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""))).toBeNull();
+    expect(screen.queryByText(isDoneLine)).toBeNull();
     await user.click(screen.getByRole("tab", { name: "Chat" }));
     expect(screen.getByRole("textbox", { name: "Message" })).toBeInTheDocument();
   });
@@ -2541,9 +2548,10 @@ describe("mark a watch done", () => {
     await waitFor(() => expect(markDone()).toBeEnabled());
     await user.click(markDone());
     expect(actions().getByRole("group")).toBeInTheDocument();
-    // Another tab marks the watch done.
+    // Another tab marks the watch done. The focus stays where it was, not on the done line.
     current = doneAt;
     await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(await findDoneLine()).not.toHaveFocus();
     await user.click(await actions().findByRole("button", { name: "Resume" }));
 
     await waitFor(() => expect(markDone()).toHaveFocus());
@@ -3203,7 +3211,7 @@ describe("the disk hold on the watch page", () => {
       disk,
       getWatch: async () => ({ ...withRuns(run({ status: "done" })), doneAt: "2026-10-20T12:00:00.000Z" }),
     });
-    await screen.findAllByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""));
+    await screen.findByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""));
     await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
     expect(disk).not.toHaveBeenCalled();
     expect(hold()).toBeNull();

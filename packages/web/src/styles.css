@@ -1052,8 +1052,7 @@ button.link-button:disabled {
   margin-bottom: 0;
 }
 
-.watch-blocked,
-.watch-done {
+.watch-blocked {
   margin: 0;
   font-size: 0.875rem;
   color: var(--muted);
