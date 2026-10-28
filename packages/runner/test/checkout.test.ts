@@ -311,7 +311,7 @@ describe("createCheckout", () => {
     });
   });
 
-  it("gives the diverged base and the reason of the check when a check finds main with commits that origin/main does not have", async () => {
+  it("gives the base with commits that origin/main does not have and the reason of the check when a check finds it", async () => {
     const { checkout, gitCalls } = setup({ ancestor: false, behind: "2" });
     expect(await checkout.check("a turn runs in the checkout")).toEqual({
       status: "skipped",
@@ -321,6 +321,17 @@ describe("createCheckout", () => {
     });
     expect(gitCalls()).toContainEqual(["merge-base", "--is-ancestor", OLD, NEW]);
     expect(gitCalls().map((a) => a[0])).not.toContain("merge");
+  });
+
+  it("gives the blocker, not the base with commits that origin/main does not have, when a check finds the checkout on another branch", async () => {
+    const { checkout, gitCalls } = setup({ branch: "greg/wt-12", ancestor: false, behind: "2" });
+    expect(await checkout.check("a turn runs in the checkout")).toEqual({
+      status: "skipped",
+      reason: "the checkout is on greg/wt-12, not main (a turn runs in the checkout)",
+      commit: OLD,
+      behind: 2,
+    });
+    expect(gitCalls().map((a) => a[0])).not.toContain("merge-base");
   });
 
   it("gives only the reason of the check when a check finds main behind origin/main only", async () => {
