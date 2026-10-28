@@ -22,6 +22,14 @@ const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
 const withRun = (state: OpsState, run: Run): OpsState =>
   run.opsAction ? { ...state, last: { ...state.last, [run.opsAction]: run } } : state;
 
+// The follow-up of the last op of the action, until an op of the follow-up starts after that op.
+const pendingFollowUp = (state: OpsState, run: Run | null): OpsAction | null => {
+  const followUp = run?.opsFollowUp ?? null;
+  if (!run || !followUp) return null;
+  const later = state.last[followUp];
+  return later && Date.parse(later.createdAt) > Date.parse(run.createdAt) ? null : followUp;
+};
+
 // The three fixed ops actions (ADR 0017). Each button starts an ops run, which the supervisor runs. The buttons are
 // disabled when the supervisor has no current report, and while an op is active.
 export function OpsPage() {
@@ -98,7 +106,13 @@ export function OpsPage() {
         <ol className="stack" aria-label="Ops actions">
           {(Object.keys(OPS_ACTIONS) as OpsAction[]).map((action) => (
             <li key={action}>
-              <OpsCard action={action} run={data.last[action] ?? null} disabled={disabled} onStart={start} />
+              <OpsCard
+                action={action}
+                run={data.last[action] ?? null}
+                followUp={pendingFollowUp(data, data.last[action] ?? null)}
+                disabled={disabled}
+                onStart={start}
+              />
             </li>
           ))}
         </ol>
@@ -111,13 +125,14 @@ type CardProps = {
   action: OpsAction;
   // The last op of the action, or null when the action has no op.
   run: Run | null;
+  // The follow-up that the card names, or null when it has none or an op of the follow-up started after the run.
+  followUp: OpsAction | null;
   disabled: boolean;
   onStart: (action: OpsAction) => void;
 };
 
-function OpsCard({ action, run, disabled, onStart }: CardProps) {
+function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
   const id = useId();
-  const followUp = run?.opsFollowUp ?? null;
   return (
     <article className="card" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="card-title">

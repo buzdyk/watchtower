@@ -78,6 +78,15 @@ describe("ops page", () => {
     expect(client.ops.start).toHaveBeenCalledWith({ action: "up" });
   });
 
+  it("does not name the follow-up when an op of the follow-up started after the last op", async () => {
+    const pull = op({ opsFollowUp: "up", createdAt: "2026-10-20T10:00:00.000Z" });
+    const up = op({ id: "op2", opsAction: "up", createdAt: "2026-10-20T10:05:00.000Z" });
+    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull, up } }) }), "/ops");
+    await buttons();
+    expect(within(card("Pull main")).queryByText("Follow-up: Docker up.")).not.toBeInTheDocument();
+    expect(within(card("Pull main")).queryByRole("button", { name: "Follow-up: Docker up" })).not.toBeInTheDocument();
+  });
+
   it("sends only the action, and disables the buttons while the new op is active", async () => {
     const user = userEvent.setup();
     const client = fakeClient({
