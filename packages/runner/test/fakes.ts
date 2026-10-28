@@ -397,6 +397,7 @@ export function fakeClient() {
         }),
       ),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
+      extractions: vi.fn(async (_watchId: string): Promise<Extraction[]> => []),
       suggest: vi.fn(
         async (watchId: string, input: { runId: string; items: Suggestion["items"] }): Promise<Suggestion> => ({
           id: "s1",
@@ -438,6 +439,7 @@ export function fakeClient() {
     extractions: {
       record: vi.fn(async (_input: unknown) => extraction()),
       get: vi.fn(async (_id: string) => extraction()),
+      file: vi.fn(async (id: string, input: { body?: string } = {}) => extraction({ id, ...input, filing: true })),
       link: vi.fn(async (_id: string, input: { issue: string }) => extraction({ status: "filed", issue: input.issue })),
       fail: vi.fn(async (_id: string, input: { wakeupId: string; error: string }) => extraction({ error: input.error })),
       fixed: vi.fn(async (id: string, input: { runId: string; sha: string }) => extraction({ id, status: "fixed", sha: input.sha })),

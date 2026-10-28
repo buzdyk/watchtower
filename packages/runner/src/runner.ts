@@ -243,6 +243,10 @@ const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   [SCOPED_STATUS]: "implementation",
 };
 
+// The block of the merged route when only unfiled extractions keep the watch open: doneBlocker of the API
+// checks them last, so the other checks of Mark done passed.
+const UNFILED_BLOCK = /^the watch has \d+ unfiled extractions?$/;
+
 // The Linear status of the issue of a filed extraction, from the then of its file-extraction wakeup.
 export function filingStatus(then: Wakeup["then"]): string {
   if (then === "scope") return "Scoping";
@@ -1647,9 +1651,27 @@ export function createRunner({
       mergedAt = pr.mergedAt;
     }
     const { watch, blocked } = await client.watches.merged(w.id, { prUrl, mergedAt });
+    if (blocked && UNFILED_BLOCK.test(blocked)) await fileLeftovers(w.id, prUrl, name);
     if (blocked) return `merged check ${name}: ${prUrl} merged, but the watch stays open: ${blocked}`;
     if (watch.mergeDoneAt) log(`merged check ${name}: ${prUrl} merged, so the watch is done`);
     return null;
+  }
+
+  // Files each leftover extraction of the watch of a merged PR to Backlog, in the team of the extraction
+  // (ADR 0016). Only an unfiled extraction that is not filing and has no error: the runner files it once, and
+  // after a failed filing the user files or drops it. The link of the issue lets a later check close the watch.
+  async function fileLeftovers(watchId: string, prUrl: string, name: string): Promise<void> {
+    for (const e of await client.watches.extractions(watchId)) {
+      if (e.status !== "unfiled" || e.filing || e.error) continue;
+      try {
+        await client.extractions.file(e.id, { body: `${e.body}\n\nFiled by Watch Tower when ${prUrl} merged.` });
+      } catch (err) {
+        // 409: the user filed, dropped or fixed the extraction since the list.
+        if (err instanceof ApiRequestError && err.status === 409) continue;
+        throw err;
+      }
+      log(`merged check ${name}: ${prUrl} merged, so the runner files extraction ${e.id} to Backlog`);
+    }
   }
 
   // True after the first take of the lease. A 409 after it means that another runner took the lease.
