@@ -66,8 +66,7 @@ export function opsRoutes(db: Api) {
     });
 }
 
-// The supervisor reports each minute. The API stamps the time with its own clock, as it does for the report of
-// the runner.
+// The API stamps the time with its own clock, as it does for the report of the runner.
 export function supervisorRoutes(db: Api) {
   return new Hono().put("/", async (c) => {
     const { pid } = await readBody(c, PutSupervisor);

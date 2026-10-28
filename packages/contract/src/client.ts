@@ -346,7 +346,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       get: () => call("GET", "/ops", s.OpsState),
     },
     supervisor: {
-      // The supervisor reports each minute. The API keeps only the last report, and stamps the time.
+      // The API keeps only the last report of the supervisor, and stamps the time.
       report: (input: s.PutSupervisor) => call("PUT", "/supervisor", s.SupervisorReport, input),
     },
     inProgress: {

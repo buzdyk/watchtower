@@ -209,7 +209,6 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     })
     // The write lock comes before the select of the oldest queued run, so two claims never get the same run.
     // The WHERE also checks that the run is still queued, as a second check on the claim.
-    // kind=ops: the supervisor claims only ops runs. Without kind: the runner never gets an ops run (ADR 0017).
     .post("/claim", async (c) => {
       const { kind } = validate(ClaimQuery, c.req.query());
       const run = await db.write(async (tx) => {

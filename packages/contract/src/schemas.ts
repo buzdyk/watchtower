@@ -782,7 +782,7 @@ export const ClaimQuery = z.object({ kind: z.literal("ops").optional() });
 // The body of POST /ops: only the action. Strict: any other field gives 400.
 export const StartOps = z.object({ action: OpsAction }).strict();
 
-// The body of PUT /supervisor. The supervisor reports each minute.
+// The body of PUT /supervisor.
 export const PutSupervisor = z.object({ pid: z.number().int().positive().max(INT4_MAX) }).strict();
 
 // The last report of the supervisor. The API sets reportedAt with its own clock.
