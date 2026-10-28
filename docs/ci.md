@@ -38,5 +38,9 @@ workflow.
 Delete the repo variable `CI_RUNNER`, or set it to `github`. The next run goes to
 `ubuntu-latest`. Set `CI_RUNNER=runs-on` again to go back to RunsOn.
 
+If the stack or the App is down, a job with `CI_RUNNER=runs-on` stays in the queue and the check
+stays pending. GitHub cancels it after 24 hours. A change of the variable does not move a job
+that is in the queue: do the fallback, then cancel the run and re-run it.
+
 If the job is slower on RunsOn than on `ubuntu-latest`, change `2cpu-linux-x64` to
 `4cpu-linux-x64` in the workflow and in `test/ci.sh`.
