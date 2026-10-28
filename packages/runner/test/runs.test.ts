@@ -53,6 +53,7 @@ function setup({
   mergeMain,
   prBase,
   now,
+  heartbeatMs,
   log = () => {},
 }: {
   script?: Script;
@@ -68,6 +69,7 @@ function setup({
   mergeMain?: RunnerDeps["mergeMain"];
   prBase?: string;
   now?: () => number;
+  heartbeatMs?: number;
   log?: (message: string) => void;
 } = {}) {
   const { fake, client } = fakeClient();
@@ -93,6 +95,7 @@ function setup({
     mergeMain,
     prBase,
     now,
+    heartbeatMs,
     log,
   });
   const runUpdates = () => fake.runs.update.mock.calls;
@@ -193,6 +196,47 @@ describe("claim", () => {
       ["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }],
       ["run1", { status: "failed", error: "HTTP 500" }],
     ]);
+  });
+
+  it("sends heartbeats each heartbeatMs while work() hangs before the run starts, and stops them when work() ends", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const { fake, runner, linear, runUpdates } = setup({ heartbeatMs: 1_000 });
+      const slow = deferred();
+      linear.getIssue.mockImplementationOnce(async () => {
+        await slow.promise;
+        throw new Error("Linear could not get WT-12: timeout");
+      });
+      await runner.claim();
+      await vi.waitFor(() => expect(linear.getIssue).toHaveBeenCalled());
+      expect(fake.runs.heartbeat).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(fake.runs.heartbeat.mock.calls).toEqual([["run1"], ["run1"], ["run1"]]);
+      slow.resolve();
+      await runner.idle();
+      expect(runUpdates()).toEqual([["run1", { status: "failed", error: "Linear could not get WT-12: timeout" }]]);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(fake.runs.heartbeat).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not interrupt a run whose work() hangs in this process, though its heartbeat and claim are old", async () => {
+    const at = new Date(0).toISOString();
+    const { fake, runner, linear } = setup({ queue: [run({ claimedAt: at })], heartbeatMs: 1_000, now: () => 60_000 });
+    const slow = deferred();
+    linear.getIssue.mockImplementationOnce(async () => {
+      await slow.promise;
+      throw new Error("Linear could not get WT-12: timeout");
+    });
+    await runner.claim();
+    await vi.waitFor(() => expect(linear.getIssue).toHaveBeenCalled());
+    fake.runs.list.mockResolvedValue([run({ lastHeartbeatAt: at, claimedAt: at })]);
+    await runner.poll();
+    expect(fake.runs.interrupt).not.toHaveBeenCalled();
+    slow.resolve();
+    await runner.idle();
   });
 
   it("fails a review run: the runner does not start one", async () => {

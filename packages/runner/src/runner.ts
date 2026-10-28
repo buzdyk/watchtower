@@ -260,7 +260,7 @@ export function createRunner({
   let reportedClaim: string | undefined;
   // Run ID to the error of each claimed run that this runner cannot read and did not fail yet: the PATCH
   // failed. Nothing else ends such a run. The API does not claim a running run again, and interruptStale
-  // skips a run with no heartbeat. Each claim tries the PATCH again.
+  // does not interrupt a run that this process claimed. Each claim tries the PATCH again.
   const unfailed = new Map<string, string>();
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
@@ -429,9 +429,14 @@ export function createRunner({
         continue;
       }
       claimedIds.add(r.id);
+      // The claim set the run running. The beats start now, not at the turn: the Linear read, the worktree
+      // and the checkout update have no time limit, and the heartbeat check of another runner must not find
+      // the run stale. The turn of startRun keeps its own beats.
+      const stopBeats = beat(r.id);
       const task = work(r)
         .catch((err) => log(`run ${r.id}: ${err}`))
         .finally(() => {
+          stopBeats();
           working.delete(key);
           claimedIds.delete(r.id);
         });
@@ -1218,12 +1223,15 @@ export function createRunner({
   }
 
   // A crash leaves a run running with no agent at work. When no process of this runner runs it and its
-  // last heartbeat is older than STALE_BEATS heartbeats, the runner interrupts it, so a poll resumes it.
-  // A run with no heartbeat has not started its agent yet: another runner can be at work on it.
+  // last sign of life is older than STALE_BEATS heartbeats, the runner interrupts it, so a poll resumes it.
+  // The last sign of life is the last heartbeat, else the claim: a crash before the first heartbeat of
+  // startRun leaves a run with no heartbeat. Its resume fails it with no Agent SDK session. The runner that
+  // claimed a run beats from the claim, so a slow start in another runner does not go stale.
   async function interruptStale(): Promise<void> {
     for (const r of await client.runs.list({ status: "running" })) {
-      if (active.has(r.id) || claimedIds.has(r.id) || r.lastHeartbeatAt === null) continue;
-      if (now() - Date.parse(r.lastHeartbeatAt) <= STALE_BEATS * heartbeatMs) continue;
+      if (active.has(r.id) || claimedIds.has(r.id)) continue;
+      const alive = r.lastHeartbeatAt ?? r.claimedAt;
+      if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
       try {
         await client.runs.interrupt(r.id, NO_HEARTBEAT);
         log(`run ${r.id}: ${NO_HEARTBEAT}`);
