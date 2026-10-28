@@ -1,9 +1,16 @@
+import type { RunKind } from "@watchtower/contract";
+
 // The runner keeps these for its own tools. The agent of a run never gets them.
 export const SECRETS = ["GH_TOKEN", "GITHUB_TOKEN", "LINEAR_TOKEN", "JEV_API_TOKEN", "WATCHTOWER_TOKEN"];
 // The runner keeps these too. They are not secret, so masked() leaves their values in the text.
 // The agent uses the api of its own stack, never the api of the runner. The state of make is from
 // the make command that started the runner: with it, a make up of the agent starts a runner too.
 const RUNNER_ONLY = ["WATCHTOWER_API_URL", "WORKTREE_RUNNER", "MAKEFLAGS", "MFLAGS", "MAKELEVEL"];
+
+// The secrets that the session of a run of the kind gets. A chat uses the gh login of the devcontainer,
+// and that login is GH_TOKEN (ADR 0012). The linear server of .mcp.json sends LINEAR_TOKEN in a header
+// (ADR 0011). masked() still masks them.
+const SESSION_SECRETS: Partial<Record<RunKind, string[]>> = { chat: ["GH_TOKEN", "LINEAR_TOKEN"] };
 
 // The env of a Claude Code process. The Agent SDK uses it in place of process.env, not merged.
 // Claude Code keeps its login in ~/.claude, so HOME is enough for it.
@@ -14,10 +21,13 @@ const RUNNER_ONLY = ["WATCHTOWER_API_URL", "WORKTREE_RUNNER", "MAKEFLAGS", "MFLA
 // 10 minutes it cancels the tool calls of a background subagent, and the agent reads that as a no.
 const RUN_ENV: Record<string, string> = { WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" };
 
-export function sessionEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+// kind: the kind of the run. Null: a run from before the kind was stored, with no secret.
+export function sessionEnv(env: NodeJS.ProcessEnv, kind: RunKind | null): Record<string, string> {
+  const given = (kind && SESSION_SECRETS[kind]) ?? [];
   const out: Record<string, string> = { ...RUN_ENV };
   for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined && !Object.hasOwn(RUN_ENV, key) && !SECRETS.includes(key) && !RUNNER_ONLY.includes(key)) out[key] = value;
+    if (value === undefined || Object.hasOwn(RUN_ENV, key) || RUNNER_ONLY.includes(key)) continue;
+    if (!SECRETS.includes(key) || given.includes(key)) out[key] = value;
   }
   return out;
 }

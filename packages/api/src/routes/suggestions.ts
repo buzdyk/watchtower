@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { asc, eq } from "drizzle-orm";
 import type { CreateSuggestion, Suggestion } from "@watchtower/contract";
-import { first, type Store } from "../db/index.ts";
+import { first, type Reader, type Store } from "../db/index.ts";
 import { fields, type Row, suggestions } from "../db/schema.ts";
 import { HttpError, now } from "../http.ts";
 import { requireRun } from "./runs.ts";
@@ -11,7 +11,7 @@ type SuggestionRow = Row<typeof suggestions>;
 const toSuggestion = ({ toolCallId: _t, ...row }: SuggestionRow): Suggestion => row;
 
 // The issue lists of the watch, oldest first.
-export async function listSuggestions(store: Store, watchId: string): Promise<Suggestion[]> {
+export async function listSuggestions(store: Reader, watchId: string): Promise<Suggestion[]> {
   const rows = await store
     .select(fields(suggestions))
     .from(suggestions)

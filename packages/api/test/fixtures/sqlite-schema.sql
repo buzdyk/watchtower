@@ -1,7 +1,8 @@
 -- The schema of the SQLite store at the cutover, from sqlite_master of the primary database. The tests of copy-sqlite
 -- build their SQLite files from it. It follows the Postgres schema: it also has the columns that the Postgres store
--- got after the cutover (extractions.sha, extractions.started_watch_id, wakeups.then_start) and the tables that
--- it got after the cutover (extraction_hints). The real SQLite store does not have them.
+-- got after the cutover (extractions.sha, extractions.started_watch_id, wakeups.then_start, the lease columns
+-- of runner_report, watches.pr_merged_at, watches.merge_done_at) and the tables that it got after the cutover
+-- (extraction_hints). The real SQLite store does not have them.
 CREATE TABLE "__drizzle_migrations" (
 				id SERIAL PRIMARY KEY,
 				hash text NOT NULL,
@@ -194,7 +195,7 @@ CREATE TABLE `runner_report` (
 	`claim_stop_reason` text,
 	`claim_stop_since` text,
 	`claim_retry_at` text,
-	`reported_at` text NOT NULL
+	`reported_at` text NOT NULL, `lease_runner` text, `lease_pid` integer, `lease_expires_at` text
 );
 CREATE TABLE `runs` (
 	`id` text PRIMARY KEY NOT NULL,
@@ -258,7 +259,7 @@ CREATE TABLE `watches` (
 	`id` text PRIMARY KEY NOT NULL,
 	`issue` text,
 	`created_at` text NOT NULL
-, `done_at` text, `pr_url` text, `pr_opened_at` text);
+, `done_at` text, `pr_url` text, `pr_opened_at` text, `pr_merged_at` text, `merge_done_at` text);
 CREATE INDEX `activity_created_idx` ON `activity` (`created_at`);
 CREATE INDEX `activity_run_idx` ON `activity` (`run_id`);
 CREATE UNIQUE INDEX `extraction_hints_extraction_question_unique` ON `extraction_hints` (`extraction_id`,`question`);

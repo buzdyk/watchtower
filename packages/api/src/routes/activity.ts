@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gte, lt } from "drizzle-orm";
 import type { Activity } from "@watchtower/contract";
-import type { Store } from "../db/index.ts";
+import type { Reader, Store } from "../db/index.ts";
 import { activity, fields, type Row, runs } from "../db/schema.ts";
 import { now } from "../http.ts";
 
@@ -55,7 +55,7 @@ export async function pruneActivity(store: Store, retentionDays: number, nowMs?:
 
 // The activity of a run, newest first. The list skips each row that is older than the retention limit:
 // the API deletes such a row only when the next activity comes in.
-export async function listRunActivity(store: Store, runId: string, limit: number, retentionDays: number): Promise<Activity[]> {
+export async function listRunActivity(store: Reader, runId: string, limit: number, retentionDays: number): Promise<Activity[]> {
   const rows = await store
     .select(fields(activity))
     .from(activity)
@@ -67,7 +67,7 @@ export async function listRunActivity(store: Store, runId: string, limit: number
 
 // The activity of all the runs of the watch, newest first. The list skips each row that is older than the
 // retention limit, as listRunActivity does.
-export async function listWatchActivity(store: Store, watchId: string, limit: number, retentionDays: number): Promise<Activity[]> {
+export async function listWatchActivity(store: Reader, watchId: string, limit: number, retentionDays: number): Promise<Activity[]> {
   const rows = await store
     .select(fields(activity))
     .from(activity)

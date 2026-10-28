@@ -75,8 +75,8 @@ export function ActivityList({ activity, runs }: { activity: Activity[]; runs: R
   );
 }
 
-// The label of a run that the watch does not list. When the watch has loaded, the run is new: the poll of
-// the watch can come after the poll of the activity. When the watch has not loaded, nothing tells.
+// The label of a run that the watch does not list. When the watch has loaded, the run is new: the load of
+// the watch can come after the load of the activity. When the watch has not loaded, nothing tells.
 function unknownRun(runId: string, watchLoaded: boolean): string {
   return `${watchLoaded ? "New run" : "Run"} ${runId.slice(0, 8)}`;
 }

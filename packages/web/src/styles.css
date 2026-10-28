@@ -220,7 +220,8 @@ a {
   list-style: none;
 }
 
-.nav-links a {
+/* Only the links of the nav items: the start popup in the nav has links of its own. */
+.nav-links > li > a {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -230,7 +231,7 @@ a {
   border-radius: 8px;
 }
 
-.nav-links a:hover {
+.nav-links > li > a:hover {
   color: var(--text);
   background: var(--bg);
 }
@@ -316,7 +317,7 @@ a {
   font-size: 1.1rem;
 }
 
-.nav-sub a {
+.nav-sub > li > a {
   padding-left: var(--space-5);
 }
 
@@ -327,17 +328,17 @@ a {
   border-top: 1px solid var(--border);
 }
 
-.nav-minor a {
+.nav-minor > ul > li > a {
   font-size: 0.875rem;
   opacity: 0.7;
 }
 
-.nav-minor a:hover,
-.nav-minor a[aria-current="page"] {
+.nav-minor > ul > li > a:hover,
+.nav-minor > ul > li > a[aria-current="page"] {
   opacity: 1;
 }
 
-.nav-links a[aria-current="page"] {
+.nav-links > li > a[aria-current="page"] {
   font-weight: 600;
   color: var(--accent);
   background: var(--accent-soft);
@@ -526,6 +527,13 @@ a {
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
   align-items: center;
+  margin: 0 0 var(--space-2);
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+/* A line of text under a form, with links in the text. Not a flex row, so the sentence stays in one piece. */
+.form-hint {
   margin: 0 0 var(--space-2);
   font-size: 0.875rem;
   color: var(--muted);

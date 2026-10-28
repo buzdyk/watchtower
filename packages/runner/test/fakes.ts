@@ -15,9 +15,12 @@ import type {
   IssueCursor,
   IssueSyncStatus,
   MarkDraftDoc,
+  MergedWatchResult,
   ReportCheckout,
   ReportDisk,
   ReportRunner,
+  RunnerLease,
+  TakeLease,
   Message,
   PendingExtractionHint,
   PendingHint,
@@ -45,6 +48,7 @@ import type {
   UploadInput,
 } from "../src/linear.ts";
 import type { CheckoutPort } from "../src/checkout.ts";
+import type { PrState } from "../src/github.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
@@ -145,6 +149,8 @@ export function watchWithRuns(over: Partial<WatchWithRuns> = {}): WatchWithRuns 
     doneAt: null,
     prUrl: null,
     prOpenedAt: null,
+    prMergedAt: null,
+    mergeDoneAt: null,
     runs: [],
     suggestions: [],
     messageWaits: false,
@@ -229,6 +235,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     pushHead: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
     setPrBody: vi.fn(async (_input: { cwd: string; url: string; body: string }) => {}),
     markPrReady: vi.fn(async (_input: { cwd: string; url: string }) => {}),
+    prState: vi.fn(async (_input: { cwd: string; url: string }): Promise<PrState> => ({ state: "OPEN", mergedAt: null })),
   };
 }
 
@@ -311,6 +318,8 @@ export function draftDoc(over: Partial<DraftDoc> = {}): DraftDoc {
 }
 
 export function fakeClient() {
+  // The runner lease, as the API keeps it, on the clock of the test process. Two runners on one fake share it.
+  const lease = { holder: null as RunnerLease | null };
   const fake = {
     questions: {
       create: vi.fn(async () => question({ status: "open", answer: null })),
@@ -361,7 +370,25 @@ export function fakeClient() {
         doneAt: null,
         prUrl: SetWatchPr.parse(input).prUrl,
         prOpenedAt: now,
+        prMergedAt: null,
+        mergeDoneAt: null,
       })),
+      // A merge that passes the checks of Mark done.
+      merged: vi.fn(
+        async (id: string, input: { prUrl: string; mergedAt: string }): Promise<MergedWatchResult> => ({
+          watch: {
+            id,
+            issue: "WT-12",
+            createdAt: now,
+            doneAt: now,
+            prUrl: input.prUrl,
+            prOpenedAt: now,
+            prMergedAt: input.mergedAt,
+            mergeDoneAt: now,
+          },
+          blocked: null,
+        }),
+      ),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
       suggest: vi.fn(
         async (watchId: string, input: { runId: string; items: Suggestion["items"] }): Promise<Suggestion> => ({
@@ -389,6 +416,17 @@ export function fakeClient() {
     },
     runner: {
       report: vi.fn(async (input: ReportRunner) => ({ report: { ...input, reportedAt: now } })),
+      lease: vi.fn(async (input: TakeLease, _options?: unknown) => {
+        const { holder } = lease;
+        if (holder && holder.runner !== input.runner && Date.parse(holder.expiresAt) > Date.now()) {
+          return { held: false, lease: holder };
+        }
+        lease.holder = { ...input, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+        return { held: true, lease: lease.holder };
+      }),
+      release: vi.fn(async (input: { runner: string }, _options?: unknown) => {
+        if (lease.holder?.runner === input.runner) lease.holder = null;
+      }),
     },
     extractions: {
       record: vi.fn(async (_input: unknown) => extraction()),
@@ -452,7 +490,7 @@ export function fakeClient() {
       ack: vi.fn(async (_id: string, _input?: { delivered?: boolean }) => ({ ...wakeup() })),
     },
   };
-  return { fake, client: fake as unknown as Client };
+  return { fake, client: fake as unknown as Client, lease };
 }
 
 export type Script = (ctx: {
@@ -476,8 +514,9 @@ export function fakeQuery(script: Script) {
   return { query, toolset, calls };
 }
 
-export function init(sdkSessionId: string): SDKMessage {
-  return { type: "system", subtype: "init", session_id: sdkSessionId } as SDKMessage;
+// mcpServers: the MCP servers of the session and their status, as Claude Code gives them.
+export function init(sdkSessionId: string, mcpServers: { name: string; status: string }[] = []): SDKMessage {
+  return { type: "system", subtype: "init", session_id: sdkSessionId, mcp_servers: mcpServers } as SDKMessage;
 }
 
 // A message of the main agent, or of the subagent that the Agent call `parent` started.

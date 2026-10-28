@@ -13,7 +13,8 @@ export type ExecFn = (
 export type WorktreePort = {
   // The main checkout. Scoping runs run here.
   root: string;
-  // Returns the absolute path of the worktree for the issue. Creates it when it is missing.
+  // Returns the absolute path of the worktree for the issue. Runs make worktree on each call, also
+  // when the worktree exists: make creates a missing worktree and checks the bins of an existing one.
   // When a worktree under .worktrees/ of another name has the branch checked out, returns that
   // worktree. When the primary checkout or a worktree outside .worktrees/ has it, throws.
   ensureWorktree: (input: { key: string; branch: string }) => Promise<string>;
@@ -55,11 +56,10 @@ export function createWorktrees({
   log?: (message: string) => void;
 }): WorktreePort {
   // scripts/worktree fetches and adds worktrees in one repo, and picks host ports that the other
-  // worktrees do not use. Two creations at the same time can collide, so they run in sequence.
+  // worktrees do not use. Two makes at the same time can collide, so they run in sequence.
   let queue: Promise<unknown> = Promise.resolve();
 
-  async function create(name: string, path: string, branch: string): Promise<string> {
-    if (exists(path)) return path;
+  async function runMake(name: string, path: string, branch: string): Promise<string> {
     let stdout: string;
     let stderr: string;
     try {
@@ -85,7 +85,7 @@ export function createWorktrees({
     ensureWorktree({ key, branch }) {
       const name = key.toLowerCase();
       const path = join(repo, ".worktrees", name);
-      const next = queue.then(() => create(name, path, branch));
+      const next = queue.then(() => runMake(name, path, branch));
       queue = next.catch(() => {});
       return next;
     },

@@ -136,6 +136,30 @@ describe("createGitHub", () => {
     expect(exec).toHaveBeenCalledWith("gh", ["pr", "ready", url], { cwd: "/wt", env });
   });
 
+  it("reads the state of a PR and when it merged, with gh", async () => {
+    const url = "https://github.com/o/r/pull/4";
+    const merged = setup({ stdout: '{"state":"MERGED","mergedAt":"2026-10-28T09:00:00Z"}' });
+    expect(await merged.github.prState({ cwd: "/repo", url })).toEqual({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z" });
+    expect(merged.exec).toHaveBeenCalledWith("gh", ["pr", "view", url, "--json", "state,mergedAt"], { cwd: "/repo", env });
+    expect(await setup({ stdout: '{"state":"OPEN","mergedAt":null}' }).github.prState({ cwd: "/repo", url })).toEqual({
+      state: "OPEN",
+      mergedAt: null,
+    });
+    expect(await setup({ stdout: '{"state":"CLOSED","mergedAt":null}' }).github.prState({ cwd: "/repo", url })).toEqual({
+      state: "CLOSED",
+      mergedAt: null,
+    });
+    await expect(setup({ stdout: '{"state":"DRAFT"}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow('the state "DRAFT"');
+    await expect(setup({ stdout: '{"state":"MERGED","mergedAt":null}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow(
+      `gh pr view gave the merge time null for the merged PR ${url}`,
+    );
+    await expect(setup({ stdout: '{"state":"MERGED","mergedAt":""}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow(
+      'the merge time ""',
+    );
+    const failed = Object.assign(new Error("exit 1"), { stderr: "HTTP 401: Bad credentials\n" });
+    await expect(setup(failed).github.prState({ cwd: "/repo", url })).rejects.toThrow("gh pr failed: HTTP 401");
+  });
+
   it("puts the stderr of a failed command in the error", async () => {
     const exec = vi.fn<ExecFn>(async () => {
       throw Object.assign(new Error("exit 1"), { stderr: "rejected: non-fast-forward\n" });

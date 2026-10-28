@@ -1,21 +1,41 @@
 import type { Client, Finding, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
+import { DISK_PATHS } from "./disk.ts";
 import type { LinearIssue } from "./linear.ts";
 
 // record_decision does not stop the run. It logs a choice that the agent took without asking.
 const RECORD_BAR =
   "Call record_decision for a choice that you took without asking only when it departs from the spec, or when the user will probably want to know it. Do not record small choices.";
 
-const EXTRACTION_LINE = [
+const EXTRACTION_LINES = [
   "When you find work that has no ticket, call record_extraction for each piece. The user files it to Linear later.",
   'When a skill says "file an issue", call record_extraction. Do not create a Linear issue.',
   "If record_extraction fails, write the work in your reply.",
-].join("\n");
+];
+
+// A chat writes to Linear with LINEAR_TOKEN of the devcontainer, when the person asks (ADR 0011).
+const CHAT_EXTRACTION_LINES = [
+  EXTRACTION_LINES[0]!,
+  'When a skill says "file an issue", call record_extraction. Create a Linear issue only when the person asks for it.',
+  EXTRACTION_LINES[2]!,
+];
+
+// The lines of a chat: a person leads it in the primary checkout of the runner (ADR 0011).
+const CHAT_LINES = [
+  "This is a chat in the primary checkout of the runner, on main. A person leads it from Watch Tower.",
+  "Commit on main and push main to origin only when the person asks. AGENTS.md still applies: a feature goes to its own worktree and lands on main through a reviewed PR.",
+  "Do not merge a PR from a chat.",
+  "gh and git use the GitHub login of the devcontainer. The linear server of .mcp.json uses LINEAR_TOKEN of the devcontainer.",
+];
 
 // Only a watch without an issue has suggest_issues, and only with the Linear tools. The cards replace the list in prose.
 const SUGGEST_LINE = [
   "When the user asks which issues to pick up, read Linear, then call suggest_issues with the issues that fit. Do not also list the same issues in prose.",
   "If suggest_issues fails, list the issues in your reply.",
 ].join("\n");
+
+// A full disk stops the step. The agent does not work around it with files of other runs (WT-248).
+const DF_COMMAND = `df -h ${DISK_PATHS.join(" ")}`;
+const ENOSPC_LINE = `On ENOSPC ("no space left on device"), stop the step. Do not copy files from other runs, worktrees or /tmp. Run \`${DF_COMMAND}\` and call ask_question with its output. After the answer, do the step again from the start.`;
 
 const OPEN_FINDING_LINE =
   "A finding of a grill or a review that you do not fix is an extraction: call record_extraction for it. Do not put it only in the PR body.";
@@ -26,6 +46,7 @@ function handoffLines(pr: number): string[] {
     `This is a handoff run on PR #${pr}. You and each subagent write to GitHub and Linear only through the runner tools: push_branch, update_pr, upload_proof and save_proof_document.`,
     "docs/agents/runner-tools.md maps each write of the skills to its runner tool. Nothing merges, closes or opens a PR from this run.",
     `Only you, the main agent, ask the user, with ask_question. A subagent cannot ask: tell each subagent to stop with \`QUESTIONS — PR #${pr} <step>\` and its questions.`,
+    `Tell each subagent that builds, installs, tests or starts the stack: on ENOSPC, stop with \`QUESTIONS — PR #${pr} <step>\` and put the output of \`${DF_COMMAND}\` in its report. Do not copy files from other runs, worktrees or /tmp.`,
     "Call ask_question only when no subagent still runs. The call ends the turn and stops each subagent that still runs.",
     "After the answer, start a new subagent for that step. Give it the report of the earlier subagent and the answers.",
     "This run has no hand_back, and the issue stays In Review. Put a gap in the spec in a question with ask_question or in record_extraction.",
@@ -46,14 +67,17 @@ function mergeLines(pr: number): string[] {
 // `issue` is false in a watch without an issue. That run has the same ask_question and record_decision,
 // and also suggest_issues when it reads Linear.
 // `handoff` is the PR of a handoff run, or of a merge run with merge: true.
-export function systemAppend(linear = false, issue = true, handoff?: { pr: number; merge?: boolean }): string {
+// `chat` is true for a chat run. Its linear server is the server of .mcp.json with LINEAR_TOKEN of the
+// devcontainer, not the read proxy.
+export function systemAppend(linear = false, issue = true, handoff?: { pr: number; merge?: boolean }, chat = false): string {
   const decide = [
     "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
     "The run pauses after ask_question. It resumes with the answer in a new message.",
     RECORD_BAR,
+    ENOSPC_LINE,
     ...(!issue && linear ? [SUGGEST_LINE] : []),
   ];
-  const read = linear
+  const read = linear && !chat
     ? [
         "Use the mcp__linear__ tools to read Linear: other issues, projects, milestones, relations and comments.",
         "Linear is read-only for you. The mcp__linear__ tools only read.",
@@ -62,7 +86,8 @@ export function systemAppend(linear = false, issue = true, handoff?: { pr: numbe
   return [
     "You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.",
     ...decide,
-    EXTRACTION_LINE,
+    ...(chat ? CHAT_EXTRACTION_LINES : EXTRACTION_LINES),
+    ...(chat ? CHAT_LINES : []),
     ...(handoff ? (handoff.merge ? mergeLines(handoff.pr) : handoffLines(handoff.pr)) : []),
     ...read,
   ].join("\n");
@@ -78,12 +103,18 @@ export function mergePrompt(pr: number, base: string): string {
   return [
     `Merge origin/${base} into the branch of PR #${pr}. The runner fetched origin before this run.`,
     "",
-    `1. Run \`git merge origin/${base}\`. When it is already up to date, say so and stop. Do not push.`,
-    "2. Resolve each conflict. Keep the intent of both sides. When a conflict needs a decision of the user, call ask_question.",
-    "3. Follow the instructions of the repo (AGENTS.md, README.md) for the steps after a merge of the base, for example new migrations on the base.",
-    "4. Run the checks of the repo. Fix what the merge broke, in a separate commit. A failure that the base also has is not yours: call record_extraction for it.",
-    "5. Commit the merge, then call push_branch.",
-    "6. Reply with each conflict and how you resolved it, the results of the checks, and the pushed commit.",
+    "1. Run `make down` in the worktree. The watchers of the stack can hold files, and then the merge cannot write them.",
+    "   When the repo has no `make down`, skip it.",
+    "   Check that `git status` shows no changes and no untracked files. When it shows some, call ask_question.",
+    `2. Run \`git merge origin/${base}\`. When it is already up to date, say so and stop. Do not push.`,
+    "   When the merge fails with an error that is not a conflict, run `git merge --abort`. When git says that there is no merge to abort, run `git reset --hard HEAD`. After the abort or the reset, run `git clean -fd`: a failed merge can leave new files of the base as untracked files. The tree was clean before the merge, so this removes only the changes of the failed try.",
+    "   Check that `git status` shows no changes from the failed try, then try again. When the error comes back, call ask_question.",
+    "   When the merge succeeds but warns `unable to unlink`, the old files stay as untracked files. Run `git clean -fd`, then check that `git status` shows no untracked files. When it shows some, call ask_question.",
+    "3. Resolve each conflict. Keep the intent of both sides. When a conflict needs a decision of the user, call ask_question.",
+    "4. Follow the instructions of the repo (AGENTS.md, README.md) for the steps after a merge of the base, for example new migrations on the base.",
+    "5. Run the checks of the repo. Fix what the merge broke, in a separate commit. A failure that the base also has is not yours: call record_extraction for it.",
+    "6. Commit the merge, then call push_branch.",
+    "7. Reply with each conflict and how you resolved it, the results of the checks, and the pushed commit. Say what `make down` stopped: the stack of the worktree, and the runner of the worktree when one ran. Or say that the repo has no `make down`.",
   ].join("\n");
 }
 
@@ -94,35 +125,16 @@ export function prNumber(url: string): number {
   return Number(found);
 }
 
-// True when the two URLs name the same PR. The branch is in one repo, so the number names its PR: a rename
-// or a move of the repo changes the URL that gh gives, not the number.
-// A URL with no PR number names no PR but itself.
-export function samePr(a: string, b: string): boolean {
-  const number = (url: string) => /\/pull\/(\d+)/.exec(url)?.[1];
-  return a === b || (number(a) !== undefined && number(a) === number(b));
-}
-
 // Adds the run prompt (message) after the issue prompt, as the first user message.
 export function withUserMessage(prompt: string, message: string): string {
   if (!message.trim()) return prompt;
   return [prompt, "", "Message from the user:", "", message.trim()].join("\n");
 }
 
-// A scoping run in a watch without an issue. It has no draft: a draft belongs to an issue.
-export function watchScopingPrompt(message: string): string {
-  return [
-    "Scope this work with the user. Do not change the code. The work has no Linear issue.",
-    "",
-    "Message from the user:",
-    "",
-    message.trim(),
-    "",
-    "Steps:",
-    "1. Read AGENTS.md, the ADRs in docs/adrs/ and the code that the message touches.",
-    "2. Answer the message. Say what the work is, how it splits into issues, and which decisions it needs.",
-    "3. Call record_extraction for each piece of unfiled work that you find, with a short title and what it is. The user files it to Linear later.",
-    "4. End with a short summary of the work.",
-  ].join("\n");
+// The first message of a chat run, or of a run in a watch without an issue: the message of the user as it
+// is. So a message such as "/adr" runs the skill.
+export function chatPrompt(message: string): string {
+  return message.trim() || "The user started this run with no message. Ask what to do.";
 }
 
 // What a scoping prompt on an issue gets besides the issue. `children` are the sub-issues of the
@@ -196,7 +208,7 @@ function implementationPrompt(issue: LinearIssue): string {
     "2. Call ask_question only when a decision stops you: it changes what you build, and the spec, the code and the conventions do not settle it. For other choices, take the conventional option and go on.",
     `   ${RECORD_BAR}`,
     "   If the spec does not cover the work at all, call hand_back. Say what is missing.",
-    "3. `make worktree` installed the dependencies when it created this worktree. If they are missing, run `pnpm install --frozen-lockfile` in the worktree root.",
+    "3. `make worktree` installed the dependencies when it created this worktree. If they are missing, run `make install` in the worktree root.",
     "4. Make the change. Add tests for it. Do not build work outside the spec: call record_extraction for each piece of it.",
     "5. Run the tests. Fix what fails.",
     "6. Commit on the current branch with a clear message. Do not push. Do not change the branch.",
@@ -241,6 +253,16 @@ export async function resumePrompt(client: Client, wakeup: Wakeup, questionOpen 
     return questionPrompt(await client.questions.get(wakeup.refId));
   }
   return reviewPrompt(await client.reviews.get(wakeup.refId));
+}
+
+// The note and the first prompt line of a chat run after its watch got its issue by a link (WT-231).
+export function issueLinkNote(key: string): string {
+  return `This watch is now on ${key}.`;
+}
+
+// The prompt with the issue line first, then a blank line.
+export function withIssueLine(key: string, prompt: string): string {
+  return [issueLinkNote(key), "", prompt].join("\n");
 }
 
 // The user wrote in the chat of the watch. The agent answers in one turn, and the run waits again.

@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runs } from "../src/db/schema.ts";
-import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
+import { runs, watches } from "../src/db/schema.ts";
+import { agentRun, decisionInput, issueInput, questionInput, scopingWatchWithoutIssue, setup } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -10,7 +10,7 @@ afterEach(() => {
 });
 
 describe("watches", () => {
-  it("starts a watch without an issue from a prompt, with a scoping run", async () => {
+  it("starts a watch without an issue from a prompt, with a chat run", async () => {
     const { call } = await setup();
     const { status, body } = await call("POST", "/watches", { prompt: "Look into the runner logs", issue: null });
     expect(status).toBe(201);
@@ -19,7 +19,7 @@ describe("watches", () => {
     expect(body.run).toMatchObject({
       watchId: body.watch.id,
       issue: null,
-      kind: "scoping",
+      kind: "chat",
       prompt: "Look into the runner logs",
       status: "queued",
     });
@@ -62,7 +62,7 @@ describe("watches", () => {
 
     const { status, body } = await call("POST", "/watches", { prompt: "Build it", kind: "implementation" });
     expect(status).toBe(400);
-    expect(body.error).toBe("an implementation run needs a watch with an issue");
+    expect(body.issues.map((i: { path: string }) => i.path)).toEqual(["kind"]);
     // The transaction leaves no watch without its run.
     expect(await client.watches.list()).toHaveLength(1);
   });
@@ -87,6 +87,7 @@ describe("watches", () => {
     const dev = await client.runs.create({ watchId: first.watch.id, kind: "implementation" });
     const other = await client.watches.create({ prompt: "Explore" });
     await client.runs.update(dev.id, { status: "done" });
+    await client.watches.done(first.watch.id);
     const second = await client.watches.create({ issue: "WT-1" });
 
     const got = await client.watches.get(first.watch.id);
@@ -115,24 +116,24 @@ describe("watches", () => {
   it("allows one queued, running, waiting or interrupted run per watch, with or without an issue", async () => {
     const { client } = await setup();
     const { watch, run } = await client.watches.create({ prompt: "Explore" });
-    expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" }))).toMatchObject({
+    expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "chat", prompt: "Go on" }))).toMatchObject({
       status: 409,
       body: { error: "the watch already has a queued, running, waiting or interrupted run" },
     });
     for (const status of ["running", "waiting"] as const) {
       await client.runs.update(run.id, { status });
-      expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" }))).toMatchObject({
+      expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "chat", prompt: "Go on" }))).toMatchObject({
         status: 409,
       });
     }
     await client.runs.update(run.id, { status: "running" });
     expect((await client.runs.interrupt(run.id, "The runner stopped.")).status).toBe("interrupted");
-    expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" }))).toMatchObject({
+    expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "chat", prompt: "Go on" }))).toMatchObject({
       status: 409,
       body: { error: "the watch already has a queued, running, waiting or interrupted run" },
     });
     await client.runs.update(run.id, { status: "done" });
-    expect((await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" })).status).toBe("queued");
+    expect((await client.runs.create({ watchId: watch.id, kind: "chat", prompt: "Go on" })).status).toBe("queued");
     // A second watch on the same issue does not start a second active run for the issue.
     await client.watches.create({ issue: "WT-1" });
     expect(await errorOf(client.watches.create({ issue: "WT-1" }))).toMatchObject({ status: 409 });
@@ -237,6 +238,9 @@ describe("mark a watch done", () => {
     const otherRun = await agentRun(client, "WT-2");
     await client.questions.create(questionInput(otherRun.id));
     await client.questions.answer(question.id, { optionKey: "a", text: null });
+    // The runner gives the answer to the agent and acks its wakeup.
+    const [wakeup] = (await client.wakeups.pending()).filter((w) => w.runId === run.id);
+    await client.wakeups.ack(wakeup!.id);
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
   });
 
@@ -342,6 +346,41 @@ describe("mark a watch done", () => {
     expect((await client.runs.create({ watchId: watch.id, kind: "handoff" })).watchId).toBe(watch.id);
   });
 
+  it("returns 409 for a second watch on the issue while the first is not done, and starts it once it is done", async () => {
+    const { client, watch, run, db } = await withRun();
+    await client.runs.update(run.id, { status: "done" });
+    expect(await errorOf(client.watches.create({ issue: "WT-1" }))).toMatchObject({
+      status: 409,
+      body: { error: `issue WT-1 already has a watch that is not done: ${watch.id}` },
+    });
+    expect(await db.select().from(watches)).toHaveLength(1);
+    await client.watches.done(watch.id);
+    expect((await client.watches.create({ issue: "WT-1" })).watch.issue).toBe("WT-1");
+  });
+
+  it("returns 409 on reopen while another watch on the issue is not done", async () => {
+    const { client, watch, run } = await withRun();
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.done(watch.id);
+    const other = await client.watches.create({ issue: "WT-1" });
+    expect(await errorOf(client.watches.reopen(watch.id))).toMatchObject({
+      status: 409,
+      body: { error: `issue WT-1 already has a watch that is not done: ${other.watch.id}` },
+    });
+  });
+
+  it("stores the question of a run of a done watch and keeps the watch done while another watch on the issue is not done", async () => {
+    const { client, watch, run } = await withRun();
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.done(watch.id);
+    const other = await client.watches.create({ issue: "WT-1" });
+    const question = await client.questions.create(questionInput(run.id));
+    expect(question).toMatchObject({ status: "open", issue: "WT-1", watchId: watch.id });
+    expect((await client.watches.get(watch.id)).doneAt).not.toBeNull();
+    expect((await client.watches.get(other.watch.id)).doneAt).toBeNull();
+    expect((await client.questions.list({ issue: "WT-1", status: "open" })).map((q) => q.id)).toEqual([question.id]);
+  });
+
   it("keeps an open watch as it is on reopen", async () => {
     const { client, watch } = await withRun();
     expect((await client.watches.reopen(watch.id)).doneAt).toBeNull();
@@ -364,11 +403,168 @@ describe("mark a watch done", () => {
   });
 });
 
+describe("mark a watch done on the merge of its PR", () => {
+  const pr = "https://github.com/buzdyk/watchtower/pull/9";
+  const mergedAt = "2026-10-28T09:00:00.000Z";
+
+  // A watch with a PR and a running run whose agent started.
+  async function withPr() {
+    const t = await setup();
+    const run = await agentRun(t.client, "WT-1");
+    const watch = await t.client.watches.setPr(run.watchId, { prUrl: pr });
+    return { ...t, watch, run };
+  }
+
+  it("starts a watch with no prMergedAt and no mergeDoneAt", async () => {
+    const { client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    expect(watch).toMatchObject({ prMergedAt: null, mergeDoneAt: null });
+  });
+
+  it("sets prMergedAt, mergeDoneAt and doneAt when all the checks of Mark done pass", async () => {
+    const { call, client, watch, run } = await withPr();
+    await client.runs.update(run.id, { status: "done" });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-28T09:05:00.000Z"));
+    const { status, body } = await call("POST", `/watches/${watch.id}/merged`, { prUrl: pr, mergedAt });
+    expect(status).toBe(200);
+    expect(body).toEqual({
+      watch: { ...watch, prMergedAt: mergedAt, mergeDoneAt: "2026-10-28T09:05:00.000Z", doneAt: "2026-10-28T09:05:00.000Z" },
+      blocked: null,
+    });
+    expect(await client.watches.get(watch.id)).toMatchObject(body.watch);
+    expect(await client.inProgress.list()).toEqual([]);
+  });
+
+  it("sets prMergedAt and keeps the watch open with the reason of each check of Mark done that fails", async () => {
+    const { client, watch, run } = await withPr();
+    const blocked = async () => (await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).blocked;
+
+    expect(await blocked()).toBe("the watch has a queued, running, waiting or interrupted run");
+    expect(await client.watches.get(watch.id)).toMatchObject({ prMergedAt: mergedAt, mergeDoneAt: null, doneAt: null });
+
+    const question = await client.questions.create(questionInput(run.id));
+    await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1" });
+    expect(await blocked()).toBe("a run of the watch has an open question");
+    await client.questions.answer(question.id, { optionKey: "a", text: null });
+    await client.runs.update(run.id, { status: "done" });
+    expect(await blocked()).toBe("an answer waits for its run");
+    expect(await client.watches.get(watch.id)).toMatchObject({ prMergedAt: mergedAt, mergeDoneAt: null, doneAt: null });
+    for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+
+    await client.watches.addMessage(watch.id, { text: "One more thing." });
+    expect(await blocked()).toBe("a message waits for the agent");
+    for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+
+    await client.extractions.record({ runId: run.id, title: "Retry the sync", team: "WT" });
+    expect(await blocked()).toBe("the watch has 1 unfiled extraction");
+    expect(await client.watches.get(watch.id)).toMatchObject({ prMergedAt: mergedAt, mergeDoneAt: null, doneAt: null });
+  });
+
+  it("marks the watch done on a later call once the check passes, and keeps the first prMergedAt", async () => {
+    const { client, watch, run } = await withPr();
+    const first = await client.watches.merged(watch.id, { prUrl: pr, mergedAt });
+    expect(first.blocked).not.toBeNull();
+    await client.runs.update(run.id, { status: "done" });
+    const later = await client.watches.merged(watch.id, { prUrl: pr, mergedAt: "2026-10-28T10:00:00.000Z" });
+    expect(later.blocked).toBeNull();
+    expect(later.watch.prMergedAt).toBe(mergedAt);
+    expect(later.watch.mergeDoneAt).not.toBeNull();
+    expect(later.watch.doneAt).toBe(later.watch.mergeDoneAt);
+  });
+
+  it("writes nothing when the merge marked the watch done once, also after the user reopened it", async () => {
+    const { client, watch, run } = await withPr();
+    await client.runs.update(run.id, { status: "done" });
+    const done = (await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).watch;
+    expect(await client.watches.merged(watch.id, { prUrl: pr, mergedAt: "2026-10-28T10:00:00.000Z" })).toEqual({ watch: done, blocked: null });
+
+    const reopened = await client.watches.reopen(watch.id);
+    expect(reopened).toMatchObject({ doneAt: null, prMergedAt: mergedAt, mergeDoneAt: done.mergeDoneAt });
+    expect(await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).toEqual({ watch: reopened, blocked: null });
+    expect((await client.watches.get(watch.id)).doneAt).toBeNull();
+  });
+
+  it("sets only prMergedAt on a watch that the user marked done, and keeps the first one", async () => {
+    const { client, watch, run } = await withPr();
+    await client.runs.update(run.id, { status: "done" });
+    const done = await client.watches.done(watch.id);
+    expect(await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).toEqual({
+      watch: { ...done, prMergedAt: mergedAt },
+      blocked: null,
+    });
+    const again = await client.watches.merged(watch.id, { prUrl: pr, mergedAt: "2026-10-28T10:00:00.000Z" });
+    expect(again).toEqual({ watch: { ...done, prMergedAt: mergedAt }, blocked: null });
+  });
+
+  it("returns 404 for an unknown watch, and 400 without a mergedAt or a PR URL", async () => {
+    const { call, watch } = await withPr();
+    expect(await call("POST", "/watches/missing/merged", { prUrl: pr, mergedAt })).toMatchObject({
+      status: 404,
+      body: { error: "watch not found" },
+    });
+    expect((await call("POST", `/watches/${watch.id}/merged`, {})).status).toBe(400);
+    expect((await call("POST", `/watches/${watch.id}/merged`, { prUrl: pr, mergedAt: "yesterday" })).status).toBe(400);
+    expect((await call("POST", `/watches/${watch.id}/merged`, { mergedAt })).status).toBe(400);
+    expect((await call("POST", `/watches/${watch.id}/merged`, { prUrl: "https://example.com/9", mergedAt })).status).toBe(400);
+  });
+
+  it("clears prMergedAt and mergeDoneAt on a new PR, so the merge of the new PR can end the watch", async () => {
+    const { client, watch, run } = await withPr();
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.merged(watch.id, { prUrl: pr, mergedAt });
+    await client.watches.reopen(watch.id);
+    // The same PR again keeps them.
+    expect(await client.watches.setPr(watch.id, { prUrl: pr })).toMatchObject({ prMergedAt: mergedAt });
+    const other = "https://github.com/buzdyk/watchtower/pull/11";
+    expect(await client.watches.setPr(watch.id, { prUrl: other })).toMatchObject({
+      prUrl: other,
+      prMergedAt: null,
+      mergeDoneAt: null,
+    });
+    const merged = await client.watches.merged(watch.id, { prUrl: other, mergedAt: "2026-10-28T10:00:00.000Z" });
+    expect(merged.watch).toMatchObject({ prMergedAt: "2026-10-28T10:00:00.000Z", doneAt: merged.watch.mergeDoneAt });
+    expect(merged.watch.mergeDoneAt).not.toBeNull();
+  });
+
+  it("keeps prMergedAt and mergeDoneAt on a new URL of the same PR", async () => {
+    const { client, watch, run } = await withPr();
+    await client.runs.update(run.id, { status: "done" });
+    const done = (await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).watch;
+    await client.watches.reopen(watch.id);
+    const renamed = "https://github.com/buzdyk/tower/pull/9";
+    expect(await client.watches.setPr(watch.id, { prUrl: renamed })).toMatchObject({
+      prUrl: renamed,
+      prMergedAt: mergedAt,
+      mergeDoneAt: done.mergeDoneAt,
+      doneAt: null,
+    });
+  });
+
+  // The runner read the list while the watch had the PR pr, and a run gave the watch a new PR before the call.
+  it("writes nothing when the merged PR is not the PR of the watch", async () => {
+    const { client, watch, run } = await withPr();
+    await client.runs.update(run.id, { status: "done" });
+    const other = await client.watches.setPr(watch.id, { prUrl: "https://github.com/buzdyk/watchtower/pull/11" });
+    expect(await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).toEqual({ watch: other, blocked: null });
+    expect(await client.watches.get(watch.id)).toMatchObject({ prMergedAt: null, mergeDoneAt: null, doneAt: null });
+  });
+
+  it("takes the merge of the PR of the watch at the URL of a renamed repo", async () => {
+    const { client, watch, run } = await withPr();
+    await client.runs.update(run.id, { status: "done" });
+    const renamed = "https://github.com/buzdyk/tower/pull/9";
+    const { watch: done } = await client.watches.merged(watch.id, { prUrl: renamed, mergedAt });
+    expect(done).toMatchObject({ prUrl: pr, prMergedAt: mergedAt });
+    expect(done.mergeDoneAt).not.toBeNull();
+  });
+});
+
 describe("link an issue to a watch", () => {
   it("links the issue to a watch without one, and its runs take the issue", async () => {
-    const { client } = await setup();
+    const { client, db } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-7" })]);
-    const { watch, run } = await client.watches.create({ prompt: "Find the issue about the sync" });
+    const { watch, run } = await scopingWatchWithoutIssue(client, db, "Find the issue about the sync");
     await client.runs.update(run.id, { status: "running" });
 
     const linked = await client.watches.link(watch.id, { issue: "WT-7" });
@@ -385,14 +581,15 @@ describe("link an issue to a watch", () => {
 
   // WT-444: a question of a chat has no issue until the link.
   it("gives the issue to each question of the watch without an issue, and to no other question", async () => {
-    const { client } = await setup();
+    const { client, db } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-7" })]);
     const run = await agentRun(client, null);
     const asked = await client.questions.create(questionInput(run.id));
     const decided = await client.questions.record({ ...decisionInput(run.id), toolCallId: "toolu_d" });
     expect([asked.issue, decided.issue]).toEqual([null, null]);
     await client.runs.update(run.id, { status: "done" });
-    const other = await client.questions.create(questionInput((await agentRun(client, null)).id));
+    const { run: otherRun } = await scopingWatchWithoutIssue(client, db);
+    const other = await client.questions.create(questionInput(otherRun.id));
 
     await client.watches.link(run.watchId, { issue: "WT-7" });
     expect(await client.questions.get(asked.id)).toEqual({ ...asked, issue: "WT-7" });
@@ -642,9 +839,9 @@ describe("start a run in a watch", () => {
     expect((await other.client.watches.get(unsynced.id)).issueStatus).toBeNull();
   });
 
-  it("returns 409 for an implementation run in a watch without an issue", async () => {
-    const { client } = await setup();
-    const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
+  it("returns 409 for an implementation run in a watch without an issue from before chats", async () => {
+    const { client, db } = await setup();
+    const { watch, run } = await scopingWatchWithoutIssue(client, db);
     await client.runs.update(run.id, { status: "done" });
     expect(await errorOf(client.watches.startRun(watch.id, { kind: "implementation", prompt: "Build it" }))).toMatchObject({
       status: 409,

@@ -1067,6 +1067,8 @@ describe("wakeups", () => {
       doneAt: "2026-10-23T11:00:00.000Z",
       prUrl: null,
       prOpenedAt: null,
+      prMergedAt: null,
+      mergeDoneAt: null,
       runs: [],
       messageWaits: false,
       latestRunUnstarted: false,
@@ -1121,6 +1123,8 @@ describe("wakeups", () => {
       doneAt: null,
       prUrl: null,
       prOpenedAt: null,
+      prMergedAt: null,
+      mergeDoneAt: null,
       runs: [run({ id: "run1", status: "done", sdkSessionId: "sdk-1" }), run({ id: "run2", status: "queued" })],
       messageWaits: true,
       latestRunUnstarted: false,
@@ -1184,6 +1188,8 @@ describe("wakeups", () => {
       doneAt: "2026-10-23T11:00:00.000Z",
       prUrl: null,
       prOpenedAt: null,
+      prMergedAt: null,
+      mergeDoneAt: null,
       runs: [],
       suggestions: [],
       messageWaits: false,
@@ -1747,14 +1753,21 @@ describe("restarts", () => {
     expect(current).toMatchObject({ status: "done", error: null });
   });
 
-  it("interrupts a running run of no process here whose heartbeat is older than 3 heartbeats", async () => {
+  it("interrupts a running run of no process here whose last heartbeat, else its claim, is older than 3 heartbeats", async () => {
     const { fake, runner, clock } = setup(async function* () {
       yield result();
     }, 1_000);
     const at = new Date(0).toISOString();
+    const recent = new Date(1_000).toISOString();
     fake.runs.list.mockResolvedValue([
-      run({ id: "stale", lastHeartbeatAt: at }),
-      run({ id: "unstarted", lastHeartbeatAt: null }),
+      run({ id: "stale", lastHeartbeatAt: at, claimedAt: at }),
+      // A crash before the first heartbeat: the claim is the last sign of life.
+      run({ id: "crashed", lastHeartbeatAt: null, claimedAt: at }),
+      run({ id: "unstarted", lastHeartbeatAt: null, claimedAt: recent }),
+      // The heartbeat decides, not the old claim.
+      run({ id: "beating", lastHeartbeatAt: recent, claimedAt: at }),
+      // No sign of life to measure.
+      run({ id: "unclaimed", lastHeartbeatAt: null, claimedAt: null }),
     ]);
     clock.now = 3_000;
     await runner.poll();
@@ -1764,6 +1777,7 @@ describe("restarts", () => {
     await runner.poll();
     expect(fake.runs.interrupt.mock.calls).toEqual([
       ["stale", "No heartbeat. The runner stopped without a clean shutdown."],
+      ["crashed", "No heartbeat. The runner stopped without a clean shutdown."],
     ]);
   });
 
@@ -2062,6 +2076,69 @@ describe("restarts", () => {
         const beats = fake.runs.heartbeat.mock.calls.length;
         await vi.advanceTimersByTimeAsync(10_000);
         expect(fake.runs.heartbeat).toHaveBeenCalledTimes(beats);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // A runner that crashed after the claim and before the first heartbeat of startRun left the run running
+    // with no heartbeat and no Agent SDK session (WT-217).
+    it("interrupts a run that crashed before its first heartbeat, and its resume fails it", async () => {
+      const at = new Date(0).toISOString();
+      const { client, pending, run: current } = store(
+        stored({ status: "running", sdkSessionId: null, lastHeartbeatAt: null, claimedAt: at }),
+        [],
+      );
+      const clock = { now: 60_000 };
+      const { runner: r, calls } = runner(
+        client,
+        async function* () {
+          yield init("sdk-1");
+          yield result();
+        },
+        { heartbeatMs: 1_000, now: () => clock.now },
+      );
+
+      await r.poll();
+      await r.idle();
+      expect(calls).toHaveLength(0);
+      expect(pending).toEqual([]);
+      expect(current()).toMatchObject({ status: "failed", error: "No Agent SDK session to resume." });
+    });
+
+    // work() has no time limit before startRun sends the first heartbeat. Runner A beats from the claim, so
+    // the heartbeat check of runner B does not find the run stale.
+    it("beats from the claim while the work of runner A is slow, so runner B does not interrupt the run", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+      try {
+        const { fake, client, run: current } = store(
+          run({ kind: "scoping", status: "running", lastHeartbeatAt: null, claimedAt: new Date().toISOString() }),
+          [],
+        );
+        fake.runs.claim.mockResolvedValueOnce(current());
+        const script: Script = async function* () {
+          yield init("sdk-1");
+          yield result();
+        };
+        const slow = deferred();
+        const linearA = fakeLinear();
+        linearA.getIssue.mockImplementation(async () => {
+          await slow.promise;
+          throw new Error("Linear could not get WT-12: timeout");
+        });
+        const a = runner(client, script, { linear: linearA, heartbeatMs: 1_000 });
+        const b = runner(client, script, { heartbeatMs: 1_000 });
+
+        await a.runner.claim();
+        await vi.waitFor(() => expect(linearA.getIssue).toHaveBeenCalled());
+        // Longer than three missed heartbeats.
+        await vi.advanceTimersByTimeAsync(10_000);
+        await b.runner.poll();
+        await b.runner.idle();
+        expect(fake.runs.interrupt).not.toHaveBeenCalled();
+        slow.resolve();
+        await a.runner.idle();
+        expect(current()).toMatchObject({ status: "failed", error: "Linear could not get WT-12: timeout" });
       } finally {
         vi.useRealTimers();
       }

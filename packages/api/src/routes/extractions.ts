@@ -15,10 +15,11 @@ import {
   PendingExtractionHint,
   RecordExtraction,
   type FileThen,
+  type StartedWatch,
 } from "@watchtower/contract";
-import { type Db, first, type Store } from "../db/index.ts";
+import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { extractionHints, extractions, fields, issues, messages, type Row, runs, sightings, wakeups, watches } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, notFound, now, readBody, uniqueConflict, validate } from "../http.ts";
 import { addUserMessage, latestRun } from "./messages.ts";
 import { active, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
@@ -30,7 +31,7 @@ const ListQuery = Extraction.pick({ status: true }).partial();
 const PendingQuery = CreateExtractionHint.pick({ question: true });
 
 // The IDs of the extractions that have a file-extraction wakeup that waits for the runner.
-async function pendingFiles(store: Store, ids: string[]): Promise<Set<string>> {
+async function pendingFiles(store: Reader, ids: string[]): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
   const rows = await store
     .select({ refId: wakeups.refId })
@@ -41,7 +42,7 @@ async function pendingFiles(store: Store, ids: string[]): Promise<Set<string>> {
 
 // The start after the filing of the extraction: the then of its file-extraction wakeup that waits for the
 // runner. Null for a plain File, or when no filing waits.
-async function pendingThen(store: Store, id: string): Promise<FileThen | null> {
+async function pendingThen(store: Reader, id: string): Promise<FileThen | null> {
   const row = await first(
     store
       .select({ then: wakeups.then })
@@ -52,19 +53,32 @@ async function pendingThen(store: Store, id: string): Promise<FileThen | null> {
   return row?.then ?? null;
 }
 
-// True when the issue has a queued, running, waiting or interrupted run. A second active run of the issue
-// cannot start.
-async function hasActiveRun(store: Store, issue: string): Promise<boolean> {
-  const row = await first(
+// True when a new watch can start on the issue: the issue has no queued, running, waiting or interrupted
+// run, and no watch that is not done. Else startWatch throws 409.
+async function canStartWatch(store: Reader, issue: string): Promise<boolean> {
+  const run = await first(
     store.select({ id: runs.id }).from(runs).where(and(eq(runs.issue, issue), inArray(runs.status, active))).limit(1),
   );
-  return row !== undefined;
+  const watch = await first(
+    store.select({ id: watches.id }).from(watches).where(and(eq(watches.issue, issue), isNull(watches.doneAt))).limit(1),
+  );
+  return run === undefined && watch === undefined;
+}
+
+// Starts the watch in a savepoint. Gives null when a rival active run or open watch of the issue breaks the start.
+async function startIfNoActiveRun(tx: Store, input: Parameters<typeof startWatch>[1]): Promise<StartedWatch | null> {
+  try {
+    return await tx.transaction((sp) => startWatch(sp, input));
+  } catch (err) {
+    if (uniqueConflict(err)) return null;
+    throw err;
+  }
 }
 
 const { id: _hintId, ...hintColumns } = fields(extractionHints);
 
 // The hints for EXTRACTION_QUESTION of the extractions, by extraction ID.
-async function currentHints(store: Store, ids: string[]): Promise<Map<string, ExtractionHint>> {
+async function currentHints(store: Reader, ids: string[]): Promise<Map<string, ExtractionHint>> {
   if (ids.length === 0) return new Map();
   const rows = await store
     .select(hintColumns)
@@ -75,7 +89,7 @@ async function currentHints(store: Store, ids: string[]): Promise<Map<string, Ex
 
 // filing: the user filed the extraction and the runner has not linked the Linear issue yet.
 // A linked extraction is filed, also before the runner acks its wakeup.
-async function toExtractions(store: Store, rows: ExtractionRow[]): Promise<Extraction[]> {
+async function toExtractions(store: Reader, rows: ExtractionRow[]): Promise<Extraction[]> {
   const ids = rows.map((r) => r.id);
   const pending = await pendingFiles(store, ids);
   const hints = await currentHints(store, ids);
@@ -86,11 +100,11 @@ async function toExtractions(store: Store, rows: ExtractionRow[]): Promise<Extra
   }));
 }
 
-async function toExtraction(store: Store, row: ExtractionRow): Promise<Extraction> {
+async function toExtraction(store: Reader, row: ExtractionRow): Promise<Extraction> {
   return (await toExtractions(store, [row]))[0]!;
 }
 
-async function requireExtraction(store: Store, id: string): Promise<Extraction> {
+async function requireExtraction(store: Reader, id: string): Promise<Extraction> {
   const row = await first(store.select(fields(extractions)).from(extractions).where(eq(extractions.id, id)).limit(1));
   if (!row) throw notFound("extraction");
   return toExtraction(store, row);
@@ -129,7 +143,7 @@ export function fixHereMessage(extraction: Pick<Extraction, "id" | "title" | "bo
 }
 
 // The extractions of the watch, oldest first.
-export async function listExtractions(store: Store, watchId: string): Promise<Extraction[]> {
+export async function listExtractions(store: Reader, watchId: string): Promise<Extraction[]> {
   const rows = await store
     .select(fields(extractions))
     .from(extractions)
@@ -140,7 +154,7 @@ export async function listExtractions(store: Store, watchId: string): Promise<Ex
 
 // The text that Jev reads for an extraction: the issue of the watch, the dialog before the extraction and
 // the worktree of the latest run.
-async function pendingHint(store: Store, row: Pick<ExtractionRow, "id" | "watchId" | "title" | "body" | "team" | "createdAt">) {
+async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watchId" | "title" | "body" | "team" | "createdAt">) {
   const issue = await first(
     store
       .select({ key: issues.key, title: issues.title, description: issues.description })
@@ -168,7 +182,7 @@ async function pendingHint(store: Store, row: Pick<ExtractionRow, "id" | "watchI
   } satisfies PendingExtractionHint;
 }
 
-export function extractionRoutes(db: Db) {
+export function extractionRoutes(db: Api) {
   return new Hono()
     // The extractions of all the watches. Newest first.
     .get("/", async (c) => {
@@ -228,7 +242,7 @@ export function extractionRoutes(db: Db) {
     // The extraction goes on the watch of the run.
     .post("/", async (c) => {
       const { runId, ...input } = await readBody(c, RecordExtraction);
-      const { row, repeat } = await db.transaction(async (tx) => {
+      const { row, repeat } = await db.write(async (tx) => {
         // The agent sends a tool call again when the response was lost. That call gets the stored
         // row, also when the watch is done now.
         if (input.toolCallId !== undefined) {
@@ -263,7 +277,7 @@ export function extractionRoutes(db: Db) {
     // so a plain File after a failed Scope starts no watch.
     .post("/:id/file", async (c) => {
       const { then, ...input } = await readBody(c, FileExtraction);
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         requireUnfiled(extraction);
         requireNotDone(await requireWatch(tx, extraction.watchId));
@@ -276,7 +290,7 @@ export function extractionRoutes(db: Db) {
       return c.json(row satisfies Extraction);
     })
     .post("/:id/drop", async (c) => {
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         requireUnfiled(extraction);
         const [row] = await tx
@@ -291,7 +305,7 @@ export function extractionRoutes(db: Db) {
     // The latest run of the watch fixes the extraction in its worktree: a user message to the watch resumes
     // it through a chat-reply wakeup. No new run starts, so a watch whose latest run has no worktree gets 409.
     .post("/:id/fix-here", async (c) => {
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         requireUnfiled(extraction);
         requireNotDone(await requireWatch(tx, extraction.watchId));
@@ -310,7 +324,7 @@ export function extractionRoutes(db: Db) {
     // here then work again, and a late fix_extraction gets 409. 409 for each status other than fixing, also
     // for a repeat call. 409 on a done watch: a done watch has no unfiled extraction. The user reopens it first.
     .post("/:id/unfix", async (c) => {
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         if (extraction.status !== "fixing") throw conflict(`extraction is ${extraction.status}, not fixing`);
         requireNotDone(await requireWatch(tx, extraction.watchId));
@@ -327,7 +341,7 @@ export function extractionRoutes(db: Db) {
     // the same sha gets the extraction as it is.
     .post("/:id/fixed", async (c) => {
       const { runId, sha } = await readBody(c, FixedExtraction);
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         const run = await requireRun(tx, runId);
         if (run.watchId !== extraction.watchId) throw conflict("the run is not a run of the watch of the extraction");
@@ -348,17 +362,20 @@ export function extractionRoutes(db: Db) {
     // reads the issue. A repeat link gets the extraction as it is, and starts no second watch.
     .post("/:id/link", async (c) => {
       const { issue } = await readBody(c, LinkExtraction);
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         if (extraction.status === "filed" && extraction.issue === issue) return extraction;
         if (extraction.status !== "unfiled") throw conflict(`extraction is already ${extraction.status}`);
         const then = await pendingThen(tx, extraction.id);
         await dismissFiled(tx, extraction, issue);
         // The Linear issue exists, so the link stores it also when the watch cannot start: the extraction is
-        // then filed with no watch, and the user starts one on the issue.
+        // then filed with no watch. The user works in the open watch of the issue, or starts one. The check skips
+        // the start when the issue has an active run or an open watch. A rival can still come in the transaction
+        // after the check, so the start runs in a savepoint: its conflict rolls back only the start. Any other
+        // error rolls back the link.
         const started =
-          then && !(await hasActiveRun(tx, issue))
-            ? await startWatch(tx, { issue, kind: then === "scope" ? "scoping" : "implementation", prompt: "" })
+          then && (await canStartWatch(tx, issue))
+            ? await startIfNoActiveRun(tx, { issue, kind: then === "scope" ? "scoping" : "implementation", prompt: "" })
             : null;
         const [row] = await tx
           .update(extractions)
@@ -374,7 +391,7 @@ export function extractionRoutes(db: Db) {
     // filing has its own wakeup.
     .post("/:id/fail", async (c) => {
       const { wakeupId, error } = await readBody(c, FailExtraction);
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         if (extraction.status !== "unfiled") throw conflict(`extraction is already ${extraction.status}`);
         const [acked] = await tx

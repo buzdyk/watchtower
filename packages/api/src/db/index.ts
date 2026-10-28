@@ -1,4 +1,4 @@
-import type { ExtractTablesWithRelations } from "drizzle-orm";
+import { type ExtractTablesWithRelations, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { PgDatabase, PgQueryResultHKT, PgTransaction } from "drizzle-orm/pg-core";
 import { fileURLToPath } from "node:url";
@@ -15,12 +15,41 @@ export type Db = PgDatabase<PgQueryResultHKT, Schema>;
 // A database or a transaction on it.
 export type Store = Db | PgTransaction<PgQueryResultHKT, Schema, ExtractTablesWithRelations<Schema>>;
 
+// The part of the store that only reads. A route gets it with `write`, so a write outside `write` does not
+// type-check.
+export type Reader = Pick<Db, "select" | "selectDistinct" | "selectDistinctOn" | "$count">;
+
+// The store of the routes: reads, and `write` for each write.
+export type Api = Reader & {
+  // Runs fn in a transaction that first takes pg_advisory_xact_lock(WRITE_LOCK). Each write of the api goes
+  // through it, so the writes run one at a time, also from two api processes (ADR 0014). At READ COMMITTED,
+  // each statement after the lock sees the commit of the write before it.
+  write<T>(fn: (tx: Store) => Promise<T>): Promise<T>;
+};
+
+// The key of the global write lock. The migrator uses another key.
+export const WRITE_LOCK = 0x7774777269; // "wtwri"
+
+export function api(db: Db): Api {
+  return {
+    select: db.select.bind(db),
+    selectDistinct: db.selectDistinct.bind(db),
+    selectDistinctOn: db.selectDistinctOn.bind(db),
+    $count: db.$count.bind(db),
+    write: (fn) =>
+      db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(${WRITE_LOCK})`);
+        return fn(tx);
+      }),
+  };
+}
+
 export const migrationsFolder = fileURLToPath(new URL("../../drizzle", import.meta.url));
 
-// Opens a pool of one connection to the store at `url` and applies the pending migrations. With one
-// connection, the transactions run one at a time: the routes that check, then write,
-// depend on it (ADR 0014). A query inside a transaction must use the transaction: a query on the
-// database waits for the one connection, so it waits forever.
+// Opens a pool of one connection to the store at `url` and applies the pending migrations. The writes run
+// one at a time through the write lock of `api` (ADR 0014), not through the pool of one. A query inside a
+// transaction must use the transaction: a query on the database waits for the one connection, so it waits
+// forever.
 export async function openDb(url: string): Promise<Db & { $client: pg.Pool }> {
   const pool = new pg.Pool({ connectionString: url, max: 1 });
   // An idle connection that the server closes, for example on a restart of Postgres, emits an error. The

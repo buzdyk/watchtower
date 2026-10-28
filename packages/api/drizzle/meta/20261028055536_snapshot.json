@@ -1,6 +1,6 @@
 {
-  "id": "7920bffb-bca5-4c42-8638-044121698966",
-  "prevId": "23506550-c349-44b2-88c0-a339e9e599cc",
+  "id": "2a1b8219-64cb-4154-9e39-9e8fdcab046b",
+  "prevId": "8d4b595c-1b08-443a-b964-66319022e2da",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -451,97 +451,6 @@
             "id"
           ],
           "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.extraction_hints": {
-      "name": "extraction_hints",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "extraction_id": {
-          "name": "extraction_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "question": {
-          "name": "question",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "model": {
-          "name": "model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "probabilities": {
-          "name": "probabilities",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "answer": {
-          "name": "answer",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "extraction_hints_extraction_question_unique": {
-          "name": "extraction_hints_extraction_question_unique",
-          "columns": [
-            {
-              "expression": "extraction_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "question",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "extraction_hints_extraction_id_extractions_id_fk": {
-          "name": "extraction_hints_extraction_id_extractions_id_fk",
-          "tableFrom": "extraction_hints",
-          "tableTo": "extractions",
-          "columnsFrom": [
-            "extraction_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -2454,6 +2363,22 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "watches_open_issue_unique": {
+          "name": "watches_open_issue_unique",
+          "columns": [
+            {
+              "expression": "issue",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"watches\".\"done_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}

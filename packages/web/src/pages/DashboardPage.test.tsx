@@ -2,9 +2,8 @@ import { act, screen, within } from "@testing-library/react";
 import type { CheckoutReport, RunnerReport } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { question, sighting } from "../test/fixtures.ts";
-import { fakeClient, renderApp } from "../test/render.tsx";
+import { fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
-import { REFRESH_MS } from "../usePolling.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -62,7 +61,7 @@ describe("dashboard", () => {
     expect(within(line).queryByRole("status")).not.toBeInTheDocument();
 
     sightings = down;
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(line).toHaveTextContent("1 open");
     expect(within(line).getByRole("status")).toHaveTextContent("Could not refresh. Showing the last data.");
   });
@@ -171,7 +170,7 @@ describe("the primary checkout", () => {
     renderApp(fakeClient({ checkout: () => load() }));
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = () => new Promise((done) => (resolve = done));
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(screen.getByRole("status")).toHaveTextContent("Checkout at abc1234");
     // No timer runs, so the clock stays old. The load that ends renders the line again.
     vi.setSystemTime(Date.now() + 6 * 60_000);
@@ -197,7 +196,7 @@ describe("the primary checkout", () => {
     renderApp(fakeClient({ checkout: () => load() }));
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = down;
-    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+    await reload(5 * 60_000);
     expect(screen.getByRole("status")).toHaveTextContent(/^Could not refresh the state of the checkout\.$/);
     expect(screen.getByRole("status").closest("p")).toHaveTextContent("Last report: 7 minutes ago.");
     expect(screen.queryByText(/No report from the runner/)).not.toBeInTheDocument();
@@ -209,7 +208,7 @@ describe("the primary checkout", () => {
     const { unmount } = renderApp(fakeClient({ checkout: () => load() }));
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = down;
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(screen.getByRole("status")).toHaveTextContent("Checkout at abc1234, current with origin/main.");
     unmount();
 
@@ -282,7 +281,7 @@ describe("the claim of the runner", () => {
     // A screen reader reads a change in a status that is already on the page.
     expect(within(before).getAllByRole("status")[1]).toBeEmptyDOMElement();
     load = down;
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     const p = screen.getByText(/stopped claiming runs/).closest("p")!;
     expect(p).toHaveTextContent(`The runner stopped claiming runs: ${reason}. Queued runs wait.`);
     expect(p).toHaveTextContent(/Next try in 3 minutes\. Could not refresh\.$/);
@@ -298,7 +297,7 @@ describe("the claim of the runner", () => {
     await act(async () => {});
     expect(screen.queryByText(/state of the claim/)).toBeNull();
     load = down;
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(screen.getByText(/state of the claim/)).toHaveTextContent(
       /^Could not refresh the state of the claim of the runner\.$/,
     );

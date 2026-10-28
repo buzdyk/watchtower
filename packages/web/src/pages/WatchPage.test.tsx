@@ -8,9 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
 import { activity, draft, draftDoc, extraction, issue, message, question, run, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp } from "../test/render.tsx";
+import { fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
-import { REFRESH_MS } from "../usePolling.ts";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
 const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
@@ -171,7 +170,7 @@ describe("watch chat", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("keeps the card disabled with no alert when the answer gets a 409 and the get fails, until the next poll shows it as answered", async () => {
+  it("keeps the card disabled with no alert when the answer gets a 409 and the get fails, until the next load shows it as answered", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let questions = [question()];
@@ -194,7 +193,7 @@ describe("watch chat", () => {
         answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
       }),
     ];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(within(card()).queryByRole("radio")).not.toBeInTheDocument();
     expect(within(card()).getByText("answered")).toBeInTheDocument();
     expect(within(card()).getByText("Linear agent sessions")).toBeInTheDocument();
@@ -287,7 +286,7 @@ describe("watch chat", () => {
     expect(log).toHaveTextContent("No messages yet.");
 
     messages = [message({ text: "Reading the API routes." })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(within(log).getByRole("article", { name: "Agent message" })).toHaveTextContent("Reading the API routes.");
     expect(screen.getByRole("log", { name: "Messages" })).toBe(log);
   });
@@ -444,7 +443,7 @@ describe("watch chat", () => {
     expect(inGroup[1]).toHaveTextContent("State 1.");
   });
 
-  it("moves a subagent group to its newest message and keeps its open or closed state when a poll adds a message", async () => {
+  it("moves a subagent group to its newest message and keeps its open or closed state when a load adds a message", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const state = { id: "a1", label: "Grill: State" };
@@ -467,7 +466,7 @@ describe("watch chat", () => {
       message({ id: "m3", text: "Naming 2.", subagent: naming, createdAt: at(3) }),
       message({ id: "m4", text: "State 2.", subagent: state, createdAt: at(4) }),
     ];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     const groups = within(log).getAllByRole("group");
     expect(groups).toHaveLength(2);
     // State has the newest message now (10:04), so it moves up. The same element, so it stays open.
@@ -537,7 +536,7 @@ describe("watch chat", () => {
     expect(box).not.toHaveAttribute("aria-describedby");
   });
 
-  it("keeps the text on the page when the next poll shows that the watch is done", async () => {
+  it("keeps the text on the page when the next load shows that the watch is done", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let current = withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }));
@@ -550,7 +549,7 @@ describe("watch chat", () => {
     await screen.findByRole("alert");
 
     current = { ...current, doneAt: "2026-10-20T12:00:00.000Z" };
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(screen.queryByRole("form", { name: "Send a message" })).not.toBeInTheDocument();
     const unsent = screen.getByRole("region", { name: "The watch is done. This message did not go to the agent:" });
     expect(unsent).toHaveTextContent("One more thing.");
@@ -628,7 +627,7 @@ describe("watch extractions", () => {
     expect(await screen.findByRole("tab", { name: /^Extractions\s*1\s*unfiled$/ })).toBeInTheDocument();
 
     list = [...list, extraction({ id: "e3", title: "Second" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(tab(/^Extractions/)).toHaveAccessibleName(/^Extractions\s*2\s*unfiled$/);
   });
 
@@ -695,7 +694,7 @@ describe("watch extractions", () => {
     expect(within(card).getByRole("status")).toHaveTextContent("The extraction is filing.");
   });
 
-  it("shows filed with the issue when the next poll has the link, and filing no more", async () => {
+  it("shows filed with the issue when the next load has the link, and filing no more", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let list = [extraction({ id: "e1" })];
@@ -707,7 +706,7 @@ describe("watch extractions", () => {
     expect(within(card).getByText("filing")).toBeInTheDocument();
 
     list = [extraction({ id: "e1", status: "filed", issue: "WT-200" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(within(card).getByText("filed")).toHaveClass("badge-filed");
     expect(within(card).queryByText("filing")).not.toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/issues/WT-200");
@@ -742,7 +741,7 @@ describe("watch extractions", () => {
     expect(within(card).queryByText(/could not file it/)).not.toBeInTheDocument();
   });
 
-  it("announces the error when the next poll shows that the filing failed", async () => {
+  it("announces the error when the next load shows that the filing failed", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let list = [extraction({ id: "e1", filing: true })];
@@ -751,7 +750,7 @@ describe("watch extractions", () => {
     const card = screen.getByRole("article", { name: "Retry the Linear sync" });
     expect(within(card).getByRole("status")).toBeEmptyDOMElement();
     list = [extraction({ id: "e1", error: "Linear could not look up the issue: forbidden" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(within(card).getByRole("status")).toHaveTextContent(
       "The filing failed: Linear could not look up the issue: forbidden",
     );
@@ -891,7 +890,7 @@ describe("watch extractions", () => {
       expect(within(card).getByRole("status")).toHaveTextContent("The extraction is fixing.");
     });
 
-    it("disables Mark done after Fix here, before the next poll: the message of Fix here waits for the agent", async () => {
+    it("disables Mark done after Fix here, before the next load: the message of Fix here waits for the agent", async () => {
       const user = userEvent.setup();
       let waits = false;
       fixable(async () => [extraction({ id: "e1" })], {
@@ -1005,7 +1004,7 @@ describe("watch extractions", () => {
     expect(screen.getByRole("button", { name: "File" })).toHaveFocus();
   });
 
-  it("closes the file form when the next poll shows the extraction as filing", async () => {
+  it("closes the file form when the next load shows the extraction as filing", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let list = [extraction({ id: "e1" })];
@@ -1015,7 +1014,7 @@ describe("watch extractions", () => {
     expect(screen.getByRole("button", { name: "File to Linear" })).toBeInTheDocument();
 
     list = [extraction({ id: "e1", filing: true })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     const card = screen.getByRole("article", { name: "Retry the Linear sync" });
     expect(within(card).getByText("filing")).toBeInTheDocument();
     expect(within(card).queryByRole("button")).not.toBeInTheDocument();
@@ -1024,12 +1023,12 @@ describe("watch extractions", () => {
 
     // The extraction is unfiled again. The form does not open by itself.
     list = [extraction({ id: "e1" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(within(card).getByRole("button", { name: "File" })).toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: "File to Linear" })).not.toBeInTheDocument();
   });
 
-  it("does not name another tab when a poll shows the extraction as filing while this tab files it", async () => {
+  it("does not name another tab when a load shows the extraction as filing while this tab files it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let list = [extraction({ id: "e1" })];
@@ -1043,7 +1042,7 @@ describe("watch extractions", () => {
     const card = screen.getByRole("article", { name: "Retry the Linear sync" });
 
     list = [extraction({ id: "e1", filing: true })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(within(card).getByRole("status")).toBeEmptyDOMElement();
 
     await act(async () => answer(extraction({ id: "e1", filing: true })));
@@ -1160,7 +1159,7 @@ describe("watch activity", () => {
     expect(row).toHaveClass("activity-denied");
   });
 
-  it("shows a new tool call on the next poll", async () => {
+  it("shows a new tool call on the next load", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let list: ReturnType<typeof activity>[] = [];
@@ -1169,7 +1168,7 @@ describe("watch activity", () => {
     expect(await screen.findByText("No activity yet.")).toBeInTheDocument();
 
     list = [activity({ tool: "Edit", summary: "/repo/a.ts" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(await screen.findByText("/repo/a.ts")).toBeInTheDocument();
   });
 
@@ -1351,7 +1350,7 @@ describe("watch draft", () => {
     ]);
   });
 
-  it("fetches the questions one time for each poll, by the issue only", async () => {
+  it("fetches the questions one time for each load, by the issue only", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const client = drafted({ getDraft: async () => epic, ofIssue: async () => [] });
@@ -1366,7 +1365,7 @@ describe("watch draft", () => {
     expect(before).toBeGreaterThan(0);
     expect(client.drafts.get.mock.calls.length).toBe(before);
 
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(client.drafts.get.mock.calls.length).toBe(before + 1);
     expect(ofDraft()).toHaveLength(before + 1);
     expect(ofDraft().every((params) => params.issue === "WT-12" && params.runId === undefined)).toBe(true);
@@ -1525,7 +1524,7 @@ describe("watch draft", () => {
     );
   });
 
-  it("drops the error of the last click when a poll shows a publish that waits", async () => {
+  it("drops the error of the last click when a load shows a publish that waits", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let current = ready;
@@ -1540,7 +1539,7 @@ describe("watch draft", () => {
     expect(await within(panel).findByRole("alert")).toHaveTextContent("a publish of the draft waits for the runner");
 
     current = draft({ ...ready, publishing: true });
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(await publishButton()).toHaveTextContent("Publishing…");
     expect(within(panel).queryByRole("alert")).toBeNull();
   });
@@ -1579,7 +1578,7 @@ describe("watch draft", () => {
     expect(await publishButton()).toBeEnabled();
   });
 
-  it("reads out the failure of a publish that a poll shows", async () => {
+  it("reads out the failure of a publish that a load shows", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let current = draft({ ...ready, publishing: true });
@@ -1589,7 +1588,7 @@ describe("watch draft", () => {
     expect(await within(panel).findByRole("status")).toHaveTextContent("The runner publishes the epic to Linear.");
 
     current = draft({ ...ready, publishFailure: { step: "write", ref: "WT-12", error: "Linear is down.", changed: [] } });
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(within(panel).getByRole("status")).toHaveTextContent(
       "The publish stopped at step 2, write the description of WT-12: Linear is down.",
     );
@@ -1659,7 +1658,7 @@ describe("watch draft", () => {
     const panel = screen.getByRole("tabpanel", { name: "Draft" });
     expect(await within(panel).findByText("No draft yet. A scoping run on the issue writes it.")).toBeVisible();
     fail = true;
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(within(panel).getByRole("alert")).toHaveTextContent("Could not refresh. Showing the last data.");
     expect(within(panel).getByText("No draft yet. A scoping run on the issue writes it.")).toBeVisible();
     expect(tab("Draft")).toHaveAccessibleName("Draft");
@@ -1857,7 +1856,7 @@ describe("watch header", () => {
     );
     await screen.findByRole("heading", { level: 1, name: "Store the agent messages" });
     fail = true;
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(screen.getByRole("heading", { level: 1, name: "Store the agent messages" })).toBeInTheDocument();
     expect(status()).toHaveTextContent(/^Linear status In Progress$/);
   });
@@ -1877,7 +1876,7 @@ describe("watch header", () => {
     );
     await screen.findByRole("heading", { level: 1, name: "Store the agent messages" });
     synced = false;
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^WT-12$/);
     expect(status()).not.toBeInTheDocument();
   });
@@ -1897,7 +1896,7 @@ describe("watch header", () => {
     );
     await screen.findByRole("heading", { level: 1, name: "Store the agent messages" });
     key = "NS-3";
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^NS-3$/);
     expect(status()).not.toBeInTheDocument();
   });
@@ -1917,7 +1916,7 @@ describe("watch header", () => {
     );
     await screen.findByRole("heading", { level: 1, name: "Store the agent messages" });
     key = "NS-3";
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(await screen.findByRole("heading", { level: 1, name: "NS-3 could not load" })).toBeInTheDocument();
     expect(status()).not.toBeInTheDocument();
   });
@@ -2141,7 +2140,7 @@ describe("mark a watch done", () => {
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
-  it("closes the confirm group when a poll shows a queued run, and moves the focus to the reasons", async () => {
+  it("closes the confirm group when a load shows a queued run, and moves the focus to the reasons", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })];
@@ -2152,7 +2151,7 @@ describe("mark a watch done", () => {
     expect(actions().getByRole("button", { name: "Confirm" })).toHaveFocus();
 
     runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }), run({ id: "r2", status: "queued" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(actions().queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
     expect(markDone()).toBeDisabled();
     expect(reasonsLine()).toHaveTextContent(/^Mark done waits for a run to end\.$/);
@@ -2160,7 +2159,7 @@ describe("mark a watch done", () => {
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
-  it("moves the focus to the reasons when a poll disables Mark done while it has the focus", async () => {
+  it("moves the focus to the reasons when a load disables Mark done while it has the focus", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })];
     const client = page({ getWatch: async () => withRuns(...runs) });
@@ -2170,7 +2169,7 @@ describe("mark a watch done", () => {
     expect(markDone()).toHaveFocus();
 
     runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }), run({ id: "r2", status: "queued" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(markDone()).toBeDisabled();
     expect(reasonsLine()).toHaveTextContent(/^Mark done waits for a run to end\.$/);
     expect(reasonsLine()).toHaveFocus();
@@ -2191,7 +2190,7 @@ describe("mark a watch done", () => {
     expect(markDone()).toHaveFocus();
   });
 
-  it("removes the error of a failed Mark done when a poll shows that the condition changed", async () => {
+  it("removes the error of a failed Mark done when a load shows that the condition changed", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     // The API has a queued run that the page did not load yet.
@@ -2207,12 +2206,12 @@ describe("mark a watch done", () => {
     expect(await actions().findByRole("alert")).toHaveTextContent("the watch has a queued, running, waiting or interrupted run");
 
     runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }), run({ id: "r2", status: "queued" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(actions().queryByText(/^Could not mark the watch done/)).not.toBeInTheDocument();
     expect(markDone()).toBeDisabled();
 
     runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }), run({ id: "r2", status: "done" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(markDone()).toBeEnabled();
     expect(actions().queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -2300,7 +2299,7 @@ describe("mark a watch done", () => {
     expect(markDone()).toBeDisabled();
 
     waits = false;
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(markDone()).toBeEnabled();
     expect(actions().queryByText(/^Mark done waits for/)).not.toBeInTheDocument();
     expect(client.watches.done).not.toHaveBeenCalled();
@@ -2446,7 +2445,7 @@ describe("mark a watch done", () => {
     expect(actions().queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
   });
 
-  it("disables the button when a sent message waits for the agent, before the next poll", async () => {
+  it("disables the button when a sent message waits for the agent, before the next load", async () => {
     const user = userEvent.setup();
     let waits = false;
     const sent = message({ id: "m9", author: "user", runId: null, text: "Use SQLite.", createdAt: "2026-10-20T10:30:00.000Z" });
@@ -2505,7 +2504,7 @@ describe("mark a watch done", () => {
     );
   });
 
-  it("enables the button when a poll shows the last extraction as filed", async () => {
+  it("enables the button when a load shows the last extraction as filed", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let list = [extraction({ id: "e1" })];
     page({ extractions: async () => list });
@@ -2514,7 +2513,7 @@ describe("mark a watch done", () => {
     expect(markDone()).toBeDisabled();
 
     list = [extraction({ id: "e1", status: "filed", issue: "WT-200" })];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(markDone()).toBeEnabled();
     expect(actions().queryByRole("link", { name: "Open the Extractions tab" })).not.toBeInTheDocument();
   });
@@ -2539,7 +2538,7 @@ describe("mark a watch done", () => {
     expect(markDone()).toBeDisabled();
   });
 
-  it("shows Mark done and the question again when a poll shows that a question opened the done watch again", async () => {
+  it("shows Mark done and the question again when a load shows that a question opened the done watch again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let current = { ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
     let questions: ReturnType<typeof question>[] = [];
@@ -2550,7 +2549,7 @@ describe("mark a watch done", () => {
 
     current = { ...current, doneAt: null };
     questions = [question()];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(markDone()).toBeDisabled();
     expect(markDone()).toHaveAccessibleDescription(
       "Mark done waits for an answer to the open question.",
@@ -2619,7 +2618,7 @@ describe("mark a watch done", () => {
     expect(actions().getByRole("group")).toBeInTheDocument();
     // Another tab marks the watch done. The focus stays where it was, not on the done line.
     current = doneAt;
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(await findDoneLine()).not.toHaveFocus();
     await user.click(await actions().findByRole("button", { name: "Resume" }));
 
@@ -2627,7 +2626,7 @@ describe("mark a watch done", () => {
     expect(actions().queryByRole("group")).not.toBeInTheDocument();
   });
 
-  it("drops the error of a failed Resume when a poll shows the watch open", async () => {
+  it("drops the error of a failed Resume when a load shows the watch open", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let current: string | null = doneAt;
@@ -2640,7 +2639,7 @@ describe("mark a watch done", () => {
     expect(await actions().findByRole("alert")).toHaveTextContent("Could not resume the watch: busy");
     // Another tab opens the watch again.
     current = null;
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
 
     await waitFor(() => expect(markDone()).toBeEnabled());
     expect(actions().queryByRole("alert")).not.toBeInTheDocument();
@@ -3174,9 +3173,9 @@ describe("set the PR of the watch", () => {
     await openActions();
     await user.click(await actions().findByRole("button", { name: "Change PR" }));
     await user.type(within(form()).getByLabelText("Pull request URL"), "x");
-    // A poll shows that the watch is done, for example from another tab.
+    // A load shows that the watch is done, for example from another tab.
     current = { ...open, doneAt: "2026-10-21T12:00:00.000Z" };
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     await user.click(await actions().findByRole("button", { name: "Resume" }));
 
     await waitFor(() => expect(actions().getByRole("button", { name: /^Mark done/ })).toHaveFocus());
@@ -3239,7 +3238,7 @@ describe("the disk hold on the watch page", () => {
     expect(hold()).toBeNull();
   });
 
-  it("keeps the line when a poll fails after a held report", async () => {
+  it("keeps the line when a load fails after a held report", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let fail = false;
     await page({
@@ -3250,30 +3249,30 @@ describe("the disk hold on the watch page", () => {
     });
     expect(await screen.findByText(/Disk space is low/)).toBeInTheDocument();
     fail = true;
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(hold()).toBeInTheDocument();
   });
 
-  it("polls no disk report and shows no line before the watch loads", async () => {
+  it("loads no disk report and shows no line before the watch loads", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     render({ disk, getWatch: () => new Promise<never>(() => {}) });
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(disk).not.toHaveBeenCalled();
     expect(hold()).toBeNull();
   });
 
-  it("polls no disk report and shows no line when the watch does not load", async () => {
+  it("loads no disk report and shows no line when the watch does not load", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     render({ disk, getWatch: () => Promise.reject(new Error("watch not found")) });
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: watch not found");
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(disk).not.toHaveBeenCalled();
     expect(hold()).toBeNull();
   });
 
-  it("polls no disk report and shows no line on a done watch", async () => {
+  it("loads no disk report and shows no line on a done watch", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     await page({
@@ -3281,7 +3280,7 @@ describe("the disk hold on the watch page", () => {
       getWatch: async () => ({ ...withRuns(run({ status: "done" })), doneAt: "2026-10-20T12:00:00.000Z" }),
     });
     await screen.findByText((_, el) => el?.tagName === "P" && /^Watch done /.test(el.textContent ?? ""));
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(disk).not.toHaveBeenCalled();
     expect(hold()).toBeNull();
   });
@@ -3295,13 +3294,67 @@ describe("the disk hold on the watch page", () => {
     expect(before).toContain(line.closest("[role=status]"));
   });
 
-  it("removes the line when a poll clears the hold", async () => {
+  it("removes the line when a load clears the hold", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let state = held();
     await page({ disk: async () => state });
     expect(await screen.findByText(/Disk space is low/)).toBeInTheDocument();
     state = held({ held: false });
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(hold()).toBeNull();
+  });
+});
+
+// A chat: a watch with a chat run (ADR 0011).
+describe("the watch page of a chat", () => {
+  const chatWatch = (issue: string | null, ...runs: ReturnType<typeof run>[]) => ({
+    ...watch({ issue }),
+    messageWaits: false,
+    latestRunUnstarted: false,
+    issueStatus: issue ? "Todo" : null,
+    suggestions: [],
+    runs,
+  });
+
+  it("shows the kind Chat and Mark done", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ getWatch: async () => chatWatch(null, run({ issue: null, kind: "chat", status: "done" })) });
+    renderApp(client, "/watches/w1");
+    expect(await screen.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
+    await openActions();
+    await user.click(actions().getByRole("button", { name: "Mark done" }));
+    await user.click(actions().getByRole("button", { name: "Confirm" }));
+    expect(client.watches.done).toHaveBeenCalledWith("w1");
+  });
+
+  it("shows the kind Chat with an issue, and no button that starts another kind of run", async () => {
+    renderApp(fakeClient({ getWatch: async () => chatWatch("WT-12", run({ kind: "chat", status: "done" })) }), "/watches/w1");
+    // In the issue header: the Chat tab also has the text.
+    await waitFor(() => {
+      const header = screen.getByRole("heading", { level: 1 }).closest("header")!;
+      expect(within(header).getByText("Chat")).toBeInTheDocument();
+    });
+    await openActions();
+    expect(actions().getByRole("button", { name: "Mark done" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Hand off/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument();
+  });
+
+  it("starts a chat run again after a failed chat run", async () => {
+    const user = userEvent.setup();
+    const failed = run({ issue: null, kind: "chat", prompt: "/adr Chats", status: "failed" });
+    const client = fakeClient({
+      getWatch: async () => ({ ...chatWatch(null, failed), messageWaits: true, latestRunUnstarted: true }),
+      createRun: async () => run({ id: "r2", issue: null, kind: "chat" }),
+    });
+    renderApp(client, "/watches/w1");
+    await openActions();
+    await user.click(await actions().findByRole("button", { name: "Run again" }));
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "chat", prompt: "/adr Chats" });
+  });
+
+  it("keeps the heading Watch for a watch without an issue and with no chat run", async () => {
+    renderApp(fakeClient({ getWatch: async () => chatWatch(null, run({ issue: null, kind: "scoping", status: "done" })) }), "/watches/w1");
+    expect(await screen.findByRole("heading", { level: 1, name: "Watch" })).toBeInTheDocument();
   });
 });
