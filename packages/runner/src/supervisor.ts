@@ -75,11 +75,14 @@ export function createSupervisor({
   const controllers = new Set<AbortController>();
   let stopped = false;
   const mask = (text: string) => masked(text, env);
+  // The claimed runs that the supervisor cannot read and did not fail yet: the ID and the error.
+  const unfailed = new Map<string, string>();
 
   // One tick: the heartbeat check, then one wakeup or one claim when no run is in progress.
   // An error of the heartbeat check does not stop the wakeups and the claim.
   async function tick(): Promise<void> {
     await interruptStale().catch((err) => log(`interrupt stale: ${err}`));
+    await failUnfailed();
     if (busy || stopped) return;
     const next = await nextWakeup();
     if (next) return track(next.id, () => resume(next));
@@ -91,10 +94,24 @@ export function createSupervisor({
       // does, so that the run does not block the ops runs. The next tick claims again.
       if (!(err instanceof UnreadableRunError) || err.runId === null) throw err;
       log(`claim: ${err.message}`);
-      await client.runs.failUnreadable(err.runId, err.message);
+      unfailed.set(err.runId, err.message);
+      await failUnfailed();
       return;
     }
     if (r) return track(r.id, () => start(r));
+  }
+
+  // A run stays in unfailed until its fail succeeds or answers 404. A failed fail tries again at the next tick.
+  async function failUnfailed(): Promise<void> {
+    for (const [runId, error] of unfailed) {
+      try {
+        await client.runs.failUnreadable(runId, error);
+        unfailed.delete(runId);
+      } catch (err) {
+        if (err instanceof ApiRequestError && err.status === 404) unfailed.delete(runId);
+        log(`run ${runId}: the supervisor cannot fail the unreadable run: ${err}`);
+      }
+    }
   }
 
   function track(runId: string, task: () => Promise<void>): void {

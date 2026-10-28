@@ -362,6 +362,19 @@ describe("the supervisor", () => {
     expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
   });
 
+  it("fails the unreadable run again at the next tick when the first fail does not reach the api", async () => {
+    const s = await setup([]);
+    const parseError = new z.ZodError([{ code: "custom", path: ["opsAction"], message: "Invalid input", input: "reboot" }]);
+    s.fake.runs.claim.mockRejectedValueOnce(new UnreadableRunError("ops9", { id: "ops9", opsAction: "reboot" }, parseError));
+    s.fake.runs.failUnreadable.mockRejectedValueOnce(new Error("fetch failed"));
+    await s.supervisor.tick();
+    await s.supervisor.tick();
+    expect(s.fake.runs.failUnreadable.mock.calls.map(([id]) => id)).toEqual(["ops9", "ops9"]);
+    await s.supervisor.tick();
+    expect(s.fake.runs.failUnreadable).toHaveBeenCalledTimes(2);
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(3);
+  });
+
   it("claims when the read of the running runs fails", async () => {
     const s = await setup([]);
     s.fake.runs.list.mockRejectedValue(new Error("runs do not parse"));
