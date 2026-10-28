@@ -436,6 +436,29 @@ describe("publish of a draft", () => {
     expect(state.draft.completedAt).not.toBeNull();
   });
 
+  it("counts a title change in Linear between the check and the write of a doc with no title", async () => {
+    const { fake, linear, state, issues, click, publish } = setup();
+    // Someone changes the title of WT-12 in Linear after the check reads it, and before the write.
+    const write = linear.setDescription.getMockImplementation()!;
+    linear.setDescription.mockImplementationOnce(async (key, markdown, title) => {
+      issues.set(key, { ...issues.get(key)!, title: "Edited in Linear" });
+      return write(key, markdown, title);
+    });
+    linear.setBlockedBy.mockRejectedValueOnce(new Error("HTTP 503"));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "relate", ref: "new-a", changed: [] });
+    expect(issues.get("WT-12")).toMatchObject({ title: "Edited in Linear", description: spec });
+    // The write sent no title, so the mark gives no hash: the member keeps the hash of the read.
+    expect(state.draft.members[0]).toEqual(epicMember(epic()[0]!));
+
+    await fake.drafts.save("WT-12", { runId: "run1", turn: "t2", ref: "WT-12", action: "update", title: "", markdown: `${spec}\nAnd the logs.`, blockedBy: [] });
+    click("w2");
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "check", changed: ["WT-12"] });
+    expect(state.draft.completedAt).toBeNull();
+    expect(linear.setDescription.mock.calls.filter(([key]) => key === "WT-12")).toHaveLength(1);
+  });
+
   it("does not read the issue of a create doc as a change after a later run took the draft and the doc is saved again", async () => {
     const start = drafted();
     start.docs[2] = { ...start.docs[2]!, markdown: "* Retry the run." };
