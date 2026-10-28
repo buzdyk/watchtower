@@ -383,8 +383,8 @@ describe("the order of a dev run (WT-120)", () => {
       ...over,
     });
 
-  it("a stacked run whose blocker PR merged opens its PR into main: origin does not have the branch of the blocker", async () => {
-    // The repo deletes the branch of a merged PR, and a fetch does not prune origin/greg/wt-7-work.
+  it("a stacked run opens its PR into main when origin does not have the branch of the blocker", async () => {
+    // A fetch does not prune: the fetched refs can still have origin/greg/wt-7-work.
     const { fake, runner, github } = setup({ queue: [], remote: ["main"] });
     fake.runs.get.mockResolvedValue(stackedRun());
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
