@@ -59,8 +59,8 @@ The pull uses `git merge --ff-only` only. It never merges, resets, stashes or fo
 `op_execute` refuses the pull when the checkout is not on `main`, has changes to tracked files,
 or has commits that `origin/main` does not have.
 
-`op_execute` refuses `runner` and `up` while other runs are running. It runs them only when the
-user approved the action in an answer to a question of this ops run.
+`op_execute` refuses `runner` and `up` while other runs are running, unless the user approved the
+action in an answer to a question of this ops run.
 
 An ops run does not start another action. `op_finish` names the follow-up action, and the user
 presses its button.
@@ -76,7 +76,8 @@ Rejected:
 ## Consequences
 
 - The web app can start the stack of the checkout that runs the runner and restart the runner.
-  This changes ADR 0013 for these actions only.
+  The start of the stack changes ADR 0010, and the restart of the runner changes ADR 0013, for
+  these actions only.
 - The supervisor also calls Docker: `op_check` reads the compose stack, `op_health` reads the
   health of the compose services, and `make up` recreates the stack and removes the unused
   `watchtower-*` networks. This changes ADR 0010: the runner is not the only part that calls
