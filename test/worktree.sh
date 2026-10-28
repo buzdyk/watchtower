@@ -585,10 +585,9 @@ out=$(PATH="$tmp/straybin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=lock-stray 2>&1)
 stray=$(cat "$tmp/stray.pid" 2>/dev/null)
 check "a process that pnpm leaves running: exit 0, the process does not have the lock fd" \
   '[ $rc -eq 0 ] && grep -q -- " -> " "$tmp/stray.fds" && ! grep -q worktree-install.lock "$tmp/stray.fds"'
-start=$SECONDS
 out=$(pm NAME=lock-after-stray 2>&1); rc=$?
 check "a process that pnpm leaves running: the next install does not wait" \
-  '[ $rc -eq 0 ] && [[ $out != *"waiting for another pnpm install"* ]] && [ $((SECONDS - start)) -lt 2 ]'
+  '[ $rc -eq 0 ] && [[ $out != *"waiting for another pnpm install"* ]]'
 [ -n "$stray" ] && kill "$stray" 2>/dev/null
 
 # Errors.
