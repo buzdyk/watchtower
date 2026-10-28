@@ -11,9 +11,9 @@
 #   scripts/prose-lint --hook         # Claude Code PreToolUse hook (Write|Edit); reads the
 #                                     # tool call JSON on stdin and checks the text BEFORE
 #                                     # it reaches disk
-#   scripts/prose-lint --github PATH... # lint the prose and code files of PATH, skip the
-#                                     # other files; prints a GitHub ::warning for each hit,
-#                                     # then a ::notice with the number of hits
+#   scripts/prose-lint --github PATH... # lint files/dirs, but only the prose and code files;
+#                                     # prints a GitHub ::warning for each hit, then a
+#                                     # ::notice with the number of hits
 #   scripts/prose-lint --help
 #
 # Prose files (.md, .mdx, .txt) are linted whole. For code files (.ts, .tsx, .sh, .bash,
@@ -223,9 +223,12 @@ case "${1:-}" in
 
   --github)
     shift
-    # Only the prose and code files: a changed lockfile or YAML file is not prose.
+    # Only the prose and code files: a changed lockfile or YAML file is not prose. A directory
+    # gives its prose and code files, as in file mode.
     files=()
-    for f in "$@"; do [ -f "$f" ] && [ -n "$(kind_of "$f")" ] && files+=("$f"); done
+    for f in "$@"; do
+      if [ -d "$f" ] || { [ -f "$f" ] && [ -n "$(kind_of "$f")" ]; }; then files+=("$f"); fi
+    done
     [ ${#files[@]} -gt 0 ] || exit 0
     out=$(lint_files "${files[@]}")
     [ ! -e "$work/failed" ] || exit 2

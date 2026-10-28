@@ -179,6 +179,8 @@ check "--github: a ::warning for each hit, a notice with the number of hits, and
 check "--github: skips files of another type and files that do not exist" \
   'scripts/prose-lint --github "$tmp/dir/d.yml" "$tmp/dir/e.js" "$tmp/src/pytool" "$tmp/gone.md"'
 check "--github: no file is no hit" 'scripts/prose-lint --github'
+check "--github: a directory gives its prose and code files, as in file mode" \
+  '[ "$(scripts/prose-lint --github "$tmp/dir" | grep "^::warning" | sed -E "s|^::warning file=$tmp/dir/([^,]+),.*|\1|" | sort | tr "\n" " ")" = "Makefile a.md sub/b.ts sub/c.sh sub/tool " ]'
 for i in $(seq 12); do echo "a guard"; done >"$tmp/src/many.md"
 check "--github: a notice gives the number of all hits" \
   '[ "$(scripts/prose-lint --github "$tmp/src/many.md" | tail -n 1)" = "::notice::prose-lint: 12 hits" ]'
