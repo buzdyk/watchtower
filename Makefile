@@ -348,14 +348,28 @@ endef
 # SIGKILL to the other processes of its session.
 # Runs that are running when the runner stops are lost until WT-32 resumes them. An api from before
 # the status filter lists every run, so jq keeps only the running ones.
+# A pid can go to a new process after the runner exits (WT-495). The stop records the start time
+# (field 22 of /proc/<pid>/stat) of each pid when it first finds it, and signals a pid only when the
+# start time is the same. The process of the pid file is the runner only when it started at or before
+# the mtime of the file, plus 1 s for the 1 s resolution of btime and the mtime. STOP_HOOK, when it is
+# on the command line of make, is a shell file that the stop sources after the scan.
 define stop_runner
-pid=$$(cat $(PID) 2>/dev/null); sids=""; tops=""; procs=""; others=""; exited=""; \
-if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then sids="$$pid"; fi; \
-tree() { echo "$$1"; for c in $$(pgrep -P "$$1"); do tree "$$c"; done; }; \
+pid=$$(cat $(PID) 2>/dev/null); sids=""; tops=""; procs=""; others=""; exited=""; starts=""; \
+st() { sed 's/^.*) //' "/proc/$$1/stat" 2>/dev/null | cut -d' ' -f20; }; \
+known() { case " $$starts " in *" $$1:"*) ;; *) false ;; esac; }; \
+rec() { known "$$1" && return 0; s=$$(st "$$1"); [ -z "$$s" ] || starts="$$starts $$1:$$s"; }; \
+same() { s=$$(st "$$1"); [ -n "$$s" ] && case " $$starts " in *" $$1:$$s "*) ;; *) false ;; esac; }; \
+other() { s=$$(st "$$1"); [ -n "$$s" ] && case " $$starts " in *" $$1:$$s "*) false ;; esac; }; \
+born() { s=$$(st "$$1"); [ -n "$$s" ] && echo $$(( $$(sed -n 's/^btime //p' /proc/stat) + s / $$(getconf CLK_TCK) )); }; \
+if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null && b=$$(born "$$pid") && \
+	[ "$$b" -le $$(( $$(stat -c %Y $(PID) 2>/dev/null || echo 0) + 1 )) ]; then sids="$$pid"; rec "$$pid"; fi; \
+tree() { echo "$$1:$$(st "$$1")"; for c in $$(pgrep -P "$$1"); do tree "$$c"; done; }; \
+add() { for e in $$(tree "$$1"); do [ -n "$${e#*:}" ] || continue; procs="$$procs $${e%%:*}"; known "$${e%%:*}" || starts="$$starts $$e"; done; }; \
 me=$$(ps -o pgid= -p $$$$ | tr -d ' '); \
-term() { g=$$(ps -o pgid= -p "$$1" 2>/dev/null | tr -d ' '); \
+term() { same "$$1" || return 0; g=$$(ps -o pgid= -p "$$1" 2>/dev/null | tr -d ' '); \
 	if [ "$$g" = "$$1" ] && [ "$$g" != "$$me" ]; then kill -TERM "-$$g" 2>/dev/null; else kill -TERM "$$1" 2>/dev/null; fi; }; \
 found=" $$($(runner_pids) | tr '\n' ' ') "; \
+for p in $$found; do rec "$$p"; done; \
 for p in $$found; do \
 	case "$$found" in *" $$(ps -o ppid= -p "$$p" 2>/dev/null | tr -d ' ') "*) continue ;; esac; \
 	sid=$$(ps -o sid= -p "$$p" 2>/dev/null | tr -d ' '); [ -n "$$sid" ] || continue; \
@@ -363,12 +377,13 @@ for p in $$found; do \
 	case " $$sids " in *" $$sid "*) continue ;; esac; \
 	tty=$$(ps -o tty= -p "$$sid" 2>/dev/null | tr -d ' '); \
 	ppid=$$(ps -o ppid= -p "$$p" 2>/dev/null | tr -d ' '); \
-	if [ -n "$$tty" ] && [ "$$tty" != "?" ]; then procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
-	elif ! kill -0 "$$sid" 2>/dev/null; then exited="$$exited $$p"; procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
+	if [ -n "$$tty" ] && [ "$$tty" != "?" ]; then add "$$p"; \
+	elif ! kill -0 "$$sid" 2>/dev/null; then exited="$$exited $$p"; add "$$p"; \
 	elif [ "$$sid" != "$$ppid" ] && [ "$$sid" != "$$p" ]; then \
-		others="$$others $$p"; procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
-	else sids="$$sids $$sid"; fi; \
+		others="$$others $$p"; add "$$p"; \
+	else sids="$$sids $$sid"; rec "$$sid"; fi; \
 done; \
+$(if $(filter command line,$(origin STOP_HOOK)),. "$(STOP_HOOK)";) \
 if [ -n "$$sids$$procs" ]; then \
 	running=$$(curl -fsS --max-time 5 $${WATCHTOWER_TOKEN:+-H "Authorization: Bearer $$WATCHTOWER_TOKEN"} \
 		"$$WATCHTOWER_API_URL/runs?status=running" 2>/dev/null \
@@ -376,20 +391,20 @@ if [ -n "$$sids$$procs" ]; then \
 	if [ -n "$$running" ]; then echo "runner restart stops these running runs:"; echo "$$running"; fi; \
 	for sid in $$sids; do \
 		echo "runner: stopping $$sid"; \
-		if kill -0 "$$sid" 2>/dev/null; then kill -TERM "$$sid" 2>/dev/null; \
+		if same "$$sid"; then kill -TERM "$$sid" 2>/dev/null; \
 		else for p in $$tops; do [ "$$(ps -o sid= -p "$$p" 2>/dev/null | tr -d ' ')" = "$$sid" ] && term "$$p"; done; fi; \
 	done; \
 	for p in $$tops; do case " $$procs " in *" $$p "*) \
 		case " $$others " in *" $$p "*) echo "runner: stopping $$p, in the session of another process" ;; *) \
 		case " $$exited " in *" $$p "*) echo "runner: stopping $$p, in a session whose leader exited" ;; \
 		*) echo "runner: stopping $$p, in the session of a terminal" ;; esac ;; esac; term "$$p" ;; esac; done; \
-	left() { for sid in $$sids; do pgrep -s "$$sid" >/dev/null && return 0; done; \
-		for p in $$procs; do kill -0 "$$p" 2>/dev/null && return 0; done; return 1; }; \
+	left() { for sid in $$sids; do other "$$sid" || ! pgrep -s "$$sid" >/dev/null || return 0; done; \
+		for p in $$procs; do same "$$p" && return 0; done; return 1; }; \
 	i=0; while left && [ $$i -lt $$(($(STOP_TIMEOUT) * 10)) ]; do sleep 0.1; i=$$((i + 1)); done; \
 	if left; then \
 		echo "runner: no exit after $(STOP_TIMEOUT) s, SIGKILL"; \
-		for sid in $$sids; do pkill -KILL -s "$$sid"; done; \
-		for p in $$procs; do kill -KILL "$$p" 2>/dev/null; done; \
+		for sid in $$sids; do other "$$sid" || pkill -KILL -s "$$sid"; done; \
+		for p in $$procs; do same "$$p" && kill -KILL "$$p" 2>/dev/null; done; \
 		i=0; while left && [ $$i -lt 10 ]; do sleep 0.1; i=$$((i + 1)); done; \
 	fi; \
 fi; \
