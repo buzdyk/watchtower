@@ -31,7 +31,7 @@ import { DEFAULT_CONFIG, type HandoffAfterDev, type MergeMain } from "./config.t
 import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import type { ChangeStream } from "./events.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
-import type { GitHubPort } from "./github.ts";
+import type { GitHubPort, PrState } from "./github.ts";
 import { createBranchFiles } from "./branch-files.ts";
 import { createHints } from "./hints.ts";
 import type { JevPort } from "./jev.ts";
@@ -1893,22 +1893,52 @@ export function createRunner({
     for (let level = 0; level < MAX_BASE_LEVELS; level++) {
       if (seen.has(branch)) return { landed: false, line: `the chain of base PRs comes back to ${branch}` };
       seen.add(branch);
-      const pr = await github.branchPr({ cwd: worktrees.root, branch });
-      if (!pr) return { landed: false, line: `${branch} has no PR` };
-      if (pr.state !== "MERGED") {
-        return { landed: false, line: pr.state === "OPEN" ? null : `the PR of ${branch}, ${pr.url}, closed without a merge` };
-      }
-      if (child && Date.parse(child.mergedAt) > Date.parse(pr.mergedAt)) {
-        return {
-          landed: false,
-          line: `${child.url} merged into ${branch} after the PR of ${branch} merged into ${pr.base}, so its code is not on ${prBase}`,
-        };
-      }
+      const step = carrier(branch, child, await github.branchPrs({ cwd: worktrees.root, branch }));
+      if (!step.pr) return { landed: false, line: step.line };
+      const pr = step.pr;
       child = { url: pr.url, mergedAt: pr.mergedAt };
       if (pr.base === prBase) return { landed: true, mergedAt: pr.mergedAt };
       branch = pr.base;
     }
     return { landed: false, line: `the chain of base PRs has more than ${MAX_BASE_LEVELS} levels` };
+  }
+
+  // The merged PR of the branch that carries the code of the child to the next base, from the PRs of the branch,
+  // the newest first. A branch can have more than one PR. For a merged child: the first PR that merged at or after
+  // the child, so the earliest PR with its code. For an open child: the newest merged PR, and only when no PR of
+  // the branch is open. An open PR can carry new commits of the branch that the child builds on, and a retarget
+  // would then show them in the diff of the child. Else a line for the log, or null while the code of the child
+  // can still land through an open PR.
+  function carrier(
+    branch: string,
+    child: { url: string; mergedAt: string } | null,
+    prs: Array<PrState & { url: string; base: string }>,
+  ): { pr: { url: string; mergedAt: string; base: string }; line?: never } | { pr?: never; line: string | null } {
+    const merged = prs.flatMap((pr) => (pr.state === "MERGED" ? [{ url: pr.url, mergedAt: pr.mergedAt, base: pr.base }] : []));
+    const newestMerged = merged[0];
+    const open = prs.find((pr) => pr.state === "OPEN");
+    if (child) {
+      const childAt = Date.parse(child.mergedAt);
+      let earliest: (typeof merged)[number] | undefined;
+      for (const pr of merged) {
+        const at = Date.parse(pr.mergedAt);
+        if (at >= childAt && (!earliest || at < Date.parse(earliest.mergedAt))) earliest = pr;
+      }
+      if (earliest) return { pr: earliest };
+      if (open) return { line: null };
+      if (newestMerged) {
+        return {
+          line: `${child.url} merged into ${branch} after the PR of ${branch} merged into ${newestMerged.base}, so its code is not on ${prBase}`,
+        };
+      }
+    } else {
+      if (open && newestMerged) return { line: `${branch} has the open PR ${open.url}, so its code can change` };
+      if (open) return { line: null };
+      if (newestMerged) return { pr: newestMerged };
+    }
+    const newest = prs[0];
+    if (!newest) return { line: `${branch} has no PR` };
+    return { line: `the PR of ${branch}, ${newest.url}, closed without a merge` };
   }
 
   // Files each leftover extraction of the watch of a merged PR to Backlog, in the team of the extraction

@@ -31,15 +31,16 @@ export type GitHubPort = {
   // The state of the PR, when it merged, and its base branch (baseRefName). mergedAt is null while the PR is
   // not merged.
   prState: (input: { cwd: string; url: string }) => Promise<PrState & { base: string }>;
-  // The last PR whose head is the branch, in any state. Null when the branch never had a PR.
-  branchPr: (input: { cwd: string; branch: string }) => Promise<(PrState & { url: string; base: string }) | null>;
+  // The PRs whose head is the branch in this repo, in any state, the newest first. Empty when the branch never had a
+  // PR. A branch can have more than one PR: a new PR can open from it after its first PR merged.
+  branchPrs: (input: { cwd: string; branch: string }) => Promise<Array<PrState & { url: string; base: string }>>;
   // Sets the base branch of the PR.
   retargetPr: (input: { cwd: string; url: string; base: string }) => Promise<void>;
 };
 
 export type PrState = { state: "OPEN" | "CLOSED"; mergedAt: null } | { state: "MERGED"; mergedAt: string };
 
-type GhPr = { url?: unknown; state?: unknown; mergedAt?: unknown; baseRefName?: unknown };
+type GhPr = { url?: unknown; state?: unknown; mergedAt?: unknown; baseRefName?: unknown; isCrossRepository?: unknown };
 
 // The state, the merge time and the base of a PR that gh gave. cmd names the gh command in an error.
 function parsePr(pr: GhPr, url: string, cmd: string): PrState & { base: string } {
@@ -65,6 +66,8 @@ function parsePr(pr: GhPr, url: string, cmd: string): PrState & { base: string }
 const execFileAsync: ExecFn = promisify(execFile);
 // A fetch stops after this time.
 const FETCH_TIMEOUT_MS = 60_000;
+// The most PRs of a branch that gh pr list gives.
+const BRANCH_PRS_LIMIT = 30;
 // What gh pr view prints when the branch has no PR.
 const NO_PR = /no pull requests found/i;
 
@@ -191,19 +194,33 @@ export function createGitHub({
       return parsePr(JSON.parse(out) as GhPr, url, "gh pr view");
     },
 
-    async branchPr({ cwd, branch }) {
-      // gh pr list gives the newest PR first.
+    async branchPrs({ cwd, branch }) {
+      // gh pr list gives the newest PR first. --head matches only the name of the branch, so a PR from a fork with
+      // the same branch name is in the list too: it does not carry the code of this branch.
       const out = await run(
         "gh",
-        ["pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", "url,state,mergedAt,baseRefName"],
+        [
+          "pr",
+          "list",
+          "--head",
+          branch,
+          "--state",
+          "all",
+          "--limit",
+          String(BRANCH_PRS_LIMIT),
+          "--json",
+          "url,state,mergedAt,baseRefName,isCrossRepository",
+        ],
         cwd,
       );
-      const pr = (JSON.parse(out) as GhPr[])[0];
-      if (!pr) return null;
-      if (typeof pr.url !== "string" || !pr.url) {
-        throw new Error(`gh pr list gave the URL ${JSON.stringify(pr.url)} for the PR of ${branch}`);
-      }
-      return { ...parsePr(pr, pr.url, "gh pr list"), url: pr.url };
+      return (JSON.parse(out) as GhPr[])
+        .filter((pr) => pr.isCrossRepository !== true)
+        .map((pr) => {
+          if (typeof pr.url !== "string" || !pr.url) {
+            throw new Error(`gh pr list gave the URL ${JSON.stringify(pr.url)} for a PR of ${branch}`);
+          }
+          return { ...parsePr(pr, pr.url, "gh pr list"), url: pr.url };
+        });
     },
 
     async retargetPr({ cwd, url, base }) {
