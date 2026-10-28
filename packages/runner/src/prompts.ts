@@ -11,7 +11,7 @@ const EXTRACTION_LINES = [
   "If record_extraction fails, write the work in your reply.",
 ];
 
-// A chat writes to Linear with the login of the devcontainer, when the person asks (ADR 0011).
+// A chat writes to Linear with LINEAR_TOKEN of the devcontainer, when the person asks (ADR 0011).
 const CHAT_EXTRACTION_LINES = [
   EXTRACTION_LINES[0]!,
   'When a skill says "file an issue", call record_extraction. Create a Linear issue only when the person asks for it.',

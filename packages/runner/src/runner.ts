@@ -156,7 +156,8 @@ const CHAT_DISALLOWED = ["Agent"];
 // A chat loads the setup of a normal Claude Code session (ADR 0011).
 const CHAT_SETTINGS: NonNullable<Options["settingSources"]> = ["user", "project", "local"];
 
-// The notes of a chat run when a login of the devcontainer is missing. Each run gets each note once.
+// The notes of a chat run when the GitHub login of the devcontainer is missing or the linear server of the chat
+// does not work. Each run gets each note at most once.
 export const GH_LOGIN_NOTE =
   "gh and git have no GitHub login in this chat: the runner env has no GH_TOKEN. Set GH_TOKEN in .devcontainer/.env, then rebuild the container.";
 // The linear server of a chat is the server of .mcp.json. It sends LINEAR_TOKEN in a header (ADR 0011).
@@ -183,7 +184,7 @@ export function linearNote(status: string | null): string | null {
   const state = status === null ? "is not in the setup of the chat" : `has the status ${status}`;
   return `The linear MCP server ${state}, so this chat cannot read or write Linear. ${fix}`;
 }
-// Each Linear note: a run gets one Linear note, also when the status changes between turns.
+// Each Linear note: a run gets at most one Linear note, also when the status changes between turns.
 const LINEAR_NOTES = [...LINEAR_FIXES.keys()].map((status) => linearNote(status)!);
 const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {

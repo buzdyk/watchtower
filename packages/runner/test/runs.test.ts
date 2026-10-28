@@ -3228,7 +3228,7 @@ describe("chats", () => {
     expect(notes(fake)).toEqual([]);
   });
 
-  it("posts one Linear note for each run, also when the status of the linear server changes between turns", async () => {
+  it("posts at most one Linear note for each run, also when the status of the linear server changes between turns", async () => {
     const statuses = ["needs-auth", "failed"];
     const script: Script = async function* () {
       yield init("sdk-1", [{ name: "linear", status: statuses.shift()! }]);
@@ -3258,6 +3258,19 @@ describe("chats", () => {
     const { fake, runner } = setup({ queue: [chat()], env, script });
     // Only the runner notes stop a note. The agent replies of the run have the same author.
     fake.watches.messages.mockResolvedValue([message({ id: "m0", author: "agent", runId: "run1", text: "The linear MCP server is up." })]);
+    await runner.claim();
+    await runner.idle();
+    expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }]]);
+  });
+
+  it("posts the Linear note when a message of the person in the run has the text of the note", async () => {
+    const script: Script = async function* () {
+      yield init("sdk-1", [{ name: "linear", status: "failed" }]);
+      yield result();
+    };
+    const { fake, runner } = setup({ queue: [chat()], env, script });
+    // Only a message of the agent author is a note of the runner.
+    fake.watches.messages.mockResolvedValue([message({ id: "m0", author: "user", runId: "run1", text: linearNote("failed")! })]);
     await runner.claim();
     await runner.idle();
     expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }]]);
