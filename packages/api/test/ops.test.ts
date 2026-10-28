@@ -66,7 +66,7 @@ describe("ops", () => {
   });
 
   // Each ops run has its own watch and no issue, so the check of the watch and of the issue does not see B.
-  // The done run ends its watch, so the test opens the watch again, as a watch from before WT-556.
+  // The done run ends its watch, so the test opens the watch again, as a watch that the user opened again.
   it("does not resume a done ops run while another ops run is active", async () => {
     const { call, client, db } = await setup();
     const { run: a } = await client.ops.start({ action: "pull" });
@@ -107,8 +107,8 @@ describe("ops", () => {
     expect((await client.runs.list()).filter((r) => r.kind === "ops")).toEqual([opsRun]);
   });
 
-  // The done run ends its watch, so the test opens the watch again, as a watch from before WT-556: only the ops
-  // check stops the run.
+  // The done run ends its watch, so the test opens the watch again, as a watch that the user opened again: only
+  // the ops check stops the run.
   it("does not give an ops watch another run or an issue, also after the ops run is done", async () => {
     const { call, client, db } = await setup();
     // A synced open issue: only the ops check stops the link.
