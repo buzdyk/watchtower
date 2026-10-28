@@ -145,6 +145,9 @@ describe("toolSummary", () => {
 
     it("reads a subshell in a $(…) with plain parentheses counted", () => {
       expect(bash("echo $( (cd a) <<x\nKEY=v")).toBe("echo $( (cd a)");
+    });
+
+    it("reads a $(( that does not close as )) as a $( with a subshell", () => {
       expect(bash("echo $((cd a) <<x\nKEY=v")).toBe("echo $((cd a)");
     });
   });
