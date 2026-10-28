@@ -9,10 +9,15 @@ const RUNNER_ONLY = ["WATCHTOWER_API_URL", "WORKTREE_RUNNER", "MAKEFLAGS", "MFLA
 // Claude Code keeps its login in ~/.claude, so HOME is enough for it.
 // WATCHTOWER_RUN marks the env of a run: with it, the Makefile starts no runner. A chat runs in the
 // primary checkout of the runner, where the worktree check of the Makefile finds nothing.
+// CLAUDE_CODE_DISABLE_BACKGROUND_TASKS keeps each Agent and Bash call in the foreground. The runner
+// gives a string prompt, so the CLI kills the background tasks when the main turn ends: after about
+// 10 minutes it cancels the tool calls of a background subagent, and the agent reads that as a no.
+const RUN_ENV: Record<string, string> = { WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" };
+
 export function sessionEnv(env: NodeJS.ProcessEnv): Record<string, string> {
-  const out: Record<string, string> = { WATCHTOWER_RUN: "1" };
+  const out: Record<string, string> = { ...RUN_ENV };
   for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined && key !== "WATCHTOWER_RUN" && !SECRETS.includes(key) && !RUNNER_ONLY.includes(key)) out[key] = value;
+    if (value !== undefined && !(key in RUN_ENV) && !SECRETS.includes(key) && !RUNNER_ONLY.includes(key)) out[key] = value;
   }
   return out;
 }
