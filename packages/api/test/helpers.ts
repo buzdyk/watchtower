@@ -1,6 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { afterEach } from "vitest";
+import { afterEach, beforeAll } from "vitest";
 import { createClient, type Client, type Run, type UpsertIssue } from "@watchtower/contract";
 import { createApp } from "../src/app.ts";
 import { migrationsFolder } from "../src/db/index.ts";
@@ -23,6 +23,12 @@ function migrated(): Promise<PGlite> {
   })();
   return template;
 }
+
+// The template build takes about 5 s on CI. It runs here, with its own timeout, and not in the first test of
+// the file.
+beforeAll(async () => {
+  await migrated();
+}, 60_000);
 
 const open: PGlite[] = [];
 afterEach(async () => {
