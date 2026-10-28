@@ -15,9 +15,9 @@ kind.
 
 A watch without an issue gets a scoping run from the runner. The run works in `worktrees.root`, the
 primary checkout of the runner (`WATCHTOWER_REPO`, a clone on `main`). It has only `Read`, `Glob`
-and `Grep`, the `watchtower` tools and the Linear read proxy. It loads no MCP servers of a user or
-project config (`strictMcpConfig`). Claude Code still loads the `CLAUDE.md` files of the
-directories above its cwd. The push gate of
+and `Grep`, the `watchtower` tools and the Linear read proxy. It loads the user, project and local
+settings, and the `CLAUDE.md` files of its cwd and of the directories above it. It loads no MCP
+servers other than the servers of the runner (`strictMcpConfig`). The push gate of
 [ADR 0007](0007-runner-implementation-runs-commit-and-push.md) applies. The scoping runs of
 issues also read `worktrees.root`.
 
@@ -88,9 +88,10 @@ Rejected:
   `.devcontainer/.env` applies after a rebuild of the container.
 - A scoping run of an issue can read changes of a chat that are not committed or not pushed.
 - The runner clone is at `/workspace/repos/watchtower`, in the devcontainer checkout. Claude Code
-  reads up from the cwd, so the `CLAUDE.md`, `AGENTS.md` and `.mcp.json` of `/workspace` load
-  into a chat. The worktrees of the runner are in the clone, so the `CLAUDE.md` of `/workspace`
-  can also load into the other runs. These files are a second copy of the same instructions, at
+  reads up from the cwd, so the `CLAUDE.md` and `AGENTS.md` of `/workspace` load into a chat.
+  The `.mcp.json` of `/workspace` can also load. The worktrees of the runner are in the clone, so
+  the `CLAUDE.md` of `/workspace` and the `AGENTS.md` that it imports also load into the other
+  runs. `strictMcpConfig` keeps the `.mcp.json` of `/workspace` out of them. These files are a second copy of the same instructions, at
   the commit of the devcontainer checkout. That commit can be different from `main` of the
   clone. The fix is to move the runner clone out of `/workspace`, for example to a named Docker
   volume. That change needs a new ADR.
