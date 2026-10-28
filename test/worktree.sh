@@ -558,13 +558,37 @@ out=$(pm NAME=lock-ro 2>&1); rc=$?
 chmod u+w "$tmp/pnpm-store"
 check "the dir of the store is not writable: exit 0, the lock is in the common git dir" \
   '[ $rc -eq 0 ] && grep -q "end lock-ro" "$tmp/install-log" && [ -f "$repo/.git/worktree-install.lock" ] && [ ! -e "$tmp/pnpm-store/worktree-install.lock" ]'
-# A failed install releases the lock: the next install does not wait.
+# A failed install: the next install does not wait.
 mkdir -p "$tmp/failbin"
 printf '#!/bin/sh\n[ "$1" = store ] && echo "%s/pnpm-store/v11" && exit 0\nexit 1\n' "$tmp" >"$tmp/failbin/pnpm"
 chmod +x "$tmp/failbin/pnpm"
 out=$(PATH="$tmp/failbin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=lock-fail 2>&1); rc=$?
 check "a failed install: exit 1" '[ $rc -ne 0 ] && [[ $out == *"pnpm install --frozen-lockfile failed"* ]]'
-check "a failed install releases the lock" 'flock -n "$tmp/pnpm-store/worktree-install.lock" true'
+out=$(pm NAME=lock-after-fail 2>&1); rc=$?
+check "a failed install: the next install does not wait" '[ $rc -eq 0 ] && [[ $out != *"waiting for another pnpm install"* ]]'
+# pnpm does not get the lock fd. A fake pnpm install starts a sleep that stays after pnpm exits,
+# writes the fds of the sleep to a file, and exits 0. The sleep must not hold the lock.
+mkdir -p "$tmp/straybin"
+cat >"$tmp/straybin/pnpm" <<STUB
+#!/bin/sh
+case "\$1" in
+  store) echo "$tmp/pnpm-store/v11" ;;
+  install)
+    sleep 5 >/dev/null 2>&1 </dev/null &
+    echo \$! >"$tmp/stray.pid"
+    ls -l /proc/\$!/fd >"$tmp/stray.fds" 2>&1 ;;
+esac
+STUB
+chmod +x "$tmp/straybin/pnpm"
+out=$(PATH="$tmp/straybin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=lock-stray 2>&1); rc=$?
+stray=$(cat "$tmp/stray.pid" 2>/dev/null)
+check "a process that pnpm leaves running: exit 0, the process does not have the lock fd" \
+  '[ $rc -eq 0 ] && grep -q -- " -> " "$tmp/stray.fds" && ! grep -q worktree-install.lock "$tmp/stray.fds"'
+start=$SECONDS
+out=$(pm NAME=lock-after-stray 2>&1); rc=$?
+check "a process that pnpm leaves running: the next install does not wait" \
+  '[ $rc -eq 0 ] && [[ $out != *"waiting for another pnpm install"* ]] && [ $((SECONDS - start)) -lt 2 ]'
+[ -n "$stray" ] && kill "$stray" 2>/dev/null
 
 # Errors.
 out=$(mw 2>&1); rc=$?
