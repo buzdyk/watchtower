@@ -2,8 +2,6 @@
 # scripts/install-deps: pnpm install --frozen-lockfile in a checkout, one install at a time.
 #
 # Usage: scripts/install-deps [DIR]. DIR: default the top level of the current checkout.
-# `make install` runs it in the checkout of the Makefile. scripts/worktree runs it in a new
-# worktree.
 #   INSTALL_DEPS_NAME  the prefix of the error lines. Default: scripts/install-deps.
 #
 # The install lock: the worktrees of /workspace and of the runner clone repos/watchtower share
