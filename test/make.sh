@@ -246,16 +246,27 @@ check "a git worktree is a worktree" '[ "$(detect "$tmp/repo-wt")" = "[1]" ]'
 git -C "$tmp/repo" worktree add -q "$tmp/repo-broken" 2>/dev/null
 echo "gitdir: $tmp/moved/.git/worktrees/repo-broken" > "$tmp/repo-broken/.git"
 check "a worktree with a broken .git link is a worktree" '[ "$(detect "$tmp/repo-broken")" = "[1]" ]'
+# git gives no common dir for a broken .git link. Then the primary port is 8100, not the port of
+# the .env of the worktree: the primary .env is not .env.
+printf 'WATCHTOWER_API_PORT=%s\n' "$port" > "$tmp/repo-broken/.env"
+out=$(make -s -C "$tmp/repo-broken" -f "$PWD/Makefile" -f - print <<<'print: ; @echo "[$(PRIMARY_ENV_FILE)] $(PRIMARY_PORT) [$(PRIMARY_RUNNER_PORT)]"')
+check "a worktree with a broken .git link has no primary .env and the primary port 8100" '[ "$out" = "[] 8100 []" ]'
+# The primary .env is next to the common git dir: the .env of the temp repo, for its worktree.
+out=$(make -s -C "$tmp/repo-wt" -f "$PWD/Makefile" -f - print <<<'print: ; @echo "$(PRIMARY_ENV_FILE)"')
+check "the primary .env of a git worktree is the .env of its repo" '[ "$out" = "$(cd "$tmp/repo" && pwd -P)/.env" ]'
 # A submodule or a --separate-git-dir clone also has a .git file. It is not a worktree.
 git init -q --separate-git-dir "$tmp/sep.git" "$tmp/sep"
 check "a checkout with a .git file to a separate git dir is not a worktree" '[ "$(detect "$tmp/sep")" = "[]" ]'
 
 # In a worktree, the URL comes from the port of the worktree .env, never from the shell.
 # The .env port is the port of the fake API, and the shell has the URL of a primary api.
-# WPORT= gives the worktree a .env without WATCHTOWER_API_PORT.
+# WPORT= gives the worktree a .env without WATCHTOWER_API_PORT, WPORT=<port> a .env with that port.
+# The .env of the primary checkout is $tmp/primary-env, with the port 8100 unless PPORT is set.
 w() {
-  if [ -n "${WPORT-$port}" ]; then printf 'WATCHTOWER_API_PORT=%s\n' "$port" > "$tmp/wt-env"; else : > "$tmp/wt-env"; fi
+  if [ -n "${WPORT-$port}" ]; then printf 'WATCHTOWER_API_PORT=%s\n' "${WPORT-$port}" > "$tmp/wt-env"; else : > "$tmp/wt-env"; fi
+  printf 'WATCHTOWER_API_PORT=%s\n' "${PPORT:-8100}" > "$tmp/primary-env"
   WATCHTOWER_API_URL=http://localhost:8100 make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" ENV_FILE="$tmp/wt-env" \
+    PRIMARY_ENV_FILE="${PRIMARY_ENV:-$tmp/primary-env}" \
     WORKTREE=1 DOCKER="sh test/stub-docker.sh $tmp/docker" COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh $tmp" STOP_TIMEOUT=1 "$@"
 }
 out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE=1 print <<<'print: ; @echo $$WATCHTOWER_API_URL')
@@ -295,6 +306,49 @@ check "runner in a worktree without a port starts no runner" '[ ! -e "$tmp/runne
 : > "$tmp/calls"
 out=$(WPORT= w up WORKTREE_RUNNER=1 2>&1); rc=$?
 check "up WORKTREE_RUNNER=1 in a worktree without a port runs compose, starts no runner" '[ $rc -ne 0 ] && [ "$(cat "$tmp/calls")" = "compose without runner" ] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [[ $out == *"has no WATCHTOWER_API_PORT"* ]]'
+
+# A worktree runner never uses the port of the primary api: the port of the primary .env, else 8100.
+# refused <name> <message>: the last make failed with the message and started no runner.
+refused() {
+  msg=$2
+  check "$1" '[ $rc -ne 0 ] && [[ $out == *"$msg"* ]] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [ ! -s "$tmp/runner.log" ]'
+}
+primary="port 8100 is the port of the primary api"
+: > "$tmp/runner.log"
+out=$(WPORT=8100 w runner 2>&1); rc=$?
+refused "runner in a worktree with the port of the primary api fails, names the port and starts no runner" "$primary"
+out=$(PPORT=$port w runner 2>&1); rc=$?
+refused "runner in a worktree with the port of the primary .env fails, names the port and starts no runner" "port $port is the port of the primary api"
+out=$(w runner WATCHTOWER_API_PORT=8100 2>&1); rc=$?
+refused "runner in a worktree with the primary port on the command line fails and starts no runner" "$primary"
+# A URL with userinfo or an IPv6 host on the command line: the port is after the last : of the host.
+out=$(w runner WATCHTOWER_API_URL=http://u:p@localhost:8100 2>&1); rc=$?
+refused "runner in a worktree with the primary port in a URL with userinfo fails and starts no runner" "$primary"
+out=$(w runner 'WATCHTOWER_API_URL=http://[::1]:8100' 2>&1); rc=$?
+refused "runner in a worktree with the primary port in an IPv6 URL fails and starts no runner" "$primary"
+out=$(w runner WATCHTOWER_API_PORT= 2>&1); rc=$?
+refused "runner in a worktree with an empty port on the command line fails and says why" "has no WATCHTOWER_API_PORT"
+# A port with leading zeros is the same port: http://localhost:08100 connects to 8100.
+out=$(WPORT=08100 w runner 2>&1); rc=$?
+refused "runner in a worktree with the primary port and leading zeros fails and starts no runner" "$primary"
+out=$(WPORT=8200 PPORT=08200 w runner 2>&1); rc=$?
+refused "runner in a worktree with the port of a primary .env with leading zeros fails" "port 8200 is the port of the primary api"
+out=$(PRIMARY_ENV="$tmp/no-such-env" WPORT=8100 w runner 2>&1); rc=$?
+refused "runner in a worktree with port 8100 and no primary .env fails and starts no runner" "$primary"
+out=$(WPORT=8100 w runner PRIMARY_ENV_FILE= 2>&1); rc=$?
+refused "runner in a worktree with port 8100 and no primary .env file name fails and says the default port" "(no primary .env: the default port 8100)"
+printf 'WATCHTOWER_API_PORT=%%\n' > "$tmp/pct-env"
+printf 'WATCHTOWER_API_PORT=%s\n' "$port" > "$tmp/pct-wt-env"
+out=$(make -s -f Makefile -f - WORKTREE=1 ENV_FILE="$tmp/pct-wt-env" PRIMARY_ENV_FILE="$tmp/pct-env" print <<<'print: ; @echo "$(PRIMARY_PORT) [$(PRIMARY_RUNNER_PORT)]"')
+check "a primary .env port that is not all digits gives the primary port 8100" '[ "$out" = "8100 []" ]'
+: > "$tmp/calls"
+out=$(WPORT=8100 w up WORKTREE_RUNNER=1 2>&1); rc=$?
+refused "up WORKTREE_RUNNER=1 in a worktree with the port of the primary api starts no runner" "$primary"
+check "up WORKTREE_RUNNER=1 in a worktree with the port of the primary api runs compose" '[ "$(cat "$tmp/calls")" = "compose without runner" ]'
+out=$(PPORT=$((port + 1)) w runner 2>&1); rc=$?
+logged "^stub runner "
+check "runner in a worktree with a port that is not the primary port starts a runner" '[ $rc -eq 0 ] && alive "$(cat "$tmp/runner.pid")" && grep -q "api http://localhost:$port$" "$tmp/runner.log"'
+m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
 
 # A run of the runner has WATCHTOWER_RUN in its env. A chat runs in the primary checkout of the
 # runner, which is not a worktree: with the marker, no runner starts there.
