@@ -125,14 +125,6 @@ export function prNumber(url: string): number {
   return Number(found);
 }
 
-// True when the two URLs name the same PR. The branch is in one repo, so the number names its PR: a rename
-// or a move of the repo changes the URL that gh gives, not the number.
-// A URL with no PR number names no PR but itself.
-export function samePr(a: string, b: string): boolean {
-  const number = (url: string) => /\/pull\/(\d+)/.exec(url)?.[1];
-  return a === b || (number(a) !== undefined && number(a) === number(b));
-}
-
 // Adds the run prompt (message) after the issue prompt, as the first user message.
 export function withUserMessage(prompt: string, message: string): string {
   if (!message.trim()) return prompt;
@@ -216,7 +208,7 @@ function implementationPrompt(issue: LinearIssue): string {
     "2. Call ask_question only when a decision stops you: it changes what you build, and the spec, the code and the conventions do not settle it. For other choices, take the conventional option and go on.",
     `   ${RECORD_BAR}`,
     "   If the spec does not cover the work at all, call hand_back. Say what is missing.",
-    "3. `make worktree` installed the dependencies when it created this worktree. If they are missing, run `pnpm install --frozen-lockfile` in the worktree root.",
+    "3. `make worktree` installed the dependencies when it created this worktree. If they are missing, run `make install` in the worktree root.",
     "4. Make the change. Add tests for it. Do not build work outside the spec: call record_extraction for each piece of it.",
     "5. Run the tests. Fix what fails.",
     "6. Commit on the current branch with a clear message. Do not push. Do not change the branch.",

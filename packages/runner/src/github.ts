@@ -26,7 +26,11 @@ export type GitHubPort = {
   setPrBody: (input: { cwd: string; url: string; body: string }) => Promise<void>;
   // Marks a draft PR ready for review.
   markPrReady: (input: { cwd: string; url: string }) => Promise<void>;
+  // The state of the PR, and when it merged. mergedAt is null while the PR is not merged.
+  prState: (input: { cwd: string; url: string }) => Promise<PrState>;
 };
+
+export type PrState = { state: "OPEN" | "CLOSED"; mergedAt: null } | { state: "MERGED"; mergedAt: string };
 
 const execFileAsync: ExecFn = promisify(execFile);
 // A fetch stops after this time.
@@ -137,6 +141,21 @@ export function createGitHub({
 
     async markPrReady({ cwd, url }) {
       await run("gh", ["pr", "ready", url], cwd);
+    },
+
+    async prState({ cwd, url }) {
+      const out = await run("gh", ["pr", "view", url, "--json", "state,mergedAt"], cwd);
+      const pr = JSON.parse(out) as { state?: unknown; mergedAt?: unknown };
+      if (pr.state !== "OPEN" && pr.state !== "CLOSED" && pr.state !== "MERGED") {
+        throw new Error(`gh pr view gave the state ${JSON.stringify(pr.state)} for ${url}`);
+      }
+      // gh gives null for a PR that did not merge.
+      if (pr.state !== "MERGED") return { state: pr.state, mergedAt: null };
+      // The merge time goes into the API for good, so a merged PR with no time is an error, as an unknown state is.
+      if (typeof pr.mergedAt !== "string" || !pr.mergedAt) {
+        throw new Error(`gh pr view gave the merge time ${JSON.stringify(pr.mergedAt)} for the merged PR ${url}`);
+      }
+      return { state: pr.state, mergedAt: pr.mergedAt };
     },
 
     async openDraftPr({ cwd, branch, base, title, body }) {

@@ -161,7 +161,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       list: (params: { issue?: string } = {}) => call("GET", `/watches${query(params)}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
       // The user ends the watch. 409 while a run of the watch is queued, running, waiting or interrupted, a
-      // question of one of its runs is open, a message waits for the agent, or an extraction is unfiled.
+      // question of one of its runs is open, a message waits for the agent, an answer waits for its run, or an
+      // extraction is unfiled.
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
       // The user opens a done watch again. An open watch stays as it is. 409 when another watch on the issue
       // is not done.
@@ -170,9 +171,14 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // issue store has no row for the key. 409 when the watch is done or has another issue, or when the
       // issue is closed or has a watch that is not done or an active run.
       link: (watchId: string, input: s.LinkWatch) => call("POST", `/watches/${id(watchId)}/issue`, s.Watch, input),
-      // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt. The same URL again keeps
-      // prOpenedAt.
+      // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt. A new PR also sets
+      // prMergedAt and mergeDoneAt back to null. A new URL of the same PR, and the same URL again, keep them.
       setPr: (watchId: string, input: s.SetWatchPr) => call("POST", `/watches/${id(watchId)}/pr`, s.Watch, input),
+      // The runner saw the merge of the PR at prUrl. Sets prMergedAt, and marks the watch done after the
+      // checks of Mark done. blocked: the check that failed. The merge marks a watch done only once. When
+      // prUrl is not the PR of the watch, the call writes nothing.
+      merged: (watchId: string, input: s.MergedWatch) =>
+        call("POST", `/watches/${id(watchId)}/merged`, s.MergedWatchResult, input),
       // A new run in the watch. 409 when the watch is done or has an active run, and for an implementation
       // run when the watch has no issue or its issue is not in Todo: it has not passed scoping.
       startRun: (watchId: string, input: s.StartWatchRun) =>

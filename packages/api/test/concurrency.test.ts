@@ -85,9 +85,13 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
     await one.$client.query(`TRUNCATE ${rows.map((r) => `"${r.tablename}"`).join(", ")} CASCADE`);
   });
 
-  // A watch without an issue whose first run is done: it takes a new run.
+  // A watch on an issue whose first run is done: it takes a new run. A watch without an issue is a chat, and a
+  // chat takes only chat runs, so the watch has an issue. An issue has one watch that is not done at most, so
+  // each watch gets an issue of its own: nextIssue gives a new key at each call.
+  let issues = 0;
+  const nextIssue = () => `WT-${++issues}`;
   async function idleWatch(app: App): Promise<string> {
-    const { body } = await call(app, "POST", "/watches", { prompt: "Look into the logs" });
+    const { body } = await call(app, "POST", "/watches", { issue: nextIssue(), prompt: "Look into the logs" });
     expect((await call(app, "PATCH", `/runs/${body.run.id}`, { status: "done" })).status).toBe(200);
     return body.watch.id;
   }
@@ -141,10 +145,33 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
       it("gives one queued run to one of two claims at the same time, and 204 to the other", async () => {
         const [first, second] = pair();
         for (let i = 0; i < 10; i++) {
-          const { body } = await call(first, "POST", "/watches", { prompt: `Look into the logs ${i}` });
+          const { body } = await call(first, "POST", "/watches", { issue: nextIssue(), prompt: `Look into the logs ${i}` });
           const results = await Promise.all([first, second].map((app) => call(app, "POST", "/runs/claim")));
           expect(results.map((r) => r.status).sort()).toEqual([200, 204]);
           expect(results.find((r) => r.status === 200)!.body).toMatchObject({ id: body.run.id, status: "running" });
+        }
+      });
+
+      // The upsert and the read of the holder run in one write. A read of the holder outside the write lets
+      // both takes see no holder, and both get 200.
+      it("gives the lease to one of two runners that take it at the same time, and 409 with that lease to the other", async () => {
+        const [first, second] = pair();
+        const runners = [
+          { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 },
+          { runner: "5d1f7c7e-8b0e-4f6e-b3a4-2d8f6a9c4b02", pid: 202 },
+        ];
+        for (let i = 0; i < 10; i++) {
+          const results = await Promise.all([first, second].map((app, j) => call(app, "PUT", "/runner/lease", runners[j])));
+          expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+          const taken = results.find((r) => r.status === 200)!.body;
+          // The lease of the 200 is the lease of the runner that got the 200.
+          expect(taken).toMatchObject(runners[results.findIndex((r) => r.status === 200)]!);
+          expect(results.find((r) => r.status === 409)!.body).toEqual(taken);
+          // The holder releases the lease, so the next round starts with no lease. DELETE gives 204 also when it
+          // clears nothing, so the row shows that the release cleared the lease.
+          expect((await call(first, "DELETE", "/runner/lease", { runner: taken.runner })).status).toBe(204);
+          const { rows } = await one.$client.query("SELECT lease_runner, lease_pid, lease_expires_at FROM runner_report");
+          expect(rows).toEqual([{ lease_runner: null, lease_pid: null, lease_expires_at: null }]);
         }
       });
 
