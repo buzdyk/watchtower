@@ -18,6 +18,7 @@ import {
   RunKind,
   RUN_IS_RUNNING,
   SCOPED_STATUS,
+  samePr,
   UnreadableBodyError,
   UnreadableRunError,
   type Wakeup,
@@ -44,7 +45,6 @@ import {
   mergePrompt,
   prNumber,
   resumePrompt,
-  samePr,
   systemAppend,
   withIssueLine,
   withUserMessage,
@@ -103,7 +103,8 @@ export type RunnerDeps = {
   // The wait after a claim stops on a run with no readable ID, before the runner claims again. Each stop in
   // a row doubles the wait, up to CLAIM_RETRY_MAX_MS.
   claimRetryMs?: number;
-  // The least time between two checks for open PRs that are behind origin/<prBase>.
+  // The least time between two checks for open PRs that are behind origin/<prBase>, and between two checks
+  // for merged PRs.
   mergeMs?: number;
   // The most merge runs that are active at a time, so that a busy base does not fill maxRuns. The
   // runner queues no merge run while this many are active. 0: the runner queues no merge run.
@@ -350,6 +351,12 @@ export function createRunner({
   // The same commits of each issue whose merge had no conflicts at the last check, with mergeMain conflicts.
   // The API and git merge-tree get no new call until one of the two commits moves.
   const noConflicts = new Map<string, string>();
+  // The check of the merged PRs that runs, and when the last one started.
+  let endingMerged: Promise<void> | undefined;
+  let lastMergedCheckAt = -Infinity;
+  // The last line of the check of merged PRs for each watch: a blocked Mark done or an error. The same line
+  // logs once.
+  const mergedLines = new Map<string, string>();
   // The fetches of the runner and the updates and checks of the checkout run one at a time, in one queue: the
   // worktrees share the refs of the repo, and two fetches at a time can fail on a ref lock.
   let fetching: Promise<unknown> = Promise.resolve();
@@ -1580,6 +1587,54 @@ export function createRunner({
     }
   }
 
+  // Checks the PRs of the open watches for a merge in the background, at most once each mergeMs, and ends the
+  // watch of a merged PR (WT-457). mergeMain does not turn it off. At most one check at a time.
+  function checkMergedPrs(): Promise<void> {
+    if (mergeStopped || endingMerged || now() - lastMergedCheckAt < mergeMs) return Promise.resolve();
+    lastMergedCheckAt = now();
+    endingMerged = endMergedWatches()
+      .catch((err) => log(`merged check: ${err}`))
+      .finally(() => (endingMerged = undefined));
+    return endingMerged;
+  }
+
+  // Each open watch with a PR, also a watch without an issue. The merge marks a watch done once: a watch with
+  // mergeDoneAt that the user reopened stays open. A failure for one watch logs, and the next check tries again.
+  async function endMergedWatches(): Promise<void> {
+    const watches = await client.inProgress.list();
+    const ids = new Set(watches.map((w) => w.id));
+    for (const id of mergedLines.keys()) if (!ids.has(id)) mergedLines.delete(id);
+    for (const w of watches) {
+      if (mergeStopped) return;
+      if (!w.prUrl || w.mergeDoneAt) continue;
+      const name = w.issue ?? `watch ${w.id}`;
+      let line: string | null;
+      try {
+        line = await endMergedWatch(w, w.prUrl, name);
+      } catch (err) {
+        line = `merged check ${name}: ${err}`;
+      }
+      if (line && mergedLines.get(w.id) !== line) log(line);
+      if (line) mergedLines.set(w.id, line);
+      else mergedLines.delete(w.id);
+    }
+  }
+
+  // The line to log when the watch stays open after the merge of its PR, else null. A watch whose merge the
+  // API stored (prMergedAt) gets no new question to GitHub: only the checks of Mark done can still fail.
+  async function endMergedWatch(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
+    let mergedAt = w.prMergedAt;
+    if (!mergedAt) {
+      const pr = await github.prState({ cwd: worktrees.root, url: prUrl });
+      if (pr.state !== "MERGED") return null;
+      mergedAt = pr.mergedAt;
+    }
+    const { watch, blocked } = await client.watches.merged(w.id, { prUrl, mergedAt });
+    if (blocked) return `merged check ${name}: ${prUrl} merged, but the watch stays open: ${blocked}`;
+    if (watch.mergeDoneAt) log(`merged check ${name}: ${prUrl} merged, so the watch is done`);
+    return null;
+  }
+
   // True after the first take of the lease. A 409 after it means that another runner took the lease.
   let leaseHeld = false;
   // The ID of the holder of the last wait that the runner logged, and the last error of a take. Each logs once.
@@ -1658,6 +1713,7 @@ export function createRunner({
         hintSightings();
         void updateCheckout();
         void queueMerges();
+        void checkMergedPrs();
         await poll().catch((err) => log(`poll: ${err}`));
         // A poll can take longer than the lease. Then another runner can hold the lease, and this runner
         // does not claim. The next tick renews the lease or stops this runner.
@@ -1691,11 +1747,11 @@ export function createRunner({
     hintStop.abort();
     diskStopped = true;
     disk?.stop?.();
-    await Promise.all([idle(), syncing, hinting, updating, checking, queueing, diskChecking]);
+    await Promise.all([idle(), syncing, hinting, updating, checking, queueing, endingMerged, diskChecking]);
     await Promise.all([reporting, diskReporting]);
   }
 
-  return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges };
+  return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges, checkMergedPrs };
 }
 
 // Serves until the signal or a lost lease, then stops the runner. After a clean stop it releases the lease.
