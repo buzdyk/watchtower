@@ -450,6 +450,18 @@ describe("createCheckout", () => {
       });
       expect(exec.mock.calls.some(([file]) => file === "docker")).toBe(true);
     });
+
+    it("gives the reason of the check and the error of the fetch, not the error of docker compose ls, when the fetch fails and docker compose ls fails", async () => {
+      const stacks = Object.assign(new Error("exit 1"), { stderr: "Cannot connect to the Docker daemon" });
+      const { checkout, exec } = setup({ fetch, stacks });
+      expect(await checkout.check(TURN)).toEqual({
+        status: "skipped",
+        reason: `${TURN}; git fetch failed: fatal: unable to access`,
+        commit: OLD,
+        behind: null,
+      });
+      expect(exec.mock.calls.some(([file]) => file === "docker")).toBe(true);
+    });
   });
 
   it("counts against the origin of now in a real repo, also when it skips a checkout with changes", async () => {
