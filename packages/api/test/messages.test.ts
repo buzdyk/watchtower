@@ -25,7 +25,9 @@ async function watchWithRun(
 ) {
   const { watch, run } = await client.watches.create({ issue, kind: "implementation" });
   await start(client, run.id);
-  return { watch, run: await client.runs.update(run.id, state) };
+  // The run is running already: a second change to running is a 409.
+  const { status, ...rest } = state;
+  return { watch, run: await client.runs.update(run.id, status === "running" ? rest : state) };
 }
 
 describe("watch messages", () => {

@@ -1,4 +1,9 @@
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
+import { ClientProvider } from "../client.tsx";
+import { issue } from "../test/fixtures.ts";
+import { fakeClient } from "../test/render.tsx";
 import { IssueHeader } from "./IssueHeader.tsx";
 
 // IssueHeader shows the PR icon link only on the title line, so the type rejects prUrl without
@@ -15,5 +20,40 @@ describe("IssueHeader props", () => {
       </>
     );
     expect(typeof usages).toBe("function");
+  });
+});
+
+// underTitle shows directly after the heading, or after the title line with titleLine. The Linear status
+// and the children show after it.
+describe("IssueHeader underTitle", () => {
+  it.each([
+    ["with titleLine", true],
+    ["without titleLine", false],
+  ] as const)("shows underTitle %s directly after the heading, before the Linear status", async (_, titleLine) => {
+    const client = fakeClient({ getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages", status: "In Progress" }) });
+    render(
+      <ClientProvider client={client}>
+        <MemoryRouter>
+          {titleLine ? (
+            <IssueHeader issue="WT-12" titleLine prUrl={null} underTitle={<p>Under the title</p>}>
+              <p>The children</p>
+            </IssueHeader>
+          ) : (
+            <IssueHeader issue="WT-12" underTitle={<p>Under the title</p>}>
+              <p>The children</p>
+            </IssueHeader>
+          )}
+        </MemoryRouter>
+      </ClientProvider>,
+    );
+    const heading = await screen.findByRole("heading", { level: 1, name: /Store the agent messages$/ });
+    const status = await screen.findByText((_, el) => el?.tagName === "P" && /^Linear status /.test(el.textContent ?? ""));
+    const under = screen.getByText("Under the title");
+    // With titleLine, the heading is the first element of the title line.
+    const line = titleLine ? heading.parentElement! : heading;
+    if (titleLine) expect(line.firstElementChild).toBe(heading);
+    expect(line.nextElementSibling).toBe(under);
+    expect(under.nextElementSibling).toBe(status);
+    expect(under.compareDocumentPosition(screen.getByText("The children")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
