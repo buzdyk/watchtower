@@ -334,7 +334,7 @@ export function fakeClient() {
       create: vi.fn(async () => question({ status: "open", answer: null })),
       record: vi.fn(async () => question({ id: "d1", answer: { ...question().answer!, answeredBy: "agent" } })),
       list: vi.fn(async (_params?: { status?: string; issue?: string; runId?: string }): Promise<Question[]> => []),
-      get: vi.fn(async () => question()),
+      get: vi.fn(async (_id: string) => question()),
       update: vi.fn(async (id: string, input: { adr: string | null }) => question({ id, adr: input.adr })),
     },
     reviews: {
