@@ -76,6 +76,30 @@ describe("sseChanges", () => {
     await running;
   });
 
+  it("waits retryMs again after a drop that follows a ready, also after failures before it", async () => {
+    const first = streamResponse();
+    const second = streamResponse();
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response("", { status: 502 }))
+      .mockResolvedValueOnce(new Response("", { status: 502 }))
+      .mockResolvedValueOnce(first.res)
+      .mockResolvedValueOnce(second.res);
+    const { events, logs, stop, running } = start(fetch);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    first.write("event: ready\ndata: {}\n\n");
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    first.end();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+    expect(logs).toEqual([
+      "events: GET /events: HTTP 502. Connecting again in 10 ms.",
+      "events: GET /events: HTTP 502. Connecting again in 20 ms.",
+      "events: the stream ended. Connecting again in 10 ms.",
+    ]);
+    stop.abort();
+    await running;
+  });
+
   it("connects again when the stream sends nothing, not even a ping, for idleMs", async () => {
     const first = streamResponse();
     const second = streamResponse();
