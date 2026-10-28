@@ -49,7 +49,7 @@ type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null; f
 // The messages of one subagent, newest first.
 type SubagentGroup = { kind: "subagent"; subagent: MessageSubagent; messages: Message[] };
 
-// One watch in tabs. Chat: the prompts of its runs, the messages of the user and of the agent,
+// One watch in tabs. Messages: the prompts of its runs, the messages of the user and of the agent,
 // its questions and the issue lists of the agent, newest first, below the message box. A done watch has no message box. Extractions: the work
 // without a ticket that its agents recorded. Activity: the tool calls and the subagents of its runs, newest
 // first. Draft: the spec drafts of the epic of its issue;
@@ -133,7 +133,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   };
   const unfiled = extractions.data ? unfiledCount(extractions.data) : 0;
   const tabs: { key: Tab; label: ReactNode }[] = [
-    { key: "chat", label: "Chat" },
+    { key: "chat", label: "Messages" },
     { key: "runs", label: "Runs" },
     {
       key: "extractions",
@@ -181,7 +181,7 @@ function WatchChat({ watchId }: { watchId: string }) {
     setTab(next);
     document.getElementById(`${id}-${next}-tab`)?.focus();
   };
-  // The Chat panel shows before the focus moves, because a hidden element cannot take the focus.
+  // The Messages panel shows before the focus moves, because a hidden element cannot take the focus.
   const showQuestion = (questionId: string) => {
     flushSync(() => setTab("chat"));
     document.getElementById(`${id}-question-${questionId}`)?.focus();
@@ -1065,7 +1065,7 @@ type ChatLogProps = {
 
 function ChatLog({ idPrefix, watchId, entries, facts, focusId, onAnswered, onGone, onStarted, onLink }: ChatLogProps) {
   return (
-    <div role="log" aria-label="Chat">
+    <div role="log" aria-label="Messages">
       {entries.length === 0 ? (
         <p className="state">No messages yet.</p>
       ) : (
