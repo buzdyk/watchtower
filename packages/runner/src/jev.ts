@@ -5,7 +5,7 @@ import routing from "./jev-routing.json" with { type: "json" };
 import { masked } from "./session-env.ts";
 
 // Jev (TypeSafe) is a judgment model: it gets a state and typed questions, and it gives
-// probabilities. The routing schema is a copy of schemas/v3/routing.json of the WT-22 spike.
+// probabilities. The routing schema is a copy of schemas/v3/routing.json of the routing spike (WT-22).
 
 export const JEV_URL = "https://api.typesafe.ai/v1/systemone";
 export const JEV_MODEL = "jev-latest";

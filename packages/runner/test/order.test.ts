@@ -18,8 +18,8 @@ import {
   type Script,
 } from "./fakes.ts";
 
-// The cases of the Contract table of WT-120. WT-12 is the issue of the run. A blocker has a branch when its last
-// dev run has one and origin has that branch.
+// The cases of the Contract table in the spec of the dev run order (WT-120). WT-12 is the issue of the run.
+// A blocker has a branch when its last dev run has one and origin has that branch.
 
 const done: Script = async function* ({ tools, call }) {
   yield init("sdk-1");
@@ -145,7 +145,7 @@ describe("lastDevBranch", () => {
 });
 
 describe("the order of a dev run", () => {
-  it("no open blocker: the worktree starts off origin/main, as now", async () => {
+  it("no open blocker: the worktree starts off origin/main", async () => {
     const { runner, worktrees, github } = setup();
     await claimOnce(runner);
     expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
@@ -415,7 +415,8 @@ describe("the order of a dev run", () => {
     const failed = Object.assign(run({ kind: "implementation" }), ...fake.runs.update.mock.calls.map(([, input]) => input)) as Run;
     expect(failed).toMatchObject({ status: "failed", branch: "greg/wt-12-store-the-runs", base: "greg/wt-7-work", worktree: null });
 
-    // The blocker WT-7 is Done, and origin still has its branch. The branch of WT-12 is off greg/wt-7-work, so its PR goes there.
+    // The blocker WT-7 is Done, and origin still has its branch. The branch of WT-12 is off greg/wt-7-work, so its
+    // PR goes there.
     const again = setup({
       blockers: [blocker("WT-7", "Done")],
       branches: ["WT-7"],

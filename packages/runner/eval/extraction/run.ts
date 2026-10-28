@@ -4,7 +4,8 @@
 //   pnpm --filter @watchtower/runner eval:extraction run      asks Jev about planted.jsonl and out/stored.jsonl
 //
 // export reads WATCHTOWER_API_URL and WATCHTOWER_TOKEN, as the runner does. run reads JEV_API_TOKEN. run writes
-// out/results.jsonl, prints the result of the decision rule (judge in cases.ts), and exits with 1 when an answer is unsafe.
+// out/results.jsonl, prints the result of the decision rule (judge in cases.ts), and exits with 1 when an answer
+// is unsafe.
 // The stored cases hold the text of the store, so out/ is not in git.
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
