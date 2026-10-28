@@ -491,6 +491,59 @@ describe("setStatus", () => {
   });
 });
 
+describe("getIssue", () => {
+  const at = "2026-10-01T00:00:00.000Z";
+  // The SDK reads the issue, then its state and its team. The SDK model of an issue reads reactions and
+  // sharedAccess.
+  function stubIssue(over: Record<string, unknown>) {
+    const issue = {
+      id: "uuid-wt-7",
+      identifier: "WT-7",
+      title: "Ship it",
+      description: null,
+      branchName: "b",
+      createdAt: at,
+      updatedAt: at,
+      state: { id: "state-todo" },
+      team: { id: "team-wt" },
+      reactions: [],
+      sharedAccess: { sharedWithUsers: [] },
+      ...over,
+    };
+    const answer = (query: string) =>
+      /workflowState\(/.test(query)
+        ? { data: { workflowState: { id: "state-todo", name: "Todo", createdAt: at, updatedAt: at } } }
+        : /team\(/.test(query)
+          ? { data: { team: { id: "team-wt", key: "WT", createdAt: at, updatedAt: at } } }
+          : { data: { issue } };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const body = answer(JSON.parse(init.body as string).query);
+        return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+      }),
+    );
+  }
+
+  it.each([
+    ["an issue that is not archived", { archivedAt: null, trashed: null }, false],
+    ["an archived issue", { archivedAt: "2026-10-08T00:00:00.000Z", trashed: null }, true],
+    ["a trashed issue", { archivedAt: null, trashed: true }, true],
+  ])("getIssue marks an archived or trashed issue as archived: %s", async (_name, over, archived) => {
+    stubIssue(over);
+    expect(await createLinear("lin_api_test").getIssue("WT-7")).toEqual({
+      key: "WT-7",
+      title: "Ship it",
+      description: "",
+      status: "Todo",
+      team: "WT",
+      branch: "b",
+      updatedAt: at,
+      archived,
+    });
+  });
+});
+
 describe("children", () => {
   it("gets the sub-issues of the issue in one request", async () => {
     const child = {
@@ -530,7 +583,8 @@ describe("children", () => {
 
   it.each([
     ["an archived", { archivedAt: "2026-10-08T00:00:00Z", trashed: null }],
-    ["a trashed", { archivedAt: "2026-10-08T00:00:00Z", trashed: true }],
+    // Linear archives a deleted issue, but the check of trashed does not need archivedAt.
+    ["a trashed", { archivedAt: null, trashed: true }],
   ])("marks %s sub-issue as archived", async (_name, over) => {
     const child = { identifier: "WT-6", title: "Store it", description: "", updatedAt: "2026-10-07T00:00:00Z", branchName: "b", state: null, team: null, ...over };
     stubFetch({ data: { issue: { children: { nodes: [child], pageInfo: { hasNextPage: false } } } } });

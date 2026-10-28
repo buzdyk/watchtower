@@ -273,7 +273,8 @@ type ChildrenData = {
         description: string | null;
         updatedAt: string;
         archivedAt: string | null;
-        // Linear archives a deleted issue and sets trashed.
+        // Linear archives a deleted issue and sets trashed. The check reads trashed too, so it does not
+        // depend on archivedAt.
         trashed: boolean | null;
         branchName: string;
         state: { name: string } | null;
