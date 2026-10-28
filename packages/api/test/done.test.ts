@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { watches } from "../src/db/schema.ts";
-import { agentRun, issueInput, questionInput, setup } from "./helpers.ts";
+import { randomUUID } from "node:crypto";
+import { runs, watches } from "../src/db/schema.ts";
+import { agentRun, answerInput, findingInput, issueInput, questionInput, reviewInput, setup } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -115,6 +116,26 @@ describe("mark done with an answer that waits", () => {
       body: { error: "an answer waits for its run" },
     });
     expect((await client.watches.get(run.watchId)).doneAt).toBeNull();
+  });
+
+  it("returns 409 while a review-answered wakeup of a run of the watch has no ack", async () => {
+    const { client, db } = await setup();
+    const author = await client.runs.update((await agentRun(client, "WT-1")).id, { status: "done" });
+    // No route starts a review run yet, so the test writes it to the store.
+    const at = new Date().toISOString();
+    const [reviewer] = await db
+      .insert(runs)
+      .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "review", status: "running", createdAt: at, updatedAt: at })
+      .returning({ id: runs.id });
+    const review = await client.reviews.create(reviewInput(reviewer!.id));
+    const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
+    await client.findings.answer(finding.id, { ...answerInput(author.id), triage: "answer" });
+    await client.runs.update(reviewer!.id, { status: "done" });
+    expect(await errorOf(client.watches.done(author.watchId))).toMatchObject({
+      status: 409,
+      body: { error: "an answer waits for its run" },
+    });
+    expect((await client.watches.get(author.watchId)).doneAt).toBeNull();
   });
 
   it("sets doneAt once every answer wakeup has an ack, and an answer in another watch does not block", async () => {
