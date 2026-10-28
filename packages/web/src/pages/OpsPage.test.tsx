@@ -68,6 +68,43 @@ describe("ops page", () => {
     for (const button of await buttons()) expect(button).toBeDisabled();
   });
 
+  it("disables all buttons when the report grows old, also when no load ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const state = ops({ supervisor: { pid: 42, reportedAt: ago(100_000) } });
+    let load = async () => state;
+    renderApp(fakeClient({ ops: () => load() }), "/ops");
+    for (const button of await buttons()) expect(button).toBeEnabled();
+    load = () => new Promise(() => {});
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    for (const button of await buttons()) expect(button).toBeDisabled();
+    expect(within(page()).getByText(/Supervisor not running/)).toHaveTextContent("Supervisor not running: run make supervisor.");
+  });
+
+  it.each(["queued", "running", "waiting", "interrupted"] as const)("disables all buttons while an op is %s", async (status) => {
+    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status }), up: null } }) }), "/ops");
+    for (const button of await buttons()) expect(button).toBeDisabled();
+  });
+
+  it.each(["done", "failed"] as const)("enables all buttons when the last op is %s", async (status) => {
+    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status }), up: null } }) }), "/ops");
+    for (const button of await buttons()) expect(button).toBeEnabled();
+  });
+
+  it("disables the button of the follow-up when the supervisor has no report", async () => {
+    renderApp(fakeClient({ ops: async () => ops({ supervisor: null, last: { runner: null, pull: op({ opsFollowUp: "up" }), up: null } }) }), "/ops");
+    await buttons();
+    expect(within(card("Pull main")).getByRole("button", { name: "Follow-up: Docker up" })).toBeDisabled();
+  });
+
+  it("loads again on a change of the runs, and enables the buttons when the op ends", async () => {
+    let state = ops({ last: { runner: null, pull: op({ status: "running" }), up: null } });
+    renderApp(fakeClient({ ops: async () => state }), "/ops");
+    for (const button of await buttons()) expect(button).toBeDisabled();
+    state = ops({ last: { runner: null, pull: op({ status: "done" }), up: null } });
+    await act(async () => changes.change("runs"));
+    expect(await within(card("Docker up")).findByRole("button", { name: "Docker up" })).toBeEnabled();
+  });
+
   it("disables all buttons while an op is active, and shows its status", async () => {
     renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "running" }), up: null } }) }), "/ops");
     for (const button of await buttons()) expect(button).toBeDisabled();
