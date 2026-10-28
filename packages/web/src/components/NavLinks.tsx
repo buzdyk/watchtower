@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { NavLink } from "react-router";
+import { NavLink, useMatch } from "react-router";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { STAGES, type Stage } from "../pages/WatchesPage.tsx";
@@ -12,6 +12,9 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const sightings = useOpenSightings();
   const questions = useOpenQuestions();
   const extractions = useUnfiledExtractions();
+  // Routing shows only when it needs the user: open sightings or a failed load. On its page it stays, also at 0.
+  const onRouting = useMatch("/inbox/routing") !== null;
+  const showRouting = (sightings.data?.length ?? 0) > 0 || sightings.error !== undefined || onRouting;
   // The side menu and the mobile menu both have the nav, so the id of the title is unique to each.
   const id = useId();
   return (
@@ -26,14 +29,16 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           Inbox
         </span>
         <ul className="nav-links nav-sub" aria-labelledby={`${id}-inbox`}>
-          <li>
-            <NavLink to="/inbox/routing" onClick={onNavigate}>
-              Routing
-              <Count value={sightings.data?.length ?? 0} />
-              {/* A failed load shows the mark, also next to the count of the last load. */}
-              {sightings.error && <FailedMark />}
-            </NavLink>
-          </li>
+          {showRouting && (
+            <li>
+              <NavLink to="/inbox/routing" onClick={onNavigate}>
+                Routing
+                <Count value={sightings.data?.length ?? 0} />
+                {/* A failed load shows the mark, also next to the count of the last load. */}
+                {sightings.error && <FailedMark />}
+              </NavLink>
+            </li>
+          )}
           <li>
             <NavLink to="/inbox/questions" onClick={onNavigate}>
               Questions

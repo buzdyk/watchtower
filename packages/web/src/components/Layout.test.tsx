@@ -12,13 +12,14 @@ const menuButton = () => screen.getByRole("button", { name: "Menu" });
 const popup = () => screen.queryByRole("navigation", { name: "Menu" });
 
 describe("layout", () => {
-  it("shows the app name and the nav links in the side menu, with Inbox and Watches as titles", () => {
-    renderApp(fakeClient());
+  it("shows the app name and the nav links in the side menu, with Inbox and Watches as titles", async () => {
+    renderApp(fakeClient({ sightings: async () => [sighting()] }));
     const side = screen.getByRole("navigation", { name: "Main" });
     expect(screen.getAllByText("Watch Tower").length).toBeGreaterThan(0);
+    await within(side).findByRole("link", { name: /^Routing/ });
     expect(within(side).getAllByRole("link").map((l) => l.textContent)).toEqual([
       "Dashboard",
-      "Routing",
+      "Routing 1 open",
       "Questions",
       "Extractions",
       "Scoping",
@@ -30,7 +31,7 @@ describe("layout", () => {
     ]);
     expect(within(side).getByText("Inbox").closest("a")).toBeNull();
     const inbox = within(side).getByRole("list", { name: "Inbox" });
-    expect(within(inbox).getAllByRole("link").map((l) => l.textContent)).toEqual(["Routing", "Questions", "Extractions"]);
+    expect(within(inbox).getAllByRole("link").map((l) => l.textContent)).toEqual(["Routing 1 open", "Questions", "Extractions"]);
     expect(within(side).getByText("Watches").closest("a")).toBeNull();
     const watches = within(side).getByRole("list", { name: "Watches" });
     expect(within(watches).getAllByRole("link").map((l) => l.textContent)).toEqual(["Scoping", "Dev", "Handoff", "Chats"]);
@@ -96,8 +97,8 @@ describe("layout", () => {
     // The dashboard shows "0 open" for each list when the lists have loaded.
     const main = screen.getByRole("main");
     await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(3));
-    expect(within(side).getByRole("link", { name: "Routing" })).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Questions" })).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: "Extractions" })).toBeInTheDocument();
   });
 
   it("marks Routing when the open sightings could not load", async () => {
@@ -123,7 +124,7 @@ describe("layout", () => {
     );
     const side = screen.getByRole("navigation", { name: "Main" });
     expect(await within(side).findByRole("link", { name: /^Questions\s*could not load$/ })).toBeInTheDocument();
-    expect(within(side).getByRole("link", { name: "Routing" })).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: "Extractions" })).toBeInTheDocument();
   });
 
   it("keeps the last counts and marks Routing and Questions when a refresh fails", async () => {
@@ -155,6 +156,80 @@ describe("layout", () => {
     expect(await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ })).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Dismiss" }));
     expect(await within(side).findByRole("link", { name: "Routing" })).toBeInTheDocument();
+  });
+
+  describe("the Routing item", () => {
+    const routing = (nav: HTMLElement) => within(nav).queryByRole("link", { name: /^Routing/ });
+
+    it("shows with the count when the load gives open sightings, in the side menu and the mobile menu", async () => {
+      const user = userEvent.setup();
+      renderApp(fakeClient({ sightings: async () => [sighting(), sighting({ id: "si2", issue: "WT-31" })] }));
+      const side = screen.getByRole("navigation", { name: "Main" });
+      expect(await within(side).findByRole("link", { name: /^Routing\s*2\s*open$/ })).toBeInTheDocument();
+      await user.click(menuButton());
+      expect(within(popup()!).getByRole("link", { name: /^Routing\s*2\s*open$/ })).toBeInTheDocument();
+    });
+
+    it("is not in the nav when the load gives no open sightings, in the side menu and the mobile menu", async () => {
+      const user = userEvent.setup();
+      renderApp(fakeClient());
+      const side = screen.getByRole("navigation", { name: "Main" });
+      await waitFor(() => expect(within(screen.getByRole("main")).getAllByText("0 open")).toHaveLength(3));
+      expect(routing(side)).toBeNull();
+      await user.click(menuButton());
+      expect(within(popup()!).getByRole("link", { name: "Questions" })).toBeInTheDocument();
+      expect(routing(popup()!)).toBeNull();
+    });
+
+    it("is not in the nav before the first load is done", async () => {
+      renderApp(fakeClient({ sightings: () => new Promise(() => {}) }));
+      const side = screen.getByRole("navigation", { name: "Main" });
+      await waitFor(() => expect(within(screen.getByRole("main")).getAllByText("0 open")).toHaveLength(2));
+      expect(routing(side)).toBeNull();
+    });
+
+    it("shows with the failed mark when the first load fails", async () => {
+      renderApp(
+        fakeClient({
+          sightings: async () => {
+            throw new Error("down");
+          },
+        }),
+      );
+      const side = screen.getByRole("navigation", { name: "Main" });
+      expect(await within(side).findByRole("link", { name: /^Routing\s*could not load$/ })).toBeInTheDocument();
+    });
+
+    it("stays on its page when the count goes to 0, and goes when the user goes to another page", async () => {
+      const user = userEvent.setup();
+      renderApp(
+        fakeClient({ sightings: async () => [sighting()], decide: async () => sighting({ status: "dismissed" }) }),
+        "/inbox/routing",
+      );
+      const side = screen.getByRole("navigation", { name: "Main" });
+      expect(await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ })).toBeInTheDocument();
+      await user.click(await screen.findByRole("button", { name: "Dismiss" }));
+      expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
+      expect(within(side).getByRole("link", { name: "Routing" })).toHaveAttribute("aria-current", "page");
+      await user.click(within(side).getByRole("link", { name: "Questions" }));
+      expect(await screen.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
+      expect(routing(side)).toBeNull();
+    });
+
+    it("keeps the page when the user opens it with no open sightings", async () => {
+      renderApp(fakeClient(), "/inbox/routing");
+      expect(await screen.findByRole("heading", { level: 1, name: "Routing" })).toBeInTheDocument();
+      expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
+    });
+
+    it("leaves the Routing line on the dashboard, with its count, when it is not in the nav", async () => {
+      renderApp(fakeClient());
+      const side = screen.getByRole("navigation", { name: "Main" });
+      const main = screen.getByRole("main");
+      await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(3));
+      expect(routing(side)).toBeNull();
+      expect(within(main).getByRole("link", { name: "Routing" }).closest("li")).toHaveTextContent("Routing 0 open");
+    });
   });
 
   it("takes an answered question out of the Questions page and the Questions count at once", async () => {
