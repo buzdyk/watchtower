@@ -82,6 +82,8 @@ check "a stale pid file is replaced, no error" '[ $rc -eq 0 ] && alive "$(cat "$
 
 STUB=ignore-term m runner >/dev/null
 stubborn=$(cat "$tmp/runner.pid")
+# A restart before the trap of the stub sends a SIGTERM that the stub does not ignore yet.
+logged "^stub runner $stubborn "
 out=$(STUB=ignore-term m runner)
 check "a runner that ignores SIGTERM gets SIGKILL" '[[ $out == *SIGKILL* ]] && [ "$(session_count "$stubborn")" -eq 0 ]'
 
