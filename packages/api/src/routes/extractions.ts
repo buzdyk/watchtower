@@ -31,18 +31,30 @@ import { requireNotDone, requireWatch, startWatch } from "./watches.ts";
 type ExtractionRow = Row<typeof extractions>;
 
 // The sort key of GET /extractions (ExtractionListQuery). r: 0 for unfiled, 1 for fixing, 2 for filed, dropped
-// and fixed. t: createdAt for unfiled and fixing, decidedAt for the others. A row from before decidedAt
-// with no decidedAt sorts at its createdAt. The order is r, then the newest t, then the newest seq.
+// and fixed. t: createdAt for unfiled and fixing, decidedAt for the others. A decided row with no decidedAt
+// sorts at its createdAt. The order is r, then the newest t, then the newest seq.
 type SortKey = { r: number; t: string; seq: number };
+
+// Postgres keeps a timestamptz in the years 4713 BC to 294276 AD, and Timestamp also lets in year 0. A cursor
+// time out of the years 1 to 9999 is not a time that the api gives, so it gets 400 and not a 500 of the cast.
+function isCursorTime(t: unknown): t is string {
+  if (!Timestamp.safeParse(t).success) return false;
+  const ms = Date.parse(t as string);
+  if (!Number.isFinite(ms)) return false;
+  const year = new Date(ms).getUTCFullYear();
+  return year >= 1 && year <= 9999;
+}
 
 function isSortKey(v: unknown): v is SortKey {
   if (v === null || typeof v !== "object") return false;
   const { r, t, seq } = v as Record<string, unknown>;
-  return [0, 1, 2].includes(r as number) && Timestamp.safeParse(t).success && Number.isSafeInteger(seq) && (seq as number) >= 0;
+  return [0, 1, 2].includes(r as number) && isCursorTime(t) && Number.isSafeInteger(seq) && (seq as number) >= 0;
 }
 
 const rank = sql<number>`CASE ${extractions.status} WHEN 'unfiled' THEN 0 WHEN 'fixing' THEN 1 ELSE 2 END`;
-const sortTime = sql`CASE WHEN ${extractions.status} IN ('unfiled', 'fixing') THEN ${extractions.createdAt} ELSE COALESCE(${extractions.decidedAt}, ${extractions.createdAt}) END`;
+// The store keeps microseconds, but the cursor keeps the milliseconds of the api time (isoFromDriver). The order
+// and the cursor compare the time cut to milliseconds, so two rows in the same millisecond go on by seq.
+const sortTime = sql`date_trunc('milliseconds', CASE WHEN ${extractions.status} IN ('unfiled', 'fixing') THEN ${extractions.createdAt} ELSE COALESCE(${extractions.decidedAt}, ${extractions.createdAt}) END)`;
 
 function sortKey(row: ExtractionRow & { seq: number }): SortKey {
   const r = row.status === "unfiled" ? 0 : row.status === "fixing" ? 1 : 2;
