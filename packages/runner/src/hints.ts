@@ -25,7 +25,7 @@ type Kind<P> = {
 // Asks Jev about each open sighting with no hint for the updatedAt of its issue, and about each unfiled
 // extraction with no hint for EXTRACTION_HINT_QUESTION, and stores the hints. After a transient failure,
 // the item has no hint, so the next call asks again. When the signal aborts, the call stops at once. It
-// does not wait for Jev.
+// does not wait for Jev or for git.
 export function createHints({ client, jev, branchFiles, log = console.error }: HintDeps) {
   // The items that Jev refused: sightings by sightingId and updatedAt, extractions by extractionId and
   // question. Jev gets no second request for them until the issue or the question changes.
@@ -51,7 +51,7 @@ export function createHints({ client, jev, branchFiles, log = console.error }: H
     key: extractionKey,
     label: (p) => `extraction ${p.extractionId}`,
     async ask({ extractionId, worktree, ...text }, signal) {
-      const files = await branchFiles(worktree);
+      const files = await abortable(branchFiles(worktree), signal);
       const { model, probabilities } = await abortable(jev.extraction({ ...text, files }, signal), signal);
       authRefused = throttled = false;
       await client.extractions.addHint(extractionId, { question: EXTRACTION_HINT_QUESTION, model, probabilities });

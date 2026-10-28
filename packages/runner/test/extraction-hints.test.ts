@@ -224,6 +224,21 @@ describe("extraction hints", () => {
     expect(fake.extractions.addHint.mock.calls.map(([id]) => id)).toEqual(["e2", "e1"]);
   });
 
+  it("stops at once when the signal aborts while git reads the branch files", async () => {
+    const { fake, client } = fakeClient();
+    fake.extractions.pendingHints.mockResolvedValue([pending()]);
+    const jev = jevWith(async () => ({ model: MODEL, probabilities }));
+    const stop = new AbortController();
+    const branchFiles = vi.fn(() => {
+      stop.abort(new Error("stop"));
+      return new Promise<string[]>(() => {});
+    });
+
+    await expect(createHints({ client, jev, branchFiles, log: () => {} }).hint(stop.signal)).rejects.toThrow("stop");
+    expect(jev.extraction).not.toHaveBeenCalled();
+    expect(fake.extractions.addHint).not.toHaveBeenCalled();
+  });
+
   it("stores no hint when git fails on the branch files, and asks again on the next round", async () => {
     const { fake, client } = fakeClient();
     fake.extractions.pendingHints.mockResolvedValue([pending()]);
