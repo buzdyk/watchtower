@@ -144,6 +144,8 @@ export type StartInput = {
   // A scoping run on an issue opens the draft of the epic with these members: the issue first,
   // then its children.
   epic?: EpicMember[];
+  // Runs at the init message of the SDK in the first turn of the run.
+  onInit?: () => Promise<void>;
 };
 
 // A run as the runner works on it. A handoff or merge run that the runner just started has the PR that the
@@ -339,7 +341,7 @@ export function createRunner({
   // to the agent only after the first turn, since the run is active.
   async function startRun(
     claimed: Run,
-    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, epic }: StartInput,
+    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, epic, onInit }: StartInput,
   ): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
       const set = baseSha ? { baseSha } : {};
@@ -347,7 +349,7 @@ export function createRunner({
       await client.runs.heartbeat(claimed.id);
       const r: Working = { ...claimed, kind, worktree, branch, ...set, ...(prUrl ? { checkedPr: prUrl } : {}) };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
-      return run(r, prompt, cwd);
+      return run(r, prompt, cwd, undefined, undefined, false, false, undefined, undefined, undefined, onInit);
     });
   }
 
@@ -357,7 +359,11 @@ export function createRunner({
       if (r.kind === "chat") {
         // A chat works in the primary checkout, on main, with or without an issue (ADR 0011).
         await updateCheckout(true);
-        await startRun(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: worktrees.root, branch: null, worktree: null });
+        // A chat on a watch that has its issue: the system prompt gives the key, and the note marks the
+        // WT-244 line as given for the run. The note posts at the init, as in resume(), so a first turn that
+        // fails before the init gives the line on the next turn. The message stays first in the prompt.
+        const onInit = r.issue ? noteAtInit(r.id, issueLinkNote(r.issue)) : undefined;
+        await startRun(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: worktrees.root, branch: null, worktree: null, onInit });
         return;
       }
       if (!r.issue) {
@@ -704,15 +710,7 @@ export function createRunner({
         const note = issueLinkNote(r.issue);
         const given = await hasNote(r.id, r.watchId, [note]);
         if (!given) prompt = withIssueLine(r.issue, prompt);
-        // An SDK stream can send more than one init message. The note posts at the first.
-        if (given === false) {
-          let posted = false;
-          onInit = async () => {
-            if (posted) return;
-            posted = true;
-            await postNote(r.id, note);
-          };
-        }
+        if (given === false) onInit = noteAtInit(r.id, note);
       }
       const chat = wakeup.reason === "chat-reply";
       return await run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, chat, failed, afterTurn, stopBeats, onInit);
@@ -936,7 +934,7 @@ export function createRunner({
             systemPrompt: {
               type: "preset",
               preset: "claude_code",
-              append: systemAppend(true, r.issue !== null, undefined, true),
+              append: systemAppend(true, r.issue !== null, undefined, true, r.issue),
             },
             // The activity hooks and the stop after ask_question. No push gate. The hooks of the settings
             // run too.
@@ -1132,6 +1130,16 @@ export function createRunner({
       log(`note ${runId}: ${err}`);
       return null;
     }
+  }
+
+  // Posts the note at the first init of the turn. An SDK stream can send more than one init message.
+  function noteAtInit(runId: string, text: string): () => Promise<void> {
+    let posted = false;
+    return async () => {
+      if (posted) return;
+      posted = true;
+      await postNote(runId, text);
+    };
   }
 
   // Posts the note in the messages of the watch. A failed post logs, and the turn goes on.
