@@ -19,9 +19,6 @@ export type WorktreePort = {
   // worktree. When the primary checkout or a worktree outside .worktrees/ has it, throws. base: the ref that a
   // new branch starts from, by default origin/<base> of the runner. An existing branch keeps its base.
   ensureWorktree: (input: { key: string; branch: string; base?: string }) => Promise<string>;
-  // The branch on origin that the branch started from, without origin/, from the record of scripts/worktree.
-  // Null when the branch has no record, or started from a ref that is not on origin.
-  baseOf: (branch: string) => Promise<string | null>;
 };
 
 const execFileAsync: ExecFn = promisify(execFile);
@@ -92,18 +89,6 @@ export function createWorktrees({
       const next = queue.then(() => runMake(name, path, branch, from));
       queue = next.catch(() => {});
       return next;
-    },
-    async baseOf(branch) {
-      let stdout: string;
-      try {
-        ({ stdout } = await exec("git", ["config", "--get", `branch.${branch}.watchtowerBase`], { cwd: repo, env: process.env }));
-      } catch (err) {
-        // Exit code 1: the key is not set.
-        if ((err as { code?: unknown }).code === 1) return null;
-        throw err;
-      }
-      const ref = stdout.trim();
-      return ref.startsWith("origin/") ? ref.slice("origin/".length) : null;
     },
   };
 }

@@ -252,6 +252,8 @@ export const runs = pgTable(
     // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
     // the run, and again when the run starts.
     baseSha: text("base_sha"),
+    // In a dev run: the branch on origin that its worktree started from, and that its PR goes into (WT-120).
+    base: text("base"),
     error: text("error"),
     summary: text("summary"),
     sdkSessionId: text("sdk_session_id"),

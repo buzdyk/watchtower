@@ -468,6 +468,9 @@ export const Run = z.object({
   // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
   // the run, and again when the run starts.
   baseSha: Sha.nullable(),
+  // In a dev run: the branch on origin that its worktree started from, and that its PR goes into. The branch of
+  // its blocker for a stacked run (WT-120). Null: the base of the runner (main).
+  base: z.string().nullable(),
   error: z.string().nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
   sdkSessionId: z.string().nullable(),
@@ -588,6 +591,7 @@ export const UpdateRun = z
     branch: z.string().nullable(),
     prUrl: z.string().url().nullable(),
     baseSha: Sha.nullable(),
+    base: z.string().min(1).nullable(),
     error: z.string().nullable(),
     sdkSessionId: z.string().nullable(),
     // The runner sets it on a held run and clears it when the run is not held. A change to a status other

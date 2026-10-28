@@ -51,6 +51,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     branch: null,
     prUrl: null,
     baseSha: null,
+    base: null,
     error: null,
     sdkSessionId: null,
     lastHeartbeatAt: null,

@@ -133,6 +133,7 @@ export function run(over: Partial<Run> = {}): Run {
     branch: null,
     prUrl: null,
     baseSha: null,
+    base: null,
     error: null,
     sdkSessionId: null,
     lastHeartbeatAt: null,
@@ -255,7 +256,6 @@ export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
   return {
     root: "/repo",
     ensureWorktree: vi.fn(async (_input: { key: string; branch: string; base?: string }) => path),
-    baseOf: vi.fn(async (_branch: string): Promise<string | null> => null),
   };
 }
 

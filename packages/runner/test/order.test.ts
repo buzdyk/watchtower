@@ -2,7 +2,19 @@ import { ApiRequestError, type IssueBlocker, type Run } from "@watchtower/contra
 import { describe, expect, it } from "vitest";
 import { createOrder, lastDevBranch, pickOrder } from "../src/order.ts";
 import { createRunner } from "../src/runner.ts";
-import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, result, run, type Script } from "./fakes.ts";
+import {
+  fakeClient,
+  fakeGitHub,
+  fakeLinear,
+  fakeQuery,
+  fakeWorktrees,
+  init,
+  issue,
+  result,
+  run,
+  wakeup,
+  type Script,
+} from "./fakes.ts";
 
 // The cases of the Contract table of WT-120. WT-12 is the issue of the run. A blocker has a branch when its last
 // dev run has one and origin has that branch.
@@ -57,11 +69,6 @@ function setup({
   const github = fakeGitHub();
   github.remoteBranches.mockResolvedValue(remote ?? ["main", ...branches.map(branchOf)]);
   const worktrees = fakeWorktrees();
-  // scripts/worktree records the base of a new branch. The fake records the base of the last make.
-  worktrees.baseOf.mockImplementation(async () => {
-    const base = worktrees.ensureWorktree.mock.calls.at(-1)?.[0].base;
-    return base ? base.slice("origin/".length) : "main";
-  });
   const linear = fakeLinear(issue());
   linear.blockers.mockImplementation(async (key: string) =>
     key === "WT-12" ? (inLinear ?? state.blockers).map(({ title: _title, ...b }) => b) : [],
@@ -237,6 +244,52 @@ describe("the order of a dev run (WT-120)", () => {
     const again = setup({ ...blocked, earlier: [run({ id: "run0", kind: "implementation", status: "failed", branch: "greg/wt-12-store-the-runs" })] });
     await claimOnce(again.runner);
     expect(again.worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
+  });
+
+  it("a stacked run keeps its base in the API: the claim sets it on the run", async () => {
+    const { fake, runner } = setup({ blockers: [blocker("WT-7")], branches: ["WT-7"] });
+    await claimOnce(runner);
+    expect(fake.runs.update.mock.calls[0]).toEqual([
+      "run1",
+      { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", base: "greg/wt-7-work" },
+    ]);
+  });
+
+  it("a stacked run whose worktree was made again from origin opens its PR into the branch of the blocker", async () => {
+    // A resume: the local branch was pruned, and make worktree made it again from origin/<branch>. The base comes
+    // from the run in the API, not from the worktree.
+    const { fake, runner, github, worktrees } = setup({ queue: [] });
+    const stacked = run({
+      kind: "implementation",
+      status: "waiting",
+      sdkSessionId: "sdk-1",
+      branch: "greg/wt-12-store-the-runs",
+      worktree: "/repo/.worktrees/wt-12",
+      base: "greg/wt-7-work",
+    });
+    fake.runs.get.mockResolvedValue(stacked);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(github.openDraftPr.mock.calls[0]![0].base).toBe("greg/wt-7-work");
+    expect(github.ahead.mock.calls[0]![0].base).toBe("greg/wt-7-work");
+
+    // A new dev run of the issue: the earlier stacked run made the branch. The new run takes its base, and make
+    // gets it, so a branch that is gone from origin too starts again off the branch of the blocker.
+    const again = setup({
+      blockers: [blocker("WT-7"), blocker("WT-8")],
+      branches: ["WT-7", "WT-8"],
+      earlier: [{ ...stacked, id: "run0", status: "failed" }],
+    });
+    await claimOnce(again.runner);
+    expect(again.worktrees.ensureWorktree).toHaveBeenCalledWith({
+      key: "WT-12",
+      branch: "greg/wt-12-store-the-runs",
+      base: "origin/greg/wt-7-work",
+    });
+    expect(again.fake.runs.update.mock.calls[0]![1]).toMatchObject({ base: "greg/wt-7-work" });
+    expect(again.github.openDraftPr.mock.calls[0]![0].base).toBe("greg/wt-7-work");
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
   });
 
   it("an issue that the sync did not store has no blockers in the check of the queue", async () => {

@@ -146,6 +146,9 @@ export type StartInput = {
   prUrl?: string;
   // The commit of origin/<base> that a merge run merges.
   baseSha?: string;
+  // In a dev run: the branch on origin that its worktree started from, and that its PR goes into. The API keeps
+  // it, so that a resume and a worktree that is made again from origin keep it (WT-120).
+  base?: string;
   // A scoping run on an issue opens the draft of the epic with these members: the issue first,
   // then its children.
   epic?: EpicMember[];
@@ -381,11 +384,11 @@ export function createRunner({
   // turn stops them at its end. Without it, the turn starts its own beats.
   async function startRun(
     claimed: Run,
-    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, epic, onInit }: StartInput,
+    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, base, epic, onInit }: StartInput,
     stopBeats?: () => void,
   ): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
-      const set = baseSha ? { baseSha } : {};
+      const set = { ...(baseSha ? { baseSha } : {}), ...(base ? { base } : {}) };
       await client.runs.update(claimed.id, { worktree, branch, ...set });
       await client.runs.heartbeat(claimed.id);
       const r: Working = { ...claimed, kind, worktree, branch, ...set, ...(prUrl ? { checkedPr: prUrl } : {}) };
@@ -473,7 +476,7 @@ export function createRunner({
       const from = base ? { base: `origin/${base}` } : {};
       const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch, ...from });
       if (issue.status !== "In Progress") await linear.setStatus(issue.key, "In Progress");
-      await startRun(r, { kind, prompt, cwd, branch: issue.branch, worktree: cwd }, stopBeats);
+      await startRun(r, { kind, prompt, cwd, branch: issue.branch, worktree: cwd, ...(base ? { base } : {}) }, stopBeats);
     } catch (err) {
       // The error of gh can hold a secret value, as the other run errors can.
       await client.runs.update(r.id, { status: "failed", error: masked(message(err), env) });
@@ -625,24 +628,15 @@ export function createRunner({
   }
 
   // The issue tools need an implementation, a handoff or a merge run with a branch and a worktree. The PR of
-  // a dev run goes into the base of its worktree: the branch of its blocker for a stacked run (WT-120), else
-  // prBase.
-  async function workFor(r: Run): Promise<Parameters<typeof toolset>[0]["work"]> {
+  // a dev run goes into the base of the run: the branch of its blocker for a stacked run (WT-120), else prBase.
+  function workFor(r: Run): Parameters<typeof toolset>[0]["work"] {
     if (r.kind !== "implementation" && r.kind !== "handoff" && r.kind !== "merge") return undefined;
     if (!r.branch || !r.worktree) return undefined;
-    const branch = r.branch;
-    const base =
-      r.kind === "implementation"
-        ? await worktrees.baseOf(branch).catch((err) => {
-            log(`run ${r.id}: the runner cannot read the base of ${branch}, the PR goes into ${prBase}: ${err}`);
-            return null;
-          })
-        : null;
     return {
-      run: { id: r.id, watchId: r.watchId, branch, worktree: r.worktree },
+      run: { id: r.id, watchId: r.watchId, branch: r.branch, worktree: r.worktree },
       linear,
       github,
-      base: base ?? prBase,
+      base: (r.kind === "implementation" ? r.base : null) ?? prBase,
     };
   }
 
@@ -982,7 +976,7 @@ export function createRunner({
       issue: r.issue,
       readsLinear: withLinear || chatRun,
       linear,
-      work: await workFor(r),
+      work: workFor(r),
       ...(handoff ? { handoff: { prUrl: handoff.prUrl, secrets: secretValues(env), merge: handoff.merge } } : {}),
       mask: (text) => masked(text, env),
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.

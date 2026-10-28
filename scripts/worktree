@@ -22,8 +22,7 @@
 #     files that the merge wrote for the origin commits, and warns with git's reason. It does
 #     not remove a file through a symlink. When the reset or the removal fails, the run fails.
 #   - else origin/$BRANCH: git makes a local branch that tracks it.
-#   - else a new branch $BRANCH from $BASE. The script records $BASE in the git config
-#     branch.$BRANCH.watchtowerBase: the runner reads it for the base of the PR (WT-120).
+#   - else a new branch $BRANCH from $BASE.
 # An existing branch is never put on $BASE again.
 #
 # An existing .worktrees/$NAME is not changed: the script exits 0, or 1 when the bin check fails.
@@ -245,7 +244,6 @@ else
   # `git pull` does not go to main.
   git worktree add --no-track -b "$BRANCH" "$WT" "$BASE"
   made_branch=1
-  git config "branch.$BRANCH.watchtowerBase" "$BASE"
 fi
 added=1
 

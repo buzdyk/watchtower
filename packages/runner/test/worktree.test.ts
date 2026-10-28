@@ -36,21 +36,6 @@ describe("ensureWorktree", () => {
     expect(make.mock.calls[0]![2].env).toMatchObject({ NAME: "wt-12", BRANCH: "b", BASE: "origin/greg/wt-7" });
   });
 
-  it("reads the recorded base of a branch: the origin branch, or null for no record or another ref", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
-    const recorded: Record<string, string> = { a: "origin/greg/wt-7\n", b: "refs/pr/7\n" };
-    const exec = vi.fn<ExecFn>(async (_file, args) => {
-      const value = recorded[args[2]!.split(".")[1]!];
-      if (!value) throw Object.assign(new Error("exit 1"), { code: 1 });
-      return { stdout: value, stderr: "" };
-    });
-    const worktrees = createWorktrees({ repo, base: "origin/main", exec });
-    expect(await worktrees.baseOf("a")).toBe("greg/wt-7");
-    expect(exec.mock.calls[0]!.slice(0, 2)).toEqual(["git", ["config", "--get", "branch.a.watchtowerBase"]]);
-    expect(await worktrees.baseOf("b")).toBeNull();
-    expect(await worktrees.baseOf("c")).toBeNull();
-  });
-
   it("runs make once for a worktree that exists, and logs its WARN lines", async () => {
     const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
     const path = join(repo, ".worktrees", "wt-12");

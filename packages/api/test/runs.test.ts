@@ -28,6 +28,7 @@ describe("runs", () => {
       branch: null,
       prUrl: null,
       baseSha: null,
+      base: null,
       error: null,
       sdkSessionId: null,
       lastHeartbeatAt: null,
@@ -275,6 +276,13 @@ describe("runs", () => {
     expect(await client.runs.claim()).toBeNull();
 
     expect(await client.runs.update(run.id, { status: "failed", error: "Stopped." })).toMatchObject({ heldBy: [] });
+  });
+
+  it("keeps the base of a dev run that the runner sets (WT-120)", async () => {
+    const { client } = await setup();
+    const { run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    expect((await client.runs.update(run.id, { base: "greg/wt-7-work" })).base).toBe("greg/wt-7-work");
+    expect((await client.runs.get(run.id)).base).toBe("greg/wt-7-work");
   });
 
   it("gives two claims at the same time different runs", async () => {

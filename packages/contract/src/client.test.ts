@@ -14,6 +14,7 @@ const run = {
   branch: null,
   prUrl: null,
   baseSha: null,
+  base: null,
   stack: null,
   heldBy: [],
   error: null,
