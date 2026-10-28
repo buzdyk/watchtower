@@ -7,14 +7,13 @@ import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { PrLink } from "../components/PrLink.tsx";
 import { formatDate } from "../time.ts";
-import { REFRESH_MS, usePolling } from "../usePolling.ts";
+import { useLive } from "../useLive.ts";
+import { topicsOf } from "../topics.ts";
 import { RunHeartbeat } from "./RunCard.tsx";
 import { isChatWatch } from "./StartWatchForm.tsx";
 
 type WatchRow = { kind: "watch"; watch: DoneWatch };
 
-// The Done list changes seldom, so the Done page polls less often than the other pages.
-const DONE_REFRESH_MS = 30_000;
 
 // The sections of the watches that are not done. A watch with an issue is in the section of the kind
 // of its newest run. A merge run works on the PR, so it is a handoff. A chat, with or without an issue,
@@ -42,9 +41,9 @@ function stageOf(watch: InProgressWatch): Stage {
 // Scoping runs and chats read the primary checkout, so their pages show its state.
 export function StagePage({ stage }: { stage: Stage }) {
   const client = useClient();
-  const state = usePolling(
+  const state = useLive(
     async (): Promise<InProgressWatch[]> => (await client.inProgress.list()).filter((w) => stageOf(w) === stage),
-    REFRESH_MS,
+    topicsOf("inProgress"),
   );
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   // The result of the last bulk action. It stays when the action moved the last watch from the page.
@@ -202,13 +201,13 @@ function BulkMessage({ result }: { result: BulkResult }) {
 }
 
 // The done watches, and the closed issues that have no watch, newest first. The API picks the rows and
-// their order, and sends the limit newest. Show more adds DONE_LIMIT to the limit, and the poll keeps it.
+// their order, and sends the limit newest. Show more adds DONE_LIMIT to the limit, and the load keeps it.
 export function DonePage() {
   const client = useClient();
   const [limit, setLimit] = useState(DONE_LIMIT);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<string>();
-  const state = usePolling((): Promise<DoneRow[]> => client.done.list({ limit }), DONE_REFRESH_MS);
+  const state = useLive((): Promise<DoneRow[]> => client.done.list({ limit }), topicsOf("done"));
   const showMore = async () => {
     const next = Math.min(limit + DONE_LIMIT, DONE_MAX);
     setLoadingMore(true);
@@ -216,7 +215,7 @@ export function DonePage() {
     try {
       const rows = await client.done.list({ limit: next });
       setLimit(next);
-      // Also drops a poll with the old limit that is still loading.
+      // Also drops a load with the old limit that is still loading.
       state.update(() => rows);
     } catch (err) {
       setMoreError(err instanceof Error ? err.message : String(err));

@@ -1,0 +1,32 @@
+// The topics of GET /events: one for each table of the store. A change event names the table that a
+// transaction changed, not its rows. The client loads the data through the routes it uses.
+export const CHANGE_TOPICS = [
+  "activity",
+  "checkout_report",
+  "disk_report",
+  "draft_docs",
+  "drafts",
+  "extractions",
+  "finding_answers",
+  "findings",
+  "issue_blockers",
+  "issue_sync",
+  "issue_sync_status",
+  "issues",
+  "messages",
+  "questions",
+  "reviews",
+  "run_stacks",
+  "runner_report",
+  "runs",
+  "sighting_hints",
+  "sightings",
+  "suggestions",
+  "wakeups",
+  "watches",
+] as const;
+
+export type ChangeTopic = (typeof CHANGE_TOPICS)[number];
+export type ChangeEvent = { topic: ChangeTopic };
+
+export const isChangeTopic = (value: string): value is ChangeTopic => (CHANGE_TOPICS as readonly string[]).includes(value);

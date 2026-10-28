@@ -1,19 +1,20 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { Question } from "@watchtower/contract";
 import { useClient } from "./client.tsx";
-import { REFRESH_MS, usePolling, type Polled } from "./usePolling.ts";
+import { useLive, type Live } from "./useLive.ts";
+import { topicsOf } from "./topics.ts";
 
-// One shared poll of the open questions.
-const OpenQuestionsContext = createContext<Polled<Question[]> | null>(null);
+// One shared load of the open questions.
+const OpenQuestionsContext = createContext<Live<Question[]> | null>(null);
 
 export function OpenQuestionsProvider({ children }: { children: ReactNode }) {
   const client = useClient();
-  const polled = usePolling(() => client.questions.list({ status: "open" }), REFRESH_MS);
-  return <OpenQuestionsContext value={polled}>{children}</OpenQuestionsContext>;
+  const live = useLive(() => client.questions.list({ status: "open" }), topicsOf("questions"));
+  return <OpenQuestionsContext value={live}>{children}</OpenQuestionsContext>;
 }
 
-export function useOpenQuestions(): Polled<Question[]> {
-  const polled = useContext(OpenQuestionsContext);
-  if (!polled) throw new Error("useOpenQuestions needs an OpenQuestionsProvider");
-  return polled;
+export function useOpenQuestions(): Live<Question[]> {
+  const live = useContext(OpenQuestionsContext);
+  if (!live) throw new Error("useOpenQuestions needs an OpenQuestionsProvider");
+  return live;
 }

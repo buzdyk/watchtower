@@ -4,6 +4,7 @@ import { createClient, CreateWatch } from "@watchtower/contract";
 import { createCheckout } from "./checkout.ts";
 import { CONFIG_PATH, type Config, loadConfig } from "./config.ts";
 import { createDisk, minFreeFromEnv } from "./disk.ts";
+import { sseChanges } from "./events.ts";
 import { createGitHub } from "./github.ts";
 import { jevFromEnv } from "./jev.ts";
 import { createLinear } from "./linear.ts";
@@ -15,10 +16,15 @@ const usage = `Usage:
   cli run [WT-12] [--kind scoping|implementation|handoff|merge|chat] [--prompt "text"]
   A run without an issue starts a chat.`;
 
-const client = createClient({
+const api = {
   baseUrl: process.env.WATCHTOWER_API_URL ?? "http://localhost:8100",
   token: process.env.WATCHTOWER_TOKEN || undefined,
-});
+};
+const client = createClient(api);
+
+// The serve loop ticks on each change of the runs or the wakeups (GET /events). The poll is the fallback,
+// for a change that the stream loses.
+const FALLBACK_POLL_MS = 30_000;
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -84,6 +90,8 @@ async function serve(): Promise<void> {
     maxRuns,
     mergeMain: config.mergeMain,
     jev: jevFromEnv(process.env),
+    changes: sseChanges(api),
+    pollMs: FALLBACK_POLL_MS,
   });
   const shutdown = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const) {

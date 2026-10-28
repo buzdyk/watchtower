@@ -1,0 +1,26 @@
+import type { ChangeTopic } from "@watchtower/contract";
+
+// The tables that each read of the api reads, from the routes of packages/api. A view loads again on a
+// change of a table of its reads. A table too many costs a load. A table too few leaves the view old.
+export const READS = {
+  issues: ["issues", "issue_blockers"],
+  syncStatus: ["issue_sync_status"],
+  questions: ["questions", "runs"],
+  sightings: ["sightings", "sighting_hints", "issues", "issue_blockers"],
+  runs: ["runs", "run_stacks"],
+  watches: ["watches"],
+  watch: ["watches", "runs", "run_stacks", "suggestions", "messages", "wakeups", "issues", "issue_blockers"],
+  messages: ["messages"],
+  extractions: ["extractions", "wakeups"],
+  allExtractions: ["extractions", "wakeups"],
+  activity: ["activity", "runs"],
+  inProgress: ["watches", "issues", "runs", "run_stacks", "questions", "extractions", "messages", "wakeups"],
+  done: ["watches", "issues", "runs"],
+  draft: ["drafts", "draft_docs", "issues", "runs", "wakeups", "questions"],
+  checkout: ["checkout_report"],
+  disk: ["disk_report"],
+  runner: ["runner_report"],
+} as const satisfies Record<string, readonly ChangeTopic[]>;
+
+// The topics of a view with these reads.
+export const topicsOf = (...reads: (keyof typeof READS)[]): ChangeTopic[] => [...new Set(reads.flatMap((read) => READS[read]))];
