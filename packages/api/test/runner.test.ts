@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { RunnerState } from "@watchtower/contract";
+import { LEASE_TTL_MS, type RunnerLease, type RunnerState } from "@watchtower/contract";
+import { runnerReport } from "../src/db/schema.ts";
 import { setup } from "./helpers.ts";
 
 const stopped = {
@@ -57,5 +58,97 @@ describe("runner", () => {
     const { call } = await setup();
     expect((await call("GET", "/runner", undefined, null)).status).toBe(401);
     expect((await call("PUT", "/runner", stopped, null)).status).toBe(401);
+  });
+});
+
+const A = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
+const B = { runner: "5d1f7c7e-8b0e-4f6e-b3a4-2d8f6a9c4b02", pid: 202 };
+
+describe("the runner lease", () => {
+  it("gives the lease to the first runner, until the API clock plus LEASE_TTL", async () => {
+    const { call } = await setup();
+    const before = Date.now();
+    const res = await call("PUT", "/runner/lease", A);
+    const after = Date.now();
+    expect(res.status).toBe(200);
+    const lease = res.body as RunnerLease;
+    expect(lease).toEqual({ ...A, expiresAt: expect.any(String) });
+    expect(Date.parse(lease.expiresAt)).toBeGreaterThanOrEqual(before + LEASE_TTL_MS);
+    expect(Date.parse(lease.expiresAt)).toBeLessThanOrEqual(after + LEASE_TTL_MS);
+  });
+
+  it("moves expiresAt on when the holder takes it again", async () => {
+    const { client } = await setup();
+    const first = await client.runner.lease(A);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const second = await client.runner.lease(A);
+    expect(second.held).toBe(true);
+    expect(second.lease.expiresAt > first.lease.expiresAt).toBe(true);
+  });
+
+  it("answers 409 with the holder to another runner while the lease did not expire", async () => {
+    const { call, client } = await setup();
+    const { lease } = await client.runner.lease(A);
+    const res = await call("PUT", "/runner/lease", B);
+    expect(res).toEqual({ status: 409, body: lease });
+    expect(await client.runner.lease(B)).toEqual({ held: false, lease });
+  });
+
+  it("gives an expired lease to another runner", async () => {
+    const { db, client } = await setup();
+    await client.runner.lease(A);
+    await db.update(runnerReport).set({ leaseExpiresAt: new Date(Date.now() - 1).toISOString() });
+    const taken = await client.runner.lease(B);
+    expect(taken).toEqual({ held: true, lease: { ...B, expiresAt: expect.any(String) } });
+    expect((await client.runner.lease(A)).held).toBe(false);
+  });
+
+  it("gives the lease to one of two runners that take it at the same time", async () => {
+    const { call } = await setup();
+    const results = await Promise.all([call("PUT", "/runner/lease", A), call("PUT", "/runner/lease", B)]);
+    expect(results.map((r) => r.status).toSorted()).toEqual([200, 409]);
+    const won = results.find((r) => r.status === 200)!.body as RunnerLease;
+    const lost = results.find((r) => r.status === 409)!.body as RunnerLease;
+    expect(lost).toEqual(won);
+  });
+
+  it("removes the lease on a release by the holder, so the next runner takes it at once", async () => {
+    const { call, client } = await setup();
+    await client.runner.lease(A);
+    expect((await call("DELETE", "/runner/lease", { runner: A.runner })).status).toBe(204);
+    expect((await client.runner.lease(B)).held).toBe(true);
+  });
+
+  it("keeps the lease on a release by another runner", async () => {
+    const { call, client } = await setup();
+    const { lease } = await client.runner.lease(A);
+    expect((await call("DELETE", "/runner/lease", { runner: B.runner })).status).toBe(204);
+    await client.runner.release({ runner: B.runner });
+    expect(await client.runner.lease(B)).toEqual({ held: false, lease });
+  });
+
+  it("answers 204 to a release when no runner holds the lease", async () => {
+    const { call } = await setup();
+    expect((await call("DELETE", "/runner/lease", { runner: A.runner })).status).toBe(204);
+  });
+
+  it("keeps the report apart from the lease", async () => {
+    const { client } = await setup();
+    await client.runner.lease(A);
+    expect(await client.runner.get()).toEqual({ report: null });
+    const report = await client.runner.report(stopped);
+    expect((await client.runner.lease(B)).held).toBe(false);
+    await client.runner.release(A);
+    expect(await client.runner.get()).toEqual(report);
+  });
+
+  it("rejects a body that is not valid, and needs the token", async () => {
+    const { call } = await setup();
+    for (const body of [{}, { runner: "x", pid: 1 }, { runner: A.runner }, { runner: A.runner, pid: 0 }]) {
+      expect((await call("PUT", "/runner/lease", body)).status).toBe(400);
+    }
+    expect((await call("DELETE", "/runner/lease", {})).status).toBe(400);
+    expect((await call("PUT", "/runner/lease", A, null)).status).toBe(401);
+    expect((await call("DELETE", "/runner/lease", A, null)).status).toBe(401);
   });
 });

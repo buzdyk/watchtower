@@ -708,6 +708,21 @@ export const RunnerReport = ReportRunner.extend({ reportedAt: Timestamp });
 // Null before the first report. The runner reports when it starts and when its claim stops or starts again.
 export const RunnerState = z.object({ report: RunnerReport.nullable() });
 
+// The runner lease (WT-436): one runner process works at a time. A runner works only while it holds the lease.
+// The holder renews it on each tick of its serve loop. A runner that a SIGKILL stopped holds it until expiresAt.
+export const LEASE_TTL_MS = 60_000;
+
+export const TakeLease = z.object({
+  // A new UUID for each runner process.
+  runner: z.uuid(),
+  pid: z.number().int().positive().max(INT4_MAX),
+});
+
+export const ReleaseLease = TakeLease.pick({ runner: true });
+
+// The holder of the lease. The API sets expiresAt with its own clock: the time of the take plus LEASE_TTL_MS.
+export const RunnerLease = TakeLease.extend({ expiresAt: Timestamp });
+
 // --- In progress -------------------------------------------------------------
 
 // A row of the In progress list: a watch that is not done, and the facts that tell the user what it is
@@ -1112,6 +1127,12 @@ export type ClaimStop = z.infer<typeof ClaimStop>;
 export type ReportRunner = z.infer<typeof ReportRunner>;
 export type RunnerReport = z.infer<typeof RunnerReport>;
 export type RunnerState = z.infer<typeof RunnerState>;
+export type TakeLease = z.infer<typeof TakeLease>;
+export type ReleaseLease = z.infer<typeof ReleaseLease>;
+export type RunnerLease = z.infer<typeof RunnerLease>;
+// The result of a take. held: false when another runner holds the lease and it did not expire: lease is
+// that holder.
+export type LeaseResult = { held: boolean; lease: RunnerLease };
 export type DoneIssue = z.infer<typeof DoneIssue>;
 export type DoneRow = z.infer<typeof DoneRow>;
 export type Extraction = z.infer<typeof Extraction>;

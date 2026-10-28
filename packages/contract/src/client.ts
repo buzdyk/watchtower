@@ -6,9 +6,11 @@ import * as s from "./schemas.ts";
 // loudly at the caller.
 
 export class ApiRequestError extends Error {
+  // raw: the JSON body of the response, also when it is not an ApiError. Undefined when it is not JSON.
   constructor(
     readonly status: number,
     readonly body: s.ApiError | null,
+    readonly raw?: unknown,
   ) {
     super(body?.error ?? `HTTP ${status}`);
     this.name = "ApiRequestError";
@@ -76,7 +78,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     });
     if (!res.ok) {
       const parsed = s.ApiError.safeParse(json);
-      throw new ApiRequestError(res.status, parsed.success ? parsed.data : null);
+      throw new ApiRequestError(res.status, parsed.success ? parsed.data : null, json ?? undefined);
     }
     return json;
   }
@@ -275,6 +277,20 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // only the last report, and stamps the time.
       report: (input: s.ReportRunner) => call("PUT", "/runner", s.RunnerState, input),
       get: () => call("GET", "/runner", s.RunnerState),
+      // Takes or renews the runner lease. A 409 is no error: the result has held false and the holder.
+      lease: async (input: s.TakeLease, options?: RequestOptions): Promise<s.LeaseResult> => {
+        try {
+          return { held: true, lease: await call("PUT", "/runner/lease", s.RunnerLease, input, options) };
+        } catch (err) {
+          const holder = err instanceof ApiRequestError && err.status === 409 ? s.RunnerLease.safeParse(err.raw) : null;
+          if (holder?.success) return { held: false, lease: holder.data };
+          throw err;
+        }
+      },
+      // Removes the lease when input.runner holds it. Else the lease stays.
+      release: async (input: s.ReleaseLease, options?: RequestOptions): Promise<void> => {
+        await request("DELETE", "/runner/lease", input, options);
+      },
     },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.

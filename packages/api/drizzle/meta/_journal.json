@@ -36,6 +36,13 @@
       "when": 1793125062489,
       "tag": "20261027181742_timestamptz",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1793165608639,
+      "tag": "20261028053328_runner_lease",
+      "breakpoints": true
     }
   ]
 }

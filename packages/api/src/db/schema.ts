@@ -435,14 +435,19 @@ export const diskReport = pgTable("disk_report", {
   reportedAt: timestamptz("reported_at").notNull(),
 });
 
-// One row: the last report of the state of the claim of the runner. No row before the first report. The
-// three claim columns are all null when the runner claims runs.
+// One row: the last report of the state of the claim of the runner, and the runner lease (WT-436). No row
+// before the first report or lease. The three claim columns are all null when the runner claims runs.
+// reportedAt is null when the lease made the row and no report came yet. The three lease columns are all
+// null when no runner holds the lease.
 export const runnerReport = pgTable("runner_report", {
   id: integer("id").primaryKey(),
   claimStopReason: text("claim_stop_reason"),
   claimStopSince: timestamptz("claim_stop_since"),
   claimRetryAt: timestamptz("claim_retry_at"),
-  reportedAt: timestamptz("reported_at").notNull(),
+  reportedAt: timestamptz("reported_at"),
+  leaseRunner: text("lease_runner"),
+  leasePid: integer("lease_pid"),
+  leaseExpiresAt: timestamptz("lease_expires_at"),
 });
 
 // One sighting for each issue at most. A decided sighting stays, so the issue does not come back.
