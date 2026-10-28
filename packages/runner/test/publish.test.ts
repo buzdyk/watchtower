@@ -75,7 +75,10 @@ function setup(start: ScopingDraft = drafted(), env: NodeJS.ProcessEnv = {}) {
   };
   linear.getIssue.mockImplementation(async (key) => issues.get(key)!);
   linear.children.mockImplementation(async () => [...issues.values()].filter((i) => i.key !== "WT-12"));
-  linear.setDescription.mockImplementation(async (key) => touch(key));
+  // The write puts the description, and the title when given, in the issue, as Linear does.
+  linear.setDescription.mockImplementation(async (key, description, title) =>
+    touch(key, { description, ...(title !== undefined ? { title } : {}) }),
+  );
   linear.setStatus.mockImplementation(async (key, status) => touch(key, { status }));
   linear.setBlockedBy.mockImplementation(async (key) => touch(key));
   linear.createIssue.mockImplementation(async (input) => {
@@ -98,6 +101,11 @@ function setup(start: ScopingDraft = drafted(), env: NodeJS.ProcessEnv = {}) {
     const doc = state.draft.docs.find((d) => d.ref === ref)!;
     (doc as Record<keyof DraftDoc, unknown>)[STEP_COLUMN[input.step]] = input.linearKey ?? later;
     if (input.linearUpdatedAt) doc.linearUpdatedAt = input.linearUpdatedAt;
+    // As the API: the hash of a write goes on the member of the issue of the doc.
+    const key = ref.startsWith("new-") ? doc.linearKey : ref;
+    if (input.textHash) {
+      state.draft.members = state.draft.members.map((m) => (m.key === key ? { ...m, textHash: input.textHash! } : m));
+    }
     return structuredClone(state.draft);
   });
   fake.drafts.failPublish.mockImplementation(async (_root, input) => {
@@ -359,19 +367,26 @@ describe("publish of a draft", () => {
   });
 
   it("does not read its own write as a change when the agent saves a written doc again", async () => {
-    const { linear, state, click, publish } = setup();
+    const { fake, linear, state, issues, click, publish } = setup();
     linear.setBlockedBy.mockRejectedValueOnce(new Error("HTTP 503"));
     await publish();
-    expect(state.draft.publishFailure).toMatchObject({ step: "relate", ref: "new-a" });
+    expect(state.draft.publishFailure).toMatchObject({ step: "relate", ref: "new-a", changed: [] });
+    // Linear holds the text of the write, and the member of WT-12 holds its hash.
+    expect(issues.get("WT-12")!.description).toBe(spec);
+    expect(state.draft.members[0]).toEqual({ key: "WT-12", updatedAt: read, textHash: textHash({ title: epic()[0]!.title, description: spec }) });
 
-    // The agent saves WT-12 again. The API clears the steps of the doc, and keeps the later linearUpdatedAt.
-    const doc = state.draft.docs.find((d) => d.ref === "WT-12")!;
-    Object.assign(doc, { markdown: `${spec}\nAnd the logs.`, writtenAt: null, relatedAt: null, publishedAt: null });
+    // A chat turn saves WT-12 again. The API clears the steps of the doc, so the next publish checks WT-12.
+    const markdown = `${spec}\nAnd the logs.`;
+    await fake.drafts.save("WT-12", { runId: "run1", turn: "t2", ref: "WT-12", action: "update", title: "", markdown, blockedBy: [] });
+    expect(state.draft.docs.find((d) => d.ref === "WT-12")?.writtenAt).toBeNull();
     click("w2");
     await publish();
     expect(state.draft.publishFailure).toBeNull();
     expect(state.draft.completedAt).not.toBeNull();
-    expect(linear.setDescription).toHaveBeenLastCalledWith("WT-12", `${spec}\nAnd the logs.`, undefined);
+    expect(linear.setDescription.mock.calls.filter(([key]) => key === "WT-12")).toEqual([
+      ["WT-12", spec, undefined],
+      ["WT-12", markdown, undefined],
+    ]);
   });
 
   it("does not read its own write to the issue of a create doc as a change when that issue is a member", async () => {
@@ -380,18 +395,20 @@ describe("publish of a draft", () => {
     const created = issue({ key: "WT-200", title: "Retry", status: "Backlog", updatedAt: read });
     start.members = [...start.members, epicMember(created)];
     start.docs[2] = { ...start.docs[2]!, linearKey: "WT-200" };
-    const { linear, state, issues, click, publish } = setup(start);
+    const { fake, linear, state, issues, click, publish } = setup(start);
     issues.set("WT-200", created);
     linear.setBlockedBy.mockRejectedValueOnce(new Error("HTTP 503"));
     await publish();
     expect(state.draft.publishFailure).toMatchObject({ step: "relate", ref: "new-a", changed: [] });
 
+    // A chat turn saves new-a again. The save keeps WT-200, and the next publish checks it.
+    await fake.drafts.save("WT-12", { runId: "run1", turn: "t2", ref: "new-a", action: "create", title: "Retry", markdown: `${spec}\nAnd the logs.`, blockedBy: [] });
     click("w2");
     await publish();
     expect(state.draft.publishFailure).toBeNull();
     expect(state.draft.completedAt).not.toBeNull();
     expect(linear.createIssue).not.toHaveBeenCalled();
-    expect(linear.setDescription.mock.calls.filter(([key]) => key === "WT-200")).toHaveLength(1);
+    expect(linear.setDescription.mock.calls.filter(([key]) => key === "WT-200")).toHaveLength(2);
   });
 
   it("writes nothing when the issue of a cancel started in Linear, also with the same text", async () => {

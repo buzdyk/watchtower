@@ -108,7 +108,8 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
     }
   };
   // linearUpdatedAt: the updatedAt of the issue after the write of the step.
-  type Out = { linearKey?: string; linearUpdatedAt?: string };
+  // textHash: the hash of the text that a write put in Linear, the new baseline of the drift check.
+  type Out = { linearKey?: string; linearUpdatedAt?: string; textHash?: string };
   const mark = async (doc: DraftDoc, name: DocPublishStep, out: Out = {}) => {
     draft = await client.drafts.markDoc(root, doc.ref, { runId, step: name, ...out });
   };
@@ -184,8 +185,9 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
           throw new Error(`${err.message} Save the doc of ${doc.ref} under a new ref, then drop ${doc.ref}.`);
         });
       await mark(doc, "create", { linearKey: key });
-      // The create wrote the title and the spec.
-      await mark(doc, "write");
+      // The create wrote the title and the spec. The draft gets a member for the new issue only at a later
+      // open, which reads the hash from Linear. Until then, the API has no member to give the hash to.
+      await mark(doc, "write", { textHash: textHash({ title: doc.title, description: doc.markdown }) });
     });
   }
   // The issue of a ref: the issue that step 1 made for a "new-" doc, also when the doc is a cancel now.
@@ -194,9 +196,14 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
   // 2. The spec of each doc. A cancel has no spec, so the description of the issue stays.
   for (const doc of draft.docs.filter((d) => d.action !== "cancel" && d.writtenAt === null)) {
     await step("write", doc.ref, async () => {
+      const key = keyOf(doc.ref);
       const title = doc.action === "create" ? doc.title : undefined;
-      const linearUpdatedAt = await linear.setDescription(keyOf(doc.ref), doc.markdown, title);
-      await mark(doc, "write", { linearUpdatedAt });
+      // With no title, Linear keeps the title of the issue: the title that the check read. A doc with no write
+      // has no publish, so the check read the epic.
+      const kept = title ?? epic.find((i) => i.key === key)?.title;
+      const linearUpdatedAt = await linear.setDescription(key, doc.markdown, title);
+      const hash = kept === undefined ? {} : { textHash: textHash({ title: kept, description: doc.markdown }) };
+      await mark(doc, "write", { linearUpdatedAt, ...hash });
     });
   }
 
