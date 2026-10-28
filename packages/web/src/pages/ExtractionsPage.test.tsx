@@ -112,6 +112,20 @@ describe("extractions page", () => {
     expect(within(mine!).queryByText(/^Decided by/)).toBeNull();
   });
 
+  it("shows Watch Tower on an extraction that the merge filed", async () => {
+    renderApp(
+      fakeClient({
+        allExtractions: async () => [
+          extraction({ id: "e1", status: "filed", issue: "WT-50", decidedBy: "watchtower", hint: extractionHint() }),
+        ],
+        watches: async () => [watch()],
+      }),
+      "/inbox/extractions",
+    );
+    const [card] = await within(page()).findAllByRole("article");
+    expect(within(card!).getByText(/^Decided by/).parentElement?.textContent).toBe("Decided by Watch Tower");
+  });
+
   it("shows the empty state", async () => {
     renderApp(fakeClient(), "/inbox/extractions");
     expect(await within(page()).findByText("No extractions yet.")).toBeInTheDocument();

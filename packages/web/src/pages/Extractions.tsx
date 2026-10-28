@@ -84,7 +84,7 @@ type ListProps = {
 // The extractions of a watch, oldest first. Unfiled: File, Scope, Dev, Drop, and Fix here when fixable. No
 // action while the runner files it. A failed filing shows the error with the actions. Filed: its issue, and a
 // link to the watch that Scope or Dev started. Fixing in an open watch: "Back to unfiled". Fixed: the short
-// sha. Dropped in an open watch: "File". When Jev decided it: "Jev" and the probability of the action.
+// sha. Dropped in an open watch: "File". Jev decided it: "Jev" and the probability. The merge filed it: "Watch Tower".
 export function ExtractionList({ extractions, fixable, open, onChange }: ListProps) {
   if (extractions.length === 0) return <p className="state">No extractions yet.</p>;
   return (
@@ -139,6 +139,15 @@ function DecidedByJev({ hint }: { hint: ExtractionHint | null }) {
     <span className="decided-by">
       <span className="visually-hidden">Decided by </span>Jev
       {hint?.answer && <HintPercent hint={hint} action={hint.answer} />}
+    </span>
+  );
+}
+
+// "Watch Tower": the merge of the PR of the watch filed the extraction (ADR 0016).
+function DecidedByWatchTower() {
+  return (
+    <span className="decided-by">
+      <span className="visually-hidden">Decided by </span>Watch Tower
     </span>
   );
 }
@@ -217,6 +226,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
         <span className={`badge badge-${status}`}>{status}</span>
         <span>{e.team}</span>
         {e.decidedBy === "jev" && <DecidedByJev hint={e.hint} />}
+        {e.decidedBy === "watchtower" && <DecidedByWatchTower />}
         {e.issue && <IssueLink issue={e.issue} withTitle cardTitle={e.title} />}
         {e.status === "filed" && e.startedWatchId && (
           <Link to={`/watches/${encodeURIComponent(e.startedWatchId)}`}>Open the watch of {e.issue}</Link>
