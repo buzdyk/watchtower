@@ -150,6 +150,25 @@ export type StartInput = {
 // start checked. A resumed run has none: the turn checks the PR of the watch again.
 type Working = Run & { checkedPr?: string };
 
+// The options of a turn of the agent. Names, not places, so that a new option cannot move another.
+type TurnOptions = {
+  // The Agent SDK session that the turn resumes.
+  resumeId?: string | null;
+  onStart?: () => Promise<unknown>;
+  // True for a chat turn of a run that waits for an answer. The turn leaves the run waiting, also when it fails.
+  keepWaiting?: boolean;
+  // True for a turn on a chat message. A chat turn on a run that handed back must not need a PR.
+  chat?: boolean;
+  // The error of the run before a chat turn on a failed run. Undefined when the run was not failed.
+  failed?: { error: string | null };
+  // Runs after the agent ends the turn without an error, before the run gets its status.
+  afterTurn?: () => Promise<void>;
+  // Stops the beats of the run. The beats start before the turn, so a slow PR check does not stop them.
+  stopBeats?: () => void;
+  // Runs at the init message of the SDK, when the agent starts. It logs its errors.
+  onInit?: () => Promise<void>;
+};
+
 // interrupted: the runner stopped before the turn ended. A runner-restarted wakeup resumes the run.
 export type Outcome = "done" | "waiting" | "interrupted" | "failed";
 
@@ -350,7 +369,7 @@ export function createRunner({
       await client.runs.heartbeat(claimed.id);
       const r: Working = { ...claimed, kind, worktree, branch, ...set, ...(prUrl ? { checkedPr: prUrl } : {}) };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
-      return run(r, prompt, cwd, undefined, undefined, false, false, undefined, undefined, stopBeats);
+      return run(r, prompt, cwd, { stopBeats });
     });
   }
 
@@ -723,7 +742,16 @@ export function createRunner({
         }
       }
       const chat = wakeup.reason === "chat-reply";
-      return await run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, chat, failed, afterTurn, stopBeats, onInit);
+      return await run(r, prompt, cwd, {
+        resumeId: r.sdkSessionId,
+        onStart,
+        keepWaiting,
+        chat,
+        failed,
+        afterTurn,
+        stopBeats,
+        onInit,
+      });
     } finally {
       stopBeats();
     }
@@ -807,23 +835,11 @@ export function createRunner({
   // A turn of the agent, then the run ends done or failed, or waits. A run that asked a question is
   // waiting already: the API set it. The beats of the run start before the turn: the beats of stopBeats from
   // the change to running, or else new beats. The turn stops them at its end, before the activity flush.
-  async function run(
-    r: Working,
-    prompt: string,
-    cwd: string,
-    resumeId?: string | null,
-    onStart?: () => Promise<unknown>,
-    keepWaiting = false,
-    chat = false,
-    failed?: { error: string | null },
-    afterTurn?: () => Promise<void>,
-    stopBeats?: () => void,
-    onInit?: () => Promise<void>,
-  ): Promise<Outcome> {
-    const stop = stopBeats ?? beat(r.id);
+  async function run(r: Working, prompt: string, cwd: string, options: TurnOptions = {}): Promise<Outcome> {
+    const stop = options.stopBeats ?? beat(r.id);
     let ended: Awaited<ReturnType<typeof turn>>;
     try {
-      ended = await turn(r, prompt, cwd, resumeId, onStart, keepWaiting, chat, failed, afterTurn, stop, onInit);
+      ended = await turn(r, prompt, cwd, { ...options, stopBeats: stop });
     } finally {
       stop();
     }
@@ -848,20 +864,16 @@ export function createRunner({
     r: Working,
     prompt: string,
     cwd: string,
-    resumeId?: string | null,
-    onStart?: () => Promise<unknown>,
-    // True for a chat turn of a run that waits for an answer. The turn leaves the run waiting, also when it fails.
-    keepWaiting = false,
-    // True for a turn on a chat message. A chat turn on a run that handed back must not need a PR.
-    chat = false,
-    // The error of the run before a chat turn on a failed run. Undefined when the run was not failed.
-    failed?: { error: string | null },
-    // Runs after the agent ends the turn without an error, before the run gets its status.
-    afterTurn?: () => Promise<void>,
-    // Stops the beats of the run. The beats start before the turn, so a slow PR check does not stop them.
-    stopBeats: () => void = () => {},
-    // Runs at the init message of the SDK, when the agent starts. It logs its errors.
-    onInit?: () => Promise<void>,
+    {
+      resumeId,
+      onStart,
+      keepWaiting = false,
+      chat = false,
+      failed,
+      afterTurn,
+      stopBeats = () => {},
+      onInit,
+    }: TurnOptions = {},
   ): Promise<{ outcome: Outcome; error: string | null; asked: boolean }> {
     const scoping = r.kind === "scoping";
     // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
