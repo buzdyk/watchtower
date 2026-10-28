@@ -208,16 +208,17 @@ export function createOpsTools({
     `Read the health of the compose services, of the api (GET /health) and of the runner (the runner lease). After op_execute of up it waits up to ${healthWaitMs.up / 60_000} minutes for each service to be healthy. After op_execute of runner it waits up to ${healthWaitMs.runner / 60_000} minute for a new runner lease.`,
     {},
     async () => {
-      const wait = executed && executed.exitCode === 0 ? healthWaitMs[action] : 0;
-      // A call before op_execute does not start the wait.
-      const since = executed ? (healthSince ??= now()) : now();
+      // A call before op_execute does not start the wait, and its read does not count for op_finish.
+      const after = executed;
+      const wait = after && after.exitCode === 0 ? healthWaitMs[action] : 0;
+      const since = after ? (healthSince ??= now()) : now();
       let read = await readHealth();
       while (read.healthy === false && now() - since < wait) {
         await sleep(healthPollMs);
         read = await readHealth();
       }
       if (read.healthy === false && action === "runner") read = { ...read, runnerLogTail: await ops.runnerLogTail() };
-      lastHealth = read;
+      if (after) lastHealth = read;
       return ok(read);
     },
   );

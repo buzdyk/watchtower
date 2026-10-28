@@ -362,6 +362,22 @@ describe("op_finish", () => {
     expect(tools.finished()).toEqual({ status: "failed", summary: "Stopped by the user.", followUp: null });
   });
 
+  it("runner: refuses done when the only healthy op_health came before op_execute", async () => {
+    const { call, lease, clock } = await opsSetup("runner");
+    // The old runner holds the lease. Before op_execute, op_health reads it as healthy.
+    lease.holder = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 10, expiresAt: new Date(clock.at + 3_600_000).toISOString() };
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true });
+    await call(OP_EXECUTE);
+    expect(await call(OP_FINISH, { status: "done", summary: "Restarted." })).toMatchObject({ error: true, text: "Call op_health before done." });
+  });
+
+  it("up: refuses done when the only healthy op_health came before op_execute", async () => {
+    const { call } = await opsSetup("up");
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true });
+    await call(OP_EXECUTE);
+    expect(await call(OP_FINISH, { status: "done", summary: "Up." })).toMatchObject({ error: true, text: "Call op_health before done." });
+  });
+
   it("pull: adds the blockers of op_check to the summary of a pull that did not run", async () => {
     const { call, tools, exec } = await opsSetup("pull", { branch: "feature" });
     await call(OP_CHECK);
