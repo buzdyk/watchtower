@@ -782,10 +782,6 @@ button.primary:disabled {
   gap: var(--space-4);
 }
 
-.watch-controls > .run-links {
-  margin: 0;
-}
-
 .field {
   display: grid;
   gap: var(--space-1);

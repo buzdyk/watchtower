@@ -519,7 +519,7 @@ function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: (url: string) 
   const button = !editing && (
     <button
       type="button"
-      className="link-button"
+      className="secondary"
       onClick={() => {
         setValue(prUrl ?? "");
         setInvalid(null);
@@ -539,7 +539,8 @@ function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: (url: string) 
 
   return (
     <>
-      {button && <p className="run-links">{button}</p>}
+      {/* A block, so the grid of the panel does not stretch the button. */}
+      {button && <div>{button}</div>}
       {editing && (
         <form className="pr-form" aria-label="Set the PR" onSubmit={submit} onKeyDown={onKeyDown} noValidate>
           <div className="field">
