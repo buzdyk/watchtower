@@ -419,6 +419,16 @@ describe("messageWaits of an ops watch", () => {
     expect(await call("POST", `/watches/${run.watchId}/done`)).toMatchObject(blocked(DONE_WAITS.messageWaits));
   });
 
+  it("stays open when one write ends the ops run and gives it its first session while a message waits", async () => {
+    const { call, client } = await setup();
+    const { run } = await client.ops.start({ action: "pull" });
+    await client.runs.claim({ kind: "ops" });
+    await client.watches.addMessage(run.watchId, { text: "Also pull the tags." });
+    await client.runs.update(run.id, { status: "done", sdkSessionId: "s1" });
+    expect(await client.watches.get(run.watchId)).toMatchObject({ doneAt: null, messageWaits: true });
+    expect(await call("POST", `/watches/${run.watchId}/done`)).toMatchObject(blocked(DONE_WAITS.messageWaits));
+  });
+
   it("does not let Mark done pass while the ops run is queued, running, waiting or interrupted", async () => {
     const { call, client } = await setup();
     const { run } = await client.ops.start({ action: "runner" });
