@@ -8,8 +8,8 @@
 # without it, a worktree takes over the containers of the primary checkout.
 # The test points ENV_FILE at a temp file.
 ENV_FILE ?= .env
-env = $(shell sed -n 's/^$(1)=//p' $(ENV_FILE) 2>/dev/null)
 env_of = $(shell sed -n 's/^$(2)=//p' $(1) 2>/dev/null)
+env = $(call env_of,$(ENV_FILE),$(1))
 # make host-check reads the host service URLs from this file when the shell has none.
 # The test points HOST_ENV_FILE at a temp file.
 HOST_ENV_FILE ?= .devcontainer/.env
@@ -172,8 +172,8 @@ prune:
 
 ## Ask each host model service that is set for an answer: reachable, unreachable or not set.
 ## Any HTTP answer is reachable. It always exits 0: a host service is optional.
-## The URL of the shell wins: clients in the devcontainer see that one. Else the URL of
-## .devcontainer/.env is used, for a change that is not in the container until the next rebuild.
+## The URL of the shell wins: clients in the devcontainer see that one. When the shell has none,
+## the URL of .devcontainer/.env is used.
 ## The URLs go to the recipe in its env, not in the shell text.
 host-check: export WHISPER_URL := $(or $(WHISPER_URL),$(call env_of,$(HOST_ENV_FILE),WHISPER_URL))
 host-check: export LLM_URL := $(or $(LLM_URL),$(call env_of,$(HOST_ENV_FILE),LLM_URL))
