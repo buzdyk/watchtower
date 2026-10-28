@@ -1,6 +1,6 @@
 # 0010. The runner reports the stacks of its runs
 
-[ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md) lets the web app start the stack of the checkout with `make up`, through a supervisor.
+[ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md) lets the web app start the stack of the checkout that runs the runner with `make up`, through a supervisor. The supervisor of ADR 0017 also calls Docker: it reads the compose stack of the checkout that runs the runner, and `make up` recreates that stack.
 
 Status: accepted
 Date: 2026-10-25

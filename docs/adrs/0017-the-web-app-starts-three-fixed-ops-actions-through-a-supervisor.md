@@ -6,20 +6,21 @@ Date: 2026-10-28
 ## Context
 
 The user keeps a console open on the devcontainer to run three commands: `make runner`,
-a fast-forward of `main` in the checkout of the stack, and `make up`.
+a fast-forward of `main` in the checkout that runs the runner (not `WATCHTOWER_REPO`), and
+`make up`.
 
 [ADR 0010](0010-the-runner-reports-the-stacks-of-its-runs.md) says that nothing in Watch Tower
 starts, stops or removes a stack. [ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md)
 says that a restart of the runner stays manual until the runner recovers the runs that a restart
 stops (WT-32). WT-32 is done.
 
-The runner cannot run these commands: `make runner` and `make up` stop it. The api cannot run
-them: it runs in a container with no Docker access.
+The runner cannot run `make runner` or `make up`: they stop it. The api cannot run them: it runs
+in a container with no Docker access.
 
 ## Decision
 
 The web app has one button for each of three fixed actions. Each action has one fixed command.
-The cwd is the checkout of the stack. The env has no `WATCHTOWER_RUN`.
+The cwd is the checkout that runs the runner. The env has no `WATCHTOWER_RUN`.
 
 | Action   | Command                                              |
 | -------- | ---------------------------------------------------- |
@@ -32,11 +33,14 @@ Each button press makes a run of the kind `ops`, in a new watch without an issue
 a time. The agent, its questions and its report show in the timeline of the watch, as for the
 other runs.
 
-A supervisor process runs the ops runs. It runs in the checkout of the stack, outside the runner
-and outside compose. It claims ops runs and their wakeups, one run at a time. The runner never
-claims an ops run, and its stale-heartbeat check skips ops runs. `make up` and `make runner` do
-not stop the supervisor. Only `make supervisor` restarts it. The supervisor reports to the api
-each minute. When no current report exists, the web app disables the buttons.
+A supervisor process runs the ops runs. It runs in the checkout that runs the runner, outside
+the runner and outside compose. It claims ops runs and their wakeups, one run at a time. The
+runner never claims an ops run or its wakeups, and its stale-heartbeat check skips ops runs. The
+supervisor runs the stale-heartbeat check for ops runs, as the runner does for the other runs.
+
+`make up` and `make runner` do not stop the supervisor. Only `make supervisor` restarts it. The
+supervisor reports to the api each minute. When no current report exists, the web app disables
+the buttons.
 
 The agent of an ops run has only fixed tools:
 
@@ -67,8 +71,14 @@ Rejected:
 
 ## Consequences
 
-- The web app can start the stack of the checkout and restart the runner. This changes ADR 0010
-  and ADR 0013 for these actions only.
+- The web app can start the stack of the checkout that runs the runner and restart the runner.
+  This changes ADR 0013 for these actions only.
+- The supervisor also calls Docker: `op_check` reads the compose stack, `op_health` reads the
+  health of the compose services, and `make up` recreates the stack and removes the unused
+  `watchtower-*` networks. This changes ADR 0010: the runner is not the only part that calls
+  Docker.
+- `make up` recreates the api and the web app. During an `up` action, the supervisor tries its
+  api calls again until the api answers.
 - `make runner` and `make up` stop the runs in a turn. The runs resume as WT-32 says. The agent
   asks the user before it executes when `op_check` finds running runs.
 - When the supervisor does not run, the web app disables the buttons. The user runs
