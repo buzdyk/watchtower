@@ -222,7 +222,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
           {e.body && <p className="message-text">{e.body}</p>}
           {fileable && e.error && <p className="state-error">The runner could not file it: {e.error}</p>}
           {fileable && (
-            <div className="actions">
+            <div className="actions extraction-actions">
               <button type="button" className={kind("drop")} disabled={sending} onClick={() => send(() => client.extractions.drop(e.id))}>
                 Drop
                 <HintPercent hint={e.hint} action="drop" />
