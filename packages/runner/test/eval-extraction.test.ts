@@ -217,9 +217,9 @@ describe("the export of the stored cases", () => {
       fetch: (async () =>
         new Response(
           JSON.stringify([
-            extraction({ id: "e2", status: "dropped", createdAt: "2026-10-02T10:00:00.000Z" }),
-            extraction({ id: "e1", status: "fixed", createdAt: "2026-10-01T10:00:00.000Z" }),
-            extraction({ id: "e3", status: "dropped", createdAt: "2026-10-03T10:00:00.000Z" }),
+            extraction({ id: "e2", status: "dropped", decidedBy: "user", createdAt: "2026-10-02T10:00:00.000Z" }),
+            extraction({ id: "e1", status: "fixed", decidedBy: "user", createdAt: "2026-10-01T10:00:00.000Z" }),
+            extraction({ id: "e3", status: "dropped", decidedBy: "user", createdAt: "2026-10-03T10:00:00.000Z" }),
           ]),
         )) as unknown as typeof fetch,
     });

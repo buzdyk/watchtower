@@ -424,6 +424,7 @@ describe("extractions page", () => {
       fileExtraction: async () => ({ ...e, status: "unfiled", filing: true, decidedBy: "user" }),
     });
     renderApp(client, "/inbox/extractions");
+    await user.click(await within(page()).findByRole("tab", { name: "Processed" }));
     const [open, done] = await within(page()).findAllByRole("article");
     await user.click(await within(open!).findByRole("button", { name: "File" }));
     expect(within(done!).queryByRole("button", { name: "File" })).toBeNull();
@@ -433,6 +434,7 @@ describe("extractions page", () => {
   });
 
   it("shows Jev and the probability of the action on an extraction that Jev decided, and nothing for the user", async () => {
+    const user = userEvent.setup();
     renderApp(
       fakeClient({
         allExtractions: async () => [
@@ -443,12 +445,14 @@ describe("extractions page", () => {
       }),
       "/inbox/extractions",
     );
+    await user.click(await within(page()).findByRole("tab", { name: "Processed" }));
     const [jev, mine] = await within(page()).findAllByRole("article");
     expect(within(jev!).getByText(/^Decided by/).parentElement?.textContent).toBe("Decided by Jev, Jev hint 94%");
     expect(within(mine!).queryByText(/^Decided by/)).toBeNull();
   });
 
   it("shows Watch Tower on an extraction that the merge filed", async () => {
+    const user = userEvent.setup();
     renderApp(
       fakeClient({
         allExtractions: async () => [
@@ -458,6 +462,7 @@ describe("extractions page", () => {
       }),
       "/inbox/extractions",
     );
+    await user.click(await within(page()).findByRole("tab", { name: "Processed" }));
     const [card] = await within(page()).findAllByRole("article");
     expect(within(card!).getByText(/^Decided by/).parentElement?.textContent).toBe("Decided by Watch Tower");
   });
