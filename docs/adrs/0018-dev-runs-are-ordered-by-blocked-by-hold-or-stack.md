@@ -1,4 +1,4 @@
-# 0017. Dev runs are ordered by blocked-by: hold or stack
+# 0018. Dev runs are ordered by blocked-by: hold or stack
 
 Status: accepted
 Date: 2026-10-28

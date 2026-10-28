@@ -96,5 +96,5 @@ Rejected:
 
 - ADRs: [0007](0007-runner-implementation-runs-commit-and-push.md),
   [0009](0009-runner-handoff-runs.md), [0011](0011-chats-run-in-the-primary-checkout.md),
-  [0017](0017-dev-runs-are-ordered-by-blocked-by-hold-or-stack.md).
+  [0018](0018-dev-runs-are-ordered-by-blocked-by-hold-or-stack.md).
 - Issues: WT-113, WT-228, WT-234, WT-120, WT-121, WT-32, WT-443.
