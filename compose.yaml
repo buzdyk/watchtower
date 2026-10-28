@@ -11,7 +11,9 @@
 # before compose up, else Docker makes it as root and Postgres cannot write to it.
 #
 # watchtower-browser is a Playwright browser server for screenshots and e2e specs. It opens the
-# web app at http://watchtower-web:4800. Its port on the host is random, so each worktree stack
+# web app at http://watchtower-web:4800. Chromium treats that origin as a secure context, so
+# Notification and the other secure-context APIs work there. The server serves only Chromium:
+# firefox.connect and webkit.connect fail. Its port on the host is random, so each worktree stack
 # gets its own: `docker compose port watchtower-browser 3000` (or `make status`) prints it.
 # Connect with chromium.connect("ws://localhost:<port>/"). The client needs the same Playwright
 # version as docker/browser/Dockerfile.
