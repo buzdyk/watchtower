@@ -2,19 +2,19 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { AnswerQuestion, CreateQuestion, Question, RecordDecision, UpdateQuestion } from "@watchtower/contract";
-import { type Db, first, type Store } from "../db/index.ts";
+import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, questions, type Row as StoredRow, runs } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
-import { reopenForRun, requireWatch } from "./watches.ts";
+import { lockWatch, reopenForRun } from "./watches.ts";
 
 const ListQuery = Question.pick({ status: true, issue: true, runId: true }).partial();
 
 // The watch comes from the run: a question in a watch without an issue links to its watch.
 type Row = StoredRow<typeof questions> & { watchId: string };
 
-const selectQuestions = (store: Store) =>
+const selectQuestions = (store: Reader) =>
   store
     .select({ ...fields(questions), watchId: runs.watchId })
     .from(questions)
@@ -29,12 +29,14 @@ function toQuestion({ answerOptionKey, answerText, answeredBy, answeredAt, toolC
 }
 
 // The issue of the watch of the run, or null in a watch without an issue. The input has no issue: the
-// contract drops an issue that an old client sends.
+// contract drops an issue that an old client sends. The read locks the watch row, so a link of an issue to the
+// watch waits for the commit of the new row, or the read waits for the commit of the link. Call it before a
+// write of a run of the watch: a link locks the watch and then writes its runs.
 async function watchIssue(store: Store, run: { watchId: string }): Promise<string | null> {
-  return (await requireWatch(store, run.watchId)).issue;
+  return (await lockWatch(store, run.watchId)).issue;
 }
 
-async function requireQuestion(store: Store, id: string): Promise<Row> {
+async function requireQuestion(store: Reader, id: string): Promise<Row> {
   const row = await first(selectQuestions(store).where(eq(questions.id, id)).limit(1));
   if (!row) throw notFound("question");
   return row;
@@ -42,20 +44,23 @@ async function requireQuestion(store: Store, id: string): Promise<Row> {
 
 // The row of an earlier call with the same tool call ID. The agent sends a tool call again when
 // the response was lost, and that call must not make a second row.
-async function sentBefore(store: Store, toolCallId: string | undefined): Promise<Row | undefined> {
+async function sentBefore(store: Reader, toolCallId: string | undefined): Promise<Row | undefined> {
   if (toolCallId === undefined) return undefined;
   return first(selectQuestions(store).where(eq(questions.toolCallId, toolCallId)).limit(1));
 }
 
-export function questionRoutes(db: Db) {
+export function questionRoutes(db: Api) {
   return new Hono()
     .post("/", async (c) => {
       const input = await readBody(c, CreateQuestion);
-      const { row, repeat } = await db.transaction(async (tx) => {
+      const { row, repeat } = await db.write(async (tx) => {
         const before = await sentBefore(tx, input.toolCallId);
         if (before) return { row: before, repeat: true };
         const at = now();
         const run = await requireRun(tx, input.runId);
+        // The watch lock comes before the write of the run, as in a link of an issue. In the opposite order the
+        // two requests can deadlock.
+        const issue = await watchIssue(tx, run);
         // Only a running run waits: the agent asks during a turn. An ended run stays as it is, so that it
         // does not become active next to another active run of its issue.
         await tx
@@ -63,7 +68,6 @@ export function questionRoutes(db: Db) {
           .set({ status: "waiting", updatedAt: at })
           .where(and(eq(runs.id, run.id), eq(runs.status, "running")));
         await reopenForRun(tx, run);
-        const issue = await watchIssue(tx, run);
         const [inserted] = await tx
           .insert(questions)
           .values({ id: randomUUID(), ...input, issue, status: "open", createdAt: at })
@@ -75,7 +79,7 @@ export function questionRoutes(db: Db) {
     // The run goes on, so its status stays and no wakeup is made.
     .post("/decisions", async (c) => {
       const { pick, reason, ...input } = await readBody(c, RecordDecision);
-      const { row, repeat } = await db.transaction(async (tx) => {
+      const { row, repeat } = await db.write(async (tx) => {
         const before = await sentBefore(tx, input.toolCallId);
         if (before) return { row: before, repeat: true };
         const run = await requireRun(tx, input.runId);
@@ -117,7 +121,7 @@ export function questionRoutes(db: Db) {
     // Links the ADR of an open or answered question. Only the ADR changes: no status, answer, run or wakeup.
     .patch("/:id", async (c) => {
       const { adr } = await readBody(c, UpdateQuestion);
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const question = await requireQuestion(tx, c.req.param("id"));
         const [row] = await tx.update(questions).set({ adr }).where(eq(questions.id, question.id)).returning(fields(questions));
         return { ...row!, watchId: question.watchId };
@@ -126,7 +130,7 @@ export function questionRoutes(db: Db) {
     })
     .post("/:id/answer", async (c) => {
       const input = await readBody(c, AnswerQuestion);
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const question = await requireQuestion(tx, c.req.param("id"));
         if (question.status === "answered") throw conflict("question is already answered");
         if (input.optionKey !== null && !question.options.some((o) => o.key === input.optionKey)) {
@@ -144,8 +148,12 @@ export function questionRoutes(db: Db) {
             answeredBy: "user",
             answeredAt: now(),
           })
-          .where(eq(questions.id, question.id))
+          .where(and(eq(questions.id, question.id), eq(questions.status, "open")))
           .returning(fields(questions));
+        // With one connection (ADR 0014), the read check above stops a second answer. The WHERE protects the
+        // answer on a pool of more than one connection: there, another answer can come between the read and
+        // the update. That answer made the wakeup.
+        if (!updated) throw conflict("question is already answered");
         await addWakeup(tx, { reason: "question-answered", runId: question.runId, refId: question.id });
         return { ...updated!, watchId: question.watchId };
       });

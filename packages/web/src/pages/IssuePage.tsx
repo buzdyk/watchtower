@@ -6,7 +6,8 @@ import { Count } from "../components/Count.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
 import { issueUrl } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
-import { REFRESH_MS, usePolling } from "../usePolling.ts";
+import { useLive } from "../useLive.ts";
+import { topicsOf } from "../topics.ts";
 import { Decision, newestFirst } from "./Decision.tsx";
 import { NotFoundPage } from "./NotFoundPage.tsx";
 
@@ -24,15 +25,15 @@ type IssueData = { open: Question[]; answered: Question[]; runs: Run[]; watches:
 type Tab = "watches" | "questions" | "answers";
 
 // The issue, its current watch and Start dev run in the header. The watches, the open questions and
-// the answered questions in tabs. The user answers a question in the chat of its watch.
+// the answered questions in tabs. The user answers a question on the page of its watch.
 export function IssuePage({ issue }: { issue: string }) {
   const client = useClient();
   const id = useId();
   // The watch of a run does not change. So the page keeps the watch of each run that it got by ID,
-  // and the IDs of the runs that are not found, and gets only the other runs on the next poll.
+  // and gets only the other runs on the next load.
   // IssueRoute keys the page by the issue, so a new issue starts with no runs.
-  const known = useRef({ watchOf: new Map<string, string>(), gone: new Set<string>() });
-  const state = usePolling(async (): Promise<IssueData> => {
+  const known = useRef({ watchOf: new Map<string, string>() });
+  const state = useLive(async (): Promise<IssueData> => {
     const [open, answered, runs, watches] = await Promise.all([
       client.questions.list({ status: "open", issue }),
       client.questions.list({ status: "answered", issue }),
@@ -40,27 +41,22 @@ export function IssuePage({ issue }: { issue: string }) {
       client.watches.list({ issue }),
     ]);
     // When an issue moves to a new key, its questions move, but a busy run stays on the old key. The
-    // page gets such a run by its ID, for the chat link. A run that is not found gets no link. Another
-    // failure fails the load.
+    // page gets such a run by its ID, for the link to its watch. Each question has a run, so a
+    // failure of runs.get fails the load.
     const listed = new Set(runs.map((r) => r.id));
     const missing = [...new Set([...open, ...answered].map((q) => q.runId))].filter(
-      (id) => !listed.has(id) && !known.current.watchOf.has(id) && !known.current.gone.has(id),
+      (id) => !listed.has(id) && !known.current.watchOf.has(id),
     );
     await Promise.all(
       missing.map(async (id) => {
-        try {
-          known.current.watchOf.set(id, (await client.runs.get(id)).watchId);
-        } catch (err) {
-          if (!(err instanceof ApiRequestError && err.status === 404)) throw err;
-          known.current.gone.add(id);
-        }
+        known.current.watchOf.set(id, (await client.runs.get(id)).watchId);
       }),
     );
     const watchOf = new Map([...known.current.watchOf, ...runs.map((r) => [r.id, r.watchId] as const)]);
     return { open, answered: newestFirst(answered), runs, watches, watchOf };
-  }, REFRESH_MS);
+  }, topicsOf("questions", "runs", "watches"));
   const { data, error, loading } = state;
-  // The first load selects the tab: Questions when the issue has an open question. A later poll does
+  // The first load selects the tab: Questions when the issue has an open question. A later load does
   // not change the tab.
   const [tab, setTab] = useState<Tab | null>(null);
   if (tab === null && data) setTab(data.open.length > 0 ? "questions" : "watches");
@@ -151,10 +147,10 @@ export function IssuePage({ issue }: { issue: string }) {
               <Decision
                 question={q}
                 onUpdated={(updated) =>
-                  // The new ADR shows now, before the next poll.
+                  // The new ADR shows now, before the next load.
                   state.update((d) => ({ ...d, answered: d.answered.map((a) => (a.id === updated.id ? updated : a)) }))
                 }
-                links={watchOf(data, q) && <ChatLink watchId={watchOf(data, q)}>Open chat</ChatLink>}
+                links={<WatchLink watchId={watchOf(data, q)}>Open the watch</WatchLink>}
               />
             )}
           </Panel>
@@ -174,28 +170,23 @@ function latestRun(runs: Run[], watch: Watch): Run | null {
   return runs.find((r) => r.watchId === watch.id) ?? null;
 }
 
-// Null when the run of the question is not found.
-function watchOf(data: IssueData, question: Question): string | null {
-  return data.watchOf.get(question.runId) ?? null;
+// The load gets the run of each question, so watchOf has the run of each question.
+function watchOf(data: IssueData, question: Question): string {
+  return data.watchOf.get(question.runId)!;
 }
 
-// A question without a watch has no chat, so it gets no chat link.
-function ChatLink({ watchId, children }: { watchId: string | null; children: ReactNode }) {
-  if (!watchId) return null;
+function WatchLink({ watchId, children }: { watchId: string; children: ReactNode }) {
   return <Link to={`/watches/${encodeURIComponent(watchId)}`}>{children}</Link>;
 }
 
-// The user answers the question in the chat of its watch. A question without a watch has no chat, so
-// it gets no link. The page shows no answer form.
-function OpenQuestion({ question, watchId }: { question: Question; watchId: string | null }) {
+// The user answers the question on the page of its watch. The page shows no answer form.
+function OpenQuestion({ question, watchId }: { question: Question; watchId: string }) {
   return (
     <article className="card" aria-label={question.question}>
       <h2 className="card-title">{question.question}</h2>
-      {watchId && (
-        <p className="run-links">
-          <ChatLink watchId={watchId}>Answer in the chat</ChatLink>
-        </p>
-      )}
+      <p className="run-links">
+        <WatchLink watchId={watchId}>Answer in the watch</WatchLink>
+      </p>
     </article>
   );
 }
@@ -250,7 +241,7 @@ function StartDevRun({ issue }: { issue: string }) {
 // the link, so a screen reader that moves from link to link still hears the run status and "done".
 // The run badge shows "run" before the status, so a done run and a done watch do not show the same badge.
 // run: the latest run of the watch. Every watch has a run, but the page reads the runs and the watches
-// at the same time, so the runs can be from before a new watch. Then run is null, and the next poll
+// at the same time, so the runs can be from before a new watch. Then run is null, and the next load
 // shows the run.
 function WatchItem({ watch, run }: { watch: Watch; run: Run | null }) {
   const id = useId();

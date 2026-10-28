@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "runs_active_watch_unique" ON "runs" USING btree ("watch_id") WHERE "runs"."status" in ('queued', 'running', 'waiting', 'interrupted');

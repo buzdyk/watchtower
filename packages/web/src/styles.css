@@ -220,7 +220,8 @@ a {
   list-style: none;
 }
 
-.nav-links a {
+/* Only the links of the nav items: the start popup in the nav has links of its own. */
+.nav-links > li > a {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -230,7 +231,7 @@ a {
   border-radius: 8px;
 }
 
-.nav-links a:hover {
+.nav-links > li > a:hover {
   color: var(--text);
   background: var(--bg);
 }
@@ -316,7 +317,7 @@ a {
   font-size: 1.1rem;
 }
 
-.nav-sub a {
+.nav-sub > li > a {
   padding-left: var(--space-5);
 }
 
@@ -327,17 +328,17 @@ a {
   border-top: 1px solid var(--border);
 }
 
-.nav-minor a {
+.nav-minor > ul > li > a {
   font-size: 0.875rem;
   opacity: 0.7;
 }
 
-.nav-minor a:hover,
-.nav-minor a[aria-current="page"] {
+.nav-minor > ul > li > a:hover,
+.nav-minor > ul > li > a[aria-current="page"] {
   opacity: 1;
 }
 
-.nav-links a[aria-current="page"] {
+.nav-links > li > a[aria-current="page"] {
   font-weight: 600;
   color: var(--accent);
   background: var(--accent-soft);
@@ -526,6 +527,13 @@ a {
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
   align-items: center;
+  margin: 0 0 var(--space-2);
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+/* A line of text under a form, with links in the text. Not a flex row, so the sentence stays in one piece. */
+.form-hint {
   margin: 0 0 var(--space-2);
   font-size: 0.875rem;
   color: var(--muted);
@@ -767,10 +775,6 @@ button.primary:disabled {
   margin: var(--space-2) 0 0;
 }
 
-.pr-form {
-  margin-top: var(--space-2);
-}
-
 /* Runs */
 
 .run-form {
@@ -828,9 +832,10 @@ button.primary:disabled {
   display: block;
 }
 
-/* The PR row above the form needs space between them. */
-.watch-header .link-issue {
-  margin-top: var(--space-4);
+/* The Actions tab: the PR control, the link form and the run row, one under the other. */
+.watch-controls {
+  display: grid;
+  gap: var(--space-4);
 }
 
 .field {
@@ -1074,24 +1079,13 @@ button.link-button:disabled {
 
 /* Watch tabs */
 
-.watch-end {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
-  align-items: center;
-  justify-content: flex-end;
-  margin-bottom: var(--space-4);
-}
-
-/* The buttons of IssueRuns and MarkDone in one row at the right. The reasons and the errors go under
-   the row, at full width, and the Start dev run form goes over it. */
+/* The buttons of IssueRuns and MarkDone in one row. The reasons and the errors go under the row, at
+   full width, and the Start dev run form goes over it. */
 .watch-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
   align-items: center;
-  justify-content: flex-end;
-  margin-bottom: var(--space-4);
 }
 
 .watch-actions > .watch-end {
@@ -1110,16 +1104,10 @@ button.link-button:disabled {
   margin-bottom: 0;
 }
 
-.watch-blocked,
-.watch-done {
+.watch-blocked {
   margin: 0;
   font-size: 0.875rem;
   color: var(--muted);
-}
-
-/* The reasons sit at the right, next to the button. A reason that wraps keeps its lines at the right too. */
-.watch-blocked {
-  text-align: right;
 }
 
 /* The publish of a draft: the summary, the reasons and the button, one under the other. */
@@ -1150,9 +1138,7 @@ button.link-button:disabled {
 }
 
 .watch-end .state-error {
-  flex-basis: 100%;
   margin: 0;
-  text-align: right;
 }
 
 .start-dev {
@@ -1169,8 +1155,10 @@ button.link-button:disabled {
   margin: 0;
 }
 
+/* The tabs wrap on a narrow page, so the last tab stays in view. The line is under the last row. */
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   margin-bottom: var(--space-4);
   border-bottom: 1px solid var(--border);
