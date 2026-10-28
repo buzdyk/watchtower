@@ -12,6 +12,14 @@
 #   WORKTREE_SKIP_INSTALL=1  no pnpm install (the tests use it).
 #   WORKTREE_FETCH_TIMEOUT   the seconds that git fetch can take. Default: 60.
 #
+# The install lock: one pnpm install at a time. The installs of all the worktrees, also of the
+# other repo (/workspace and the runner clone repos/watchtower), share one pnpm store. Two
+# installs at the same time can fail in the store. So the script holds a flock on
+# <dir of `pnpm store path`>/worktree-install.lock around pnpm install. When that dir is not
+# readable or writable, or pnpm store path fails, the lock is in the common git dir. When
+# another install holds the lock, the script logs one line and waits, with no time limit. The
+# lock is released after the install, also when the install fails.
+#
 # The branch:
 #   - a local branch $BRANCH: the worktree uses it. When origin/$BRANCH is ahead of it, the
 #     script fast-forwards it. When the two have diverged, the script warns and keeps it. When
@@ -277,8 +285,31 @@ sed -i -E '/^(COMPOSE_PROJECT_NAME|WATCHTOWER_API_PORT|WATCHTOWER_WEB_PORT)=/d' 
 echo "    compose project $PROJECT, api on port $api_port, web on port $web_port"
 
 if [[ "${WORKTREE_SKIP_INSTALL:-}" != 1 ]]; then
+  # The install lock (see the header). The last line of pnpm store path is the path.
+  lock=""
+  store=$(cd "$WT" && pnpm store path 2>/dev/null | tail -1) || store=""
+  if [[ "$store" == /* ]]; then
+    lock_dir=$(dirname "$store")
+    mkdir -p "$lock_dir" 2>/dev/null || true
+    if [[ -r "$lock_dir" && -w "$lock_dir" ]] && : 2>/dev/null >>"$lock_dir/worktree-install.lock"; then
+      lock="$lock_dir/worktree-install.lock"
+    fi
+  fi
+  if [[ -z "$lock" ]]; then
+    lock="$common/worktree-install.lock"
+    : 2>/dev/null >>"$lock" || fail "cannot write the install lock $lock."
+  fi
+  exec {lock_fd}>>"$lock"
+  if ! flock -n "$lock_fd"; then
+    echo "==> pnpm install: waiting for another pnpm install to finish (lock $lock)"
+    flock "$lock_fd"
+  fi
   echo "==> pnpm install"
-  (cd "$WT" && pnpm install --frozen-lockfile) || fail "pnpm install --frozen-lockfile failed in $WT."
+  # pnpm does not get the lock fd: a process that pnpm leaves running must not hold the lock.
+  install_rc=0
+  (cd "$WT" && pnpm install --frozen-lockfile {lock_fd}>&-) || install_rc=$?
+  exec {lock_fd}>&-
+  [[ $install_rc -eq 0 ]] || fail "pnpm install --frozen-lockfile failed in $WT."
 fi
 
 echo "Worktree ready: $WT (branch $BRANCH)"
