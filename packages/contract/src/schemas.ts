@@ -439,7 +439,7 @@ export const RunStackService = z.object({
 // The last report of the compose stack of the worktree of a run (ADR 0010). The runner sends it. The api
 // stores one for each run.
 export const RunStack = z.object({
-  // COMPOSE_PROJECT_NAME of the worktree. Shown only, never used to address a stack.
+  // COMPOSE_PROJECT_NAME of the worktree. Shown only. Nothing addresses a stack by it.
   project: z.string().min(1),
   // Null when the runner could not read the stack. Empty when the project has no container.
   services: z.array(RunStackService).nullable(),
@@ -754,8 +754,8 @@ export const DiskSpace = z.object({
   error: z.string().min(1).nullable(),
 });
 
-// The last check of the disks of the runner (WT-247). Below minFree on one disk, the runner claims no run
-// and resumes no run, and held is true. A disk that the runner could not read holds no run.
+// The last check of the disks of the runner. Below minFree on one disk, the runner claims no run and
+// resumes no run, and held is true. A disk that the runner could not read holds no run (WT-247).
 export const ReportDisk = z.object({
   minFree: z.number().int().nonnegative(),
   disks: z.array(DiskSpace).min(1),
@@ -807,8 +807,9 @@ export const ReportRunner = z.object({
 // The API sets reportedAt with its own clock.
 export const RunnerReport = ReportRunner.extend({ reportedAt: Timestamp });
 
-// The runner lease (WT-436): one runner process works at a time. A runner works only while it holds the lease.
-// The holder renews it on each tick of its serve loop. A runner that a SIGKILL stopped holds it until expiresAt.
+// The runner lease: one runner process works at a time. A runner works only while it holds the lease.
+// The holder renews it on each tick of its serve loop. A runner that a SIGKILL stopped holds it until
+// expiresAt (WT-436).
 export const LEASE_TTL_MS = 60_000;
 
 export const TakeLease = z.object({
@@ -1006,7 +1007,29 @@ export const Extraction = z.object({
   hint: ExtractionHint.nullable(),
   // Who took the last action: File, Drop or Fix here. Null while unfiled and not filing.
   decidedBy: ExtractionDecider.nullable(),
+  // When Drop, the link or fix_extraction decided the extraction. Null while it is unfiled or fixing.
+  decidedAt: Timestamp.nullable(),
 });
+
+// The most rows in one page of GET /extractions.
+export const EXTRACTION_PAGE_MAX = 50;
+
+// The order of GET /extractions: unfiled, then fixing, then the filed, dropped and fixed ones. Newest first in
+// each: by createdAt for unfiled and fixing, by decidedAt for the others. Then the newest seq first.
+// status: a comma list, for example "unfiled,fixing". No status gives all statuses. No limit gives all the rows
+// after the cursor. cursor: the next of the previous page.
+export const ExtractionListQuery = z.object({
+  status: z
+    .string()
+    .transform((value) => value.split(","))
+    .pipe(z.array(ExtractionStatus).min(1))
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(EXTRACTION_PAGE_MAX).optional(),
+  cursor: z.string().min(1).optional(),
+});
+
+// next: the cursor of the last row of the page when more rows come after it. Else null.
+export const ExtractionPage = z.object({ items: z.array(Extraction), next: z.string().nullable() });
 
 // The API finds the watch from the run.
 export const RecordExtraction = z.object({
@@ -1080,7 +1103,8 @@ export const RecordAsk = z.object({
 // the hints and the decisions are the data to calibrate the routing gate (WT-28).
 export const HintAnswer = z.enum(["dev", "scoping"]);
 
-// The answer is dev only when Jev gives P(dev) of 0.9 or more (WT-22).
+// The answer of a sighting hint is dev when P(dev) is this value or more. The answer of an extraction
+// hint is the most probable action when its probability is this value or more, else null (WT-22).
 export const DEV_CUTOFF = 0.9;
 export const hintAnswer = (pDev: number): HintAnswer => (pDev >= DEV_CUTOFF ? "dev" : "scoping");
 
@@ -1169,7 +1193,8 @@ export const DraftRef = z.union([IssueKey, NewRef]);
 export const DraftAction = z.enum(["update", "create", "cancel"]);
 
 // The issue when the runner read it: its Linear updatedAt, and textHash, the sha256 hex of
-// `${title}\n${description}`. Null on a member of a draft from before WT-465.
+// `${title}\n${description}`. Null on a member of an old draft. Then the drift check compares the
+// updatedAt in Linear with the later of updatedAt and the linearUpdatedAt of the doc.
 export const EpicMember = z.object({
   key: IssueKey,
   updatedAt: Timestamp,
@@ -1409,6 +1434,7 @@ export type DoneIssue = z.infer<typeof DoneIssue>;
 export type DoneRow = z.infer<typeof DoneRow>;
 export type Extraction = z.infer<typeof Extraction>;
 export type ExtractionStatus = z.infer<typeof ExtractionStatus>;
+export type ExtractionPage = z.infer<typeof ExtractionPage>;
 export type ExtractionDecider = z.infer<typeof ExtractionDecider>;
 export type RecordExtraction = z.input<typeof RecordExtraction>;
 export type FileExtraction = z.input<typeof FileExtraction>;

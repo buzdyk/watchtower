@@ -251,3 +251,20 @@ describe("watches.create", () => {
     expect(await api.watches.create(input, { timeoutMs: 1000 }).catch((e: unknown) => e)).toBe(failure);
   });
 });
+
+describe("extractions.list", () => {
+  const page = { items: [], next: null };
+  const url = (c: ReturnType<typeof client>) => c.fetch.mock.calls[0]![0];
+
+  it("sends the status as a comma list", async () => {
+    const c = client(200, page);
+    await c.api.extractions.list({ status: ["unfiled", "fixing"], limit: 50 });
+    expect(url(c)).toBe("http://api/extractions?limit=50&status=unfiled%2Cfixing");
+  });
+
+  it("sends no status for an empty status, so the api gives all statuses and not 400", async () => {
+    const c = client(200, page);
+    expect(await c.api.extractions.list({ status: [] })).toEqual(page);
+    expect(url(c)).toBe("http://api/extractions");
+  });
+});

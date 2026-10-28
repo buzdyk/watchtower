@@ -70,8 +70,9 @@ directory with the name `none`.
 2. Run `scripts/ci-runner/setup <registration-token>`.
 3. Tools: the VM image is a minimal Ubuntu image without the apt package lists. The script does
    not install the tools that the job uses. In the VM (`colima ssh --profile ci`), run
-   `sudo apt-get update && sudo apt-get install -y make git python3`. `pnpm test` runs
-   `test/make.sh`, which calls `make` and `python3`, and the shell tests call `git`.
+   `sudo apt-get update && sudo apt-get install -y make git python3 jq`. `pnpm test` runs
+   `test/make.sh`, which calls `make` and `python3`, and `test/prose-lint.sh`, which calls `jq`.
+   The shell tests call `git`.
 4. Login: the LaunchAgent runs only after the user logs in. Turn on automatic login for the user
    (System Settings > Users & Groups). FileVault turns automatic login off. Without automatic
    login, the profile and the runner start only at the next login.

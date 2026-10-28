@@ -47,4 +47,56 @@ check "the job ends after 30 minutes" '[ "$(grep -c "^ *timeout-minutes:" .githu
 # The version of the image is free to change (WT-494): only the service and its image stay.
 check "the Postgres service stays" 'grep -qx "      postgres:" .github/workflows/ci.yml && grep -qE "^        image: postgres:[^ ]+$" .github/workflows/ci.yml'
 
+# The prose-lint step: from its "- name:" line to the next step.
+prose_step=$(awk '/^      - name: Prose lint$/ { on = 1; print; next } on && /^      - / { exit } on' .github/workflows/ci.yml)
+check "one prose-lint step in the workflow" '[ "$(grep -c "^      - name: Prose lint$" .github/workflows/ci.yml)" = 1 ]'
+check "the prose-lint step runs on a PR only" "grep -qx \"        if: github.event_name == 'pull_request'\" <<<\"\$prose_step\""
+check "the prose-lint step lints the changed files with GitHub annotations" \
+  'grep -qF "git diff -z --name-only --diff-filter=d \"\$BASE_SHA\" HEAD" <<<"$prose_step" && grep -q "scripts/prose-lint --github " <<<"$prose_step"'
+check "the prose-lint step annotates only the changed lines (--base \$BASE_SHA)" \
+  'grep -qF "scripts/prose-lint --github --base \"\$BASE_SHA\" " <<<"$prose_step"'
+check "the prose-lint step reads the NUL-separated names with mapfile -d ''" \
+  'grep -qF "mapfile -d '"''"' -t files" <<<"$prose_step"'
+check "the prose-lint step fetches the base before the diff" \
+  'fetch=$(grep -nF "git fetch --no-tags --depth=1 origin \"\$BASE_SHA\"" <<<"$prose_step" | cut -d: -f1); diff=$(grep -nF " diff -z " <<<"$prose_step" | cut -d: -f1); [ -n "$fetch" ] && [ -n "$diff" ] && [ "$fetch" -lt "$diff" ]'
+check "the prose-lint step has no process substitution around git diff" '! grep -qF "<(git" <<<"$prose_step"'
+
+# The run script of the step, in a git repo with a commit that adds a file with a non-ASCII name
+# and a file whose name starts with "--".
+# "git fetch" does nothing: the repo has no remote.
+prose_run=$(sed -n '/^        run: |$/,$p' <<<"$prose_step" | tail -n +2 | sed 's/^          //')
+step_tmp=$(mktemp -d)
+trap 'rm -rf "$step_tmp"' EXIT
+mkdir -p "$step_tmp/bin" "$step_tmp/repo/scripts" "$step_tmp/runner"
+# Git config of the test only: no user config, no global hooks, no commit signing.
+export GIT_CONFIG_GLOBAL="$step_tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
+git config --global user.name test
+git config --global user.email test@example.com
+cat >"$step_tmp/bin/git" <<EOF
+#!/bin/bash
+[ "\$1" = fetch ] && exit 0
+exec $(command -v git) "\$@"
+EOF
+chmod +x "$step_tmp/bin/git"
+cp -R scripts/prose-lint scripts/prose-lint.d "$step_tmp/repo/scripts/"
+(
+  cd "$step_tmp/repo" && git init -q && git commit -q --allow-empty -m base
+  printf 'a guard\n' >"$step_tmp/repo/café.md"
+  printf 'a guard\n' >"$step_tmp/repo/--x.md"
+  git add . && git commit -q -m change
+)
+base=$(git -C "$step_tmp/repo" rev-list --max-parents=0 HEAD)
+# run_step BASE_SHA runs the step in the repo and prints its output, then "exit N".
+run_step() {
+  (cd "$step_tmp/repo" && PATH="$step_tmp/bin:$PATH" BASE_SHA=$1 RUNNER_TEMP="$step_tmp/runner" bash -c "$prose_run" 2>/dev/null; echo "exit $?")
+}
+check "the prose-lint step lints a changed file with a non-ASCII name" \
+  'out=$(run_step "$base"); grep -qF "::warning file=café.md,line=1::guard:" <<<"$out" && [ "$(tail -n 1 <<<"$out")" = "exit 1" ]'
+check "the prose-lint step lints a changed file whose name starts with \"--\"" \
+  'out=$(run_step "$base"); grep -qF "::warning file=--x.md,line=1::guard:" <<<"$out"'
+check "the prose-lint step fails when git diff fails" \
+  'out=$(run_step 0000000000000000000000000000000000000000); [ "$(tail -n 1 <<<"$out")" != "exit 0" ]'
+check "the prose-lint step cannot fail the job" 'grep -qx "        continue-on-error: true" <<<"$prose_step"'
+check "the prose-lint step keeps its exit code in the log: no || true" '! grep -q "|| *true" <<<"$prose_step"'
+
 [ "$fails" = 0 ] || { echo "$fails failed"; exit 1; }

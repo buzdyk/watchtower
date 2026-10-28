@@ -1,6 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
-import type { Client } from "@watchtower/contract";
+import { type Client, EXTRACTION_PAGE_MAX } from "@watchtower/contract";
 import { extractions, watches } from "../src/db/schema.ts";
 import { fixHereMessage } from "../src/routes/extractions.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
@@ -42,19 +42,20 @@ describe("extractions", () => {
     expect(unfiled(list)).toBe(2);
   });
 
-  it("lists the extractions of all the watches, newest first, and filters them by status", async () => {
+  it("lists the extractions of all the watches, the unfiled ones first, and filters them by status", async () => {
     const { client, call, run } = await running();
     const first = await client.extractions.record({ runId: run.id, ...extraction });
     const other = await agentRun(client, "WT-2");
     const second = await client.extractions.record({ runId: other.id, ...extraction, title: "Second" });
     await client.extractions.drop(first.id);
     await client.extractions.file(second.id);
-    const list = await client.extractions.list();
-    expect(list.map((e) => [e.id, e.watchId, e.status, e.filing])).toEqual([
+    const { items, next } = await client.extractions.list();
+    expect(items.map((e) => [e.id, e.watchId, e.status, e.filing])).toEqual([
       [second.id, other.watchId, "unfiled", true],
       [first.id, run.watchId, "dropped", false],
     ]);
-    expect((await client.extractions.list({ status: "dropped" })).map((e) => e.id)).toEqual([first.id]);
+    expect(next).toBeNull();
+    expect((await client.extractions.list({ status: ["dropped"] })).items.map((e) => e.id)).toEqual([first.id]);
     expect((await call("GET", "/extractions?status=other")).status).toBe(400);
   });
 
@@ -817,5 +818,236 @@ describe("fix here", () => {
         body: { error: "the watch has 1 unfiled extraction" },
       });
     });
+  });
+});
+
+describe("the list of all the extractions", () => {
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  const open = ["unfiled", "fixing"] as const;
+  const processed = ["filed", "dropped", "fixed"] as const;
+
+  // A watch on WT-1 whose run has a worktree, so Fix here works.
+  async function inWorktree() {
+    const t = await running();
+    await t.client.runs.update(t.run.id, { worktree: "/wt/WT-1", branch: "wt-1", sdkSessionId: "sdk-1" });
+    const record = (title: string) => t.client.extractions.record({ runId: t.run.id, ...extraction, title });
+    // Sets the times of the row, so a test sets the order.
+    const at = (id: string, times: { createdAt?: string; decidedAt?: string | null }) =>
+      t.db.update(extractions).set(times).where(eq(extractions.id, id));
+    return { ...t, record, at };
+  }
+
+  const titles = (page: { items: { title: string }[] }) => page.items.map((e) => e.title);
+
+  it("Open: unfiled first, then fixing, newest createdAt first in each, then the newest seq", async () => {
+    const { client, record, at } = await inWorktree();
+    const fixOld = await record("fixing old");
+    const fixNew = await record("fixing new");
+    const old = await record("unfiled old");
+    const same1 = await record("unfiled same 1");
+    const same2 = await record("unfiled same 2");
+    const dropped = await record("dropped");
+    await client.extractions.fixHere(fixOld.id);
+    await client.extractions.fixHere(fixNew.id);
+    await client.extractions.drop(dropped.id);
+    await at(fixOld.id, { createdAt: "2026-10-20T08:00:00.000Z" });
+    await at(fixNew.id, { createdAt: "2026-10-20T12:00:00.000Z" });
+    await at(old.id, { createdAt: "2026-10-20T09:00:00.000Z" });
+    await at(same1.id, { createdAt: "2026-10-20T10:00:00.000Z" });
+    await at(same2.id, { createdAt: "2026-10-20T10:00:00.000Z" });
+    expect(titles(await client.extractions.list({ status: [...open] }))).toEqual([
+      "unfiled same 2",
+      "unfiled same 1",
+      "unfiled old",
+      "fixing new",
+      "fixing old",
+    ]);
+  });
+
+  it("Processed: newest decidedAt first, then the newest seq, not by createdAt", async () => {
+    const { client, run, record, at } = await inWorktree();
+    const a = await record("dropped first");
+    const b = await record("filed");
+    const c = await record("fixed");
+    const d = await record("dropped same");
+    await record("unfiled");
+    await client.extractions.drop(a.id);
+    await client.extractions.link(b.id, { issue: "WT-9" });
+    await client.extractions.fixHere(c.id);
+    await client.extractions.fixed(c.id, { runId: run.id, sha });
+    await client.extractions.drop(d.id);
+    await at(a.id, { createdAt: "2026-10-20T12:00:00.000Z", decidedAt: "2026-10-21T08:00:00.000Z" });
+    await at(b.id, { createdAt: "2026-10-20T08:00:00.000Z", decidedAt: "2026-10-21T12:00:00.000Z" });
+    await at(c.id, { createdAt: "2026-10-20T09:00:00.000Z", decidedAt: "2026-10-21T10:00:00.000Z" });
+    await at(d.id, { createdAt: "2026-10-20T07:00:00.000Z", decidedAt: "2026-10-21T10:00:00.000Z" });
+    const page = await client.extractions.list({ status: [...processed] });
+    expect(titles(page)).toEqual(["filed", "dropped same", "fixed", "dropped first"]);
+    expect(page.items.map((e) => [e.status, e.issue, e.sha])).toEqual([
+      ["filed", "WT-9", null],
+      ["dropped", null, null],
+      ["fixed", null, sha],
+      ["dropped", null, null],
+    ]);
+  });
+
+  it("gives pages of at most limit rows: next is the cursor of the last row while more rows come, then null", async () => {
+    const { client, record, at } = await inWorktree();
+    for (let i = 1; i <= 5; i++) {
+      const e = await record(`e${i}`);
+      await at(e.id, { createdAt: `2026-10-20T0${i}:00:00.000Z` });
+    }
+    const first = await client.extractions.list({ status: [...open], limit: 2 });
+    expect(titles(first)).toEqual(["e5", "e4"]);
+    expect(first.next).not.toBeNull();
+    const second = await client.extractions.list({ status: [...open], limit: 2, cursor: first.next! });
+    expect(titles(second)).toEqual(["e3", "e2"]);
+    const third = await client.extractions.list({ status: [...open], limit: 2, cursor: second.next! });
+    expect(titles(third)).toEqual(["e1"]);
+    expect(third.next).toBeNull();
+    // A page that ends at the last row has no next.
+    expect((await client.extractions.list({ status: [...open], limit: 5 })).next).toBeNull();
+    // The cursor is the base64url of the JSON of the sort key of the last row.
+    expect(JSON.parse(Buffer.from(first.next!, "base64url").toString())).toEqual({
+      r: 0,
+      t: "2026-10-20T04:00:00.000Z",
+      seq: expect.any(Number),
+    });
+  });
+
+  it("keeps the rows of a page at its cursor when a new row comes", async () => {
+    const { client, record } = await inWorktree();
+    for (let i = 1; i <= 4; i++) await record(`e${i}`);
+    const first = await client.extractions.list({ status: [...open], limit: 2 });
+    await record("new");
+    const second = await client.extractions.list({ status: [...open], limit: 2, cursor: first.next! });
+    expect(titles(second)).toEqual(["e2", "e1"]);
+    expect(titles(await client.extractions.list({ status: [...open], limit: 2 }))).toEqual(["new", "e4"]);
+  });
+
+  it("goes on from an unfiled cursor into the fixing rows, and from an open cursor into the decided rows", async () => {
+    const { client, record } = await inWorktree();
+    const fixing = await record("fixing");
+    const dropped = await record("dropped");
+    await record("unfiled");
+    await client.extractions.fixHere(fixing.id);
+    await client.extractions.drop(dropped.id);
+    const first = await client.extractions.list({ limit: 1 });
+    expect(titles(first)).toEqual(["unfiled"]);
+    const second = await client.extractions.list({ limit: 1, cursor: first.next! });
+    expect(titles(second)).toEqual(["fixing"]);
+    const third = await client.extractions.list({ limit: 1, cursor: second.next! });
+    expect(titles(third)).toEqual(["dropped"]);
+    expect(third.next).toBeNull();
+  });
+
+  it("gives all the rows with no limit, also more than EXTRACTION_PAGE_MAX, and next null: the nav count", async () => {
+    const { client, record } = await inWorktree();
+    for (let i = 1; i <= EXTRACTION_PAGE_MAX + 1; i++) await record(`e${i}`);
+    const page = await client.extractions.list({ status: ["unfiled"] });
+    expect(page.items).toHaveLength(EXTRACTION_PAGE_MAX + 1);
+    expect(page.items[0]!.title).toBe(`e${EXTRACTION_PAGE_MAX + 1}`);
+    expect(page.next).toBeNull();
+  });
+
+  it("pages the Processed tab at the decidedAt of the last row", async () => {
+    const { client, record, at } = await inWorktree();
+    const a = await record("decided first");
+    const b = await record("decided last");
+    await client.extractions.drop(a.id);
+    await client.extractions.drop(b.id);
+    // The createdAt order is the reverse of the decidedAt order.
+    await at(a.id, { createdAt: "2026-10-20T12:00:00.000Z", decidedAt: "2026-10-21T08:00:00.000Z" });
+    await at(b.id, { createdAt: "2026-10-20T08:00:00.000Z", decidedAt: "2026-10-21T12:00:00.000Z" });
+    const first = await client.extractions.list({ status: [...processed], limit: 1 });
+    expect(titles(first)).toEqual(["decided last"]);
+    const second = await client.extractions.list({ status: [...processed], limit: 1, cursor: first.next! });
+    expect(titles(second)).toEqual(["decided first"]);
+    expect(second.next).toBeNull();
+  });
+
+  it("pages inside one sort time by seq", async () => {
+    const { client, record, at } = await inWorktree();
+    for (let i = 1; i <= 3; i++) await at((await record(`e${i}`)).id, { createdAt: "2026-10-20T10:00:00.000Z" });
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let i = 0; i < 3; i++) {
+      const page = await client.extractions.list({ status: ["unfiled"], limit: 1, cursor });
+      seen.push(...titles(page));
+      cursor = page.next ?? undefined;
+    }
+    expect(seen).toEqual(["e3", "e2", "e1"]);
+    expect(cursor).toBeUndefined();
+  });
+
+  it("pages two rows in the same millisecond, with microseconds in the store", async () => {
+    const { client, db, record } = await inWorktree();
+    for (let i = 1; i <= 3; i++) await record(`e${i}`);
+    // e1 and e2 differ only in the microseconds, e3 has the same microseconds as e2.
+    await db.execute(sql`UPDATE extractions SET created_at = '2026-10-20 10:00:00.123456+00' WHERE title IN ('e2', 'e3')`);
+    await db.execute(sql`UPDATE extractions SET created_at = '2026-10-20 10:00:00.123999+00' WHERE title = 'e1'`);
+    const all = titles(await client.extractions.list({ status: ["unfiled"] }));
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await client.extractions.list({ status: ["unfiled"], limit: 1, cursor });
+      seen.push(...titles(page));
+      cursor = page.next ?? undefined;
+    } while (cursor !== undefined && seen.length < 10);
+    expect(seen).toEqual(all);
+    expect(seen).toEqual(["e3", "e2", "e1"]);
+  });
+
+  it("returns 400 for a bad status, limit or cursor", async () => {
+    const { call } = await inWorktree();
+    const key = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+    const bad = [
+      "status=",
+      "status=unfiled,other",
+      "status=unfiled,",
+      "limit=0",
+      "limit=51",
+      "limit=1.5",
+      "limit=many",
+      "cursor=",
+      "cursor=not%20base64",
+      `cursor=${Buffer.from("not json").toString("base64url")}`,
+      `cursor=${key([1, 2])}`,
+      `cursor=${key({ r: 3, t: "2026-10-20T10:00:00.000Z", seq: 1 })}`,
+      `cursor=${key({ r: 0, t: "yesterday", seq: 1 })}`,
+      `cursor=${key({ r: 0, t: "2026-10-20T10:00:00.000Z", seq: -1 })}`,
+      `cursor=${key({ r: 0, t: "2026-10-20T10:00:00.000Z" })}`,
+      `cursor=${key({ r: 0, t: "0000-01-01T00:00:00.000Z", seq: 1 })}`,
+    ];
+    for (const q of bad) expect((await call("GET", `/extractions?${q}`)).status, q).toBe(400);
+    expect((await call("GET", "/extractions?status=unfiled,fixing&limit=50")).status).toBe(200);
+    expect((await call("GET", `/extractions?cursor=${key({ r: 2, t: "2026-10-20T10:00:00.000Z", seq: 1 })}`)).status).toBe(200);
+  });
+
+  it("sets decidedAt to now on drop, link and fixed, and leaves it null on fix here and unfix", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { client, run, record } = await inWorktree();
+      const dropped = await record("dropped");
+      const filed = await record("filed");
+      const fixed = await record("fixed");
+      const unfixed = await record("unfixed");
+      expect(dropped.decidedAt).toBeNull();
+      vi.setSystemTime(new Date("2026-10-21T08:00:00.000Z"));
+      expect((await client.extractions.drop(dropped.id)).decidedAt).toBe("2026-10-21T08:00:00.000Z");
+      vi.setSystemTime(new Date("2026-10-21T09:00:00.000Z"));
+      expect((await client.extractions.link(filed.id, { issue: "WT-9" })).decidedAt).toBe("2026-10-21T09:00:00.000Z");
+      vi.setSystemTime(new Date("2026-10-21T10:00:00.000Z"));
+      expect((await client.extractions.fixHere(fixed.id)).decidedAt).toBeNull();
+      vi.setSystemTime(new Date("2026-10-21T11:00:00.000Z"));
+      expect((await client.extractions.fixed(fixed.id, { runId: run.id, sha })).decidedAt).toBe("2026-10-21T11:00:00.000Z");
+      await client.extractions.fixHere(unfixed.id);
+      expect((await client.extractions.unfix(unfixed.id)).decidedAt).toBeNull();
+      // A repeat link or fixed keeps the time of the decision.
+      vi.setSystemTime(new Date("2026-10-22T08:00:00.000Z"));
+      expect((await client.extractions.link(filed.id, { issue: "WT-9" })).decidedAt).toBe("2026-10-21T09:00:00.000Z");
+      expect((await client.extractions.fixed(fixed.id, { runId: run.id, sha })).decidedAt).toBe("2026-10-21T11:00:00.000Z");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
