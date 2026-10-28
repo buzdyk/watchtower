@@ -92,7 +92,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     const snapshots = readdirSync(meta)
       .filter((f) => f.endsWith("_snapshot.json"))
       .map((f) => ({ file: f, ...(JSON.parse(readFileSync(join(meta, f), "utf8")) as { id: string; prevId: string }) }));
-    const again = "Run `pnpm --filter @watchtower/api db:generate` again after the rebase. See Migrations in README.md.";
+    const again = "Run `pnpm --filter @watchtower/api db:generate` again after the rebase. See docs/migrations.md.";
     const byPrev = new Map<string, string>();
     for (const s of snapshots) {
       const other = byPrev.get(s.prevId);
