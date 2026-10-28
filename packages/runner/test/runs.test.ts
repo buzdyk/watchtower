@@ -3289,6 +3289,24 @@ describe("chats", () => {
     expect(s.calls[2]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
   });
 
+  it("posts the note only at the init of the turn, so a turn that fails before the init gives the line again", async () => {
+    let turns = 0;
+    const script: Script = async function* (ctx) {
+      turns += 1;
+      if (turns === 2) throw new Error("resume failed");
+      yield* chatDone(ctx);
+    };
+    const s = setup({ queue: [chat()], env, script });
+    await s.runner.claim();
+    await s.runner.idle();
+    await resumeLinked(s);
+    expect(s.calls[1]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
+    expect(linkNotes(s.fake)).toEqual([]);
+    await resumeLinked(s);
+    expect(s.calls[2]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+  });
+
   // Each resume gives the issue line, not only a chat message. A restart resumes only an interrupted run.
   it.each([
     ["question-answered", "done"],
