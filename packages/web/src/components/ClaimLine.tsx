@@ -4,8 +4,9 @@ import { CLOCK_MS, useNow, useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 
 // The line shows while the claim of the runner is stopped, and a line shows the Claude usage limit of the last
-// report: the pause until the reset, or the reset time after it. A failed load does not look like a runner that claims runs: a failed first load alerts,
-// and a failed refresh says that the line did not refresh. The lines then keep the last report.
+// report: the pause until the reset, or the reset time after it. A failed load does not look like a runner
+// that claims runs: a failed first load alerts, and a failed refresh says that the line did not refresh. The
+// lines then keep the last report.
 export function ClaimLine() {
   const client = useClient();
   const { data, error } = useLive(() => client.runner.get(), topicsOf("runner"));

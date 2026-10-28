@@ -417,7 +417,8 @@ export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge"
 export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
 
 // waiting: the agent asked a question and waits for the answer.
-// interrupted: the runner stopped before the turn ended. A runner-restarted wakeup resumes the run.
+// interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted
+// or usage-limit wakeup resumes the run.
 export const RunStatus = z.enum(["queued", "running", "waiting", "interrupted", "done", "failed"]);
 
 // A service of a compose stack, as docker compose ps gives it.
@@ -590,7 +591,8 @@ export const MergedWatchResult = z.object({ watch: Watch, blocked: z.string().nu
 export const unfiledBlock = (n: number) => `the watch has ${n} unfiled ${n === 1 ? "extraction" : "extractions"}`;
 export const isUnfiledBlock = (blocked: string) => /^the watch has \d+ unfiled extractions?$/.test(blocked);
 
-// No interrupted: only POST /runs/:id/interrupt sets it, with the runner-restarted wakeup that resumes the run.
+// No interrupted: only POST /runs/:id/interrupt sets it, with the runner-restarted or usage-limit wakeup that
+// resumes the run.
 export const UpdateRun = z
   .object({
     status: RunStatus.exclude(["interrupted"]),

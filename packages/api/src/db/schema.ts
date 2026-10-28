@@ -227,7 +227,7 @@ export const watches = pgTable(
 );
 
 // The statuses of an active run. A waiting run is active: the answer to its question resumes it. An
-// interrupted run is active: its runner-restarted wakeup resumes it. The routes check them, and the two
+// interrupted run is active: its runner-restarted or usage-limit wakeup resumes it. The routes check them, and the two
 // unique indexes of runs back the checks.
 export const activeRunStatuses: RunStatus[] = ["queued", "running", "waiting", "interrupted"];
 

@@ -95,7 +95,8 @@ async function requireNoActiveRun(store: Reader, run: { watchId: string; issue: 
 }
 
 // The runner-restarted wakeups of the run since its last other wakeup. A file-extraction wakeup and a
-// scoping-complete wakeup start no agent turn, so they do not count. A waiting run runs again only on an
+// scoping-complete wakeup start no agent turn, so they do not count. A usage-limit wakeup is not a stop of the
+// runner: it does not count, and it does not start the count again. A waiting run runs again only on an
 // answer or a chat message, and each of them makes a wakeup, so a wait also starts the count again.
 async function interruptsInARow(store: Reader, runId: string): Promise<number> {
   const reasons = await store
