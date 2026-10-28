@@ -33,6 +33,13 @@ const SUGGEST_LINE = [
   "If suggest_issues fails, list the issues in your reply.",
 ].join("\n");
 
+// record_ask does not stop the run. ask_question does: the run waits for the answer. A full disk needs an
+// action of the user before the step can go on, so ENOSPC stays ask_question.
+const ASK_LINES = [
+  "When an action that only the user can do comes up, and the run can go on without it, call record_ask with a short title and the steps. For example: merge a PR, set a token, log in to a service, or check a proof by hand. Do not only write it in a message.",
+  "When the run cannot go on without a decision or an action of the user, call ask_question, not record_ask.",
+];
+
 // A full disk stops the step. The agent does not work around it with files of other runs (WT-248).
 const DF_COMMAND = `df -h ${DISK_PATHS.join(" ")}`;
 const ENOSPC_LINE = `On ENOSPC ("no space left on device"), stop the step. Do not copy files from other runs, worktrees or /tmp. Run \`${DF_COMMAND}\` and call ask_question with its output. After the answer, do the step again from the start.`;
@@ -81,6 +88,7 @@ export function systemAppend(
     "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
     "The run pauses after ask_question. It resumes with the answer in a new message.",
     RECORD_BAR,
+    ...ASK_LINES,
     ENOSPC_LINE,
     ...(!issue && linear ? [SUGGEST_LINE] : []),
   ];

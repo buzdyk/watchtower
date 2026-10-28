@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
-import { activity, draft, draftDoc, extraction, issue, message, question, run, watch } from "../test/fixtures.ts";
+import { activity, ask, draft, draftDoc, extraction, issue, message, question, run, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
@@ -1088,6 +1088,9 @@ describe("watch extractions", () => {
     expect(tab(/^Extractions/)).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("No extractions yet.")).toBeVisible();
     await user.keyboard("{ArrowRight}");
+    expect(tab("Asks")).toHaveFocus();
+    expect(screen.getByText("No asks yet.")).toBeVisible();
+    await user.keyboard("{ArrowRight}");
     expect(tab("Activity")).toHaveFocus();
     await user.keyboard("{ArrowRight}");
     expect(tab("Draft")).toHaveFocus();
@@ -1664,10 +1667,10 @@ describe("watch draft", () => {
     expect(tab("Draft")).toHaveAccessibleName("Draft");
   });
 
-  it("shows the tabs Messages, Runs, Extractions, Activity, Draft and Actions, with Messages selected, and no tab, panel or log named Chat", async () => {
+  it("shows the tabs Messages, Runs, Extractions, Asks, Activity, Draft and Actions, with Messages selected, and no tab, panel or log named Chat", async () => {
     drafted();
     await screen.findByRole("tab", { name: "Draft" });
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Messages", "Runs", "Extractions", "Activity", "Draft", "Actions"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Messages", "Runs", "Extractions", "Asks", "Activity", "Draft", "Actions"]);
     expect(tab("Messages")).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tabpanel", { name: "Messages" })).toBeVisible();
     expect(screen.getByRole("log", { name: "Messages" })).toBeVisible();
@@ -1692,7 +1695,7 @@ describe("watch draft", () => {
     expect(client.drafts.get).not.toHaveBeenCalled();
   });
 
-  it("moves between Messages, Runs, Extractions, Activity and Actions with the arrow keys in a watch without an issue", async () => {
+  it("moves between Messages, Runs, Extractions, Asks, Activity and Actions with the arrow keys in a watch without an issue", async () => {
     const user = userEvent.setup();
     renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [started] }) }), "/watches/w1");
     await screen.findByRole("log", { name: "Messages" });
@@ -1701,6 +1704,8 @@ describe("watch draft", () => {
     expect(tab("Runs")).toHaveFocus();
     await user.keyboard("{ArrowRight}");
     expect(tab(/^Extractions/)).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(tab("Asks")).toHaveFocus();
     await user.keyboard("{ArrowRight}");
     expect(tab("Activity")).toHaveFocus();
     await user.keyboard("{ArrowRight}");
@@ -2075,6 +2080,73 @@ describe("the Actions tab", () => {
     const wraps = rulesOf(list.className).flatMap((rule) => [...(rule ?? "").matchAll(/flex-wrap:\s*([^;]+)/g)].map(([, value = ""]) => value.trim()));
     expect(wraps.length).toBeGreaterThan(0);
     for (const value of wraps) expect(value).toBe("wrap");
+  });
+});
+
+describe("watch asks", () => {
+  const tab = (name: string | RegExp) => screen.getByRole("tab", { name });
+  const panel = () => within(screen.getByRole("tabpanel", { name: /^Asks/ }));
+
+  function asks(list: () => Promise<ReturnType<typeof ask>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
+    const client = fakeClient({ getWatch: async () => withRuns(started), asks: list, ...more });
+    renderApp(client, "/watches/w1");
+    return client;
+  }
+
+  it("counts the open asks of the watch, and the count goes up when the agent records one", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let list = [ask({ id: "k1" }), ask({ id: "k2", status: "done", closedAt: "2026-10-20T11:00:00.000Z" })];
+    const client = asks(async () => list);
+    expect(await screen.findByRole("tab", { name: /^Asks\s*1\s*open$/ })).toBeInTheDocument();
+    expect(client.watches.asks).toHaveBeenCalledWith("w1");
+    list = [...list, ask({ id: "k3", title: "Set LINEAR_TOKEN" })];
+    await reload();
+    expect(tab(/^Asks/)).toHaveAccessibleName(/^Asks\s*2\s*open$/);
+  });
+
+  it("shows no count when the watch has no open asks, and marks the tab when the asks could not load", async () => {
+    asks(() => Promise.reject(new Error("the API is down")));
+    expect(await screen.findByRole("tab", { name: /^Asks\s*could not load$/ })).toBeInTheDocument();
+    cleanup();
+    asks(async () => [ask({ status: "dismissed", closedAt: "2026-10-20T11:00:00.000Z" })]);
+    await waitFor(() => expect(screen.getAllByRole("tab").map((t) => t.textContent)).toContain("Asks"));
+  });
+
+  it("lists the asks oldest first: an open one has Done and Dismiss, a closed one shows its status", async () => {
+    const user = userEvent.setup();
+    asks(async () => [ask({ id: "k1" }), ask({ id: "k2", title: "Log in to Fly", status: "dismissed", closedAt: "2026-10-20T11:00:00.000Z" })]);
+    await user.click(await screen.findByRole("tab", { name: /^Asks/ }));
+    const [open, closed] = panel().getAllByRole("article");
+    expect(open).toHaveAccessibleName("Merge PR #12");
+    expect(open).toHaveTextContent("The checks pass. Only you can merge it.");
+    expect(within(open!).getAllByRole("button").map((b) => b.textContent)).toEqual(["Dismiss", "Done"]);
+    expect(within(closed!).getByText("dismissed")).toBeInTheDocument();
+    expect(within(closed!).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("marks an ask done: the card shows it, and the tab count and the nav count go down at once", async () => {
+    const user = userEvent.setup();
+    const open = ask({ id: "k1" });
+    const done = { ...open, status: "done" as const, closedAt: "2026-10-20T11:00:00.000Z" };
+    const client = asks(async () => [open], { allAsks: async () => [open], doneAsk: async () => done });
+    const side = screen.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("link", { name: /^Asks\s*1\s*open$/ })).toBeInTheDocument();
+    await user.click(await screen.findByRole("tab", { name: /^Asks\s*1\s*open$/ }));
+    const card = panel().getByRole("article", { name: "Merge PR #12" });
+    await user.click(within(card).getByRole("button", { name: "Done" }));
+    expect(client.asks.done).toHaveBeenCalledWith("k1");
+    expect(await within(card).findByText("done")).toHaveClass("badge-done");
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(card).getByRole("heading", { name: "Merge PR #12" })).toHaveFocus();
+    expect(tab(/^Asks/)).toHaveAccessibleName("Asks");
+    expect(within(side).getByRole("link", { name: "Asks" })).toBeInTheDocument();
+  });
+
+  it("does not block Mark done with an open ask", async () => {
+    asks(async () => [ask()], { getWatch: async () => withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })) });
+    expect(await screen.findByRole("tab", { name: /^Asks\s*1\s*open$/ })).toBeInTheDocument();
+    await openActions();
+    await waitFor(() => expect(actions().getByRole("button", { name: /^Mark done/ })).toBeEnabled());
   });
 });
 

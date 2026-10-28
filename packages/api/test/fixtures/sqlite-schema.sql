@@ -2,7 +2,7 @@
 -- build their SQLite files from it. It follows the Postgres schema: it also has the columns that the Postgres store
 -- got after the cutover (extractions.sha, extractions.started_watch_id, wakeups.then_start, the lease columns
 -- of runner_report, watches.pr_merged_at, watches.merge_done_at) and the tables that it got after the cutover
--- (extraction_hints). The real SQLite store does not have them.
+-- (extraction_hints, asks). The real SQLite store does not have them.
 CREATE TABLE "__drizzle_migrations" (
 				id SERIAL PRIMARY KEY,
 				hash text NOT NULL,
@@ -23,6 +23,19 @@ CREATE TABLE `activity` (
 	`agent_type` text,
 	`at` text NOT NULL,
 	`created_at` text NOT NULL,
+	FOREIGN KEY (`run_id`) REFERENCES `runs`(`id`) ON UPDATE no action ON DELETE no action
+);
+CREATE TABLE `asks` (
+	`id` text PRIMARY KEY NOT NULL,
+	`watch_id` text NOT NULL,
+	`run_id` text NOT NULL,
+	`title` text NOT NULL,
+	`body` text NOT NULL,
+	`status` text NOT NULL,
+	`tool_call_id` text,
+	`created_at` text NOT NULL,
+	`closed_at` text,
+	FOREIGN KEY (`watch_id`) REFERENCES `watches`(`id`) ON UPDATE no action ON DELETE no action,
 	FOREIGN KEY (`run_id`) REFERENCES `runs`(`id`) ON UPDATE no action ON DELETE no action
 );
 CREATE TABLE `checkout_report` (

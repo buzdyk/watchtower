@@ -198,6 +198,17 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Oldest first.
       extractions: (watchId: string) =>
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),
+      // Oldest first.
+      asks: (watchId: string) => call("GET", `/watches/${id(watchId)}/asks`, z.array(s.Ask)),
+    },
+    asks: {
+      // The asks of all the watches. Newest first.
+      list: (params: { status?: s.AskStatus } = {}) => call("GET", `/asks${query(params)}`, z.array(s.Ask)),
+      // An open ask on the watch of the run.
+      record: (input: s.RecordAsk) => call("POST", "/asks", s.Ask, input),
+      // The user did the action.
+      done: (askId: string) => call("POST", `/asks/${id(askId)}/done`, s.Ask),
+      dismiss: (askId: string) => call("POST", `/asks/${id(askId)}/dismiss`, s.Ask),
     },
     extractions: {
       // The extractions of all the watches. Newest first.

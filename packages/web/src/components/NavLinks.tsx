@@ -1,5 +1,6 @@
 import { useId } from "react";
 import { NavLink } from "react-router";
+import { useOpenAsks } from "../openAsks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { STAGES, type Stage } from "../pages/WatchesPage.tsx";
@@ -12,6 +13,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const sightings = useOpenSightings();
   const questions = useOpenQuestions();
   const extractions = useUnfiledExtractions();
+  const asks = useOpenAsks();
   // The side menu and the mobile menu both have the nav, so the id of the title is unique to each.
   const id = useId();
   return (
@@ -46,6 +48,13 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
               Extractions
               <Count value={extractions.data?.length ?? 0} />
               {extractions.error && <FailedMark />}
+            </NavLink>
+          </li>
+          <li>
+            <NavLink to="/inbox/asks" onClick={onNavigate}>
+              Asks
+              <Count value={asks.data?.length ?? 0} />
+              {asks.error && <FailedMark />}
             </NavLink>
           </li>
         </ul>

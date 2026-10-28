@@ -1190,7 +1190,8 @@ button.link-button:disabled {
 
 .badge-unfiled,
 .badge-filing,
-.badge-fixing {
+.badge-fixing,
+.badge-open {
   color: var(--warn-text);
   background: var(--warn-soft);
 }

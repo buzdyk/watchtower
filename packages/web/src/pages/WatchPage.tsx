@@ -9,6 +9,7 @@ import {
   SCOPED_STATUS,
   SetWatchPr,
   StartKind,
+  type Ask,
   type Extraction,
   type Message,
   type MessageSubagent,
@@ -28,9 +29,11 @@ import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
 import { useLive, type Live } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
+import { openCount, useOpenAsks, withAskChange } from "../openAsks.tsx";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { ActivityList } from "./Activity.tsx";
 import { DraftPanel, loadDraft } from "./Draft.tsx";
+import { AskList } from "./Asks.tsx";
 import { ExtractionList, unfiledCount } from "./Extractions.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { RunCard } from "./RunCard.tsx";
@@ -53,7 +56,7 @@ type SubagentGroup = { kind: "subagent"; subagent: MessageSubagent; messages: Me
 
 // One watch in tabs. Messages: the prompts of its runs, the messages of the user and of the agent,
 // its questions and the issue lists of the agent, newest first, below the message box. A done watch has no message box. Extractions: the work
-// without a ticket that its agents recorded. Activity: the tool calls and the subagents of its runs, newest
+// without a ticket that its agents recorded. Asks: the actions that its agents left to the user. Activity: the tool calls and the subagents of its runs, newest
 // first. Draft: the spec drafts of the epic of its issue;
 // a watch without an issue has no draft. Actions: the controls of the watch. The key makes a new chat for each watch.
 export function WatchPage() {
@@ -89,12 +92,13 @@ function RunRedirectTo({ runId }: { runId: string }) {
   );
 }
 
-type Tab = "chat" | "runs" | "extractions" | "activity" | "draft" | "actions";
+type Tab = "chat" | "runs" | "extractions" | "asks" | "activity" | "draft" | "actions";
 
 function WatchChat({ watchId }: { watchId: string }) {
   const client = useClient();
   const openQuestions = useOpenQuestions();
   const unfiledExtractions = useUnfiledExtractions();
+  const openAsks = useOpenAsks();
   const id = useId();
   // The facts on the page. A load reads them when it ends, so loads that overlap keep the newest facts.
   const facts = useRef<PickFacts | null>(null);
@@ -116,6 +120,7 @@ function WatchChat({ watchId }: { watchId: string }) {
     facts.current = state.data?.facts ?? null;
   });
   const extractions = useLive(() => client.watches.extractions(watchId), topicsOf("extractions"));
+  const asks = useLive(() => client.watches.asks(watchId), topicsOf("asks"));
   const activity = useLive(() => client.watches.activity(watchId), topicsOf("activity"));
   const [tab, setTab] = useState<Tab>("chat");
   // True when the draft could not load and no earlier load gave a draft.
@@ -145,7 +150,12 @@ function WatchChat({ watchId }: { watchId: string }) {
     if (extraction.status !== "fixing") return;
     reloadWatch();
   };
+  const askChanged = (ask: Ask) => {
+    asks.update((list) => list.map((a) => (a.id === ask.id ? ask : a)));
+    openAsks.update((list) => withAskChange(list, ask));
+  };
   const unfiled = extractions.data ? unfiledCount(extractions.data) : 0;
+  const open = asks.data ? openCount(asks.data) : 0;
   const tabs: { key: Tab; label: ReactNode }[] = [
     { key: "chat", label: "Messages" },
     { key: "runs", label: "Runs" },
@@ -165,6 +175,24 @@ function WatchChat({ watchId }: { watchId: string }) {
           )}
           {/* With no count, the tab looks the same as a watch with no unfiled extractions. */}
           {!extractions.data && extractions.error && <FailedMark />}
+        </>
+      ),
+    },
+    {
+      key: "asks",
+      label: (
+        <>
+          Asks
+          {open > 0 && (
+            <>
+              {" "}
+              <span className="count">
+                {open}
+                <span className="visually-hidden"> open</span>
+              </span>
+            </>
+          )}
+          {!asks.data && asks.error && <FailedMark />}
         </>
       ),
     },
@@ -352,6 +380,10 @@ function WatchChat({ watchId }: { watchId: string }) {
             onChange={changed}
           />
         )}
+      </div>
+      <div id={`${id}-asks`} role="tabpanel" aria-labelledby={`${id}-asks-tab`} hidden={tab !== "asks"}>
+        <LoadState state={asks} />
+        {asks.data && <AskList asks={asks.data} onChange={askChanged} />}
       </div>
       <div id={`${id}-activity`} role="tabpanel" aria-labelledby={`${id}-activity-tab`} hidden={tab !== "activity"}>
         <LoadState state={activity} />

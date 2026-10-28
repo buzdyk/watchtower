@@ -36,6 +36,7 @@ INSERT INTO issue_blockers (issue, blocker, status) VALUES ('WT-1', 'WT-2', 'Don
 INSERT INTO extractions (id, watch_id, run_id, title, body, team, status, created_at) VALUES ('e-1', 'w-1', 'r-1', 'T', 'B', 'WT', 'open', '2026-01-01T00:00:01.000Z');
 INSERT INTO extraction_hints (id, extraction_id, question, model, probabilities, answer, created_at)
   VALUES ('eh-1', 'e-1', 'extraction@v1', 'm', '{"file":0.5,"drop":0.1,"fix":0.1,"scope":0.2,"dev":0.1}', NULL, '2026-01-01T00:00:01.000Z');
+INSERT INTO asks (id, watch_id, run_id, title, body, status, created_at) VALUES ('k-1', 'w-1', 'r-1', 'Merge', '', 'open', '2026-01-01T00:00:01.000Z');
 INSERT INTO suggestions (id, watch_id, run_id, items, created_at) VALUES ('s-1', 'w-1', 'r-1', '[{"issue":"WT-2"}]', '2026-01-01T00:00:01.000Z');
 INSERT INTO issue_sync (id, first_sync_at) VALUES (1, '2026-01-01T00:00:01.000Z');
 INSERT INTO issue_sync_status (id, last_sync_at) VALUES (1, '2026-01-01T00:00:01.000Z');
@@ -92,7 +93,7 @@ describe("copy-sqlite", () => {
     const db = await freshDb();
     const counts = await copySqlite(sqliteFile(), db, quiet);
 
-    expect(counts).toHaveLength(24);
+    expect(counts).toHaveLength(25);
     expect(await pgCounts(db)).toEqual(Object.fromEntries(counts.map((c) => [c.table, c.sqlite])));
     for (const c of counts) expect(c.sqlite, c.table).toBeGreaterThan(0);
     expect((await rows(db, sql`SELECT id FROM runs`)).map((r) => r.id)).toEqual(["r-1"]);
@@ -240,7 +241,7 @@ describe("copy-sqlite", () => {
     await copySqlite(sqliteFile(), db, (line) => lines.push(line));
 
     expect(lines[0]).toMatch(/^table\s+sqlite\s+postgres$/);
-    expect(lines).toHaveLength(1 + 24);
+    expect(lines).toHaveLength(1 + 25);
     expect(lines).toContainEqual(expect.stringMatching(/^messages\s+2\s+2$/));
     expect(lines).toContainEqual(expect.stringMatching(/^wakeups\s+2\s+2$/));
   });

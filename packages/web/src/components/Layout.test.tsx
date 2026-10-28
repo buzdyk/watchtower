@@ -21,6 +21,7 @@ describe("layout", () => {
       "Routing",
       "Questions",
       "Extractions",
+      "Asks",
       "Scoping",
       "Dev",
       "Handoff",
@@ -30,7 +31,7 @@ describe("layout", () => {
     ]);
     expect(within(side).getByText("Inbox").closest("a")).toBeNull();
     const inbox = within(side).getByRole("list", { name: "Inbox" });
-    expect(within(inbox).getAllByRole("link").map((l) => l.textContent)).toEqual(["Routing", "Questions", "Extractions"]);
+    expect(within(inbox).getAllByRole("link").map((l) => l.textContent)).toEqual(["Routing", "Questions", "Extractions", "Asks"]);
     expect(within(side).getByText("Watches").closest("a")).toBeNull();
     const watches = within(side).getByRole("list", { name: "Watches" });
     expect(within(watches).getAllByRole("link").map((l) => l.textContent)).toEqual(["Scoping", "Dev", "Handoff", "Chats"]);
@@ -46,6 +47,7 @@ describe("layout", () => {
     ["/inbox/routing", "Routing"],
     ["/inbox/questions", "Questions"],
     ["/inbox/extractions", "Extractions"],
+    ["/inbox/asks", "Asks"],
     ["/events", "Events"],
     ["/watches", "Scoping"],
     ["/watches/scoping", "Scoping"],
