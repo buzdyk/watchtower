@@ -51,8 +51,74 @@ describe("toolSummary", () => {
     expect(toolSummary("Bash", { command: "cat <<EOF > f KEY=v" }, mask)).toBe("cat");
   });
 
+  it("cuts a command at a heredoc marker outside quotes and arithmetic, not at a <<<", () => {
+    const bash = (command: string) => toolSummary("Bash", { command }, mask);
+    expect(bash('echo "a << b" && rm -rf x')).toBe('echo "a << b" && rm -rf x');
+    expect(bash("echo 'a << b' && rm -rf x")).toBe("echo 'a << b' && rm -rf x");
+    expect(bash("echo $((1 << 2)) && rm -rf x")).toBe("echo $((1 << 2)) && rm -rf x");
+    expect(bash("(( x << 2 )) && rm -rf x")).toBe("(( x << 2 )) && rm -rf x");
+    expect(bash("echo $[1 << 2] && rm -rf x")).toBe("echo $[1 << 2] && rm -rf x");
+    expect(bash("echo $[a[1] << 2] && rm -rf x")).toBe("echo $[a[1] << 2] && rm -rf x");
+    expect(bash("(( x )) && cat <<EOF\nKEY=v")).toBe("(( x )) && cat");
+    expect(bash("cat <<< word && rm -rf x")).toBe("cat <<< word && rm -rf x");
+    expect(bash("cat <<EOF > f\nKEY=v\nEOF")).toBe("cat");
+    expect(bash("cat <<-'EOF' > f\nKEY=v\nEOF")).toBe("cat");
+    expect(bash('cat << "EOF" > f\nKEY=v\nEOF')).toBe("cat");
+  });
+
+  it("does not cut at a << in $'…', where a backslash escapes a quote", () => {
+    expect(toolSummary("Bash", { command: "echo $'it\\'s << b' && rm -rf x" }, mask)).toBe("echo $'it\\'s << b' && rm -rf x");
+    expect(toolSummary("Bash", { command: "echo $'a\\'b' <<EOF\nKEY=v" }, mask)).toBe("echo $'a\\'b'");
+  });
+
+  it("reads a quote after $$ as a single quote, not as $'…'", () => {
+    // $$ is the process ID. In the single quote, the backslash does not escape, so the << is in the next quote.
+    expect(toolSummary("Bash", { command: "echo $$'\\'' <<x' && rm -rf y" }, mask)).toBe("echo $$'\\'' <<x' && rm -rf y");
+  });
+
+  it("does not cut at a << in ${…}", () => {
+    expect(toolSummary("Bash", { command: "echo ${a/<<b/c} && rm -rf x" }, mask)).toBe("echo ${a/<<b/c} && rm -rf x");
+    expect(toolSummary("Bash", { command: "echo ${a:-${b}} <<EOF\nKEY=v" }, mask)).toBe("echo ${a:-${b}}");
+  });
+
+  it("cuts a command after its leading whitespace", () => {
+    expect(toolSummary("Bash", { command: "\ncat f" }, mask)).toBe("cat f");
+    expect(toolSummary("Bash", { command: "  \n cat <<EOF\nKEY=v" }, mask)).toBe("cat");
+  });
+
+  it("skips the character after a backslash outside single quotes", () => {
+    // The escaped quote does not open a quote, so the marker after it is outside quotes.
+    expect(toolSummary("Bash", { command: "echo \\' <<EOF\nKEY=v" }, mask)).toBe("echo \\'");
+    // The escaped quote does not close the quote, so the marker is still inside it.
+    expect(toolSummary("Bash", { command: 'echo "a \\" << b" && rm -rf x' }, mask)).toBe('echo "a \\" << b" && rm -rf x');
+  });
+
+  it("drops the credentials of a URL that does not parse before the cut at the query or the fragment", () => {
+    for (const url of ["https://u:pa?ss@h/x", "https://u:pa#ss@h/x"]) {
+      const summary = toolSummary("WebFetch", { url }, mask);
+      expect(summary).toBe("https://h/x");
+      expect(summary).not.toContain("pa");
+    }
+  });
+
+  it("drops the credentials of a URL that does not parse after the whitespace, the controls and the slashes that the parser accepts", () => {
+    for (const url of [" https://u:pa?ss@h/x", "\x01https://u:pa?ss@h/x", "ht\ttps://u:pa?ss@h/x", "https:/u:pa?ss@h/x", "https:\\/u:pa?ss@h/x"]) {
+      const summary = toolSummary("WebFetch", { url }, mask);
+      expect(summary).not.toContain("pa");
+      expect(summary).toMatch(/h\/x$/);
+    }
+  });
+
+  it("shows only the scheme of a data: URL", () => {
+    expect(toolSummary("WebFetch", { url: "data:text/plain;base64,SGVsbG8=" }, mask)).toBe("data:");
+    for (const url of [" data:text/plain,X", "\tdata:text/plain,X", "da\nta:text/plain,X"]) {
+      expect(toolSummary("WebFetch", { url }, mask)).toBe("data:");
+    }
+  });
+
   it("drops the credentials, the query and the fragment of a URL", () => {
     expect(toolSummary("WebFetch", { url: "https://u:p@h/x?token=t#f", prompt: "p" }, mask)).toBe("https://h/x");
+    expect(toolSummary("WebFetch", { url: "https://u:p@h/x?t=1#f" }, mask)).toBe("https://h/x");
     expect(toolSummary("WebFetch", { url: "https://u:s3cret@h/x?k=s3cret" }, mask)).toBe("https://h/x");
     expect(toolSummary("WebFetch", { url: "https://u:p@h:99999/x?token=t#f" }, mask)).toBe("https://h:99999/x");
     expect(toolSummary("WebFetch", { url: "//u:p@h:99999/x?token=t#f" }, mask)).toBe("//h:99999/x");
@@ -179,6 +245,26 @@ describe("activityLog", () => {
     await log.flush();
     expect(lines).toHaveLength(1);
     expect(fake.runs.addActivity).not.toHaveBeenCalled();
+  });
+
+  it("keeps the subagent of a tool call that the gate denies", async () => {
+    const { fake, client } = fakeClient();
+    const log = activityLog({ client, runId: "run1", mask, log: () => {}, now: () => new Date(at) });
+    const deny = log.gate(async () => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" } }));
+    const pre = {
+      ...base,
+      hook_event_name: "PreToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "git push origin main" },
+      tool_use_id: "toolu_3",
+      agent_id: "agent-1",
+      agent_type: "Explore",
+    } as HookInput;
+    await deny(pre, "toolu_3", { signal });
+    await log.flush();
+    expect(fake.runs.addActivity.mock.calls).toEqual([
+      ["run1", expect.objectContaining({ status: "denied", summary: "git push origin main", agent: { id: "agent-1", type: "Explore" } })],
+    ]);
   });
 
   it("posts nothing for an event that it does not keep", async () => {

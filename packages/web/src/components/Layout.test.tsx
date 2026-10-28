@@ -2,8 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { extraction, question, sighting } from "../test/fixtures.ts";
-import { fakeClient, renderApp } from "../test/render.tsx";
-import { REFRESH_MS } from "../usePolling.ts";
+import { fakeClient, renderApp, reload } from "../test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -141,7 +140,7 @@ describe("layout", () => {
 
     sightings = down;
     open = down;
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(within(side).getByRole("link", { name: /^Routing\s*1\s*open\s*could not load$/ })).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: /^Questions\s*1\s*open\s*could not load$/ })).toBeInTheDocument();
   });

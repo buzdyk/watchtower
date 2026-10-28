@@ -1,6 +1,6 @@
 {
-  "id": "a7451c1c-4798-4524-b734-50a3735a2b2d",
-  "prevId": "102726f5-d9dd-48bf-8cdb-ff1b916d9c44",
+  "id": "ee8f58d9-5c18-4f99-b501-d1cd4d986d1c",
+  "prevId": "8d4b595c-1b08-443a-b964-66319022e2da",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1821,6 +1821,22 @@
           "columns": [
             {
               "expression": "issue",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"runs\".\"status\" in ('queued', 'running', 'waiting', 'interrupted')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "runs_active_watch_unique": {
+          "name": "runs_active_watch_unique",
+          "columns": [
+            {
+              "expression": "watch_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

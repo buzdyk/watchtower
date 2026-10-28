@@ -22,7 +22,7 @@ import {
 } from "@watchtower/contract";
 import { type Db, first, type Store } from "../db/index.ts";
 import { fields, type Row, runStacks, runs, wakeups, watches } from "../db/schema.ts";
-import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate, watchHasActiveRun } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { addWakeup } from "./wakeups.ts";
@@ -80,7 +80,9 @@ const newestOfWorktree = (store: Store) =>
       ),
   );
 
-// Throws 409 when another active run exists for the issue or in the watch.
+// Throws 409 when another active run exists for the issue or in the watch. The store holds the rule: the
+// indexes runs_active_issue_unique and runs_active_watch_unique. A write that this check does not stop, for
+// example in a race, gets the same 409 from onError in app.ts. The check stays for its clear error.
 async function requireNoActiveRun(store: Store, run: { watchId: string; issue: string | null }, exceptId?: string) {
   const taken = (column: typeof runs.issue | typeof runs.watchId, value: string) =>
     first(
@@ -90,10 +92,8 @@ async function requireNoActiveRun(store: Store, run: { watchId: string; issue: s
         .where(and(eq(column, value), inArray(runs.status, active), exceptId ? ne(runs.id, exceptId) : undefined))
         .limit(1),
     );
-  if (run.issue && (await taken(runs.issue, run.issue))) {
-    throw conflict(`issue ${run.issue} already has a queued, running, waiting or interrupted run`);
-  }
-  if (await taken(runs.watchId, run.watchId)) throw conflict("the watch already has a queued, running, waiting or interrupted run");
+  if (run.issue && (await taken(runs.issue, run.issue))) throw issueHasActiveRun(run.issue);
+  if (await taken(runs.watchId, run.watchId)) throw watchHasActiveRun();
 }
 
 // The runner-restarted wakeups of the run since its last other wakeup. A file-extraction wakeup and a

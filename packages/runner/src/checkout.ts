@@ -19,7 +19,8 @@ export type CheckoutPort = {
   update: () => Promise<CheckoutUpdate>;
   // Fetches origin/<base> and reads the checkout, but changes no file. Gives current when the checkout is
   // on <base> at origin/<base> with no local changes, else a skip. The reason of the skip is the blocker
-  // of an update with the reason of the check in brackets, or only the reason of the check.
+  // of an update with the reason of the check in brackets, or only the reason of the check. A compose
+  // stack of the checkout that is up is such a blocker, as in an update.
   check: (reason: string) => Promise<CheckoutUpdate>;
 };
 
@@ -47,6 +48,20 @@ export function createCheckout({
   const gitEnv = { ...env, GIT_TERMINAL_PROMPT: "0" };
   const git = async (args: string[], timeout?: number) =>
     (await exec("git", args, { cwd: repo, env: gitEnv, ...(timeout ? { timeout } : {}) })).stdout.trim();
+  // An update and a check give the same text for a base with commits that origin/<base> does not have.
+  const unpushed = `${base} has commits that origin/${base} does not have`;
+
+  // Gives the blocker of a base with commits that origin/<base> does not have, or null. Only exit 1 of
+  // git says that HEAD is not an ancestor; another error throws, so it is not shown as such commits.
+  async function ahead(head: string, origin: string): Promise<string | null> {
+    try {
+      await git(["merge-base", "--is-ancestor", head, origin]);
+      return null;
+    } catch (err) {
+      if ((err as { code?: unknown }).code === 1) return unpushed;
+      throw err;
+    }
+  }
 
   // The api of a compose stack of this checkout runs `tsx watch` on a bind mount, so new files would
   // restart it. A restart of a stack stays manual.
@@ -97,11 +112,8 @@ export function createCheckout({
       // A checkout at origin/<base> needs no new files, so a stack that runs leaves it current.
       if (from === to) return { status: "current", commit: from };
       if (await stackUp()) return await skip(STACK_UP);
-      try {
-        await git(["merge-base", "--is-ancestor", from, to]);
-      } catch {
-        return await skipped(`${base} has commits that origin/${base} does not have`, true);
-      }
+      const blockedAhead = await ahead(from, to);
+      if (blockedAhead !== null) return await skipped(blockedAhead, true);
       await git(["merge", "--ff-only", "--quiet", `origin/${base}`]);
       return { status: "updated", from, to };
     } catch (err) {
@@ -120,18 +132,31 @@ export function createCheckout({
 
   // A checkout on its base, with no local changes and at origin/<base> after the fetch, is current. Else
   // the check gives a skip. The reason of the skip gives the blocker of an update first, with the reason
-  // of the check in brackets, and only the reason of the check when no blocker stops an update.
+  // of the check in brackets, and only the reason of the check when no blocker stops an update. The check
+  // reads the blockers where the update reads them, in the same order: a compose stack of the checkout
+  // that is up is a blocker, also after a failed fetch. A base with commits that origin/<base> does not
+  // have is a blocker only after a fetch that succeeded. A stack that the turn starts is like changes
+  // that the turn makes: the check gives the state at the time of the check.
   async function check(reason: string): Promise<CheckoutUpdate> {
     const fetchError = await fetch();
     let blocked: string | null = null;
     try {
       blocked = await blocker();
-      if (blocked === null && fetchError === null) {
+      if (blocked === null && fetchError !== null) {
+        if (await stackUp()) blocked = STACK_UP;
+      } else if (blocked === null) {
         const head = await git(["rev-parse", "HEAD"]);
-        if (head === (await git(["rev-parse", `origin/${base}`]))) return { status: "current", commit: head };
+        const origin = await git(["rev-parse", `origin/${base}`]);
+        if (head === origin) return { status: "current", commit: head };
+        // A stack that runs, and then a base with commits that origin/<base> does not have, also stop an
+        // update after the turn.
+        if (await stackUp()) blocked = STACK_UP;
+        else blocked = await ahead(head, origin);
       }
     } catch {
-      // A read that fails gives no current checkout, and the skip keeps the reason of the check.
+      // A read that fails gives no current checkout, and the skip keeps the reason of the check. A
+      // docker compose ls that fails or times out gives no stack. It also hides the blocker of commits
+      // that origin/<base> does not have, as in an update.
     }
     const full = blocked === null ? reason : `${blocked} (${reason})`;
     if (fetchError !== null) return skipped(withFetchError(full, fetchError), false);

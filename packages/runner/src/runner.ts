@@ -24,6 +24,7 @@ import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, toReport } from "./checkout.ts";
 import { DEFAULT_CONFIG, type MergeMain } from "./config.ts";
 import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
+import type { ChangeStream } from "./events.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
 import { createHints } from "./hints.ts";
@@ -70,7 +71,11 @@ export type RunnerDeps = {
   maxRuns?: number;
   toolset?: typeof createToolset;
   heartbeatMs?: number;
+  // The most time between two ticks of the serve loop. With changes, a tick also starts at once on a
+  // ready of the stream and on a change of WAKE_TOPICS, so the poll is only the fallback.
   pollMs?: number;
+  // The changes of the store, from GET /events. Without it, the serve loop only polls.
+  changes?: ChangeStream;
   // The least time between two syncs of the Linear issues. A tick of the serve loop starts a sync
   // when this time has passed since the last one started.
   syncMs?: number;
@@ -149,6 +154,9 @@ export const ACTIVITY_FLUSH_MS = 30_000;
 // an update, or alone when no blocker stops an update.
 const TURN_IN_CHECKOUT = "a turn runs in the checkout";
 
+// The topics of the store that can give the runner work: a queued run, or a pending wakeup.
+export const WAKE_TOPICS: ReadonlySet<string> = new Set(["runs", "wakeups"]);
+
 // The longest wait before a claim after a stop.
 const CLAIM_RETRY_MAX_MS = 60 * 60_000;
 
@@ -187,6 +195,7 @@ export function createRunner({
   toolset = createToolset,
   heartbeatMs = 30_000,
   pollMs = 5_000,
+  changes,
   syncMs = 60_000,
   jev,
   hintMs = 30_000,
@@ -1431,12 +1440,26 @@ export function createRunner({
     return "waiting";
   }
 
-  // Each tick takes or renews the lease first, and works only when this runner holds it. It ends on the signal,
-  // or when another runner took the lease: then the caller stops this runner as on SIGTERM.
+  // Each tick takes or renews the lease first, and works only when this runner holds it. A tick on each wake, or
+  // after pollMs with no wake. A wake during a tick starts the next tick at once, so a change that comes after the
+  // reads of the tick is not lost. It ends on the signal, or when another runner took the lease: then the stream
+  // ends too, and the caller stops this runner as on SIGTERM.
   async function serve(signal: AbortSignal): Promise<ServeEnd> {
+    const waker = createWaker();
+    const lost = new AbortController();
+    const streamSignal = AbortSignal.any([signal, lost.signal]);
+    const streaming = changes
+      ? changes((event) => {
+          if (event.kind === "ready" || WAKE_TOPICS.has(event.topic)) waker.wake();
+        }, streamSignal).catch((err) => log(`events: ${err}`))
+      : Promise.resolve();
     while (!signal.aborted) {
       const held = await takeLease();
-      if (held === "lost") return "lost";
+      if (held === "lost") {
+        lost.abort();
+        await streaming;
+        return "lost";
+      }
       if (held === "held" && !signal.aborted) {
         syncIssues();
         hintSightings();
@@ -1445,8 +1468,9 @@ export function createRunner({
         await poll().catch((err) => log(`poll: ${err}`));
         if (!signal.aborted) await claim().catch((err) => log(`claim: ${err}`));
       }
-      await sleep(pollMs, signal);
+      await waker.wait(pollMs, signal);
     }
+    await streaming;
     return "stopped";
   }
 
@@ -1557,6 +1581,28 @@ function brief(text: string, empty = "The filing failed with no error text."): s
   const line = text.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
   if (line === "") return empty;
   return line.length > BRIEF_MAX ? `${line.slice(0, BRIEF_MAX - 1)}…` : line;
+}
+
+// wake ends the current wait, or the next one when no wait is in progress.
+function createWaker() {
+  let woken = false;
+  let end: (() => void) | undefined;
+  return {
+    wake() {
+      woken = true;
+      end?.();
+    },
+    async wait(ms: number, signal: AbortSignal): Promise<void> {
+      if (!woken) {
+        const stop = new AbortController();
+        const ended = new Promise<void>((resolve) => (end = resolve));
+        await Promise.race([ended, sleep(ms, AbortSignal.any([signal, stop.signal]))]);
+        stop.abort();
+        end = undefined;
+      }
+      woken = false;
+    },
+  };
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
