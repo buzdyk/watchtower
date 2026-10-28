@@ -44,7 +44,9 @@ export async function requireRun(store: Reader, id: string): Promise<RunRow> {
 type StackRow = typeof runStacks.$inferSelect;
 
 // The run with its last stack report, or with null when the run has no report.
-export function toRun({ run, stack }: { run: RunRow; stack: StackRow | null }): Run {
+// Only an ops run has a summary and a follow-up. An old row of another kind can have a summary: the API drops it.
+export function toRun({ run: row, stack }: { run: RunRow; stack: StackRow | null }): Run {
+  const run = row.kind === "ops" ? row : { ...row, summary: null, opsFollowUp: null };
   if (!stack) return { ...run, stack: null };
   const { runId: _, ...report } = stack;
   return { ...run, stack: report satisfies RunStack };

@@ -327,6 +327,16 @@ describe("runs", () => {
     expect(await client.runs.get(run.id)).toMatchObject({ summary: null, opsFollowUp: null });
   });
 
+  // An old row of another kind can have a summary in the db: each read of the run gives null.
+  it("gives no summary and no follow-up for a run that is not ops, also with values in the db", async () => {
+    const { call, client, db } = await setup();
+    const run = await startRun(client, "WT-1");
+    await db.execute(sql`UPDATE runs SET summary = 'old error text', ops_follow_up = 'up' WHERE id = ${run.id}`);
+    const { body } = await call("GET", `/runs/${run.id}`);
+    expect(body).toMatchObject({ summary: null, opsFollowUp: null });
+    expect((await client.runs.list()).find((r) => r.id === run.id)).toMatchObject({ summary: null, opsFollowUp: null });
+  });
+
   it("keeps the summary and the follow-up of an ops run", async () => {
     const { client } = await setup();
     const { run } = await client.ops.start({ action: "pull" });
