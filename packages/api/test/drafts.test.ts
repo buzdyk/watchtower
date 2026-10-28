@@ -550,6 +550,23 @@ describe("draft publish", () => {
     ]);
   });
 
+  // PGlite runs one transaction at a time, so no test can make an open and a mark overlap. The test pins the
+  // SQL: the mark reads the row of the draft with FOR UPDATE before it writes the members. It does not prove
+  // that Postgres makes a concurrent open wait.
+  it("locks the row of the draft before a mark writes the members", async () => {
+    const sent: string[] = [];
+    const t = await setup({ logger: { logQuery: (query) => sent.push(query) } });
+    const run = await agentRun(t.client, "WT-1");
+    await t.client.drafts.open("WT-1", { runId: run.id, members });
+    await t.call("PUT", "/drafts/WT-1/docs/WT-2", { runId: run.id, turn: "t1", ref: "WT-2", action: "update", title: "A title", markdown: spec });
+    sent.length = 0;
+    await t.client.drafts.markDoc("WT-1", "WT-2", { runId: run.id, step: "write", textHash: "b".repeat(64) });
+    const draftRow = sent.findIndex((q) => /^select .* from "drafts" where/.test(q));
+    expect(sent[draftRow]).toMatch(/ for update$/);
+    const write = sent.findIndex((q) => /^update "drafts" set "members"/.test(q));
+    expect(write).toBeGreaterThan(draftRow);
+  });
+
   it("returns 400 for a textHash on a step other than write, or one that is not a sha256 hex", async () => {
     const { call, run, save } = await opened();
     await save({ ref: "WT-2", action: "update" });

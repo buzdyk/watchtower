@@ -1,4 +1,5 @@
 import { PGlite } from "@electric-sql/pglite";
+import type { Logger } from "drizzle-orm";
 import { afterEach, beforeAll } from "vitest";
 import { createClient, type Client, type Run, type UpsertIssue } from "@watchtower/contract";
 import { createApp } from "../src/app.ts";
@@ -31,15 +32,20 @@ afterEach(async () => {
   await Promise.all(open.splice(0).map((client) => client.close()));
 });
 
-// A fresh store on PGlite, with the migrations applied. It closes after the test.
-export async function freshDb() {
+// A fresh store on PGlite, with the migrations applied. It closes after the test. The logger gets each query
+// that the store sends.
+export async function freshDb(logger?: Logger) {
   const client = (await (await migrated()).clone()) as PGlite;
   open.push(client);
-  return pgliteDb(client);
+  return pgliteDb(client, logger);
 }
 
-export async function setup({ token = TOKEN, activityRetentionDays }: { token?: string; activityRetentionDays?: number } = {}) {
-  const db = await freshDb();
+export async function setup({
+  token = TOKEN,
+  activityRetentionDays,
+  logger,
+}: { token?: string; activityRetentionDays?: number; logger?: Logger } = {}) {
+  const db = await freshDb(logger);
   const app = createApp({ db, token, activityRetentionDays });
 
   async function call(method: string, path: string, body?: unknown, token: string | null = TOKEN) {
