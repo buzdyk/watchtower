@@ -655,7 +655,9 @@ export function createRunner({
     } catch (err) {
       if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
       // A done watch never lets the run run again. The runner gives a chat message back, and drops an
-      // answer. A chat message also goes back when a later run of the watch exists: that run reads it.
+      // answer. The api refuses done while an answer waits for its run (WT-216), so only an answer that is
+      // older than that check gets here. A chat message also goes back when a later run of the watch exists:
+      // that run reads it.
       const watch = await client.watches.get(r.watchId);
       const chat = wakeup.reason === "chat-reply";
       const later = chat && (watch.runs.at(-1)?.id ?? r.id) !== r.id;
