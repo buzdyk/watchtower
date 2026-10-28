@@ -167,6 +167,16 @@ wait_serving 1; orphan_sid=$(sessions_of "$STUB_CWD")
 out=$(m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)')
 check "the stop of a runner in a session whose leader exited gets SIGTERM to the inner process, no SIGKILL" \
   '[ -s "$tmp/clean-stop" ] && [[ $out != *SIGKILL* ]] && [ "$(session_count "$orphan_sid")" -eq 0 ]'
+# A runner that a shell without a terminal started in the background: the shell leads the session and
+# stays alive. The stop sends SIGTERM to the process group of the top runner process, not to the shell,
+# and does not kill the session.
+rm -f "$tmp/clean-stop"
+setsid sh -c "sh test/stub-runner.sh $tmp </dev/null >/dev/null 2>&1 & while :; do sleep 0.1; done" </dev/null >/dev/null 2>&1 & disown
+wait_serving 1; shell_sid=$(sessions_of "$STUB_CWD")
+out=$(m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)')
+check "the stop of a runner in the session of a live shell stops the runner with SIGTERM, not the shell" \
+  '[[ $out == *"in the session of another process"* ]] && [ -s "$tmp/clean-stop" ] && [[ $out != *SIGKILL* ]] && alive "$shell_sid" && [ -z "$(serving "$STUB_CWD")" ]'
+pkill -KILL -s "$shell_sid"
 pkill -KILL -s "$wt_sid"
 m runner >/dev/null
 

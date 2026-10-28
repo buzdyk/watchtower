@@ -217,10 +217,14 @@ endef
 # starts the script in a process group of its own, and tsx gives a SIGTERM to node only when node did
 # not get it. When the top process does not lead its group, or the group is the group of the make
 # shell, only the top process gets SIGTERM.
+# A session without a terminal whose leader is alive and is not the top runner process or its parent
+# (pnpm) is the session of another process: for example a shell that started the runner in the
+# background. The stop does that as for a terminal, so that it does not give SIGTERM to that leader or
+# SIGKILL to the other processes of its session.
 # Runs that are running when the runner stops are lost until WT-32 resumes them. An api from before
 # the status filter lists every run, so jq keeps only the running ones.
 define stop_runner
-pid=$$(cat $(PID) 2>/dev/null); sids=""; tops=""; procs=""; \
+pid=$$(cat $(PID) 2>/dev/null); sids=""; tops=""; procs=""; others=""; \
 if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then sids="$$pid"; fi; \
 tree() { echo "$$1"; for c in $$(pgrep -P "$$1"); do tree "$$c"; done; }; \
 me=$$(ps -o pgid= -p $$$$ | tr -d ' '); \
@@ -233,7 +237,10 @@ for p in $$found; do \
 	tops="$$tops $$p"; \
 	case " $$sids " in *" $$sid "*) continue ;; esac; \
 	tty=$$(ps -o tty= -p "$$sid" 2>/dev/null | tr -d ' '); \
+	ppid=$$(ps -o ppid= -p "$$p" 2>/dev/null | tr -d ' '); \
 	if [ -n "$$tty" ] && [ "$$tty" != "?" ]; then procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
+	elif kill -0 "$$sid" 2>/dev/null && [ "$$sid" != "$$ppid" ] && [ "$$sid" != "$$p" ]; then \
+		others="$$others $$p"; procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
 	else sids="$$sids $$sid"; fi; \
 done; \
 if [ -n "$$sids$$procs" ]; then \
@@ -247,7 +254,8 @@ if [ -n "$$sids$$procs" ]; then \
 		else for p in $$tops; do [ "$$(ps -o sid= -p "$$p" 2>/dev/null | tr -d ' ')" = "$$sid" ] && term "$$p"; done; fi; \
 	done; \
 	for p in $$tops; do case " $$procs " in *" $$p "*) \
-		echo "runner: stopping $$p, in the session of a terminal"; term "$$p" ;; esac; done; \
+		case " $$others " in *" $$p "*) echo "runner: stopping $$p, in the session of another process" ;; \
+		*) echo "runner: stopping $$p, in the session of a terminal" ;; esac; term "$$p" ;; esac; done; \
 	left() { for sid in $$sids; do pgrep -s "$$sid" >/dev/null && return 0; done; \
 		for p in $$procs; do kill -0 "$$p" 2>/dev/null && return 0; done; return 1; }; \
 	i=0; while left && [ $$i -lt $$(($(STOP_TIMEOUT) * 10)) ]; do sleep 0.1; i=$$((i + 1)); done; \
