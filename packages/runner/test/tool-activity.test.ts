@@ -93,6 +93,110 @@ describe("toolSummary", () => {
     expect(toolSummary("Bash", { command: 'echo "a \\" << b" && rm -rf x' }, mask)).toBe('echo "a \\" << b" && rm -rf x');
   });
 
+  describe("keeps a stack of contexts", () => {
+    const bash = (command: string) => toolSummary("Bash", { command }, mask);
+
+    it("does not close a double quote at a quote in a $(…) in it", () => {
+      expect(bash('echo "$(echo "a << b")" && rm -rf x')).toBe('echo "$(echo "a << b")" && rm -rf x');
+    });
+
+    it("does not close a double quote at a quote in a backtick in it", () => {
+      expect(bash('echo "`echo "a << b"`" && rm -rf x')).toBe('echo "`echo "a << b"`" && rm -rf x');
+    });
+
+    it("closes a backtick at the next backtick that is not escaped, also in a quote in it", () => {
+      for (const command of [
+        'echo `a "`b`" <<x "` && rm -rf y',
+        'echo "`a "`b`" <<x "`" && rm -rf y',
+        "echo `echo '`' <<x` && rm -rf y",
+      ]) {
+        expect(bash(command)).toBe(command);
+      }
+      expect(bash("echo `a \\` b` <<x\nKEY=v")).toBe("echo `a \\` b`");
+    });
+
+    it("escapes a backtick in a single quote in a backtick", () => {
+      const command = "echo `echo '\\` <<x '` && rm -rf y";
+      expect(bash(command)).toBe(command);
+      expect(bash("echo `echo '\\'` <<x\nKEY=v")).toBe("echo `echo '\\'`");
+    });
+
+    it("goes back to the start of a $((…)) or ((…)) that a backtick closes before its ))", () => {
+      for (const command of [
+        "echo `$(( $'\\' $(cat <<x) ' ` && rm -rf y",
+        "echo `(( $'\\' $(cat <<x) ' ` && rm -rf y",
+      ]) {
+        expect(bash(command)).toBe(command);
+      }
+      expect(bash("echo `$(( a ` <<x\nKEY=v")).toBe("echo `$(( a `");
+    });
+
+    it("does not cut at a heredoc marker in a $((…)) or ((…)) that is still open at a newline or at the end", () => {
+      for (const command of ["echo $(( $'\\' $(cat <<x) ' ) ; rm -rf y", "(( $'\\' $(cat <<x) ' ) ; rm -rf y"]) {
+        expect(bash(command)).toBe(command);
+        expect(bash(`${command}\nKEY=v`)).toBe(command);
+      }
+    });
+
+    it("cuts at a heredoc marker in a $(…) in a double quote", () => {
+      expect(bash('echo "$(cat <<EOF\nKEY=v\nEOF\n)"')).toBe('echo "$(cat');
+    });
+
+    it("does not close a ${…} at a } in a quote in it", () => {
+      expect(bash('echo ${a:-"}"} <<EOF\nKEY=v')).toBe('echo ${a:-"}"}');
+    });
+
+    it("does not cut at a << after a quote in arithmetic", () => {
+      expect(bash('echo $(( "1" << 2 )) && rm -rf x')).toBe('echo $(( "1" << 2 )) && rm -rf x');
+    });
+
+    it("reads a (( that does not close as )) as two subshells", () => {
+      expect(bash("((cd a) <<x\nKEY=v")).toBe("((cd a)");
+    });
+
+    it("reads many (( that are not arithmetic in linear time", () => {
+      const command = `${"((a) ".repeat(16000)}&& rm`;
+      const startedAt = performance.now();
+      expect(bash(command)).toBe(command.slice(0, ACTIVITY_SUMMARY_MAX - 1) + "…");
+      expect(performance.now() - startedAt).toBeLessThan(2000);
+    });
+
+    it("reads a long chain of nested $(( that are not arithmetic fast", () => {
+      const command = `${"$(( ".repeat(12000)}a${" )".repeat(12000)}`;
+      const startedAt = performance.now();
+      expect(bash(command)).toBe(command.slice(0, ACTIVITY_SUMMARY_MAX - 1) + "…");
+      expect(performance.now() - startedAt).toBeLessThan(100);
+    });
+
+    it("cuts at 8192 characters when no cut comes before them", () => {
+      // The spaces become one space in the summary, so the text after the cut shows if the cut does not come.
+      expect(bash(`echo${" ".repeat(8188)}a <<EOF\nKEY=v\nEOF`)).toBe("echo …");
+      // A marker cuts only when the scan reads it: here << and its word end at the last character it reads.
+      expect(bash(`echo${" ".repeat(8183)}a <<EOF\nKEY=v\nEOF`)).toBe("echo a");
+      expect(bash(`echo${" ".repeat(8184)}a <<EOF\nKEY=v\nEOF`)).toBe("echo a <<…");
+      expect(bash(`echo${" ".repeat(8187)}a`)).toBe("echo a");
+      expect(bash(`echo${" ".repeat(8188)}a`)).toBe("echo …");
+      expect(bash(`echo a <<EOF\n${"b".repeat(9000)}`)).toBe("echo a");
+      // The cut drops half of a character at the cap.
+      expect(bash(`echo${" ".repeat(8187)}\u{1F600}`)).toBe("echo …");
+      // A cut that waits in a $((…)) that is still open at the cap does not apply: the cut comes at the cap.
+      expect(bash(`echo $(( $(cat <<EOF${" ".repeat(8192)}x ) )) <<y\nKEY=v`)).toBe("echo $(( $(cat <<EOF …");
+    });
+
+    it("reads a ((…)) that is not arithmetic in a $((…)) that is", () => {
+      expect(bash("echo $(( $( ((a) ) ) )) <<x\nKEY=v")).toBe("echo $(( $( ((a) ) ) ))");
+      expect(bash("echo $(( $((a) ) )) && rm -rf x")).toBe("echo $(( $((a) ) )) && rm -rf x");
+    });
+
+    it("reads a subshell in a $(…) with plain parentheses counted", () => {
+      expect(bash("echo $( (cd a) <<x\nKEY=v")).toBe("echo $( (cd a)");
+    });
+
+    it("reads a $(( that does not close as )) as a $( with a subshell", () => {
+      expect(bash("echo $((cd a) <<x\nKEY=v")).toBe("echo $((cd a)");
+    });
+  });
+
   it("drops the credentials of a URL that does not parse before the cut at the query or the fragment", () => {
     for (const url of ["https://u:pa?ss@h/x", "https://u:pa#ss@h/x"]) {
       const summary = toolSummary("WebFetch", { url }, mask);

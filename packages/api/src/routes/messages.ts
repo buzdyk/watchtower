@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, isNull, notExists, or } from "drizzle-orm";
 import type { Message, MessageSubagent } from "@watchtower/contract";
-import { first, type Store } from "../db/index.ts";
+import { first, type Reader, type Store } from "../db/index.ts";
 import { fields, messages, type Row, runs, wakeups } from "../db/schema.ts";
 import { now } from "../http.ts";
 import { addWakeup } from "./wakeups.ts";
 
 // The chat of the watch, oldest first.
-export async function listMessages(store: Store, watchId: string): Promise<Message[]> {
+export async function listMessages(store: Reader, watchId: string): Promise<Message[]> {
   const rows = await store
     .select(fields(messages))
     .from(messages)
@@ -47,7 +47,7 @@ function toMessage(row: Row<typeof messages>): Message {
 }
 
 // The latest run of the watch.
-export function latestRun(store: Store, watchId: string) {
+export function latestRun(store: Reader, watchId: string) {
   return first(
     store
       .select({ id: runs.id, status: runs.status, sdkSessionId: runs.sdkSessionId, worktree: runs.worktree })
@@ -89,7 +89,7 @@ export async function giveBackMessage(store: Store, wakeup: { runId: string }, m
 
 // The user messages of the watch with no chat-reply wakeup that waits or that gave the message to the
 // agent, oldest first.
-function unwokenMessages(store: Store, watchId: string) {
+function unwokenMessages(store: Reader, watchId: string) {
   return store
     .select({ id: messages.id })
     .from(messages)
@@ -116,14 +116,14 @@ function unwokenMessages(store: Store, watchId: string) {
 
 // True when the latest run of the watch is done or failed and has no Agent SDK session ID: no agent
 // reads a user message now.
-export async function latestRunUnstarted(store: Store, watchId: string): Promise<boolean> {
+export async function latestRunUnstarted(store: Reader, watchId: string): Promise<boolean> {
   const latest = await latestRun(store, watchId);
   return latest !== undefined && (latest.status === "done" || latest.status === "failed") && !latest.sdkSessionId;
 }
 
 // True while a user message waits for the agent: a chat-reply wakeup has no ack, or a message has no
 // wakeup that waits or that the agent read.
-export async function messageWaits(store: Store, watchId: string): Promise<boolean> {
+export async function messageWaits(store: Reader, watchId: string): Promise<boolean> {
   if (await first(unwokenMessages(store, watchId).limit(1))) return true;
   const waiting = await first(
     store

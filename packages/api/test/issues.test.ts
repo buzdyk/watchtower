@@ -80,6 +80,7 @@ describe("issues", () => {
     await client.issues.upsert([issueInput({ key: "WT-5" })]);
     const done = await startRun(client, "WT-5");
     await client.runs.update(done.id, { status: "done" });
+    await client.watches.done(done.watchId);
     const queued = await startRun(client, "WT-5");
     await client.questions.create(questionInput(queued.id));
 
@@ -106,6 +107,28 @@ describe("issues", () => {
     expect(written.map((i) => i.key)).toEqual(["NS-12"]);
     expect((await client.runs.list({ issue: "NS-12" })).map((r) => r.id)).toEqual([current.id]);
     expect((await client.runs.list({ issue: "WT-5" })).map((r) => r.id)).toEqual([old.id]);
+    expect((await client.watches.list({ issue: "NS-12" })).map((w) => w.id)).toEqual([current.watchId]);
+    expect((await client.watches.list({ issue: "WT-5" })).map((w) => w.id)).toEqual([old.watchId]);
+  });
+
+  it("moves the done watches of a moved issue, and keeps a watch that is not done when the new key has one", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-5" })]);
+    const done = await startRun(client, "WT-5");
+    await client.runs.update(done.id, { status: "done" });
+    await client.watches.done(done.watchId);
+    const open = await startRun(client, "WT-5");
+    await client.runs.update(open.id, { status: "done" });
+    const current = await startRun(client, "NS-12");
+    await client.runs.update(current.id, { status: "done" });
+
+    await client.issues.upsert([
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+    expect((await client.watches.list({ issue: "NS-12" })).map((w) => w.id).sort()).toEqual(
+      [done.watchId, current.watchId].sort(),
+    );
+    expect((await client.watches.list({ issue: "WT-5" })).map((w) => w.id)).toEqual([open.watchId]);
   });
 
   it("keeps the row of an issue that moved back to its team when it did not change", async () => {

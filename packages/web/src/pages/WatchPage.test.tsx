@@ -3304,3 +3304,57 @@ describe("the disk hold on the watch page", () => {
     expect(hold()).toBeNull();
   });
 });
+
+// A chat: a watch with a chat run (ADR 0011).
+describe("the watch page of a chat", () => {
+  const chatWatch = (issue: string | null, ...runs: ReturnType<typeof run>[]) => ({
+    ...watch({ issue }),
+    messageWaits: false,
+    latestRunUnstarted: false,
+    issueStatus: issue ? "Todo" : null,
+    suggestions: [],
+    runs,
+  });
+
+  it("shows the kind Chat and Mark done", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ getWatch: async () => chatWatch(null, run({ issue: null, kind: "chat", status: "done" })) });
+    renderApp(client, "/watches/w1");
+    expect(await screen.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
+    await openActions();
+    await user.click(actions().getByRole("button", { name: "Mark done" }));
+    await user.click(actions().getByRole("button", { name: "Confirm" }));
+    expect(client.watches.done).toHaveBeenCalledWith("w1");
+  });
+
+  it("shows the kind Chat with an issue, and no button that starts another kind of run", async () => {
+    renderApp(fakeClient({ getWatch: async () => chatWatch("WT-12", run({ kind: "chat", status: "done" })) }), "/watches/w1");
+    // In the issue header: the Chat tab also has the text.
+    await waitFor(() => {
+      const header = screen.getByRole("heading", { level: 1 }).closest("header")!;
+      expect(within(header).getByText("Chat")).toBeInTheDocument();
+    });
+    await openActions();
+    expect(actions().getByRole("button", { name: "Mark done" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Hand off/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument();
+  });
+
+  it("starts a chat run again after a failed chat run", async () => {
+    const user = userEvent.setup();
+    const failed = run({ issue: null, kind: "chat", prompt: "/adr Chats", status: "failed" });
+    const client = fakeClient({
+      getWatch: async () => ({ ...chatWatch(null, failed), messageWaits: true, latestRunUnstarted: true }),
+      createRun: async () => run({ id: "r2", issue: null, kind: "chat" }),
+    });
+    renderApp(client, "/watches/w1");
+    await openActions();
+    await user.click(await actions().findByRole("button", { name: "Run again" }));
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "chat", prompt: "/adr Chats" });
+  });
+
+  it("keeps the heading Watch for a watch without an issue and with no chat run", async () => {
+    renderApp(fakeClient({ getWatch: async () => chatWatch(null, run({ issue: null, kind: "scoping", status: "done" })) }), "/watches/w1");
+    expect(await screen.findByRole("heading", { level: 1, name: "Watch" })).toBeInTheDocument();
+  });
+});

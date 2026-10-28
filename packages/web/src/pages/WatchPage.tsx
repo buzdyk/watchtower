@@ -255,15 +255,22 @@ function WatchChat({ watchId }: { watchId: string }) {
     const watch = await client.watches.setPr(watchId, { prUrl: url });
     flushSync(() => changeWatch(watch));
   };
+  const chat = state.data ? isChat(state.data.watch) : false;
   return (
     <section className="page" aria-labelledby="page-title">
       {/* A new header for each key, so the data of an old key does not show. */}
       {issue ? (
-        <IssueHeader key={issue} issue={issue} titleLine prUrl={prUrl} underTitle={doneLine} />
+        <IssueHeader key={issue} issue={issue} titleLine prUrl={prUrl} underTitle={doneLine}>
+          {chat && (
+            <p className="card-meta">
+              <span>Chat</span>
+            </p>
+          )}
+        </IssueHeader>
       ) : (
         <header className="watch-header">
           <div className="title-line">
-            <h1 id="page-title">Watch</h1>
+            <h1 id="page-title">{chat ? "Chat" : "Watch"}</h1>
             {prUrl && <PrIconLink url={prUrl} />}
           </div>
           {doneLine}
@@ -591,7 +598,7 @@ function RunList({ runs }: { runs: Run[] }) {
     <ul className="stack" aria-label="Runs">
       {runs.toReversed().map((r) => (
         <li key={r.id}>
-          <RunCard run={r} chatLink={false} />
+          <RunCard run={r} watchLink={false} />
         </li>
       ))}
     </ul>
@@ -635,7 +642,8 @@ function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run
   const id = useId();
   const [sending, setSending] = useState<StartKind | null>(null);
   const [error, setError] = useState<{ noun: string; message: string } | null>(null);
-  if (!watch.issue || watch.doneAt) return null;
+  // A chat takes only chat runs (ADR 0011), also after it got an issue.
+  if (!watch.issue || watch.doneAt || isChat(watch)) return null;
   const running = watch.runs.some(isActive);
 
   const start = async (kind: StartKind, noun: string) => {
@@ -996,6 +1004,9 @@ function MarkDone({
     </div>
   );
 }
+
+// A watch with a chat run is a chat (ADR 0011).
+const isChat = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "chat");
 
 // The kind of a new run that does the work of the run. A run from before the kind was stored is an
 // implementation run when it has a branch, as in the runner. Null for a kind that the page cannot start.

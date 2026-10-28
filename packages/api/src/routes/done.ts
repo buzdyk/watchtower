@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNotNull, notInArray, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { CLOSED_STATUSES, DoneQuery, type DoneRow } from "@watchtower/contract";
-import type { Db } from "../db/index.ts";
+import type { Api } from "../db/index.ts";
 import { fields, issues, runs, watches } from "../db/schema.ts";
 import { validate } from "../http.ts";
 
@@ -10,7 +10,7 @@ const issueClosedAt = sql<string>`coalesce(${issues.closedAt}, ${issues.updatedA
 
 const at = (row: DoneRow) => (row.kind === "watch" ? (row.watch.doneAt ?? "") : (row.issue.closedAt ?? row.issue.updatedAt));
 
-export function doneRoutes(db: Db) {
+export function doneRoutes(db: Api) {
   // The done watches, and the closed issues that have no watch, newest first: a watch by its doneAt,
   // an issue by its closedAt. Each read takes limit rows at most, so the merge of the two is right
   // for the first limit rows.

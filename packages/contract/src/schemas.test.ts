@@ -170,13 +170,31 @@ describe("CreateFindingAnswer", () => {
 });
 
 describe("CreateWatch", () => {
-  it("starts a scoping run by default", () => {
+  it("starts a chat without an issue and a scoping run with one by default", () => {
     expect(CreateWatch.parse({ prompt: "Look into the runner logs" })).toEqual({
       prompt: "Look into the runner logs",
       issue: null,
-      kind: "scoping",
+      kind: "chat",
     });
     expect(CreateWatch.parse({ issue: "WT-12" })).toEqual({ prompt: "", issue: "WT-12", kind: "scoping" });
+  });
+
+  it("starts a chat without an issue when the kind is chat", () => {
+    expect(CreateWatch.parse({ prompt: "Write an ADR", kind: "chat" })).toEqual({ prompt: "Write an ADR", issue: null, kind: "chat" });
+  });
+
+  it("refuses another kind without an issue, on kind", () => {
+    for (const kind of ["scoping", "implementation", "handoff", "merge"]) {
+      const result = CreateWatch.safeParse({ prompt: "Look", kind });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues.map((i) => i.path)).toEqual([["kind"]]);
+    }
+  });
+
+  it("refuses a chat with an issue, on kind", () => {
+    const result = CreateWatch.safeParse({ issue: "WT-12", kind: "chat" });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((i) => i.path)).toEqual([["kind"]]);
   });
 
   it("needs a prompt or an issue key, and puts the error on the prompt", () => {

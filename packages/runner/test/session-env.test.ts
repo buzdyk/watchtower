@@ -1,16 +1,42 @@
+import type { RunKind } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { sessionEnv } from "../src/session-env.ts";
+import { masked, SECRETS, sessionEnv } from "../src/session-env.ts";
+
+const env = Object.fromEntries([...SECRETS.map((k) => [k, `${k}-value`]), ["PATH", "/bin"], ["WATCHTOWER_API_URL", "http://api"]]);
 
 describe("sessionEnv", () => {
+  it("gives a chat GH_TOKEN and LINEAR_TOKEN, and no other secret (ADR 0011, ADR 0012)", () => {
+    const out = sessionEnv(env, "chat");
+    expect(out.GH_TOKEN).toBe("GH_TOKEN-value");
+    expect(out.LINEAR_TOKEN).toBe("LINEAR_TOKEN-value");
+    for (const key of SECRETS.filter((k) => k !== "GH_TOKEN" && k !== "LINEAR_TOKEN")) expect(out).not.toHaveProperty(key);
+    expect(out).toMatchObject({ PATH: "/bin", WATCHTOWER_RUN: "1" });
+    expect(out).not.toHaveProperty("WATCHTOWER_API_URL");
+  });
+
+  it.each<RunKind | null>(["scoping", "implementation", "merge", "review", null])("gives a %s run no secret", (kind) => {
+    const out = sessionEnv(env, kind);
+    for (const key of SECRETS) expect(out).not.toHaveProperty(key);
+    expect(out).toMatchObject({ PATH: "/bin", WATCHTOWER_RUN: "1" });
+  });
+
+  it("gives a chat no GH_TOKEN or LINEAR_TOKEN when the runner env has none", () => {
+    expect(sessionEnv({ PATH: "/bin" }, "chat")).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
+  });
+
+  it("still masks GH_TOKEN and LINEAR_TOKEN", () => {
+    expect(masked("token GH_TOKEN-value LINEAR_TOKEN-value", env)).toBe("token [redacted] [redacted]");
+  });
+
   it("disables the background tasks when the runner env does not set it", () => {
-    expect(sessionEnv({ PATH: "/bin" })).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
+    expect(sessionEnv({ PATH: "/bin" }, "implementation")).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
   });
 
   it.each(["0", ""])("disables the background tasks when the runner env sets it to %j", (value) => {
-    expect(sessionEnv({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: value }).CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe("1");
+    expect(sessionEnv({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: value }, "implementation").CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe("1");
   });
 
   it("keeps a runner env var that has the name of an Object method", () => {
-    expect(sessionEnv({ constructor: "x", toString: "y" })).toMatchObject({ constructor: "x", toString: "y" });
+    expect(sessionEnv({ constructor: "x", toString: "y" }, "implementation")).toMatchObject({ constructor: "x", toString: "y" });
   });
 });
