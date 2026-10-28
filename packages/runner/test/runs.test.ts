@@ -1249,6 +1249,27 @@ describe("handoff runs that the runner queues", () => {
     }
   });
 
+  it("queue no handoff run when a chat turn ends the dev run done after its PR merged", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    // The watch has no handoff run, and stays open after the merge: the checks of Mark done failed.
+    fake.watches.get.mockResolvedValue(
+      watchWithRuns({ prUrl, prOpenedAt: at, prMergedAt: later, runs: [run({ kind: "implementation", status: "done", prUrl })] }),
+    );
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt", prUrl }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why SQLite?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
   it("queue a handoff run when the only handoff run of the watch ended before its PR", async () => {
     const { fake, runner } = setup({ queue: [run({ kind: "implementation" })] });
     afterDev(fake, [run({ id: "run0", kind: "handoff", status: "done", createdAt: earlier, updatedAt: earlier })]);
