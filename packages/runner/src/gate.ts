@@ -41,7 +41,8 @@ const GH_READS: Record<string, Set<string>> = {
 };
 const GH_READ_LIST = "gh pr view, list, diff and checks, gh run list and view, gh api with GET, gh auth status and gh repo view";
 const GH_OPTIONS_WITH_VALUE = new Set(["-R", "--repo", "--hostname"]);
-const GH_API_FIELDS = new Set(["-f", "-F", "--field", "--raw-field", "--input"]);
+// The short flags of gh api that take a value: -f and -F are fields, -X is the method.
+const GH_API_SHORT_WITH_VALUE = new Set(["f", "F", "H", "X", "p", "q", "t"]);
 export const LINEAR_SERVER = "linear";
 const LINEAR_PREFIX = `mcp__${LINEAR_SERVER}__`;
 export const WATCHTOWER_SERVER = "watchtower";
@@ -215,16 +216,28 @@ function ghCommand(args: string[]): { words: string[]; args: string[] } {
   return { words, args };
 }
 
-// gh api uses POST when the call has fields and no method.
+// gh api uses POST when the call has fields and no method. Short flags can be in one word, as in -iXPOST
+// or -fbody=x: a flag that takes a value takes the rest of the word, or the next word.
 function apiMethod(args: string[]): string {
+  let fields = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (arg === "-X" || arg === "--method") return (args[i + 1] ?? "").toUpperCase();
+    if (arg === "--method") return (args[i + 1] ?? "").toUpperCase();
     if (arg.startsWith("--method=")) return arg.slice(9).toUpperCase();
-    if (arg.startsWith("-X") && arg.length > 2) return arg.slice(2).toUpperCase();
+    if (/^--(field|raw-field|input)(=|$)/.test(arg)) fields = true;
+    if (arg.startsWith("--") || !arg.startsWith("-")) continue;
+    for (let j = 1; j < arg.length; j++) {
+      const flag = arg[j]!;
+      if (!GH_API_SHORT_WITH_VALUE.has(flag)) continue;
+      const rest = arg.slice(j + 1).replace(/^=/, "");
+      const value = rest || (args[i + 1] ?? "");
+      if (flag === "X") return value.toUpperCase();
+      if (flag === "f" || flag === "F") fields = true;
+      if (!rest) i++;
+      break;
+    }
   }
-  const hasFields = args.some((a) => GH_API_FIELDS.has(a) || /^(--field|--raw-field|--input)=/.test(a));
-  return hasFields ? "POST" : "GET";
+  return fields ? "POST" : "GET";
 }
 
 // The text inside $(...) and backticks, which the shell runs as commands.

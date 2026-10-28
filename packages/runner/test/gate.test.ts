@@ -28,6 +28,9 @@ describe("push gate: Bash", () => {
     "gh api repos/o/r/pulls",
     "gh api -X GET repos/o/r/pulls",
     "gh api --method=get repos/o/r",
+    "gh api -i repos/o/r/pulls",
+    "gh api -H 'Accept: x' -q .title repos/o/r/pulls/1",
+    "gh api -iXGET repos/o/r/pulls",
     "bash -c 'pnpm test'",
   ])("allows %s", (command) => {
     expect(bash(command)).toEqual({ allow: true });
@@ -69,6 +72,13 @@ describe("push gate: Bash", () => {
     "gh api --method=PUT repos/o/r/pulls/1/merge",
     "gh api repos/o/r/issues -f title=x",
     "gh api graphql -F query=@q.graphql",
+    "gh api -iXPOST repos/o/r/issues/1/comments",
+    "gh api -iX POST repos/o/r/issues/1/comments",
+    "gh api -X=POST repos/o/r/issues/1/comments",
+    "gh api repos/o/r/issues/1/comments -fbody=x",
+    "gh api repos/o/r/issues/1/comments -if body=x",
+    "gh api graphql -Fquery=@q.graphql",
+    "gh api repos/o/r/pulls/1 --input=b.json",
   ])("blocks %s", (command) => {
     const decision = bash(command);
     expect(decision.allow).toBe(false);
