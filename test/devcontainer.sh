@@ -79,11 +79,32 @@ check "one mount has the target /workspace/repos" '[ -n "$repos" ] && [ "$(print
 check "the mount of /workspace/repos is a volume" '[[ ,$repos, == *,type=volume,* ]]'
 check "the volume name has the devcontainer id" '[[ ,$repos, == *",source=watchtower-repos-\${devcontainerId},"* ]]'
 
-# A new volume belongs to root. post-create.sh gives repos/ to the user before the clone.
-chown_line=$(grep -n 'sudo chown "$(id -u):$(id -g)" repos$' .devcontainer/post-create.sh | cut -d: -f1)
-clone_line=$(grep -n 'git clone .* repos/watchtower$' .devcontainer/post-create.sh | cut -d: -f1)
-check "post-create.sh gives repos/ to the user before the clone" \
-  '[ -n "$chown_line" ] && [ -n "$clone_line" ] && [ "$chown_line" -lt "$clone_line" ]'
+# A new volume belongs to root. repos.sh gives repos/ to the user before the clone. It runs in a
+# temp workspace. The stubs of stat, id, sudo and git write their calls to a log. stat gives the
+# owner in REPOS_UID, id gives 1000.
+ws=$(mktemp -d)
+trap 'rm -f "$tmp"; rm -rf "$ws"' EXIT
+mkdir -p "$ws/.devcontainer" "$ws/bin"
+cp .devcontainer/repos.sh "$ws/.devcontainer/"
+printf '#!/bin/sh\necho "$REPOS_UID"\n' >"$ws/bin/stat"
+printf '#!/bin/sh\necho 1000\n' >"$ws/bin/id"
+printf '#!/bin/sh\necho "sudo $*" >>"$REPOS_LOG"\n' >"$ws/bin/sudo"
+printf '#!/bin/sh\necho "git $*" >>"$REPOS_LOG"\n[ "$1" = clone ] && mkdir -p "$3/.git"\nexit 0\n' >"$ws/bin/git"
+chmod +x "$ws/bin"/*
+run_repos() {
+  rm -rf "$ws/repos"
+  : >"$ws/log"
+  REPOS_UID=$1 REPOS_LOG="$ws/log" GH_TOKEN=x PATH="$ws/bin:$PATH" \
+    bash "$ws/.devcontainer/repos.sh" >/dev/null 2>&1
+  rc=$?
+  log=$(cat "$ws/log")
+}
+clone="git clone https://github.com/buzdyk/watchtower.git repos/watchtower"
+run_repos 0
+check "repos.sh gives a repos/ of root to the user before the clone" \
+  '[ $rc -eq 0 ] && [ "$log" = "$(printf "sudo chown 1000:1000 repos\n%s" "$clone")" ]'
+run_repos 1000
+check "repos.sh does not run chown on a repos/ of the user" '[ $rc -eq 0 ] && [ "$log" = "$clone" ]'
 
 # Version 2.17.0 of the docker-in-docker feature has the dockerDefaultAddressPool option. The lock
 # must not go below it.
