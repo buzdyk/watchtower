@@ -29,6 +29,7 @@ describe("layout", () => {
       "Chats",
       "Done",
       "Events",
+      "Ops",
     ]);
     expect(within(side).getByText("Inbox").closest("a")).toBeNull();
     const inbox = within(side).getByRole("list", { name: "Inbox" });

@@ -1,3 +1,4 @@
+import { Wrench } from "lucide-react";
 import { useCallback, useEffect, useId, useRef } from "react";
 import { NavLink, useMatch } from "react-router";
 import { useOpenAsks } from "../openAsks.tsx";
@@ -108,6 +109,14 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           <li>
             <NavLink to="/events" onClick={onNavigate}>
               Events
+            </NavLink>
+          </li>
+          <li>
+            <NavLink to="/ops" onClick={onNavigate}>
+              <span className="nav-icon-label">
+                <Wrench size={14} aria-hidden="true" />
+                Ops
+              </span>
             </NavLink>
           </li>
         </ul>

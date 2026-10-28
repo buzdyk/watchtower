@@ -1,0 +1,166 @@
+import { useId, useState } from "react";
+import { Link } from "react-router";
+import type { OpsAction, OpsState, Run } from "@watchtower/contract";
+import { useClient } from "../client.tsx";
+import { topicsOf } from "../topics.ts";
+import { formatDate, formatRelative } from "../time.ts";
+import { CLOCK_MS, useLive, useNow } from "../useLive.ts";
+
+// The supervisor reports each minute (ADR 0017). A report older than this is not current: the supervisor stopped.
+export const SUPERVISOR_STALE_MS = 2 * 60_000;
+
+// The order of the cards, and the label of the button of each action.
+export const OPS_ACTIONS: Record<OpsAction, string> = {
+  runner: "Restart the runner",
+  pull: "Pull main",
+  up: "Docker up",
+};
+
+// The statuses of an op that is not over. While one op has one, no other op starts.
+const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
+
+const withRun = (state: OpsState, run: Run): OpsState =>
+  run.opsAction ? { ...state, last: { ...state.last, [run.opsAction]: run } } : state;
+
+// The three fixed ops actions (ADR 0017). Each button starts an ops run, which the supervisor runs. The buttons are
+// disabled when the supervisor has no current report, and while an op is active.
+export function OpsPage() {
+  const client = useClient();
+  const state = useLive(() => client.ops.get(), topicsOf("ops"));
+  // The timers of the clock can stop (a hidden tab, a sleep), so the time uses the later of the clock and the time now.
+  const clock = useNow(CLOCK_MS);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  const { data } = state;
+
+  const start = async (action: OpsAction) => {
+    setSending(true);
+    setError(null);
+    try {
+      // Only the action: the page sends no text to the supervisor.
+      const result = await client.ops.start({ action });
+      state.update((s) => withRun(s, result.run));
+      const label = result.run.opsAction ? OPS_ACTIONS[result.run.opsAction] : "another op";
+      setAnnouncement(result.started ? `${label} started.` : `${label} is active. Wait until it ends.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const now = Math.max(clock, Date.now());
+  const report = data?.supervisor;
+  const supervisorUp = report != null && now - Date.parse(report.reportedAt) <= SUPERVISOR_STALE_MS;
+  const active = data ? Object.values(data.last).some((run) => run !== null && ACTIVE.includes(run.status)) : false;
+  const disabled = !supervisorUp || active || sending;
+
+  return (
+    <section className="page" aria-labelledby="page-title">
+      <h1 id="page-title" tabIndex={-1}>
+        Ops
+      </h1>
+      <p className="visually-hidden" role="status">
+        {announcement}
+      </p>
+      {state.loading && (
+        <p className="state" role="status">
+          Loading…
+        </p>
+      )}
+      {state.error && (
+        <p className="state state-error" role="alert">
+          {data ? "Could not refresh. Showing the last data." : `Could not load: ${state.error.message}`}
+        </p>
+      )}
+      {data && !supervisorUp && (
+        <p className="checkout-state checkout-warn">
+          Supervisor not running: run <code>make supervisor</code>.
+          {report && (
+            <>
+              {" "}
+              Last report{" "}
+              <time dateTime={report.reportedAt} title={formatDate(report.reportedAt)}>
+                {formatRelative(report.reportedAt, now)}
+              </time>
+              .
+            </>
+          )}
+        </p>
+      )}
+      {error && (
+        <p className="state state-error" role="alert">
+          Could not start the op: {error}
+        </p>
+      )}
+      {data && (
+        <ol className="stack" aria-label="Ops actions">
+          {(Object.keys(OPS_ACTIONS) as OpsAction[]).map((action) => (
+            <li key={action}>
+              <OpsCard action={action} run={data.last[action] ?? null} disabled={disabled} onStart={start} />
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+type CardProps = {
+  action: OpsAction;
+  // The last op of the action, or null when the action has no op.
+  run: Run | null;
+  disabled: boolean;
+  onStart: (action: OpsAction) => void;
+};
+
+function OpsCard({ action, run, disabled, onStart }: CardProps) {
+  const id = useId();
+  const followUp = run?.opsFollowUp ?? null;
+  return (
+    <article className="card" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`} className="card-title">
+        {OPS_ACTIONS[action]}
+      </h2>
+      {run ? (
+        <>
+          <p className="card-meta">
+            <span>Last op</span>
+            <span className={`badge badge-${run.status}`}>{run.status}</span>
+            <time dateTime={run.createdAt}>{formatDate(run.createdAt)}</time>
+          </p>
+          {run.summary && <p>{run.summary}</p>}
+          {run.error && <p className={run.status === "interrupted" ? "run-reason" : "run-error"}>{run.error}</p>}
+        </>
+      ) : (
+        <p className="state">No op yet.</p>
+      )}
+      <div className="actions">
+        <button type="button" className="primary" disabled={disabled} onClick={() => onStart(action)}>
+          {OPS_ACTIONS[action]}
+        </button>
+      </div>
+      {/* An op does not start another action: the user presses the button of the follow-up (ADR 0017). */}
+      {followUp && (
+        <div className="actions">
+          <p>Follow-up: {OPS_ACTIONS[followUp]}.</p>
+          <button
+            type="button"
+            className="secondary"
+            aria-label={`Follow-up: ${OPS_ACTIONS[followUp]}`}
+            disabled={disabled}
+            onClick={() => onStart(followUp)}
+          >
+            {OPS_ACTIONS[followUp]}
+          </button>
+        </div>
+      )}
+      {run && (
+        <p className="run-links">
+          <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>Open the watch</Link>
+        </p>
+      )}
+    </article>
+  );
+}
