@@ -1,14 +1,14 @@
 #!/bin/bash
 # Checks the runner targets of the Makefile with a stub runner and a fake API, and the network
-# prune and compose calls of up and down with a stub docker. The real docker is not used.
+# prune and compose calls of up and down and the calls of make prune with a stub docker. The real docker is not used.
 set -u
 cd "$(dirname "$0")/.."
 # A run of the runner has WATCHTOWER_RUN in its env, and with it no runner starts. The checks
 # below set it only where they test it. pnpm test runs this file with the marker.
 # WORKTREE_RUNNER=1 in the shell starts a runner in a worktree. The checks below set it only where
 # they test it.
-# The prune checks use the default NET_GRACE of 300 s, not the NET_GRACE of the shell.
-unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE
+# The prune checks use the default NET_GRACE of 300 s and PRUNE_AGE of 72h, not the values of the shell.
+unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE PRUNE_AGE
 tmp=$(mktemp -d)
 mkdir -p "$tmp/docker/ps" "$tmp/docker/created" && : > "$tmp/docker/networks"
 fails=0
@@ -36,14 +36,23 @@ api=$!
 
 cleanup() {
   pid=$(cat "$tmp/runner.pid" 2>/dev/null) && pkill -KILL -s "$pid" 2>/dev/null
+  # The stubs that the test started outside make lead their own sessions.
+  for pid in $(pgrep -f "^sh test/stub-runner.sh $tmp"); do pkill -KILL -s "$pid" 2>/dev/null; done
+  kill -KILL "$(cat "$tmp/sibling" 2>/dev/null)" 2>/dev/null
   kill "$api" 2>/dev/null
   rm -rf "$tmp"
 }
 trap cleanup EXIT
 
+# The runner package of the checkout of the test, and of a worktree of it. RUNNER_CWD points the stop at
+# the first, so the test does not stop a runner of this checkout. The stubs run their child in STUB_CWD.
+checkout="$tmp/checkout"
+mkdir -p "$checkout/packages/runner" "$checkout/.worktrees/wt-1/packages/runner"
+export STUB_CWD="$checkout/packages/runner"
+
 # The checkout of the test can be a worktree. m runs as the primary checkout unless WORKTREE=1.
 m() {
-  make --no-print-directory DATA="$tmp" WATCHTOWER_API_URL="http://localhost:$port" WORKTREE= \
+  make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" WATCHTOWER_API_URL="http://localhost:$port" WORKTREE= \
     DOCKER="sh test/stub-docker.sh $tmp/docker" RUNNER="sh test/stub-runner.sh $tmp ${STUB:-}" STOP_TIMEOUT=1 "$@"
 }
 check() {
@@ -85,6 +94,113 @@ check "repeated restarts leave one runner" '[ "$(stubs)" -eq 1 ]'
 
 out=$(m status 2>/dev/null)
 check "status shows the pid" '[[ $out == *"runner: $(cat "$tmp/runner.pid")"* ]]'
+
+# A runner of the checkout outside the pid file: another shell started it, in a session of its own. A
+# stub of a worktree has the marker $tmp/wt, so stubs does not count it.
+stray() { STUB_CWD="${1:-$STUB_CWD}" setsid sh test/stub-runner.sh "${2:-$tmp}" </dev/null >/dev/null 2>&1 & disown; }
+# The runner processes of the stubs: the children with "cli.ts serve", in STUB_CWD.
+serving() { for p in $(pgrep -f "^sh -c .* cli.ts serve$"); do [ "$(readlink "/proc/$p/cwd")" = "$1" ] && echo "$p"; done; }
+sessions_of() { for p in $(serving "$1"); do ps -o sid= -p "$p" | tr -d " "; done; }
+two_runners() {
+  m runner >/dev/null
+  stray
+  for _ in $(seq 30); do [ "$(serving "$STUB_CWD" | wc -l)" -eq 2 ] && break; sleep 0.1; done
+}
+stopped_both() { for sid in $old_sids; do [ "$(session_count "$sid")" -eq 0 ] || return 1; done; [ "$(stubs)" -le 1 ]; }
+
+stray "$checkout/.worktrees/wt-1/packages/runner" "$tmp/wt"
+for _ in $(seq 30); do [ -n "$(serving "$checkout/.worktrees/wt-1/packages/runner")" ] && break; sleep 0.1; done
+wt_sid=$(sessions_of "$checkout/.worktrees/wt-1/packages/runner")
+
+two_runners
+old_sids=$(sessions_of "$STUB_CWD")
+check "two runners of the checkout run, one outside the pid file" '[ "$(echo $old_sids | wc -w)" -eq 2 ] && [ "$(stubs)" -eq 2 ]'
+out=$(m status 2>/dev/null)
+check "status lists each runner process of the checkout, not the runner of the worktree" '[ "$(grep -c "^runner process: .* cli.ts serve $" <<<"$out")" -eq 2 ] && [ "$(grep -c "^runner process: .* cli.ts serve inner $" <<<"$out")" -eq 2 ] && [[ $out == *"runner: $(cat "$tmp/runner.pid") (pid file)"* ]]'
+out=$(m runner)
+check "runner stops both runners of the checkout, with their sessions" 'stopped_both && [[ $out == *"runner: stopping"* ]]'
+check "runner starts one new runner" '[ "$(stubs)" -eq 1 ] && alive "$(cat "$tmp/runner.pid")"'
+check "runner leaves the runner of a worktree alive" '[ "$(session_count "$wt_sid")" -gt 0 ] && [ -n "$(serving "$checkout/.worktrees/wt-1/packages/runner")" ]'
+
+m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+two_runners
+old_sids=$(sessions_of "$STUB_CWD")
+m COMPOSE=true up >/dev/null
+check "up stops both runners of the checkout, with their sessions, and starts one" 'stopped_both && [ "$(stubs)" -eq 1 ]'
+check "up leaves the runner of a worktree alive" '[ "$(session_count "$wt_sid")" -gt 0 ]'
+
+m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+two_runners
+old_sids=$(sessions_of "$STUB_CWD")
+m COMPOSE=true down >/dev/null
+check "down stops both runners of the checkout, with their sessions" 'stopped_both && [ "$(stubs)" -eq 0 ]'
+check "down leaves the runner of a worktree alive" '[ "$(session_count "$wt_sid")" -gt 0 ]'
+
+# Waits up to 3 s for n runner processes of the checkout.
+wait_serving() { for _ in $(seq 30); do [ "$(serving "$STUB_CWD" | wc -l)" -eq "$1" ] && return; sleep 0.1; done; }
+stray; wait_serving 1
+out=$(m status 2>/dev/null)
+check "status with only a runner outside the pid file lists it" '[[ $out != *"not running"* ]] && [ "$(grep -c "^runner process: .* cli.ts serve $" <<<"$out")" -eq 1 ]'
+setsid sh test/stub-runner.sh "$tmp" ignore-term </dev/null >/dev/null 2>&1 & disown
+wait_serving 2; old_sids=$(sessions_of "$STUB_CWD")
+out=$(m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)')
+check "a runner outside the pid file that ignores SIGTERM gets SIGKILL" '[[ $out == *SIGKILL* ]] && stopped_both && [ "$(stubs)" -eq 0 ]'
+# A runner that started in a terminal: script gives its session a tty. The shell of the terminal is a
+# loop that starts the stub. The stop kills the runner, not the session, so the shell stays alive. The
+# outer process of the stub has no TERM trap: only a SIGTERM to its process group gets to the inner
+# process, which then writes its pid to $tmp/clean-stop.
+if command -v script >/dev/null; then
+  tty_runner() {
+    rm -f "$tmp/clean-stop"
+    setsid script -qfc "sh -c 'sh test/stub-runner.sh $tmp & while :; do sleep 0.1; done'" /dev/null </dev/null >/dev/null 2>&1 & disown
+    wait_serving 1
+    term=$(serving "$STUB_CWD"); term_sid=$(sessions_of "$STUB_CWD")
+  }
+  clean_stop() { [ -s "$tmp/clean-stop" ] && [[ $out != *SIGKILL* ]]; }
+  tty_runner
+  out=$(m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)')
+  check "the stop of a runner in the session of a terminal stops the runner, not the session" \
+    '[[ $out == *"stopping $term, in the session of a terminal"* ]] && ! alive "$term" && [ "$(session_count "$term_sid")" -gt 0 ]'
+  check "the stop of a runner in a terminal gets SIGTERM to the inner process, no SIGKILL" 'clean_stop'
+  pkill -KILL -s "$term_sid"
+  for target in down up runner; do
+    tty_runner
+    out=$(m COMPOSE=true "$target")
+    check "$target stops a runner in a terminal with SIGTERM to the inner process, no SIGKILL" 'clean_stop && ! alive "$term"'
+    pkill -KILL -s "$term_sid"
+    m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+  done
+fi
+# A runner in a session whose leader exited: the stop sends SIGTERM to the process group of the top
+# runner process, so the inner process stops clean.
+rm -f "$tmp/clean-stop"
+setsid sh -c "sh test/stub-runner.sh $tmp </dev/null >/dev/null 2>&1 & sleep 0.3" </dev/null >/dev/null 2>&1
+wait_serving 1; orphan_sid=$(sessions_of "$STUB_CWD")
+out=$(m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)')
+check "the stop of a runner in a session whose leader exited gets SIGTERM to the inner process, no SIGKILL" \
+  '[[ $out == *"in a session whose leader exited"* ]] && [ -s "$tmp/clean-stop" ] && [[ $out != *SIGKILL* ]] && [ -z "$(serving "$STUB_CWD")" ]'
+# A session whose leader exited can hold a process that is not of the runner. The runner ignores
+# SIGTERM, so the stop sends SIGKILL. The SIGKILL goes to the runner and its children, not to the
+# session: the sibling process stays alive.
+setsid sh -c "sh test/stub-runner.sh $tmp ignore-term </dev/null >/dev/null 2>&1 & sleep 600 & echo \$! > $tmp/sibling; sleep 0.3" </dev/null >/dev/null 2>&1
+wait_serving 1; sibling=$(cat "$tmp/sibling")
+out=$(m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)')
+for _ in $(seq 10); do [ "$(stubs)" -eq 0 ] && break; sleep 0.1; done
+check "the SIGKILL of a runner in a session whose leader exited kills the runner, not the other processes of the session" \
+  '[[ $out == *SIGKILL* ]] && [ -z "$(serving "$STUB_CWD")" ] && [ "$(stubs)" -eq 0 ] && alive "$sibling"'
+kill -KILL "$sibling" 2>/dev/null
+# A runner that a shell without a terminal started in the background: the shell leads the session and
+# stays alive. The stop sends SIGTERM to the process group of the top runner process, not to the shell,
+# and does not kill the session.
+rm -f "$tmp/clean-stop"
+setsid sh -c "sh test/stub-runner.sh $tmp </dev/null >/dev/null 2>&1 & while :; do sleep 0.1; done" </dev/null >/dev/null 2>&1 & disown
+wait_serving 1; shell_sid=$(sessions_of "$STUB_CWD")
+out=$(m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)')
+check "the stop of a runner in the session of a live shell stops the runner with SIGTERM, not the shell" \
+  '[[ $out == *"in the session of another process"* ]] && [ -s "$tmp/clean-stop" ] && [[ $out != *SIGKILL* ]] && alive "$shell_sid" && [ -z "$(serving "$STUB_CWD")" ]'
+pkill -KILL -s "$shell_sid"
+pkill -KILL -s "$wt_sid"
+m runner >/dev/null
 
 pid=$(cat "$tmp/runner.pid"); pkill -KILL -s "$pid"; sleep 0.2
 echo 999999 > "$tmp/runner.pid"
@@ -139,7 +255,7 @@ check "a checkout with a .git file to a separate git dir is not a worktree" '[ "
 # WPORT= gives the worktree a .env without WATCHTOWER_API_PORT.
 w() {
   if [ -n "${WPORT-$port}" ]; then printf 'WATCHTOWER_API_PORT=%s\n' "$port" > "$tmp/wt-env"; else : > "$tmp/wt-env"; fi
-  WATCHTOWER_API_URL=http://localhost:8100 make --no-print-directory DATA="$tmp" ENV_FILE="$tmp/wt-env" \
+  WATCHTOWER_API_URL=http://localhost:8100 make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" ENV_FILE="$tmp/wt-env" \
     WORKTREE=1 DOCKER="sh test/stub-docker.sh $tmp/docker" COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh $tmp" STOP_TIMEOUT=1 "$@"
 }
 out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE=1 print <<<'print: ; @echo $$WATCHTOWER_API_URL')
@@ -267,5 +383,36 @@ check "down leaves the data dir" '[ -d "$tmp" ] && [ -e "$tmp/runner.log" ]'
 reset
 out=$(d down 2>&1); rc=$?
 check "down on a stack that is not up exits 0" '[ $rc -eq 0 ]'
+
+# make prune. Docker applies the filters, so the checks below check the calls: a running container,
+# a younger stopped container, a named volume, the anonymous volume of a kept container and younger
+# build cache stay because the calls have the until filters and no -a or --all. Images, networks
+# and the bind mounts stay because make prune makes no other docker call and touches no file.
+reset other_default
+mkdir -p "$tmp/pg" && echo keep > "$tmp/pg/PG_VERSION"
+out=$(d prune 2>&1); rc=$?
+check "prune runs the three prunes in order, with the until filter of 72h" '[ $rc -eq 0 ] && [ "$(cat "$ds/calls")" = "docker info
+docker container prune -f --filter until=72h
+docker volume prune -f
+docker builder prune -f --filter until=72h" ]'
+check "prune removes no named volume and no build cache in use: no -a, no --all" '! grep -E -- " (-a|--all)( |$)" "$ds/calls"'
+check "prune touches no image, network, running container or bind mount" '! grep -E "docker (image|network|system|rm|stop|kill|compose)" "$ds/calls" && grep -qx other_default "$ds/networks" && [ "$(cat "$tmp/pg/PG_VERSION")" = keep ]'
+check "prune prints the space that each step freed" '[ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 3 ] && [[ $out == *"(container)"* && $out == *"(volume)"* && $out == *"(builder)"* ]]'
+reset other_default
+out=$(d prune PRUNE_AGE=24h 2>&1); rc=$?
+check "prune PRUNE_AGE=24h gives the age to the container and build cache prunes" '[ $rc -eq 0 ] && grep -qx "docker container prune -f --filter until=24h" "$ds/calls" && grep -qx "docker builder prune -f --filter until=24h" "$ds/calls"'
+for step in container volume builder; do
+  reset other_default; echo "$step" > "$ds/prune-fails"
+  name=$step; [ "$step" = builder ] && name="build cache"
+  out=$(d prune 2>&1); rc=$?
+  check "a failed $step prune warns, the other steps run, prune exits non-zero" '[ $rc -ne 0 ] && [[ $out == *"prune: warning, the $name prune failed"* ]] && [ "$(grep -c " prune -f" "$ds/calls")" -eq 3 ] && [ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 2 ]'
+done
+rm -f "$ds/prune-fails"
+reset; rm -f "$ds/networks"
+out=$(d prune 2>&1); rc=$?
+check "prune without docker fails, says why and runs no step" '[ $rc -ne 0 ] && [[ $out == *"prune: docker is not reachable"* ]] && ! grep -q " prune" "$ds/calls"'
+reset other_default
+out=$(WATCHTOWER_RUN=1 d prune 2>&1); rc=$?
+check "prune with the run marker fails, says why and makes no docker call" '[ $rc -ne 0 ] && [[ $out == *"prune: not run, WATCHTOWER_RUN is set"* ]] && [ ! -s "$ds/calls" ]'
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

@@ -2,11 +2,12 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, type InProgressWatch, Run, UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, type InProgressWatch, Run, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
 import type { LinearIssue } from "../src/linear.ts";
 import { createRunner, GH_LOGIN_NOTE, linearNote, type RunnerDeps } from "../src/runner.ts";
+import { chatReplyPrompt } from "../src/prompts.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import type { ExecFn } from "../src/worktree.ts";
 import {
@@ -420,19 +421,41 @@ describe("claim", () => {
     expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: expect.objectContaining({ since, retryAt }) });
   });
 
-  it("stops on an UnreadableRunError with a null body, as the client gives for a response cut off mid-body, and does not give the parse error as the cause", async () => {
+  it("stops on an UnreadableBodyError with the body reason, backs off and reports the stop", async () => {
+    let clock = Date.parse("2026-10-26T09:00:00.000Z");
+    const log = vi.fn();
+    const { fake, runner } = setup({ queue: [], log, now: () => clock });
+    const cutOff = () => new UnreadableBodyError(200, new SyntaxError("Unterminated string in JSON at position 25"));
+    const reason = "The claim response body cannot be read as JSON: Unterminated string in JSON at position 25";
+    fake.runs.claim.mockRejectedValueOnce(cutOff()).mockRejectedValueOnce(cutOff());
+    await runner.claim();
+    expect(log).toHaveBeenCalledWith(`claim: ${reason}. The runner stops claiming runs until 2026-10-26T09:01:00.000Z.`);
+    expect(fake.runner.report).toHaveBeenLastCalledWith({
+      claimStop: { reason, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:01:00.000Z" },
+    });
+    expect(fake.runs.failUnreadable).not.toHaveBeenCalled();
+
+    clock += 59_999;
+    await runner.claim();
+    expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+
+    clock += 1;
+    await runner.claim();
+    expect(fake.runs.claim).toHaveBeenCalledTimes(2);
+    expect(fake.runner.report).toHaveBeenLastCalledWith({
+      claimStop: { reason, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:03:00.000Z" },
+    });
+  });
+
+  it("stops on an UnreadableRunError with a JSON null body with the parse reason, not the body reason", async () => {
     const log = vi.fn();
     const { fake, runner } = setup({ queue: [], log });
     fake.runs.claim.mockRejectedValueOnce(new UnreadableRunError(null, null, Run.safeParse(null).error!));
     await runner.claim();
-    expect(log).toHaveBeenCalledWith(
-      expect.stringMatching(/^claim: The claim response has no readable JSON body: it is cut off, not JSON, or null\. /),
-    );
-    expect(log).not.toHaveBeenCalledWith(expect.stringContaining("does not parse"));
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/^claim: The claimed run without an ID does not parse: /));
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining("cannot be read as JSON"));
     expect(fake.runner.report).toHaveBeenLastCalledWith({
-      claimStop: expect.objectContaining({
-        reason: "The claim response has no readable JSON body: it is cut off, not JSON, or null",
-      }),
+      claimStop: expect.objectContaining({ reason: expect.stringMatching(/^The claimed run without an ID does not parse: /) }),
     });
   });
 
@@ -3013,6 +3036,8 @@ describe("chats", () => {
     yield init("sdk-1", connected);
     yield result();
   };
+  const linkNotes = (fake: ReturnType<typeof setup>["fake"]) =>
+    fake.runs.addMessage.mock.calls.filter(([, m]) => m.text.startsWith("This watch is now on"));
   const notes = (fake: ReturnType<typeof setup>["fake"]) =>
     fake.runs.addMessage.mock.calls.filter(([, m]) => m.text === GH_LOGIN_NOTE || m.text.startsWith("The linear MCP server"));
 
@@ -3171,6 +3196,170 @@ describe("chats", () => {
     for (const name of ["suggest_issues", "save_draft", "drop_draft", "get_draft"]) {
       expect(allowed).not.toContain(`mcp__watchtower__${name}`);
     }
+    // The first turn on the issue gets the key, and the note marks the line as given for the run.
+    expect(calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("This chat is on WT-7 now.")}`);
+    expect(linkNotes(fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+  });
+
+  // A resume of the chat run run1 on a chat message, after its watch got WT-7 by a link.
+  async function resumeLinked(
+    s: ReturnType<typeof setup>,
+    over: Partial<Run> = {},
+    messages = [message({ id: "m1", text: "Go on." })],
+  ) {
+    s.fake.runs.get.mockResolvedValueOnce(s.stored({ issue: "WT-7", kind: "chat", status: "done", worktree: null, ...over }));
+    s.fake.drafts.get.mockResolvedValue(draft({ root: "WT-7", runId: "run1" }));
+    s.fake.watches.messages.mockResolvedValue(messages);
+    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await s.runner.poll();
+    await s.runner.idle();
+  }
+
+  it("gives the issue line and the note only on the first turn on the issue", async () => {
+    const s = setup({ queue: [chat()], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    await resumeLinked(s, {}, [
+      message({ id: "m0", author: "agent", runId: "run1", text: "This watch is now on WT-7." }),
+      message({ id: "m1", text: "Go on." }),
+    ]);
+    expect(s.calls[1]!.prompt).toBe(chatReplyPrompt("Go on."));
+    expect(linkNotes(s.fake)).toEqual([]);
+  });
+
+  it("gives the issue line again when the note in the messages is of another run", async () => {
+    const s = setup({ queue: [chat()], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    await resumeLinked(s, {}, [
+      message({ id: "m0", author: "agent", runId: "run0", text: "This watch is now on WT-7." }),
+      message({ id: "m1", text: "Go on." }),
+    ]);
+    expect(s.calls[1]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
+    expect(linkNotes(s.fake)).toHaveLength(1);
+  });
+
+  it("gives no issue line and no note to a chat run with no issue", async () => {
+    const s = setup({ queue: [chat()], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    await resumeLinked(s, { issue: null });
+    expect(s.calls[1]!.prompt).toBe(chatReplyPrompt("Go on."));
+    expect(linkNotes(s.fake)).toEqual([]);
+  });
+
+  it.each([
+    ["scoping", null],
+    ["implementation", "/wt"],
+  ] as const)("gives no issue line and no note to a %s run on an issue", async (kind, worktree) => {
+    const { fake, runner, calls, stored } = setup({ queue: [], env, script: async function* () { yield init("sdk-1"); yield result(); } });
+    fake.runs.get.mockResolvedValueOnce(stored({ issue: "WT-7", kind, status: "done", branch: "greg/wt-7", worktree }));
+    fake.drafts.get.mockResolvedValue(draft({ root: "WT-7", runId: "run1" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls[0]!.prompt).toBe(chatReplyPrompt("Go on."));
+    expect(linkNotes(fake)).toEqual([]);
+  });
+
+  it("puts the issue line before the chat reply with the open question line in a run that waits", async () => {
+    const s = setup({ queue: [chat()], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    s.fake.questions.list.mockResolvedValueOnce([question({ runId: "run1" })]);
+    await resumeLinked(s, { status: "waiting" });
+    expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.", true)}`);
+    expect(s.calls[1]!.prompt).toContain("Your question to the user is still open.");
+  });
+
+  it("gives the issue line with no note when the read of the messages fails, and again on the next turn", async () => {
+    const lines: string[] = [];
+    const s = setup({ queue: [chat()], env, script: chatDone, log: (line) => lines.push(line) });
+    await s.runner.claim();
+    await s.runner.idle();
+    await resumeLinked(s);
+    // The chat message reads the messages first. The read for the note fails.
+    s.fake.runs.get.mockResolvedValueOnce(s.stored({ issue: "WT-7", kind: "chat", status: "done", worktree: null }));
+    s.fake.watches.messages
+      .mockResolvedValueOnce([message({ id: "m2", text: "And now?" })])
+      .mockRejectedValueOnce(new Error("api down"));
+    s.fake.runs.addMessage.mockClear();
+    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m2" })]);
+    await s.runner.poll();
+    await s.runner.idle();
+    expect(s.calls[2]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("And now?")}`);
+    expect(linkNotes(s.fake)).toEqual([]);
+    expect(lines).toContain("note run1: Error: api down");
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    // The note is not in the messages, so the next turn gives the line again.
+    await resumeLinked(s);
+    expect(s.calls[3]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
+  });
+
+  it("gives the issue line when the post of the note fails, and again on the next turn", async () => {
+    const lines: string[] = [];
+    const s = setup({ queue: [chat()], env, script: chatDone, log: (line) => lines.push(line) });
+    await s.runner.claim();
+    await s.runner.idle();
+    s.fake.runs.addMessage.mockRejectedValueOnce(new Error("api down"));
+    await resumeLinked(s);
+    expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
+    expect(lines).toContain("note run1: Error: api down");
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    await resumeLinked(s);
+    expect(s.calls[2]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
+  });
+
+  it("posts the note only at the init of the turn, so a turn that fails before the init gives the line again", async () => {
+    let turns = 0;
+    const script: Script = async function* (ctx) {
+      turns += 1;
+      if (turns === 2) throw new Error("resume failed");
+      yield* chatDone(ctx);
+    };
+    const s = setup({ queue: [chat()], env, script });
+    await s.runner.claim();
+    await s.runner.idle();
+    await resumeLinked(s);
+    expect(s.calls[1]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
+    expect(linkNotes(s.fake)).toEqual([]);
+    await resumeLinked(s);
+    expect(s.calls[2]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+  });
+
+  it("posts the note once when the turn gets two init messages", async () => {
+    let turns = 0;
+    const script: Script = async function* () {
+      turns += 1;
+      yield init("sdk-1", connected);
+      if (turns === 2) yield init("sdk-1", connected);
+      yield result();
+    };
+    const s = setup({ queue: [chat()], env, script });
+    await s.runner.claim();
+    await s.runner.idle();
+    await resumeLinked(s);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+  });
+
+  // Each resume gives the issue line, not only a chat message. A restart resumes only an interrupted run.
+  it.each([
+    ["question-answered", "done"],
+    ["review-answered", "done"],
+    ["runner-restarted", "interrupted"],
+  ] as const)("gives the issue line and the note on a %s resume", async (reason, status) => {
+    const s = setup({ queue: [chat()], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    s.fake.runs.get.mockResolvedValueOnce(s.stored({ issue: "WT-7", kind: "chat", status, worktree: null }));
+    s.fake.watches.messages.mockResolvedValue([]);
+    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason, refId: "ref1" })]);
+    await s.runner.poll();
+    await s.runner.idle();
+    expect(s.calls[1]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
+    expect(linkNotes(s.fake)).toHaveLength(1);
   });
 
   it("posts the GitHub login note once for each run when the runner env has no GH_TOKEN", async () => {
