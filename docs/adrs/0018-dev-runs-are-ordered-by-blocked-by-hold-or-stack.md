@@ -47,8 +47,8 @@ Rejected:
 ## Consequences
 
 - A stacked PR has the branch of its blocker as its base. It does not get a merge run of `main`
-  ([0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md)). The merge order of the
-  stacked PRs is WT-121.
+  ([0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md)). After the PR of its
+  blocker lands, the merged-PR check retargets it to `main` (WT-555).
 - A held run waits until all but one of its blockers with a branch close. The web app shows
   "Waiting for" and the blockers.
 - A run that is held from Linear at the claim can wait one sync more before the check frees it.
@@ -60,4 +60,4 @@ Rejected:
 
 - ADRs: [0011](0011-chats-run-in-the-primary-checkout.md),
   [0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md).
-- Issues: WT-120, WT-106, WT-119, WT-121.
+- Issues: WT-120, WT-106, WT-119, WT-121, WT-555.

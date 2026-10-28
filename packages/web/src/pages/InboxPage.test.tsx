@@ -184,7 +184,6 @@ describe("questions", () => {
     expect(within(open).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w1");
   });
 
-  // WT-444: a question in a watch without an issue names the watch in place of the issue key.
   it("shows a card without an issue with a link to its watch in place of the issue key", async () => {
     const chat = run({ id: "r2", watchId: "w2", issue: null, status: "waiting" });
     renderApp(

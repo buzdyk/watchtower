@@ -16,6 +16,7 @@ const run = {
   baseSha: null,
   base: null,
   stack: null,
+  opsAction: null,
   heldBy: [],
   error: null,
   failedBefore: null,
@@ -36,6 +37,15 @@ function client(status: number, body?: unknown) {
 describe("runs.claim", () => {
   it("returns the claimed run", async () => {
     expect(await client(200, run).api.runs.claim()).toEqual(run);
+  });
+
+  it("claims without a kind for the runner, and with kind=ops for the supervisor", async () => {
+    const runner = client(204);
+    await runner.api.runs.claim();
+    expect(runner.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim");
+    const supervisor = client(200, { ...run, kind: "ops", opsAction: "up" });
+    expect(await supervisor.api.runs.claim({ kind: "ops" })).toMatchObject({ kind: "ops", opsAction: "up" });
+    expect(supervisor.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim?kind=ops");
   });
 
   it("returns null when no run is queued", async () => {
@@ -237,5 +247,22 @@ describe("watches.create", () => {
     });
     const api = createClient({ baseUrl: "http://api", fetch: fetch as unknown as typeof globalThis.fetch });
     expect(await api.watches.create(input, { timeoutMs: 1000 }).catch((e: unknown) => e)).toBe(failure);
+  });
+});
+
+describe("extractions.list", () => {
+  const page = { items: [], next: null };
+  const url = (c: ReturnType<typeof client>) => c.fetch.mock.calls[0]![0];
+
+  it("sends the status as a comma list", async () => {
+    const c = client(200, page);
+    await c.api.extractions.list({ status: ["unfiled", "fixing"], limit: 50 });
+    expect(url(c)).toBe("http://api/extractions?limit=50&status=unfiled%2Cfixing");
+  });
+
+  it("sends no status for an empty status, so the api gives all statuses and not 400", async () => {
+    const c = client(200, page);
+    expect(await c.api.extractions.list({ status: [] })).toEqual(page);
+    expect(url(c)).toBe("http://api/extractions");
   });
 });

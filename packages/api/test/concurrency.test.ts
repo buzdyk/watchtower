@@ -175,6 +175,24 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
         }
       });
 
+      // The check of the active ops run and the inserts run in one write. A check outside the write lets both
+      // presses see no active ops run, and both get 201.
+      it("gives 201 to one of two ops presses at the same time, and 409 with that run to the other", async () => {
+        const [first, second] = pair();
+        for (let i = 0; i < 10; i++) {
+          const results = await Promise.all(
+            [first, second].map((app, j) => call(app, "POST", "/ops", { action: j ? "up" : "pull" })),
+          );
+          expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+          const started = results.find((r) => r.status === 201)!.body;
+          expect(results.find((r) => r.status === 409)!.body).toEqual(started);
+          const { rows } = await one.$client.query("SELECT id FROM runs WHERE kind = 'ops' AND status = 'queued'");
+          expect(rows).toEqual([{ id: started.id }]);
+          // The run ends, so the next round starts with no active ops run.
+          expect((await call(first, "PATCH", `/runs/${started.id}`, { status: "done" })).status).toBe(200);
+        }
+      });
+
       it("commits each of the activity inserts that sweep the same old rows", async () => {
         const [first, second] = pair();
         const { body } = await call(first, "POST", "/watches", { prompt: "Look into the logs" });

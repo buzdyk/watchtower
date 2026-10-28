@@ -7,8 +7,8 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError, type Client } from "@watchtower/contract";
 import { alsoRight, judge, labelOf, readCases, SCOPE_AND_DEV_SINCE } from "../eval/extraction/cases.ts";
-import { branchFilesAt, parentIssue, storedExtractions } from "../eval/extraction/run.ts";
-import { extraction } from "./fakes.ts";
+import { branchFilesAt, exportStored, parentIssue, storedExtractions } from "../eval/extraction/run.ts";
+import { extraction, watchWithRuns } from "./fakes.ts";
 
 const exec = promisify(execFile);
 
@@ -187,6 +187,15 @@ describe("the stored extractions", () => {
     ]);
   });
 
+  it("parse the page of an api after WT-532, oldest first", async () => {
+    // The api order: the unfiled row first, then the decided rows by decidedAt.
+    const unfiled = extraction({ id: "e3", createdAt: "2026-10-03T10:00:00.000Z" });
+    const older = extraction({ id: "e1", status: "dropped", createdAt: "2026-10-01T10:00:00.000Z" });
+    const newer = extraction({ id: "e2", status: "filed", issue: "WT-9", createdAt: "2026-10-02T10:00:00.000Z" });
+    const rows = await storedExtractions(api(200, { items: [unfiled, older, newer], next: null }));
+    expect(rows.map((r) => r.id)).toEqual(["e1", "e2", "e3"]);
+  });
+
   it("keep decidedBy from an api that sends it", async () => {
     const rows = await storedExtractions(api(200, [extraction({ status: "dropped", decidedBy: "jev" })]));
     expect(rows[0]?.decidedBy).toBe("jev");
@@ -194,5 +203,27 @@ describe("the stored extractions", () => {
 
   it("stop the export on an error of the api", async () => {
     await expect(storedExtractions(api(500, { error: "boom" }))).rejects.toThrow("boom");
+  });
+});
+
+describe("the export of the stored cases", () => {
+  it("keeps the order of the stored extractions: oldest first", async () => {
+    const client = {
+      watches: { get: async () => watchWithRuns({ issue: null, runs: [] }), messages: async () => [] },
+      issues: { get: async () => null },
+    } as unknown as Client;
+    const rows = await storedExtractions({
+      baseUrl: "http://api.test",
+      fetch: (async () =>
+        new Response(
+          JSON.stringify([
+            extraction({ id: "e2", status: "dropped", decidedBy: "user", createdAt: "2026-10-02T10:00:00.000Z" }),
+            extraction({ id: "e1", status: "fixed", decidedBy: "user", createdAt: "2026-10-01T10:00:00.000Z" }),
+            extraction({ id: "e3", status: "dropped", decidedBy: "user", createdAt: "2026-10-03T10:00:00.000Z" }),
+          ]),
+        )) as unknown as typeof fetch,
+    });
+    const cases = await exportStored(client, rows, "origin/main");
+    expect(cases.map((c) => c.id)).toEqual(["e1", "e2", "e3"]);
   });
 });

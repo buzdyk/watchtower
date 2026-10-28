@@ -8,7 +8,11 @@ import {
   CreateFindingAnswer,
   CreateQuestion,
   CreateSightingHint,
+  CreateRun,
   CreateWatch,
+  OpsState,
+  StartOps,
+  StartWatchRun,
   DoneRow,
   InProgressWatch,
   DecideSighting,
@@ -62,7 +66,7 @@ describe("CreateQuestion", () => {
     expect(CreateQuestion.safeParse({ ...question, options }).success).toBe(false);
   });
 
-  // The API takes the issue of the watch of the run (WT-444). An old client can still send one.
+  // The API takes the issue of the watch of the run. An old client can still send one.
   it("drops an issue input", () => {
     const parsed = CreateQuestion.parse({ ...question, issue: "wt12" });
     expect(parsed).not.toHaveProperty("issue");
@@ -93,14 +97,13 @@ describe("Question", () => {
     createdAt: "2026-10-20T10:00:00.000Z",
   };
 
-  // Each question has a run: its answer goes to the chat of the run (WT-257).
+  // Each question has a run: its answer goes to the chat of the run.
   it("has a run", () => {
     expect(Question.safeParse(stored).success).toBe(true);
     expect(Question.safeParse({ ...stored, runId: null }).success).toBe(false);
     expectTypeOf<Question["runId"]>().toEqualTypeOf<string>();
   });
 
-  // A question in a watch without an issue has no issue (WT-444).
   it("has an issue or null", () => {
     expect(Question.safeParse({ ...stored, issue: null }).success).toBe(true);
     expect(Question.safeParse({ ...stored, issue: "wt12" }).success).toBe(false);
@@ -466,5 +469,26 @@ describe("unfiledBlock", () => {
     ]) {
       expect(isUnfiledBlock(blocked)).toBe(false);
     }
+  });
+});
+
+describe("ops", () => {
+  it("takes only an action of the list in StartOps", () => {
+    for (const action of ["runner", "pull", "up"]) expect(StartOps.parse({ action })).toEqual({ action });
+    for (const body of [{}, { action: "down" }, { action: "up", command: "make down" }]) {
+      expect(StartOps.safeParse(body).success, JSON.stringify(body)).toBe(false);
+    }
+  });
+
+  it("does not start an ops run through CreateRun, StartWatchRun or CreateWatch", () => {
+    expect(CreateRun.safeParse({ watchId: "w1", kind: "ops" }).success).toBe(false);
+    expect(StartWatchRun.safeParse({ kind: "ops" }).success).toBe(false);
+    // With an issue, the refine on kind passes for each kind but chat: only the enum stops ops.
+    expect(CreateWatch.safeParse({ issue: "WT-1", kind: "ops" }).success).toBe(false);
+  });
+
+  it("needs each action in the last ops runs of OpsState", () => {
+    expect(OpsState.safeParse({ supervisor: null, last: { runner: null, pull: null, up: null } }).success).toBe(true);
+    expect(OpsState.safeParse({ supervisor: null, last: { runner: null, pull: null } }).success).toBe(false);
   });
 });

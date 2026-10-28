@@ -1,19 +1,21 @@
 import type { ReactNode } from "react";
 import type { Live } from "../useLive.ts";
 
-type Props<T> = {
-  title: string;
+type StateProps<T> = {
   // The page shows the state. It does not change it.
   state: Omit<Live<T[]>, "update">;
   empty: string;
+  children: (items: T[]) => ReactNode;
+};
+
+type Props<T> = StateProps<T> & {
+  title: string;
   // Shown under the title in every state, for example a form.
   intro?: ReactNode;
-  children: (items: T[]) => ReactNode;
 };
 
 // One page: a title, then the loading, error, empty or loaded state.
 export function PageBody<T>({ title, state, empty, intro, children }: Props<T>) {
-  const { data, error, loading } = state;
   return (
     <section className="page" aria-labelledby="page-title">
       {/* A page can move the focus to its title, for example when the focused card goes. */}
@@ -21,6 +23,18 @@ export function PageBody<T>({ title, state, empty, intro, children }: Props<T>) 
         {title}
       </h1>
       {intro}
+      <PageState state={state} empty={empty}>
+        {children}
+      </PageState>
+    </section>
+  );
+}
+
+// The loading, error, empty or loaded state of a list, for example in a tab of a page.
+export function PageState<T>({ state, empty, children }: StateProps<T>) {
+  const { data, error, loading } = state;
+  return (
+    <>
       {loading && <p className="state" role="status">Loading…</p>}
       {error && (
         <p className="state state-error" role="alert">
@@ -29,6 +43,6 @@ export function PageBody<T>({ title, state, empty, intro, children }: Props<T>) 
       )}
       {data?.length === 0 && <p className="state">{empty}</p>}
       {data && data.length > 0 && children(data)}
-    </section>
+    </>
   );
 }

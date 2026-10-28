@@ -126,7 +126,7 @@ describe("extraction hints", () => {
       createdAt: new Date(clock).toISOString(),
     });
     expect((await client.extractions.get(e.id)).hint).toEqual(hint);
-    expect((await client.extractions.list())[0]?.hint).toEqual(hint);
+    expect((await client.extractions.list()).items[0]?.hint).toEqual(hint);
     expect((await client.watches.extractions(run.watchId))[0]?.hint).toEqual(hint);
     expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toEqual([]);
   });

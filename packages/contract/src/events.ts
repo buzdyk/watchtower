@@ -24,6 +24,7 @@ export const CHANGE_TOPICS = [
   "sighting_hints",
   "sightings",
   "suggestions",
+  "supervisor_report",
   "wakeups",
   "watches",
 ] as const;

@@ -404,14 +404,19 @@ export const Watch = z.object({
 
 // --- Runs --------------------------------------------------------------------
 
+// The fixed ops actions (ADR 0017). Each has one fixed command, which the supervisor runs.
+export const OpsAction = z.enum(["runner", "pull", "up"]);
+
 // A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
 // handoff: /handoff-pr on the PR of the watch, which must be the open PR of the branch of the issue (ADR 0009).
 // merge: merges the base into the PR of the watch, and pushes it (ADR 0013).
 // chat: a session that a person leads in the primary checkout of the runner (ADR 0011). A watch with a chat
 // run is a chat: it takes only chat runs, also after it gets an issue.
-export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "chat"]);
-// The kinds that the web app, the CLI and the runner start.
+// ops: one of the fixed ops actions, in a new watch without an issue (ADR 0017). Only POST /ops makes it, and
+// only the supervisor claims it and its wakeups.
+export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "chat", "ops"]);
+// The kinds that the web app, the CLI and the runner start. Not ops: only POST /ops makes an ops run.
 export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "chat"]);
 // A full git commit hash.
 export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
@@ -434,7 +439,7 @@ export const RunStackService = z.object({
 // The last report of the compose stack of the worktree of a run (ADR 0010). The runner sends it. The api
 // stores one for each run.
 export const RunStack = z.object({
-  // COMPOSE_PROJECT_NAME of the worktree. Shown only, never used to address a stack.
+  // COMPOSE_PROJECT_NAME of the worktree. Shown only. Nothing addresses a stack by it.
   project: z.string().min(1),
   // Null when the runner could not read the stack. Empty when the project has no container.
   services: z.array(RunStackService).nullable(),
@@ -495,6 +500,8 @@ export const Run = z.object({
   claimedAt: Timestamp.nullable(),
   // The last stack report of the run. Null: no report yet.
   stack: RunStack.nullable(),
+  // The action of an ops run. Null for the other kinds.
+  opsAction: OpsAction.nullable(),
   // The open blockers that hold a queued dev run. Empty when the run is not held. The claim skips a held run.
   heldBy: z.array(IssueKey),
 });
@@ -739,8 +746,8 @@ export const DiskSpace = z.object({
   error: z.string().min(1).nullable(),
 });
 
-// The last check of the disks of the runner (WT-247). Below minFree on one disk, the runner claims no run
-// and resumes no run, and held is true. A disk that the runner could not read holds no run.
+// The last check of the disks of the runner. Below minFree on one disk, the runner claims no run and
+// resumes no run, and held is true. A disk that the runner could not read holds no run (WT-247).
 export const ReportDisk = z.object({
   minFree: z.number().int().nonnegative(),
   disks: z.array(DiskSpace).min(1),
@@ -795,8 +802,9 @@ export const RunnerReport = ReportRunner.extend({ reportedAt: Timestamp });
 // Null before the first report. The runner reports when it starts and when its claim stops or starts again.
 export const RunnerState = z.object({ report: RunnerReport.nullable() });
 
-// The runner lease (WT-436): one runner process works at a time. A runner works only while it holds the lease.
-// The holder renews it on each tick of its serve loop. A runner that a SIGKILL stopped holds it until expiresAt.
+// The runner lease: one runner process works at a time. A runner works only while it holds the lease.
+// The holder renews it on each tick of its serve loop. A runner that a SIGKILL stopped holds it until
+// expiresAt (WT-436).
 export const LEASE_TTL_MS = 60_000;
 
 export const TakeLease = z.object({
@@ -809,6 +817,28 @@ export const ReleaseLease = TakeLease.pick({ runner: true });
 
 // The holder of the lease. The API sets expiresAt with its own clock: the time of the take plus LEASE_TTL_MS.
 export const RunnerLease = TakeLease.extend({ expiresAt: Timestamp });
+
+// --- Ops ---------------------------------------------------------------------
+
+// The query of POST /runs/claim and GET /wakeups. kind=ops: only ops runs and their wakeups, for the
+// supervisor. Without kind: no ops run and no wakeup of an ops run, for the runner.
+export const ClaimQuery = z.object({ kind: z.literal("ops").optional() });
+
+// The body of POST /ops: only the action. Strict: any other field gives 400.
+export const StartOps = z.object({ action: OpsAction }).strict();
+
+// The body of PUT /supervisor.
+export const PutSupervisor = z.object({ pid: z.number().int().positive().max(INT4_MAX) }).strict();
+
+// The last report of the supervisor. The API sets reportedAt with its own clock.
+export const SupervisorReport = PutSupervisor.extend({ reportedAt: Timestamp });
+
+export const OpsState = z.object({
+  // Null before the first report of the supervisor.
+  supervisor: SupervisorReport.nullable(),
+  // The newest ops run of each action. Null when the action has no run.
+  last: z.record(OpsAction, Run.nullable()),
+});
 
 // --- In progress -------------------------------------------------------------
 
@@ -967,7 +997,29 @@ export const Extraction = z.object({
   hint: ExtractionHint.nullable(),
   // Who took the last action: File, Drop or Fix here. Null while unfiled and not filing.
   decidedBy: ExtractionDecider.nullable(),
+  // When Drop, the link or fix_extraction decided the extraction. Null while it is unfiled or fixing.
+  decidedAt: Timestamp.nullable(),
 });
+
+// The most rows in one page of GET /extractions.
+export const EXTRACTION_PAGE_MAX = 50;
+
+// The order of GET /extractions: unfiled, then fixing, then the filed, dropped and fixed ones. Newest first in
+// each: by createdAt for unfiled and fixing, by decidedAt for the others. Then the newest seq first.
+// status: a comma list, for example "unfiled,fixing". No status gives all statuses. No limit gives all the rows
+// after the cursor. cursor: the next of the previous page.
+export const ExtractionListQuery = z.object({
+  status: z
+    .string()
+    .transform((value) => value.split(","))
+    .pipe(z.array(ExtractionStatus).min(1))
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(EXTRACTION_PAGE_MAX).optional(),
+  cursor: z.string().min(1).optional(),
+});
+
+// next: the cursor of the last row of the page when more rows come after it. Else null.
+export const ExtractionPage = z.object({ items: z.array(Extraction), next: z.string().nullable() });
 
 // The API finds the watch from the run.
 export const RecordExtraction = z.object({
@@ -1041,7 +1093,8 @@ export const RecordAsk = z.object({
 // the hints and the decisions are the data to calibrate the routing gate (WT-28).
 export const HintAnswer = z.enum(["dev", "scoping"]);
 
-// The answer is dev only when Jev gives P(dev) of 0.9 or more (WT-22).
+// The answer of a sighting hint is dev when P(dev) is this value or more. The answer of an extraction
+// hint is the most probable action when its probability is this value or more, else null (WT-22).
 export const DEV_CUTOFF = 0.9;
 export const hintAnswer = (pDev: number): HintAnswer => (pDev >= DEV_CUTOFF ? "dev" : "scoping");
 
@@ -1130,7 +1183,8 @@ export const DraftRef = z.union([IssueKey, NewRef]);
 export const DraftAction = z.enum(["update", "create", "cancel"]);
 
 // The issue when the runner read it: its Linear updatedAt, and textHash, the sha256 hex of
-// `${title}\n${description}`. Null on a member of a draft from before WT-465.
+// `${title}\n${description}`. Null on a member of an old draft. Then the drift check compares the
+// updatedAt in Linear with the later of updatedAt and the linearUpdatedAt of the doc.
 export const EpicMember = z.object({
   key: IssueKey,
   updatedAt: Timestamp,
@@ -1325,6 +1379,15 @@ export type RunStack = z.infer<typeof RunStack>;
 export type PutRunStack = z.input<typeof PutRunStack>;
 export type RunKind = z.infer<typeof RunKind>;
 export type StartKind = z.infer<typeof StartKind>;
+export type OpsAction = z.infer<typeof OpsAction>;
+export type ClaimQuery = z.input<typeof ClaimQuery>;
+export type StartOps = z.input<typeof StartOps>;
+export type PutSupervisor = z.input<typeof PutSupervisor>;
+export type SupervisorReport = z.infer<typeof SupervisorReport>;
+export type OpsState = z.infer<typeof OpsState>;
+// The result of ops.start in the client. POST /ops answers only the run: 201 when it starts, 409 when another
+// ops run is active. started: false on the 409, and run is the active ops run.
+export type OpsStartResult = { started: boolean; run: Run };
 export type RunStatus = z.infer<typeof RunStatus>;
 export type CreateRun = z.input<typeof CreateRun>;
 export type StartWatchRun = z.input<typeof StartWatchRun>;
@@ -1361,6 +1424,7 @@ export type DoneIssue = z.infer<typeof DoneIssue>;
 export type DoneRow = z.infer<typeof DoneRow>;
 export type Extraction = z.infer<typeof Extraction>;
 export type ExtractionStatus = z.infer<typeof ExtractionStatus>;
+export type ExtractionPage = z.infer<typeof ExtractionPage>;
 export type ExtractionDecider = z.infer<typeof ExtractionDecider>;
 export type RecordExtraction = z.input<typeof RecordExtraction>;
 export type FileExtraction = z.input<typeof FileExtraction>;

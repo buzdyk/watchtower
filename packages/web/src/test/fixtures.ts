@@ -61,6 +61,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     updatedAt: "2026-10-20T10:00:00.000Z",
     claimedAt: null,
     stack: null,
+    opsAction: null,
     heldBy: [],
     ...overrides,
   });
@@ -110,6 +111,7 @@ export function extraction(overrides: Partial<Extraction> = {}): Extraction {
     startedWatchId: null,
     hint: null,
     decidedBy: null,
+    decidedAt: null,
     ...overrides,
   });
 }

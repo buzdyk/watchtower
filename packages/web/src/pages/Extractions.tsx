@@ -1,9 +1,30 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { flushSync } from "react-dom";
 import { Link } from "react-router";
-import { DEV_CUTOFF, Team, type Extraction, type ExtractionAction, type ExtractionHint, type FileThen } from "@watchtower/contract";
+import {
+  DEV_CUTOFF,
+  EXTRACTION_PAGE_MAX,
+  Team,
+  type Extraction,
+  type ExtractionAction,
+  type ExtractionHint,
+  type ExtractionStatus,
+  type FileThen,
+} from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
-import { PageBody } from "../components/PageBody.tsx";
+import { PageState } from "../components/PageBody.tsx";
 import { formatDate } from "../time.ts";
 import { topicsOf } from "../topics.ts";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
@@ -14,65 +35,278 @@ export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status 
 // An extraction with the facts of its watch that the card needs.
 type WatchedExtraction = { extraction: Extraction; fixable: boolean; open: boolean };
 
-// The extractions of all the watches. The unfiled ones wait for the user: they go first. Then newest first.
-// Each card links to its watch. The runs give the latest run of each watch, for "Fix here".
+type Tab = "open" | "processed";
+const TABS: { key: Tab; label: string; status: ExtractionStatus[]; empty: string }[] = [
+  { key: "open", label: "Open", status: ["unfiled", "fixing"], empty: "No open extractions." },
+  { key: "processed", label: "Processed", status: ["filed", "dropped", "fixed"], empty: "No processed extractions." },
+];
+
+// The extractions of all the watches, in two tabs. Open: the unfiled and the fixing ones, which wait for the
+// user. Processed: the filed, dropped and fixed ones. The api gives the order and pages of EXTRACTION_PAGE_MAX
+// rows. Older loads the page after the shown one, Newer the page before it. A change of tab goes to page 1.
 export function ExtractionsPage() {
+  const id = useId();
+  const [tab, setTab] = useState<Tab>("open");
+  // The cursor of each page after page 1 that the user went to, oldest last. Empty on page 1.
+  const [cursors, setCursors] = useState<string[]>([]);
+  const cursor = cursors.at(-1);
+  const selectTab = (next: Tab) => {
+    setTab(next);
+    setCursors([]);
+    document.getElementById(`${id}-${next}-tab`)?.focus();
+  };
+  // Left and right arrows move between the tabs, and wrap at the ends.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const at = TABS.findIndex((t) => t.key === tab);
+    const step = event.key === "ArrowRight" ? 1 : -1;
+    selectTab(TABS[(at + step + TABS.length) % TABS.length]!.key);
+  };
+  // The buttons of Older and Newer go with the old page, so the title gets the focus.
+  const go = (next: string[]) => {
+    flushSync(() => setCursors(next));
+    document.getElementById("page-title")?.focus();
+  };
+  return (
+    <section className="page" aria-labelledby="page-title">
+      <h1 id="page-title" tabIndex={-1}>
+        Extractions
+      </h1>
+      <div className="tabs" role="tablist" aria-label="Extractions" onKeyDown={onKeyDown}>
+        {TABS.map((t) => (
+          <button
+            key={t.key}
+            id={`${id}-${t.key}-tab`}
+            type="button"
+            role="tab"
+            className="tab"
+            aria-selected={tab === t.key}
+            aria-controls={`${id}-${t.key}`}
+            tabIndex={tab === t.key ? 0 : -1}
+            onClick={() => tab !== t.key && selectTab(t.key)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {TABS.map((t) => (
+        <div key={t.key} id={`${id}-${t.key}`} role="tabpanel" aria-labelledby={`${id}-${t.key}-tab`} hidden={tab !== t.key}>
+          {/* A new list for each page, so the rows of the old page do not show. */}
+          {tab === t.key && (
+            <ExtractionPage
+              key={cursor ?? ""}
+              status={t.status}
+              cursor={cursor}
+              empty={t.empty}
+              onOlder={(next) => go([...cursors, next])}
+              onNewer={cursors.length > 0 ? () => go(cursors.slice(0, -1)) : null}
+            />
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+type PageProps = {
+  status: ExtractionStatus[];
+  // The cursor of the shown page. Undefined on page 1.
+  cursor: string | undefined;
+  empty: string;
+  onOlder: (next: string) => void;
+  // Null on page 1.
+  onNewer: (() => void) | null;
+};
+
+// The empty text of a page after page 1. The rows of the page went to another tab, and page 1 can have rows.
+const EMPTY_LATER_PAGE = "No more extractions on this page.";
+
+// One page of a tab. Each card links to its watch. The runs give the latest run of each watch, for "Fix here".
+// A live load reads the page again at its cursor, so page 1 shows a new row at once.
+function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) {
   const client = useClient();
   const shared = useUnfiledExtractions();
-  const state = useLive(async (): Promise<WatchedExtraction[]> => {
-    const [extractions, watches, runs] = await Promise.all([client.extractions.list(), client.watches.list(), client.runs.list()]);
+  const state = useLive(async (): Promise<{ list: WatchedExtraction[]; next: string | null; load: object }> => {
+    const [page, watches, runs] = await Promise.all([
+      client.extractions.list({ status, limit: EXTRACTION_PAGE_MAX, cursor }),
+      client.watches.list(),
+      client.runs.list(),
+    ]);
     const done = new Map(watches.map((w) => [w.id, w.doneAt !== null] as const));
     const merged = new Set(watches.filter((w) => w.prMergedAt).map((w) => w.id));
     // The runs are newest first, so the first run of a watch is its latest run.
     const latest = new Map<string, string | null>();
     for (const r of runs) if (!latest.has(r.watchId)) latest.set(r.watchId, r.worktree);
-    return toWatched(extractions, done, latest, merged);
+    // load: a new object for each load. A change of one card keeps it.
+    return { list: toWatched(page.items, done, latest, merged), next: page.next, load: {} };
   }, topicsOf("allExtractions", "watches", "runs"));
+  // The cards with an open form, each with its last known row. A load can push such a card off the page, for
+  // example when a new row comes on page 1. The page then keeps the card at the end of the list until the
+  // form closes, so the form keeps its text. The key of the card does not change, so React keeps its state.
+  const held = useRef(new Map<string, WatchedExtraction>());
+  // The held cards that another tab filed, dropped or fixed. The form of such a card closes, and the card stays
+  // until the next load, with the announcement of its new state. Each row has the load that it stays in.
+  const changedElsewhere = useRef(new Set<string>());
+  const released = useRef(new Map<string, { row: WatchedExtraction; load: object | undefined }>());
+  const loaded = state.data?.list;
+  const load = state.data?.load;
+  const list = loaded && [
+    ...loaded,
+    ...[...held.current.values(), ...[...released.current.values()].filter((r) => r.load === load).map((r) => r.row)].filter(
+      (w) => !loaded.some((l) => l.extraction.id === w.extraction.id),
+    ),
+  ];
+  const shownList = useRef<WatchedExtraction[]>([]);
+  shownList.current = list ?? [];
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  // The number of changes of the held cards. A change renders the page: a held card that left the page goes at
+  // once, and the focus effect runs.
+  const [heldChanges, setHeldChanges] = useState(0);
+  const onEdit = useCallback((extraction: string, open: boolean) => {
+    const row = shownList.current.find((w) => w.extraction.id === extraction);
+    if (open && row) {
+      held.current.set(extraction, row);
+      return;
+    }
+    const was = held.current.get(extraction);
+    if (!was) return;
+    held.current.delete(extraction);
+    if (changedElsewhere.current.delete(extraction)) released.current.set(extraction, { row: was, load: loadRef.current });
+    setHeldChanges((n) => n + 1);
+  }, []);
+  // The shared unfiled list covers all the pages. A held card that is unfiled here, and filing or not in that
+  // list, changed in another tab. The page gives the card its new row, so the card closes its form. When the
+  // read of the row fails, the page stops holding the card.
+  useEffect(() => {
+    const unfiled = shared.data;
+    if (!unfiled) return;
+    const give = (row: Extraction) => {
+      const was = held.current.get(row.id);
+      if (!was) return;
+      held.current.set(row.id, { ...was, extraction: row });
+      setHeldChanges((n) => n + 1);
+    };
+    for (const [id, w] of held.current) {
+      if (w.extraction.status !== "unfiled" || w.extraction.filing || changedElsewhere.current.has(id)) continue;
+      if (loaded?.some((l) => l.extraction.id === id)) continue;
+      const now = unfiled.find((e) => e.id === id);
+      if (now && !now.filing) continue;
+      changedElsewhere.current.add(id);
+      if (now) give(now);
+      else
+        client.extractions.get(id).then(give, () => {
+          changedElsewhere.current.delete(id);
+          if (held.current.delete(id)) setHeldChanges((n) => n + 1);
+        });
+    }
+  }, [shared.data, loaded, client]);
   const changed = (extraction: Extraction) => {
-    state.update((list) => list.map((w) => (w.extraction.id === extraction.id ? { ...w, extraction } : w)));
+    state.update((page) => ({
+      ...page,
+      list: page.list.map((w) => (w.extraction.id === extraction.id ? { ...w, extraction } : w)),
+    }));
+    const row = held.current.get(extraction.id);
+    if (row) held.current.set(extraction.id, { ...row, extraction });
     shared.update((list) => withChange(list, extraction));
   };
+  const next = state.data?.next ?? null;
+  // The focused element and the ID of its card. When a render removes it, the focus goes to the heading of the
+  // next card, else of the card before it, else to the page title. A blur with no new target comes from a
+  // removed element or from a click on empty space. Only after the click is the element still in the page,
+  // so only then the page forgets it.
+  const focused = useRef<{ element: Element; card: string | null } | null>(null);
+  const onFocus = (event: FocusEvent) => {
+    const card = event.target.closest<HTMLElement>("[data-extraction]");
+    focused.current = { element: event.target, card: card?.dataset.extraction ?? null };
+  };
+  const onBlur = (event: FocusEvent<HTMLDivElement>) => {
+    const left = event.target;
+    if (event.relatedTarget) {
+      if (!event.currentTarget.contains(event.relatedTarget)) focused.current = null;
+      return;
+    }
+    queueMicrotask(() => {
+      if (focused.current?.element === left && left.isConnected && document.activeElement !== left) focused.current = null;
+    });
+  };
+  const container = useRef<HTMLDivElement>(null);
+  // The IDs of the shown cards after the last run of the effect, in their order.
+  const shownIds = useRef<string[]>([]);
+  useLayoutEffect(() => {
+    const before = shownIds.current;
+    const ids = shownList.current.map((w) => w.extraction.id);
+    shownIds.current = ids;
+    for (const w of loaded ?? []) if (held.current.has(w.extraction.id)) held.current.set(w.extraction.id, w);
+    for (const [id, r] of released.current) if (r.load !== load) released.current.delete(id);
+    const was = focused.current;
+    if (!was || was.element.isConnected) return;
+    focused.current = null;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    const at = was.card === null ? -1 : before.indexOf(was.card);
+    const target = ids.includes(was.card ?? "")
+      ? was.card
+      : at < 0
+        ? undefined
+        : (before.slice(at + 1).find((c) => ids.includes(c)) ?? before.slice(0, at).findLast((c) => ids.includes(c)));
+    const card = [...(container.current?.querySelectorAll<HTMLElement>("[data-extraction]") ?? [])].find(
+      (c) => c.dataset.extraction === target,
+    );
+    (card?.querySelector<HTMLElement>(".card-title") ?? document.getElementById("page-title"))?.focus();
+  }, [state.data, heldChanges]);
   return (
-    <PageBody title="Extractions" state={state} empty="No extractions yet.">
-      {(list) => (
-        <ol className="stack" aria-label="Extractions">
-          {list.map(({ extraction, fixable, open }) => (
-            <li key={extraction.id}>
-              <ExtractionCard
-                extraction={extraction}
-                fixable={fixable}
-                open={open}
-                onChange={changed}
-                links={<Link to={`/watches/${encodeURIComponent(extraction.watchId)}`}>Open the watch</Link>}
-              />
-            </li>
-          ))}
-        </ol>
+    <div ref={container} onFocus={onFocus} onBlur={onBlur}>
+      <PageState state={{ ...state, data: list }} empty={cursor === undefined ? empty : EMPTY_LATER_PAGE}>
+        {(list) => (
+          <ol className="stack" aria-label="Extractions">
+            {list.map(({ extraction, fixable, open }) => (
+              <li key={extraction.id} data-extraction={extraction.id}>
+                <ExtractionCard
+                  extraction={extraction}
+                  fixable={fixable}
+                  open={open}
+                  onChange={changed}
+                  onEdit={onEdit}
+                  links={<Link to={`/watches/${encodeURIComponent(extraction.watchId)}`}>Open the watch</Link>}
+                />
+              </li>
+            ))}
+          </ol>
+        )}
+      </PageState>
+      {(onNewer || next) && (
+        <nav className="actions" aria-label="Pages">
+          {onNewer && (
+            <button type="button" className="secondary" onClick={onNewer}>
+              Newer
+            </button>
+          )}
+          {next && (
+            <button type="button" className="secondary" onClick={() => onOlder(next)}>
+              Older
+            </button>
+          )}
+        </nav>
       )}
-    </PageBody>
+    </div>
   );
 }
 
 // done: true for a done watch. latest: the worktree of the latest run of each watch. merged: the watches whose PR
-// merged, with no Fix here (ADR 0016). The list keeps its order on a change: a filed card stays where it is until
-// the next load.
+// merged, with no Fix here (ADR 0016). The list keeps the order of the api, also on a change: a filed card stays
+// where it is until the next load.
 export function toWatched(
   extractions: Extraction[],
   done: Map<string, boolean>,
   latest: Map<string, string | null>,
   merged: Set<string>,
 ): WatchedExtraction[] {
-  return extractions
-    .map((extraction) => {
-      // A watch that is not in the list has not loaded: it gets no action that needs an open watch.
-      const open = done.get(extraction.watchId) === false;
-      return { extraction, open, fixable: open && !merged.has(extraction.watchId) && Boolean(latest.get(extraction.watchId)) };
-    })
-    .toSorted(
-      (a, b) =>
-        Number(b.extraction.status === "unfiled") - Number(a.extraction.status === "unfiled") ||
-        b.extraction.createdAt.localeCompare(a.extraction.createdAt),
-    );
+  return extractions.map((extraction) => {
+    // A watch that is not in the list has not loaded: it gets no action that needs an open watch.
+    const open = done.get(extraction.watchId) === false;
+    return { extraction, open, fixable: open && !merged.has(extraction.watchId) && Boolean(latest.get(extraction.watchId)) };
+  });
 }
 
 type ListProps = {
@@ -108,6 +342,8 @@ type CardProps = {
   onChange: (extraction: Extraction) => void;
   // Links under the card, for example to the watch of the extraction.
   links?: ReactNode;
+  // Called with true when a form of the card opens, and with false when it closes.
+  onEdit?: (extraction: string, open: boolean) => void;
 };
 
 // The button that opens the file form, and so the start after the filing.
@@ -155,7 +391,7 @@ function DecidedByWatchTower() {
   );
 }
 
-function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardProps) {
+function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit }: CardProps) {
   const client = useClient();
   const id = useId();
   // The action whose form is open. Null when no form is open.
@@ -188,6 +424,9 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
   };
 
   const status = e.filing ? "filing" : e.status;
+  // A decided card shows the time of the decision, the order of the Processed tab. Another card shows the
+  // time of its creation.
+  const at = e.decidedAt ?? e.createdAt;
   // The action that the Jev hint names is the primary one. Without an answer, File is. Fix here is an answer
   // only when the card has it.
   const answer = e.hint?.answer === "fix" && !fixable ? null : (e.hint?.answer ?? null);
@@ -217,6 +456,12 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
     }
     heading.current?.focus();
   }, [editing, canFile, sending, status, decidedBy]);
+  const formOpen = editing !== null;
+  useEffect(() => {
+    if (!formOpen) return;
+    onEdit?.(e.id, true);
+    return () => onEdit?.(e.id, false);
+  }, [formOpen, e.id, onEdit]);
   // A load can show that the runner stopped the filing. The status element announces the error.
   const wasFiling = useRef(e.filing);
   useEffect(() => {
@@ -235,7 +480,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
           <Link to={`/watches/${encodeURIComponent(e.startedWatchId)}`}>Open the watch of {e.issue}</Link>
         )}
         {e.status === "fixed" && e.sha && <code title={e.sha}>{e.sha.slice(0, 7)}</code>}
-        <time dateTime={e.createdAt}>{formatDate(e.createdAt)}</time>
+        <time dateTime={at}>{formatDate(at)}</time>
       </p>
       <h2 id={`${id}-title`} ref={heading} className="card-title" tabIndex={-1}>
         {e.title}
