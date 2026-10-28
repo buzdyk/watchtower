@@ -36,6 +36,17 @@ describe("createGitHub", () => {
     });
   });
 
+  it("lists the branches of origin with git ls-remote, with no password prompt and a timeout", async () => {
+    const { exec, github } = setup(new Error("none"));
+    exec.mockResolvedValueOnce({ stdout: `${"a".repeat(40)}\trefs/heads/main\n${"b".repeat(40)}\trefs/heads/greg/wt-7\n`, stderr: "" });
+    expect(await github.remoteBranches({ cwd: "/repo" })).toEqual(["main", "greg/wt-7"]);
+    expect(exec).toHaveBeenCalledWith("git", ["ls-remote", "--heads", "origin"], {
+      cwd: "/repo",
+      env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+      timeout: 60_000,
+    });
+  });
+
   it("says that a fetch timed out when it hits the timeout", async () => {
     const { exec, github } = setup(new Error("none"));
     exec.mockRejectedValueOnce(Object.assign(new Error("Command failed: git fetch --quiet origin"), {

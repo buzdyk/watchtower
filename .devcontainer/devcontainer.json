@@ -34,7 +34,8 @@
     "-p", "127.0.0.1:4900:4800"
   ],
 
-  // The runner works on the clone in repos/watchtower (post-create.sh), not on this checkout.
+  // The runner works on the clone in repos/watchtower (.devcontainer/repos.sh, which
+  // post-create.sh runs), not on this checkout.
   "containerEnv": {
     "WATCHTOWER_REPO": "/workspace/repos/watchtower"
   },
@@ -42,8 +43,11 @@
   // Reuse the host's Claude Code login: share ~/.claude (holds .credentials.json, kept writable
   // so token refreshes land on the host too). ~/.claude.json is not mounted: a single-file bind
   // mount goes stale (vanishes in the container) as soon as the host rewrites it atomically.
+  // repos/ (the runner clone and its worktrees) is a Docker volume: the virtiofs bind mount of
+  // macOS drops file modes. See docs/agents/runner-tools.md.
   "mounts": [
-    "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind"
+    "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind",
+    "source=watchtower-repos-${devcontainerId},target=/workspace/repos,type=volume"
   ],
 
   "forwardPorts": [4800, 8100],

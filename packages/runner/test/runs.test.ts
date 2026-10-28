@@ -128,6 +128,7 @@ describe("claim", () => {
     expect(calls[0]!.prompt).toContain("WT-12 Store the runs");
     expect(calls[0]!.prompt).toContain("Keep each run in SQLite.");
     expect(runUpdates()).toEqual([
+      ["run1", { branch: "greg/wt-12-store-the-runs", base: null }],
       ["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }],
       ["run1", { sdkSessionId: "sdk-1" }],
       ["run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" }],
@@ -188,6 +189,7 @@ describe("claim", () => {
     expect(fake.runs.heartbeat).not.toHaveBeenCalled();
     expect(linear.setStatus).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
+      ["run1", { branch: "greg/wt-12-store-the-runs", base: null }],
       ["run1", { status: "failed", error: "make worktree NAME=wt-12 failed: no slot" }],
     ]);
   });
@@ -199,6 +201,7 @@ describe("claim", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(runUpdates()).toEqual([
+      ["run1", { branch: "greg/wt-12-store-the-runs", base: null }],
       ["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }],
       ["run1", { status: "failed", error: "HTTP 500" }],
     ]);
@@ -316,6 +319,7 @@ describe("claim", () => {
     // The API set the run waiting when it stored the question.
     expect(first.fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1" }));
     expect(first.runUpdates().map(([, update]) => update)).toEqual([
+      { branch: "greg/wt-12-store-the-runs", base: null },
       { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" },
       { sdkSessionId: "sdk-1" },
     ]);

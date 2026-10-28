@@ -477,6 +477,9 @@ export const Run = z.object({
   // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
   // the run, and again when the run starts.
   baseSha: Sha.nullable(),
+  // In a dev run: the branch on origin that its worktree started from, and that its PR goes into. The branch of
+  // its blocker for a stacked run. Null: the base of the runner (main).
+  base: z.string().nullable(),
   error: z.string().nullable(),
   // The error of a failed run before a chat turn on it. A stop, a crash or a usage limit in that turn keeps
   // it. The turn that completes the chat turn leaves the run failed with it when the turn does not fix the
@@ -492,6 +495,8 @@ export const Run = z.object({
   claimedAt: Timestamp.nullable(),
   // The last stack report of the run. Null: no report yet.
   stack: RunStack.nullable(),
+  // The open blockers that hold a queued dev run. Empty when the run is not held. The claim skips a held run.
+  heldBy: z.array(IssueKey),
 });
 
 export const CreateRun = z
@@ -600,10 +605,14 @@ export const UpdateRun = z
     branch: z.string().nullable(),
     prUrl: z.string().url().nullable(),
     baseSha: Sha.nullable(),
+    base: z.string().min(1).nullable(),
     error: z.string().nullable(),
     sdkSessionId: z.string().nullable(),
     // Only with the change to running. A change to running without it sets it null.
     failedBefore: FailedBefore.nullable(),
+    // The runner sets it on a held run and clears it when the run is not held. A change to a status other
+    // than queued clears it.
+    heldBy: z.array(IssueKey),
   })
   .partial();
 

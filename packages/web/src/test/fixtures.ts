@@ -52,6 +52,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     branch: null,
     prUrl: null,
     baseSha: null,
+    base: null,
     error: null,
     failedBefore: null,
     sdkSessionId: null,
@@ -60,6 +61,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     updatedAt: "2026-10-20T10:00:00.000Z",
     claimedAt: null,
     stack: null,
+    heldBy: [],
     ...overrides,
   });
 }

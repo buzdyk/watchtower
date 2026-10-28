@@ -1,6 +1,6 @@
 {
-  "id": "f8840043-7348-4a5c-9042-5c547d6d108f",
-  "prevId": "1e9d596b-0b6a-4c32-987e-b54c493c7f81",
+  "id": "a4910d59-200c-44ae-8604-82cbe312b61d",
+  "prevId": "1625a13b-cb02-40ba-bf5c-cd670f4bac0c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1999,6 +1999,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "base": {
+          "name": "base",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "error": {
           "name": "error",
           "type": "text",
@@ -2046,6 +2052,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "held_by": {
+          "name": "held_by",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         }
       },
       "indexes": {

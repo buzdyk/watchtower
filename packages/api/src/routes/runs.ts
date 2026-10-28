@@ -192,14 +192,15 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       return c.json(rows.map(toRun) satisfies Run[]);
     })
     // The write lock comes before the select of the oldest queued run, so two claims never get the same run.
-    // The WHERE also checks that the run is still queued, as a second check on the claim.
+    // The WHERE also checks that the run is still queued, as a second check on the claim. A held run waits for
+    // its blockers: the claim skips it until the runner clears heldBy.
     .post("/claim", async (c) => {
       const run = await db.write(async (tx) => {
         const at = now();
         const oldest = tx
           .select({ id: runs.id })
           .from(runs)
-          .where(eq(runs.status, "queued"))
+          .where(and(eq(runs.status, "queued"), sql`${runs.heldBy} = '[]'::jsonb`))
           .orderBy(asc(runs.createdAt), asc(runs.seq))
           .limit(1);
         const [row] = await tx
@@ -232,9 +233,16 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const { failedBefore = null, ...set } = input;
         const at = now();
         const turn = input.status === "running" ? { lastHeartbeatAt: at, failedBefore } : {};
+        // Only a queued run is held. A run that goes back to the queue waits for a new claim.
+        const queue = input.status === "queued" ? { claimedAt: null } : input.status ? { heldBy: [] } : {};
+        // The hold check of the runner reads the queue before it writes heldBy. A run that left the queue since
+        // then is not held: the write of heldBy alone does not change it. A status other than queued clears heldBy,
+        // also when the body sends one.
+        const { heldBy, ...rest } = set;
+        const change = (input.status ?? run.status) === "queued" ? set : rest;
         const [row] = await tx
           .update(runs)
-          .set({ ...set, ...turn, updatedAt: at })
+          .set({ ...queue, ...change, ...turn, updatedAt: at })
           .where(and(eq(runs.id, run.id), input.status === "running" ? ne(runs.status, "running") : undefined))
           .returning(fields(runs));
         // The global write lock of db.write (ADR 0014, WT-419) runs the writes one after the other on any pool
