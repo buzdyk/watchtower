@@ -126,13 +126,16 @@ async function endPublish(store: Store, root: string, wakeupId: string) {
   if (!acked) throw conflict("the publish of the wakeup already ended");
 }
 
-function findDraft(store: Store, root: string): Promise<DraftRow | undefined> {
-  return first(store.select().from(drafts).where(eq(drafts.root, root)).limit(1));
+// With lock, the select locks the row of the draft until the end of the transaction (FOR UPDATE). Another
+// transaction that writes the row waits for the lock.
+function findDraft(store: Store, root: string, { lock = false } = {}): Promise<DraftRow | undefined> {
+  const query = store.select().from(drafts).where(eq(drafts.root, root)).limit(1);
+  return first(lock ? query.for("update") : query);
 }
 
 // Throws 404 when the root has no draft, and 409 when another run holds the draft.
-async function requireOwnDraft(store: Store, root: string, runId: string): Promise<DraftRow> {
-  const draft = await findDraft(store, root);
+async function requireOwnDraft(store: Store, root: string, runId: string, { lock = false } = {}): Promise<DraftRow> {
+  const draft = await findDraft(store, root, { lock });
   if (!draft) throw notFound("draft");
   if (draft.runId !== runId) throw conflict("the draft belongs to another run");
   return draft;
@@ -353,7 +356,12 @@ export function draftRoutes(db: Db) {
       const ref = c.req.param("ref");
       const { runId, step, linearKey, linearUpdatedAt, textHash } = await readBody(c, MarkDraftDoc);
       const draft = await db.transaction(async (tx) => {
-        const row = await requireOwnDraft(tx, root, runId);
+        // The mark writes all the members back, so the members of an open of the draft at the same time must
+        // not get lost. With the lock, an open that comes after the select waits and writes its members last.
+        // An open that writes first makes the select wait, and the mark then reads the members of the open.
+        // The pool of one connection already runs the transactions one at a time (ADR 0014). The lock keeps
+        // the mark safe with a larger pool.
+        const row = await requireOwnDraft(tx, root, runId, { lock: true });
         const value = step === "create" ? linearKey! : now();
         const [doc] = await tx
           .update(draftDocs)
