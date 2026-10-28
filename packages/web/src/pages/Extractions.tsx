@@ -1,4 +1,14 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import { Link } from "react-router";
 import {
@@ -32,9 +42,7 @@ const TABS: { key: Tab; label: string; status: ExtractionStatus[]; empty: string
 
 // The extractions of all the watches, in two tabs. Open: the unfiled and the fixing ones, which wait for the
 // user. Processed: the filed, dropped and fixed ones. The api gives the order and pages of EXTRACTION_PAGE_MAX
-// rows. Older loads the page after the shown one, Newer the page before it. The page keeps a stack of the
-// cursors of the pages that it showed, so Newer goes back to the cursor of the page before. A change of tab
-// goes to page 1.
+// rows. Older loads the page after the shown one, Newer the page before it. A change of tab goes to page 1.
 export function ExtractionsPage() {
   const id = useId();
   const [tab, setTab] = useState<Tab>("open");
@@ -109,6 +117,9 @@ type PageProps = {
   onNewer: (() => void) | null;
 };
 
+// The empty text of a page after page 1. The rows of the page went to another tab, and page 1 can have rows.
+const EMPTY_LATER_PAGE = "No more extractions on this page.";
+
 // One page of a tab. Each card links to its watch. The runs give the latest run of each watch, for "Fix here".
 // A live load reads the page again at its cursor, so page 1 shows a new row at once.
 function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) {
@@ -134,9 +145,26 @@ function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) 
     shared.update((list) => withChange(list, extraction));
   };
   const next = state.data?.next ?? null;
+  // The element of the page that has the focus. A load can take it out: a card that left the tab, or Older
+  // when the page has no next now. The focus then goes to the page title, not to the body. A blur with no
+  // new target keeps the element, because a removed element can blur so.
+  const focused = useRef<Element | null>(null);
+  const onFocus = (event: FocusEvent) => {
+    focused.current = event.target;
+  };
+  const onBlur = (event: FocusEvent<HTMLDivElement>) => {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) focused.current = null;
+  };
+  useLayoutEffect(() => {
+    const was = focused.current;
+    if (!was || was.isConnected) return;
+    focused.current = null;
+    const active = document.activeElement;
+    if (active === null || active === document.body) document.getElementById("page-title")?.focus();
+  }, [state.data]);
   return (
-    <>
-      <PageState state={{ ...state, data: state.data?.list }} empty={empty}>
+    <div onFocus={onFocus} onBlur={onBlur}>
+      <PageState state={{ ...state, data: state.data?.list }} empty={cursor === undefined ? empty : EMPTY_LATER_PAGE}>
         {(list) => (
           <ol className="stack" aria-label="Extractions">
             {list.map(({ extraction, fixable, open }) => (
@@ -167,7 +195,7 @@ function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) 
           )}
         </nav>
       )}
-    </>
+    </div>
   );
 }
 
