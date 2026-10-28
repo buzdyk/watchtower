@@ -32,6 +32,15 @@ const WRAPPERS = new Set(["env", "command", "exec", "nohup", "time", "nice", "su
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "eval"]);
 const GIT_OPTIONS_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"]);
 const GH_PR_WRITES = new Set(["create", "merge", "close", "edit", "ready", "reopen"]);
+// The gh commands that only read. Each other gh command is blocked.
+const GH_READS: Record<string, Set<string>> = {
+  pr: new Set(["view", "list", "diff", "checks"]),
+  run: new Set(["list", "view"]),
+  auth: new Set(["status"]),
+  repo: new Set(["view"]),
+};
+const GH_READ_LIST = "gh pr view, list, diff and checks, gh run list and view, gh api with GET, gh auth status and gh repo view";
+const GH_OPTIONS_WITH_VALUE = new Set(["-R", "--repo", "--hostname"]);
 const GH_API_FIELDS = new Set(["-f", "-F", "--field", "--raw-field", "--input"]);
 export const LINEAR_SERVER = "linear";
 const LINEAR_PREFIX = `mcp__${LINEAR_SERVER}__`;
@@ -165,9 +174,12 @@ function checkGit(args: string[], ctx: GateContext): string | null {
   return null;
 }
 
-function checkGh(args: string[], ctx: GateContext): string | null {
-  const [group, action, ...rest] = args;
-  if (group === "pr" && action && GH_PR_WRITES.has(action)) {
+// gh is deny by default: a run uses it only to read. A handoff run has GH_TOKEN (ADR 0012), and it changes
+// its PR only through the runner tools.
+function checkGh(all: string[], ctx: GateContext): string | null {
+  const { words, args } = ghCommand(all);
+  const [group = "", action = ""] = words;
+  if (group === "pr" && GH_PR_WRITES.has(action)) {
     if (!ctx.handoff) return `gh pr ${action} is blocked. Call open_pr to open the draft PR. Nothing merges from a run.`;
     if (ctx.handoff.merge && (action === "edit" || action === "ready")) {
       return `gh pr ${action} is blocked. A merge run does not change the PR. Merge the base, commit, then call push_branch.`;
@@ -177,14 +189,30 @@ function checkGh(args: string[], ctx: GateContext): string | null {
     return `gh pr ${action} is blocked. The run works on the open PR #${ctx.handoff.pr}. Nothing merges, closes or opens a PR from a run.`;
   }
   if (group === "api") {
-    const method = apiMethod([action ?? "", ...rest]);
+    const method = apiMethod(args.slice(args.indexOf("api") + 1));
     if (method === "GET") return null;
     if (ctx.handoff && !ctx.handoff.merge) {
       return `gh api with method ${method} is blocked. Only GET calls are allowed. Call update_pr to set the PR body or to mark the PR ready.`;
     }
     return `gh api with method ${method} is blocked. Only GET calls are allowed.`;
   }
-  return null;
+  if (!group || GH_READS[group]?.has(action)) return null;
+  const blocked = `gh ${[group, action].filter(Boolean).join(" ")} is blocked. A run uses gh only to read: ${GH_READ_LIST}.`;
+  if (!ctx.handoff) return `${blocked} Call open_pr to open the draft PR.`;
+  if (ctx.handoff.merge) return `${blocked} Commit, then call push_branch. Nothing posts to GitHub from a merge run.`;
+  return `${blocked} Call push_branch to push, and update_pr to set the PR body or to mark the PR ready. Nothing posts a comment or a review to GitHub from a run.`;
+}
+
+// The words of a gh command with no flags, and the arguments after the global flags. A flag such as -R
+// before the command does not hide the command from the gate.
+function ghCommand(args: string[]): { words: string[]; args: string[] } {
+  const words: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (!arg.startsWith("-")) words.push(arg);
+    else if (GH_OPTIONS_WITH_VALUE.has(arg)) i++;
+  }
+  return { words, args };
 }
 
 // gh api uses POST when the call has fields and no method.

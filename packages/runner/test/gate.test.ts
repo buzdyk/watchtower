@@ -170,6 +170,37 @@ describe("push gate: handoff run", () => {
     expect(bash(command)).toEqual({ allow: true });
   });
 
+  // A handoff run has GH_TOKEN (ADR 0012). gh is deny by default: only reads pass the gate.
+  it.each([
+    "gh pr update-branch 1",
+    "gh pr comment 1 -b hi",
+    "gh pr review 1 --comment -b hi",
+    "gh issue create -t x -b y",
+    "gh release create v1",
+    "gh workflow run ci.yml",
+    "gh repo edit --visibility public",
+    "gh -R o/r pr comment 1 -b hi",
+    "gh --repo o/r pr review 1 --approve",
+    "gh pr --repo=o/r comment 1 -b hi",
+    "env GH_TOKEN=x gh pr comment 1 -b hi",
+  ])("denies the gh write %s in a handoff run", (command) => {
+    const decision = checkToolUse("Bash", { command }, { worktree, handoff: { pr: 1 } });
+    expect(decision).toEqual({ allow: false, reason: expect.stringContaining("push_branch") });
+  });
+
+  it.each([
+    "gh pr view 1 --json body",
+    "gh pr diff 1",
+    "gh pr checks 1",
+    "gh api repos/o/r/pulls/1",
+    "gh run list",
+    "gh auth status",
+    "gh repo view",
+    "gh -R o/r pr view 1",
+  ])("allows the gh read %s in a handoff run", (command) => {
+    expect(checkToolUse("Bash", { command }, { worktree, handoff: { pr: 1 } })).toEqual({ allow: true });
+  });
+
   it.each(["save_document", "create_attachment_from_upload", "prepare_attachment_upload", "save_comment"])(
     "denies the Linear write %s and names the runner tools",
     (name) => {
