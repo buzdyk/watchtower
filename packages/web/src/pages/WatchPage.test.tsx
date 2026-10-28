@@ -3310,8 +3310,9 @@ describe("the watch page of a chat", () => {
     const client = fakeClient({ getWatch: async () => chatWatch(null, run({ issue: null, kind: "chat", status: "done" })) });
     renderApp(client, "/watches/w1");
     expect(await screen.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Mark done" }));
-    await user.click(screen.getByRole("button", { name: "Confirm" }));
+    await openActions();
+    await user.click(actions().getByRole("button", { name: "Mark done" }));
+    await user.click(actions().getByRole("button", { name: "Confirm" }));
     expect(client.watches.done).toHaveBeenCalledWith("w1");
   });
 
@@ -3322,7 +3323,8 @@ describe("the watch page of a chat", () => {
       const header = screen.getByRole("heading", { level: 1 }).closest("header")!;
       expect(within(header).getByText("Chat")).toBeInTheDocument();
     });
-    expect(screen.getByRole("button", { name: "Mark done" })).toBeInTheDocument();
+    await openActions();
+    expect(actions().getByRole("button", { name: "Mark done" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Hand off/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument();
   });
@@ -3335,7 +3337,8 @@ describe("the watch page of a chat", () => {
       createRun: async () => run({ id: "r2", issue: null, kind: "chat" }),
     });
     renderApp(client, "/watches/w1");
-    await user.click(await screen.findByRole("button", { name: "Run again" }));
+    await openActions();
+    await user.click(await actions().findByRole("button", { name: "Run again" }));
     expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "chat", prompt: "/adr Chats" });
   });
 
