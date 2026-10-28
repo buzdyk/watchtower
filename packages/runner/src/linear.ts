@@ -252,7 +252,8 @@ const ISSUE_CREATE_MUTATION = `
 type IssueCreateData = { issueCreate: { success: boolean; issue: { identifier: string } | null } };
 
 // The sub-issues of an issue in one request. The lazy state and team of the SDK models would make
-// two requests for each child.
+// two requests for each child. Linear leaves archived and trashed sub-issues out, so the drift check counts
+// them as children that left the epic.
 const CHILDREN_QUERY = `
   query WatchtowerChildren($key: String!) {
     issue(id: $key) {

@@ -778,8 +778,13 @@ describe("changedIssues", () => {
     expect(changedIssues(drafted({ docs: [] }), now("WT-14", over))).toEqual(["WT-14"]);
   });
 
-  it.each(["WT-12", "WT-14"])("counts %s when it is archived or trashed", (key) => {
-    expect(changedIssues(drafted({ docs: [] }), now(key, { archived: true, updatedAt: read }))).toEqual([key]);
+  it("counts the root when it is archived or trashed", () => {
+    expect(changedIssues(drafted({ docs: [] }), now("WT-12", { archived: true, updatedAt: read }))).toEqual(["WT-12"]);
+  });
+
+  // Linear leaves an archived or trashed sub-issue out of the children of the epic.
+  it("counts WT-14 when it is archived or trashed", () => {
+    expect(changedIssues(drafted({ docs: [] }), epic().filter((i) => i.key !== "WT-14"))).toEqual(["WT-14"]);
   });
 
   it("counts a child that left the epic as a change", () => {
