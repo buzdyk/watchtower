@@ -388,8 +388,9 @@ export const Watch = z.object({
   id: Id,
   issue: IssueKey.nullable(),
   createdAt: Timestamp,
-  // When the user marked the watch done, or the merge of its PR did. Null while the watch is open. The run
-  // statuses do not set it. A new question of a run of the watch sets it back to null.
+  // When the user marked the watch done, the merge of its PR did, or its ops run ended. Null while the watch is
+  // open. Only the end of an ops run sets it from a run status. A new question of a run of the watch sets it back
+  // to null.
   doneAt: Timestamp.nullable(),
   // The pull request of the watch, and the PR that a handoff or merge run works on. Null until the watch has a PR.
   prUrl: z.string().url().nullable(),

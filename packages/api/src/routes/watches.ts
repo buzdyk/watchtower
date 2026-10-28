@@ -58,7 +58,7 @@ export async function lockWatch(store: Store, id: string): Promise<Watch> {
   return row;
 }
 
-// Throws 409 when the user marked the watch done. A done watch gets no new run, no new extraction and no new ask.
+// Throws 409 when the watch is done. A done watch gets no new run, no new extraction and no new ask.
 export function requireNotDone(watch: Watch) {
   if (watch.doneAt) throw conflict("the watch is done");
 }
@@ -175,7 +175,7 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
 // extraction that the runner files is still unfiled. The unfiled check is last, and the merged-PR check of the
 // runner matches its text with isUnfiledBlock: when it is the block, the runner files the leftover extractions
 // (ADR 0016).
-async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
+export async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
   const run = await first(
     store
       .select({ id: runs.id })
