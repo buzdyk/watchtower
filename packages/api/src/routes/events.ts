@@ -9,8 +9,10 @@ export const EVENT_PING_MS = 15_000;
 // GET /events: `ready` first, then a `change` for each table that a transaction changed. The stream
 // subscribes before it sends ready, so a change after the load of the client is never lost.
 export function eventRoutes(changes: ChangeFeed, { pingMs = EVENT_PING_MS }: { pingMs?: number } = {}) {
-  return new Hono().get("/", (c) =>
-    streamSSE(c, async (stream) => {
+  return new Hono().get("/", (c) => {
+    // The feed closes when the api shuts down. A 503 is not a stream, so the socket can close after it.
+    if (changes.isClosed) return c.json({ error: "the api shuts down" }, 503);
+    return streamSSE(c, async (stream) => {
       // One write at a time, in order.
       let queue = Promise.resolve();
       const send = (write: () => Promise<unknown>) => {
@@ -35,6 +37,6 @@ export function eventRoutes(changes: ChangeFeed, { pingMs = EVENT_PING_MS }: { p
       clearInterval(ping);
       unsubscribe();
       await queue;
-    }),
-  );
+    });
+  });
 }

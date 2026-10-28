@@ -38,7 +38,17 @@ export class ChangeFeed {
     return this.connect();
   }
 
+  // True after close: the api shuts down.
+  get isClosed(): boolean {
+    return this.closed;
+  }
+
+  // A subscriber of a closed feed ends at once. Else a stream that connects during the shutdown never ends.
   subscribe(subscriber: ChangeSubscriber): () => void {
+    if (this.closed) {
+      subscriber.end();
+      return () => {};
+    }
     this.subscribers.add(subscriber);
     return () => this.subscribers.delete(subscriber);
   }

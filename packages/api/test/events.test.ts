@@ -1,6 +1,6 @@
 import { CHANGE_TOPICS } from "@watchtower/contract";
 import { sql } from "drizzle-orm";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../src/db/index.ts";
 import { setup, TOKEN } from "./helpers.ts";
 
@@ -206,6 +206,21 @@ describe("GET /events", () => {
     expect(await stream.next()).toEqual([ready]);
     await changes.close();
     await expect(stream.next()).rejects.toThrow("the stream ended");
+  });
+
+  // A client can connect again on its kept-alive socket during the shutdown of the api.
+  it("answers 503 with no stream after the feed closes", async () => {
+    const { call, changes } = await setup();
+    await changes.close();
+    expect(await call("GET", "/events")).toEqual({ status: 503, body: { error: "the api shuts down" } });
+  });
+
+  it("ends a subscriber of a closed feed at once", async () => {
+    const { changes } = await setup();
+    await changes.close();
+    const end = vi.fn();
+    changes.subscribe({ change: () => {}, ready: () => {}, end });
+    expect(end).toHaveBeenCalledTimes(1);
   });
 
   it("answers 401 with no token or a wrong token", async () => {
