@@ -369,7 +369,9 @@ describe("migrations", { timeout: 60_000 }, () => {
 
       await migrate(db, upToTimestamptz, silent);
 
-      expect((await timestampColumns(db)).map((c) => c.type)).toEqual(columns.map(() => "timestamp with time zone"));
+      // A later migration can add a timestamp column, so the check reads only the columns of the text store.
+      const after = (await timestampColumns(db)).filter((c) => columns.some((t) => t.table === c.table && t.column === c.column));
+      expect(after.map((c) => c.type)).toEqual(columns.map(() => "timestamp with time zone"));
       expect(await indexes(db)).toEqual(indexesBefore);
       // A value with Z keeps its time. A value with no offset reads as UTC, not as the time zone of the session.
       const iso = (column: string) => sql.raw(`to_char("${column}" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "${column}"`);
