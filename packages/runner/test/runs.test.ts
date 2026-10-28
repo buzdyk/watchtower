@@ -2442,7 +2442,7 @@ describe("watches that the merge of their PR ends", () => {
 
   it("call the route with the merge time when the PR merged, also in a watch without an issue", async () => {
     const { fake, runner, github, lines } = open([watchRow(), watchRow({ id: "w2", issue: null })]);
-    github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
     await runner.checkMergedPrs();
     expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
     expect(fake.watches.merged.mock.calls).toEqual([
@@ -2457,7 +2457,7 @@ describe("watches that the merge of their PR ends", () => {
 
   it("log the blocked check once while it stays the same", async () => {
     const { fake, runner, github, lines, later } = open([watchRow()]);
-    github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
     const blocked = (reason: string) =>
       fake.watches.merged.mockImplementation(async (id, input) => ({
         watch: { ...watchRow({ id }), prMergedAt: input.mergedAt },
@@ -2491,7 +2491,7 @@ describe("watches that the merge of their PR ends", () => {
       watchRow({ id: "w3", prMergedAt: mergedAt, mergeDoneAt: "2026-10-28T09:01:00.000Z" }),
     ]);
     await runner.checkMergedPrs();
-    github.prState.mockResolvedValue({ state: "CLOSED", mergedAt: null });
+    github.prState.mockResolvedValue({ state: "CLOSED", mergedAt: null, base: "main" });
     later();
     await runner.checkMergedPrs();
     expect(github.prState).toHaveBeenCalledTimes(2);
@@ -2503,7 +2503,7 @@ describe("watches that the merge of their PR ends", () => {
   it("log a failure of gh or of the route, go on to the next watch, and try again on the next check", async () => {
     const other = "https://github.com/buzdyk/watchtower/pull/11";
     const { fake, runner, github, lines, later } = open([watchRow(), watchRow({ id: "w2", issue: "WT-13", prUrl: other })]);
-    github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
     github.prState.mockRejectedValueOnce(new Error("gh pr view failed: HTTP 502"));
     await runner.checkMergedPrs();
     expect(fake.watches.merged.mock.calls).toEqual([["w2", { prUrl: other, mergedAt }]]);
@@ -2534,7 +2534,7 @@ describe("watches that the merge of their PR ends", () => {
 
   it("serve checks the merged PRs", async () => {
     const { fake, runner, github } = open([watchRow()]);
-    github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
     const stop = new AbortController();
     const serving = runner.serve(stop.signal);
     await vi.waitFor(() => expect(fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl, mergedAt }));
@@ -2558,7 +2558,7 @@ describe("watches that the merge of their PR ends", () => {
     const pending = deferred();
     github.prState.mockImplementationOnce(async () => {
       await pending.promise;
-      return { state: "MERGED", mergedAt };
+      return { state: "MERGED" as const, mergedAt, base: "main" };
     });
     void runner.checkMergedPrs();
     await vi.waitFor(() => expect(github.prState).toHaveBeenCalledTimes(1));
@@ -2575,7 +2575,7 @@ describe("watches that the merge of their PR ends", () => {
   // The route blocks with the text of the API until the runner linked each issue, then marks the watch done.
   function leftovers(rows: InProgressWatch[], extractions: ReturnType<typeof extraction>[], blocked: string) {
     const ctx = open(rows);
-    ctx.github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    ctx.github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
     ctx.fake.watches.extractions.mockResolvedValue(extractions);
     ctx.fake.watches.merged.mockImplementation(async (id, input) => ({
       watch: { ...watchRow({ id }), prMergedAt: input.mergedAt },
@@ -2744,7 +2744,7 @@ describe("watches that the merge of their PR ends", () => {
 
   it("log the blocked check again after the watch left the list and came back", async () => {
     const { fake, runner, github, lines, later } = open([watchRow()]);
-    github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
     fake.watches.merged.mockImplementation(async (id, input) => ({
       watch: { ...watchRow({ id }), prMergedAt: input.mergedAt },
       blocked: "a message waits for the agent",
@@ -2761,7 +2761,7 @@ describe("watches that the merge of their PR ends", () => {
 
   it("log the blocked check again after a check that the block did not stop", async () => {
     const { fake, runner, github, lines, later } = open([watchRow()]);
-    github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
     const blocked = async (id: string, input: { prUrl: string; mergedAt: string }) => ({
       watch: { ...watchRow({ id }), prMergedAt: input.mergedAt },
       blocked: "a message waits for the agent",
@@ -2780,6 +2780,200 @@ describe("watches that the merge of their PR ends", () => {
     await runner.checkMergedPrs();
     const line = `merged check WT-12: ${prUrl} merged, but the watch stays open: a message waits for the agent`;
     expect(lines).toEqual([line, line]);
+  });
+
+  describe("of a stacked PR (WT-555)", () => {
+    const baseUrl = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
+    const landedAt = "2026-10-28T10:00:00.000Z";
+    type BranchPr = Awaited<ReturnType<ReturnType<typeof fakeGitHub>["branchPr"]>>;
+    // The PR of each branch, as gh pr list gives it. A branch that is not in the map never had a PR.
+    function bases(github: ReturnType<typeof fakeGitHub>, prs: Record<string, BranchPr>) {
+      github.branchPr.mockImplementation(async ({ branch }) => prs[branch] ?? null);
+    }
+    const openPr = (n: number, base: string): BranchPr => ({ url: baseUrl(n), state: "OPEN", mergedAt: null, base });
+    const closedPr = (n: number, base: string): BranchPr => ({ url: baseUrl(n), state: "CLOSED", mergedAt: null, base });
+    const mergedPr = (n: number, base: string, at = landedAt): BranchPr => ({ url: baseUrl(n), state: "MERGED", mergedAt: at, base });
+
+    it("do nothing for an open PR whose base is prBase", async () => {
+      const { fake, runner, github, lines } = open([watchRow()]);
+      await runner.checkMergedPrs();
+      expect(github.branchPr).not.toHaveBeenCalled();
+      expect(github.retargetPr).not.toHaveBeenCalled();
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([]);
+    });
+
+    it("do nothing for an open PR whose base PR is open", async () => {
+      const { fake, runner, github, lines } = open([watchRow()]);
+      github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+      bases(github, { "greg/wt-11": openPr(8, "main") });
+      await runner.checkMergedPrs();
+      expect(github.branchPr).toHaveBeenCalledWith({ cwd: "/repo", branch: "greg/wt-11" });
+      expect(github.retargetPr).not.toHaveBeenCalled();
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([]);
+    });
+
+    it("retarget an open PR to prBase when its base PR lands, with one line, and do nothing once GitHub has the new base", async () => {
+      const { fake, runner, github, lines, later } = open([watchRow()]);
+      github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+      bases(github, { "greg/wt-11": mergedPr(8, "main") });
+      await runner.checkMergedPrs();
+      expect(github.retargetPr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, base: "main" });
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check WT-12: the base PR of ${prUrl} landed, so the runner retargets it to main`]);
+
+      // The PR has the base prBase now: the runner retargeted it, or GitHub did when it deleted the branch.
+      github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "main" });
+      github.branchPr.mockClear();
+      later();
+      await runner.checkMergedPrs();
+      expect(github.branchPr).not.toHaveBeenCalled();
+      expect(github.retargetPr).toHaveBeenCalledTimes(1);
+      expect(lines).toHaveLength(1);
+    });
+
+    it("retarget an open PR when its base PR merged into a branch whose base PR merged into prBase", async () => {
+      const { runner, github } = open([watchRow()]);
+      github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+      bases(github, { "greg/wt-11": mergedPr(8, "greg/wt-10"), "greg/wt-10": mergedPr(7, "main") });
+      await runner.checkMergedPrs();
+      expect(github.retargetPr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, base: "main" });
+    });
+
+    it("not retarget an open PR whose base PR closed without a merge, or whose base has no PR, with one line until it changes", async () => {
+      const { runner, github, lines, later } = open([watchRow()]);
+      github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+      bases(github, { "greg/wt-11": closedPr(8, "main") });
+      await runner.checkMergedPrs();
+      later();
+      await runner.checkMergedPrs();
+      bases(github, {});
+      later();
+      await runner.checkMergedPrs();
+      later();
+      await runner.checkMergedPrs();
+      expect(github.retargetPr).not.toHaveBeenCalled();
+      expect(lines).toEqual([
+        `merged check WT-12: no retarget of ${prUrl}: the PR of greg/wt-11, ${baseUrl(8)}, closed without a merge`,
+        `merged check WT-12: no retarget of ${prUrl}: greg/wt-11 has no PR`,
+      ]);
+    });
+
+    it("log a failed retarget, and try again on the next check", async () => {
+      const { runner, github, lines, later } = open([watchRow()]);
+      github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+      bases(github, { "greg/wt-11": mergedPr(8, "main") });
+      github.retargetPr.mockRejectedValueOnce(new Error("gh pr failed: HTTP 422"));
+      await runner.checkMergedPrs();
+      expect(lines).toEqual([`merged check WT-12: retarget of ${prUrl} to main failed: Error: gh pr failed: HTTP 422`]);
+      later();
+      await runner.checkMergedPrs();
+      expect(github.retargetPr).toHaveBeenCalledTimes(2);
+      expect(lines[1]).toBe(`merged check WT-12: the base PR of ${prUrl} landed, so the runner retargets it to main`);
+    });
+
+    it("end the watch of a PR that merged into a branch whose base PR landed, with the merge time of the PR into prBase", async () => {
+      const { fake, runner, github, lines } = open([watchRow()]);
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "greg/wt-11" });
+      bases(github, { "greg/wt-11": mergedPr(8, "main") });
+      await runner.checkMergedPrs();
+      expect(fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl, mergedAt: landedAt });
+      expect(github.retargetPr).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check WT-12: ${prUrl} merged, so the watch is done`]);
+    });
+
+    it("keep the watch open with no line while the base PR of the branch that the PR merged into is open", async () => {
+      const { fake, runner, github, lines, later } = open([watchRow()]);
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "greg/wt-11" });
+      bases(github, { "greg/wt-11": openPr(8, "main") });
+      await runner.checkMergedPrs();
+      later();
+      await runner.checkMergedPrs();
+      expect(github.branchPr).toHaveBeenCalledTimes(2);
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([]);
+    });
+
+    it("keep the watch open with one line when the base PR closed without a merge, or the base has no PR", async () => {
+      const { fake, runner, github, lines, later } = open([watchRow()]);
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "greg/wt-11" });
+      bases(github, { "greg/wt-11": closedPr(8, "main") });
+      await runner.checkMergedPrs();
+      later();
+      await runner.checkMergedPrs();
+      bases(github, {});
+      later();
+      await runner.checkMergedPrs();
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([
+        `merged check WT-12: ${prUrl} merged into greg/wt-11, but the watch stays open: the PR of greg/wt-11, ${baseUrl(8)}, closed without a merge`,
+        `merged check WT-12: ${prUrl} merged into greg/wt-11, but the watch stays open: greg/wt-11 has no PR`,
+      ]);
+    });
+
+    it("end the watch of a chain of two stacked levels only after the lowest PR merges into prBase", async () => {
+      const { fake, runner, github, later } = open([watchRow()]);
+      // WT-12 merged into the branch of WT-11, and WT-11 merged into the branch of WT-10.
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "greg/wt-11" });
+      bases(github, { "greg/wt-11": mergedPr(8, "greg/wt-10", "2026-10-28T09:30:00.000Z"), "greg/wt-10": openPr(7, "main") });
+      await runner.checkMergedPrs();
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      bases(github, { "greg/wt-11": mergedPr(8, "greg/wt-10", "2026-10-28T09:30:00.000Z"), "greg/wt-10": mergedPr(7, "main") });
+      later();
+      await runner.checkMergedPrs();
+      expect(fake.watches.merged.mock.calls).toEqual([["w1", { prUrl, mergedAt: landedAt }]]);
+    });
+
+    it("stop the walk after 5 levels with one line, and leave the watch and the PR as they are", async () => {
+      const { fake, runner, github, lines, later } = open([watchRow(), watchRow({ id: "w2", issue: "WT-13", prUrl: baseUrl(20) })]);
+      github.prState.mockImplementation(async ({ url }) =>
+        url === prUrl ? { state: "MERGED", mergedAt, base: "b1" } : { state: "OPEN", mergedAt: null, base: "b1" },
+      );
+      // b1 into b2 into ... into b6, and b6 into main: the PR into main is 6 levels down.
+      const prs: Record<string, BranchPr> = { b6: mergedPr(6, "main") };
+      for (let n = 1; n <= 5; n++) prs[`b${n}`] = mergedPr(n, `b${n + 1}`);
+      bases(github, prs);
+      await runner.checkMergedPrs();
+      later();
+      await runner.checkMergedPrs();
+      expect(github.branchPr.mock.calls.map(([input]) => input.branch)).toEqual([
+        ...["b1", "b2", "b3", "b4", "b5"],
+        ...["b1", "b2", "b3", "b4", "b5"],
+        ...["b1", "b2", "b3", "b4", "b5"],
+        ...["b1", "b2", "b3", "b4", "b5"],
+      ]);
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(github.retargetPr).not.toHaveBeenCalled();
+      expect(lines).toEqual([
+        `merged check WT-12: ${prUrl} merged into b1, but the watch stays open: the chain of base PRs has more than 5 levels`,
+        `merged check WT-13: no retarget of ${baseUrl(20)}: the chain of base PRs has more than 5 levels`,
+      ]);
+    });
+
+    it("end the watch when the PR into prBase is 5 levels down", async () => {
+      const { fake, runner, github } = open([watchRow()]);
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "b1" });
+      const prs: Record<string, BranchPr> = { b5: mergedPr(5, "main") };
+      for (let n = 1; n <= 4; n++) prs[`b${n}`] = mergedPr(n, `b${n + 1}`);
+      bases(github, prs);
+      await runner.checkMergedPrs();
+      expect(fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl, mergedAt: landedAt });
+    });
+
+    it("stop the walk at a branch that it saw before, with one line, and leave the watch and the PR as they are", async () => {
+      const { fake, runner, github, lines, later } = open([watchRow()]);
+      github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+      // The bases of two merged PRs point at each other.
+      bases(github, { "greg/wt-11": mergedPr(8, "greg/wt-10"), "greg/wt-10": mergedPr(7, "greg/wt-11") });
+      await runner.checkMergedPrs();
+      later();
+      await runner.checkMergedPrs();
+      expect(github.branchPr.mock.calls.map(([input]) => input.branch)).toEqual(["greg/wt-11", "greg/wt-10", "greg/wt-11", "greg/wt-10"]);
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(github.retargetPr).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check WT-12: no retarget of ${prUrl}: the chain of base PRs comes back to greg/wt-11`]);
+    });
   });
 });
 

@@ -7,7 +7,7 @@ const pr = { cwd: "/wt", branch: "greg/wt-12", base: "main", title: "Store the r
 
 function setup(view: { stdout: string } | Error) {
   const exec = vi.fn<ExecFn>(async (file, args) => {
-    if (file === "gh" && args[1] === "view") {
+    if (file === "gh" && (args[1] === "view" || args[1] === "list")) {
       if (view instanceof Error) throw view;
       return { stdout: view.stdout, stderr: "" };
     }
@@ -147,28 +147,67 @@ describe("createGitHub", () => {
     expect(exec).toHaveBeenCalledWith("gh", ["pr", "ready", url], { cwd: "/wt", env });
   });
 
-  it("reads the state of a PR and when it merged, with gh", async () => {
+  it("reads the state of a PR, when it merged, and its base, with gh", async () => {
     const url = "https://github.com/o/r/pull/4";
-    const merged = setup({ stdout: '{"state":"MERGED","mergedAt":"2026-10-28T09:00:00Z"}' });
-    expect(await merged.github.prState({ cwd: "/repo", url })).toEqual({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z" });
-    expect(merged.exec).toHaveBeenCalledWith("gh", ["pr", "view", url, "--json", "state,mergedAt"], { cwd: "/repo", env });
-    expect(await setup({ stdout: '{"state":"OPEN","mergedAt":null}' }).github.prState({ cwd: "/repo", url })).toEqual({
+    const merged = setup({ stdout: '{"state":"MERGED","mergedAt":"2026-10-28T09:00:00Z","baseRefName":"main"}' });
+    expect(await merged.github.prState({ cwd: "/repo", url })).toEqual({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main" });
+    expect(merged.exec).toHaveBeenCalledWith("gh", ["pr", "view", url, "--json", "state,mergedAt,baseRefName"], { cwd: "/repo", env });
+    expect(await setup({ stdout: '{"state":"OPEN","mergedAt":null,"baseRefName":"greg/wt-11"}' }).github.prState({ cwd: "/repo", url })).toEqual({
       state: "OPEN",
       mergedAt: null,
+      base: "greg/wt-11",
     });
-    expect(await setup({ stdout: '{"state":"CLOSED","mergedAt":null}' }).github.prState({ cwd: "/repo", url })).toEqual({
+    expect(await setup({ stdout: '{"state":"CLOSED","mergedAt":null,"baseRefName":"main"}' }).github.prState({ cwd: "/repo", url })).toEqual({
       state: "CLOSED",
       mergedAt: null,
+      base: "main",
     });
-    await expect(setup({ stdout: '{"state":"DRAFT"}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow('the state "DRAFT"');
-    await expect(setup({ stdout: '{"state":"MERGED","mergedAt":null}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow(
+    await expect(setup({ stdout: '{"state":"DRAFT","baseRefName":"main"}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow('the state "DRAFT"');
+    await expect(setup({ stdout: '{"state":"OPEN","mergedAt":null}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow(
+      `gh pr view gave the base undefined for ${url}`,
+    );
+    await expect(setup({ stdout: '{"state":"MERGED","mergedAt":null,"baseRefName":"main"}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow(
       `gh pr view gave the merge time null for the merged PR ${url}`,
     );
-    await expect(setup({ stdout: '{"state":"MERGED","mergedAt":""}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow(
+    await expect(setup({ stdout: '{"state":"MERGED","mergedAt":"","baseRefName":"main"}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow(
       'the merge time ""',
     );
     const failed = Object.assign(new Error("exit 1"), { stderr: "HTTP 401: Bad credentials\n" });
     await expect(setup(failed).github.prState({ cwd: "/repo", url })).rejects.toThrow("gh pr failed: HTTP 401");
+  });
+
+  it("reads the last PR of a branch in any state with gh pr list, and null when the branch never had a PR", async () => {
+    const input = { cwd: "/repo", branch: "greg/wt-11" };
+    const merged = setup({
+      stdout: '[{"url":"https://github.com/o/r/pull/3","state":"MERGED","mergedAt":"2026-10-28T09:00:00Z","baseRefName":"main"}]',
+    });
+    expect(await merged.github.branchPr(input)).toEqual({
+      url: "https://github.com/o/r/pull/3",
+      state: "MERGED",
+      mergedAt: "2026-10-28T09:00:00Z",
+      base: "main",
+    });
+    expect(merged.exec).toHaveBeenCalledWith(
+      "gh",
+      ["pr", "list", "--head", "greg/wt-11", "--state", "all", "--limit", "1", "--json", "url,state,mergedAt,baseRefName"],
+      { cwd: "/repo", env },
+    );
+    expect(
+      await setup({ stdout: '[{"url":"https://github.com/o/r/pull/3","state":"CLOSED","mergedAt":null,"baseRefName":"greg/wt-10"}]' }).github.branchPr(input),
+    ).toEqual({ url: "https://github.com/o/r/pull/3", state: "CLOSED", mergedAt: null, base: "greg/wt-10" });
+    expect(await setup({ stdout: "[]" }).github.branchPr(input)).toBeNull();
+    await expect(setup({ stdout: '[{"state":"OPEN","mergedAt":null,"baseRefName":"main"}]' }).github.branchPr(input)).rejects.toThrow(
+      "gh pr list gave the URL undefined for the PR of greg/wt-11",
+    );
+    const failed = Object.assign(new Error("exit 1"), { stderr: "HTTP 401: Bad credentials\n" });
+    await expect(setup(failed).github.branchPr(input)).rejects.toThrow("gh pr failed: HTTP 401");
+  });
+
+  it("retargets a PR with gh pr edit --base", async () => {
+    const { exec, github } = setup(new Error("none"));
+    const url = "https://github.com/o/r/pull/4";
+    await github.retargetPr({ cwd: "/repo", url, base: "main" });
+    expect(exec).toHaveBeenCalledWith("gh", ["pr", "edit", url, "--base", "main"], { cwd: "/repo", env });
   });
 
   it("puts the stderr of a failed command in the error", async () => {

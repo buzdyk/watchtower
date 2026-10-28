@@ -28,11 +28,37 @@ export type GitHubPort = {
   setPrBody: (input: { cwd: string; url: string; body: string }) => Promise<void>;
   // Marks a draft PR ready for review.
   markPrReady: (input: { cwd: string; url: string }) => Promise<void>;
-  // The state of the PR, and when it merged. mergedAt is null while the PR is not merged.
-  prState: (input: { cwd: string; url: string }) => Promise<PrState>;
+  // The state of the PR, when it merged, and its base branch (baseRefName). mergedAt is null while the PR is
+  // not merged.
+  prState: (input: { cwd: string; url: string }) => Promise<PrState & { base: string }>;
+  // The last PR whose head is the branch, in any state. Null when the branch never had a PR.
+  branchPr: (input: { cwd: string; branch: string }) => Promise<(PrState & { url: string; base: string }) | null>;
+  // Sets the base branch of the PR.
+  retargetPr: (input: { cwd: string; url: string; base: string }) => Promise<void>;
 };
 
 export type PrState = { state: "OPEN" | "CLOSED"; mergedAt: null } | { state: "MERGED"; mergedAt: string };
+
+type GhPr = { url?: unknown; state?: unknown; mergedAt?: unknown; baseRefName?: unknown };
+
+// The state, the merge time and the base of a PR that gh gave. cmd names the gh command in an error.
+function parsePr(pr: GhPr, url: string, cmd: string): PrState & { base: string } {
+  if (pr.state !== "OPEN" && pr.state !== "CLOSED" && pr.state !== "MERGED") {
+    throw new Error(`${cmd} gave the state ${JSON.stringify(pr.state)} for ${url}`);
+  }
+  // The base decides where the code of the PR went, so a PR with no base is an error.
+  if (typeof pr.baseRefName !== "string" || !pr.baseRefName) {
+    throw new Error(`${cmd} gave the base ${JSON.stringify(pr.baseRefName)} for ${url}`);
+  }
+  const base = pr.baseRefName;
+  // gh gives null for a PR that did not merge.
+  if (pr.state !== "MERGED") return { state: pr.state, mergedAt: null, base };
+  // The merge time goes into the API for good, so a merged PR with no time is an error, as an unknown state is.
+  if (typeof pr.mergedAt !== "string" || !pr.mergedAt) {
+    throw new Error(`${cmd} gave the merge time ${JSON.stringify(pr.mergedAt)} for the merged PR ${url}`);
+  }
+  return { state: pr.state, mergedAt: pr.mergedAt, base };
+}
 
 const execFileAsync: ExecFn = promisify(execFile);
 // A fetch stops after this time.
@@ -159,18 +185,27 @@ export function createGitHub({
     },
 
     async prState({ cwd, url }) {
-      const out = await run("gh", ["pr", "view", url, "--json", "state,mergedAt"], cwd);
-      const pr = JSON.parse(out) as { state?: unknown; mergedAt?: unknown };
-      if (pr.state !== "OPEN" && pr.state !== "CLOSED" && pr.state !== "MERGED") {
-        throw new Error(`gh pr view gave the state ${JSON.stringify(pr.state)} for ${url}`);
+      const out = await run("gh", ["pr", "view", url, "--json", "state,mergedAt,baseRefName"], cwd);
+      return parsePr(JSON.parse(out) as GhPr, url, "gh pr view");
+    },
+
+    async branchPr({ cwd, branch }) {
+      // gh pr list gives the newest PR first.
+      const out = await run(
+        "gh",
+        ["pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", "url,state,mergedAt,baseRefName"],
+        cwd,
+      );
+      const pr = (JSON.parse(out) as GhPr[])[0];
+      if (!pr) return null;
+      if (typeof pr.url !== "string" || !pr.url) {
+        throw new Error(`gh pr list gave the URL ${JSON.stringify(pr.url)} for the PR of ${branch}`);
       }
-      // gh gives null for a PR that did not merge.
-      if (pr.state !== "MERGED") return { state: pr.state, mergedAt: null };
-      // The merge time goes into the API for good, so a merged PR with no time is an error, as an unknown state is.
-      if (typeof pr.mergedAt !== "string" || !pr.mergedAt) {
-        throw new Error(`gh pr view gave the merge time ${JSON.stringify(pr.mergedAt)} for the merged PR ${url}`);
-      }
-      return { state: pr.state, mergedAt: pr.mergedAt };
+      return { ...parsePr(pr, pr.url, "gh pr list"), url: pr.url };
+    },
+
+    async retargetPr({ cwd, url, base }) {
+      await run("gh", ["pr", "edit", url, "--base", base], cwd);
     },
 
     async openDraftPr({ cwd, branch, base, title, body }) {

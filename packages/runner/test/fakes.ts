@@ -249,7 +249,13 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     pushHead: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
     setPrBody: vi.fn(async (_input: { cwd: string; url: string; body: string }) => {}),
     markPrReady: vi.fn(async (_input: { cwd: string; url: string }) => {}),
-    prState: vi.fn(async (_input: { cwd: string; url: string }): Promise<PrState> => ({ state: "OPEN", mergedAt: null })),
+    prState: vi.fn(
+      async (_input: { cwd: string; url: string }): Promise<PrState & { base: string }> => ({ state: "OPEN", mergedAt: null, base: "main" }),
+    ),
+    branchPr: vi.fn(
+      async (_input: { cwd: string; branch: string }): Promise<(PrState & { url: string; base: string }) | null> => null,
+    ),
+    retargetPr: vi.fn(async (_input: { cwd: string; url: string; base: string }) => {}),
   };
 }
 

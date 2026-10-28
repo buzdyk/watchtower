@@ -191,6 +191,8 @@ const STOPPED = "The runner stopped before the turn ended.";
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
 // The missed heartbeats after which a running run that no runner process runs is interrupted.
 const STALE_BEATS = 3;
+// The most base PRs that the merged check follows from the base of a stacked PR.
+const MAX_BASE_LEVELS = 5;
 // The longest time that the end of a turn waits for the activity posts. An API that does not answer does
 // not hold the status of the run.
 export const ACTIVITY_FLUSH_MS = 30_000;
@@ -1818,18 +1820,64 @@ export function createRunner({
 
   // The line to log when the watch stays open after the merge of its PR, else null. A watch whose merge the
   // API stored (prMergedAt) gets no new question to GitHub: only the checks of Mark done can still fail.
+  // A stacked PR has the branch of another PR as its base (WT-120). Its merge ends the watch only when its
+  // code is on prBase: the chain of its base PRs lands (WT-555). An open stacked PR whose base PR landed
+  // gets the base prBase.
   async function endMergedWatch(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
     let mergedAt = w.prMergedAt;
     if (!mergedAt) {
       const pr = await github.prState({ cwd: worktrees.root, url: prUrl });
-      if (pr.state !== "MERGED") return null;
-      mergedAt = pr.mergedAt;
+      if (pr.state === "CLOSED" || (pr.state === "OPEN" && pr.base === prBase)) return null;
+      if (pr.state === "MERGED" && pr.base === prBase) {
+        mergedAt = pr.mergedAt;
+      } else {
+        const chain = await landing(pr.base);
+        if (pr.state === "OPEN") {
+          if (chain.landed) return await retarget(prUrl, name);
+          return chain.line && `merged check ${name}: no retarget of ${prUrl}: ${chain.line}`;
+        }
+        if (!chain.landed) {
+          return chain.line && `merged check ${name}: ${prUrl} merged into ${pr.base}, but the watch stays open: ${chain.line}`;
+        }
+        mergedAt = chain.mergedAt;
+      }
     }
     const { watch, blocked } = await client.watches.merged(w.id, { prUrl, mergedAt });
     if (blocked && isUnfiledBlock(blocked)) await fileLeftovers(w.id, prUrl, name);
     if (blocked) return `merged check ${name}: ${prUrl} merged, but the watch stays open: ${blocked}`;
     if (watch.mergeDoneAt) log(`merged check ${name}: ${prUrl} merged, so the watch is done`);
     return null;
+  }
+
+  // Sets the base of an open stacked PR to prBase, after its base PR landed. The merge queue of WT-228 then
+  // applies. The line of a failure, else null: the next check tries again.
+  async function retarget(prUrl: string, name: string): Promise<string | null> {
+    try {
+      await github.retargetPr({ cwd: worktrees.root, url: prUrl, base: prBase });
+    } catch (err) {
+      return `merged check ${name}: retarget of ${prUrl} to ${prBase} failed: ${err}`;
+    }
+    log(`merged check ${name}: the base PR of ${prUrl} landed, so the runner retargets it to ${prBase}`);
+    return null;
+  }
+
+  // Follows the chain of base PRs from the branch until a PR merged into prBase. landed: the merge time of
+  // that PR. Else a line for the log, or null while a base PR is open: a later check looks again. The walk
+  // stops after MAX_BASE_LEVELS levels, or at a branch that it saw before, so that a cycle of bases cannot loop.
+  async function landing(branch: string): Promise<{ landed: true; mergedAt: string } | { landed: false; line: string | null }> {
+    const seen = new Set<string>();
+    for (let level = 0; level < MAX_BASE_LEVELS; level++) {
+      if (seen.has(branch)) return { landed: false, line: `the chain of base PRs comes back to ${branch}` };
+      seen.add(branch);
+      const pr = await github.branchPr({ cwd: worktrees.root, branch });
+      if (!pr) return { landed: false, line: `${branch} has no PR` };
+      if (pr.state !== "MERGED") {
+        return { landed: false, line: pr.state === "OPEN" ? null : `the PR of ${branch}, ${pr.url}, closed without a merge` };
+      }
+      if (pr.base === prBase) return { landed: true, mergedAt: pr.mergedAt };
+      branch = pr.base;
+    }
+    return { landed: false, line: `the chain of base PRs has more than ${MAX_BASE_LEVELS} levels` };
   }
 
   // Files each leftover extraction of the watch of a merged PR to Backlog, in the team of the extraction
