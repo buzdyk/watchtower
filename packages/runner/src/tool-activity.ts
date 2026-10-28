@@ -49,26 +49,87 @@ export function toolSummary(tool: string, input: unknown, mask: Mask): string {
 
 // The first line of a command, before a heredoc. The lines after it can hold the contents of a file.
 function firstLine(command: string): string {
-  const end = command.search(/\n|<</);
-  return (end === -1 ? command : command.slice(0, end)).trimEnd();
+  const text = command.trimStart();
+  const end = heredocOrNewline(text);
+  return (end === -1 ? text : text.slice(0, end)).trimEnd();
 }
 
-// The URL without its credentials, its query and its fragment. They can hold a token.
+const HEREDOC = /^<<-?\s*['"]?\w+/;
+
+// The index of the first newline, or of the first heredoc marker outside single quotes, double quotes,
+// $'…', $((…)), ((…)), $[…] and ${…}, whichever comes first. In arithmetic, << is a shift. In ${…}, << is a
+// part of a pattern. A <<< is not a heredoc marker. A backslash outside single quotes escapes the next
+// character, also in $'…'. The scan knows only these parts of the shell syntax.
+function heredocOrNewline(text: string): number {
+  let quote: "'" | '"' | "$'" | null = null;
+  // The depth of the arithmetic or of the ${…}, and its brackets: ( and ) for $((…)) and ((…)), [ and ] for
+  // $[…], { and } for ${…}.
+  let depth = 0;
+  let open = "(";
+  let close = ")";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === "\n") return i;
+    if (quote === "'") {
+      if (c === "'") quote = null;
+    } else if (c === "\\") {
+      i++;
+      if (text[i] === "\n") return i;
+    } else if (quote === "$'") {
+      if (c === "'") quote = null;
+    } else if (quote === '"') {
+      if (c === '"') quote = null;
+    } else if (depth > 0) {
+      if (c === open) depth++;
+      else if (c === close) depth--;
+    } else if (text.startsWith("$$", i)) {
+      // $$ is the process ID: a ' after it opens a single quote, not a $'…'.
+      i += 1;
+    } else if (text.startsWith("$'", i)) {
+      quote = "$'";
+      i += 1;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+    } else if (text.startsWith("$((", i) || text.startsWith("((", i)) {
+      [depth, open, close] = [2, "(", ")"];
+      i += c === "$" ? 2 : 1;
+    } else if (text.startsWith("$[", i)) {
+      [depth, open, close] = [1, "[", "]"];
+      i += 1;
+    } else if (text.startsWith("${", i)) {
+      [depth, open, close] = [1, "{", "}"];
+      i += 1;
+    } else if (text.startsWith("<<<", i)) {
+      i += 2;
+    } else if (HEREDOC.test(text.slice(i))) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+// The URL without its credentials, its query and its fragment. They can hold a token. A data: URL shows
+// only its scheme: the rest is its payload.
 function bareUrl(url: string): string {
+  // The parser removes the C0 controls and spaces at the ends, and each tab and newline. The text below
+  // does the same, so that the cut of a URL that does not parse finds the same scheme and authority.
+  const text = url.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, "").replace(/[\t\n\r]/g, "");
+  if (/^data:/i.test(text)) return "data:";
   try {
-    const u = new URL(url);
+    const u = new URL(text);
     if (u.host) return `${u.protocol}//${u.host}${u.pathname}`;
   } catch {
     // The text below cuts a URL that does not parse.
   }
-  // A URL that does not parse, or has no host: cut it at the query or the fragment, and drop the credentials.
-  const cut = url.split(/[?#]/, 1)[0]!;
-  const scheme = cut.match(/^([A-Za-z][A-Za-z0-9+.-]*:)?\/\//)?.[0] ?? "";
-  const rest = cut.slice(scheme.length);
+  // A URL that does not parse, or has no host: drop the credentials up to the last @ before the first /,
+  // then cut at the query or the fragment. A ? or a # can be in a password, so the cut comes after. The
+  // parser accepts one or more / or \ after a scheme, so the scheme part takes each of them.
+  const scheme = text.match(/^([A-Za-z][A-Za-z0-9+.-]*:)?[/\\]+/)?.[0] ?? "";
+  const rest = text.slice(scheme.length);
   const slash = rest.indexOf("/");
   const authority = slash === -1 ? rest : rest.slice(0, slash);
-  const path = slash === -1 ? "" : rest.slice(slash);
-  return `${scheme}${authority.slice(authority.lastIndexOf("@") + 1)}${path}`;
+  const tail = `${authority.slice(authority.lastIndexOf("@") + 1)}${slash === -1 ? "" : rest.slice(slash)}`;
+  return `${scheme}${tail.split(/[?#]/, 1)[0]!}`;
 }
 
 // The SHA-256 of the masked JSON of the value. The store keeps the hash, not the text.
