@@ -161,7 +161,13 @@ async function markDone(store: Store, id: string): Promise<Watch> {
       .select({ id: wakeups.id })
       .from(wakeups)
       .innerJoin(runs, eq(runs.id, wakeups.runId))
-      .where(and(eq(runs.watchId, watch.id), inArray(wakeups.reason, ["question-answered", "review-answered"]), isNull(wakeups.ackedAt)))
+      .where(
+        and(
+          eq(runs.watchId, watch.id),
+          inArray(wakeups.reason, ["question-answered", "review-answered"]),
+          isNull(wakeups.ackedAt),
+        ),
+      )
       .limit(1),
   );
   if (answer) throw conflict("an answer waits for its run");
