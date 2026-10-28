@@ -104,6 +104,7 @@ describe("ENOSPC in the prompts", () => {
   const runs = {
     scoping: systemAppend(true, true),
     implementation: systemAppend(true, true),
+    "implementation without Linear": systemAppend(false, true),
     "watch without an issue": systemAppend(true, false),
     handoff: systemAppend(true, true, { pr: 42 }),
     merge: systemAppend(true, true, { pr: 42, merge: true }),
@@ -116,10 +117,10 @@ describe("ENOSPC in the prompts", () => {
 
   it("gives the subagent form only to a handoff run", () => {
     const subagent =
-      /^A subagent that gets ENOSPC stops with `QUESTIONS — PR #42 <step>` and puts the output of `df -h \/var\/lib\/docker \/` in its report\.$/m;
+      /^Tell each subagent that builds, tests or starts the stack: on ENOSPC, stop with `QUESTIONS — PR #42 <step>` and put the output of `df -h \/var\/lib\/docker \/` in the report\. Do not copy files from other runs, worktrees or \/tmp\.$/m;
     expect(runs.handoff).toMatch(subagent);
     for (const [kind, append] of Object.entries(runs)) {
-      if (kind !== "handoff") expect(append).not.toContain("A subagent that gets ENOSPC");
+      if (kind !== "handoff") expect(append).not.toContain("Tell each subagent that builds, tests or starts the stack");
     }
   });
 });

@@ -46,7 +46,7 @@ function handoffLines(pr: number): string[] {
     `This is a handoff run on PR #${pr}. You and each subagent write to GitHub and Linear only through the runner tools: push_branch, update_pr, upload_proof and save_proof_document.`,
     "docs/agents/runner-tools.md maps each write of the skills to its runner tool. Nothing merges, closes or opens a PR from this run.",
     `Only you, the main agent, ask the user, with ask_question. A subagent cannot ask: tell each subagent to stop with \`QUESTIONS — PR #${pr} <step>\` and its questions.`,
-    `A subagent that gets ENOSPC stops with \`QUESTIONS — PR #${pr} <step>\` and puts the output of \`${DF_COMMAND}\` in its report.`,
+    `Tell each subagent that builds, tests or starts the stack: on ENOSPC, stop with \`QUESTIONS — PR #${pr} <step>\` and put the output of \`${DF_COMMAND}\` in the report. Do not copy files from other runs, worktrees or /tmp.`,
     "Call ask_question only when no subagent still runs. The call ends the turn and stops each subagent that still runs.",
     "After the answer, start a new subagent for that step. Give it the report of the earlier subagent and the answers.",
     "This run has no hand_back, and the issue stays In Review. Put a gap in the spec in a question with ask_question or in record_extraction.",
