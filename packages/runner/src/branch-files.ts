@@ -17,8 +17,8 @@ export class BranchFilesError extends Error {
 // origin/main), as `git diff --name-only` gives them. Empty when the worktree is null, does not exist,
 // or has no commit that changes a file since the merge base. When git fails, it throws a BranchFilesError:
 // the caller asks again later, and Jev does not get an empty list in place of the files. It logs the first
-// failure of a worktree, and no other failure until git works again for that worktree or the worktree
-// stops existing.
+// failure of a worktree, and no other failure until git works again for that worktree or a call finds
+// the worktree missing.
 export function createBranchFiles({
   base,
   exec = execFileAsync,
