@@ -336,10 +336,12 @@ export function createRunner({
 
   // Starts the agent of a claimed run. When the agent gets its Agent SDK session, the API makes a
   // chat-reply wakeup for each message that the user sent while the run started, and a poll gives it
-  // to the agent only after the first turn, since the run is active.
+  // to the agent only after the first turn, since the run is active. stopBeats: the beats of the claim. The
+  // turn stops them at its end. Without it, the turn starts its own beats.
   async function startRun(
     claimed: Run,
     { kind, prompt, cwd, branch, worktree, prUrl, baseSha, epic }: StartInput,
+    stopBeats?: () => void,
   ): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
       const set = baseSha ? { baseSha } : {};
@@ -347,17 +349,17 @@ export function createRunner({
       await client.runs.heartbeat(claimed.id);
       const r: Working = { ...claimed, kind, worktree, branch, ...set, ...(prUrl ? { checkedPr: prUrl } : {}) };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
-      return run(r, prompt, cwd);
+      return run(r, prompt, cwd, undefined, undefined, false, false, undefined, undefined, stopBeats);
     });
   }
 
-  async function work(r: Run): Promise<void> {
+  async function work(r: Run, stopBeats: () => void): Promise<void> {
     try {
       if (r.kind === "review") throw new Error("The runner does not start a review run.");
       if (r.kind === "chat") {
         // A chat works in the primary checkout, on main, with or without an issue (ADR 0011).
         await updateCheckout(true);
-        await startRun(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: worktrees.root, branch: null, worktree: null });
+        await startRun(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: worktrees.root, branch: null, worktree: null }, stopBeats);
         return;
       }
       if (!r.issue) {
@@ -367,7 +369,7 @@ export function createRunner({
         if (r.kind === "merge") throw new Error("A merge run needs a watch with an issue.");
         const prompt = chatPrompt(r.prompt);
         await updateCheckout(true);
-        await startRun(r, { kind: "scoping", prompt, cwd: worktrees.root, branch: null, worktree: null });
+        await startRun(r, { kind: "scoping", prompt, cwd: worktrees.root, branch: null, worktree: null }, stopBeats);
         return;
       }
       const issue = await linear.getIssue(r.issue);
@@ -376,7 +378,7 @@ export function createRunner({
         const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
         const { url: prUrl } = await watchPr(r.watchId, cwd, issue.branch);
         const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
-        await startRun(r, { kind: "handoff", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl });
+        await startRun(r, { kind: "handoff", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl }, stopBeats);
         return;
       }
       if (r.kind === "merge") {
@@ -391,7 +393,7 @@ export function createRunner({
         // The runner queues no second merge run on this commit.
         const baseSha = (await github.head({ cwd, ref: `origin/${prBase}` })) ?? undefined;
         const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);
-        await startRun(r, { kind: "merge", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl, baseSha });
+        await startRun(r, { kind: "merge", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl, baseSha }, stopBeats);
         return;
       }
       const kind = r.kind ?? KIND_FOR_STATUS[issue.status];
@@ -406,13 +408,13 @@ export function createRunner({
         const prompt = withUserMessage(issuePrompt(kind, issue, { children }), r.prompt);
         const epic = [issue, ...children].map((i) => ({ key: i.key, updatedAt: i.updatedAt }));
         await updateCheckout(true);
-        await startRun(r, { kind, prompt, cwd: worktrees.root, branch: null, worktree: null, epic });
+        await startRun(r, { kind, prompt, cwd: worktrees.root, branch: null, worktree: null, epic }, stopBeats);
         return;
       }
       const prompt = withUserMessage(issuePrompt(kind, issue), r.prompt);
       const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
       if (issue.status !== "In Progress") await linear.setStatus(issue.key, "In Progress");
-      await startRun(r, { kind, prompt, cwd, branch: issue.branch, worktree: cwd });
+      await startRun(r, { kind, prompt, cwd, branch: issue.branch, worktree: cwd }, stopBeats);
     } catch (err) {
       // The error of gh can hold a secret value, as the other run errors can.
       await client.runs.update(r.id, { status: "failed", error: masked(message(err), env) });
@@ -454,9 +456,9 @@ export function createRunner({
       claimedIds.add(r.id);
       // The claim set the run running. The beats start now, not at the turn: the Linear read, the worktree
       // and the checkout update have no time limit, and the heartbeat check of another runner must not find
-      // the run stale. The turn of startRun keeps its own beats.
+      // the run stale. The turn of startRun takes these beats and stops them at its end, before the flush.
       const stopBeats = beat(r.id);
-      const task = work(r)
+      const task = work(r, stopBeats)
         .catch((err) => log(`run ${r.id}: ${err}`))
         .finally(() => {
           stopBeats();

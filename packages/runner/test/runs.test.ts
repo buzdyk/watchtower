@@ -223,6 +223,37 @@ describe("claim", () => {
     }
   });
 
+  it("gives the beats of the claim to the turn: one timer beats while the turn runs, and none after it ends", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const gate = deferred();
+      const started = deferred();
+      const { fake, runner } = setup({
+        heartbeatMs: 1_000,
+        script: async function* ({ tools, call }) {
+          yield init("sdk-1");
+          started.resolve();
+          await gate.promise;
+          if (tools.tools.some((t) => t.name === "open_pr")) await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+          yield result();
+        },
+      });
+      await runner.claim();
+      await started.promise;
+      // The direct beat of startRun only.
+      expect(fake.runs.heartbeat).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(3_000);
+      // One timer: three beats in 3 heartbeatMs, not six.
+      expect(fake.runs.heartbeat).toHaveBeenCalledTimes(4);
+      gate.resolve();
+      await runner.idle();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(fake.runs.heartbeat).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not interrupt a run whose work() hangs in this process, though its heartbeat and claim are old", async () => {
     const at = new Date(0).toISOString();
     const { fake, runner, linear } = setup({ queue: [run({ claimedAt: at })], heartbeatMs: 1_000, now: () => 60_000 });
