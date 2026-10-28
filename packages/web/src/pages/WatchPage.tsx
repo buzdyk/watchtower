@@ -1052,7 +1052,7 @@ function LoadState({ state: { data, error, loading } }: { state: Pick<Polled<unk
 type ChatLogProps = {
   // The prefix of the element IDs of the open questions, for links to them.
   idPrefix: string;
-  // The watch of the chat.
+  // The watch of the messages.
   watchId: string;
   entries: Entry[];
   facts: PickFacts | null;
@@ -1125,7 +1125,7 @@ function groupSubagents(entries: Entry[]): (Entry | SubagentGroup)[] {
   return items;
 }
 
-// One note above the chat for all the lists, when the last load of the facts failed. Only a watch with a suggestion
+// One note above the messages for all the lists, when the last load of the facts failed. Only a watch with a suggestion
 // loads them. With old facts, the cards may be out of date. Without facts, they show the key and the summary only.
 // A load that succeeds removes the note.
 function FactsNote({ chat }: { chat: Chat }) {
@@ -1192,7 +1192,7 @@ function UserMessage({ text, createdAt }: { text: string; createdAt: string }) {
 
 type MessageBoxProps = { watchId: string; done: boolean; unstarted: boolean; onSent: (message: Message) => void };
 
-// The user writes to the agent of the latest run. The agent answers in the chat after its turn.
+// The user writes to the agent of the latest run. The agent answers in the Messages tab after its turn.
 // A done watch has no box. The text that the user wrote and did not send stays on the page, so that
 // the user can copy it. When the latest run did not start, the box tells the user that no agent
 // reads the message now.
