@@ -446,6 +446,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
   const [announcement, setAnnouncement] = useState("");
   // After File, Drop, Fix here or Back to unfiled, the button goes away. The heading gets the focus.
   const heading = useRef<HTMLHeadingElement>(null);
+  const card = useRef<HTMLElement>(null);
   // After Cancel, the form goes away. The button that opened it gets the focus again.
   const focusFile = useRef<FileAction | null>(null);
   // The status of the card when the form opened: unfiled, or dropped for File that undoes the drop.
@@ -462,7 +463,10 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
     onChange(changed);
     setEditing(null);
     setAnnouncement(`The extraction is ${changed.filing ? "filing" : changed.status}.`);
-    heading.current?.focus();
+    // The api can answer after a change of tab or page, when the user is on another control. Only a focus in
+    // the card, or on no control, goes to the heading.
+    const active = document.activeElement;
+    if (active === null || active === document.body || card.current?.contains(active)) heading.current?.focus();
   };
   const send = async (action: () => Promise<Extraction>) => {
     setSending(true);
@@ -518,7 +522,8 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
   }, [draft, editing, e.id, onDraft]);
   // A load can show that Jev, the merge filing or another tab changed the status of the extraction, or that the
   // watch is done. Then the form closes, the status element announces the new state, and the heading gets the
-  // focus. While this tab sends, send does these steps.
+  // focus. While this tab sends, sent does these steps when the api answers: after send, or after the effect of
+  // the pending send of a draft. sent moves the focus only from the card or from no control.
   const decidedBy = e.decidedBy;
   useEffect(() => {
     if (!editing || sending || (canFile && status === openedOn.current)) return;
@@ -545,7 +550,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
     wasFiling.current = e.filing;
   }, [e.filing, e.error, fileable]);
   return (
-    <article className="card" aria-labelledby={`${id}-title`}>
+    <article ref={card} className="card" aria-labelledby={`${id}-title`}>
       <p className="card-meta">
         <span className={`badge badge-${status}`}>{status}</span>
         <span>{e.team}</span>

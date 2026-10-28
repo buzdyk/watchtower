@@ -671,8 +671,27 @@ describe("extractions page", () => {
         await waitFor(() => expect(within(c).queryByLabelText("Title")).toBeNull());
         expect(within(c).getByText("filing")).toBeInTheDocument();
         expect(within(c).getByRole("status")).toHaveTextContent("The extraction is filing.");
-        expect(within(c).getByRole("heading")).toHaveFocus();
+        // The focus is on the tab, out of the card, so it stays there.
+        expect(tab("Open")).toHaveFocus();
         expect(client.extractions.file).toHaveBeenCalledTimes(1);
+      });
+
+      it("leaves the focus on the control of the user when the send succeeds after a change of tab", async () => {
+        const user = userEvent.setup();
+        const answer = deferred();
+        open(() => [extraction({ id: "e1", title: "e1" }), extraction({ id: "e2", title: "e2" })], { fileExtraction: () => answer.promise });
+        await edit(user, await card("e1"), "File", "My draft");
+        await user.click(within(page()).getByRole("button", { name: "File to Linear" }));
+        await roundTrip(user);
+        const second = await card("e2");
+        await user.click(within(second).getByRole("button", { name: "File" }));
+        await user.type(within(second).getByLabelText("Title"), " more");
+        await act(async () => answer.resolve(extraction({ id: "e1", title: "e1", filing: true })));
+        const first = await card("e1");
+        await waitFor(() => expect(within(first).queryByLabelText("Title")).toBeNull());
+        expect(within(first).getByRole("status")).toHaveTextContent("The extraction is filing.");
+        expect(within(second).getByLabelText("Title")).toHaveFocus();
+        expect(within(second).getByLabelText("Title")).toHaveValue("e2 more");
       });
 
       it("shows the error and the draft on the card that mounts again, when the send fails", async () => {
