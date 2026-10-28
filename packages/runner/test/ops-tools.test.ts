@@ -173,6 +173,15 @@ describe("op_execute of pull", () => {
     expect(again.json).toMatchObject({ exitCode: 0, changedFiles: [], fastForwarded: false, followUp: null });
     expect(first.exec.lines().filter((l) => l === "make install")).toHaveLength(2);
   });
+  // A later pull is a no-op fast-forward with no changed files, so only this run can name the follow-up.
+  it("names the follow-up of the fast-forward when make install fails", async () => {
+    const { call, tools } = await opsSetup("pull", { files: ["pnpm-lock.yaml"], fail: { "make install": { exitCode: 1, output: "ERR\n" } } });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 1, fastForwarded: true, followUp: "up" });
+    expect((await call(OP_FINISH, { status: "failed", summary: "make install failed." })).json).toMatchObject({ followUp: "up" });
+    const finished = tools.finished()!;
+    expect(finished.followUp).toBe("up");
+    expect(finished.summary).toContain("After the install succeeds, run up.");
+  });
 });
 
 describe("the follow-up of a pull", () => {

@@ -170,7 +170,7 @@ export function createOpsTools({
       } finally {
         executing = false;
       }
-      const followUp = action === "pull" && executed.exitCode === 0 ? pullFollowUp(executed.changedFiles ?? []) : undefined;
+      const followUp = action === "pull" && (executed.exitCode === 0 || executed.fastForwarded) ? pullFollowUp(executed.changedFiles ?? []) : undefined;
       return ok({ ...executed, ...(followUp !== undefined ? { followUp } : {}) });
     },
   );
@@ -234,6 +234,9 @@ export function createOpsTools({
           return refuse(lastHealth ? `done needs a healthy op_health. ${lastHealth.problem} Use status failed.` : "Call op_health before done.");
         }
         if (action === "pull") followUp = pullFollowUp(executed.changedFiles ?? []);
+      } else if (action === "pull" && executed?.fastForwarded) {
+        // The fast-forward happened. A later pull is a no-op that names no follow-up, so this run names it.
+        followUp = pullFollowUp(executed.changedFiles ?? []);
       }
       finished = { status, summary: mask([summary, ...facts(status, followUp)].join("\n\n")), followUp };
       return ok({ status, followUp, result: "The run ends now." });
@@ -259,6 +262,7 @@ export function createOpsTools({
       out.push(`\`${executed.failedStep}\` exited with ${executed.exitCode}.`);
       if (action === "pull" && executed.fastForwarded) {
         out.push("The fast-forward to origin/main happened, and make install failed. Nothing was reset. A new pull runs the install again.");
+        if (followUp) out.push(`After the install succeeds, run ${followUp}. ${FOLLOW_UP_WHY[followUp]}`);
       } else if (action === "pull") {
         out.push("Nothing was reset, stashed or forced.");
       }
@@ -269,6 +273,7 @@ export function createOpsTools({
       out.push(lastHealth.problem!);
       if (lastHealth.runnerLogTail) out.push(block("The end of .data/runner.log", lastHealth.runnerLogTail));
     }
+    if (action === "pull" && followUp) out.push(`Follow-up: ${followUp}. ${FOLLOW_UP_WHY[followUp]}`);
     return out;
   }
 

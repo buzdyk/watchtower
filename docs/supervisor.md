@@ -48,7 +48,7 @@ The session has no built-in tools and no settings, and a hook denies each other 
 | Only `packages/runner` or `packages/contract`, a `package.json` there too | `runner` |
 | Other files: the api and the web app reload them | none |
 
-The pull never resets, stashes or forces. When the fast-forward succeeds and `make install` fails, the run fails and says that the fast-forward happened. A new pull then runs the install again.
+The pull never resets, stashes or forces. When the fast-forward succeeds and `make install` fails, the run fails and says that the fast-forward happened. A new pull then runs the install again. The new pull changes no files and names no follow-up, so the failed run names it: in `opsFollowUp`, and in the summary as "After the install succeeds, run `up`."
 
 ## Restarts and the api
 
