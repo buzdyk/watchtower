@@ -197,8 +197,9 @@ describe("watch chat", () => {
     expect(within(card()).queryByRole("radio")).not.toBeInTheDocument();
     // An answer from another place: the question starts minimized, with the answer on its line.
     expect(within(card()).getByRole("button", { name: "Show" })).toHaveAttribute("aria-expanded", "false");
-    expect(within(card()).getByText("answered")).toBeVisible();
-    expect(within(card()).getByText("Linear agent sessions", { selector: ".box-line-answer" })).toBeVisible();
+    const line = within(card()).getByText("answered").closest("p")!;
+    expect(line).toBeVisible();
+    expect(line).toHaveTextContent("Linear agent sessions");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -623,15 +624,20 @@ describe("chat action boxes", () => {
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
     expect(body()).toContainElement(within(card()).getByRole("button", { name: "Confirm answer" }));
     expect(toggle().querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    expect(toggle().querySelector("svg")).toHaveClass("lucide-eye");
 
     await user.click(toggle());
     expect(toggle()).toHaveAccessibleName("Show");
     expect(toggle()).toHaveAccessibleDescription("Which store holds agent messages?");
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(toggle().querySelector("svg")).toHaveClass("lucide-eye-off");
+    expect(toggle().querySelector("svg")).not.toHaveClass("lucide-eye");
     expect(body()).not.toBeVisible();
     expect(within(card()).queryByRole("radio")).not.toBeInTheDocument();
-    expect(within(card()).getByRole("link", { name: "WT-12" })).toBeVisible();
-    expect(within(card()).getByText("Which store holds agent messages?", { selector: ".box-line-text" })).toBeVisible();
+    const link = within(card()).getByRole("link", { name: "WT-12" });
+    expect(link).toBeVisible();
+    expect(link.closest("p")).toBeVisible();
+    expect(link.closest("p")).toHaveTextContent("Which store holds agent messages?");
     expect(card()).toHaveAccessibleName("Which store holds agent messages?");
     expect(localStorage.getItem(key)).toBe("min");
 
@@ -658,9 +664,10 @@ describe("chat action boxes", () => {
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
     expect(body()).not.toBeVisible();
     expect(toggle()).toHaveAccessibleDescription("Which store holds agent messages?");
-    expect(within(card()).getByText("answered")).toBeVisible();
-    expect(within(card()).getByText("Which store holds agent messages?", { selector: ".box-line-text" })).toBeVisible();
-    expect(within(card()).getByText("Linear agent sessions", { selector: ".box-line-answer" })).toBeVisible();
+    const line = within(card()).getByText("answered").closest("p")!;
+    expect(line).toBeVisible();
+    expect(line).toHaveTextContent("Which store holds agent messages?");
+    expect(line).toHaveTextContent("Linear agent sessions");
     expect(localStorage.getItem(key)).toBeNull();
   });
 
