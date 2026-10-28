@@ -598,20 +598,37 @@ export function createRunner({
       return "done";
     }
     blocked.delete(wakeup.id);
-    let afterTurn: (() => Promise<void>) | undefined;
-    if (wakeup.reason === "chat-reply" && draftRun) {
-      ({ prompt, afterTurn } = await withChangedIssues(r.issue!, r.id, prompt));
+    // The change to running set the heartbeat. The beats start now, not at the turn: the Linear calls below
+    // and the PR check of the turn have no time limit, and the heartbeat check of another runner must not
+    // find the run stale. The turn stops the beats at its end. The stop below is for an error before that.
+    const stopBeats = beat(r.id);
+    try {
+      let afterTurn: (() => Promise<void>) | undefined;
+      if (wakeup.reason === "chat-reply" && draftRun) {
+        ({ prompt, afterTurn } = await withChangedIssues(r.issue!, r.id, prompt));
+      }
+      // A chat turn on a failed implementation run that opens no PR and does not hand back leaves the run
+      // failed, with its earlier error.
+      const failed = wakeup.reason === "chat-reply" && r.status === "failed" ? { error: r.error } : undefined;
+      const cwd = r.worktree ?? worktrees.root;
+      const onStart = async () => {
+        await client.wakeups.ack(wakeup.id);
+        // After the ack, so that a resume that runs again does not log the answer again.
+        if (wakeup.reason === "question-answered") await logAnswer(wakeup.refId);
+      };
+      const chat = wakeup.reason === "chat-reply";
+      return await run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, chat, failed, afterTurn, stopBeats);
+    } finally {
+      stopBeats();
     }
-    // A chat turn on a failed implementation run that opens no PR and does not hand back leaves the run
-    // failed, with its earlier error.
-    const failed = wakeup.reason === "chat-reply" && r.status === "failed" ? { error: r.error } : undefined;
-    const cwd = r.worktree ?? worktrees.root;
-    const onStart = async () => {
-      await client.wakeups.ack(wakeup.id);
-      // After the ack, so that a resume that runs again does not log the answer again.
-      if (wakeup.reason === "question-answered") await logAnswer(wakeup.refId);
-    };
-    return run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, wakeup.reason === "chat-reply", failed, afterTurn);
+  }
+
+  // Sends a heartbeat of the run each heartbeatMs, until a call of the function that it returns. A second
+  // call does nothing.
+  function beat(runId: string): () => void {
+    const heartbeat = () => client.runs.heartbeat(runId).catch((err) => log(`heartbeat ${runId}: ${err}`));
+    const timer = setInterval(heartbeat, heartbeatMs);
+    return () => clearInterval(timer);
   }
 
   // A publish found issues that changed in Linear. The runner reads the epic again, opens the draft with the
@@ -682,7 +699,8 @@ export function createRunner({
   }
 
   // A turn of the agent, then the run ends done or failed, or waits. A run that asked a question is
-  // waiting already: the API set it.
+  // waiting already: the API set it. The beats of the run start before the turn: the beats of stopBeats from
+  // the change to running, or else new beats. The turn stops them at its end, before the activity flush.
   async function run(
     r: Working,
     prompt: string,
@@ -693,8 +711,16 @@ export function createRunner({
     chat = false,
     failed?: { error: string | null },
     afterTurn?: () => Promise<void>,
+    stopBeats?: () => void,
   ): Promise<Outcome> {
-    const { outcome, error, asked } = await turn(r, prompt, cwd, resumeId, onStart, keepWaiting, chat, failed, afterTurn);
+    const stop = stopBeats ?? beat(r.id);
+    let ended: Awaited<ReturnType<typeof turn>>;
+    try {
+      ended = await turn(r, prompt, cwd, resumeId, onStart, keepWaiting, chat, failed, afterTurn, stop);
+    } finally {
+      stop();
+    }
+    const { outcome, error, asked } = ended;
     if (outcome === "interrupted") {
       // The API sets the run interrupted with a runner-restarted wakeup, or failed after too many in a row.
       // When the call fails, the run stays running, and the heartbeat check of the next runner finds it.
@@ -725,6 +751,8 @@ export function createRunner({
     failed?: { error: string | null },
     // Runs after the agent ends the turn without an error, before the run gets its status.
     afterTurn?: () => Promise<void>,
+    // Stops the beats of the run. The beats start before the turn, so a slow PR check does not stop them.
+    stopBeats: () => void = () => {},
   ): Promise<{ outcome: Outcome; error: string | null; asked: boolean }> {
     const scoping = r.kind === "scoping";
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013).
@@ -737,12 +765,6 @@ export function createRunner({
       tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : {};
     const stopAfterHandBack: HookCallback = async () =>
       tools.handedBack() ? { continue: false, stopReason: "Handed back to Scoping." } : {};
-
-    // Before the Linear proxy, so that a slow Linear MCP server does not stop the heartbeats.
-    const heartbeat = () => client.runs.heartbeat(r.id).catch((err) => log(`heartbeat ${r.id}: ${err}`));
-    const beat = setInterval(heartbeat, heartbeatMs);
-    // A resume beats at once, so the page does not show the beat from before the pause.
-    if (resumeId) void heartbeat();
 
     // Before the toolset. Without the proxy, the agent runs without Linear: no server, no allow rule,
     // no prompt lines and no suggest_issues.
@@ -875,7 +897,7 @@ export function createRunner({
       else error = masked(err instanceof TurnError ? err.message : String(err), env);
       notStarted = err instanceof TurnError;
     } finally {
-      clearInterval(beat);
+      stopBeats();
       controllers.delete(abortController);
       inRoot.delete(r.id);
     }

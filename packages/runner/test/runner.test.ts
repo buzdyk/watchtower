@@ -208,6 +208,34 @@ describe("startRun", () => {
     }
   });
 
+  it("stops the beats at the end of the turn, before the wait for the activity posts", async () => {
+    const signal = new AbortController().signal;
+    const { fake, runner } = setup(async function* ({ options }) {
+      yield init("sdk-1");
+      const record = options.hooks!.Stop![0]!.hooks[0]!;
+      await record({ session_id: "sdk-1", transcript_path: "/t", cwd: "/repo", hook_event_name: "Stop", stop_hook_active: false } as never, undefined, { signal });
+      yield result();
+    }, 1_000);
+    // The API never answers the post, so the end of the turn waits ACTIVITY_FLUSH_MS.
+    let posted = false;
+    fake.runs.addActivity.mockImplementation(() => {
+      posted = true;
+      return new Promise(() => {});
+    });
+    vi.useFakeTimers();
+    try {
+      const started = runner.startRun(claimed, start);
+      await vi.waitFor(() => expect(posted).toBe(true));
+      await vi.advanceTimersByTimeAsync(0);
+      const beats = fake.runs.heartbeat.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(ACTIVITY_FLUSH_MS);
+      await started;
+      expect(fake.runs.heartbeat).toHaveBeenCalledTimes(beats);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("records a tool call that the push gate denies, and the gate still denies it", async () => {
     const signal = new AbortController().signal;
     let output: unknown;
@@ -591,7 +619,8 @@ describe("wakeups", () => {
     expect(calls[0]!.prompt).toContain("Keep it local.");
     expect(fake.runs.get).toHaveBeenCalledWith("run1");
     expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", { status: "running", error: null });
-    expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
+    // The change to running sets the heartbeat. The first beat of the runner comes after heartbeatMs.
+    expect(fake.runs.heartbeat).not.toHaveBeenCalled();
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
@@ -1928,6 +1957,114 @@ describe("restarts", () => {
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
       expect(a.calls.length + b.calls.length).toBe(1);
       expect(b.calls).toHaveLength(0);
+    });
+
+    // The PR check of a handoff resume has no time limit. The beats start at the change to running, so the
+    // heartbeat check of runner B does not find the run stale while the check holds it past the limit.
+    it("beats from the change to running while the PR check of a resume holds the run", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+      try {
+        const { fake, client } = store(
+          stored({ kind: "handoff", status: "waiting", branch: "wt-12", lastHeartbeatAt: new Date(0).toISOString() }),
+          [wakeup()],
+        );
+        const script: Script = async function* () {
+          yield init("sdk-1");
+          yield result();
+        };
+        const pr = deferred();
+        const githubA = fakeGitHub();
+        const open = githubA.findOpenPr.getMockImplementation()!;
+        githubA.findOpenPr.mockImplementation(async (input) => {
+          await pr.promise;
+          return open(input);
+        });
+        const a = runner(client, script, { github: githubA, heartbeatMs: 1_000 });
+        const b = runner(client, script, { heartbeatMs: 1_000 });
+
+        await a.runner.poll();
+        await vi.waitFor(() => expect(githubA.findOpenPr).toHaveBeenCalled());
+        // Longer than three missed heartbeats.
+        await vi.advanceTimersByTimeAsync(10_000);
+        await b.runner.poll();
+        await b.runner.idle();
+        pr.resolve();
+        await a.runner.idle();
+        expect(fake.runs.interrupt).not.toHaveBeenCalled();
+        expect(a.calls.length + b.calls.length).toBe(1);
+        expect(b.calls).toHaveLength(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // A chat message to a scoping run whose draft has changed issues reads Linear before the turn starts,
+    // with no time limit.
+    it("beats from the change to running while a chat resume reads the changed issues in Linear", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+      try {
+        const { fake, client } = store(stored({ lastHeartbeatAt: new Date(0).toISOString() }), [
+          wakeup({ reason: "chat-reply", refId: "m1" }),
+        ]);
+        const failure = { step: "check" as const, ref: null, error: "WT-12 changed.", changed: ["WT-12"] };
+        fake.drafts.get.mockResolvedValue(draft({ publishFailure: failure }));
+        fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+        const script: Script = async function* () {
+          yield init("sdk-1");
+          yield result();
+        };
+        const read = deferred();
+        const linearA = fakeLinear();
+        const get = linearA.getIssue.getMockImplementation()!;
+        linearA.getIssue.mockImplementation(async (key) => {
+          await read.promise;
+          return get(key);
+        });
+        const a = runner(client, script, { linear: linearA, heartbeatMs: 1_000 });
+        const b = runner(client, script, { heartbeatMs: 1_000 });
+
+        await a.runner.poll();
+        await vi.waitFor(() => expect(linearA.getIssue).toHaveBeenCalled());
+        // Longer than three missed heartbeats.
+        await vi.advanceTimersByTimeAsync(10_000);
+        await b.runner.poll();
+        await b.runner.idle();
+        read.resolve();
+        await a.runner.idle();
+        expect(fake.runs.interrupt).not.toHaveBeenCalled();
+        expect(a.calls).toHaveLength(1);
+        expect(a.calls[0]!.prompt).toContain("WT-12");
+        expect(b.calls).toHaveLength(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("stops the beats when a resume fails after the change to running", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+      try {
+        const { fake, client, run: current } = store(stored({ status: "waiting" }), [wakeup()]);
+        const toolset = () => {
+          throw new Error("no toolset");
+        };
+        const a = runner(
+          client,
+          async function* () {
+            yield result();
+          },
+          { heartbeatMs: 1_000, toolset },
+        );
+
+        await a.runner.poll();
+        await a.runner.idle();
+        expect(a.logs).toEqual(["resume run1: Error: no toolset"]);
+        expect(current().status).toBe("running");
+        const beats = fake.runs.heartbeat.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(fake.runs.heartbeat).toHaveBeenCalledTimes(beats);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("starts no turn on a running run with a pending answer until its runner-restarted wakeup", async () => {
