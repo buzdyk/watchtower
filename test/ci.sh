@@ -68,6 +68,10 @@ prose_run=$(sed -n '/^        run: |$/,$p' <<<"$prose_step" | tail -n +2 | sed '
 step_tmp=$(mktemp -d)
 trap 'rm -rf "$step_tmp"' EXIT
 mkdir -p "$step_tmp/bin" "$step_tmp/repo/scripts" "$step_tmp/runner"
+# Git config of the test only: no user config, no global hooks, no commit signing.
+export GIT_CONFIG_GLOBAL="$step_tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
+git config --global user.name test
+git config --global user.email test@example.com
 cat >"$step_tmp/bin/git" <<EOF
 #!/bin/bash
 [ "\$1" = fetch ] && exit 0
@@ -76,10 +80,10 @@ EOF
 chmod +x "$step_tmp/bin/git"
 cp -R scripts/prose-lint scripts/prose-lint.d "$step_tmp/repo/scripts/"
 (
-  cd "$step_tmp/repo" && git init -q && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+  cd "$step_tmp/repo" && git init -q && git commit -q --allow-empty -m base
   printf 'a guard\n' >"$step_tmp/repo/café.md"
   printf 'a guard\n' >"$step_tmp/repo/--x.md"
-  git add . && git -c user.name=t -c user.email=t@t commit -q -m change
+  git add . && git commit -q -m change
 )
 base=$(git -C "$step_tmp/repo" rev-list --max-parents=0 HEAD)
 # run_step BASE_SHA runs the step in the repo and prints its output, then "exit N".
