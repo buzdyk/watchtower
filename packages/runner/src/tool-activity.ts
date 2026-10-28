@@ -58,12 +58,14 @@ const HEREDOC = /^<<-?\s*['"]?\w+/;
 
 // A context of the scan: the command (the bottom of the stack), $(…), a backtick, "…", '…', $'…', ${…} or
 // arithmetic. The depth counts the plain brackets in $(…), ${…} and arithmetic. An arithmetic context has
-// its closing bracket: ) for $((…)) and ((…)), ] for $[…]. A ((…)) or $((…)) has its start too.
+// its closing bracket: ) for $((…)) and ((…)), ] for $[…]. A ((…)) or $((…)) has its start and the cut
+// before it too.
 interface Context {
   kind: "command" | "sub" | "backtick" | "double" | "single" | "ansi" | "brace" | "arith";
   depth: number;
   close?: ")" | "]";
   start?: number;
+  cut?: number;
 }
 
 // The index of the first newline, or of the first heredoc marker in a context where it cuts, whichever comes
@@ -78,23 +80,15 @@ interface Context {
 // - Arithmetic opens '…', "…", $(…), a backtick, ${…}, $((…)) and $[…], and closes at the )) or ] that
 //   matches. A << in it is a shift.
 // As in bash, ((…)) and $((…)) are arithmetic only when the ) that closes the inner ( comes right before
-// the ) that closes the outer one. If not, the scan starts again: (( is two subshells and $(( is a $( with
-// a subshell in it. A cut in a ((…)) or $((…)) waits until the scan knows that it is arithmetic. A $$ is
+// the ) that closes the outer one. If not, the scan goes back to its start: (( is two subshells and $(( is
+// a $( with a subshell in it. A cut in a ((…)) or $((…)) waits until the scan knows that it is arithmetic. A $$ is
 // the process ID. A <<< is not a heredoc marker. A backslash outside single quotes escapes the next
 // character. A newline cuts in each context, also when a context is still open. The scan knows only these
 // parts of the shell syntax.
 function heredocOrNewline(text: string): number {
-  const notArith = new Set<number>();
-  for (;;) {
-    const result = scanHeredocOrNewline(text, notArith);
-    if (typeof result === "number") return result;
-    notArith.add(result.retry);
-  }
-}
-
-// One scan of heredocOrNewline. It gives the index, or the start of a ((…)) or $((…)) that is not arithmetic.
-function scanHeredocOrNewline(text: string, notArith: Set<number>): number | { retry: number } {
   const stack: Context[] = [{ kind: "command", depth: 0 }];
+  // The starts of the ((…)) and $((…)) that are not arithmetic.
+  const notArith = new Set<number>();
   // The ((…)) and $((…)) on the stack, and the first cut in them.
   let open = 0;
   let cut = -1;
@@ -131,7 +125,13 @@ function scanHeredocOrNewline(text: string, notArith: Set<number>): number | { r
         i++;
         if (--open === 0 && cut !== -1) return cut;
       } else {
-        return { retry: top.start! };
+        // Not arithmetic. The contexts below it did not change while it was on the stack, so the scan
+        // drops it, puts back the cut from before it, and goes back to its start.
+        stack.pop();
+        open--;
+        cut = top.cut!;
+        notArith.add(top.start!);
+        i = top.start! - 1;
       }
       continue;
     }
@@ -143,7 +143,7 @@ function scanHeredocOrNewline(text: string, notArith: Set<number>): number | { r
       stack.push({ kind: "ansi", depth: 0 });
       i++;
     } else if (text.startsWith("$((", i) && !notArith.has(i)) {
-      stack.push({ kind: "arith", depth: 0, close: ")", start: i });
+      stack.push({ kind: "arith", depth: 0, close: ")", start: i, cut });
       open++;
       i += 2;
     } else if (text.startsWith("$(", i)) {
@@ -156,7 +156,7 @@ function scanHeredocOrNewline(text: string, notArith: Set<number>): number | { r
       stack.push({ kind: "brace", depth: 0 });
       i++;
     } else if (command && text.startsWith("((", i) && !notArith.has(i)) {
-      stack.push({ kind: "arith", depth: 0, close: ")", start: i });
+      stack.push({ kind: "arith", depth: 0, close: ")", start: i, cut });
       open++;
       i++;
     } else if (c === "'" && kind !== "double") {

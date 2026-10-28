@@ -120,6 +120,18 @@ describe("toolSummary", () => {
       expect(bash("((cd a) <<x\nKEY=v")).toBe("((cd a)");
     });
 
+    it("reads many (( that are not arithmetic in linear time", () => {
+      const command = `${"((a) ".repeat(16000)}&& rm`;
+      const startedAt = performance.now();
+      expect(bash(command)).toBe(command.slice(0, ACTIVITY_SUMMARY_MAX - 1) + "…");
+      expect(performance.now() - startedAt).toBeLessThan(500);
+    });
+
+    it("reads a ((…)) that is not arithmetic in a $((…)) that is", () => {
+      expect(bash("echo $(( $( ((a) ) ) )) <<x\nKEY=v")).toBe("echo $(( $( ((a) ) ) ))");
+      expect(bash("echo $(( $((a) ) )) && rm -rf x")).toBe("echo $(( $((a) ) )) && rm -rf x");
+    });
+
     it("reads a subshell in a $(…) with plain parentheses counted", () => {
       expect(bash("echo $( (cd a) <<x\nKEY=v")).toBe("echo $( (cd a)");
       expect(bash("echo $((cd a) <<x\nKEY=v")).toBe("echo $((cd a)");
