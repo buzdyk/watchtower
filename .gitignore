@@ -7,7 +7,7 @@
 # Local Claude settings, per user.
 .claude/settings.local.json
 
-# Target repos of the runner, cloned by .devcontainer/post-create.sh.
+# Target repos of the runner, cloned by .devcontainer/repos.sh (post-create.sh runs it).
 /repos/
 
 # Worktrees from make worktree.

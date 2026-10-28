@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef } from "react";
 import { NavLink, useMatch } from "react-router";
+import { useOpenAsks } from "../openAsks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { STAGES, type Stage } from "../pages/WatchesPage.tsx";
@@ -12,6 +13,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const sightings = useOpenSightings();
   const questions = useOpenQuestions();
   const extractions = useUnfiledExtractions();
+  const asks = useOpenAsks();
   // Routing shows only when it needs the user: open sightings or a failed load. On its page it stays, also at 0.
   const onRouting = useMatch("/inbox/routing") !== null;
   const showRouting = (sightings.data?.length ?? 0) > 0 || sightings.error !== undefined || onRouting;
@@ -67,6 +69,13 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
               Extractions
               <Count value={extractions.data?.length ?? 0} />
               {extractions.error && <FailedMark />}
+            </NavLink>
+          </li>
+          <li>
+            <NavLink to="/inbox/asks" onClick={onNavigate}>
+              Asks
+              <Count value={asks.data?.length ?? 0} />
+              {asks.error && <FailedMark />}
             </NavLink>
           </li>
         </ul>

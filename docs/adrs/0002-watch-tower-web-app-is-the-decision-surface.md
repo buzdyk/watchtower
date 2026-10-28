@@ -35,10 +35,11 @@ the asking agent back to work.
   questions of the watch's runs in one timeline. An answered question stays in the timeline.
 - Each new question has a run, so it has a chat. The api refuses a question without a run.
 - The user answers a question in Inbox → Questions or in the watch chat.
-- The inbox is Routing, Questions and Extractions. Routing shows the open sightings. Questions
-  shows each open question with its answer form and a link to the chat of its watch. Extractions
-  shows the extractions of all the watches, the unfiled ones first. Each extraction links to its
-  watch.
+- The inbox is Routing, Questions, Extractions and Asks. Routing shows the open sightings.
+  Questions shows each open question with its answer form and a link to the chat of its watch.
+  Extractions shows the extractions of all the watches, the unfiled ones first. Each extraction
+  links to its watch. Asks shows the open actions that only the user can do, with Done, Dismiss
+  and a link to the watch of each ask.
 - Events is at `/events`, outside the inbox. Events shows the events of all runs: questions,
   decisions, run status and PRs. Each event of a run links to the chat of its watch.
 - Routing shows in the nav only when it has open sightings or its load fails. On the Routing
@@ -48,7 +49,7 @@ the asking agent back to work.
   answer. The issue page and Events show a question with a link to the chat of its watch, and
   no answer form.
 - The start page of the web app is a dashboard. It shows the number of open sightings, open
-  questions and unfiled extractions, and links to each inbox page and to Events.
+  questions, unfiled extractions and open asks, and links to each inbox page and to Events.
 - The agent writes the resulting spec into the Linear issue. Decisions at ground-rule level are
   also proposed as ADRs in `docs/adrs/`.
 - The web app keeps a log of all decisions, linked to their issues and ADRs.

@@ -468,6 +468,9 @@ export const Run = z.object({
   // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
   // the run, and again when the run starts.
   baseSha: Sha.nullable(),
+  // In a dev run: the branch on origin that its worktree started from, and that its PR goes into. The branch of
+  // its blocker for a stacked run. Null: the base of the runner (main).
+  base: z.string().nullable(),
   error: z.string().nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
   sdkSessionId: z.string().nullable(),
@@ -479,6 +482,8 @@ export const Run = z.object({
   claimedAt: Timestamp.nullable(),
   // The last stack report of the run. Null: no report yet.
   stack: RunStack.nullable(),
+  // The open blockers that hold a queued dev run. Empty when the run is not held. The claim skips a held run.
+  heldBy: z.array(IssueKey),
 });
 
 export const CreateRun = z
@@ -586,8 +591,12 @@ export const UpdateRun = z
     branch: z.string().nullable(),
     prUrl: z.string().url().nullable(),
     baseSha: Sha.nullable(),
+    base: z.string().min(1).nullable(),
     error: z.string().nullable(),
     sdkSessionId: z.string().nullable(),
+    // The runner sets it on a held run and clears it when the run is not held. A change to a status other
+    // than queued clears it.
+    heldBy: z.array(IssueKey),
   })
   .partial();
 
@@ -961,6 +970,35 @@ export const FailExtraction = z.object({ wakeupId: Id, error: z.string().trim().
 // the extraction. sha: the pushed commit of the fix.
 export const FixedExtraction = z.object({ runId: Id, sha: Sha });
 
+// --- Asks --------------------------------------------------------------------
+
+// An action that only the user can do, for example merge a PR, set a token or check a proof by hand. An agent
+// records it with record_ask, and the run goes on: an ask has no options and no answer. The user does the action,
+// then marks the ask done or dismisses it. The run does not learn of it.
+export const AskStatus = z.enum(["open", "done", "dismissed"]);
+
+export const Ask = z.object({
+  id: Id,
+  watchId: Id,
+  runId: Id,
+  title: z.string(),
+  body: z.string(),
+  status: AskStatus,
+  createdAt: Timestamp,
+  // When the user marked the ask done or dismissed it. Null for an open ask.
+  closedAt: Timestamp.nullable(),
+});
+
+// The API finds the watch from the run.
+export const RecordAsk = z.object({
+  runId: Id,
+  title: z.string().trim().min(1),
+  // The steps of the action. An ask without steps does not tell the user what to do.
+  body: z.string().trim().min(1),
+  // As in CreateQuestion.
+  toolCallId: z.string().min(1).optional(),
+});
+
 // --- Sighting hints ----------------------------------------------------------
 
 // Jev reads an open sighting and answers one question: does the issue read like a specification (dev),
@@ -1294,6 +1332,9 @@ export type FileThen = z.infer<typeof FileThen>;
 export type LinkExtraction = z.input<typeof LinkExtraction>;
 export type FailExtraction = z.input<typeof FailExtraction>;
 export type FixedExtraction = z.input<typeof FixedExtraction>;
+export type AskStatus = z.infer<typeof AskStatus>;
+export type Ask = z.infer<typeof Ask>;
+export type RecordAsk = z.input<typeof RecordAsk>;
 export type ExtractionAction = z.infer<typeof ExtractionAction>;
 export type ExtractionHint = z.infer<typeof ExtractionHint>;
 export type CreateExtractionHint = z.input<typeof CreateExtractionHint>;

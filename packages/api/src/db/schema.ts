@@ -17,6 +17,7 @@ import {
 import type {
   ActivityKind,
   ActivityStatus,
+  AskStatus,
   CheckoutUpdateStatus,
   DiskSpace,
   DraftAction,
@@ -253,6 +254,8 @@ export const runs = pgTable(
     // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
     // the run, and again when the run starts.
     baseSha: text("base_sha"),
+    // In a dev run: the branch on origin that its worktree started from, and that its PR goes into.
+    base: text("base"),
     error: text("error"),
     summary: text("summary"),
     sdkSessionId: text("sdk_session_id"),
@@ -261,6 +264,8 @@ export const runs = pgTable(
     createdAt: timestamptz("created_at").notNull(),
     updatedAt: timestamptz("updated_at").notNull(),
     claimedAt: timestamptz("claimed_at"),
+    // The open blockers that hold a queued dev run. Empty when the run is not held.
+    heldBy: jsonb("held_by").$type<string[]>().notNull().default([]),
   },
   (t) => [
     index("runs_status_idx").on(t.status),
@@ -400,6 +405,30 @@ export const extractions = pgTable(
     createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [index("extractions_watch_idx").on(t.watchId), uniqueIndex("extractions_tool_call_idx").on(t.toolCallId)],
+);
+
+// An action that only the user can do, which the agent of a run recorded with record_ask.
+export const asks = pgTable(
+  "asks",
+  {
+    seq,
+    id: text("id").primaryKey(),
+    watchId: text("watch_id")
+      .notNull()
+      .references(() => watches.id),
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    status: text("status").$type<AskStatus>().notNull(),
+    // The agent tool call that made the row.
+    toolCallId: text("tool_call_id"),
+    createdAt: timestamptz("created_at").notNull(),
+    // When the user marked the ask done or dismissed it.
+    closedAt: timestamptz("closed_at"),
+  },
+  (t) => [index("asks_watch_idx").on(t.watchId), index("asks_status_idx").on(t.status), uniqueIndex("asks_tool_call_idx").on(t.toolCallId)],
 );
 
 // An issue list that the agent of a watch without an issue sent with suggest_issues.
