@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 // Writes a message to an ops watch through the store: the route refuses it (WT-563).
-const oldMessage = (db: Store, watchId: string, { text }: { text: string }) => addUserMessage(db, watchId, text);
+const storeMessage = (db: Store, watchId: string, { text }: { text: string }) => addUserMessage(db, watchId, text);
 
 describe("ops", () => {
   it("makes a new watch without an issue and its queued ops run", async () => {
@@ -242,7 +242,7 @@ describe("the watch of an ops run", () => {
     const { run } = await client.ops.start({ action: "pull" });
     await client.runs.claim({ kind: "ops" });
     await client.runs.update(run.id, { sdkSessionId: "s1" });
-    await oldMessage(db, run.watchId, { text: "Also pull the tags." });
+    await storeMessage(db, run.watchId, { text: "Also pull the tags." });
     await client.runs.update(run.id, { status: "done" });
     expect((await client.watches.get(run.watchId)).doneAt).toBeNull();
     expect(await inProgress(client)).toEqual([run.watchId]);
@@ -262,7 +262,7 @@ describe("the watch of an ops run", () => {
     await client.runs.claim({ kind: "ops" });
     await client.runs.update(run.id, { sdkSessionId: "s1" });
     vi.setSystemTime(new Date("2026-10-28T09:01:00.000Z"));
-    await oldMessage(db, run.watchId, { text: "Also pull the tags." });
+    await storeMessage(db, run.watchId, { text: "Also pull the tags." });
     await client.runs.update(run.id, { status: "done" });
     const [reply] = await client.wakeups.pending({ kind: "ops" });
     vi.setSystemTime(new Date("2026-10-28T09:02:00.000Z"));
@@ -289,7 +289,7 @@ describe("the watch of an ops run", () => {
     await client.runs.heartbeat(run.id);
     await client.runs.update(run.id, { sdkSessionId: "s1" });
     vi.setSystemTime(new Date("2026-10-28T09:01:00.000Z"));
-    await oldMessage(db, run.watchId, { text: "Also pull the tags." });
+    await storeMessage(db, run.watchId, { text: "Also pull the tags." });
     await client.runs.update(run.id, { status: "done" });
     const [reply] = await client.wakeups.pending({ kind: "ops" });
     await client.wakeups.ack(reply!.id);
@@ -306,7 +306,7 @@ describe("the watch of an ops run", () => {
     await client.runs.claim({ kind: "ops" });
     await client.runs.update(run.id, { sdkSessionId: "s1" });
     vi.setSystemTime(new Date("2026-10-28T09:01:00.000Z"));
-    await oldMessage(db, run.watchId, { text: "Also pull the tags." });
+    await storeMessage(db, run.watchId, { text: "Also pull the tags." });
     await client.runs.update(run.id, { status: "done" });
     const [reply] = await client.wakeups.pending({ kind: "ops" });
     await client.wakeups.ack(reply!.id, { delivered: false });
@@ -320,7 +320,7 @@ describe("the watch of an ops run", () => {
     const { run } = await client.ops.start({ action: "up" });
     await client.runs.claim({ kind: "ops" });
     await client.runs.update(run.id, { sdkSessionId: "s1" });
-    await oldMessage(db, run.watchId, { text: "Also restart the web." });
+    await storeMessage(db, run.watchId, { text: "Also restart the web." });
     const [reply] = await client.wakeups.pending({ kind: "ops" });
     await client.wakeups.ack(reply!.id, { delivered: false });
     for (let i = 0; i < INTERRUPT_LIMIT; i++) {
@@ -415,7 +415,7 @@ describe("messageWaits of an ops watch", () => {
       const { client, db } = await setup();
       const { run } = await client.ops.start({ action: "pull" });
       await client.runs.claim({ kind: "ops" });
-      await oldMessage(db, run.watchId, { text: "Also pull the tags." });
+      await storeMessage(db, run.watchId, { text: "Also pull the tags." });
       expect(await client.wakeups.pending({ kind: "ops" })).toEqual([]);
       const ended = await client.runs.update(run.id, { status, error: status === "failed" ? "not on main" : null });
       expect(await client.watches.get(run.watchId)).toMatchObject({ doneAt: ended.updatedAt, messageWaits: false });
@@ -427,7 +427,7 @@ describe("messageWaits of an ops watch", () => {
     const { client, db } = await setup();
     const { run } = await client.ops.start({ action: "up" });
     await client.runs.claim({ kind: "ops" });
-    await oldMessage(db, run.watchId, { text: "Also restart the web." });
+    await storeMessage(db, run.watchId, { text: "Also restart the web." });
     for (let i = 0; i < INTERRUPT_LIMIT; i++) {
       await client.runs.interrupt(run.id, "The supervisor restarted.");
       for (const w of await client.wakeups.pending({ kind: "ops" })) await client.wakeups.ack(w.id);
@@ -444,7 +444,7 @@ describe("messageWaits of an ops watch", () => {
     await client.runs.claim({ kind: "ops" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.reopen(run.watchId);
-    await oldMessage(db, run.watchId, { text: "Did it pull?" });
+    await storeMessage(db, run.watchId, { text: "Did it pull?" });
     expect(await waits(client, run.watchId)).toBe(false);
     expect((await call("POST", `/watches/${run.watchId}/done`)).status).toBe(200);
   });
@@ -454,7 +454,7 @@ describe("messageWaits of an ops watch", () => {
     const { run } = await client.ops.start({ action: "pull" });
     await client.runs.claim({ kind: "ops" });
     await client.runs.update(run.id, { sdkSessionId: "s1" });
-    await oldMessage(db, run.watchId, { text: "Also pull the tags." });
+    await storeMessage(db, run.watchId, { text: "Also pull the tags." });
     await client.runs.update(run.id, { status: "done" });
     expect(await client.wakeups.pending({ kind: "ops" })).toEqual([expect.objectContaining({ reason: "chat-reply" })]);
     expect(await waits(client, run.watchId)).toBe(true);
@@ -465,7 +465,7 @@ describe("messageWaits of an ops watch", () => {
     const { call, client, db } = await setup();
     const { run } = await client.ops.start({ action: "pull" });
     await client.runs.claim({ kind: "ops" });
-    await oldMessage(db, run.watchId, { text: "Also pull the tags." });
+    await storeMessage(db, run.watchId, { text: "Also pull the tags." });
     await client.runs.update(run.id, { status: "done", sdkSessionId: "s1" });
     expect(await client.watches.get(run.watchId)).toMatchObject({ doneAt: null, messageWaits: true });
     expect(await call("POST", `/watches/${run.watchId}/done`)).toMatchObject(blocked(DONE_WAITS.messageWaits));
@@ -474,7 +474,7 @@ describe("messageWaits of an ops watch", () => {
   it("does not let Mark done pass while the ops run is queued, running, waiting or interrupted", async () => {
     const { call, client, db } = await setup();
     const { run } = await client.ops.start({ action: "runner" });
-    await oldMessage(db, run.watchId, { text: "Restart it twice." });
+    await storeMessage(db, run.watchId, { text: "Restart it twice." });
     const active = blocked("the watch has a queued, running, waiting or interrupted run");
     expect(await call("POST", `/watches/${run.watchId}/done`)).toMatchObject(active);
     await client.runs.claim({ kind: "ops" });
