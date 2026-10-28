@@ -60,8 +60,10 @@ export function fakeClient(overrides: {
   addMessage?: WebClient["watches"]["addMessage"];
   activity?: WebClient["watches"]["activity"];
   extractions?: () => Promise<Extraction[]>;
-  // The extractions of all the watches. The list with a status gives the ones with that status.
+  // The extractions of all the watches. The list with a status gives the ones with that status, in one page.
   allExtractions?: () => Promise<Extraction[]>;
+  // The pages of GET /extractions, in place of allExtractions.
+  listExtractions?: WebClient["extractions"]["list"];
   fileExtraction?: WebClient["extractions"]["file"];
   dropExtraction?: WebClient["extractions"]["drop"];
   fixHere?: WebClient["extractions"]["fixHere"];
@@ -154,10 +156,13 @@ export function fakeClient(overrides: {
       activity: vi.fn<WebClient["watches"]["activity"]>(overrides.activity ?? (() => Promise.resolve([]))),
     },
     extractions: {
-      list: vi.fn<WebClient["extractions"]["list"]>(async (params = {}) => {
-        const all = await (overrides.allExtractions ?? (() => Promise.resolve([])))();
-        return params.status ? all.filter((e) => e.status === params.status) : all;
-      }),
+      list: vi.fn<WebClient["extractions"]["list"]>(
+        overrides.listExtractions ??
+          (async ({ status } = {}) => {
+            const all = await (overrides.allExtractions ?? (() => Promise.resolve([])))();
+            return { items: status ? all.filter((e) => status.includes(e.status)) : all, next: null };
+          }),
+      ),
       file: vi.fn<WebClient["extractions"]["file"]>(
         overrides.fileExtraction ?? (() => Promise.reject(new Error("not stubbed"))),
       ),

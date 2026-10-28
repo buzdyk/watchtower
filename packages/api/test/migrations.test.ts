@@ -507,6 +507,37 @@ describe("migrations", { timeout: 60_000 }, () => {
     });
   });
 
+  it("give decided_at the created_at of each filed, dropped or fixed extraction, and null to the others", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261028081934_extraction_hints");
+    dirs.push(before);
+    await migrate(db, before, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${at})`);
+    await db.execute(
+      sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES ('run1', 'w1', 'WT-1', 'implementation', '', 'done', ${at}, ${at})`,
+    );
+    const statuses = ["unfiled", "filed", "dropped", "fixing", "fixed"];
+    for (const [i, status] of statuses.entries()) {
+      const createdAt = `2026-01-0${i + 2}T10:00:00.000Z`;
+      await db.execute(
+        sql`INSERT INTO extractions (id, watch_id, run_id, title, body, team, status, created_at) VALUES (${status}, 'w1', 'run1', 'T', '', 'WT', ${status}, ${createdAt})`,
+      );
+    }
+    await migrate(db, migrationsFolder, silent);
+    const decided = await rows<{ id: string; same: boolean | null }>(
+      db,
+      sql`SELECT id, decided_at = created_at AS same FROM extractions ORDER BY created_at`,
+    );
+    expect(decided).toEqual([
+      { id: "unfiled", same: null },
+      { id: "filed", same: true },
+      { id: "dropped", same: true },
+      { id: "fixing", same: null },
+      { id: "fixed", same: true },
+    ]);
+  });
+
   it("add runs_active_watch_unique to a store with runs", async () => {
     const db = emptyDb();
     const before = migrationsUpTo("20261027181742_timestamptz");

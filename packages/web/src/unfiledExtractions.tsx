@@ -9,7 +9,8 @@ const UnfiledExtractionsContext = createContext<Live<Extraction[]> | null>(null)
 
 export function UnfiledExtractionsProvider({ children }: { children: ReactNode }) {
   const client = useClient();
-  const live = useLive(() => client.extractions.list({ status: "unfiled" }), topicsOf("allExtractions"));
+  // No limit: the api gives all the unfiled rows in one page.
+  const live = useLive(async () => (await client.extractions.list({ status: ["unfiled"] })).items, topicsOf("allExtractions"));
   return <UnfiledExtractionsContext value={live}>{children}</UnfiledExtractionsContext>;
 }
 

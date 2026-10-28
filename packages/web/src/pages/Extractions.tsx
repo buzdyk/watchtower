@@ -1,9 +1,19 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Link } from "react-router";
-import { DEV_CUTOFF, Team, type Extraction, type ExtractionAction, type ExtractionHint, type FileThen } from "@watchtower/contract";
+import {
+  DEV_CUTOFF,
+  EXTRACTION_PAGE_MAX,
+  Team,
+  type Extraction,
+  type ExtractionAction,
+  type ExtractionHint,
+  type ExtractionStatus,
+  type FileThen,
+} from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
-import { PageBody } from "../components/PageBody.tsx";
+import { PageState } from "../components/PageBody.tsx";
 import { formatDate } from "../time.ts";
 import { topicsOf } from "../topics.ts";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
@@ -14,62 +24,165 @@ export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status 
 // An extraction with the facts of its watch that the card needs.
 type WatchedExtraction = { extraction: Extraction; fixable: boolean; open: boolean };
 
-// The extractions of all the watches. The unfiled ones wait for the user: they go first. Then newest first.
-// Each card links to its watch. The runs give the latest run of each watch, for "Fix here".
+type Tab = "open" | "processed";
+const TABS: { key: Tab; label: string; status: ExtractionStatus[]; empty: string }[] = [
+  { key: "open", label: "Open", status: ["unfiled", "fixing"], empty: "No open extractions." },
+  { key: "processed", label: "Processed", status: ["filed", "dropped", "fixed"], empty: "No processed extractions." },
+];
+
+// The extractions of all the watches, in two tabs. Open: the unfiled and the fixing ones, which wait for the
+// user. Processed: the filed, dropped and fixed ones. The api gives the order and pages of EXTRACTION_PAGE_MAX
+// rows. Older loads the page after the shown one, Newer the page before it. The page keeps a stack of the
+// cursors of the pages that it showed, so Newer goes back to the cursor of the page before. A change of tab
+// goes to page 1.
 export function ExtractionsPage() {
+  const id = useId();
+  const [tab, setTab] = useState<Tab>("open");
+  // The cursor of each page after page 1 that the user went to, oldest last. Empty on page 1.
+  const [cursors, setCursors] = useState<string[]>([]);
+  const cursor = cursors.at(-1);
+  const selectTab = (next: Tab) => {
+    setTab(next);
+    setCursors([]);
+    document.getElementById(`${id}-${next}-tab`)?.focus();
+  };
+  // Left and right arrows move between the tabs, and wrap at the ends.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const at = TABS.findIndex((t) => t.key === tab);
+    const step = event.key === "ArrowRight" ? 1 : -1;
+    selectTab(TABS[(at + step + TABS.length) % TABS.length]!.key);
+  };
+  // The buttons of Older and Newer go with the old page, so the title gets the focus.
+  const go = (next: string[]) => {
+    flushSync(() => setCursors(next));
+    document.getElementById("page-title")?.focus();
+  };
+  return (
+    <section className="page" aria-labelledby="page-title">
+      <h1 id="page-title" tabIndex={-1}>
+        Extractions
+      </h1>
+      <div className="tabs" role="tablist" aria-label="Extractions" onKeyDown={onKeyDown}>
+        {TABS.map((t) => (
+          <button
+            key={t.key}
+            id={`${id}-${t.key}-tab`}
+            type="button"
+            role="tab"
+            className="tab"
+            aria-selected={tab === t.key}
+            aria-controls={`${id}-${t.key}`}
+            tabIndex={tab === t.key ? 0 : -1}
+            onClick={() => tab !== t.key && selectTab(t.key)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {TABS.map((t) => (
+        <div key={t.key} id={`${id}-${t.key}`} role="tabpanel" aria-labelledby={`${id}-${t.key}-tab`} hidden={tab !== t.key}>
+          {/* A new list for each page, so the rows of the old page do not show. */}
+          {tab === t.key && (
+            <ExtractionPage
+              key={cursor ?? ""}
+              status={t.status}
+              cursor={cursor}
+              empty={t.empty}
+              onOlder={(next) => go([...cursors, next])}
+              onNewer={cursors.length > 0 ? () => go(cursors.slice(0, -1)) : null}
+            />
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+type PageProps = {
+  status: ExtractionStatus[];
+  // The cursor of the shown page. Undefined on page 1.
+  cursor: string | undefined;
+  empty: string;
+  onOlder: (next: string) => void;
+  // Null on page 1.
+  onNewer: (() => void) | null;
+};
+
+// One page of a tab. Each card links to its watch. The runs give the latest run of each watch, for "Fix here".
+// A live load reads the page again at its cursor, so page 1 shows a new row at once.
+function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) {
   const client = useClient();
   const shared = useUnfiledExtractions();
-  const state = useLive(async (): Promise<WatchedExtraction[]> => {
-    const [extractions, watches, runs] = await Promise.all([client.extractions.list(), client.watches.list(), client.runs.list()]);
+  const state = useLive(async (): Promise<{ list: WatchedExtraction[]; next: string | null }> => {
+    const [page, watches, runs] = await Promise.all([
+      client.extractions.list({ status, limit: EXTRACTION_PAGE_MAX, cursor }),
+      client.watches.list(),
+      client.runs.list(),
+    ]);
     const done = new Map(watches.map((w) => [w.id, w.doneAt !== null] as const));
     // The runs are newest first, so the first run of a watch is its latest run.
     const latest = new Map<string, string | null>();
     for (const r of runs) if (!latest.has(r.watchId)) latest.set(r.watchId, r.worktree);
-    return toWatched(extractions, done, latest);
+    return { list: toWatched(page.items, done, latest), next: page.next };
   }, topicsOf("allExtractions", "watches", "runs"));
   const changed = (extraction: Extraction) => {
-    state.update((list) => list.map((w) => (w.extraction.id === extraction.id ? { ...w, extraction } : w)));
+    state.update((page) => ({
+      ...page,
+      list: page.list.map((w) => (w.extraction.id === extraction.id ? { ...w, extraction } : w)),
+    }));
     shared.update((list) => withChange(list, extraction));
   };
+  const next = state.data?.next ?? null;
   return (
-    <PageBody title="Extractions" state={state} empty="No extractions yet.">
-      {(list) => (
-        <ol className="stack" aria-label="Extractions">
-          {list.map(({ extraction, fixable, open }) => (
-            <li key={extraction.id}>
-              <ExtractionCard
-                extraction={extraction}
-                fixable={fixable}
-                open={open}
-                onChange={changed}
-                links={<Link to={`/watches/${encodeURIComponent(extraction.watchId)}`}>Open the watch</Link>}
-              />
-            </li>
-          ))}
-        </ol>
+    <>
+      <PageState state={{ ...state, data: state.data?.list }} empty={empty}>
+        {(list) => (
+          <ol className="stack" aria-label="Extractions">
+            {list.map(({ extraction, fixable, open }) => (
+              <li key={extraction.id}>
+                <ExtractionCard
+                  extraction={extraction}
+                  fixable={fixable}
+                  open={open}
+                  onChange={changed}
+                  links={<Link to={`/watches/${encodeURIComponent(extraction.watchId)}`}>Open the watch</Link>}
+                />
+              </li>
+            ))}
+          </ol>
+        )}
+      </PageState>
+      {(onNewer || next) && (
+        <nav className="actions" aria-label="Pages">
+          {onNewer && (
+            <button type="button" className="secondary" onClick={onNewer}>
+              Newer
+            </button>
+          )}
+          {next && (
+            <button type="button" className="secondary" onClick={() => onOlder(next)}>
+              Older
+            </button>
+          )}
+        </nav>
       )}
-    </PageBody>
+    </>
   );
 }
 
-// done: true for a done watch. latest: the worktree of the latest run of each watch. The list keeps its
-// order on a change: a filed card stays where it is until the next load.
+// done: true for a done watch. latest: the worktree of the latest run of each watch. The list keeps the order
+// of the api, also on a change: a filed card stays where it is until the next load.
 export function toWatched(
   extractions: Extraction[],
   done: Map<string, boolean>,
   latest: Map<string, string | null>,
 ): WatchedExtraction[] {
-  return extractions
-    .map((extraction) => {
-      // A watch that is not in the list has not loaded: it gets no action that needs an open watch.
-      const open = done.get(extraction.watchId) === false;
-      return { extraction, open, fixable: open && Boolean(latest.get(extraction.watchId)) };
-    })
-    .toSorted(
-      (a, b) =>
-        Number(b.extraction.status === "unfiled") - Number(a.extraction.status === "unfiled") ||
-        b.extraction.createdAt.localeCompare(a.extraction.createdAt),
-    );
+  return extractions.map((extraction) => {
+    // A watch that is not in the list has not loaded: it gets no action that needs an open watch.
+    const open = done.get(extraction.watchId) === false;
+    return { extraction, open, fixable: open && Boolean(latest.get(extraction.watchId)) };
+  });
 }
 
 type ListProps = {

@@ -915,7 +915,29 @@ export const Extraction = z.object({
   startedWatchId: Id.nullable(),
   // The hint for EXTRACTION_QUESTION. Null until Jev answers.
   hint: ExtractionHint.nullable(),
+  // When Drop, the link or fix_extraction decided the extraction. Null while it is unfiled or fixing.
+  decidedAt: Timestamp.nullable(),
 });
+
+// The most rows in one page of GET /extractions.
+export const EXTRACTION_PAGE_MAX = 50;
+
+// The order of GET /extractions: unfiled, then fixing, then the filed, dropped and fixed ones. Newest first in
+// each: by createdAt for unfiled and fixing, by decidedAt for the others. Then by the order of the inserts.
+// status: a comma list, for example "unfiled,fixing". No status gives all statuses. No limit gives all the rows
+// after the cursor. cursor: the next of the previous page.
+export const ExtractionListQuery = z.object({
+  status: z
+    .string()
+    .transform((value) => value.split(","))
+    .pipe(z.array(ExtractionStatus).min(1))
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(EXTRACTION_PAGE_MAX).optional(),
+  cursor: z.string().min(1).optional(),
+});
+
+// next: the cursor of the last row of the page when more rows come after it. Else null.
+export const ExtractionPage = z.object({ items: z.array(Extraction), next: z.string().nullable() });
 
 // The API finds the watch from the run.
 export const RecordExtraction = z.object({
@@ -1275,6 +1297,7 @@ export type DoneIssue = z.infer<typeof DoneIssue>;
 export type DoneRow = z.infer<typeof DoneRow>;
 export type Extraction = z.infer<typeof Extraction>;
 export type ExtractionStatus = z.infer<typeof ExtractionStatus>;
+export type ExtractionPage = z.infer<typeof ExtractionPage>;
 export type RecordExtraction = z.input<typeof RecordExtraction>;
 export type FileExtraction = z.input<typeof FileExtraction>;
 export type FileThen = z.infer<typeof FileThen>;

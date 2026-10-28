@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   CreateExtractionHint,
@@ -8,18 +8,21 @@ import {
   DIALOG_MESSAGES,
   ExtractionHint,
   extractionHintAnswer,
+  ExtractionListQuery,
+  type ExtractionPage,
   FailExtraction,
   FileExtraction,
   FixedExtraction,
   LinkExtraction,
   PendingExtractionHint,
   RecordExtraction,
+  Timestamp,
   type FileThen,
   type StartedWatch,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { extractionHints, extractions, fields, issues, messages, type Row, runs, sightings, wakeups, watches } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, uniqueConflict, validate } from "../http.ts";
+import { conflict, HttpError, notFound, now, readBody, uniqueConflict, validate } from "../http.ts";
 import { addUserMessage, latestRun } from "./messages.ts";
 import { active, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
@@ -27,7 +30,44 @@ import { requireNotDone, requireWatch, startWatch } from "./watches.ts";
 
 type ExtractionRow = Row<typeof extractions>;
 
-const ListQuery = Extraction.pick({ status: true }).partial();
+// The sort key of GET /extractions (ExtractionListQuery). r: 0 for unfiled, 1 for fixing, 2 for filed, dropped
+// and fixed. t: createdAt for unfiled and fixing, decidedAt for the others. A row from before decidedAt
+// with no decidedAt sorts at its createdAt. The order is r, then the newest t, then the newest seq.
+type SortKey = { r: number; t: string; seq: number };
+
+function isSortKey(v: unknown): v is SortKey {
+  if (v === null || typeof v !== "object") return false;
+  const { r, t, seq } = v as Record<string, unknown>;
+  return [0, 1, 2].includes(r as number) && Timestamp.safeParse(t).success && Number.isSafeInteger(seq) && (seq as number) >= 0;
+}
+
+const rank = sql<number>`CASE ${extractions.status} WHEN 'unfiled' THEN 0 WHEN 'fixing' THEN 1 ELSE 2 END`;
+const sortTime = sql`CASE WHEN ${extractions.status} IN ('unfiled', 'fixing') THEN ${extractions.createdAt} ELSE COALESCE(${extractions.decidedAt}, ${extractions.createdAt}) END`;
+
+function sortKey(row: ExtractionRow & { seq: number }): SortKey {
+  const r = row.status === "unfiled" ? 0 : row.status === "fixing" ? 1 : 2;
+  return { r, t: r === 2 ? (row.decidedAt ?? row.createdAt) : row.createdAt, seq: row.seq };
+}
+
+// The cursor is the base64url of the JSON of the sort key of the last row of a page.
+const encodeCursor = (key: SortKey) => Buffer.from(JSON.stringify(key)).toString("base64url");
+
+// 400 when the cursor does not decode, or its JSON is not a sort key.
+function decodeCursor(cursor: string): SortKey {
+  let json: unknown;
+  try {
+    if (!/^[A-Za-z0-9_-]+$/.test(cursor)) throw new Error("not base64url");
+    json = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+  } catch {
+    throw new HttpError(400, { error: "validation failed", issues: [{ path: "cursor", message: "the cursor does not decode" }] });
+  }
+  if (!isSortKey(json)) throw new HttpError(400, { error: "validation failed", issues: [{ path: "cursor", message: "the cursor is not a sort key" }] });
+  return { r: json.r, t: json.t, seq: json.seq };
+}
+
+// The rows after the sort key, in the order of the sort key.
+const after = ({ r, t, seq }: SortKey) =>
+  sql`(${rank} > ${r} OR (${rank} = ${r} AND (${sortTime} < ${t}::timestamptz OR (${sortTime} = ${t}::timestamptz AND ${extractions.seq} < ${seq}))))`;
 const PendingQuery = CreateExtractionHint.pick({ question: true });
 
 // The IDs of the extractions that have a file-extraction wakeup that waits for the runner.
@@ -184,15 +224,21 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
 
 export function extractionRoutes(db: Api) {
   return new Hono()
-    // The extractions of all the watches. Newest first.
+    // The extractions of all the watches, in pages: see ExtractionListQuery. The page reads one row more than
+    // the limit, to know if a next page comes.
     .get("/", async (c) => {
-      const { status } = validate(ListQuery, c.req.query());
-      const rows = await db
-        .select(fields(extractions))
+      const { status, limit, cursor } = validate(ExtractionListQuery, c.req.query());
+      const from = cursor === undefined ? undefined : decodeCursor(cursor);
+      const query = db
+        .select({ ...fields(extractions), seq: extractions.seq })
         .from(extractions)
-        .where(status ? eq(extractions.status, status) : undefined)
-        .orderBy(desc(extractions.createdAt), desc(extractions.seq));
-      return c.json((await toExtractions(db, rows)) satisfies Extraction[]);
+        .where(and(status ? inArray(extractions.status, status) : undefined, from ? after(from) : undefined))
+        .orderBy(asc(rank), desc(sortTime), desc(extractions.seq));
+      const rows = limit === undefined ? await query : await query.limit(limit + 1);
+      const page = limit === undefined ? rows : rows.slice(0, limit);
+      const next = page.length < rows.length ? encodeCursor(sortKey(page.at(-1)!)) : null;
+      const items = await toExtractions(db, page.map(({ seq: _s, ...row }) => row));
+      return c.json({ items, next } satisfies ExtractionPage);
     })
     // The unfiled extractions that are not filing, on watches that are not done, with no hint for the
     // question. Oldest first.
@@ -295,7 +341,7 @@ export function extractionRoutes(db: Api) {
         requireUnfiled(extraction);
         const [row] = await tx
           .update(extractions)
-          .set({ status: "dropped", error: null })
+          .set({ status: "dropped", error: null, decidedAt: now() })
           .where(eq(extractions.id, extraction.id))
           .returning(fields(extractions));
         return toExtraction(tx, row!);
@@ -350,7 +396,7 @@ export function extractionRoutes(db: Api) {
         if (extraction.status !== "fixing") throw conflict(`extraction is ${extraction.status}, not fixing`);
         const [row] = await tx
           .update(extractions)
-          .set({ status: "fixed", sha })
+          .set({ status: "fixed", sha, decidedAt: now() })
           .where(eq(extractions.id, extraction.id))
           .returning(fields(extractions));
         return toExtraction(tx, row!);
@@ -379,7 +425,7 @@ export function extractionRoutes(db: Api) {
             : null;
         const [row] = await tx
           .update(extractions)
-          .set({ status: "filed", issue, error: null, startedWatchId: started?.watch.id ?? null })
+          .set({ status: "filed", issue, error: null, startedWatchId: started?.watch.id ?? null, decidedAt: now() })
           .where(eq(extractions.id, extraction.id))
           .returning(fields(extractions));
         return toExtraction(tx, row!);

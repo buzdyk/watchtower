@@ -8,26 +8,139 @@ import { changes, fakeClient, renderApp } from "../test/render.tsx";
 const page = () => screen.getByRole("region", { name: "Extractions" });
 
 describe("extractions page", () => {
-  it("lists the extractions of all the watches: the unfiled ones first, then newest first, each with a link to its watch", async () => {
-    renderApp(
-      fakeClient({
-        allExtractions: async () => [
-          extraction({ id: "e3", title: "Newest dropped", status: "dropped", createdAt: "2026-10-20T12:00:00.000Z" }),
-          extraction({ id: "e2", watchId: "w2", title: "Newer unfiled", createdAt: "2026-10-20T11:00:00.000Z" }),
-          extraction({ id: "e1", title: "Older unfiled", createdAt: "2026-10-20T10:00:00.000Z" }),
-        ],
-        watches: async () => [watch(), watch({ id: "w2", issue: "WT-13" })],
-      }),
-      "/inbox/extractions",
-    );
-    const list = await within(page()).findByRole("list", { name: "Extractions" });
+  it("opens on the Open tab: the unfiled and fixing extractions of all the watches in the order of the api, each with a link to its watch", async () => {
+    const client = fakeClient({
+      allExtractions: async () => [
+        extraction({ id: "e2", watchId: "w2", title: "Newer unfiled", createdAt: "2026-10-20T11:00:00.000Z" }),
+        extraction({ id: "e1", title: "Older unfiled", createdAt: "2026-10-20T10:00:00.000Z" }),
+        extraction({ id: "e4", title: "Fixing", status: "fixing", createdAt: "2026-10-20T13:00:00.000Z" }),
+        extraction({ id: "e3", title: "Dropped", status: "dropped", createdAt: "2026-10-20T12:00:00.000Z" }),
+      ],
+      watches: async () => [watch(), watch({ id: "w2", issue: "WT-13" })],
+    });
+    renderApp(client, "/inbox/extractions");
+    expect(within(page()).getByRole("tab", { name: "Open" })).toHaveAttribute("aria-selected", "true");
+    const panel = within(page()).getByRole("tabpanel", { name: "Open" });
+    const list = await within(panel).findByRole("list", { name: "Extractions" });
     const cards = within(list).getAllByRole("article");
-    expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Newer unfiled", "Older unfiled", "Newest dropped"]);
+    expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Newer unfiled", "Older unfiled", "Fixing"]);
     expect(cards.map((c) => within(c).getByRole("link", { name: "Open the watch" }).getAttribute("href"))).toEqual([
       "/watches/w2",
       "/watches/w1",
       "/watches/w1",
     ]);
+    expect(client.extractions.list).toHaveBeenCalledWith({ status: ["unfiled", "fixing"], limit: 50, cursor: undefined });
+  });
+
+  it("shows the filed, dropped and fixed extractions on the Processed tab, each with its badge, issue, started watch and sha", async () => {
+    const user = userEvent.setup();
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const client = fakeClient({
+      allExtractions: async () => [
+        extraction({ id: "e1", title: "Unfiled" }),
+        extraction({ id: "e2", title: "Filed", status: "filed", issue: "WT-40", startedWatchId: "w9", decidedAt: "2026-10-21T12:00:00.000Z" }),
+        extraction({ id: "e3", title: "Fixed", status: "fixed", sha, decidedAt: "2026-10-21T11:00:00.000Z" }),
+        extraction({ id: "e4", title: "Dropped", status: "dropped", decidedAt: "2026-10-21T10:00:00.000Z" }),
+      ],
+      watches: async () => [watch()],
+    });
+    renderApp(client, "/inbox/extractions");
+    await within(page()).findByRole("heading", { name: "Unfiled" });
+    await user.click(within(page()).getByRole("tab", { name: "Processed" }));
+    expect(within(page()).getByRole("tab", { name: "Processed" })).toHaveAttribute("aria-selected", "true");
+    const panel = within(page()).getByRole("tabpanel", { name: "Processed" });
+    const cards = await within(panel).findAllByRole("article");
+    expect(client.extractions.list).toHaveBeenLastCalledWith({ status: ["filed", "dropped", "fixed"], limit: 50, cursor: undefined });
+    expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Filed", "Fixed", "Dropped"]);
+    expect(cards.map((c) => c.querySelector(".badge")!.textContent)).toEqual(["filed", "fixed", "dropped"]);
+    expect(within(cards[0]!).getByRole("link", { name: "WT-40" })).toHaveAttribute("href", "/issues/WT-40");
+    expect(within(cards[0]!).getByRole("link", { name: "Open the watch of WT-40" })).toHaveAttribute("href", "/watches/w9");
+    expect(within(cards[1]!).getByText("0123456")).toHaveAttribute("title", sha);
+    expect(within(page()).queryByRole("heading", { name: "Unfiled" })).toBeNull();
+  });
+
+  describe("the pages", () => {
+    // Page 1 has e1 and e2, page 2 (cursor c1) e3 and e4, page 3 (cursor c2) e5.
+    const pages: Record<string, { ids: string[]; next: string | null }> = {
+      "": { ids: ["e1", "e2"], next: "c1" },
+      c1: { ids: ["e3", "e4"], next: "c2" },
+      c2: { ids: ["e5"], next: null },
+    };
+    const paged = () =>
+      fakeClient({
+        listExtractions: async ({ cursor } = {}) => {
+          const p = pages[cursor ?? ""]!;
+          return { items: p.ids.map((id) => extraction({ id, title: id })), next: p.next };
+        },
+        watches: async () => [watch()],
+      });
+    const titles = async (...want: string[]) =>
+      waitFor(() => expect(within(page()).getAllByRole("article").map((c) => within(c).getByRole("heading").textContent)).toEqual(want));
+    const button = (name: string) => within(page()).queryByRole("button", { name });
+    const lastCursor = (client: ReturnType<typeof paged>) => client.extractions.list.mock.lastCall?.[0]?.cursor;
+
+    it("shows Older only when the page has a next, and Newer only after page 1; Newer goes back to the cursor before", async () => {
+      const user = userEvent.setup();
+      const client = paged();
+      renderApp(client, "/inbox/extractions");
+      await titles("e1", "e2");
+      expect(button("Newer")).toBeNull();
+      await user.click(button("Older")!);
+      await titles("e3", "e4");
+      expect(lastCursor(client)).toBe("c1");
+      expect(button("Newer")).toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 1, name: "Extractions" })).toHaveFocus();
+      await user.click(button("Older")!);
+      await titles("e5");
+      expect(lastCursor(client)).toBe("c2");
+      expect(button("Older")).toBeNull();
+      await user.click(button("Newer")!);
+      await titles("e3", "e4");
+      expect(lastCursor(client)).toBe("c1");
+      await user.click(button("Newer")!);
+      await titles("e1", "e2");
+      expect(lastCursor(client)).toBeUndefined();
+      expect(button("Newer")).toBeNull();
+    });
+
+    it("loads the shown page again at its cursor on a change of the extractions", async () => {
+      const user = userEvent.setup();
+      const client = paged();
+      renderApp(client, "/inbox/extractions");
+      await titles("e1", "e2");
+      await user.click(button("Older")!);
+      await titles("e3", "e4");
+      client.extractions.list.mockClear();
+      await act(async () => changes.change("extractions"));
+      await waitFor(() => expect(client.extractions.list).toHaveBeenCalledWith({ status: ["unfiled", "fixing"], limit: 50, cursor: "c1" }));
+      expect(client.extractions.list).not.toHaveBeenCalledWith(expect.objectContaining({ limit: 50, cursor: undefined }));
+      await titles("e3", "e4");
+    });
+
+    it("goes to page 1 on a change of tab, and the arrow keys move between the tabs", async () => {
+      const user = userEvent.setup();
+      const client = paged();
+      renderApp(client, "/inbox/extractions");
+      await titles("e1", "e2");
+      await user.click(button("Older")!);
+      await titles("e3", "e4");
+      const tab = (name: string) => within(page()).getByRole("tab", { name });
+      expect(within(page()).getByRole("tablist", { name: "Extractions" })).toBeInTheDocument();
+      await user.click(tab("Open"));
+      await user.keyboard("{ArrowRight}");
+      expect(tab("Processed")).toHaveFocus();
+      expect(tab("Processed")).toHaveAttribute("aria-selected", "true");
+      expect(client.extractions.list).toHaveBeenLastCalledWith({ status: ["filed", "dropped", "fixed"], limit: 50, cursor: undefined });
+      await titles("e1", "e2");
+      expect(button("Newer")).toBeNull();
+      await user.keyboard("{ArrowRight}");
+      expect(tab("Open")).toHaveFocus();
+      expect(tab("Open")).toHaveAttribute("aria-selected", "true");
+      await user.keyboard("{ArrowLeft}");
+      expect(tab("Processed")).toHaveAttribute("aria-selected", "true");
+      expect(within(page()).getByRole("tabpanel", { name: "Processed" })).toBeVisible();
+      expect(document.getElementById(tab("Open").getAttribute("aria-controls")!)).not.toBeVisible();
+    });
   });
 
   it("shows Fix here only when the latest run of the open watch has a worktree", async () => {
@@ -50,21 +163,32 @@ describe("extractions page", () => {
     expect(within(second!).queryByRole("button", { name: "Fix here" })).toBeNull();
   });
 
-  it("drops an extraction, and the nav count goes down at once", async () => {
+  it("drops an extraction: the card stays in its place until the next load, and the nav count goes down at once", async () => {
     const user = userEvent.setup();
-    const e = extraction();
+    let list = [extraction(), extraction({ id: "e2", title: "Second" })];
     const client = fakeClient({
-      allExtractions: async () => [e],
+      allExtractions: async () => list,
       watches: async () => [watch()],
-      dropExtraction: async () => ({ ...e, status: "dropped" }),
+      dropExtraction: async () => ({ ...list[0]!, status: "dropped" }),
     });
     renderApp(client, "/inbox/extractions");
     const side = screen.getByRole("navigation", { name: "Main" });
-    expect(await within(side).findByRole("link", { name: /^Extractions\s*1\s*open$/ })).toBeInTheDocument();
-    await user.click(await within(page()).findByRole("button", { name: "Drop" }));
+    expect(await within(side).findByRole("link", { name: /^Extractions\s*2\s*open$/ })).toBeInTheDocument();
+    // The nav count reads all the unfiled extractions, with no limit.
+    expect(client.extractions.list).toHaveBeenCalledWith({ status: ["unfiled"] });
+    const [first] = await within(page()).findAllByRole("article");
+    await user.click(within(first!).getByRole("button", { name: "Drop" }));
     expect(client.extractions.drop).toHaveBeenCalledWith("e1");
-    expect(await within(page()).findByText("dropped")).toBeInTheDocument();
-    expect(within(side).getByRole("link", { name: "Extractions" })).toBeInTheDocument();
+    expect(await within(first!).findByText("dropped")).toBeInTheDocument();
+    expect(within(page()).getAllByRole("article").map((c) => within(c).getByRole("heading").textContent)).toEqual([
+      "Retry the Linear sync",
+      "Second",
+    ]);
+    expect(within(side).getByRole("link", { name: /^Extractions\s*1\s*open$/ })).toBeInTheDocument();
+    list = [{ ...list[0]!, status: "dropped" }, list[1]!];
+    await act(async () => changes.change("extractions"));
+    await waitFor(() => expect(within(page()).getAllByRole("article")).toHaveLength(1));
+    expect(within(page()).getByRole("heading", { name: "Second" })).toBeInTheDocument();
   });
 
   it("loads the page and the nav count again on a change of the extractions", async () => {
@@ -79,9 +203,12 @@ describe("extractions page", () => {
     expect(await within(page()).findByRole("heading", { name: "Second" })).toBeInTheDocument();
   });
 
-  it("shows the empty state", async () => {
+  it("shows the empty state of each tab", async () => {
+    const user = userEvent.setup();
     renderApp(fakeClient(), "/inbox/extractions");
-    expect(await within(page()).findByText("No extractions yet.")).toBeInTheDocument();
+    expect(await within(page()).findByText("No open extractions.")).toBeInTheDocument();
+    await user.click(within(page()).getByRole("tab", { name: "Processed" }));
+    expect(await within(page()).findByText("No processed extractions.")).toBeInTheDocument();
   });
 
   describe("the Jev hint", () => {
