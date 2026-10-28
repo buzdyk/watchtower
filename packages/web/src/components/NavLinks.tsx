@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useCallback, useEffect, useId, useRef } from "react";
 import { NavLink, useMatch } from "react-router";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
@@ -15,6 +15,20 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   // Routing shows only when it needs the user: open sightings or a failed load. On its page it stays, also at 0.
   const onRouting = useMatch("/inbox/routing") !== null;
   const showRouting = (sightings.data?.length ?? 0) > 0 || sightings.error !== undefined || onRouting;
+  const routingLink = useRef<HTMLAnchorElement | null>(null);
+  const routingHadFocus = useRef(false);
+  const questionsLink = useRef<HTMLAnchorElement>(null);
+  // React lets go of the ref before it takes the link out of the page, so the focus is still on the link here.
+  const holdRouting = useCallback((link: HTMLAnchorElement | null) => {
+    if (link === null && routingLink.current?.contains(document.activeElement)) routingHadFocus.current = true;
+    routingLink.current = link;
+  }, []);
+  // When Routing goes while it has the focus, the focus goes to Questions in this nav, not to the body of the page.
+  useEffect(() => {
+    if (showRouting || !routingHadFocus.current) return;
+    routingHadFocus.current = false;
+    questionsLink.current?.focus();
+  }, [showRouting]);
   // The side menu and the mobile menu both have the nav, so the id of the title is unique to each.
   const id = useId();
   return (
@@ -31,7 +45,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
         <ul className="nav-links nav-sub" aria-labelledby={`${id}-inbox`}>
           {showRouting && (
             <li>
-              <NavLink to="/inbox/routing" onClick={onNavigate}>
+              <NavLink ref={holdRouting} to="/inbox/routing" onClick={onNavigate}>
                 Routing
                 <Count value={sightings.data?.length ?? 0} />
                 {/* A failed load shows the mark, also next to the count of the last load. */}
@@ -40,7 +54,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             </li>
           )}
           <li>
-            <NavLink to="/inbox/questions" onClick={onNavigate}>
+            <NavLink ref={questionsLink} to="/inbox/questions" onClick={onNavigate}>
               Questions
               <Count value={questions.data?.length ?? 0} />
               {questions.error && <FailedMark />}

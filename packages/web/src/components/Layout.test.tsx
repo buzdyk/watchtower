@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { extraction, question, run, sighting } from "../test/fixtures.ts";
-import { fakeClient, renderApp, reload } from "../test/render.tsx";
+import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -214,6 +214,32 @@ describe("layout", () => {
       await user.click(within(side).getByRole("link", { name: "Questions" }));
       expect(await screen.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
       expect(routing(side)).toBeNull();
+    });
+
+    it("moves the focus to Questions when it goes while it has the focus", async () => {
+      let open = [sighting()];
+      renderApp(fakeClient({ sightings: async () => open }), "/inbox/questions");
+      const side = screen.getByRole("navigation", { name: "Main" });
+      const link = await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ });
+      act(() => link.focus());
+      expect(link).toHaveFocus();
+      open = [];
+      await act(async () => changes.change("sightings"));
+      await waitFor(() => expect(routing(side)).toBeNull());
+      expect(within(side).getByRole("link", { name: "Questions" })).toHaveFocus();
+    });
+
+    it("leaves the focus where it is when it goes while it does not have the focus", async () => {
+      let open = [sighting()];
+      renderApp(fakeClient({ sightings: async () => open }), "/inbox/questions");
+      const side = screen.getByRole("navigation", { name: "Main" });
+      await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ });
+      const events = within(side).getByRole("link", { name: "Events" });
+      act(() => events.focus());
+      open = [];
+      await act(async () => changes.change("sightings"));
+      await waitFor(() => expect(routing(side)).toBeNull());
+      expect(events).toHaveFocus();
     });
 
     it("keeps the page when the user opens it with no open sightings", async () => {
