@@ -2985,7 +2985,11 @@ describe("the watch page of a chat", () => {
 
   it("shows the kind Chat with an issue, and no button that starts another kind of run", async () => {
     renderApp(fakeClient({ getWatch: async () => chatWatch("WT-12", run({ kind: "chat", status: "done" })) }), "/watches/w1");
-    expect(await screen.findByText("Chat")).toBeInTheDocument();
+    // In the issue header: the Chat tab also has the text.
+    await waitFor(() => {
+      const header = screen.getByRole("heading", { level: 1 }).closest("header")!;
+      expect(within(header).getByText("Chat")).toBeInTheDocument();
+    });
     expect(screen.getByRole("button", { name: "Mark done" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Hand off/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument();
