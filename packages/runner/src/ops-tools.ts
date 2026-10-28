@@ -25,10 +25,10 @@ export const HEALTH_POLL_MS = 5_000;
 // The longest wait for an answer of the api in op_health. A read that does not answer is a fact, not an error.
 const PROBE_TIMEOUT_MS = 5_000;
 
-// The start of the message that the supervisor posts before it runs the command. A later turn of the run finds it,
-// so the command runs at most once in a run, also after a restart of the supervisor.
-export const EXECUTE_NOTE = "The supervisor runs";
-export const executeNote = (action: OpsAction) => `${EXECUTE_NOTE} \`${commandText(action)}\`.`;
+// The message that the supervisor posts before it runs the command. A later turn of the run finds it, so the
+// command runs at most once in a run, also after a restart of the supervisor. Only the whole text counts: a text
+// of the agent can start with the same words.
+export const executeNote = (action: OpsAction) => `The supervisor runs \`${commandText(action)}\`.`;
 
 export type OpsFinish = { status: "done" | "failed"; summary: string; followUp: OpsAction | null };
 
@@ -117,7 +117,7 @@ export function createOpsTools({
 
   // True when a turn of this run posted the note of the command.
   const ranBefore = async () =>
-    (await client.watches.messages(r.watchId)).some((m) => m.runId === r.id && m.text.startsWith(EXECUTE_NOTE));
+    (await client.watches.messages(r.watchId)).some((m) => m.runId === r.id && m.text === executeNote(action));
 
   const check = tool(
     OP_CHECK,

@@ -264,6 +264,13 @@ describe("op_execute once", () => {
     expect(res.error).toBe(true);
     expect(exec.lines().filter((l) => l === "make up")).toHaveLength(1);
   });
+
+  it("runs when a text of the agent starts with the words of the note", async () => {
+    const { call, fake, exec } = await opsSetup("up");
+    fake.watches.messages.mockResolvedValue([message({ author: "agent", runId: "ops1", text: "The supervisor runs `make up` after the check." })]);
+    expect((await call(OP_EXECUTE)).error).toBe(false);
+    expect(exec.lines().filter((l) => l === "make up")).toHaveLength(1);
+  });
 });
 
 describe("op_health", () => {
