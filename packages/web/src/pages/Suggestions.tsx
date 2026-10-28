@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { ApiRequestError, isClosed, type Issue, type StartKind, type Suggestion, type SuggestionItem, type Watch } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
@@ -53,6 +53,7 @@ export function SuggestionList({ suggestion, watchId, facts, onStarted, onLink }
               item={item}
               issue={facts?.issues.get(item.issue) ?? null}
               openWatch={facts?.openWatches.get(item.issue) ?? null}
+              facts={facts}
               chatWatchId={watchId}
               onStarted={onStarted}
               onLink={onLink}
@@ -69,6 +70,8 @@ type CardProps = {
   // Null when the store has no row for the key.
   issue: Issue | null;
   openWatch: Watch | null;
+  // Each load of the facts gives a new object.
+  facts: PickFacts | null;
   // The watch of the chat. A card of its own issue tells so and gets no link to the page that shows it.
   chatWatchId: string;
   onStarted: (watch: Watch) => void;
@@ -81,10 +84,12 @@ type CardProps = {
 // watch, the user confirms the issue that the agent suggests: the issue links to the watch of the chat.
 // A closed issue gets no Link this watch. The link of a started watch gets the focus. After a failure, the
 // button of the failed action gets the focus back when it is enabled again, but only when no other element
-// has the focus. A 409 on a start means that a watch of the issue exists. When a load finds that watch after
-// the 409, its link gets the focus, but only when no other element has the focus. A watch that the card
-// showed when the 409 came does not move the focus. The next start or link, or the watch, clears the wait.
-function SuggestionCard({ item, issue, openWatch: watch, chatWatchId, onStarted, onLink }: CardProps) {
+// has the focus. A 409 on Start dev (or a start of scoping) or on Link this watch means that another watch of
+// the issue is not done. When a load finds that watch after the 409, its link gets the focus, but only when no
+// other element has the focus. A watch that the card showed when the 409 came does not move the focus. The next
+// start or link, or the watch, clears the wait. A load of the facts without a watch of the issue also clears it:
+// that watch is done, so a much later watch of the issue does not take the focus.
+function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onStarted, onLink }: CardProps) {
   const client = useClient();
   const link = useRef<HTMLAnchorElement>(null);
   const startButton = useRef<HTMLButtonElement>(null);
@@ -105,9 +110,14 @@ function SuggestionCard({ item, issue, openWatch: watch, chatWatchId, onStarted,
     link.current?.focus();
     setFocusLink(false);
   }, [focusLink, watch]);
-  useEffect(() => {
+  // A layout effect: a 409 that lands after the commit of a load, before the passive effects, reads the new watch.
+  useLayoutEffect(() => {
     watchNow.current = watch;
   }, [watch]);
+  // A layout effect too, so the clear does not drop a wait of a 409 that lands after the commit of the load.
+  useLayoutEffect(() => {
+    if (!watchNow.current) setFocusLinkAfter409(false);
+  }, [facts]);
   // The removed buttons leave the focus on the page. A watch of the chat has no link, so the focus does not move.
   useEffect(() => {
     if (!focusLinkAfter409 || !watch) return;
@@ -154,6 +164,7 @@ function SuggestionCard({ item, issue, openWatch: watch, chatWatchId, onStarted,
     } catch (err) {
       setLinkError(err instanceof Error ? err.message : String(err));
       setRefocus("link");
+      if (err instanceof ApiRequestError && err.status === 409 && !watchNow.current) setFocusLinkAfter409(true);
     } finally {
       setLinking(false);
     }
