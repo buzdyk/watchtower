@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, inArray, isNull, ne } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
@@ -55,14 +55,14 @@ export async function isChat(store: Store, watchId: string): Promise<boolean> {
   return Boolean(row);
 }
 
-// Throws 409 when a chat other than the watch is not done: one chat at a time is open (ADR 0011).
-async function requireNoOpenChat(store: Store, exceptId?: string) {
+// Throws 409 when a chat is not done: one chat at a time is open (ADR 0011).
+async function requireNoOpenChat(store: Store) {
   const open = await first(
     store
       .selectDistinct({ id: watches.id })
       .from(watches)
       .innerJoin(runs, eq(runs.watchId, watches.id))
-      .where(and(isNull(watches.doneAt), eq(runs.kind, "chat"), exceptId ? ne(watches.id, exceptId) : undefined))
+      .where(and(isNull(watches.doneAt), eq(runs.kind, "chat")))
       .limit(1),
   );
   if (open) throw conflict(`chat ${open.id} is not done: mark it done first`);
@@ -138,7 +138,7 @@ async function markDone(store: Store, id: string): Promise<Watch> {
 async function reopen(store: Store, id: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (!watch.doneAt) return watch;
-  if (await isChat(store, watch.id)) await requireNoOpenChat(store, watch.id);
+  if (await isChat(store, watch.id)) await requireNoOpenChat(store);
   const [row] = await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id)).returning(fields(watches));
   return row!;
 }

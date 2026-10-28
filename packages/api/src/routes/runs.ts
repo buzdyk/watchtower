@@ -124,8 +124,7 @@ export async function requireChatFits(store: Store, watch: Watch, kind: StartKin
   }
 }
 
-// Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run. A chat takes
-// only chat runs, and a chat run goes only in a chat, or as the first run of a watch without an issue.
+// Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run.
 export async function insertRun(
   store: Store,
   watch: Watch,
