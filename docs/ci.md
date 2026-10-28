@@ -46,3 +46,45 @@ that is in the queue: do the fallback, then cancel the run and re-run it.
 
 If the job is slower on RunsOn than on `ubuntu-latest`, change `2cpu-linux-x64` to
 `4cpu-linux-x64` in the workflow and in `test/ci.sh`.
+
+## Set up the self-hosted runner
+
+The self-hosted runner is a GitHub Actions runner in a Linux VM on the Mac mini (WT-523). The VM
+is the Colima profile `ci`. It has 4 vCPU, 8 GB of memory and 100 GB of disk. The runner is a
+systemd service in the VM, with the labels `self-hosted`, `linux`, `arm64`.
+
+Two scripts do the setup. Run them on the Mac mini, not in the devcontainer. They need
+`colima` (`brew install colima`).
+
+1. Get a registration token. Open Settings > Actions > Runners > New self-hosted runner, and
+   select Linux and ARM64. The token is in the `config.sh` command. It is valid for one hour.
+2. Run `scripts/ci-runner/setup <registration-token>`.
+3. Check: the runner is Idle on Settings > Actions > Runners.
+
+The script does each step only when its result is not there. Each line of its output starts with
+`ok` (no change) or `do` (a change). A second run changes nothing. A registered runner needs no
+token: `scripts/ci-runner/setup` with no argument makes sure that the service runs. When the VM
+is lost, run the script again with a new token. The resources are variables at the start of
+the script.
+
+To remove the runner, get a removal token: on Settings > Actions > Runners, open the runner and
+select Remove. Run `scripts/ci-runner/remove <removal-token>`. It stops the service, removes the
+registration and the LaunchAgent, and deletes the profile `ci`.
+
+### The manual steps
+
+The script does these steps. Use them as a reference, or when the script fails.
+
+1. Start the profile: `colima start --profile ci --arch aarch64 --cpu 4 --memory 8 --disk 100`.
+2. Write `~/Library/LaunchAgents/com.buzdyk.watchtower.colima-ci.plist`. It runs
+   `colima start --profile ci` at login (`RunAtLoad`). Its `PATH` has the dir of `colima`.
+   Load it: `launchctl bootstrap gui/$(id -u) <plist>`.
+3. In the VM (`colima ssh --profile ci`), download the runner for `linux-arm64` to
+   `/opt/actions-runner`. Check its SHA-256 with the value on the release page. Run
+   `sudo ./bin/installdependencies.sh`.
+4. Register the runner: `./config.sh --unattended --url https://github.com/buzdyk/watchtower
+   --token <token> --labels self-hosted,linux,arm64 --name <name>`.
+5. Add the VM user to the group `docker`: `sudo usermod -aG docker $USER`.
+6. Install and start the service: `sudo ./svc.sh install $USER`, then `sudo ./svc.sh start`.
+7. Install a weekly systemd timer that runs `docker system prune -af --filter until=168h`. The
+   script writes `/etc/systemd/system/docker-prune.service` and `docker-prune.timer`.
