@@ -12,10 +12,10 @@ unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE
 tmp=$(mktemp -d)
 mkdir -p "$tmp/docker/ps" "$tmp/docker/created" && : > "$tmp/docker/networks"
 fails=0
-port=$((20000 + RANDOM % 20000))
 
 # The fake API returns three running runs: one without an issue, and one without a kind. It also
-# returns a done run, as an api without the status filter does.
+# returns a done run, as an api without the status filter does. It listens on port 0: the kernel
+# gives a free port, and the fake API writes it to $tmp/api.port. A rename makes the write atomic.
 node -e '
 require("http").createServer((req, res) => {
   res.setHeader("content-type", "application/json");
@@ -27,7 +27,11 @@ require("http").createServer((req, res) => {
         { id: "r-4", issue: "WT-4", kind: "scoping", status: "done" },
       ])
     : "[]");
-}).listen(process.argv[1]);' "$port" &
+}).listen(0, function () {
+  const fs = require("fs");
+  fs.writeFileSync(process.argv[1] + ".tmp", String(this.address().port));
+  fs.renameSync(process.argv[1] + ".tmp", process.argv[1]);
+});' "$tmp/api.port" &
 api=$!
 
 cleanup() {
@@ -60,7 +64,14 @@ stubs() { pgrep -f "^sh test/stub-runner.sh $tmp( |$)" | wc -l; }
 # Waits up to 3 s for a line in the runner log.
 logged() { for _ in $(seq 30); do grep -q "$1" "$tmp/runner.log" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
 session_count() { pgrep -s "$1" | wc -l; }
-sleep 0.5
+
+# Waits up to 3 s for the port of the fake API. Without it, each check below fails: stop here.
+for _ in $(seq 30); do [ -s "$tmp/api.port" ] && break; sleep 0.1; done
+port=$(cat "$tmp/api.port" 2>/dev/null)
+if [[ ! $port =~ ^[0-9]+$ ]]; then echo "the fake API did not write its port to $tmp/api.port in 3 s"; exit 1; fi
+out=$(node -e 'fetch(process.argv[1]).then((r) => r.json()).then((runs) => console.log(runs.map((r) => r.id).join(" ")))' \
+  "http://localhost:$port/runs?status=running" 2>&1)
+check "the fake API answers /runs?status=running on the port that the test read" '[ "$out" = "r-1 r-2 r-3 r-4" ]'
 
 out=$(m runner)
 first=$(cat "$tmp/runner.pid")

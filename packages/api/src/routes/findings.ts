@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, notExists } from "drizzle-orm";
 import { Hono } from "hono";
 import { CreateFindingAnswer, type Finding, type FindingAnswer } from "@watchtower/contract";
-import { type Db, first, type Store } from "../db/index.ts";
+import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, findingAnswers, findings, reviews, type Row as StoredRow } from "../db/schema.ts";
 import { notFound, now, readBody } from "../http.ts";
 import { requireRun } from "./runs.ts";
@@ -15,7 +15,7 @@ export function toFinding(row: Row, answers: FindingAnswer[]): Finding {
 }
 
 // Findings of the given reviews with their answers, oldest first.
-export async function loadFindings(store: Store, reviewIds: string[]): Promise<Finding[]> {
+export async function loadFindings(store: Reader, reviewIds: string[]): Promise<Finding[]> {
   if (reviewIds.length === 0) return [];
   const rows = await store
     .select(fields(findings))
@@ -26,7 +26,7 @@ export async function loadFindings(store: Store, reviewIds: string[]): Promise<F
   return rows.map((r) => toFinding(r, answers.filter((a) => a.findingId === r.id)));
 }
 
-async function loadAnswers(store: Store, findingIds: string[]): Promise<FindingAnswer[]> {
+async function loadAnswers(store: Reader, findingIds: string[]): Promise<FindingAnswer[]> {
   if (findingIds.length === 0) return [];
   return store
     .select(fields(findingAnswers))
@@ -35,18 +35,18 @@ async function loadAnswers(store: Store, findingIds: string[]): Promise<FindingA
     .orderBy(asc(findingAnswers.createdAt), asc(findingAnswers.seq));
 }
 
-async function requireFinding(store: Store, id: string): Promise<Finding> {
+async function requireFinding(store: Reader, id: string): Promise<Finding> {
   const row = await first(store.select(fields(findings)).from(findings).where(eq(findings.id, id)).limit(1));
   if (!row) throw notFound("finding");
   return toFinding(row, await loadAnswers(store, [id]));
 }
 
-export function findingRoutes(db: Db) {
+export function findingRoutes(db: Api) {
   return new Hono()
     .get("/:id", async (c) => c.json(await requireFinding(db, c.req.param("id"))))
     .post("/:id/answers", async (c) => {
       const input = await readBody(c, CreateFindingAnswer);
-      const finding = await db.transaction(async (tx) => {
+      const finding = await db.write(async (tx) => {
         const before = await requireFinding(tx, c.req.param("id"));
         await requireRun(tx, input.authorRunId);
         await tx.insert(findingAnswers).values({ id: randomUUID(), findingId: before.id, ...input, createdAt: now() });

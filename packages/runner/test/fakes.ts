@@ -480,8 +480,9 @@ export function fakeQuery(script: Script) {
   return { query, toolset, calls };
 }
 
-export function init(sdkSessionId: string): SDKMessage {
-  return { type: "system", subtype: "init", session_id: sdkSessionId } as SDKMessage;
+// mcpServers: the MCP servers of the session and their status, as Claude Code gives them.
+export function init(sdkSessionId: string, mcpServers: { name: string; status: string }[] = []): SDKMessage {
+  return { type: "system", subtype: "init", session_id: sdkSessionId, mcp_servers: mcpServers } as SDKMessage;
 }
 
 // A message of the main agent, or of the subagent that the Agent call `parent` started.

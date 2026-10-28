@@ -130,7 +130,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("POST", `/findings/${id(findingId)}/answers`, s.Finding, input),
     },
     watches: {
-      // Starts the watch and its first run.
+      // Starts the watch and its first run. 409 when the issue has a watch that is not done or an active run.
       create: (input: s.CreateWatch, options?: RequestOptions) =>
         call("POST", "/watches", s.StartedWatch, input, options),
       // Newest first.
@@ -139,7 +139,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The user ends the watch. 409 while a run of the watch is queued, running, waiting or interrupted, a
       // question of one of its runs is open, a message waits for the agent, or an extraction is unfiled.
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
-      // The user opens a done watch again. An open watch stays as it is.
+      // The user opens a done watch again. An open watch stays as it is. 409 when another watch on the issue
+      // is not done.
       reopen: (watchId: string) => call("POST", `/watches/${id(watchId)}/reopen`, s.Watch),
       // Links the Linear issue to a watch that started without one. Its runs take the issue. 404 when the
       // issue store has no row for the key. 409 when the watch is done or has another issue, or when the

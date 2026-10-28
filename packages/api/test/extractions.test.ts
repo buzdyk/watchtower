@@ -1,5 +1,5 @@
-import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { eq, sql } from "drizzle-orm";
+import { describe, expect, it, vi } from "vitest";
 import type { Client } from "@watchtower/contract";
 import { extractions, watches } from "../src/db/schema.ts";
 import { fixHereMessage } from "../src/routes/extractions.ts";
@@ -447,6 +447,61 @@ describe("scope and dev", () => {
     const blocker = await client.watches.create({ issue: "WT-200" });
     expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", issue: "WT-200", startedWatchId: null });
     expect((await startedOn(client)).watches).toEqual([expect.objectContaining({ id: blocker.watch.id })]);
+  });
+
+  // The run of the other watch ended, but the watch is not done: a second watch on the issue cannot start.
+  it("links the issue and starts no watch when the issue has a watch that is not done", async () => {
+    const { client, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    await client.extractions.file(e.id, { then: "scope" });
+    const other = await client.watches.create({ issue: "WT-200" });
+    await client.runs.update(other.run.id, { status: "done" });
+    expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", issue: "WT-200", startedWatchId: null });
+    const open = (await client.watches.list({ issue: "WT-200" })).filter((w) => !w.doneAt);
+    expect(open).toEqual([expect.objectContaining({ id: other.watch.id })]);
+  });
+
+  // A trigger inserts a rival active run when the link inserts its run, after the check for an active run.
+  // The rival is in a watch with no issue. The default rival has the issue of the run and breaks only
+  // runs_active_issue_unique. A rival with id "NEW.id" and issue "NULL" breaks only runs_pkey.
+  async function race({ id = "'rival'", issue = "NEW.issue" } = {}) {
+    const t = await running();
+    await t.db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w2', NULL, '2026-01-01T00:00:00.000Z')`);
+    await t.db.execute(
+      sql.raw(`CREATE FUNCTION rival() RETURNS trigger AS $$ BEGIN
+        INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at)
+          VALUES (${id}, 'w2', ${issue}, NEW.kind, 'rival', 'queued', NEW.created_at, NEW.updated_at);
+        RETURN NEW;
+      END $$ LANGUAGE plpgsql`),
+    );
+    await t.db.execute(sql`CREATE TRIGGER rival BEFORE INSERT ON runs FOR EACH ROW WHEN (NEW.issue = 'WT-200' AND NEW.prompt = '') EXECUTE FUNCTION rival()`);
+    return t;
+  }
+
+  it("links the issue with no watch when a rival active run of the issue comes after the check", async () => {
+    const { client, db, run } = await race();
+    await client.issues.upsert([issueInput({ key: "WT-200" })]);
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    await client.extractions.file(e.id, { then: "scope" });
+    expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", issue: "WT-200", startedWatchId: null });
+    // The savepoint rolls back the watch, the run and the rival. The link dismissed the sighting.
+    expect(await startedOn(client)).toEqual({ watches: [], runs: [] });
+    expect((await db.select({ id: watches.id }).from(watches)).map((w) => w.id).sort()).toEqual([run.watchId, "w2"].sort());
+    expect(await client.sightings.list()).toEqual([expect.objectContaining({ issue: "WT-200", status: "dismissed", watchId: null })]);
+  });
+
+  it("rolls back the link on any other error of the start", async () => {
+    const { call, client, run } = await race({ id: "NEW.id", issue: "NULL" });
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    await client.extractions.file(e.id, { then: "scope" });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await call("POST", `/extractions/${e.id}/link`, { issue: "WT-200" })).toEqual({ status: 500, body: { error: "internal error" } });
+    } finally {
+      error.mockRestore();
+    }
+    expect(await client.watches.extractions(run.watchId)).toEqual([expect.objectContaining({ status: "unfiled", issue: null, filing: true })]);
+    expect(await startedOn(client)).toEqual({ watches: [], runs: [] });
   });
 
   it("returns 409 for File, Scope and Dev when the watch is done", async () => {

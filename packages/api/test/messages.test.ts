@@ -147,7 +147,7 @@ describe("watch messages", () => {
     await client.runs.update(earlier!.id, { sdkSessionId: "sdk-1" });
     const before = await client.watches.addMessage(watch.id, { text: "First." });
     await client.runs.update(earlier!.id, { status: "done" });
-    const next = await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on." });
+    const next = await client.runs.create({ watchId: watch.id, kind: "chat", prompt: "Go on." });
 
     const run = await client.runs.claim();
     expect(run?.id).toBe(next.id);
@@ -171,7 +171,7 @@ describe("watch messages", () => {
     await client.runs.update(run.id, { status: "failed", error: "no worktree" });
     expect(await client.wakeups.pending()).toEqual([]);
 
-    const next = await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Again." });
+    const next = await client.runs.create({ watchId: watch.id, kind: "chat", prompt: "Again." });
     await start(client, next.id);
     await client.runs.update(next.id, { sdkSessionId: "sdk-1" });
     expect(await client.wakeups.pending()).toEqual([
@@ -280,7 +280,7 @@ describe("watch messages", () => {
     const { client } = await setup();
     const { watch, run } = await client.watches.create({ prompt: "Look into the logs", issue: null });
     await client.runs.update(run.id, { status: "failed", error: "boom" });
-    await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Again." });
+    await client.runs.create({ watchId: watch.id, kind: "chat", prompt: "Again." });
     await client.watches.addMessage(watch.id, { text: "And the API." });
     await client.runs.update(run.id, { sdkSessionId: "sdk-1" });
     expect(await client.wakeups.pending()).toEqual([]);

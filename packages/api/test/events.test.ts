@@ -55,8 +55,9 @@ const ready = { event: "ready", data: "{}" };
 const change = (topic: string) => ({ event: "change", data: JSON.stringify({ topic }) });
 
 const at = "2026-01-01T00:00:00.000Z";
-const addWatch = (db: Pick<Db, "execute">, id: string) =>
-  db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES (${id}, 'WT-1', ${at})`);
+// An issue has one open watch at most (WT-419), so a second watch takes another issue.
+const addWatch = (db: Pick<Db, "execute">, id: string, issue = "WT-1") =>
+  db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES (${id}, ${issue}, ${at})`);
 // A change of another table: the events before it are all the events of the changes before it.
 const mark = (db: Db) =>
   db.execute(
@@ -97,8 +98,8 @@ describe("GET /events", () => {
     expect(await stream.next()).toEqual([ready]);
     await db.transaction(async (tx) => {
       await addWatch(tx, "w1");
-      await addWatch(tx, "w2");
-      await tx.execute(sql`UPDATE watches SET issue = 'WT-2'`);
+      await addWatch(tx, "w2", "WT-2");
+      await tx.execute(sql`UPDATE watches SET done_at = ${at}`);
       await tx.execute(sql`DELETE FROM watches WHERE id = 'w1'`);
       await addReport(tx);
       await tx.execute(sql`UPDATE checkout_report SET behind = 2`);
@@ -270,6 +271,129 @@ describe("GET /events", () => {
     const { app } = await setup({ token: "" });
     const stream = await connect(app, null);
     expect(await stream.next()).toEqual([ready]);
+  });
+});
+
+// The runner sets the blockers on each Linear sync. A set with no change must send no change, or the web app
+// loads its views again on each sync.
+describe("PUT /issues/blockers on GET /events", () => {
+  const open = { key: "WT-2", status: "In Progress", closedAt: null };
+  const done = { key: "NS-9", status: "Done", closedAt: "2026-10-02T00:00:00.000Z" };
+  const other = { key: "OPS-3", status: "Todo", closedAt: null };
+
+  // The topics of the changes after the set, up to the mark.
+  async function topicsOf(app: Awaited<ReturnType<typeof setup>>["app"], db: Db, set: () => Promise<unknown>) {
+    const stream = await connect(app);
+    expect(await stream.next()).toEqual([ready]);
+    await set();
+    await mark(db);
+    const topics: string[] = [];
+    while (topics.at(-1) !== "issue_sync") topics.push(...(await stream.next()).map((f) => JSON.parse((f as { data: string }).data).topic));
+    await stream.cancel();
+    return topics;
+  }
+
+  it("sends no change for a second set of the same blockers", async () => {
+    const { app, db, client } = await setup();
+    const input = [
+      { issue: "WT-1", blocker: open },
+      { issue: "WT-1", blocker: done },
+    ];
+    expect(await topicsOf(app, db, () => client.issues.setBlockers(input))).toEqual(["issue_blockers", "issue_sync"]);
+    let stored: unknown;
+    expect(await topicsOf(app, db, async () => (stored = await client.issues.setBlockers(input)))).toEqual(["issue_sync"]);
+    expect(stored).toEqual([
+      { issue: "WT-1", blocker: done },
+      { issue: "WT-1", blocker: open },
+    ]);
+  });
+
+  it("sends no change for a set with a closedAt in another form of the same time", async () => {
+    const { app, db, client } = await setup();
+    await client.issues.setBlockers([{ issue: "WT-1", blocker: done }]);
+    const same = { ...done, closedAt: "2026-10-02T00:00:00Z" };
+    expect(await topicsOf(app, db, () => client.issues.setBlockers([{ issue: "WT-1", blocker: same }]))).toEqual(["issue_sync"]);
+  });
+
+  it("sends no change for an empty set on an empty store", async () => {
+    const { app, db, client } = await setup();
+    let stored: unknown;
+    expect(await topicsOf(app, db, async () => (stored = await client.issues.setBlockers([])))).toEqual(["issue_sync"]);
+    expect(stored).toEqual([]);
+  });
+
+  it("inserts a relation that is not stored, and sends a change", async () => {
+    const { app, db, client } = await setup();
+    await client.issues.setBlockers([{ issue: "WT-1", blocker: open }]);
+    let stored: unknown;
+    const set = async () => (stored = await client.issues.setBlockers([{ issue: "WT-1", blocker: open }, { issue: "WT-1", blocker: other }]));
+    expect(await topicsOf(app, db, set)).toEqual(["issue_blockers", "issue_sync"]);
+    expect(stored).toEqual([
+      { issue: "WT-1", blocker: other },
+      { issue: "WT-1", blocker: open },
+    ]);
+  });
+
+  it("deletes a stored relation that is not in the input, and sends a change", async () => {
+    const { app, db, client } = await setup();
+    await client.issues.setBlockers([{ issue: "WT-1", blocker: open }, { issue: "WT-3", blocker: other }]);
+    let stored: unknown;
+    const set = async () => (stored = await client.issues.setBlockers([{ issue: "WT-1", blocker: open }]));
+    expect(await topicsOf(app, db, set)).toEqual(["issue_blockers", "issue_sync"]);
+    expect(stored).toEqual([{ issue: "WT-1", blocker: open }]);
+    expect(await topicsOf(app, db, async () => (stored = await client.issues.setBlockers([])))).toEqual(["issue_blockers", "issue_sync"]);
+    expect(stored).toEqual([]);
+  });
+
+  it("updates a stored relation with another status or closedAt, and sends a change", async () => {
+    const { app, db, client } = await setup();
+    await client.issues.setBlockers([{ issue: "WT-1", blocker: open }, { issue: "WT-1", blocker: done }]);
+    let stored: unknown;
+    const closed = { ...open, status: "Done", closedAt: "2026-10-05T00:00:00.000Z" };
+    const set = async (blockers: (typeof open | typeof done)[]) =>
+      (stored = await client.issues.setBlockers(blockers.map((blocker) => ({ issue: "WT-1", blocker }))));
+    expect(await topicsOf(app, db, () => set([closed, done]))).toEqual(["issue_blockers", "issue_sync"]);
+    expect(stored).toEqual([
+      { issue: "WT-1", blocker: done },
+      { issue: "WT-1", blocker: closed },
+    ]);
+    // Only the closedAt changes.
+    const later = { ...closed, closedAt: "2026-10-06T00:00:00.000Z" };
+    expect(await topicsOf(app, db, () => set([later, done]))).toEqual(["issue_blockers", "issue_sync"]);
+    // Only the status changes, and the closedAt goes to null.
+    expect(await topicsOf(app, db, () => set([open, done]))).toEqual(["issue_blockers", "issue_sync"]);
+    expect(stored).toEqual([
+      { issue: "WT-1", blocker: done },
+      { issue: "WT-1", blocker: open },
+    ]);
+  });
+
+  it("stores a relation that comes twice once, with the first value, and sends a change as for one relation", async () => {
+    const { app, db, client } = await setup();
+    const twice = [
+      { issue: "WT-1", blocker: open },
+      { issue: "WT-1", blocker: { ...open, status: "Done" } },
+    ];
+    let stored: unknown;
+    expect(await topicsOf(app, db, async () => (stored = await client.issues.setBlockers(twice)))).toEqual(["issue_blockers", "issue_sync"]);
+    expect(stored).toEqual([{ issue: "WT-1", blocker: open }]);
+    // The second value is not a change of the stored row.
+    expect(await topicsOf(app, db, async () => (stored = await client.issues.setBlockers(twice)))).toEqual(["issue_sync"]);
+    expect(stored).toEqual([{ issue: "WT-1", blocker: open }]);
+  });
+
+  it("inserts, deletes and updates in one set, and sends one change", async () => {
+    const { app, db, client } = await setup();
+    await client.issues.setBlockers([{ issue: "WT-1", blocker: open }, { issue: "WT-1", blocker: done }]);
+    const reopened = { ...done, status: "Todo", closedAt: null };
+    let stored: unknown;
+    const set = async () =>
+      (stored = await client.issues.setBlockers([{ issue: "WT-1", blocker: reopened }, { issue: "WT-1", blocker: other }]));
+    expect(await topicsOf(app, db, set)).toEqual(["issue_blockers", "issue_sync"]);
+    expect(stored).toEqual([
+      { issue: "WT-1", blocker: reopened },
+      { issue: "WT-1", blocker: other },
+    ]);
   });
 });
 

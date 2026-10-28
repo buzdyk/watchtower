@@ -1,5 +1,5 @@
 {
-  "id": "ee8f58d9-5c18-4f99-b501-d1cd4d986d1c",
+  "id": "2a1b8219-64cb-4154-9e39-9e8fdcab046b",
   "prevId": "8d4b595c-1b08-443a-b964-66319022e2da",
   "version": "7",
   "dialect": "postgresql",
@@ -1616,25 +1616,7 @@
           "name": "reported_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": false
-        },
-        "lease_runner": {
-          "name": "lease_runner",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "lease_pid": {
-          "name": "lease_pid",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "lease_expires_at": {
-          "name": "lease_expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
+          "notNull": true
         }
       },
       "indexes": {},
@@ -2381,6 +2363,22 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "watches_open_issue_unique": {
+          "name": "watches_open_issue_unique",
+          "columns": [
+            {
+              "expression": "issue",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"watches\".\"done_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}

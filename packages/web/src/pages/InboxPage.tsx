@@ -22,7 +22,7 @@ type Event = {
   text: string;
   // Open questions need the user. They go first.
   open: boolean;
-  // The watch of the run. The chat of the run is on the watch page.
+  // The watch of the run. Its messages are on the watch page.
   watchId: string | null;
   prUrl: string | null;
 };
@@ -149,12 +149,13 @@ function LastSync() {
   );
 }
 
-// An open question with the watch of its run. The chat of the run is on the watch page.
+// An open question with the watch of its run. Its messages are on the watch page.
 type OpenQuestion = { question: Question; watchId: string | null };
 
-// The open questions, newest first. The user answers each one in its card, or in the chat of its
-// watch. The runs give the watch of each question, for the link to its chat. A question answered in
-// the chat leaves the page on the next load.
+// The open questions, newest first. The user answers each one in its card, or on the page of its
+// watch. The runs give the watch of each question, for the link to the watch page. A question
+// answered on the watch page leaves the page on the next load. The link says "chat" only for a watch
+// without an issue.
 export function QuestionsPage() {
   const client = useClient();
   const shared = useOpenQuestions();
@@ -196,7 +197,11 @@ export function QuestionsPage() {
                 onAnswered={gone}
                 onGone={gone}
                 focus={focus?.target === question.id ? focus : null}
-                links={watchId && <Link to={`/watches/${encodeURIComponent(watchId)}`}>Open the chat</Link>}
+                links={
+                  watchId && (
+                    <Link to={`/watches/${encodeURIComponent(watchId)}`}>{question.issue ? "Open the watch" : "Open chat"}</Link>
+                  )
+                }
               />
             </li>
           ))}
@@ -242,10 +247,17 @@ function EventCard({ event }: { event: Event }) {
       </p>
       <p className="summary">{event.text}</p>
       <p className="run-links">
-        {/* A question gets a link only when the list of runs has its run. */}
+        {/* A question gets a link only when the list of runs has its run. The link says "chat" only for a
+            watch without an issue. */}
         {event.watchId && (
           <Link to={`/watches/${encodeURIComponent(event.watchId)}`}>
-            {event.open ? "Answer in the chat" : "Open chat"}
+            {event.issue
+              ? event.open
+                ? "Answer in the watch"
+                : "Open the watch"
+              : event.open
+                ? "Answer in the chat"
+                : "Open chat"}
           </Link>
         )}
         {event.prUrl && (

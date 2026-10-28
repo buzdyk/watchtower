@@ -16,27 +16,25 @@ import {
   type Activity,
   type Message,
   type RunStack,
-  type RunStatus,
   type StartKind,
   type Watch,
 } from "@watchtower/contract";
-import { type Db, first, type Store } from "../db/index.ts";
-import { fields, type Row, runStacks, runs, wakeups, watches } from "../db/schema.ts";
+import { type Api, first, type Reader, type Store } from "../db/index.ts";
+import { activeRunStatuses, fields, type Row, runStacks, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate, watchHasActiveRun } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { addWakeup } from "./wakeups.ts";
-import { requireNotDone, requireWatch } from "./watches.ts";
+import { isChat, requireNotDone, requireWatch } from "./watches.ts";
 
-// A waiting run is active: the answer to its question resumes it. An interrupted run is active: its
-// runner-restarted wakeup resumes it.
-export const active: RunStatus[] = ["queued", "running", "waiting", "interrupted"];
+// The statuses of an active run. See activeRunStatuses.
+export const active = activeRunStatuses;
 
 const ListQuery = Run.pick({ issue: true, status: true }).partial();
 
 type RunRow = Row<typeof runs>;
 
-export async function requireRun(store: Store, id: string): Promise<RunRow> {
+export async function requireRun(store: Reader, id: string): Promise<RunRow> {
   const row = await first(store.select(fields(runs)).from(runs).where(eq(runs.id, id)).limit(1));
   if (!row) throw notFound("run");
   return row;
@@ -52,10 +50,10 @@ export function toRun({ run, stack }: { run: RunRow; stack: StackRow | null }): 
 }
 
 // The runs, each with its last stack report in the same row. One join, so the count of runs has no limit.
-export const selectRuns = (store: Store) =>
+export const selectRuns = (store: Reader) =>
   store.select({ run: fields(runs), stack: runStacks }).from(runs).leftJoin(runStacks, eq(runStacks.runId, runs.id));
 
-export const withStack = async (store: Store, row: RunRow): Promise<Run> =>
+export const withStack = async (store: Reader, row: RunRow): Promise<Run> =>
   toRun({ run: row, stack: (await first(store.select().from(runStacks).where(eq(runStacks.runId, row.id)).limit(1))) ?? null });
 
 // A service of the stack is running: the stack is up.
@@ -64,7 +62,7 @@ const hasRunningService = sql`${runStacks.services} @> '[{"state": "running"}]':
 // No later run works in the worktree of the run: the runner sends the stack reports of the worktree to this
 // run (ADR 0010). The report of an older run of the worktree is old.
 const later = alias(runs, "later");
-const newestOfWorktree = (store: Store) =>
+const newestOfWorktree = (store: Reader) =>
   notExists(
     store
       .select({ id: later.id })
@@ -81,9 +79,9 @@ const newestOfWorktree = (store: Store) =>
   );
 
 // Throws 409 when another active run exists for the issue or in the watch. The store holds the rule: the
-// indexes runs_active_issue_unique and runs_active_watch_unique. A write that this check does not stop, for
-// example in a race, gets the same 409 from onError in app.ts. The check stays for its clear error.
-async function requireNoActiveRun(store: Store, run: { watchId: string; issue: string | null }, exceptId?: string) {
+// indexes runs_active_issue_unique and runs_active_watch_unique. A write that this check does not stop gets
+// the same 409 from onError in app.ts. The check stays for its clear error.
+async function requireNoActiveRun(store: Reader, run: { watchId: string; issue: string | null }, exceptId?: string) {
   const taken = (column: typeof runs.issue | typeof runs.watchId, value: string) =>
     first(
       store
@@ -99,7 +97,7 @@ async function requireNoActiveRun(store: Store, run: { watchId: string; issue: s
 // The runner-restarted wakeups of the run since its last other wakeup. A file-extraction wakeup and a
 // scoping-complete wakeup start no agent turn, so they do not count. A waiting run runs again only on an
 // answer or a chat message, and each of them makes a wakeup, so a wait also starts the count again.
-async function interruptsInARow(store: Store, runId: string): Promise<number> {
+async function interruptsInARow(store: Reader, runId: string): Promise<number> {
   const reasons = await store
     .select({ reason: wakeups.reason })
     .from(wakeups)
@@ -107,6 +105,22 @@ async function interruptsInARow(store: Store, runId: string): Promise<number> {
     .orderBy(desc(wakeups.createdAt), desc(wakeups.seq));
   const other = reasons.findIndex((w) => w.reason !== "runner-restarted");
   return other === -1 ? reasons.length : other;
+}
+
+const badKind = (error: string) => new HttpError(400, { error, issues: [{ path: "kind", message: error }] });
+
+// The watch has a run.
+const hasRun = async (store: Store, watchId: string) =>
+  Boolean(await first(store.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watchId)).limit(1)));
+
+// Throws 400 on kind when the run does not fit the watch: a chat takes only chat runs, and a chat run goes
+// only in a chat, or as the first run of a watch without an issue (ADR 0011).
+export async function requireChatFits(store: Store, watch: Watch, kind: StartKind) {
+  const chat = await isChat(store, watch.id);
+  if (chat && kind !== "chat") throw badKind(`a chat takes only chat runs, not a ${kind} run`);
+  if (!chat && kind === "chat" && (watch.issue || (await hasRun(store, watch.id)))) {
+    throw badKind("a chat run needs a chat: start a new chat");
+  }
 }
 
 // Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run.
@@ -118,11 +132,11 @@ export async function insertRun(
   baseSha: string | null = null,
 ): Promise<Run> {
   requireNotDone(watch);
+  await requireChatFits(store, watch, kind);
   // An implementation run builds an issue: it needs its spec, its branch and its worktree. A handoff run
   // and a merge run work on the PR of the branch of the issue.
-  if (kind !== "scoping" && !watch.issue) {
-    const error = `${kind === "implementation" ? "an" : "a"} ${kind} run needs a watch with an issue`;
-    throw new HttpError(400, { error, issues: [{ path: "kind", message: error }] });
+  if (kind !== "scoping" && kind !== "chat" && !watch.issue) {
+    throw badKind(`${kind === "implementation" ? "an" : "a"} ${kind} run needs a watch with an issue`);
   }
   // Without an issue, the prompt is the only message to the agent.
   if (!watch.issue && !prompt.trim()) {
@@ -146,11 +160,11 @@ export type RunRouteOptions = {
   activityRetentionDays?: number;
 };
 
-export function runRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_DAYS }: RunRouteOptions = {}) {
+export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_DAYS }: RunRouteOptions = {}) {
   return new Hono()
     .post("/", async (c) => {
       const input = await readBody(c, CreateRun);
-      const row = await db.transaction(async (tx) =>
+      const row = await db.write(async (tx) =>
         insertRun(tx, await requireWatch(tx, input.watchId), input.kind, input.prompt, input.baseSha),
       );
       return c.json(row satisfies Run, 201);
@@ -174,30 +188,31 @@ export function runRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_D
         .orderBy(desc(runStacks.reportedAt), desc(runs.seq));
       return c.json(rows.map(toRun) satisfies Run[]);
     })
-    // One statement selects and updates the run, so two claims never get the same run. With one connection
-    // (ADR 0014), the claims run one after the other. The WHERE also checks that the run is still queued:
-    // it protects the claim on a pool of more than one connection, where a second claim that waited for the
-    // lock of the first does not select its run again.
+    // The write lock comes before the select of the oldest queued run, so two claims never get the same run.
+    // The WHERE also checks that the run is still queued, as a second check on the claim.
     .post("/claim", async (c) => {
-      const at = now();
-      const oldest = db
-        .select({ id: runs.id })
-        .from(runs)
-        .where(eq(runs.status, "queued"))
-        .orderBy(asc(runs.createdAt), asc(runs.seq))
-        .limit(1);
-      const [row] = await db
-        .update(runs)
-        .set({ status: "running", claimedAt: at, updatedAt: at })
-        .where(and(eq(runs.id, oldest), eq(runs.status, "queued")))
-        .returning(fields(runs));
-      if (!row) return c.body(null, 204);
-      return c.json((await withStack(db, row)) satisfies Run);
+      const run = await db.write(async (tx) => {
+        const at = now();
+        const oldest = tx
+          .select({ id: runs.id })
+          .from(runs)
+          .where(eq(runs.status, "queued"))
+          .orderBy(asc(runs.createdAt), asc(runs.seq))
+          .limit(1);
+        const [row] = await tx
+          .update(runs)
+          .set({ status: "running", claimedAt: at, updatedAt: at })
+          .where(and(eq(runs.id, oldest), eq(runs.status, "queued")))
+          .returning(fields(runs));
+        return row && withStack(tx, row);
+      });
+      if (!run) return c.body(null, 204);
+      return c.json(run satisfies Run);
     })
     .get("/:id", async (c) => c.json((await withStack(db, await requireRun(db, c.req.param("id")))) satisfies Run))
     .patch("/:id", async (c) => {
       const input = await readBody(c, UpdateRun);
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         // A run has one agent turn at a time: the change to running is the lock of the turn.
         if (input.status === "running" && run.status === "running") throw conflict(RUN_IS_RUNNING);
@@ -231,7 +246,7 @@ export function runRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_D
     // runner each time does not loop.
     .post("/:id/interrupt", async (c) => {
       const { reason } = await readBody(c, InterruptRun);
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         if (run.status !== "running") throw conflict(`only a running run can be interrupted; the run is ${run.status}`);
         if ((await interruptsInARow(tx, run.id)) >= INTERRUPT_LIMIT) {
@@ -254,7 +269,7 @@ export function runRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_D
       return c.json(row satisfies Run);
     })
     .post("/:id/heartbeat", async (c) => {
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         const [row] = await tx
           .update(runs)
@@ -269,7 +284,7 @@ export function runRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_D
     // The route takes a run id, never a project name. A run without a worktree has no stack: 409.
     .put("/:id/stack", async (c) => {
       const input = await readBody(c, PutRunStack);
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         if (!run.worktree) throw conflict("the run has no worktree");
         const report = { ...input, reportedAt: now() };
@@ -284,7 +299,7 @@ export function runRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_D
     // The text of the agent goes into the chat of the watch of the run.
     .post("/:id/messages", async (c) => {
       const input = await readBody(c, CreateAgentMessage);
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         const { text, subagent } = input;
         return insertMessage(tx, { watchId: run.watchId, author: "agent", runId: run.id, text, subagent });
@@ -295,7 +310,7 @@ export function runRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_D
     // send the last activity of a turn after the run ended.
     .post("/:id/activity", async (c) => {
       const input = await readBody(c, CreateActivity);
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         return insertActivity(tx, run.id, input, activityRetentionDays);
       });

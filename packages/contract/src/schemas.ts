@@ -398,9 +398,11 @@ export const Watch = z.object({
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
 // handoff: /handoff-pr on the PR of the watch, which must be the open PR of the branch of the issue (ADR 0009).
 // merge: merges the base into the PR of the watch, and pushes it (ADR 0013).
-export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge"]);
+// chat: a session that a person leads in the primary checkout of the runner (ADR 0011). A watch with a chat
+// run is a chat: it takes only chat runs, also after it gets an issue.
+export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "chat"]);
 // The kinds that the web app, the CLI and the runner start.
-export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge"]);
+export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "chat"]);
 // A full git commit hash.
 export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
 
@@ -487,17 +489,23 @@ export const CreateRun = z
     path: ["baseSha"],
   });
 
-// Starts a watch and its first run, a scoping run unless kind says otherwise.
+// Starts a watch and its first run. Without kind, the first run is a chat without an issue and a scoping
+// run with one. A chat starts without an issue, and a watch without an issue starts only as a chat.
 export const CreateWatch = z
   .object({
     prompt: z.string().default(""),
     issue: IssueKey.nullable().default(null),
-    kind: StartKind.default("scoping"),
+    kind: StartKind.optional(),
   })
   .refine((w) => w.issue !== null || w.prompt.trim() !== "", {
     message: "write a prompt, or give an issue key",
     path: ["prompt"],
-  });
+  })
+  .refine((w) => w.kind === undefined || (w.kind === "chat") === (w.issue === null), {
+    message: "a chat starts without an issue, and a watch without an issue starts as a chat",
+    path: ["kind"],
+  })
+  .transform((w) => ({ ...w, kind: w.kind ?? (w.issue === null ? "chat" : "scoping") }) satisfies { kind: StartKind });
 
 // The body of POST /watches/:id/runs: a new run in the watch. The prompt is the first user message of the run.
 export const StartWatchRun = z.object({

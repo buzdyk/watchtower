@@ -35,6 +35,7 @@ import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import { changedIssues, changedSection, PublishError, publishDraft, readEpic } from "./publish.ts";
 import {
+  chatPrompt,
   chatReplyPrompt,
   handoffPrompt,
   issuePrompt,
@@ -43,7 +44,6 @@ import {
   resumePrompt,
   samePr,
   systemAppend,
-  watchScopingPrompt,
   withUserMessage,
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./session-env.ts";
@@ -175,6 +175,41 @@ const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 // A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
 const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
+// A chat has the default Claude Code tools without subagents (ADR 0011).
+const CHAT_DISALLOWED = ["Agent"];
+// A chat loads the setup of a normal Claude Code session (ADR 0011).
+const CHAT_SETTINGS: NonNullable<Options["settingSources"]> = ["user", "project", "local"];
+
+// The notes of a chat run when the GitHub login of the devcontainer is missing or the linear server of the chat
+// does not work. Each run gets each note at most once.
+export const GH_LOGIN_NOTE =
+  "gh and git have no GitHub login in this chat: the runner env has no GH_TOKEN. Set GH_TOKEN in .devcontainer/.env, then rebuild the container.";
+// The linear server of a chat is the server of .mcp.json. It sends LINEAR_TOKEN in a header (ADR 0011).
+const LINEAR_TOKEN_FIX =
+  "The server sends LINEAR_TOKEN of the devcontainer in a header. When the token is missing or not valid, set a Linear API key as LINEAR_TOKEN in .devcontainer/.env, then rebuild the container.";
+// What to do for each status of the linear server that gets the Linear note. A pending server can
+// still connect, so it gets no note.
+const LINEAR_FIXES = new Map<string | null, string>([
+  [
+    null,
+    "The chat takes the server from .mcp.json in the primary checkout of the runner. Make sure that .mcp.json has the linear server, and that the settings of Claude Code allow it.",
+  ],
+  ["failed", LINEAR_TOKEN_FIX],
+  ["needs-auth", LINEAR_TOKEN_FIX],
+  [
+    "disabled",
+    "The settings of Claude Code disable the server. Enable it in the settings, or with /mcp in claude in the primary checkout of the runner.",
+  ],
+]);
+// The Linear note for the status of the linear server, or null when the status gets no note.
+export function linearNote(status: string | null): string | null {
+  const fix = LINEAR_FIXES.get(status);
+  if (fix === undefined) return null;
+  const state = status === null ? "is not in the setup of the chat" : `has the status ${status}`;
+  return `The linear MCP server ${state}, so this chat cannot read or write Linear. ${fix}`;
+}
+// Each Linear note: a run gets at most one Linear note, also when the status changes between turns.
+const LINEAR_NOTES = [...LINEAR_FIXES.keys()].map((status) => linearNote(status)!);
 const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",
@@ -316,12 +351,18 @@ export function createRunner({
   async function work(r: Run): Promise<void> {
     try {
       if (r.kind === "review") throw new Error("The runner does not start a review run.");
+      if (r.kind === "chat") {
+        // A chat works in the primary checkout, on main, with or without an issue (ADR 0011).
+        await updateCheckout(true);
+        await startRun(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: worktrees.root, branch: null, worktree: null });
+        return;
+      }
       if (!r.issue) {
-        // A watch without an issue: a scoping run on the prompt of the user, in the repo root.
+        // A watch without an issue from before chats: a scoping run on the prompt of the user, in the repo root.
         if (r.kind === "implementation") throw new Error("An implementation run needs a watch with an issue.");
         if (r.kind === "handoff") throw new Error("A handoff run needs a watch with an issue.");
         if (r.kind === "merge") throw new Error("A merge run needs a watch with an issue.");
-        const prompt = watchScopingPrompt(r.prompt);
+        const prompt = chatPrompt(r.prompt);
         await updateCheckout(true);
         await startRun(r, { kind: "scoping", prompt, cwd: worktrees.root, branch: null, worktree: null });
         return;
@@ -780,6 +821,8 @@ export function createRunner({
     stopBeats: () => void = () => {},
   ): Promise<{ outcome: Outcome; error: string | null; asked: boolean }> {
     const scoping = r.kind === "scoping";
+    // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
+    const chatRun = r.kind === "chat";
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013).
     const onPr = r.kind === "handoff" || r.kind === "merge";
     const pr = onPr ? await runPr(r, cwd) : undefined;
@@ -793,7 +836,8 @@ export function createRunner({
 
     // Before the toolset. Without the proxy, the agent runs without Linear: no server, no allow rule,
     // no prompt lines and no suggest_issues.
-    const linearServer = linearRemote
+    // A chat uses the linear server of .mcp.json, with LINEAR_TOKEN of the devcontainer, not the proxy.
+    const linearServer = linearRemote && !chatRun
       ? await linearProxy(linearRemote, (text) => masked(text, env)).catch((err) => {
           log(`Linear MCP for run ${r.id}: ${err}. The agent runs without Linear.`);
           return undefined;
@@ -806,7 +850,7 @@ export function createRunner({
       runId: r.id,
       watchId: r.watchId,
       issue: r.issue,
-      readsLinear: withLinear,
+      readsLinear: withLinear || chatRun,
       linear,
       work: workFor(r),
       ...(handoff ? { handoff: { prUrl: handoff.prUrl, secrets: secretValues(env), merge: handoff.merge } } : {}),
@@ -835,64 +879,96 @@ export function createRunner({
         await onStart?.();
         throw new TurnError(pr.error);
       }
+      if (chatRun && !env.GH_TOKEN) await noteOnce(r.id, r.watchId, GH_LOGIN_NOTE);
       // A handoff run and a merge run write to their worktree as an implementation run does.
       const implementing = r.kind === "implementation" || onPr;
       const writeTools = r.kind === "handoff" ? HANDOFF_TOOLS : IMPLEMENTATION_TOOLS;
-      const options: Options = {
-        cwd,
-        abortController,
-        env: sessionEnv(env),
-        mcpServers: {
-          [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }),
-          ...(linearServer ? { [LINEAR_SERVER]: linearServer } : {}),
-        },
-        // Only the servers above. A Linear server from a user or project config would skip the read-only rule.
-        strictMcpConfig: true,
-        // The proxy gives only the Linear read tools. The push gate also denies every Linear tool that does not read.
-        allowedTools: [
-          ...(implementing ? writeTools : BASE_TOOLS),
-          ...tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
-          ...(withLinear ? [`mcp__${LINEAR_SERVER}`] : []),
-        ],
-        ...(implementing
-          ? {
-              tools: writeTools,
-              permissionMode: "bypassPermissions",
-              allowDangerouslySkipPermissions: true,
-            }
-          : {}),
-        // The session lists only the skills that /handoff-pr uses. The SDK enforces the limit for the main
-        // agent. It is meant for each subagent too: the first live run checks it (ADR 0009). No agents
-        // option: its skills field preloads the skills into each subagent, and does not limit them.
-        ...(r.kind === "handoff" ? { skills: HANDOFF_SKILLS } : {}),
-        // A scoping agent reads the repo and writes only to Watch Tower.
-        ...(scoping ? { tools: BASE_TOOLS } : {}),
-        systemPrompt: {
-          type: "preset",
-          preset: "claude_code",
-          append: systemAppend(withLinear, r.issue !== null, handoff && { pr: handoff.pr, merge: handoff.merge }),
-        },
-        hooks: {
-          ...activity.hooks,
-          // The gate also runs for each tool call of a subagent.
-          // The record keeps each tool call that the gate denies.
-          PreToolUse: [
-            { hooks: [activity.gate(pushGate(cwd, handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge } } : {}))] },
-          ],
-          // Only a toolset with hand_back gets its hook. A handoff run has no hand_back.
-          PostToolUse: [
-            { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
-            ...(tools.tools.some((t) => t.name === HAND_BACK)
-              ? [{ matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] }]
-              : []),
-            ...activity.hooks.PostToolUse,
-          ],
-        },
-        // The SDK sends the text of a subagent only with this option. The chat shows the text of each
-        // subagent in its group. The runner posts only text blocks, so the thinking of a subagent stays out.
-        forwardSubagentText: true,
-        ...(resumeId ? { resume: resumeId } : {}),
-      };
+      const options: Options = chatRun
+        ? {
+            cwd,
+            abortController,
+            env: sessionEnv(env, r.kind),
+            // The user, project and local settings: AGENTS.md, the skills, the hooks, the deny rules and
+            // the MCP servers of .mcp.json. The runner adds only its own server.
+            settingSources: CHAT_SETTINGS,
+            mcpServers: { [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }) },
+            tools: { type: "preset", preset: "claude_code" },
+            disallowedTools: CHAT_DISALLOWED,
+            allowedTools: tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
+            // No terminal is there to answer a permission prompt.
+            permissionMode: "bypassPermissions",
+            allowDangerouslySkipPermissions: true,
+            systemPrompt: {
+              type: "preset",
+              preset: "claude_code",
+              append: systemAppend(true, r.issue !== null, undefined, true),
+            },
+            // The activity hooks and the stop after ask_question. No push gate. The hooks of the settings
+            // run too.
+            hooks: {
+              ...activity.hooks,
+              PostToolUse: [
+                { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
+                ...activity.hooks.PostToolUse,
+              ],
+            },
+            ...(resumeId ? { resume: resumeId } : {}),
+          }
+        : {
+            cwd,
+            abortController,
+            env: sessionEnv(env, r.kind),
+            mcpServers: {
+              [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }),
+              ...(linearServer ? { [LINEAR_SERVER]: linearServer } : {}),
+            },
+            // Only the servers above. A Linear server from a user or project config would skip the read-only rule.
+            strictMcpConfig: true,
+            // The proxy gives only the Linear read tools. The push gate also denies every Linear tool that does not read.
+            allowedTools: [
+              ...(implementing ? writeTools : BASE_TOOLS),
+              ...tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
+              ...(withLinear ? [`mcp__${LINEAR_SERVER}`] : []),
+            ],
+            ...(implementing
+              ? {
+                  tools: writeTools,
+                  permissionMode: "bypassPermissions",
+                  allowDangerouslySkipPermissions: true,
+                }
+              : {}),
+            // The session lists only the skills that /handoff-pr uses. The SDK enforces the limit for the main
+            // agent. It is meant for each subagent too: the first live run checks it (ADR 0009). No agents
+            // option: its skills field preloads the skills into each subagent, and does not limit them.
+            ...(r.kind === "handoff" ? { skills: HANDOFF_SKILLS } : {}),
+            // A scoping agent reads the repo and writes only to Watch Tower.
+            ...(scoping ? { tools: BASE_TOOLS } : {}),
+            systemPrompt: {
+              type: "preset",
+              preset: "claude_code",
+              append: systemAppend(withLinear, r.issue !== null, handoff && { pr: handoff.pr, merge: handoff.merge }),
+            },
+            hooks: {
+              ...activity.hooks,
+              // The gate also runs for each tool call of a subagent.
+              // The record keeps each tool call that the gate denies.
+              PreToolUse: [
+                { hooks: [activity.gate(pushGate(cwd, handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge } } : {}))] },
+              ],
+              // Only a toolset with hand_back gets its hook. A handoff run has no hand_back.
+              PostToolUse: [
+                { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
+                ...(tools.tools.some((t) => t.name === HAND_BACK)
+                  ? [{ matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] }]
+                  : []),
+                ...activity.hooks.PostToolUse,
+              ],
+            },
+            // The SDK sends the text of a subagent only with this option. The chat shows the text of each
+            // subagent in its group. The runner posts only text blocks, so the thinking of a subagent stays out.
+            forwardSubagentText: true,
+            ...(resumeId ? { resume: resumeId } : {}),
+          };
 
       const messages = query({ prompt, options });
       await onStart?.();
@@ -904,6 +980,12 @@ export function createRunner({
           if (message.session_id !== sdkSessionId) {
             sdkSessionId = message.session_id;
             await client.runs.update(r.id, { sdkSessionId });
+          }
+          if (chatRun) {
+            const linearStatus = message.mcp_servers.find((m) => m.name === LINEAR_SERVER)?.status ?? null;
+            // A pending server gets no note: the runner reads the status only at the init.
+            const note = linearNote(linearStatus);
+            if (note) await noteOnce(r.id, r.watchId, note, LINEAR_NOTES);
           }
         } else if (message.type === "assistant") {
           addSubagents(subagents, message, (text) => masked(text, env));
@@ -993,6 +1075,19 @@ export function createRunner({
       }
     }
     return { outcome: "done", error: null, asked: false };
+  }
+
+  // Posts the note in the messages of the watch, once for each run: no message of the run is one of
+  // `same`. The agent replies of the run have the same author, so only the exact text of a note
+  // matches. A failed read or post logs, and the turn goes on.
+  async function noteOnce(runId: string, watchId: string, text: string, same: readonly string[] = [text]): Promise<void> {
+    try {
+      const messages = await client.watches.messages(watchId);
+      if (messages.some((m) => m.runId === runId && m.author === "agent" && same.includes(m.text))) return;
+      await client.runs.addMessage(runId, { text });
+    } catch (err) {
+      log(`note ${runId}: ${err}`);
+    }
   }
 
   // The sentence of the chat after a failed chat turn of a scoping run with no open question. An answer
@@ -1352,6 +1447,8 @@ export function createRunner({
     for (const w of [...watches].reverse()) {
       if (mergeStopped || merging >= maxMergeRuns) return;
       if (!w.issue || !w.prUrl || (w.latestRun && ACTIVE.includes(w.latestRun.status))) continue;
+      // A chat gets no merge run: the api refuses a merge run in a chat (ADR 0011).
+      if (w.latestRun?.kind === "chat") continue;
       try {
         if (await queueMerge(w, w.issue, baseSha)) merging++;
         mergeErrors.delete(w.issue);
