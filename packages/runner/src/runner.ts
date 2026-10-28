@@ -30,7 +30,7 @@ import type { JevPort } from "./jev.ts";
 import { HAND_BACK } from "./issue-tools.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
-import { changedIssues, changedSection, PublishError, publishDraft, readEpic } from "./publish.ts";
+import { changedIssues, changedSection, epicMember, PublishError, publishDraft, readEpic } from "./publish.ts";
 import {
   chatReplyPrompt,
   handoffPrompt,
@@ -334,7 +334,7 @@ export function createRunner({
         // The epic: the issue and its children, one level. A child is an epic without children.
         const children = await linear.children(issue.key);
         const prompt = withUserMessage(issuePrompt(kind, issue, { children }), r.prompt);
-        const epic = [issue, ...children].map((i) => ({ key: i.key, updatedAt: i.updatedAt }));
+        const epic = [issue, ...children].map(epicMember);
         await updateCheckout(true);
         await startRun(r, { kind, prompt, cwd: worktrees.root, branch: null, worktree: null, epic });
         return;
@@ -628,9 +628,9 @@ export function createRunner({
       const stored = draft?.publishFailure?.changed ?? [];
       if (!draft || draft.runId !== runId || stored.length === 0) return { prompt };
       const epic = await readEpic(linear, root);
-      // The open below takes the new updatedAt of every member, so the agent gets every change since the read.
-      const changed = [...new Set([...stored, ...(await changedIssues(linear, draft, epic))])];
-      const members = epic.map((i) => ({ key: i.key, updatedAt: i.updatedAt }));
+      // The open below takes the new text of every member, so the agent gets every change since the read.
+      const changed = [...new Set([...stored, ...changedIssues(draft, epic)])];
+      const members = epic.map(epicMember);
       const keys = new Set(epic.map((i) => i.key));
       const left = changed.filter((key) => !keys.has(key));
       await client.drafts.open(root, { runId, members });

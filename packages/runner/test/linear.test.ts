@@ -498,6 +498,8 @@ describe("children", () => {
       title: "Store it",
       description: null,
       updatedAt: "2026-10-07T00:00:00Z",
+      archivedAt: null,
+      trashed: null,
       branchName: "greg/wt-6-store-it",
       state: { name: "Scoping" },
       team: { key: "WT" },
@@ -514,6 +516,7 @@ describe("children", () => {
         team: "WT",
         branch: "greg/wt-6-store-it",
         updatedAt: "2026-10-07T00:00:00.000Z",
+        archived: false,
       },
     ]);
     expect(requests).toHaveLength(1);
@@ -525,61 +528,18 @@ describe("children", () => {
     await expect(createLinear("lin_api_test").children("WT-5")).rejects.toThrow("WT-5 has more than 250 sub-issues");
   });
 
-  it("throws when Linear has no issue with the key", async () => {
-    stubFetch({ data: { issue: null } });
-    await expect(createLinear("lin_api_test").children("WT-5")).rejects.toThrow("Linear sent no issue WT-5.");
-  });
-});
-
-describe("editedSince", () => {
-  const entry = (over: Record<string, unknown> = {}) => ({
-    createdAt: "2026-10-26T12:00:00.000Z",
-    updatedDescription: false,
-    fromTitle: null,
-    toTitle: null,
-    archived: null,
-    trashed: null,
-    ...over,
-  });
-  const history = (nodes: unknown[]) =>
-    stubFetch({ data: { issue: { history: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
-  const since = "2026-10-26T11:00:00.000Z";
-
   it.each([
-    ["the description", { updatedDescription: true }],
-    ["the title", { fromTitle: "Old", toTitle: "New" }],
-    ["an archive", { archived: true }],
-    ["a delete", { trashed: true }],
-  ])("is true for an edit of %s after the time", async (_name, over) => {
-    const requests = history([entry(over)]);
-    expect(await createLinear("lin_api_test").editedSince("WT-5", since)).toBe(true);
-    expect(requests[0]!.body.variables).toEqual({ key: "WT-5", after: null });
-  });
-
-  it("is false for an edit before the time", async () => {
-    history([entry({ createdAt: "2026-10-26T10:00:00.000Z", updatedDescription: true })]);
-    expect(await createLinear("lin_api_test").editedSince("WT-5", since)).toBe(false);
-  });
-
-  // A publish does not write over these changes. Linear makes the relation entry when a blocker is done.
-  it.each([
-    ["a new status", { fromStateId: "s1", toStateId: "s2" }],
-    ["a new parent", { fromParentId: null, toParentId: "p1" }],
-    ["a new assignee", { fromAssigneeId: null, toAssigneeId: "u1" }],
-    ["a done blocker", { relationChanges: [{ identifier: "WT-9", type: "br" }], actor: null }],
-  ])("is false for %s", async (_name, over) => {
-    history([entry(over)]);
-    expect(await createLinear("lin_api_test").editedSince("WT-5", since)).toBe(false);
-  });
-
-  it("is false for an issue with no history after the time: a comment makes no entry", async () => {
-    history([]);
-    expect(await createLinear("lin_api_test").editedSince("WT-5", since)).toBe(false);
+    ["an archived", { archivedAt: "2026-10-08T00:00:00Z", trashed: null }],
+    ["a trashed", { archivedAt: "2026-10-08T00:00:00Z", trashed: true }],
+  ])("marks %s sub-issue as archived", async (_name, over) => {
+    const child = { identifier: "WT-6", title: "Store it", description: "", updatedAt: "2026-10-07T00:00:00Z", branchName: "b", state: null, team: null, ...over };
+    stubFetch({ data: { issue: { children: { nodes: [child], pageInfo: { hasNextPage: false } } } } });
+    expect((await createLinear("lin_api_test").children("WT-5"))[0]!.archived).toBe(true);
   });
 
   it("throws when Linear has no issue with the key", async () => {
     stubFetch({ data: { issue: null } });
-    await expect(createLinear("lin_api_test").editedSince("WT-5", since)).rejects.toThrow("Linear sent no issue WT-5.");
+    await expect(createLinear("lin_api_test").children("WT-5")).rejects.toThrow("Linear sent no issue WT-5.");
   });
 });
 

@@ -1,7 +1,8 @@
 import { ApiRequestError, type DraftDoc, type MarkDraftDoc, type ScopingDraft } from "@watchtower/contract";
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { LinearDeletedIdError, LinearLastingError, type LinearIssue } from "../src/linear.ts";
-import { changedIssues, publishId } from "../src/publish.ts";
+import { changedIssues, epicMember, publishId, textHash } from "../src/publish.ts";
 import { createRunner } from "../src/runner.ts";
 import {
   draft,
@@ -34,7 +35,7 @@ const epic = () => [
 // The draft: WT-12 updated, WT-13 canceled, new-a created and blocked by WT-14, WT-14 has no doc.
 function drafted(over: Partial<ScopingDraft> = {}): ScopingDraft {
   return draft({
-    members: epic().map((i) => ({ key: i.key, updatedAt: read })),
+    members: epic().map(epicMember),
     docs: [
       draftDoc({ ref: "WT-12", markdown: spec }),
       draftDoc({ ref: "WT-13", action: "cancel", title: "Old", markdown: "", linearUpdatedAt: read }),
@@ -245,7 +246,7 @@ describe("publish of a draft", () => {
 
   it("writes nothing when the root changed in Linear and the draft has no doc", async () => {
     const { fake, linear, state, issues, publish } = setup(drafted({ docs: [] }));
-    issues.set("WT-12", { ...issues.get("WT-12")!, updatedAt: later });
+    issues.set("WT-12", { ...issues.get("WT-12")!, description: "Edited in Linear.", updatedAt: later });
     await publish();
     expect(state.draft.publishFailure).toMatchObject({ step: "check", changed: ["WT-12"] });
     expect(linear.setStatus).not.toHaveBeenCalled();
@@ -329,7 +330,7 @@ describe("publish of a draft", () => {
 
     // A new scoping run of the root opens the draft with the epic as Linear has it now.
     state.draft.runId = "run2";
-    state.draft.members = [...issues.values()].map((i) => ({ key: i.key, updatedAt: i.updatedAt }));
+    state.draft.members = [...issues.values()].map(epicMember);
     click("w2");
     await publish();
     expect(state.draft.publishFailure).toBeNull();
@@ -376,10 +377,11 @@ describe("publish of a draft", () => {
   it("does not read its own write to the issue of a create doc as a change when that issue is a member", async () => {
     // An earlier publish made new-a in Linear as WT-200, and a later open read WT-200 as a member.
     const start = drafted();
-    start.members = [...start.members, { key: "WT-200", updatedAt: read }];
+    const created = issue({ key: "WT-200", title: "Retry", status: "Backlog", updatedAt: read });
+    start.members = [...start.members, epicMember(created)];
     start.docs[2] = { ...start.docs[2]!, linearKey: "WT-200" };
     const { linear, state, issues, click, publish } = setup(start);
-    issues.set("WT-200", issue({ key: "WT-200", title: "Retry", status: "Backlog", updatedAt: read }));
+    issues.set("WT-200", created);
     linear.setBlockedBy.mockRejectedValueOnce(new Error("HTTP 503"));
     await publish();
     expect(state.draft.publishFailure).toMatchObject({ step: "relate", ref: "new-a", changed: [] });
@@ -392,10 +394,9 @@ describe("publish of a draft", () => {
     expect(linear.setDescription.mock.calls.filter(([key]) => key === "WT-200")).toHaveLength(1);
   });
 
-  it("writes nothing when the issue of a cancel started in Linear, also with no edit in its history", async () => {
+  it("writes nothing when the issue of a cancel started in Linear, also with the same text", async () => {
     const { fake, linear, state, issues, publish } = setup();
     issues.set("WT-13", { ...issues.get("WT-13")!, status: "In Progress", updatedAt: later });
-    linear.editedSince.mockResolvedValue(false);
     await publish();
     expect(state.draft.publishFailure).toEqual({
       step: "check",
@@ -413,7 +414,6 @@ describe("publish of a draft", () => {
   it("cancels an issue in Todo", async () => {
     const { linear, state, issues, publish } = setup();
     issues.set("WT-13", { ...issues.get("WT-13")!, status: "Todo", updatedAt: later });
-    linear.editedSince.mockResolvedValue(false);
     await publish();
     expect(state.draft.publishFailure).toBeNull();
     expect(linear.setStatus).toHaveBeenCalledWith("WT-13", "Canceled");
@@ -421,7 +421,7 @@ describe("publish of a draft", () => {
 
   it("writes nothing when an issue changed in Linear after the run read it", async () => {
     const { fake, linear, state, issues, publish } = setup();
-    issues.set("WT-13", { ...issues.get("WT-13")!, updatedAt: later });
+    issues.set("WT-13", { ...issues.get("WT-13")!, description: "Edited in Linear.", updatedAt: later });
     await publish();
     expect(state.draft.publishFailure).toEqual({
       step: "check",
@@ -474,9 +474,9 @@ describe("publish of a draft", () => {
     expect(fake.drafts.open).toHaveBeenCalledWith("WT-12", {
       runId: "run1",
       members: [
-        { key: "WT-12", updatedAt: read },
-        { key: "WT-13", updatedAt: later },
-        { key: "WT-14", updatedAt: read },
+        { key: "WT-12", updatedAt: read, textHash: textHash(epic()[0]!) },
+        { key: "WT-13", updatedAt: later, textHash: textHash({ title: "Old, now with a new scope", description: epic()[1]!.description }) },
+        { key: "WT-14", updatedAt: read, textHash: textHash(epic()[2]!) },
       ],
     });
     // The draft is not published, so the run waits again.
@@ -490,7 +490,7 @@ describe("publish of a draft", () => {
 
   it("gives the agent an issue that changed after the failed publish, before the members are read again", async () => {
     const { fake, state, issues, calls, publish } = setup();
-    issues.set("WT-13", { ...issues.get("WT-13")!, updatedAt: later });
+    issues.set("WT-13", { ...issues.get("WT-13")!, description: "Edited in Linear.", updatedAt: later });
     await publish();
     expect(state.draft.publishFailure?.changed).toEqual(["WT-13"]);
 
@@ -505,7 +505,7 @@ describe("publish of a draft", () => {
 
   it("finds the changes again after a chat turn that failed", async () => {
     const { fake, linear, state, issues, agent, click, publish } = setup();
-    issues.set("WT-13", { ...issues.get("WT-13")!, updatedAt: later });
+    issues.set("WT-13", { ...issues.get("WT-13")!, description: "Edited in Linear.", updatedAt: later });
     await publish();
     expect(state.draft.publishFailure?.changed).toEqual(["WT-13"]);
 
@@ -727,38 +727,77 @@ describe("publish of a draft", () => {
 });
 
 describe("changedIssues", () => {
-  it("takes the later of the member and the doc as the baseline", async () => {
+  // The epic as Linear has it now, after a change of over to one issue.
+  const now = (key?: string, over: Partial<LinearIssue> = {}) =>
+    epic().map((i) => (i.key === key ? { ...i, updatedAt: later, ...over } : i));
+
+  it("gives the sha256 hex of the title and the description as the hash", () => {
+    expect(textHash({ title: "T", description: "D" })).toBe(createHash("sha256").update("T\nD").digest("hex"));
+    expect(epicMember(issue({ key: "WT-12", updatedAt: read }))).toEqual({
+      key: "WT-12",
+      updatedAt: read,
+      textHash: textHash(issue()),
+    });
+  });
+
+  it.each([
+    ["a comment, a relation or a status change", { status: "In Progress" }],
+    ["a save of the description with the same text", {}],
+  ])("does not count a member whose text is the same after %s", (_name, over) => {
+    expect(changedIssues(drafted({ docs: [] }), now("WT-13", over))).toEqual([]);
+  });
+
+  // WT-440: after the read, the root got a comment and a save by the Linear editor with the same text.
+  // Both moved its updatedAt, and the old history check read the save as an edit.
+  it("does not count the root after a comment and a same-text description save (WT-440)", () => {
+    const d = drafted({ docs: [] });
+    expect(changedIssues(d, now("WT-12"))).toEqual([]);
+  });
+
+  it.each([
+    ["title", { title: "Edited in Linear" }],
+    ["description", { description: "Edited in Linear." }],
+  ])("counts a member whose %s differs from the read", (_name, over) => {
+    expect(changedIssues(drafted({ docs: [] }), now("WT-14", over))).toEqual(["WT-14"]);
+  });
+
+  it.each(["WT-12", "WT-14"])("counts %s when it is archived or trashed", (key) => {
+    expect(changedIssues(drafted({ docs: [] }), now(key, { archived: true, updatedAt: read }))).toEqual([key]);
+  });
+
+  it("counts a child that left the epic as a change", () => {
+    expect(changedIssues(drafted(), epic().slice(0, 2))).toEqual(["WT-14"]);
+  });
+
+  it("counts a child that came into the epic, but not the child that the publish created", () => {
+    const d = drafted();
+    d.docs[2] = { ...d.docs[2]!, linearKey: "WT-200" };
+    const epicNow = [...epic(), issue({ key: "WT-200", updatedAt: later }), issue({ key: "WT-15", updatedAt: read })];
+    expect(changedIssues(d, epicNow)).toEqual(["WT-15"]);
+  });
+
+  it("does not check a member whose doc has a write or a publish", () => {
+    const d = drafted({
+      docs: [draftDoc({ ref: "WT-12", writtenAt: later }), draftDoc({ ref: "WT-13", action: "cancel", publishedAt: later })],
+    });
+    const epicNow = now("WT-12", { title: "Written by the publish" }).map((i) =>
+      i.key === "WT-13" ? { ...i, status: "Canceled", description: "", updatedAt: later } : i,
+    );
+    expect(changedIssues(d, epicNow)).toEqual([]);
+  });
+
+  it("counts a member with no hash whose updatedAt moved, and takes the later of the member and the doc", () => {
     const d = drafted({
       members: [
-        { key: "WT-12", updatedAt: later },
-        { key: "WT-13", updatedAt: read },
+        { key: "WT-12", updatedAt: later, textHash: null },
+        { key: "WT-13", updatedAt: read, textHash: null },
+        { key: "WT-14", updatedAt: read, textHash: null },
       ],
       docs: [draftDoc({ ref: "WT-12", linearUpdatedAt: read })],
     });
-    const now = [issue({ key: "WT-12", updatedAt: later }), issue({ key: "WT-13", updatedAt: read })];
-    expect(await changedIssues(fakeLinear(), d, now)).toEqual([]);
-  });
-
-  it("counts a child that left the epic as a change", async () => {
-    const d = drafted();
-    expect(await changedIssues(fakeLinear(), d, [issue({ key: "WT-12", updatedAt: read }), issue({ key: "WT-13", updatedAt: read })])).toEqual([
-      "WT-14",
-    ]);
-  });
-
-  it("does not count an issue whose updatedAt moved with no edit in its history, such as for a comment", async () => {
-    const d = drafted({ members: [{ key: "WT-12", updatedAt: read }], docs: [] });
-    const linear = fakeLinear();
-    linear.editedSince.mockResolvedValue(false);
-    expect(await changedIssues(linear, d, [issue({ key: "WT-12", updatedAt: later })])).toEqual([]);
-    expect(linear.editedSince).toHaveBeenCalledWith("WT-12", read);
-  });
-
-  it("reads no history for an issue whose updatedAt did not move, or for a child that left the epic", async () => {
-    const d = drafted();
-    const linear = fakeLinear();
-    await changedIssues(linear, d, [issue({ key: "WT-12", updatedAt: read }), issue({ key: "WT-13", updatedAt: read })]);
-    expect(linear.editedSince).not.toHaveBeenCalled();
+    expect(changedIssues(d, now("WT-12"))).toEqual([]);
+    expect(changedIssues(d, epic())).toEqual([]);
+    expect(changedIssues(d, now("WT-13"))).toEqual(["WT-13"]);
   });
 });
 

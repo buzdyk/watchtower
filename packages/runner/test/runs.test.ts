@@ -6,6 +6,7 @@ import { ApiRequestError, type InProgressWatch, Run, UnreadableRunError } from "
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
 import type { LinearIssue } from "../src/linear.ts";
+import { textHash } from "../src/publish.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
 import type { ExecFn } from "../src/worktree.ts";
 import {
@@ -2580,9 +2581,9 @@ describe("scoping runs", () => {
     expect(fake.drafts.open).toHaveBeenCalledWith("WT-12", {
       runId: "run1",
       members: [
-        { key: "WT-12", updatedAt: "2026-10-22T09:00:00.000Z" },
-        { key: "WT-13", updatedAt: "2026-10-22T09:13:00.000Z" },
-        { key: "WT-14", updatedAt: "2026-10-22T09:14:00.000Z" },
+        { key: "WT-12", updatedAt: "2026-10-22T09:00:00.000Z", textHash: textHash({ title: "Store the runs", description: "Keep each run in SQLite." }) },
+        { key: "WT-13", updatedAt: "2026-10-22T09:13:00.000Z", textHash: textHash({ title: "Store the steps", description: "One row for each step." }) },
+        { key: "WT-14", updatedAt: "2026-10-22T09:14:00.000Z", textHash: textHash({ title: "Show the runs", description: "" }) },
       ],
     });
     const prompt = calls[0]!.prompt;
@@ -2602,7 +2603,9 @@ describe("scoping runs", () => {
     expect(linear.children).toHaveBeenCalledWith("WT-13");
     expect(fake.drafts.open).toHaveBeenCalledWith("WT-13", {
       runId: "run1",
-      members: [{ key: "WT-13", updatedAt: "2026-10-22T09:00:00.000Z" }],
+      members: [
+        { key: "WT-13", updatedAt: "2026-10-22T09:00:00.000Z", textHash: textHash({ title: "Store the steps", description: "Keep each run in SQLite." }) },
+      ],
     });
     const prompt = calls[0]!.prompt;
     expect(prompt).toContain("The issue has no sub-issues. It is an epic without children.");

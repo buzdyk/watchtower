@@ -4,6 +4,7 @@ import {
   type Client,
   type DocPublishStep,
   type DraftDoc,
+  type EpicMember,
   type PublishStep,
   SCOPED_STATUS,
   type ScopingDraft,
@@ -37,40 +38,44 @@ export async function readEpic(linear: LinearPort, root: string): Promise<Linear
   return [issue, ...children];
 }
 
+// The hash of the text that a publish writes over: the title and the description.
+export function textHash({ title, description }: { title: string; description: string }): string {
+  return createHash("sha256").update(`${title}\n${description}`).digest("hex");
+}
+
+// The member of a draft for the issue as the run reads it.
+export function epicMember(issue: LinearIssue): EpicMember {
+  return { key: issue.key, updatedAt: issue.updatedAt, textHash: textHash(issue) };
+}
+
 const later = (a: string, b: string | null) => (b !== null && Date.parse(b) > Date.parse(a) ? b : a);
 
-// The issues whose updatedAt moved after the run read them, with the time of the read, and the children that
-// came into the epic or left it, with no time. An issue that this publish wrote is not checked: its own
-// write changed its updatedAt.
-function moved(draft: ScopingDraft, epic: LinearIssue[]): { key: string; since: string | null }[] {
-  const current = new Map(epic.map((i) => [i.key, i.updatedAt]));
+// The issues that changed in Linear after the run read them, and the children that came into the epic
+// or left it. A member counts when its title or description differs from the read, or it is archived or
+// trashed. Comments, relations, status changes and saves with the same text do not count. An issue that
+// this publish wrote is not checked: its own write changed it. A member of a draft from before WT-465 has
+// no hash, so it counts when its updatedAt moved. The next turn opens the draft again with hashes.
+export function changedIssues(draft: ScopingDraft, epic: LinearIssue[]): string[] {
+  const current = new Map(epic.map((i) => [i.key, i]));
   const docs = new Map(draft.docs.map((d) => [d.ref, d]));
   const members = new Set(draft.members.map((m) => m.key));
   const created = new Set(draft.docs.flatMap((d) => (d.linearKey ? [d.linearKey] : [])));
-  const out: { key: string; since: string | null }[] = [];
+  const out: string[] = [];
   for (const m of draft.members) {
     // A member can be the issue that step 1 made for a "new-" doc: that doc holds the writes to it.
     const doc = docs.get(m.key) ?? draft.docs.find((d) => d.linearKey === m.key);
     if (doc && (doc.writtenAt !== null || doc.publishedAt !== null)) continue;
-    // A kept doc of an earlier run has an older linearUpdatedAt than the member that the run read.
-    const baseline = later(m.updatedAt, doc?.linearUpdatedAt ?? null);
     const now = current.get(m.key);
-    if (now === undefined) out.push({ key: m.key, since: null });
-    else if (Date.parse(now) > Date.parse(baseline)) out.push({ key: m.key, since: baseline });
+    if (now === undefined || now.archived) out.push(m.key);
+    else if (m.textHash !== null) {
+      if (textHash(now) !== m.textHash) out.push(m.key);
+    } else {
+      // A kept doc of an earlier run has an older linearUpdatedAt than the member that the run read.
+      if (Date.parse(now.updatedAt) > Date.parse(later(m.updatedAt, doc?.linearUpdatedAt ?? null))) out.push(m.key);
+    }
   }
-  for (const { key } of epic.slice(1)) if (!members.has(key) && !created.has(key)) out.push({ key, since: null });
+  for (const { key } of epic.slice(1)) if (!members.has(key) && !created.has(key)) out.push(key);
   return out;
-}
-
-// The issues that changed in Linear after the run read them, and the children that came into the epic
-// or left it. An issue whose updatedAt moved counts only when its history has an edit of the title or the
-// description after the read: the comments of the run, such as a logged answer, move the updatedAt too. An edit
-// of the title or the description moves the updatedAt, so an edit before the read is never after the baseline.
-export async function changedIssues(linear: LinearPort, draft: ScopingDraft, epic: LinearIssue[]): Promise<string[]> {
-  const found = await Promise.all(
-    moved(draft, epic).map(async ({ key, since }) => (since === null || (await linear.editedSince(key, since)) ? key : null)),
-  );
-  return found.filter((key): key is string => key !== null);
 }
 
 export class PublishError extends Error {
@@ -141,13 +146,13 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
     epic = await step("check", null, () => readEpic(linear, root));
     moveRoot = !rootDoc && SCOPED_FROM.has(epic[0]!.status);
     if (docsLeft || moveRoot) {
-      const changed = await step("check", null, () => changedIssues(linear, draft, epic));
+      const changed = changedIssues(draft, epic);
       if (changed.length) {
         throw new PublishError("check", null, `${changed.join(", ")} changed in Linear after the run read the epic.`, changed);
       }
       team = await step("check", null, async () => Team.parse(epic[0]!.team));
     }
-    // The history check does not count a new status, so someone can start an issue during the run.
+    // The drift check does not count a new status, so someone can start an issue during the run.
     for (const doc of draft.docs.filter((d) => d.action === "cancel" && d.publishedAt === null)) {
       const key = doc.linearKey ?? doc.ref;
       const status = epic.find((i) => i.key === key)?.status;

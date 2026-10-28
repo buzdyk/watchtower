@@ -908,8 +908,13 @@ export const DraftRef = z.union([IssueKey, NewRef]);
 
 export const DraftAction = z.enum(["update", "create", "cancel"]);
 
-// The Linear updatedAt of the issue when the runner read it.
-export const EpicMember = z.object({ key: IssueKey, updatedAt: Timestamp });
+// The issue when the runner read it: its Linear updatedAt, and textHash, the sha256 hex of
+// `${title}\n${description}`. Null on a member of a draft from before WT-465.
+export const EpicMember = z.object({
+  key: IssueKey,
+  updatedAt: Timestamp,
+  textHash: z.string().nullable().default(null),
+});
 
 export const DraftDoc = z.object({
   ref: DraftRef,
@@ -935,7 +940,7 @@ export const DraftDoc = z.object({
   // The markdown before the first save of the current turn. Null for a new doc.
   previous: z.string().nullable(),
   // From the epic member, or the updatedAt after a write of the publish when that is later. Null for
-  // "create". The publish checks it for drift.
+  // "create". The drift check of the publish uses it for a member with no textHash.
   linearUpdatedAt: Timestamp.nullable(),
 });
 
@@ -961,7 +966,7 @@ export const ScopingDraft = z.object({
   root: IssueKey,
   // The run that may change the draft.
   runId: Id,
-  // The root first, then its children. The Linear updatedAt is the baseline of the drift check.
+  // The root first, then its children. The textHash is the baseline of the drift check.
   members: z.array(EpicMember),
   // In the order of their first save.
   docs: z.array(DraftDoc),
