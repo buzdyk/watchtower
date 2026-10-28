@@ -46,6 +46,18 @@ const TABS: { key: Tab; label: string; status: ExtractionStatus[]; empty: string
 // rows. Older loads the page after the shown one, Newer the page before it. A change of tab goes to page 1.
 export function ExtractionsPage() {
   const id = useId();
+  // The drafts of the open forms, by extraction ID. They stay above the key of the cursor, so a card that
+  // mounts again after a change of tab or page opens its form with its draft. They go when the page closes.
+  const [drafts, setDrafts] = useState<Drafts>(() => new Map());
+  const setDraft = useCallback((extraction: string, draft: FileDraft | null) => {
+    setDrafts((was) => {
+      if (draft === null && !was.has(extraction)) return was;
+      const next = new Map(was);
+      if (draft) next.set(extraction, draft);
+      else next.delete(extraction);
+      return next;
+    });
+  }, []);
   const [tab, setTab] = useState<Tab>("open");
   // The cursor of each page after page 1 that the user went to, oldest last. Empty on page 1.
   const [cursors, setCursors] = useState<string[]>([]);
@@ -98,6 +110,8 @@ export function ExtractionsPage() {
               status={t.status}
               cursor={cursor}
               empty={t.empty}
+              drafts={drafts}
+              onDraft={setDraft}
               onOlder={(next) => go([...cursors, next])}
               onNewer={cursors.length > 0 ? () => go(cursors.slice(0, -1)) : null}
             />
@@ -113,6 +127,8 @@ type PageProps = {
   // The cursor of the shown page. Undefined on page 1.
   cursor: string | undefined;
   empty: string;
+  drafts: Drafts;
+  onDraft: (extraction: string, draft: FileDraft | null) => void;
   onOlder: (next: string) => void;
   // Null on page 1.
   onNewer: (() => void) | null;
@@ -123,7 +139,7 @@ const EMPTY_LATER_PAGE = "No more extractions on this page.";
 
 // One page of a tab. Each card links to its watch. The runs give the latest run of each watch, for "Fix here".
 // A live load reads the page again at its cursor, so page 1 shows a new row at once.
-function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) {
+function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNewer }: PageProps) {
   const client = useClient();
   const shared = useUnfiledExtractions();
   const state = useLive(async (): Promise<{ list: WatchedExtraction[]; next: string | null; load: object }> => {
@@ -268,6 +284,8 @@ function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) 
                   open={open}
                   onChange={changed}
                   onEdit={onEdit}
+                  draft={drafts.get(extraction.id)}
+                  onDraft={onDraft}
                   links={<Link to={`/watches/${encodeURIComponent(extraction.watchId)}`}>Open the watch</Link>}
                 />
               </li>
@@ -344,10 +362,16 @@ type CardProps = {
   links?: ReactNode;
   // Called with true when a form of the card opens, and with false when it closes.
   onEdit?: (extraction: string, open: boolean) => void;
+  // The draft of the open form, and its setter. With no setter, the card keeps its form only while it mounts.
+  draft?: FileDraft;
+  onDraft?: (extraction: string, draft: FileDraft | null) => void;
 };
 
 // The button that opens the file form, and so the start after the filing.
 type FileAction = "file" | FileThen;
+// The open form of a card: its action and the fields as the user edited them.
+type FileDraft = { action: FileAction; title: string; body: string; team: Team };
+type Drafts = Map<string, FileDraft>;
 const FILE_ACTIONS: { action: FileAction; label: string }[] = [
   { action: "scope", label: "Scope" },
   { action: "dev", label: "Dev" },
@@ -391,11 +415,20 @@ function DecidedByWatchTower() {
   );
 }
 
-function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit }: CardProps) {
+function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit, draft, onDraft }: CardProps) {
   const client = useClient();
   const id = useId();
-  // The action whose form is open. Null when no form is open.
-  const [editing, setEditing] = useState<FileAction | null>(null);
+  const status = e.filing ? "filing" : e.status;
+  const fileable = e.status === "unfiled" && !e.filing;
+  // File on a dropped extraction undoes the drop. The api files only in a watch that is not done.
+  const refileable = e.status === "dropped" && open;
+  const canFile = fileable || refileable;
+  // The action whose form is open. Null when no form is open. A card that mounts with a draft opens its form,
+  // when it can still file.
+  const [editing, setEditing] = useState<FileAction | null>(() => (draft && canFile ? draft.action : null));
+  // True while the form is the one of the draft. That form does not take the focus: the focus stays on the
+  // control that changed the tab or the page.
+  const [fromDraft, setFromDraft] = useState(editing !== null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The new state after File, Drop, Fix here or Back to unfiled. The status element announces it.
@@ -405,7 +438,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit 
   // After Cancel, the form goes away. The button that opened it gets the focus again.
   const focusFile = useRef<FileAction | null>(null);
   // The status of the card when the form opened: unfiled, or dropped for File that undoes the drop.
-  const openedOn = useRef<string | null>(null);
+  const openedOn = useRef<string | null>(editing && status);
 
   const send = async (action: () => Promise<Extraction>) => {
     setSending(true);
@@ -414,6 +447,8 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit 
       const changed = await action();
       onChange(changed);
       setEditing(null);
+      // Also when a change of tab or page unmounted the card.
+      onDraft?.(e.id, null);
       setAnnouncement(`The extraction is ${changed.filing ? "filing" : changed.status}.`);
       heading.current?.focus();
     } catch (err) {
@@ -423,7 +458,6 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit 
     }
   };
 
-  const status = e.filing ? "filing" : e.status;
   // A decided card shows the time of the decision, the order of the Processed tab. Another card shows the
   // time of its creation.
   const at = e.decidedAt ?? e.createdAt;
@@ -432,14 +466,16 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit 
   const answer = e.hint?.answer === "fix" && !fixable ? null : (e.hint?.answer ?? null);
   const primary: ExtractionAction = answer ?? "file";
   const kind = (action: ExtractionAction) => (action === primary ? "primary" : "secondary");
-  const fileable = e.status === "unfiled" && !e.filing;
-  // File on a dropped extraction undoes the drop. The api files only in a watch that is not done.
-  const refileable = e.status === "dropped" && open;
-  const canFile = fileable || refileable;
   const openForm = (action: FileAction) => {
     openedOn.current = status;
     setEditing(action);
+    setFromDraft(false);
+    onDraft?.(e.id, { action, title: e.title, body: e.body, team: e.team });
   };
+  // A card with no open form has no draft: after Cancel, a send, the close below, or a mount where it cannot file.
+  useEffect(() => {
+    if (draft && !editing) onDraft?.(e.id, null);
+  }, [draft, editing, e.id, onDraft]);
   // A load can show that Jev, the merge filing or another tab changed the status of the extraction, or that the
   // watch is done. Then the form closes, the status element announces the new state, and the heading gets the
   // focus. While this tab sends, send does these steps.
@@ -492,6 +528,9 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit 
         <FileForm
           extraction={e}
           action={editing}
+          draft={draft}
+          autoFocus={!fromDraft}
+          onDraft={onDraft && ((next) => onDraft(e.id, next))}
           sending={sending}
           onCancel={() => {
             focusFile.current = editing;
@@ -582,6 +621,10 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit 
 type FormProps = {
   extraction: Extraction;
   action: FileAction;
+  // The fields of the form start from the draft, else from the extraction. Each edit goes to onDraft.
+  draft: FileDraft | undefined;
+  autoFocus: boolean;
+  onDraft: ((draft: FileDraft) => void) | undefined;
   sending: boolean;
   onCancel: () => void;
   onSubmit: (input: { title: string; body: string; team: Team }) => void;
@@ -592,11 +635,19 @@ const SUBMIT: Record<FileAction, string> = { file: "File to Linear", scope: "Fil
 
 // The user can change the title, the body and the team before the runner files the extraction. Scope and
 // Dev use the same form.
-function FileForm({ extraction, action, sending, onCancel, onSubmit }: FormProps) {
+function FileForm({ extraction, action, draft, autoFocus, onDraft, sending, onCancel, onSubmit }: FormProps) {
   const id = useId();
-  const [title, setTitle] = useState(extraction.title);
-  const [body, setBody] = useState(extraction.body);
-  const [team, setTeam] = useState<Team>(extraction.team);
+  const [fields, setFields] = useState(() => ({
+    title: draft?.title ?? extraction.title,
+    body: draft?.body ?? extraction.body,
+    team: draft?.team ?? extraction.team,
+  }));
+  const { title, body, team } = fields;
+  const edit = (change: Partial<typeof fields>) => {
+    const next = { ...fields, ...change };
+    setFields(next);
+    onDraft?.({ action, ...next });
+  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -610,15 +661,15 @@ function FileForm({ extraction, action, sending, onCancel, onSubmit }: FormProps
         <legend className="visually-hidden">File to Linear</legend>
         <div className="field">
           <label htmlFor={`${id}-title`}>Title</label>
-          <input id={`${id}-title`} value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
+          <input id={`${id}-title`} value={title} onChange={(e) => edit({ title: e.target.value })} autoFocus={autoFocus} />
         </div>
         <div className="field">
           <label htmlFor={`${id}-body`}>Body</label>
-          <textarea id={`${id}-body`} value={body} rows={4} onChange={(e) => setBody(e.target.value)} />
+          <textarea id={`${id}-body`} value={body} rows={4} onChange={(e) => edit({ body: e.target.value })} />
         </div>
         <div className="field">
           <label htmlFor={`${id}-team`}>Team</label>
-          <select id={`${id}-team`} value={team} onChange={(e) => setTeam(Team.parse(e.target.value))}>
+          <select id={`${id}-team`} value={team} onChange={(e) => edit({ team: Team.parse(e.target.value) })}>
             {Team.options.map((t) => (
               <option key={t} value={t}>
                 {t}
