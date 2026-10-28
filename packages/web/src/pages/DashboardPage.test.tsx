@@ -1,7 +1,7 @@
 import { act, screen, within } from "@testing-library/react";
 import type { CheckoutReport, RunnerReport } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { question, sighting } from "../test/fixtures.ts";
+import { ask, question, sighting } from "../test/fixtures.ts";
 import { fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
@@ -19,21 +19,24 @@ describe("dashboard", () => {
       fakeClient({
         sightings: async () => [sighting(), sighting({ id: "si2", issue: "WT-31" })],
         open: async () => [question()],
+        allAsks: async () => [ask(), ask({ id: "k2" }), ask({ id: "k3" })],
       }),
     );
     const page = screen.getByRole("region", { name: "Dashboard" });
     expect(within(page).getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
     const lines = within(page).getAllByRole("listitem");
-    expect(lines).toHaveLength(4);
+    expect(lines).toHaveLength(5);
     expect(await within(lines[0]!).findByText("2 open")).toBeInTheDocument();
     expect(await within(lines[1]!).findByText("1 open")).toBeInTheDocument();
+    expect(await within(lines[3]!).findByText("3 open")).toBeInTheDocument();
     expect(lines.map((l) => within(l).getByRole("link").getAttribute("href"))).toEqual([
       "/inbox/routing",
       "/inbox/questions",
       "/inbox/extractions",
+      "/inbox/asks",
       "/events",
     ]);
-    expect(lines.map((l) => within(l).getByRole("link").textContent)).toEqual(["Routing", "Questions", "Extractions", "Events"]);
+    expect(lines.map((l) => within(l).getByRole("link").textContent)).toEqual(["Routing", "Questions", "Extractions", "Asks", "Events"]);
   });
 
   it("shows a zero count when nothing is open", async () => {
