@@ -21,6 +21,7 @@ make logs     # follow .data/runner.log
 make runner   # restart the runner only
 make install  # locked pnpm install --frozen-lockfile in this checkout
 make down     # stop the runner, then remove the containers, their anonymous volumes and the network of the stack
+make prune    # remove the stopped containers created more than PRUNE_AGE ago (default 72h), the older build cache and the unused anonymous volumes
 ```
 
 On the host:
