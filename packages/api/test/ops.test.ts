@@ -85,7 +85,6 @@ describe("ops", () => {
     expect((await client.runs.get(a.id)).status).toBe("done");
     // A change that does not make the run active is not stopped.
     expect((await call("PATCH", `/runs/${a.id}`, { status: "failed", error: "gone" })).status).toBe(200);
-    await db.update(watches).set({ doneAt: null }).where(eq(watches.id, a.watchId));
 
     await client.runs.update(b.id, { status: "done" });
     expect(await client.runs.update(a.id, { status: "running" })).toMatchObject({ id: a.id, status: "running" });
@@ -262,6 +261,20 @@ describe("the watch of an ops run", () => {
     await client.runs.update(dev.id, { status: "failed", error: "gone" });
     expect((await inProgress(client)).sort()).toEqual([chat.watchId, dev.watchId].sort());
     expect(await done(client)).toEqual([]);
+  });
+
+  it("does not end a reopened ops watch on a repeat end or a status-less PATCH", async () => {
+    const { client } = await setup();
+    const { run } = await client.ops.start({ action: "pull" });
+    await client.runs.claim({ kind: "ops" });
+    await client.runs.update(run.id, { status: "failed", error: "not on main" });
+    expect((await client.watches.get(run.watchId)).doneAt).not.toBeNull();
+    expect((await client.watches.reopen(run.watchId)).doneAt).toBeNull();
+    await client.runs.update(run.id, { status: "failed", error: "still not on main" });
+    expect((await client.watches.get(run.watchId)).doneAt).toBeNull();
+    await client.runs.update(run.id, { error: "z" });
+    expect((await client.watches.get(run.watchId)).doneAt).toBeNull();
+    expect(await inProgress(client)).toEqual([run.watchId]);
   });
 
   it("keeps the doneAt of a done watch", async () => {

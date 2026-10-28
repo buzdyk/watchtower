@@ -43,11 +43,15 @@ export async function requireRun(store: Reader, id: string): Promise<RunRow> {
 
 type StackRow = typeof runStacks.$inferSelect;
 
+const isEnded = (status: RunRow["status"]) => status === "done" || status === "failed";
+
 // An ops run ends its watch in the write that ends the run (WT-556). A done watch keeps its doneAt. An
 // interrupted ops run keeps its watch open. The checks of Mark done (doneBlocker) also apply: when a check
 // fails, for example when a user message waits, the watch stays open, and the end of the next turn ends it.
-async function endOpsWatch(tx: Store, row: RunRow) {
-  if (row.kind !== "ops" || (row.status !== "done" && row.status !== "failed")) return;
+// Only a change from an active status to done or failed ends the watch: a write to an ended run does not end
+// a watch that the user opened again.
+async function endOpsWatch(tx: Store, before: RunRow, row: RunRow) {
+  if (row.kind !== "ops" || isEnded(before.status) || !isEnded(row.status)) return;
   const watch = await requireWatch(tx, row.watchId);
   if (watch.doneAt || (await doneBlocker(tx, watch))) return;
   await tx.update(watches).set({ doneAt: row.updatedAt }).where(eq(watches.id, watch.id));
@@ -283,7 +287,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // The global write lock of db.write (ADR 0014, WT-419) runs the writes one after the other on any pool
         // size, so the read check above stops a second change to running. The WHERE is a second protection.
         if (!row) throw conflict(RUN_IS_RUNNING);
-        if (input.status) await endOpsWatch(tx, row);
+        await endOpsWatch(tx, run, row);
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
         // watch that waits then gets a chat-reply wakeup for the run.
         if (!run.sdkSessionId && row.sdkSessionId) await wakeForWaitingMessages(tx, row);
@@ -308,7 +312,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .set({ status: "failed", error, updatedAt: now() })
             .where(eq(runs.id, run.id))
             .returning(fields(runs));
-          await endOpsWatch(tx, row!);
+          await endOpsWatch(tx, run, row!);
           return withStack(tx, row!);
         }
         const wakeup = resumeAt
