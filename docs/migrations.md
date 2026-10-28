@@ -31,7 +31,7 @@ A migration can log lines, for example the rows that it drops: it creates `__mig
 
 ## Tests
 
-The api tests run on PGlite, a Postgres 18 in the test process, with no container. Each test gets a fresh database.
+The api tests run on PGlite, a Postgres 18 in the test process, with no container. Each test gets a fresh database. PGlite has one connection, so the concurrency tests use a real Postgres: they run when `TEST_DATABASE_URL` is set, and CI sets it. Without it, they skip. When `CI` is set and `TEST_DATABASE_URL` is not, the test file fails.
 
 ## Fix a merged migration
 

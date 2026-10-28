@@ -1,6 +1,6 @@
 # Stack
 
-`make up` starts the database, the api, the web app and the browser in compose, then the runner. A worktree and a run of the runner are exceptions for the runner: see [runner.md](runner.md) and [worktrees.md](worktrees.md).
+`make up` starts the database, the api, the web app and the browser in compose, then the runner. A worktree and a run of the runner are exceptions for the runner: see [worktrees.md](worktrees.md).
 
 ## Browser
 
