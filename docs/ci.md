@@ -1,15 +1,17 @@
 # CI
 
-The check `CI / Watch Tower` (`.github/workflows/ci.yml`) runs on a GitHub-hosted runner or on a
-RunsOn runner. [RunsOn](https://runs-on.com) is a CloudFormation stack in our own AWS account
+The check `CI / Watch Tower` (`.github/workflows/ci.yml`) runs on a GitHub-hosted runner, on a
+RunsOn runner or on the self-hosted runner on the Mac mini. [RunsOn](https://runs-on.com) is a CloudFormation stack in our own AWS account
 and a GitHub App. It starts one EC2 runner for each job, so the job uses no GitHub-hosted minutes.
 
 The repo variable `CI_RUNNER` selects the runner. A change of the variable needs no commit.
+The case of the value does not matter.
 
 | `vars.CI_RUNNER` | The job runs on |
 | -- | -- |
 | `runs-on` | A RunsOn runner: 2 vCPU, x64, image `ubuntu24-full-x64`. The image matches `ubuntu-latest` and has Docker for the Postgres service and the shell tests. |
-| Not set, or a different value | `ubuntu-latest` (GitHub-hosted) |
+| `self-hosted` | A self-hosted runner with the labels `self-hosted`, `linux` and `arm64`: the runner in the Colima profile `ci` on the Mac mini. |
+| Not set, or a different value (for example `selfhosted`) | `ubuntu-latest` (GitHub-hosted) |
 
 The RunsOn label is `runs-on=<run id>/runner=2cpu-linux-x64/image=ubuntu24-full-x64`. The run id
 ties the runner to this workflow run. The AWS region is a property of the stack, not of the
@@ -46,3 +48,49 @@ that is in the queue: do the fallback, then cancel the run and re-run it.
 
 If the job is slower on RunsOn than on `ubuntu-latest`, change `2cpu-linux-x64` to
 `4cpu-linux-x64` in the workflow and in `test/ci.sh`.
+
+## Set up the self-hosted runner
+
+The runner is a GitHub Actions self-hosted runner in a Linux VM on the Mac mini. Colima runs
+the VM in the profile `ci`, apart from the default profile. Do these steps on the Mac mini.
+
+1. VM: start the profile with 4 vCPU, 8 GB of memory and 100 GB of disk:
+   `colima start ci --cpu 4 --memory 8 --disk 100`. The VM is Linux on arm64 and has Docker.
+   The job uses this Docker for the Postgres service and the shell tests.
+2. Runner: on GitHub, open Settings > Actions > Runners > New self-hosted runner, and pick
+   Linux and ARM64. In the VM (`colima ssh -p ci`), download the runner and run `config.sh`
+   with the URL of `buzdyk/watchtower` and the token from that page. Keep the default labels
+   `self-hosted`, `Linux` and `ARM64`. Then install the runner as a service and start it:
+   `sudo ./svc.sh install` and `sudo ./svc.sh start`. The service starts when the VM starts.
+3. Login: add a LaunchAgent in `~/Library/LaunchAgents` that runs `colima start ci` at login,
+   with `RunAtLoad` set to `true`. Load it with `launchctl load`. After a restart of the Mac
+   mini, the profile starts, then the runner service starts in the VM.
+4. Switch: set the repo variable `CI_RUNNER=self-hosted` (Settings > Secrets and variables >
+   Actions > Variables).
+5. Check: open a PR, or re-run the check of a PR. The job log shows the name of the runner in
+   the VM. Settings > Actions > Runners shows the runner as active while the job runs.
+
+### How the runner gets a job
+
+The runner opens an outbound HTTPS connection to GitHub and waits on it (a long poll). GitHub
+needs no inbound connection to the Mac mini, so no port is open and no public address is
+necessary.
+
+GitHub sends the job to an idle runner that has all the labels of `runs-on`. The labels match
+without case, so `linux` and `arm64` match the labels `Linux` and `ARM64` of the runner.
+
+One runner does one job at a time. A second job stays in the queue until the first job ends.
+
+The VM keeps its state between jobs: the work directory, the Docker images and the caches stay.
+A job must not depend on files that a previous job left. The workflow does a new checkout for
+each job, and the tests make a database of their own.
+
+### Fall back from the self-hosted runner
+
+If the Mac mini, the VM or the runner is down, a job with `CI_RUNNER=self-hosted` stays in the
+queue and the check stays pending. GitHub cancels it after 24 hours. Settings > Actions >
+Runners shows the runner as offline.
+
+Delete the repo variable `CI_RUNNER`, or set it to `github` or `runs-on`. A change of the
+variable does not move a job that is in the queue: do the fallback, then cancel the run and
+re-run it. When the runner is active again, set `CI_RUNNER=self-hosted` to go back to it.
