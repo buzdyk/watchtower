@@ -113,6 +113,19 @@ async function interruptsInARow(store: Reader, runId: string): Promise<number> {
 export const ofClaimer = (kind: "ops" | undefined) =>
   kind === "ops" ? eq(runs.kind, "ops") : sql`${runs.kind} is distinct from 'ops'`;
 
+// The active ops run, other than exceptId, or undefined. At most one ops run is active at a time (ADR 0017).
+// Each ops run has its own watch and no issue, so requireNoActiveRun does not see the other ops runs. Run it in
+// the write that makes a run active, so a second write sees the run of the first.
+export async function activeOpsRun(store: Reader, exceptId?: string): Promise<Run | undefined> {
+  const row = await first(
+    selectRuns(store)
+      .where(and(eq(runs.kind, "ops"), inArray(runs.status, active), exceptId ? ne(runs.id, exceptId) : undefined))
+      .orderBy(desc(runs.createdAt), desc(runs.seq))
+      .limit(1),
+  );
+  return row && toRun(row);
+}
+
 const badKind = (error: string) => new HttpError(400, { error, issues: [{ path: "kind", message: error }] });
 
 // The watch has a run.
@@ -220,7 +233,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     .get("/:id", async (c) => c.json((await withStack(db, await requireRun(db, c.req.param("id")))) satisfies Run))
     .patch("/:id", async (c) => {
       const input = await readBody(c, UpdateRun);
-      const row = await db.write(async (tx) => {
+      const result = await db.write(async (tx): Promise<{ run: Run; busy: boolean }> => {
         const run = await requireRun(tx, c.req.param("id"));
         // A run has one agent turn at a time: the change to running is the lock of the turn.
         if (input.status === "running" && run.status === "running") throw conflict(RUN_IS_RUNNING);
@@ -229,6 +242,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           // is work in the watch again.
           requireNotDone(await requireWatch(tx, run.watchId));
           await requireNoActiveRun(tx, run, run.id);
+          // An ops run also stays inactive while another ops run is active: 409 with that run, as POST /ops.
+          const busy = run.kind === "ops" ? await activeOpsRun(tx, run.id) : undefined;
+          if (busy) return { run: busy, busy: true };
         }
         // The change to running also sets the heartbeat. A waiting run keeps the heartbeat of its last turn,
         // and the heartbeat check of another runner must not find the new turn stale before its first beat.
@@ -244,9 +260,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
         // watch that waits then gets a chat-reply wakeup for the run.
         if (!run.sdkSessionId && row.sdkSessionId) await wakeForWaitingMessages(tx, row);
-        return withStack(tx, row);
+        return { run: await withStack(tx, row), busy: false };
       });
-      return c.json(row satisfies Run);
+      return c.json(result.run satisfies Run, result.busy ? 409 : 200);
     })
     // The runner stopped before the turn of the run ended. The run is interrupted and gets a wakeup, so a
     // poll resumes it, or it fails after INTERRUPT_LIMIT interrupts in a row, so that a run that stops the

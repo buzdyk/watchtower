@@ -54,6 +54,27 @@ describe("ops", () => {
     expect(await client.ops.start({ action: "up" })).toMatchObject({ opsAction: "up", status: "queued" });
   });
 
+  // Each ops run has its own watch and no issue, so the check of the watch and of the issue does not see B.
+  it("does not resume a done ops run while another ops run is active", async () => {
+    const { call, client } = await setup();
+    const a = await client.ops.start({ action: "pull" });
+    await client.runs.claim({ kind: "ops" });
+    await client.runs.update(a.id, { sdkSessionId: "s1" });
+    await client.runs.update(a.id, { status: "done" });
+    const b = await client.ops.start({ action: "up" });
+    for (const status of ["running", "queued", "waiting"]) {
+      const res = await call("PATCH", `/runs/${a.id}`, { status });
+      expect(res.status, status).toBe(409);
+      expect(Run.parse(res.body)).toEqual(await client.runs.get(b.id));
+    }
+    expect((await client.runs.get(a.id)).status).toBe("done");
+    // A change that does not make the run active is not stopped.
+    expect((await call("PATCH", `/runs/${a.id}`, { status: "failed", error: "gone" })).status).toBe(200);
+
+    await client.runs.update(b.id, { status: "done" });
+    expect(await client.runs.update(a.id, { status: "running" })).toMatchObject({ id: a.id, status: "running" });
+  });
+
   it("does not take an ops run in POST /runs, POST /watches/:id/runs or POST /watches", async () => {
     const { call, client } = await setup();
     const { watch } = await client.watches.create({ prompt: "Look into the logs" });

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   type OpsAction,
@@ -12,7 +12,7 @@ import {
 import { type Api, first, type Reader } from "../db/index.ts";
 import { fields, runs, supervisorReport, watches } from "../db/schema.ts";
 import { now, readBody } from "../http.ts";
-import { active, selectRuns, toRun } from "./runs.ts";
+import { activeOpsRun, selectRuns, toRun } from "./runs.ts";
 
 // The newest ops run of the action, or null.
 const lastOf = async (store: Reader, action: OpsAction): Promise<Run | null> => {
@@ -38,13 +38,8 @@ export function opsRoutes(db: Api) {
     .post("/", async (c) => {
       const { action } = await readBody(c, StartOps);
       const result = await db.write(async (tx) => {
-        const busy = await first(
-          selectRuns(tx)
-            .where(and(eq(runs.kind, "ops"), inArray(runs.status, active)))
-            .orderBy(desc(runs.createdAt), desc(runs.seq))
-            .limit(1),
-        );
-        if (busy) return { run: toRun(busy), started: false };
+        const busy = await activeOpsRun(tx);
+        if (busy) return { run: busy, started: false };
         const at = now();
         const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, createdAt: at }).returning(fields(watches));
         const [row] = await tx
