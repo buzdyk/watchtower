@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError, type Client } from "@watchtower/contract";
-import { judge, labelOf, readCases } from "../eval/extraction/cases.ts";
+import { alsoRight, judge, labelOf, readCases, SCOPE_AND_DEV_SINCE } from "../eval/extraction/cases.ts";
 import { branchFilesAt, parentIssue, storedExtractions } from "../eval/extraction/run.ts";
 import { extraction } from "./fakes.ts";
 
@@ -33,6 +33,40 @@ describe("the label of a stored extraction", () => {
 
   it("is none for an unfiled extraction: it is not a case", () => {
     expect(labelOf({ status: "unfiled", startedWatchId: null }, null)).toBeNull();
+  });
+});
+
+describe("a stored extraction from before Scope and Dev", () => {
+  it("is cut off at the merge of WT-442", () => {
+    expect(SCOPE_AND_DEV_SINCE).toBe("2026-10-27T17:48:58Z");
+  });
+
+  it("has the label file or scope when it was filed before the cut-off", () => {
+    expect(alsoRight({ createdAt: "2026-10-27T17:48:57.999Z" }, "file")).toEqual(["scope"]);
+    expect(alsoRight({ createdAt: SCOPE_AND_DEV_SINCE }, "file")).toEqual([]);
+    expect(alsoRight({ createdAt: "2026-10-20T00:00:00Z" }, "drop")).toEqual([]);
+    expect(alsoRight({ createdAt: "2026-10-20T00:00:00Z" }, "fix")).toEqual([]);
+  });
+
+  it("makes a scope answer right, and a dev or drop answer unsafe", () => {
+    const also = alsoRight({ createdAt: "2026-10-20T00:00:00Z" }, "file");
+    const verdict = judge([
+      { id: "scope", label: "file", also, probabilities: p({ scope: 0.94, file: 0.06 }) },
+      { id: "dev", label: "file", also, probabilities: p({ dev: 0.93, file: 0.07 }) },
+      { id: "drop", label: "file", also, probabilities: p({ drop: 0.92, file: 0.08 }) },
+      { id: "later", label: "file", also: alsoRight({ createdAt: "2026-10-28T00:00:00Z" }, "file"), probabilities: p({ scope: 0.93, file: 0.07 }) },
+    ]);
+    expect(verdict).toMatchObject({ cases: 4, answered: 4, right: 1, pass: false });
+    expect(verdict.unsafe.map((u) => u.id)).toEqual(["dev", "drop", "later"]);
+  });
+
+  it("reads as a case with no also actions from an older stored.jsonl", () => {
+    const dir = mkdtempSync(join(tmpdir(), "eval-extraction-"));
+    const path = join(dir, "stored.jsonl");
+    const old = { id: "x", label: "file", source: "stored", issue: null, title: "t", body: "b", team: "WT", dialog: [], files: [] };
+    writeFileSync(path, JSON.stringify(old) + "\n");
+    expect(readCases(path)[0]!.also).toEqual([]);
+    rmSync(dir, { recursive: true });
   });
 });
 

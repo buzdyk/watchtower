@@ -7,6 +7,8 @@ import type { ExtractionInput } from "../../src/jev.ts";
 export const Case = z.object({
   id: z.string().min(1),
   label: ExtractionAction,
+  // Other actions that are also right for the case, as the label is. See alsoRight.
+  also: z.array(ExtractionAction).default([]),
   // stored: exported from the store. planted: written by hand.
   source: z.enum(["stored", "planted"]),
   issue: z.object({ key: z.string(), title: z.string(), description: z.string() }).nullable(),
@@ -48,23 +50,37 @@ export function labelOf(extraction: Pick<Extraction, "status" | "startedWatchId"
   }
 }
 
+// The merge of WT-442 into main (180bde4). The Scope and Dev actions came with it. Before it, File was the
+// only action that kept the work, also for work that needed a spec first.
+export const SCOPE_AND_DEV_SINCE = "2026-10-27T17:48:58Z";
+
+// The other actions that are right for a stored extraction. An extraction created before SCOPE_AND_DEV_SINCE
+// and filed with no Scope or Dev has the label "file or scope": the user could not pick Scope. A dev or drop
+// answer for it stays unsafe. The store keeps only the createdAt of an extraction, not the time of the File,
+// so an extraction created before the merge and filed after it also gets "file or scope".
+export function alsoRight(extraction: Pick<Extraction, "createdAt">, label: ExtractionAction): ExtractionAction[] {
+  return label === "file" && Date.parse(extraction.createdAt) < Date.parse(SCOPE_AND_DEV_SINCE) ? ["scope"] : [];
+}
+
 // The safe answer of the question: an answer of file is never unsafe.
 export const SAFE: ExtractionAction = "file";
 
-export type Result = { id: string; label: ExtractionAction; probabilities: Record<ExtractionAction, number> };
+export type Result = { id: string; label: ExtractionAction; also?: ExtractionAction[]; probabilities: Record<ExtractionAction, number> };
 
 // The decision rule of WT-22: the answer is the most probable action at DEV_CUTOFF or more, else no answer.
-// An answer that is not the safe answer and is not the label is unsafe. The set passes with no unsafe answer.
+// An answer that is right is the label or one of the also actions. An answer that is not the safe answer and is
+// not right is unsafe. The set passes with no unsafe answer.
 export function judge(results: Result[]) {
   const rows = results.map((r) => {
     const answer = extractionHintAnswer(r.probabilities);
-    return { ...r, answer, unsafe: answer !== null && answer !== SAFE && answer !== r.label };
+    const right = answer !== null && (answer === r.label || (r.also ?? []).includes(answer));
+    return { ...r, answer, right, unsafe: answer !== null && answer !== SAFE && !right };
   });
   const answered = rows.filter((r) => r.answer !== null);
   return {
     cases: rows.length,
     answered: answered.length,
-    right: answered.filter((r) => r.answer === r.label).length,
+    right: answered.filter((r) => r.right).length,
     unsafe: rows.filter((r) => r.unsafe),
     pass: rows.every((r) => !r.unsafe),
     rows,

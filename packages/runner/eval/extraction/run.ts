@@ -14,7 +14,7 @@ import { promisify } from "node:util";
 import { ApiError, ApiRequestError, createClient, DIALOG_MESSAGES, Extraction, type Client, type WatchWithRuns } from "@watchtower/contract";
 import { z } from "zod";
 import { createJev, EXTRACTION_HINT_QUESTION, JevError } from "../../src/jev.ts";
-import { type Case, caseInput, judge, labelOf, readCases, type Result } from "./cases.ts";
+import { alsoRight, type Case, SCOPE_AND_DEV_SINCE, caseInput, judge, labelOf, readCases, type Result } from "./cases.ts";
 
 const exec = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -83,7 +83,7 @@ async function exportStored(client: Client, extractions: StoredExtraction[], bas
     const startedKind = e.startedWatchId ? ((await watch(e.startedWatchId)).runs[0]?.kind ?? null) : null;
     const label = labelOf(e, startedKind);
     if (!label) continue;
-    cases.push({ id: e.id, label, source: "stored", ...(await text(client, e, await watch(e.watchId), base)) });
+    cases.push({ id: e.id, label, also: alsoRight(e, label), source: "stored", ...(await text(client, e, await watch(e.watchId), base)) });
   }
   return cases;
 }
@@ -125,7 +125,7 @@ async function run(token: string, cases: Case[]): Promise<Result[]> {
     for (let attempt = 1; ; attempt++) {
       try {
         const { probabilities } = await jev.extraction(caseInput(c));
-        results.push({ id: c.id, label: c.label, probabilities });
+        results.push({ id: c.id, label: c.label, also: c.also, probabilities });
         break;
       } catch (err) {
         const again = err instanceof JevError && (err.failure === "throttled" || err.failure === "transient") && attempt < 5;
@@ -161,6 +161,7 @@ async function main(command: string | undefined) {
     writeFileSync(join(OUT, "results.jsonl"), jsonl(verdict.rows));
     const count = (label: string) => cases.filter((c) => c.label === label).length;
     console.log(`${EXTRACTION_HINT_QUESTION}: ${verdict.cases} cases (${["file", "drop", "fix", "scope", "dev"].map((l) => `${l} ${count(l)}`).join(", ")})`);
+    console.log(`${cases.filter((c) => c.also.includes("scope")).length} file cases from before ${SCOPE_AND_DEV_SINCE} are "file or scope"`);
     console.log(`answered at 0.9 or more: ${verdict.answered}, right: ${verdict.right}, unsafe: ${verdict.unsafe.length}`);
     for (const u of verdict.unsafe) console.log(`unsafe: ${u.id} label ${u.label}, answer ${u.answer} ${u.probabilities[u.answer!]}`);
     console.log(verdict.pass ? "PASS: no unsafe answer." : "FAIL: the set has an unsafe answer.");
