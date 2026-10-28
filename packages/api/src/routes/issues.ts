@@ -23,12 +23,12 @@ const iso = (at: string) => new Date(at).toISOString();
 
 // The most rows in one statement on issue_blockers. A row has a maximum of 4 parameters, and Postgres accepts a
 // maximum of 65535 parameters in one statement.
-const BLOCKERS_PER_INSERT = 1000;
+const BLOCKERS_PER_STATEMENT = 1000;
 
-// The rows in slices of a maximum of BLOCKERS_PER_INSERT rows.
+// The rows in slices of a maximum of BLOCKERS_PER_STATEMENT rows.
 const chunks = <T>(rows: T[]) =>
-  Array.from({ length: Math.ceil(rows.length / BLOCKERS_PER_INSERT) }, (_, i) =>
-    rows.slice(i * BLOCKERS_PER_INSERT, (i + 1) * BLOCKERS_PER_INSERT),
+  Array.from({ length: Math.ceil(rows.length / BLOCKERS_PER_STATEMENT) }, (_, i) =>
+    rows.slice(i * BLOCKERS_PER_STATEMENT, (i + 1) * BLOCKERS_PER_STATEMENT),
   );
 
 // The key of a "blocks" relation in a Map.
@@ -146,7 +146,7 @@ export function issueRoutes(db: Db) {
         }
         const added = [...wanted.values()];
         // Postgres has a limit on the parameters of one statement, so each statement has a maximum of
-        // BLOCKERS_PER_INSERT rows.
+        // BLOCKERS_PER_STATEMENT rows.
         for (const chunk of chunks(gone)) {
           const pairs = sql.join(
             chunk.map((r) => sql`(${r.issue}, ${r.blocker})`),
