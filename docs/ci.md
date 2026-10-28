@@ -100,6 +100,7 @@ GitHub sends the job to an idle runner that has all the labels of `runs-on`. Git
 case of labels, so `linux` and `arm64` match the labels `Linux` and `ARM64` of the runner.
 
 One runner does one job at a time. A second job stays in the queue until the first job ends.
+The job ends after 30 minutes (`timeout-minutes`), so a job that hangs does not hold the runner.
 
 The VM keeps its state between jobs: the work directory, the Docker images and the caches stay.
 A job must not depend on files that a previous job left. The workflow does a new checkout for
