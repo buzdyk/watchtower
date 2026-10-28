@@ -81,7 +81,7 @@ type CardProps = {
 // watch, the user confirms the issue that the agent suggests: the issue links to the watch of the chat.
 // A closed issue gets no Link this watch. The link of a started watch gets the focus. After a failure, the
 // button of the failed action gets the focus back when it is enabled again, but only when no other element
-// has the focus. A 409 on a start means that a watch of the issue exists. When a poll finds that watch after
+// has the focus. A 409 on a start means that a watch of the issue exists. When a load finds that watch after
 // the 409, its link gets the focus, but only when no other element has the focus. A watch that the card
 // showed when the 409 came does not move the focus. The next start or link, or the watch, clears the wait.
 function SuggestionCard({ item, issue, openWatch: watch, chatWatchId, onStarted, onLink }: CardProps) {
