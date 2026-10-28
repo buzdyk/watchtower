@@ -2154,6 +2154,29 @@ describe("merge runs that the runner queues", () => {
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
   });
 
+  it("queue a merge run after a retarget that ends while the merge check waits for the open PR, with no new commit", async () => {
+    const { fake, runner, github, later } = behind([watchRow()]);
+    const answer = deferred();
+    github.findOpenPr.mockImplementationOnce(async () => {
+      await answer.promise;
+      return { url: prUrl, base: "greg/wt-11" };
+    });
+    const queueing = runner.queueMerges();
+    await vi.waitFor(() => expect(github.findOpenPr).toHaveBeenCalledTimes(1));
+    // The merged check retargets the PR before gh gives the old base to the merge check.
+    github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+    github.branchPr.mockResolvedValue({ url: "https://github.com/buzdyk/watchtower/pull/8", state: "MERGED", mergedAt: run().createdAt, base: "main" });
+    await runner.checkMergedPrs();
+    expect(github.retargetPr).toHaveBeenCalledTimes(1);
+    answer.resolve();
+    await queueing;
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "main" });
+    later();
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+  });
+
   it("queue a merge run when the repo moved and the open PR of the branch is the PR of the watch", async () => {
     const { fake, runner } = behind([watchRow({ prUrl: "https://github.com/old/watchtower/pull/9" })]);
     await runner.queueMerges();
