@@ -335,6 +335,12 @@ out=$(WPORT=8200 PPORT=08200 w runner 2>&1); rc=$?
 refused "runner in a worktree with the port of a primary .env with leading zeros fails" "port 8200 is the port of the primary api"
 out=$(PRIMARY_ENV="$tmp/no-such-env" WPORT=8100 w runner 2>&1); rc=$?
 refused "runner in a worktree with port 8100 and no primary .env fails and starts no runner" "$primary"
+out=$(WPORT=8100 w runner PRIMARY_ENV_FILE= 2>&1); rc=$?
+refused "runner in a worktree with port 8100 and no primary .env file name fails and says the default port" "(no primary .env: the default port 8100)"
+printf 'WATCHTOWER_API_PORT=%%\n' > "$tmp/pct-env"
+printf 'WATCHTOWER_API_PORT=%s\n' "$port" > "$tmp/pct-wt-env"
+out=$(make -s -f Makefile -f - WORKTREE=1 ENV_FILE="$tmp/pct-wt-env" PRIMARY_ENV_FILE="$tmp/pct-env" print <<<'print: ; @echo "$(PRIMARY_PORT) [$(PRIMARY_RUNNER_PORT)]"')
+check "a primary .env port that is not all digits gives the primary port 8100" '[ "$out" = "8100 []" ]'
 : > "$tmp/calls"
 out=$(WPORT=8100 w up WORKTREE_RUNNER=1 2>&1); rc=$?
 refused "up WORKTREE_RUNNER=1 in a worktree with the port of the primary api starts no runner" "$primary"
