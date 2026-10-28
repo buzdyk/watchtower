@@ -1,5 +1,6 @@
 #!/bin/bash
-# Checks the docker-in-docker options in .devcontainer/devcontainer.json.
+# Checks the docker-in-docker options and the mounts in .devcontainer/devcontainer.json, and
+# .devcontainer/repos.sh, which makes repos/.
 set -u
 cd "$(dirname "$0")/.."
 fails=0
@@ -8,10 +9,10 @@ check() {
   if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
 }
 
-# pool_of prints the dockerDefaultAddressPool of the docker-in-docker feature in a JSONC file.
-# The scan keeps "..." strings as they are, removes // and /* */ comments, and removes a comma
-# before } or ]. Then JSON.parse reads the text.
-pool_of() {
+# jsonc_of prints the value of a JS expression on j, the parsed JSONC file. The scan keeps "..."
+# strings as they are, removes // and /* */ comments, and removes a comma before } or ]. Then
+# JSON.parse reads the text.
+jsonc_of() {
   node -e '
     const src = require("fs").readFileSync(process.argv[1], "utf8");
     let out = "";
@@ -33,9 +34,14 @@ pool_of() {
         out += c;
       }
     }
-    const dind = JSON.parse(out).features["ghcr.io/devcontainers/features/docker-in-docker:2"];
-    process.stdout.write(dind.dockerDefaultAddressPool ?? "");
-  ' "$1"
+    const j = JSON.parse(out);
+    process.stdout.write(String(eval(process.argv[2])));
+  ' "$1" "$2"
+}
+
+# pool_of prints the dockerDefaultAddressPool of the docker-in-docker feature in a JSONC file.
+pool_of() {
+  jsonc_of "$1" 'j.features["ghcr.io/devcontainers/features/docker-in-docker:2"].dockerDefaultAddressPool ?? ""'
 }
 
 pool=$(pool_of .devcontainer/devcontainer.json)
@@ -64,6 +70,49 @@ check "the parse reads a /* */ comment" '[ "$block" = "$want" ]'
 check "the parse reads a comma before }" '[ "$comma_obj" = "$want" ]'
 check "the parse reads a comma before ]" '[ "$comma_arr" = "$want" ]'
 check "the parse keeps // in a string" '[ "$slashes" = "$want" ]'
+
+# repos/ is a Docker volume, not a part of the bind mount of the workspace: the bind mount of
+# macOS drops modes (WT-535). The volume name has the devcontainer id, so that two checkouts
+# do not share one volume.
+repos=$(jsonc_of .devcontainer/devcontainer.json \
+  '(j.mounts ?? []).filter((m) => /(^|,)target=\/workspace\/repos(,|$)/.test(m)).join("\n")')
+check "one mount has the target /workspace/repos" '[ -n "$repos" ] && [ "$(printf "%s\n" "$repos" | wc -l)" -eq 1 ]'
+check "the mount of /workspace/repos is a volume" '[[ ,$repos, == *,type=volume,* ]]'
+check "the volume name has the devcontainer id" '[[ ,$repos, == *",source=watchtower-repos-\${devcontainerId},"* ]]'
+
+# A new volume belongs to root. repos.sh gives repos/ to the user before the clone. It runs in a
+# temp workspace. The stubs of stat, id, sudo and git write their calls to a log. stat gives the
+# owner in REPOS_UID, id gives 1000.
+ws=$(mktemp -d)
+trap 'rm -f "$tmp"; rm -rf "$ws"' EXIT
+mkdir -p "$ws/.devcontainer" "$ws/bin"
+cp .devcontainer/repos.sh "$ws/.devcontainer/"
+printf '#!/bin/sh\necho "$REPOS_UID"\n' >"$ws/bin/stat"
+printf '#!/bin/sh\necho 1000\n' >"$ws/bin/id"
+printf '#!/bin/sh\necho "sudo $*" >>"$REPOS_LOG"\n' >"$ws/bin/sudo"
+printf '#!/bin/sh\necho "git $*" >>"$REPOS_LOG"\n[ "$1" = clone ] && mkdir -p "$3/.git"\nexit 0\n' >"$ws/bin/git"
+chmod +x "$ws/bin"/*
+# run_repos runs repos.sh with the owner of repos/ in $1 and GH_TOKEN in $2 (default x).
+run_repos() {
+  rm -rf "$ws/repos"
+  : >"$ws/log"
+  REPOS_UID=$1 REPOS_LOG="$ws/log" GH_TOKEN=${2-x} PATH="$ws/bin:$PATH" \
+    bash "$ws/.devcontainer/repos.sh" >/dev/null 2>&1
+  rc=$?
+  log=$(cat "$ws/log")
+}
+clone="git clone https://github.com/buzdyk/watchtower.git repos/watchtower"
+run_repos 0
+check "repos.sh gives a repos/ of root to the user before the clone" \
+  '[ $rc -eq 0 ] && [ "$log" = "$(printf "sudo chown 1000:1000 repos\n%s" "$clone")" ]'
+run_repos 1000
+check "repos.sh does not run chown on a repos/ of the user" '[ $rc -eq 0 ] && [ "$log" = "$clone" ]'
+check "repos.sh gives the clone the compose project watchtower-runner" \
+  '[ "$(cat "$ws/repos/watchtower/.env")" = "COMPOSE_PROJECT_NAME=watchtower-runner" ]'
+run_repos 1000 ""
+check "repos.sh with no GH_TOKEN and no clone stops with exit 1, before git clone" \
+  '[ $rc -eq 1 ] && [[ $log != *"git clone"* ]]'
+check "post-create.sh runs repos.sh" 'grep -qxF "bash .devcontainer/repos.sh" .devcontainer/post-create.sh'
 
 # Version 2.17.0 of the docker-in-docker feature has the dockerDefaultAddressPool option. The lock
 # must not go below it.
