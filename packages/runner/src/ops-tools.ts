@@ -239,11 +239,10 @@ export function createOpsTools({
         if (action !== "pull" && lastHealth?.healthy !== true) {
           return refuse(lastHealth ? `done needs a healthy op_health. ${lastHealth.problem} Use status failed.` : "Call op_health before done.");
         }
-        if (action === "pull") followUp = pullFollowUp(executed.changedFiles ?? []);
-      } else if (action === "pull" && executed?.fastForwarded) {
-        // The fast-forward happened. A later pull is a no-op that names no follow-up, so this run names it.
-        followUp = pullFollowUp(executed.changedFiles ?? []);
       }
+      // The follow-up of a pull comes from the files of the fast-forward. A failed pull that did not move HEAD
+      // names none. After a fast-forward, a later pull is a no-op that names no follow-up, so this run names it.
+      if (action === "pull") followUp = executed && (executed.exitCode === 0 || executed.fastForwarded) ? pullFollowUp(executed.changedFiles ?? []) : null;
       finished = { status, summary: mask([summary, ...facts(status, followUp)].join("\n\n")), followUp };
       return ok({ status, followUp, result: "The run ends now." });
     },
@@ -257,11 +256,12 @@ export function createOpsTools({
         const n = executed?.changedFiles?.length ?? 0;
         out.push(n ? `The fast-forward changed ${n} files.` : "The checkout was at origin/main already.");
       }
-      if (followUp) out.push(`Follow-up: ${followUp}. ${FOLLOW_UP_WHY[followUp]}`);
+      if (followUp) out.push(followUpLine(followUp));
       return out;
     }
     if (!executed) {
       if (action === "pull" && lastCheck?.blockers.length) out.push(`The pull did not run. ${lastCheck.blockers.join(" ")}`);
+      if (followUp) out.push(followUpLine(followUp));
       return out;
     }
     if (executed.exitCode !== 0) {
@@ -271,6 +271,8 @@ export function createOpsTools({
         if (followUp) out.push(`After the install succeeds, run ${followUp}. ${FOLLOW_UP_WHY[followUp]}`);
       } else if (action === "pull") {
         out.push("Nothing was reset, stashed or forced.");
+      } else if (followUp) {
+        out.push(followUpLine(followUp));
       }
       out.push(block("The end of the output", executed.outputTail));
       return out;
@@ -279,8 +281,13 @@ export function createOpsTools({
       out.push(lastHealth.problem!);
       if (lastHealth.runnerLogTail) out.push(block("The end of .data/runner.log", lastHealth.runnerLogTail));
     }
-    if (action === "pull" && followUp) out.push(`Follow-up: ${followUp}. ${FOLLOW_UP_WHY[followUp]}`);
+    if (followUp) out.push(followUpLine(followUp));
     return out;
+  }
+
+  // The reason of a follow-up is known only for a pull: the files that it changed.
+  function followUpLine(followUp: OpsAction): string {
+    return action === "pull" ? `Follow-up: ${followUp}. ${FOLLOW_UP_WHY[followUp]}` : `Follow-up: ${followUp}.`;
   }
 
   return {

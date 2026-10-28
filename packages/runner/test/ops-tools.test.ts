@@ -378,6 +378,24 @@ describe("op_finish", () => {
     expect(await call(OP_FINISH, { status: "done", summary: "Up." })).toMatchObject({ error: true, text: "Call op_health before done." });
   });
 
+  it("pull: names no follow-up when the pull did not move HEAD, also when the agent gives one", async () => {
+    const { call, tools } = await opsSetup("pull", {
+      fail: { "git merge --ff-only origin/main": { exitCode: 128, output: "fatal: Not possible to fast-forward, aborting.\n" } },
+    });
+    await call(OP_EXECUTE);
+    expect((await call(OP_FINISH, { status: "failed", summary: "The merge failed.", followUp: "up" })).json).toMatchObject({ followUp: null });
+    expect(tools.finished()).toMatchObject({ status: "failed", followUp: null });
+    expect(tools.finished()!.summary).not.toContain("Follow-up");
+  });
+
+  it("up: names the follow-up of the agent with no reason of a pull", async () => {
+    const { call, tools } = await opsSetup("up");
+    await call(OP_EXECUTE);
+    await call(OP_HEALTH);
+    await call(OP_FINISH, { status: "done", summary: "Up.", followUp: "runner" });
+    expect(tools.finished()).toEqual({ status: "done", followUp: "runner", summary: "Up.\n\nFollow-up: runner." });
+  });
+
   it("pull: adds the blockers of op_check to the summary of a pull that did not run", async () => {
     const { call, tools, exec } = await opsSetup("pull", { branch: "feature" });
     await call(OP_CHECK);
