@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { agentRun, questionInput, setup, startRun } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("runs", () => {
   it("queues a run in a watch, with the issue of the watch", async () => {
@@ -299,8 +303,9 @@ describe("runs", () => {
     expect(invalid.body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["branch", "prUrl", "status"]);
   });
 
-  // The runner claims the run, then starts the agent with a first heartbeat. No other record is made.
-  it("sets lastHeartbeatAt on a heartbeat, and only then", async () => {
+  // The runner claims the run, then starts the agent with a first heartbeat. A claim or an update without a
+  // change to running sets no heartbeat.
+  it("sets lastHeartbeatAt on a heartbeat, not on a claim or an update without a change to running", async () => {
     const { call, client } = await setup();
     const run = await startRun(client, "WT-1");
     const claimed = (await client.runs.claim())!;
@@ -367,6 +372,21 @@ describe("runs", () => {
       expect(results.map((r) => r.status).toSorted()).toEqual([200, 409]);
       expect(results.find((r) => r.status === 409)!.body).toEqual({ error: "the run is running" });
       expect((await client.runs.get(run.id)).status).toBe("running");
+    });
+
+    // A waiting run keeps the heartbeat of its last turn. Without a new heartbeat, the heartbeat check of
+    // another runner interrupts the run before the turn sends its first heartbeat.
+    it("the change to running sets the heartbeat", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-10-20T09:00:00.000Z"));
+      const { client } = await setup();
+      const run = await agentRun(client);
+      await client.questions.create(questionInput(run.id));
+      expect(await client.runs.get(run.id)).toMatchObject({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:00:00.000Z" });
+
+      vi.setSystemTime(new Date("2026-10-20T10:00:00.000Z"));
+      const again = await client.runs.update(run.id, { status: "running", error: null });
+      expect(again).toMatchObject({ status: "running", lastHeartbeatAt: "2026-10-20T10:00:00.000Z" });
     });
 
     it("updates a running run without a status, or with another status, as before", async () => {

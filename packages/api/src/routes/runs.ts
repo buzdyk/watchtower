@@ -209,9 +209,12 @@ export function runRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_D
           requireNotDone(await requireWatch(tx, run.watchId));
           await requireNoActiveRun(tx, run, run.id);
         }
+        // The change to running also sets the heartbeat. A waiting run keeps the heartbeat of its last turn,
+        // and the heartbeat check of another runner must not find the new turn stale before its first beat.
+        const at = now();
         const [row] = await tx
           .update(runs)
-          .set({ ...input, updatedAt: now() })
+          .set({ ...input, ...(input.status === "running" ? { lastHeartbeatAt: at } : {}), updatedAt: at })
           .where(and(eq(runs.id, run.id), input.status === "running" ? ne(runs.status, "running") : undefined))
           .returning(fields(runs));
         // Another change to running came between the read and the update.
