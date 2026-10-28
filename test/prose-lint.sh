@@ -3,6 +3,7 @@
 # --github mode, and the rules for history and for an issue key at the start of a comment.
 set -u
 cd "$(dirname "$0")/.."
+command -v jq >/dev/null || { echo "test/prose-lint.sh: jq is missing: install jq" >&2; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp/state"
