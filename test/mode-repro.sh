@@ -1,7 +1,7 @@
 #!/bin/bash
-# Checks scripts/mode-repro in a temp dir: a candidate that cannot run is an error, not a drop,
-# a chmod that never gives 755 does not loop forever, and the watcher check counts only the
-# worktrees that git can read. Few loops keep the test fast.
+# Checks scripts/mode-repro in a temp dir: a candidate that cannot run or does no rewrite is an
+# error, not a drop, a chmod that never gives 755 does not loop forever, and the watcher check
+# counts only the worktrees that git can read. Few loops keep the test fast.
 set -u
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -28,8 +28,20 @@ printf 'require("fs").chmodSync = () => { throw Object.assign(new Error("EPERM")
 NODE_OPTIONS="--require $tmp/no-chmod.js" repro
 check "a chmod that never gives 755 stops in time" '[ $rc -ne 124 ]'
 check "the edit candidate counts each try as start not 755, not as a drop" \
-  '[ $rc -eq 0 ] && [[ $out == *"edit    not 755 after rewrite 0/0, failed calls 0, start not 755 30"* ]]'
+  '[[ $out == *"edit    not 755 after rewrite 0/0, failed calls 0, start not 755 30"* ]] &&
+    [[ $out != *dropped* ]] && [[ $out != *"no drop"* ]]'
+check "an edit candidate with no rewrite is an error, exit 2" \
+  '[ $rc -eq 2 ] && [[ $out == *"the edit candidate did no rewrite"* ]]'
 check "the temp dir is gone after the run" '[ "$left" -eq 0 ]'
+
+# fs.openSync of node fails for the temp file of each rewrite: no rewrite gets to the rename.
+printf '%s\n' 'const fs = require("fs"), open = fs.openSync;' \
+  'fs.openSync = (p, ...a) => { if (String(p).endsWith(".tmp")) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); return open(p, ...a); };' \
+  >"$tmp/no-open.js"
+NODE_OPTIONS="--require $tmp/no-open.js" repro
+check "an edit candidate whose rewrites all fail is an error, exit 2, not a drop" \
+  '[ $rc -eq 2 ] && [[ $out == *"rewrite 0/0, failed calls 30,"* ]] && [[ $out != *dropped* ]] && [[ $out != *"no drop"* ]]'
+check "the temp dir is gone after the failed rewrites" '[ "$left" -eq 0 ]'
 
 # A chmod that changes no mode: the file of sed -i is not 755 at the start.
 mkdir "$tmp/stub"

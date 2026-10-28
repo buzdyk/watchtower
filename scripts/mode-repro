@@ -13,10 +13,12 @@
 #
 # sed -i and edit need a 755 file at the start. When chmod 755 does not give 755, they try again
 # with a new file: sed -i 10 times, edit 10 x EDIT_LOOPS times in all. A file that is not 755 at
-# the start is a "start not 755", not a drop.
+# the start is a "start not 755", not a drop. A rewrite of edit is done only after its rename.
 #
-# Exit 1 when a candidate drops a bit in a <dir>. Exit 2 on a usage error, or when a candidate
-# cannot run (for example, node is not on PATH). The script removes its temp dir on each exit.
+# Exit 1 when a candidate drops a bit in a <dir>. Exit 2 on a usage error, when a candidate
+# cannot run (for example, node is not on PATH), or when edit does no rewrite: then edit measured
+# nothing. A sed -i with no 755 start is not an error: then chmod 755 does not give 755, and the
+# chmod candidate counts that as a drop. The script removes its temp dir on each exit.
 set -u
 [ $# -gt 0 ] || { echo "usage: scripts/mode-repro <dir>..." >&2; exit 2; }
 loops=${CHMOD_LOOPS:-300}
@@ -75,7 +77,6 @@ for (let t = 0; done < n && t < 10 * n; t++) {
     // The start must be 755. A failed chmod here is the chmod candidate, not this one: try again.
     try { fs.chmodSync(f, 0o755); } catch {}
     if ((fs.statSync(f).mode & 0o777) !== 0o755) { fs.rmSync(f, { force: true }); notStart++; continue; }
-    done++;
     const mode = fs.lstatSync(f).mode;
     const tmp = `${f}.tmp`;
     const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, mode & 0o7777);
@@ -83,15 +84,19 @@ for (let t = 0; done < n && t < 10 * n; t++) {
     try { fs.fchmodSync(fd, mode); } catch {} // The tool goes on when fchmod fails.
     fs.closeSync(fd);
     fs.renameSync(tmp, f);
-    if ((fs.statSync(f).mode & 0o777) !== 0o755) bad++;
+    // A rewrite is done only after the rename.
+    const after = fs.statSync(f).mode & 0o777;
+    done++;
+    if (after !== 0o755) bad++;
   } catch { errors++; } // An EACCES of the mount on open or rename: the tool then writes in place.
 }
 process.stdout.write(`${bad}/${done}, failed calls ${errors}, start not 755 ${notStart}`);
 EOF
 )
   rc=$?
-  [ $rc -eq 0 ] && [[ $edit =~ ^[0-9]+/ ]] || error "the edit candidate cannot run in $d: node exit $rc, output '$edit'"
+  [ $rc -eq 0 ] && [[ $edit =~ ^[0-9]+/([0-9]+), ]] || error "the edit candidate cannot run in $d: node exit $rc, output '$edit'"
   echo "edit    not 755 after rewrite $edit"
+  [ "${BASH_REMATCH[1]}" != 0 ] || error "the edit candidate did no rewrite in $d"
   [ "${edit%%/*}" = 0 ] || drops=$((drops + 1))
   rm -rf "$d"
 done
