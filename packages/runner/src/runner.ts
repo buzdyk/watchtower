@@ -376,6 +376,9 @@ export function createRunner({
   // check: its branch had no open PR, another open PR, or a PR whose base is not prBase. GitHub gets no
   // new question, and the log no new line, until one of the two commits moves.
   const noOpenPr = new Map<string, string>();
+  // The count of retargets. A merge check that a retarget passed keeps no entry in noOpenPr: gh can give it the
+  // base from before the retarget.
+  let retargets = 0;
   // The same commits of each issue whose merge had no conflicts at the last check, with mergeMain conflicts.
   // The API and git merge-tree get no new call until one of the two commits moves.
   const noConflicts = new Map<string, string>();
@@ -1742,6 +1745,7 @@ export function createRunner({
   // True when the runner queued a merge run in the watch.
   async function queueMerge(w: InProgressWatch, issue: string, baseSha: string): Promise<boolean> {
     const root = worktrees.root;
+    const retargetsAtStart = retargets;
     let branch = w.latestRun?.branch ?? mergeBranches.get(issue);
     if (!branch) {
       branch = (await linear.getIssue(issue)).branch;
@@ -1765,12 +1769,12 @@ export function createRunner({
     const open = await github.findOpenPr({ cwd: root, branch });
     if (!open || !w.prUrl || !samePr(open.url, w.prUrl)) {
       if (open) log(`merge check ${issue}: the open PR of ${branch} is ${open.url}, not the PR of the watch ${w.prUrl}`);
-      noOpenPr.set(issue, commits);
+      if (retargets === retargetsAtStart) noOpenPr.set(issue, commits);
       return false;
     }
     if (open.base !== prBase) {
       log(`merge check ${issue}: the base of ${open.url} is ${open.base}, not ${prBase}`);
-      noOpenPr.set(issue, commits);
+      if (retargets === retargetsAtStart) noOpenPr.set(issue, commits);
       return false;
     }
     noOpenPr.delete(issue);
@@ -1860,6 +1864,7 @@ export function createRunner({
     }
     // The merge check kept "no open PR on prBase" for the commits of the branch and of prBase. The new base does
     // not change them, so the next merge check asks GitHub again.
+    retargets++;
     if (w.issue) noOpenPr.delete(w.issue);
     log(`merged check ${name}: the base PR of ${prUrl} landed, so the runner retargets it to ${prBase}`);
     return null;
