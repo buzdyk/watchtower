@@ -383,6 +383,66 @@ describe("createCheckout", () => {
     });
   });
 
+  describe("a check with a compose stack", () => {
+    const TURN = "a turn runs in the checkout";
+    const STACK = "a compose stack of the checkout is up, and new files would restart it";
+    const up = [{ Name: "watchtower", Status: "running(3)", ConfigFiles: "/repo/compose.yaml" }];
+    const fetch = Object.assign(new Error("exit 128"), { stderr: "fatal: unable to access" });
+
+    it("gives current when the checkout is at origin/main and its stack is up", async () => {
+      const { checkout } = setup({ origin: OLD, stacks: up, behind: "0" });
+      expect(await checkout.check(TURN)).toEqual({ status: "current", commit: OLD });
+    });
+
+    it("gives the stack and the reason of the check when the checkout is behind and its stack is up", async () => {
+      const { checkout, gitCalls } = setup({ stacks: up, behind: "3" });
+      expect(await checkout.check(TURN)).toEqual({ status: "skipped", reason: `${STACK} (${TURN})`, commit: OLD, behind: 3 });
+      expect(gitCalls().map((a) => a[0])).not.toContain("merge");
+    });
+
+    it("gives the stack, not the commits that origin/main does not have, as the update does", async () => {
+      const { checkout } = setup({ stacks: up, ancestor: false, behind: "2" });
+      expect(await checkout.check(TURN)).toEqual({ status: "skipped", reason: `${STACK} (${TURN})`, commit: OLD, behind: 2 });
+    });
+
+    it.each([
+      ["only the stacks of worktrees are up", [{ Name: "watchtower-runner-wt-12", Status: "running(3)", ConfigFiles: "/repo/.worktrees/wt-12/compose.yaml" }]],
+      ["the environment has no docker", Object.assign(new Error("spawn docker ENOENT"), { code: "ENOENT" })],
+    ])("gives only the reason of the check when %s", async (_, stacks) => {
+      const { checkout } = setup({ stacks, behind: "3" });
+      expect(await checkout.check(TURN)).toEqual({ status: "skipped", reason: TURN, commit: OLD, behind: 3 });
+    });
+
+    it.each([
+      ["fails", Object.assign(new Error("exit 1"), { stderr: "Cannot connect to the Docker daemon" })],
+      ["times out", Object.assign(new Error("Command failed: docker compose ls --format json"), { killed: true, signal: "SIGTERM", code: null, stderr: "" })],
+    ])("gives only the reason of the check when docker compose ls %s", async (_, stacks) => {
+      const { checkout } = setup({ stacks, behind: "3" });
+      expect(await checkout.check(TURN)).toEqual({ status: "skipped", reason: TURN, commit: OLD, behind: 3 });
+    });
+
+    it("gives the stack, the reason of the check and the error of the fetch when the fetch fails and the stack is up", async () => {
+      const { checkout } = setup({ stacks: up, fetch });
+      expect(await checkout.check(TURN)).toEqual({
+        status: "skipped",
+        reason: `${STACK} (${TURN}); git fetch failed: fatal: unable to access`,
+        commit: OLD,
+        behind: null,
+      });
+    });
+
+    it("gives the reason of the check and the error of the fetch when the fetch fails and no stack is up", async () => {
+      const { checkout, exec } = setup({ fetch });
+      expect(await checkout.check(TURN)).toEqual({
+        status: "skipped",
+        reason: `${TURN}; git fetch failed: fatal: unable to access`,
+        commit: OLD,
+        behind: null,
+      });
+      expect(exec.mock.calls.some(([file]) => file === "docker")).toBe(true);
+    });
+  });
+
   it("counts against the origin of now in a real repo, also when it skips a checkout with changes", async () => {
     const dir = mkdtempSync(join(tmpdir(), "runner-checkout-"));
     const gitEnv = {
