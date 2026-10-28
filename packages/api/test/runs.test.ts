@@ -289,6 +289,15 @@ describe("runs", () => {
     expect((await client.runs.get(run.id)).heldBy).toEqual([]);
   });
 
+  it("clears heldBy on a change to a status other than queued, also when the body sends one (WT-120)", async () => {
+    const { client } = await setup();
+    const run = await startRun(client, "WT-1");
+    await client.runs.update(run.id, { heldBy: ["WT-7"] });
+
+    expect(await client.runs.update(run.id, { status: "failed", heldBy: ["WT-8"] })).toMatchObject({ status: "failed", heldBy: [] });
+    expect((await client.runs.get(run.id)).heldBy).toEqual([]);
+  });
+
   it("keeps the base of a dev run that the runner sets (WT-120)", async () => {
     const { client } = await setup();
     const { run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });

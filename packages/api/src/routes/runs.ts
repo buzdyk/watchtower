@@ -229,9 +229,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // Only a queued run is held. A run that goes back to the queue waits for a new claim.
         const queue = input.status === "queued" ? { claimedAt: null } : input.status ? { heldBy: [] } : {};
         // The hold check of the runner reads the queue before it writes heldBy. A run that left the queue since
-        // then is not held: the write of heldBy alone does not change it.
+        // then is not held: the write of heldBy alone does not change it. A status other than queued clears heldBy,
+        // also when the body sends one.
         const { heldBy, ...rest } = input;
-        const change = input.status || run.status === "queued" ? input : rest;
+        const change = (input.status ?? run.status) === "queued" ? input : rest;
         const [row] = await tx
           .update(runs)
           .set({ ...queue, ...change, ...(input.status === "running" ? { lastHeartbeatAt: at } : {}), updatedAt: at })
