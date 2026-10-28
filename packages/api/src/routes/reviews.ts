@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { CreateFinding, CreateReview, Review } from "@watchtower/contract";
-import { type Db, first, type Store } from "../db/index.ts";
+import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, findings, reviews, type Row as StoredRow } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { loadFindings, toFinding } from "./findings.ts";
@@ -12,22 +12,22 @@ const ListQuery = Review.pick({ repo: true, pr: true }).partial();
 
 type Row = StoredRow<typeof reviews>;
 
-async function withFindings(store: Store, rows: Row[]): Promise<Review[]> {
+async function withFindings(store: Reader, rows: Row[]): Promise<Review[]> {
   const all = await loadFindings(store, rows.map((r) => r.id));
   return rows.map((r) => ({ ...r, findings: all.filter((f) => f.reviewId === r.id) }));
 }
 
-async function requireReview(store: Store, id: string): Promise<Row> {
+async function requireReview(store: Reader, id: string): Promise<Row> {
   const row = await first(store.select(fields(reviews)).from(reviews).where(eq(reviews.id, id)).limit(1));
   if (!row) throw notFound("review");
   return row;
 }
 
-export function reviewRoutes(db: Db) {
+export function reviewRoutes(db: Api) {
   return new Hono()
     .post("/", async (c) => {
       const input = await readBody(c, CreateReview);
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         await requireRun(tx, input.reviewerRunId);
         const [row] = await tx
           .insert(reviews)
@@ -61,7 +61,7 @@ export function reviewRoutes(db: Db) {
     })
     .post("/:id/findings", async (c) => {
       const input = await readBody(c, CreateFinding);
-      const finding = await db.transaction(async (tx) => {
+      const finding = await db.write(async (tx) => {
         const review = await requireReview(tx, c.req.param("id"));
         const taken = await first(
           tx

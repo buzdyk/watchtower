@@ -1,12 +1,12 @@
 import { and, asc, count, desc, eq, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import type { InProgressWatch } from "@watchtower/contract";
-import { type Db, first } from "../db/index.ts";
+import { type Api, first } from "../db/index.ts";
 import { extractions, fields, issues, questions, runs, watches } from "../db/schema.ts";
 import { messageWaits } from "./messages.ts";
 import { withStack } from "./runs.ts";
 
-export function inProgressRoutes(db: Db) {
+export function inProgressRoutes(db: Api) {
   // The watches that are not done, newest first. Each row tells what the watch is: the title of its
   // issue, or the prompt of its first run. It also tells what the watch waits for.
   return new Hono().get("/", async (c) => {

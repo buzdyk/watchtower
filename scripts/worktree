@@ -25,11 +25,21 @@
 #   - else a new branch $BRANCH from $BASE.
 # An existing branch is never put on $BASE again.
 #
-# An existing .worktrees/$NAME is not changed: the script exits 0. When $BRANCH is checked out
-# in a worktree under .worktrees/, the script uses that worktree and does not change it: git
-# allows one worktree for each branch. When $BRANCH is checked out in the primary checkout or
-# in a worktree outside .worktrees/, the script fails. A run that fails removes the worktree
-# that it added, and the branch that it made, so the next run starts again.
+# An existing .worktrees/$NAME is not changed: the script exits 0, or 1 when the bin check fails.
+# When $BRANCH is checked out in a worktree under .worktrees/, the script uses that worktree and
+# does not change it: git allows one worktree for each branch. When $BRANCH is checked out in the
+# primary checkout or in a worktree outside .worktrees/, the script fails. A run that fails
+# removes the worktree that it added, and the branch that it made, so the next run starts again.
+#
+# The bin check: a PATH lookup skips an entry that is not an executable file, e.g. a directory.
+# npx (npm exec) and the lifecycle scripts put the node_modules/.bin of each ancestor directory
+# on PATH, and a worktree is under repos/watchtower and /workspace. So a bin of the worktree that
+# is not executable falls back to the bin of another checkout, e.g. a second vitest. After pnpm
+# install, and on an existing worktree (also the worktree of $BRANCH), the script reads each
+# entry of node_modules/.bin at the worktree root and in each packages/*. When one or more
+# entries are not executable files, the script lists them and fails. It does not repair them. On
+# a new worktree, the undo removes the worktree. An existing worktree is not changed. With
+# WORKTREE_SKIP_INSTALL=1, a new worktree gets no check.
 #
 # Output: on success, the last line is WORKTREE=<absolute path of the worktree to use>.
 set -euo pipefail
@@ -42,6 +52,26 @@ fail() {
   exit 1
 }
 trap 'fail "the command on line $LINENO failed (exit $?)."' ERR
+
+# check_bins <worktree> <fix>: fail when an entry of a node_modules/.bin is not an executable file.
+check_bins() {
+  local dir f bad=()
+  shopt -s nullglob dotglob
+  for dir in "$1/node_modules/.bin" "$1"/packages/*/node_modules/.bin; do
+    for f in "$dir"/*; do
+      [[ -f "$f" && -x "$f" ]] || bad+=("$f")
+    done
+  done
+  shopt -u nullglob dotglob
+  [[ ${#bad[@]} -eq 0 ]] && return 0
+  {
+    echo "scripts/worktree: these bins of $1 are not executable files:"
+    printf '  %s\n' "${bad[@]}"
+    echo "A command in the worktree then runs the bin of another checkout on PATH. $2"
+  } >&2
+  exit 1
+}
+reinstall_fix() { echo "Run pnpm install --frozen-lockfile in $1 again."; }
 
 NAME="${NAME:-}"
 [[ -n "$NAME" ]] || fail "NAME is required. Usage: make worktree NAME=<name> [BRANCH=<branch>] [BASE=<ref>]"
@@ -58,6 +88,7 @@ cd "$ROOT"
 WT=".worktrees/$NAME"
 
 if [[ -e "$WT" ]]; then
+  check_bins "$ROOT/$WT" "$(reinstall_fix "$ROOT/$WT")"
   echo "$WT exists: no change."
   echo "WORKTREE=$ROOT/$WT"
   exit 0
@@ -94,6 +125,7 @@ if [[ -n "$other" ]]; then
   fi
   [[ "$other_real/" == "$worktrees_real/"?* ]] ||
     fail "the branch $BRANCH is checked out in $other, which is not a worktree under .worktrees/. Check out another branch there, then run make worktree again."
+  check_bins "$other" "$(reinstall_fix "$other")"
   echo "The branch $BRANCH is checked out in $other: the script uses that worktree, no change."
   echo "WORKTREE=$other"
   exit 0
@@ -285,6 +317,7 @@ echo "    compose project $PROJECT, api on port $api_port, web on port $web_port
 if [[ "${WORKTREE_SKIP_INSTALL:-}" != 1 ]]; then
   # install-deps logs its own failure. The undo removes the worktree and the branch.
   INSTALL_DEPS_NAME=scripts/worktree "$here/install-deps" "$WT" || exit 1
+  check_bins "$ROOT/$WT" "The script removes $WT. Run make worktree again: it runs pnpm install --frozen-lockfile again."
 fi
 
 echo "Worktree ready: $WT (branch $BRANCH)"

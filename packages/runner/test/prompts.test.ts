@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { handoffPrompt, issuePrompt, mergePrompt, prNumber, systemAppend, watchScopingPrompt } from "../src/prompts.ts";
+import { handoffPrompt, issuePrompt, mergePrompt, prNumber, systemAppend, chatPrompt } from "../src/prompts.ts";
 import { issue } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -40,10 +40,11 @@ describe("record_extraction in the prompts", () => {
     );
   });
 
-  it("tells a scoping run without an issue to record each piece of unfiled work", () => {
-    expect(watchScopingPrompt("Look into the logs.")).toMatch(
-      /^3\. Call record_extraction for each piece of unfiled work that you find/m,
-    );
+  it("tells a chat to record work with no ticket, and to create a Linear issue only when the person asks", () => {
+    const append = systemAppend(true, false, undefined, true);
+    expect(append).toMatch(/^When you find work that has no ticket, call record_extraction for each piece\./m);
+    expect(append).toMatch(/^When a skill says "file an issue", call record_extraction\. Create a Linear issue only when the person asks for it\.$/m);
+    expect(append).not.toContain("Do not create a Linear issue.");
   });
 });
 
@@ -117,5 +118,35 @@ describe("merge prompts", () => {
     expect(append).toContain("do not rebase");
     expect(append).not.toContain("handoff run");
     expect(append).not.toContain("update_pr");
+  });
+});
+
+// A chat: a person leads it in the primary checkout of the runner (ADR 0011).
+describe("chats in the prompts", () => {
+  it("gives the message of the user as it is, so a slash command runs its skill", () => {
+    expect(chatPrompt("  /adr Chats in the checkout \n")).toBe("/adr Chats in the checkout");
+  });
+
+  it("asks what to do when the run has no message", () => {
+    expect(chatPrompt("  ")).toBe("The user started this run with no message. Ask what to do.");
+  });
+
+  it("tells a chat that it works on main, commits and pushes only when the person asks, and merges nothing", () => {
+    const append = systemAppend(true, false, undefined, true);
+    expect(append).toContain("This is a chat in the primary checkout of the runner, on main.");
+    expect(append).toContain("Commit on main and push main to origin only when the person asks.");
+    expect(append).toContain("Do not merge a PR from a chat.");
+    expect(append).toContain("call ask_question");
+    expect(append).toContain("suggest_issues");
+    expect(append).not.toContain("Linear is read-only for you.");
+    expect(systemAppend(true, true, undefined, true)).not.toContain("suggest_issues");
+  });
+
+  it("tells a chat that the linear server of .mcp.json uses LINEAR_TOKEN of the devcontainer", () => {
+    expect(systemAppend(true, false, undefined, true)).toContain("The linear server of .mcp.json uses LINEAR_TOKEN of the devcontainer.");
+  });
+
+  it("gives no chat lines to the other runs", () => {
+    expect(systemAppend(true, false)).not.toContain("This is a chat");
   });
 });

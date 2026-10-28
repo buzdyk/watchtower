@@ -1,5 +1,4 @@
 import { Heart, HeartCrack, HeartPulse } from "lucide-react";
-import { Link } from "react-router";
 import type { Run } from "@watchtower/contract";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate, formatDuration, formatRelative } from "../time.ts";
@@ -12,11 +11,10 @@ const HEARTBEAT_LIMIT_MS = 2 * 60_000;
 
 type RunCardProps = {
   run: Run;
-  chatLink?: boolean;
 };
 
 // The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted.
-export function RunCard({ run, chatLink = true }: RunCardProps) {
+export function RunCard({ run }: RunCardProps) {
   const kind = run.kind ?? "from status";
   return (
     <article className="card" aria-label={`${run.issue ?? "No issue"} ${kind}`}>
@@ -28,11 +26,6 @@ export function RunCard({ run, chatLink = true }: RunCardProps) {
       </p>
       <p className="run-time">{elapsed(run)}</p>
       {run.error && <p className={run.status === "interrupted" ? "run-reason" : "run-error"}>{run.error}</p>}
-      {chatLink && (
-        <p className="run-links">
-          <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>Open chat</Link>
-        </p>
-      )}
     </article>
   );
 }

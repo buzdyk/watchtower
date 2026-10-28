@@ -47,65 +47,185 @@ export function toolSummary(tool: string, input: unknown, mask: Mask): string {
   return `${line.slice(0, ACTIVITY_SUMMARY_MAX - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
 
-// The first line of a command, before a heredoc. The lines after it can hold the contents of a file.
+// The scan reads at most this number of characters of a command. A command is input from the agent, so this
+// sets a limit on the work of the scan.
+const SCAN_MAX = 8192;
+
+// The first line of a command, before a heredoc. The lines after it can hold the contents of a file. The scan
+// reads only the first SCAN_MAX characters. If no cut comes in them, the line stops at SCAN_MAX with "…", and
+// the text after it does not show. The cut drops a high surrogate at its end.
 function firstLine(command: string): string {
   const text = command.trimStart();
-  const end = heredocOrNewline(text);
-  return (end === -1 ? text : text.slice(0, end)).trimEnd();
+  const scanned = text.slice(0, SCAN_MAX);
+  const end = heredocOrNewline(scanned);
+  if (end !== -1) return text.slice(0, end).trimEnd();
+  if (text.length <= SCAN_MAX) return text.trimEnd();
+  return `${scanned.replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
 
-const HEREDOC = /^<<-?\s*['"]?\w+/;
+// A heredoc marker at the index. The regex is sticky: the test starts at the index and does not copy the text.
+const HEREDOC = /<<-?\s*['"]?\w+/y;
+function heredocAt(text: string, i: number): boolean {
+  HEREDOC.lastIndex = i;
+  return HEREDOC.test(text);
+}
 
-// The index of the first newline, or of the first heredoc marker outside single quotes, double quotes,
-// $'…', $((…)), ((…)), $[…] and ${…}, whichever comes first. In arithmetic, << is a shift. In ${…}, << is a
-// part of a pattern. A <<< is not a heredoc marker. A backslash outside single quotes escapes the next
-// character, also in $'…'. The scan knows only these parts of the shell syntax.
+// A context of the scan: the command (the bottom of the stack), $(…), a backtick, "…", '…', $'…', ${…} or
+// arithmetic. The depth counts the plain brackets in $(…), ${…} and arithmetic. An arithmetic context has
+// its closing bracket: ) for $((…)) and ((…)), ] for $[…]. A ((…)) or $((…)) has its start and the cut
+// before it too.
+interface Context {
+  kind: "command" | "sub" | "backtick" | "double" | "single" | "ansi" | "brace" | "arith";
+  depth: number;
+  close?: ")" | "]";
+  start?: number;
+  cut?: number;
+}
+
+// The index of the first newline, or of the first heredoc marker in a context where it cuts, whichever comes
+// first. The scan keeps a stack of contexts:
+// - The command, $(…) and a backtick open '…', "…", $'…', $(…), a backtick, ${…}, $((…)), ((…)) and $[…].
+//   A << marker in them cuts. $(…) closes at the ) that matches, with plain (…) counted.
+// - A backtick closes at the next backtick that is not escaped, also in a context above it, '…' and $'…'
+//   too. That backtick closes each context above it. So a backtick opens only when no backtick is open.
+// - "…" opens $(…), a backtick, ${…}, $((…)) and $[…]. A << in it does not cut.
+// - '…' and $'…' open nothing. In '…', a backslash does not escape, but in a backtick it escapes a backtick
+//   or a backslash. In $'…', it escapes.
+// - ${…} opens '…', "…", $'…', $(…), a backtick, ${…}, $((…)) and $[…], and closes at the } that matches.
+//   A << in it is a part of a pattern.
+// - Arithmetic opens '…', "…", $(…), a backtick, ${…}, $((…)) and $[…], and closes at the )) or ] that
+//   matches. A << in it is a shift.
+// As in bash, ((…)) and $((…)) are arithmetic only when the ) that closes the inner ( comes right before
+// the ) that closes the outer one. If not, the scan goes back to its start: (( is two subshells and $(( is
+// a $( with a subshell in it. A cut in a ((…)) or $((…)) waits until the scan knows that it is arithmetic.
+// If a newline or the end of the text comes first, the scan does not use that cut. The end of the text is also
+// the end of the part that firstLine gives to the scan. A $$ is the process ID.
+// A <<< is not a heredoc marker. A backslash outside single quotes escapes the next character. A newline
+// cuts in each context, also when a context is still open. The scan knows only these parts of the shell
+// syntax.
 function heredocOrNewline(text: string): number {
-  let quote: "'" | '"' | "$'" | null = null;
-  // The depth of the arithmetic or of the ${…}, and its brackets: ( and ) for $((…)) and ((…)), [ and ] for
-  // $[…], { and } for ${…}.
-  let depth = 0;
-  let open = "(";
-  let close = ")";
+  const stack: Context[] = [{ kind: "command", depth: 0 }];
+  // The starts of the ((…)) and $((…)) that are not arithmetic.
+  const notArith = new Set<number>();
+  // The ((…)) and $((…)) on the stack, and the first cut in them.
+  let open = 0;
+  let cut = -1;
+  // A backtick context is on the stack.
+  let tick = false;
+  // A cut that waits in a ((…)) or $((…)) that is still open is not a cut.
+  const end = (i: number) => (open > 0 || cut === -1 ? i : cut);
+  // Close the backtick context and each context above it. A ((…)) or $((…)) above it is not arithmetic: its
+  // )) did not come. Then the scan drops the first of them and the contexts above it, puts back the cut
+  // from before it, and goes back to its start. The function gives the index where the scan goes on.
+  const closeTick = (i: number): number => {
+    const at = stack.findLastIndex((context) => context.kind === "backtick");
+    const arith = stack.findIndex((context, index) => index > at && context.start !== undefined);
+    if (arith !== -1) {
+      const context = stack[arith]!;
+      open -= stack.slice(arith).filter((above) => above.start !== undefined).length;
+      stack.length = arith;
+      cut = context.cut!;
+      notArith.add(context.start!);
+      return context.start! - 1;
+    }
+    stack.length = at;
+    tick = false;
+    return i;
+  };
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
-    if (c === "\n") return i;
-    if (quote === "'") {
-      if (c === "'") quote = null;
-    } else if (c === "\\") {
+    const top = stack[stack.length - 1]!;
+    const kind = top.kind;
+    if (c === "\n") return end(i);
+    // An escaped backtick does not come here: the backslash skips it, also in '…' in a backtick.
+    if (c === "`" && tick) {
+      i = closeTick(i);
+      continue;
+    }
+    if (kind === "single") {
+      // In a backtick, a backslash escapes a backtick or a backslash, also in '…'.
+      if (tick && c === "\\" && (text[i + 1] === "`" || text[i + 1] === "\\")) i++;
+      else if (c === "'") stack.pop();
+      continue;
+    }
+    if (c === "\\") {
       i++;
-      if (text[i] === "\n") return i;
-    } else if (quote === "$'") {
-      if (c === "'") quote = null;
-    } else if (quote === '"') {
-      if (c === '"') quote = null;
-    } else if (depth > 0) {
-      if (c === open) depth++;
-      else if (c === close) depth--;
-    } else if (text.startsWith("$$", i)) {
+      if (text[i] === "\n") return end(i);
+      continue;
+    }
+    if (kind === "ansi") {
+      if (c === "'") stack.pop();
+      continue;
+    }
+    if (kind === "double" && c === '"') {
+      stack.pop();
+      continue;
+    }
+    if ((kind === "sub" && c === ")") || (kind === "brace" && c === "}") || (kind === "arith" && c === top.close)) {
+      if (top.depth > 0) {
+        top.depth--;
+      } else if (kind !== "arith" || top.close === "]") {
+        stack.pop();
+      } else if (text[i + 1] === ")") {
+        stack.pop();
+        i++;
+        if (--open === 0 && cut !== -1) return cut;
+      } else {
+        // Not arithmetic. The contexts below it did not change while it was on the stack, so the scan
+        // drops it, puts back the cut from before it, and goes back to its start.
+        stack.pop();
+        open--;
+        cut = top.cut!;
+        notArith.add(top.start!);
+        i = top.start! - 1;
+      }
+      continue;
+    }
+    const command = kind === "command" || kind === "sub" || kind === "backtick";
+    if (text.startsWith("$$", i)) {
       // $$ is the process ID: a ' after it opens a single quote, not a $'…'.
-      i += 1;
-    } else if (text.startsWith("$'", i)) {
-      quote = "$'";
-      i += 1;
-    } else if (c === "'" || c === '"') {
-      quote = c;
-    } else if (text.startsWith("$((", i) || text.startsWith("((", i)) {
-      [depth, open, close] = [2, "(", ")"];
-      i += c === "$" ? 2 : 1;
-    } else if (text.startsWith("$[", i)) {
-      [depth, open, close] = [1, "[", "]"];
-      i += 1;
-    } else if (text.startsWith("${", i)) {
-      [depth, open, close] = [1, "{", "}"];
-      i += 1;
-    } else if (text.startsWith("<<<", i)) {
+      i++;
+    } else if (text.startsWith("$'", i) && (command || kind === "brace")) {
+      stack.push({ kind: "ansi", depth: 0 });
+      i++;
+    } else if (text.startsWith("$((", i) && !notArith.has(i)) {
+      stack.push({ kind: "arith", depth: 0, close: ")", start: i, cut });
+      open++;
       i += 2;
-    } else if (HEREDOC.test(text.slice(i))) {
-      return i;
+    } else if (text.startsWith("$(", i)) {
+      stack.push({ kind: "sub", depth: 0 });
+      i++;
+    } else if (text.startsWith("$[", i)) {
+      stack.push({ kind: "arith", depth: 0, close: "]" });
+      i++;
+    } else if (text.startsWith("${", i)) {
+      stack.push({ kind: "brace", depth: 0 });
+      i++;
+    } else if (command && text.startsWith("((", i) && !notArith.has(i)) {
+      stack.push({ kind: "arith", depth: 0, close: ")", start: i, cut });
+      open++;
+      i++;
+    } else if (c === "'" && kind !== "double") {
+      stack.push({ kind: "single", depth: 0 });
+    } else if (c === '"') {
+      stack.push({ kind: "double", depth: 0 });
+    } else if (c === "`") {
+      stack.push({ kind: "backtick", depth: 0 });
+      tick = true;
+    } else if (
+      (kind === "sub" && c === "(") ||
+      (kind === "brace" && c === "{") ||
+      (kind === "arith" && c === (top.close === ")" ? "(" : "["))
+    ) {
+      top.depth++;
+    } else if (command && text.startsWith("<<<", i)) {
+      i += 2;
+    } else if (command && heredocAt(text, i)) {
+      if (open === 0) return i;
+      if (cut === -1) cut = i;
     }
   }
-  return -1;
+  return end(-1);
 }
 
 // The URL without its credentials, its query and its fragment. They can hold a token. A data: URL shows
