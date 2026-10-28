@@ -8,7 +8,7 @@ import { sseChanges } from "./events.ts";
 import { createGitHub } from "./github.ts";
 import { jevFromEnv } from "./jev.ts";
 import { createLinear } from "./linear.ts";
-import { createRunner } from "./runner.ts";
+import { createRunner, serveUntilStop } from "./runner.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
@@ -100,8 +100,8 @@ async function serve(): Promise<void> {
       void runner.stop();
     });
   }
-  await runner.serve(shutdown.signal);
-  await runner.stop();
+  // A runner that lost the lease exits 1. A clean stop releases the lease after stop() ends.
+  if ((await serveUntilStop(runner, shutdown.signal)) !== 0) process.exit(1);
 }
 
 function fail(message: string): never {
