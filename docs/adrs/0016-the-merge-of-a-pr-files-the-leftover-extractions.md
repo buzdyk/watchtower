@@ -25,7 +25,9 @@ files its leftover extractions.
   extraction, and no watch starts.
 - The body of the issue is the body of the extraction and the line
   `Filed by Watch Tower when <prUrl> merged.`
-- An extraction whose filing failed stays unfiled. The user files or drops it.
+- An extraction whose filing failed stays unfiled. The user files or drops it. The file route
+  stores the body on the extraction, so the body keeps the line. Before the user files the
+  extraction, the user removes the line or keeps it.
 - A 409 from the file route skips the extraction: the user filed, dropped or fixed it. Another
   error logs a line, and the runner goes on to the next extraction. The next check tries the
   extraction again.
@@ -44,4 +46,4 @@ and Fix here needs a new run on a merged branch.
   contract holds the text (`unfiledBlock`) and its matcher (`isUnfiledBlock`). The unfiled check
   stays the last check of Mark done in the API.
 - Watch Tower stores no marker for a filing on merge. The body line of the Linear issue is the
-  record.
+  record. After a failed filing, the line can also be on an issue that the user filed.
