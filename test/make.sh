@@ -1,14 +1,14 @@
 #!/bin/bash
 # Checks the runner targets of the Makefile with a stub runner and a fake API, and the network
-# prune and compose calls of up and down with a stub docker. The real docker is not used.
+# prune and compose calls of up and down and the calls of make prune with a stub docker. The real docker is not used.
 set -u
 cd "$(dirname "$0")/.."
 # A run of the runner has WATCHTOWER_RUN in its env, and with it no runner starts. The checks
 # below set it only where they test it. pnpm test runs this file with the marker.
 # WORKTREE_RUNNER=1 in the shell starts a runner in a worktree. The checks below set it only where
 # they test it.
-# The prune checks use the default NET_GRACE of 300 s, not the NET_GRACE of the shell.
-unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE
+# The prune checks use the default NET_GRACE of 300 s and PRUNE_AGE of 72h, not the values of the shell.
+unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE PRUNE_AGE
 tmp=$(mktemp -d)
 mkdir -p "$tmp/docker/ps" "$tmp/docker/created" && : > "$tmp/docker/networks"
 fails=0
@@ -246,16 +246,27 @@ check "a git worktree is a worktree" '[ "$(detect "$tmp/repo-wt")" = "[1]" ]'
 git -C "$tmp/repo" worktree add -q "$tmp/repo-broken" 2>/dev/null
 echo "gitdir: $tmp/moved/.git/worktrees/repo-broken" > "$tmp/repo-broken/.git"
 check "a worktree with a broken .git link is a worktree" '[ "$(detect "$tmp/repo-broken")" = "[1]" ]'
+# git gives no common dir for a broken .git link. Then the primary port is 8100, not the port of
+# the .env of the worktree: the primary .env is not .env.
+printf 'WATCHTOWER_API_PORT=%s\n' "$port" > "$tmp/repo-broken/.env"
+out=$(make -s -C "$tmp/repo-broken" -f "$PWD/Makefile" -f - print <<<'print: ; @echo "[$(PRIMARY_ENV_FILE)] $(PRIMARY_PORT) [$(PRIMARY_RUNNER_PORT)]"')
+check "a worktree with a broken .git link has no primary .env and the primary port 8100" '[ "$out" = "[] 8100 []" ]'
+# The primary .env is next to the common git dir: the .env of the temp repo, for its worktree.
+out=$(make -s -C "$tmp/repo-wt" -f "$PWD/Makefile" -f - print <<<'print: ; @echo "$(PRIMARY_ENV_FILE)"')
+check "the primary .env of a git worktree is the .env of its repo" '[ "$out" = "$(cd "$tmp/repo" && pwd -P)/.env" ]'
 # A submodule or a --separate-git-dir clone also has a .git file. It is not a worktree.
 git init -q --separate-git-dir "$tmp/sep.git" "$tmp/sep"
 check "a checkout with a .git file to a separate git dir is not a worktree" '[ "$(detect "$tmp/sep")" = "[]" ]'
 
 # In a worktree, the URL comes from the port of the worktree .env, never from the shell.
 # The .env port is the port of the fake API, and the shell has the URL of a primary api.
-# WPORT= gives the worktree a .env without WATCHTOWER_API_PORT.
+# WPORT= gives the worktree a .env without WATCHTOWER_API_PORT, WPORT=<port> a .env with that port.
+# The .env of the primary checkout is $tmp/primary-env, with the port 8100 unless PPORT is set.
 w() {
-  if [ -n "${WPORT-$port}" ]; then printf 'WATCHTOWER_API_PORT=%s\n' "$port" > "$tmp/wt-env"; else : > "$tmp/wt-env"; fi
+  if [ -n "${WPORT-$port}" ]; then printf 'WATCHTOWER_API_PORT=%s\n' "${WPORT-$port}" > "$tmp/wt-env"; else : > "$tmp/wt-env"; fi
+  printf 'WATCHTOWER_API_PORT=%s\n' "${PPORT:-8100}" > "$tmp/primary-env"
   WATCHTOWER_API_URL=http://localhost:8100 make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" ENV_FILE="$tmp/wt-env" \
+    PRIMARY_ENV_FILE="${PRIMARY_ENV:-$tmp/primary-env}" \
     WORKTREE=1 DOCKER="sh test/stub-docker.sh $tmp/docker" COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh $tmp" STOP_TIMEOUT=1 "$@"
 }
 out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE=1 print <<<'print: ; @echo $$WATCHTOWER_API_URL')
@@ -295,6 +306,49 @@ check "runner in a worktree without a port starts no runner" '[ ! -e "$tmp/runne
 : > "$tmp/calls"
 out=$(WPORT= w up WORKTREE_RUNNER=1 2>&1); rc=$?
 check "up WORKTREE_RUNNER=1 in a worktree without a port runs compose, starts no runner" '[ $rc -ne 0 ] && [ "$(cat "$tmp/calls")" = "compose without runner" ] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [[ $out == *"has no WATCHTOWER_API_PORT"* ]]'
+
+# A worktree runner never uses the port of the primary api: the port of the primary .env, else 8100.
+# refused <name> <message>: the last make failed with the message and started no runner.
+refused() {
+  msg=$2
+  check "$1" '[ $rc -ne 0 ] && [[ $out == *"$msg"* ]] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [ ! -s "$tmp/runner.log" ]'
+}
+primary="port 8100 is the port of the primary api"
+: > "$tmp/runner.log"
+out=$(WPORT=8100 w runner 2>&1); rc=$?
+refused "runner in a worktree with the port of the primary api fails, names the port and starts no runner" "$primary"
+out=$(PPORT=$port w runner 2>&1); rc=$?
+refused "runner in a worktree with the port of the primary .env fails, names the port and starts no runner" "port $port is the port of the primary api"
+out=$(w runner WATCHTOWER_API_PORT=8100 2>&1); rc=$?
+refused "runner in a worktree with the primary port on the command line fails and starts no runner" "$primary"
+# A URL with userinfo or an IPv6 host on the command line: the port is after the last : of the host.
+out=$(w runner WATCHTOWER_API_URL=http://u:p@localhost:8100 2>&1); rc=$?
+refused "runner in a worktree with the primary port in a URL with userinfo fails and starts no runner" "$primary"
+out=$(w runner 'WATCHTOWER_API_URL=http://[::1]:8100' 2>&1); rc=$?
+refused "runner in a worktree with the primary port in an IPv6 URL fails and starts no runner" "$primary"
+out=$(w runner WATCHTOWER_API_PORT= 2>&1); rc=$?
+refused "runner in a worktree with an empty port on the command line fails and says why" "has no WATCHTOWER_API_PORT"
+# A port with leading zeros is the same port: http://localhost:08100 connects to 8100.
+out=$(WPORT=08100 w runner 2>&1); rc=$?
+refused "runner in a worktree with the primary port and leading zeros fails and starts no runner" "$primary"
+out=$(WPORT=8200 PPORT=08200 w runner 2>&1); rc=$?
+refused "runner in a worktree with the port of a primary .env with leading zeros fails" "port 8200 is the port of the primary api"
+out=$(PRIMARY_ENV="$tmp/no-such-env" WPORT=8100 w runner 2>&1); rc=$?
+refused "runner in a worktree with port 8100 and no primary .env fails and starts no runner" "$primary"
+out=$(WPORT=8100 w runner PRIMARY_ENV_FILE= 2>&1); rc=$?
+refused "runner in a worktree with port 8100 and no primary .env file name fails and says the default port" "(no primary .env: the default port 8100)"
+printf 'WATCHTOWER_API_PORT=%%\n' > "$tmp/pct-env"
+printf 'WATCHTOWER_API_PORT=%s\n' "$port" > "$tmp/pct-wt-env"
+out=$(make -s -f Makefile -f - WORKTREE=1 ENV_FILE="$tmp/pct-wt-env" PRIMARY_ENV_FILE="$tmp/pct-env" print <<<'print: ; @echo "$(PRIMARY_PORT) [$(PRIMARY_RUNNER_PORT)]"')
+check "a primary .env port that is not all digits gives the primary port 8100" '[ "$out" = "8100 []" ]'
+: > "$tmp/calls"
+out=$(WPORT=8100 w up WORKTREE_RUNNER=1 2>&1); rc=$?
+refused "up WORKTREE_RUNNER=1 in a worktree with the port of the primary api starts no runner" "$primary"
+check "up WORKTREE_RUNNER=1 in a worktree with the port of the primary api runs compose" '[ "$(cat "$tmp/calls")" = "compose without runner" ]'
+out=$(PPORT=$((port + 1)) w runner 2>&1); rc=$?
+logged "^stub runner "
+check "runner in a worktree with a port that is not the primary port starts a runner" '[ $rc -eq 0 ] && alive "$(cat "$tmp/runner.pid")" && grep -q "api http://localhost:$port$" "$tmp/runner.log"'
+m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
 
 # A run of the runner has WATCHTOWER_RUN in its env. A chat runs in the primary checkout of the
 # runner, which is not a worktree: with the marker, no runner starts there.
@@ -383,5 +437,36 @@ check "down leaves the data dir" '[ -d "$tmp" ] && [ -e "$tmp/runner.log" ]'
 reset
 out=$(d down 2>&1); rc=$?
 check "down on a stack that is not up exits 0" '[ $rc -eq 0 ]'
+
+# make prune. Docker applies the filters, so the checks below check the calls: a running container,
+# a younger stopped container, a named volume, the anonymous volume of a kept container and younger
+# build cache stay because the calls have the until filters and no -a or --all. Images, networks
+# and the bind mounts stay because make prune makes no other docker call and touches no file.
+reset other_default
+mkdir -p "$tmp/pg" && echo keep > "$tmp/pg/PG_VERSION"
+out=$(d prune 2>&1); rc=$?
+check "prune runs the three prunes in order, with the until filter of 72h" '[ $rc -eq 0 ] && [ "$(cat "$ds/calls")" = "docker info
+docker container prune -f --filter until=72h
+docker volume prune -f
+docker builder prune -f --filter until=72h" ]'
+check "prune removes no named volume and no build cache in use: no -a, no --all" '! grep -E -- " (-a|--all)( |$)" "$ds/calls"'
+check "prune touches no image, network, running container or bind mount" '! grep -E "docker (image|network|system|rm|stop|kill|compose)" "$ds/calls" && grep -qx other_default "$ds/networks" && [ "$(cat "$tmp/pg/PG_VERSION")" = keep ]'
+check "prune prints the space that each step freed" '[ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 3 ] && [[ $out == *"(container)"* && $out == *"(volume)"* && $out == *"(builder)"* ]]'
+reset other_default
+out=$(d prune PRUNE_AGE=24h 2>&1); rc=$?
+check "prune PRUNE_AGE=24h gives the age to the container and build cache prunes" '[ $rc -eq 0 ] && grep -qx "docker container prune -f --filter until=24h" "$ds/calls" && grep -qx "docker builder prune -f --filter until=24h" "$ds/calls"'
+for step in container volume builder; do
+  reset other_default; echo "$step" > "$ds/prune-fails"
+  name=$step; [ "$step" = builder ] && name="build cache"
+  out=$(d prune 2>&1); rc=$?
+  check "a failed $step prune warns, the other steps run, prune exits non-zero" '[ $rc -ne 0 ] && [[ $out == *"prune: warning, the $name prune failed"* ]] && [ "$(grep -c " prune -f" "$ds/calls")" -eq 3 ] && [ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 2 ]'
+done
+rm -f "$ds/prune-fails"
+reset; rm -f "$ds/networks"
+out=$(d prune 2>&1); rc=$?
+check "prune without docker fails, says why and runs no step" '[ $rc -ne 0 ] && [[ $out == *"prune: docker is not reachable"* ]] && ! grep -q " prune" "$ds/calls"'
+reset other_default
+out=$(WATCHTOWER_RUN=1 d prune 2>&1); rc=$?
+check "prune with the run marker fails, says why and makes no docker call" '[ $rc -ne 0 ] && [[ $out == *"prune: not run, WATCHTOWER_RUN is set"* ]] && [ ! -s "$ds/calls" ]'
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
