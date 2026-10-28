@@ -49,7 +49,7 @@ export function OpsPage() {
       // Only the action: the page sends no text to the supervisor.
       const result = await client.ops.start({ action });
       state.update((s) => withRun(s, result.run));
-      const label = result.run.opsAction ? OPS_ACTIONS[result.run.opsAction] : "another op";
+      const label = result.run.opsAction ? OPS_ACTIONS[result.run.opsAction] : "An op";
       setAnnouncement(result.started ? `${label} started.` : `${label} is active. Wait until it ends.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

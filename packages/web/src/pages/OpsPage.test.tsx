@@ -155,6 +155,18 @@ describe("ops page", () => {
     for (const button of await buttons()) expect(button).toBeDisabled();
   });
 
+  it("starts the announcement with a capital letter when the op has no action", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      ops: async () => ops(),
+      startOps: async () => ({ started: true, run: op({ opsAction: null, status: "queued" }) }),
+    });
+    renderApp(client, "/ops");
+    const [runner] = await buttons();
+    await user.click(runner!);
+    expect(await within(page()).findByText("An op started.")).toHaveAttribute("role", "status");
+  });
+
   it("shows the error of a failed start, and keeps the buttons", async () => {
     const user = userEvent.setup();
     renderApp(fakeClient({ ops: async () => ops(), startOps: () => Promise.reject(new Error("api down")) }), "/ops");
