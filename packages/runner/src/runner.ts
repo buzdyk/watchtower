@@ -7,6 +7,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import {
   ApiRequestError,
+  LEASE_TTL_MS,
   type Client,
   type DiskSpace,
   type EpicMember,
@@ -17,6 +18,7 @@ import {
   RunKind,
   RUN_IS_RUNNING,
   SCOPED_STATUS,
+  UnreadableBodyError,
   UnreadableRunError,
   type Wakeup,
 } from "@watchtower/contract";
@@ -37,12 +39,14 @@ import {
   chatPrompt,
   chatReplyPrompt,
   handoffPrompt,
+  issueLinkNote,
   issuePrompt,
   mergePrompt,
   prNumber,
   resumePrompt,
   samePr,
   systemAppend,
+  withIssueLine,
   withUserMessage,
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./session-env.ts";
@@ -109,7 +113,21 @@ export type RunnerDeps = {
   // The time in milliseconds, as Date.now gives it.
   now?: () => number;
   log?: (message: string) => void;
+  // The ID and the pid of this runner process for the runner lease (WT-436). The ID is new for each process.
+  lease?: { runner: string; pid: number };
 };
+
+// How serve ended: the signal stopped it, or another runner took the lease.
+export type ServeEnd = "stopped" | "lost";
+
+// The longest wait for an answer to a take of the lease. A take that times out skips the tick.
+const LEASE_TIMEOUT_MS = 10_000;
+// The longest time between two renews of the lease that this runner holds. It is well below LEASE_TTL_MS,
+// so that the lease stays when some renews in a row fail or time out.
+export const LEASE_RENEW_MS = 10_000;
+// A claim needs a renew that is newer than this age. A take that the API answered after this age can be
+// near its end, and another runner can hold the lease then.
+const LEASE_CLAIM_AGE_MS = LEASE_TTL_MS - LEASE_TIMEOUT_MS;
 
 export type StartInput = {
   // The kind of the run. A run without a kind gets it from the Linear status of its issue.
@@ -237,6 +255,7 @@ export function createRunner({
   mergeMain = DEFAULT_CONFIG.mergeMain,
   now = Date.now,
   log = console.error,
+  lease = { runner: randomUUID(), pid: process.pid },
 }: RunnerDeps) {
   const active = new Map<string, Promise<Outcome>>();
   const controllers = new Set<AbortController>();
@@ -410,6 +429,10 @@ export function createRunner({
       try {
         r = await client.runs.claim();
       } catch (err) {
+        if (err instanceof UnreadableBodyError) {
+          await stopClaim(`The claim response body cannot be read as JSON: ${message(err.cause)}`);
+          return;
+        }
         if (!(err instanceof UnreadableRunError)) throw err;
         await unreadable(err);
         return;
@@ -443,11 +466,7 @@ export function createRunner({
   // it does not block its watch and its issue. The next tick claims again.
   async function unreadable(err: UnreadableRunError): Promise<void> {
     if (err.runId === null) {
-      const delay = claimStop ? Math.min(claimStop.delay * 2, CLAIM_RETRY_MAX_MS) : claimRetryMs;
-      const at = now();
-      claimStop = { reason: brief(unparsed(err)), since: claimStop?.since ?? at, retryAt: at + delay, delay };
-      log(`claim: ${claimStop.reason}. The runner stops claiming runs until ${new Date(claimStop.retryAt).toISOString()}.`);
-      await reportClaim();
+      await stopClaim(unparsed(err));
       return;
     }
     const raw = err.raw as { kind?: unknown };
@@ -458,6 +477,16 @@ export function createRunner({
     log(`claim: ${err.message}`);
     unfailed.set(err.runId, error);
     await failUnfailed();
+  }
+
+  // The claim gave no run that the runner can fail by its ID. The runner stops claiming, and backs off
+  // with each stop in a row.
+  async function stopClaim(reason: string): Promise<void> {
+    const delay = claimStop ? Math.min(claimStop.delay * 2, CLAIM_RETRY_MAX_MS) : claimRetryMs;
+    const at = now();
+    claimStop = { reason: brief(reason), since: claimStop?.since ?? at, retryAt: at + delay, delay };
+    log(`claim: ${claimStop.reason}. The runner stops claiming runs until ${new Date(claimStop.retryAt).toISOString()}.`);
+    await reportClaim();
   }
 
   // Tells the API the state of the claim, when the API does not have it yet. A failed report logs, and the
@@ -666,8 +695,27 @@ export function createRunner({
         // After the ack, so that a resume that runs again does not log the answer again.
         if (wakeup.reason === "question-answered") await logAnswer(wakeup.refId);
       };
+      // A chat run whose watch got its issue by a link: the first turn on the issue gets the key, and the
+      // note marks the line as given for the run. The note posts at the init of the turn, so a turn that
+      // fails before the agent starts gives the line again next turn. A failed read or post also gives the
+      // line again next turn.
+      let onInit: (() => Promise<void>) | undefined;
+      if (r.kind === "chat" && r.issue) {
+        const note = issueLinkNote(r.issue);
+        const given = await hasNote(r.id, r.watchId, [note]);
+        if (!given) prompt = withIssueLine(r.issue, prompt);
+        // An SDK stream can send more than one init message. The note posts at the first.
+        if (given === false) {
+          let posted = false;
+          onInit = async () => {
+            if (posted) return;
+            posted = true;
+            await postNote(r.id, note);
+          };
+        }
+      }
       const chat = wakeup.reason === "chat-reply";
-      return await run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, chat, failed, afterTurn, stopBeats);
+      return await run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, chat, failed, afterTurn, stopBeats, onInit);
     } finally {
       stopBeats();
     }
@@ -762,11 +810,12 @@ export function createRunner({
     failed?: { error: string | null },
     afterTurn?: () => Promise<void>,
     stopBeats?: () => void,
+    onInit?: () => Promise<void>,
   ): Promise<Outcome> {
     const stop = stopBeats ?? beat(r.id);
     let ended: Awaited<ReturnType<typeof turn>>;
     try {
-      ended = await turn(r, prompt, cwd, resumeId, onStart, keepWaiting, chat, failed, afterTurn, stop);
+      ended = await turn(r, prompt, cwd, resumeId, onStart, keepWaiting, chat, failed, afterTurn, stop, onInit);
     } finally {
       stop();
     }
@@ -803,6 +852,8 @@ export function createRunner({
     afterTurn?: () => Promise<void>,
     // Stops the beats of the run. The beats start before the turn, so a slow PR check does not stop them.
     stopBeats: () => void = () => {},
+    // Runs at the init message of the SDK, when the agent starts. It logs its errors.
+    onInit?: () => Promise<void>,
   ): Promise<{ outcome: Outcome; error: string | null; asked: boolean }> {
     const scoping = r.kind === "scoping";
     // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
@@ -971,6 +1022,7 @@ export function createRunner({
             const note = linearNote(linearStatus);
             if (note) await noteOnce(r.id, r.watchId, note, LINEAR_NOTES);
           }
+          await onInit?.();
         } else if (message.type === "assistant") {
           addSubagents(subagents, message, (text) => masked(text, env));
           const text = masked(assistantText(message), env);
@@ -1063,15 +1115,28 @@ export function createRunner({
 
   // Posts the note in the messages of the watch, once for each run: no message of the run is one of
   // `same`. The agent replies of the run have the same author, so only the exact text of a note
-  // matches. A failed read or post logs, and the turn goes on.
-  async function noteOnce(runId: string, watchId: string, text: string, same: readonly string[] = [text]): Promise<void> {
+  // matches. A failed read or post logs, and the turn goes on. True when the messages had the note
+  // before the call.
+  async function noteOnce(runId: string, watchId: string, text: string, same: readonly string[] = [text]): Promise<boolean> {
+    const had = await hasNote(runId, watchId, same);
+    if (had === false) await postNote(runId, text);
+    return had === true;
+  }
+
+  // True when an agent message of the run is one of `same`. Null when the read fails: the read logs.
+  async function hasNote(runId: string, watchId: string, same: readonly string[]): Promise<boolean | null> {
     try {
       const messages = await client.watches.messages(watchId);
-      if (messages.some((m) => m.runId === runId && m.author === "agent" && same.includes(m.text))) return;
-      await client.runs.addMessage(runId, { text });
+      return messages.some((m) => m.runId === runId && m.author === "agent" && same.includes(m.text));
     } catch (err) {
       log(`note ${runId}: ${err}`);
+      return null;
     }
+  }
+
+  // Posts the note in the messages of the watch. A failed post logs, and the turn goes on.
+  async function postNote(runId: string, text: string): Promise<void> {
+    await client.runs.addMessage(runId, { text }).catch((err) => log(`note ${runId}: ${err}`));
   }
 
   // The sentence of the chat after a failed chat turn of a scoping run with no open question. An answer
@@ -1490,25 +1555,101 @@ export function createRunner({
     }
   }
 
-  // A tick on each wake, or after pollMs with no wake. A wake during a tick starts the next tick at once,
-  // so a change that comes after the reads of the tick is not lost.
-  async function serve(signal: AbortSignal): Promise<void> {
+  // True after the first take of the lease. A 409 after it means that another runner took the lease.
+  let leaseHeld = false;
+  // The ID of the holder of the last wait that the runner logged, and the last error of a take. Each logs once.
+  let leaseWaitLog = "";
+  let leaseErrorLog = "";
+  // The time of the request of the last take that the API answered with held.
+  let leaseHeldAt = -Infinity;
+
+  // Takes or renews the lease. held: this runner works on this tick. waiting: another runner holds the lease
+  // and this runner never held it. lost: another runner took the lease from this runner. failed: no answer
+  // from the API, so the tick is skipped. The turns in progress go on in each case.
+  async function takeLease(): Promise<"held" | "waiting" | "lost" | "failed"> {
+    let result;
+    const asked = now();
+    try {
+      result = await client.runner.lease(lease, { timeoutMs: LEASE_TIMEOUT_MS });
+    } catch (err) {
+      const line = `lease: ${err}. The runner skips this tick.`;
+      if (line !== leaseErrorLog) log(line);
+      leaseErrorLog = line;
+      return "failed";
+    }
+    leaseErrorLog = "";
+    const holder = result.lease;
+    if (result.held) {
+      if (!leaseHeld) log(`lease: this runner (pid ${lease.pid}) holds the runner lease.`);
+      leaseHeld = true;
+      leaseHeldAt = asked;
+      leaseWaitLog = "";
+      return "held";
+    }
+    if (leaseHeld) {
+      log(`lease: the runner with pid ${holder.pid} took the runner lease. This runner stops.`);
+      return "lost";
+    }
+    if (holder.runner !== leaseWaitLog) {
+      log(`lease: the runner with pid ${holder.pid} holds the runner lease until ${holder.expiresAt}. This runner waits for it.`);
+    }
+    leaseWaitLog = holder.runner;
+    return "waiting";
+  }
+
+  // Each tick takes or renews the lease first, and works only when this runner holds it. A tick after
+  // LEASE_RENEW_MS at most, so that the lease of this runner stays. The work of a tick runs on a wake, or when
+  // pollMs passed since the last work. A wake during a tick starts the next tick at once, so a change that comes
+  // after the reads of the tick is not lost. It ends on the signal, or when another runner took the lease: then
+  // the stream ends too, and the caller stops this runner as on SIGTERM.
+  async function serve(signal: AbortSignal): Promise<ServeEnd> {
     const waker = createWaker();
+    const lost = new AbortController();
+    const streamSignal = AbortSignal.any([signal, lost.signal]);
+    // True after a wake for work: ready, or a change of WAKE_TOPICS. The first tick works.
+    let changed = true;
+    // The end of the last work. -Infinity: the work is due.
+    let workedAt = -Infinity;
     const streaming = changes
       ? changes((event) => {
-          if (event.kind === "ready" || WAKE_TOPICS.has(event.topic)) waker.wake();
-        }, signal).catch((err) => log(`events: ${err}`))
+          if (event.kind === "ready" || WAKE_TOPICS.has(event.topic)) {
+            changed = true;
+            waker.wake();
+            // A release of the lease changes the runner report. A runner that waits for the lease takes it at
+            // once. A runner that holds the lease does not wake on its own renews.
+          } else if (event.topic === "runner_report" && !leaseHeld) waker.wake();
+        }, streamSignal).catch((err) => log(`events: ${err}`))
       : Promise.resolve();
     while (!signal.aborted) {
-      syncIssues();
-      hintSightings();
-      void updateCheckout();
-      void queueMerges();
-      await poll().catch((err) => log(`poll: ${err}`));
-      if (!signal.aborted) await claim().catch((err) => log(`claim: ${err}`));
-      await waker.wait(pollMs, signal);
+      const held = await takeLease();
+      if (held === "lost") {
+        lost.abort();
+        await streaming;
+        return "lost";
+      }
+      if (held === "held" && !signal.aborted && (changed || now() - workedAt >= pollMs)) {
+        changed = false;
+        syncIssues();
+        hintSightings();
+        void updateCheckout();
+        void queueMerges();
+        await poll().catch((err) => log(`poll: ${err}`));
+        // A poll can take longer than the lease. Then another runner can hold the lease, and this runner
+        // does not claim. The next tick renews the lease or stops this runner.
+        if (!signal.aborted && now() - leaseHeldAt < LEASE_CLAIM_AGE_MS) await claim().catch((err) => log(`claim: ${err}`));
+        workedAt = now();
+      }
+      const due = held === "held" ? Math.max(0, workedAt + pollMs - now()) : pollMs;
+      await waker.wait(Math.min(LEASE_RENEW_MS, due), signal);
     }
     await streaming;
+    return "stopped";
+  }
+
+  // Removes the lease after stop(), so that the next runner takes it at once. The lease stays when another
+  // runner holds it. A release that fails leaves the lease until it expires.
+  async function release(): Promise<void> {
+    await client.runner.release({ runner: lease.runner }, { timeoutMs: LEASE_TIMEOUT_MS }).catch((err) => log(`lease: release: ${err}`));
   }
 
   async function idle(): Promise<void> {
@@ -1529,7 +1670,20 @@ export function createRunner({
     await Promise.all([reporting, diskReporting]);
   }
 
-  return { startRun, poll, claim, serve, idle, stop, updateCheckout, queueMerges };
+  return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges };
+}
+
+// Serves until the signal or a lost lease, then stops the runner. After a clean stop it releases the lease.
+// Returns the exit code of the process: 1 when another runner took the lease.
+export async function serveUntilStop(
+  runner: Pick<ReturnType<typeof createRunner>, "serve" | "stop" | "release">,
+  signal: AbortSignal,
+): Promise<number> {
+  const end = await runner.serve(signal);
+  await runner.stop();
+  if (end === "lost") return 1;
+  await runner.release();
+  return 0;
 }
 
 function resultError(message: Extract<SDKMessage, { type: "result" }>): string | null {
@@ -1584,10 +1738,8 @@ function message(err: unknown): string {
 
 const BRIEF_MAX = 500;
 
-// The parse error of the claimed run on one line, for example "id: Invalid input: expected string". The
-// client gives a null raw for a body that it cannot read, so the parse error "received null" is not the cause.
+// The parse error of the claimed run on one line, for example "id: Invalid input: expected string".
 function unparsed(err: UnreadableRunError): string {
-  if (err.raw === null) return "The claim response has no readable JSON body: it is cut off, not JSON, or null";
   const issues = err.parseError.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message));
   return `The claimed run ${err.runId ?? "without an ID"} does not parse: ${issues.join("; ")}`;
 }
