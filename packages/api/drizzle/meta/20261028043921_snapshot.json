@@ -1,5 +1,5 @@
 {
-  "id": "13cd4a51-d3f6-4592-8ba6-a59a991fc2cf",
+  "id": "23506550-c349-44b2-88c0-a339e9e599cc",
   "prevId": "102726f5-d9dd-48bf-8cdb-ff1b916d9c44",
   "version": "7",
   "dialect": "postgresql",
@@ -2363,22 +2363,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "watches_open_issue_unique": {
-          "name": "watches_open_issue_unique",
-          "columns": [
-            {
-              "expression": "issue",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"watches\".\"done_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}

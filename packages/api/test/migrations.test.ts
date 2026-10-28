@@ -269,7 +269,7 @@ describe("migrations", () => {
     expect(logged).toEqual([]);
   });
 
-  // Before 20261028043836_partial_unique_indexes, an issue can have two watches that are not done. The
+  // Before 20261028055536_open_watch_unique, an issue can have two watches that are not done. The
   // migration keeps the watch with an active run, else the newest, and marks the others done.
   it("keep one open watch for each issue, mark the others done and log them", async () => {
     const db = emptyDb();
@@ -358,10 +358,10 @@ describe("migrations", () => {
       expect(columns.filter((c) => c.type !== "text")).toEqual([]);
       const indexesBefore = await indexes(db);
       // The migrations after this one add indexes.
-      const dir = migrationsUpTo("20261027181742_timestamptz");
-      dirs.push(dir);
+      const upToTimestamptz = migrationsUpTo("20261027181742_timestamptz");
+      dirs.push(upToTimestamptz);
 
-      await migrate(db, dir, silent);
+      await migrate(db, upToTimestamptz, silent);
 
       expect((await timestampColumns(db)).map((c) => c.type)).toEqual(columns.map(() => "timestamp with time zone"));
       expect(await indexes(db)).toEqual(indexesBefore);
@@ -481,5 +481,36 @@ describe("migrations", () => {
     await expect(addRun("run3", "queued")).rejects.toMatchObject({
       cause: { message: expect.stringMatching(/runs_active_watch_unique/) },
     });
+  });
+
+  it("block a second active run in a watch that has an interrupted run", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsFolder, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', NULL, ${at})`);
+    const addRun = (id: string, status: string) =>
+      db.execute(
+        sql`INSERT INTO runs (id, watch_id, kind, prompt, status, created_at, updated_at) VALUES (${id}, 'w1', 'scoping', '', ${status}, ${at}, ${at})`,
+      );
+    await addRun("run1", "done");
+    await addRun("run2", "interrupted");
+    await expect(addRun("run3", "queued")).rejects.toMatchObject({
+      cause: { message: expect.stringMatching(/runs_active_watch_unique/) },
+    });
+  });
+
+  it("add runs_active_watch_unique to a store with runs", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261027181742_timestamptz");
+    dirs.push(before);
+    await migrate(db, before, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${at})`);
+    await db.execute(
+      sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES ('run1', 'w1', 'WT-1', 'implementation', '', 'done', ${at}, ${at}), ('run2', 'w1', 'WT-1', 'implementation', '', 'running', ${at}, ${at})`,
+    );
+    await migrate(db, migrationsFolder, silent);
+    expect(await rows(db, sql`SELECT indexname FROM pg_indexes WHERE indexname = 'runs_active_watch_unique'`)).toHaveLength(1);
+    expect(await rows(db, sql`SELECT id FROM runs ORDER BY id`)).toEqual([{ id: "run1" }, { id: "run2" }]);
   });
 });

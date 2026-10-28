@@ -20,5 +20,4 @@ WITH "ranked" AS (
 INSERT INTO "__migration_log" ("line")
 SELECT 'Watch ' || "id" || ' is not the only open watch of issue ' || "issue" || '. It is marked done.'
 FROM "closed" ORDER BY "issue", "seq";--> statement-breakpoint
-CREATE UNIQUE INDEX "runs_active_watch_unique" ON "runs" USING btree ("watch_id") WHERE "runs"."status" in ('queued', 'running', 'waiting', 'interrupted');--> statement-breakpoint
 CREATE UNIQUE INDEX "watches_open_issue_unique" ON "watches" USING btree ("issue") WHERE "watches"."done_at" is null;

@@ -79,7 +79,7 @@ describe("uniqueConflict", () => {
     await client.runs.update(idle.id, { status: "done" });
     expect(uniqueConflict(await insertQueuedRun(db, idle.watchId, "WT-1"))).toMatchObject({
       status: 409,
-      body: { error: "the issue already has a queued, running, waiting or interrupted run" },
+      body: { error: "issue WT-1 already has a queued, running, waiting or interrupted run" },
     });
   });
 
