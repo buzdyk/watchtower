@@ -52,13 +52,19 @@ const timestamptz = customType<{ data: string; driverData: string | Date }>({
 // minutes and seconds ("+05:30", "+05:21:10"), and a year before 1 has " BC".
 const pgText = /^(\d{4,})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)(?:\.(\d{1,6}))?([+-])(\d\d)(?::(\d\d))?(?::(\d\d))?( BC)?$/;
 
+// The form of toISOString(): "2026-10-27T05:43:33.430Z".
+const isoText = /^[+-]?\d{4,6}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+
 // The ISO string of toISOString() for a value that the driver reads from a timestamptz column. The parser of
 // Date does not read the text form of Postgres correctly: it reads the year 0050 as 1950, and it refuses an
-// offset with seconds. The milliseconds keep the first three digits of the fraction.
+// offset with seconds. The milliseconds keep the first three digits of the fraction. openDb sets DateStyle
+// ISO on each connection. A text in a different form is an error, because a different DateStyle can put the
+// day before the month.
 export function isoFromDriver(v: string | Date): string {
   if (v instanceof Date) return v.toISOString();
+  if (isoText.test(v)) return v;
   const m = pgText.exec(v);
-  if (!m) return new Date(v).toISOString();
+  if (!m) throw new Error(`store: a timestamptz in a text form that is not DateStyle ISO: "${v}"`);
   const [, year, month, day, hour, minute, second, fraction = "", sign, offsetHours, offsetMinutes = "0", offsetSeconds = "0", bc] = m;
   // Date.UTC reads the years 0 to 99 as 1900 to 1999, but setUTCFullYear does not.
   const time = new Date(0);

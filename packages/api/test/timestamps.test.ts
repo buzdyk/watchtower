@@ -49,6 +49,8 @@ describe("timestamps", () => {
     expect(isoFromDriver("0001-01-01 00:00:00+00 BC")).toBe(new Date("0000-01-01T00:00:00.000Z").toISOString());
     expect(isoFromDriver(new Date("2026-10-27T05:43:33.430Z"))).toBe("2026-10-27T05:43:33.430Z");
     expect(isoFromDriver("2026-10-27T05:43:33.430Z")).toBe("2026-10-27T05:43:33.430Z");
+    // openDb sets DateStyle ISO. A different DateStyle can put the day first, so a different form is an error.
+    expect(() => isoFromDriver("27/10/2026 05:43:33.43 UTC")).toThrow(/not DateStyle ISO: "27\/10\/2026/);
   });
 
   it("are times to Postgres: a column refuses a value that is not a time", async () => {
