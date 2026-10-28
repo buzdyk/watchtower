@@ -20,7 +20,10 @@ make status   # the compose services with their health, and the runner pid or "r
 make logs     # follow .data/runner.log
 make runner   # restart the runner only
 make down     # stop the runner, then remove the containers, their anonymous volumes and the network of the stack
+make host-check  # for each host model service (WHISPER_URL, LLM_URL): reachable, unreachable or not set
 ```
+
+The models (Whisper, the local LLM) run on the host, not in compose. See `docs/agents/host-services.md`.
 
 On the host:
 
