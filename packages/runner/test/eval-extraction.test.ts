@@ -7,7 +7,8 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError, type Client } from "@watchtower/contract";
 import { judge, labelOf, readCases } from "../eval/extraction/cases.ts";
-import { branchFilesAt, parentIssue } from "../eval/extraction/run.ts";
+import { branchFilesAt, parentIssue, storedExtractions } from "../eval/extraction/run.ts";
+import { extraction } from "./fakes.ts";
 
 const exec = promisify(execFile);
 
@@ -103,5 +104,39 @@ describe("the parent issue of a stored case", () => {
 
   it("stops the export on an other error", async () => {
     await expect(parentIssue(client(new ApiRequestError(500, { error: "boom" })), "WT-1")).rejects.toThrow("boom");
+  });
+});
+
+describe("the stored extractions", () => {
+  const api = (status: number, body: unknown) => ({
+    baseUrl: "http://api.test/",
+    token: "t",
+    fetch: (async (url: string, init: RequestInit) => {
+      expect(url).toBe("http://api.test/extractions");
+      expect(init.headers).toEqual({ authorization: "Bearer t" });
+      return new Response(JSON.stringify(body), { status });
+    }) as unknown as typeof fetch,
+  });
+
+  it("parse from an api that does not send hint, such as an api before WT-440", async () => {
+    const { hint: _, ...older } = extraction({ status: "dropped" });
+    const rows = await storedExtractions(api(200, [older]));
+    expect(rows).toEqual([
+      {
+        id: older.id,
+        watchId: older.watchId,
+        runId: older.runId,
+        title: older.title,
+        body: older.body,
+        team: older.team,
+        status: "dropped",
+        startedWatchId: null,
+        createdAt: older.createdAt,
+      },
+    ]);
+  });
+
+  it("stop the export on an error of the api", async () => {
+    await expect(storedExtractions(api(500, { error: "boom" }))).rejects.toThrow("boom");
   });
 });

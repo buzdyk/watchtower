@@ -11,7 +11,8 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { ApiRequestError, createClient, DIALOG_MESSAGES, type Client, type Extraction, type WatchWithRuns } from "@watchtower/contract";
+import { ApiError, ApiRequestError, createClient, DIALOG_MESSAGES, Extraction, type Client, type WatchWithRuns } from "@watchtower/contract";
+import { z } from "zod";
 import { createJev, EXTRACTION_HINT_QUESTION, JevError } from "../../src/jev.ts";
 import { type Case, caseInput, judge, labelOf, readCases, type Result } from "./cases.ts";
 
@@ -43,14 +44,42 @@ export async function branchFilesAt(worktree: string | null, at: string, base: s
   }
 }
 
-async function exportStored(client: Client, base: string): Promise<Case[]> {
+// The fields of an extraction that a case and its label need. The export reads the store of the live api, which
+// can run an older version than this file: it does not need the fields that a later change adds, such as hint.
+export const StoredExtraction = Extraction.pick({
+  id: true,
+  watchId: true,
+  runId: true,
+  title: true,
+  body: true,
+  team: true,
+  status: true,
+  startedWatchId: true,
+  createdAt: true,
+});
+export type StoredExtraction = z.infer<typeof StoredExtraction>;
+
+// The extractions of all the watches, newest first, as GET /extractions gives them.
+export async function storedExtractions(api: { baseUrl: string; token?: string; fetch?: typeof fetch }) {
+  const res = await (api.fetch ?? fetch)(`${api.baseUrl.replace(/\/$/, "")}/extractions`, {
+    headers: api.token ? { authorization: `Bearer ${api.token}` } : {},
+  });
+  const json: unknown = await res.json().catch(() => null);
+  if (!res.ok) {
+    const parsed = ApiError.safeParse(json);
+    throw new ApiRequestError(res.status, parsed.success ? parsed.data : null);
+  }
+  return z.array(StoredExtraction).parse(json);
+}
+
+async function exportStored(client: Client, extractions: StoredExtraction[], base: string): Promise<Case[]> {
   const watches = new Map<string, Promise<WatchWithRuns>>();
   const watch = (id: string) => {
     if (!watches.has(id)) watches.set(id, client.watches.get(id));
     return watches.get(id)!;
   };
   const cases: Case[] = [];
-  for (const e of (await client.extractions.list()).toReversed()) {
+  for (const e of extractions.toReversed()) {
     const startedKind = e.startedWatchId ? ((await watch(e.startedWatchId)).runs[0]?.kind ?? null) : null;
     const label = labelOf(e, startedKind);
     if (!label) continue;
@@ -69,7 +98,7 @@ export async function parentIssue(client: Pick<Client, "issues">, key: string | 
   });
 }
 
-async function text(client: Client, e: Extraction, w: WatchWithRuns, base: string) {
+async function text(client: Client, e: StoredExtraction, w: WatchWithRuns, base: string) {
   const issue = await parentIssue(client, w.issue);
   const messages = await client.watches.messages(w.id);
   // The dialog of the pending route: the last DIALOG_MESSAGES messages, whole. jev.extraction cuts it after the
@@ -112,11 +141,9 @@ async function run(token: string, cases: Case[]): Promise<Result[]> {
 
 async function main(command: string | undefined) {
   if (command === "export") {
-    const client = createClient({
-      baseUrl: process.env.WATCHTOWER_API_URL ?? "http://localhost:8100",
-      token: process.env.WATCHTOWER_TOKEN || undefined,
-    });
-    const cases = await exportStored(client, `origin/${process.env.WATCHTOWER_PR_BASE || "main"}`);
+    const api = { baseUrl: process.env.WATCHTOWER_API_URL ?? "http://localhost:8100", token: process.env.WATCHTOWER_TOKEN || undefined };
+    const client = createClient(api);
+    const cases = await exportStored(client, await storedExtractions(api), `origin/${process.env.WATCHTOWER_PR_BASE || "main"}`);
     mkdirSync(OUT, { recursive: true });
     writeFileSync(STORED, jsonl(cases));
     console.log(`${cases.length} stored cases in ${STORED}`);
