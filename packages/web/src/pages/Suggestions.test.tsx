@@ -243,7 +243,9 @@ describe("suggestion cards", () => {
     within(c).getByRole("button", { name: "Start dev" }).focus();
     await user.keyboard("{Enter}");
     held.resolve();
-    expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveFocus();
+    // The link mounts first. A passive effect then gives it the focus, so findByRole can resolve before the focus moves.
+    const link = await within(c).findByRole("link", { name: "Go to the watch of WT-20" });
+    await waitFor(() => expect(link).toHaveFocus());
   });
 
   it("shows the error of a start, and Start dev again for a retry", async () => {

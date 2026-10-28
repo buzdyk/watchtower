@@ -1,5 +1,6 @@
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
+  Ask,
   Activity,
   Client,
   CreateExtractionHint,
@@ -441,6 +442,18 @@ export function fakeClient() {
       release: vi.fn(async (input: { runner: string }, _options?: unknown) => {
         if (lease.holder?.runner === input.runner) lease.holder = null;
       }),
+    },
+    asks: {
+      record: vi.fn(async (input: { runId: string; title: string; body?: string }): Promise<Ask> => ({
+        id: "k1",
+        watchId: "w1",
+        runId: input.runId,
+        title: input.title,
+        body: input.body ?? "",
+        status: "open",
+        createdAt: now,
+        closedAt: null,
+      })),
     },
     extractions: {
       record: vi.fn(async (_input: unknown) => extraction()),
