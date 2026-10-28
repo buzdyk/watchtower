@@ -18,8 +18,7 @@ the watch open, so the user files the leftover extractions by hand after each me
 The user files, drops or fixes each extraction. Two exceptions:
 
 - With `WATCHTOWER_EXTRACTION_AUTO=1`, the API files, drops or fixes an extraction when the
-  Jev hint answers File, Drop or Fix here. The user can undo a drop or a fix. After the merge
-  of the PR, the API does not pick Fix here: the fix goes to a merged branch.
+  Jev hint answers File, Drop or Fix here. The user can undo a drop or a fix.
 - The merge of the PR of a watch files its leftover extractions.
 
 Each extraction records who took its last action in `decidedBy`: `user`, `jev` or
@@ -46,6 +45,8 @@ The merge filing works as follows:
 - A later check calls the merged route again. When the runner has linked all the issues, the
   route closes the watch.
 - A watch with `mergeDoneAt` gets no filing, also after a reopen.
+- After the merge, Fix here is not available, to the user or to Jev: the fix goes to a merged
+  branch. The fix-here route returns 409, and the web shows no Fix here.
 
 The runner does not drop or fix an extraction on a merge. Drop loses work that the agent found,
 and Fix here needs a new run on a merged branch.
