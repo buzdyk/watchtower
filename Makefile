@@ -209,8 +209,11 @@ endef
 # Only the leader gets SIGTERM: pnpm gives it to the runner, and a second SIGTERM would kill the runner
 # before it interrupts its runs.
 # The script of pnpm ("sh -c"), tsx and node have "cli.ts serve" in their command line. pnpm does not.
-# Only the top one of each tree counts. A session whose leader exited gets SIGTERM on the process group
-# of each top runner process. A runner that started in a terminal has the session of the shell of the
+# Only the top one of each tree counts. The session of the pid file, and a session whose leader is the
+# top runner process or its parent (pnpm), holds only the runner: setsid started it for the runner. A
+# session whose leader exited can hold other processes: the stop does that as for a terminal. It sends
+# SIGTERM to the process group of each top runner process, and SIGKILL only to the top process and its
+# children, not to the session. A runner that started in a terminal has the session of the shell of the
 # terminal. The stop does not kill that shell: it sends SIGTERM to the process group of the top runner
 # process, then waits, and then sends SIGKILL to the top process and its children. The script of pnpm
 # does not give a SIGTERM to tsx, so SIGTERM to the script only does not stop the runner (WT-436). pnpm
@@ -224,7 +227,7 @@ endef
 # Runs that are running when the runner stops are lost until WT-32 resumes them. An api from before
 # the status filter lists every run, so jq keeps only the running ones.
 define stop_runner
-pid=$$(cat $(PID) 2>/dev/null); sids=""; tops=""; procs=""; others=""; \
+pid=$$(cat $(PID) 2>/dev/null); sids=""; tops=""; procs=""; others=""; exited=""; \
 if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then sids="$$pid"; fi; \
 tree() { echo "$$1"; for c in $$(pgrep -P "$$1"); do tree "$$c"; done; }; \
 me=$$(ps -o pgid= -p $$$$ | tr -d ' '); \
@@ -239,7 +242,8 @@ for p in $$found; do \
 	tty=$$(ps -o tty= -p "$$sid" 2>/dev/null | tr -d ' '); \
 	ppid=$$(ps -o ppid= -p "$$p" 2>/dev/null | tr -d ' '); \
 	if [ -n "$$tty" ] && [ "$$tty" != "?" ]; then procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
-	elif kill -0 "$$sid" 2>/dev/null && [ "$$sid" != "$$ppid" ] && [ "$$sid" != "$$p" ]; then \
+	elif ! kill -0 "$$sid" 2>/dev/null; then exited="$$exited $$p"; procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
+	elif [ "$$sid" != "$$ppid" ] && [ "$$sid" != "$$p" ]; then \
 		others="$$others $$p"; procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
 	else sids="$$sids $$sid"; fi; \
 done; \
@@ -254,8 +258,9 @@ if [ -n "$$sids$$procs" ]; then \
 		else for p in $$tops; do [ "$$(ps -o sid= -p "$$p" 2>/dev/null | tr -d ' ')" = "$$sid" ] && term "$$p"; done; fi; \
 	done; \
 	for p in $$tops; do case " $$procs " in *" $$p "*) \
-		case " $$others " in *" $$p "*) echo "runner: stopping $$p, in the session of another process" ;; \
-		*) echo "runner: stopping $$p, in the session of a terminal" ;; esac; term "$$p" ;; esac; done; \
+		case " $$others " in *" $$p "*) echo "runner: stopping $$p, in the session of another process" ;; *) \
+		case " $$exited " in *" $$p "*) echo "runner: stopping $$p, in a session whose leader exited" ;; \
+		*) echo "runner: stopping $$p, in the session of a terminal" ;; esac ;; esac; term "$$p" ;; esac; done; \
 	left() { for sid in $$sids; do pgrep -s "$$sid" >/dev/null && return 0; done; \
 		for p in $$procs; do kill -0 "$$p" 2>/dev/null && return 0; done; return 1; }; \
 	i=0; while left && [ $$i -lt $$(($(STOP_TIMEOUT) * 10)) ]; do sleep 0.1; i=$$((i + 1)); done; \

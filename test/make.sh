@@ -34,6 +34,7 @@ cleanup() {
   pid=$(cat "$tmp/runner.pid" 2>/dev/null) && pkill -KILL -s "$pid" 2>/dev/null
   # The stubs that the test started outside make lead their own sessions.
   for pid in $(pgrep -f "^sh test/stub-runner.sh $tmp"); do pkill -KILL -s "$pid" 2>/dev/null; done
+  kill -KILL "$(cat "$tmp/sibling" 2>/dev/null)" 2>/dev/null
   kill "$api" 2>/dev/null
   rm -rf "$tmp"
 }
@@ -166,7 +167,17 @@ setsid sh -c "sh test/stub-runner.sh $tmp </dev/null >/dev/null 2>&1 & sleep 0.3
 wait_serving 1; orphan_sid=$(sessions_of "$STUB_CWD")
 out=$(m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)')
 check "the stop of a runner in a session whose leader exited gets SIGTERM to the inner process, no SIGKILL" \
-  '[ -s "$tmp/clean-stop" ] && [[ $out != *SIGKILL* ]] && [ "$(session_count "$orphan_sid")" -eq 0 ]'
+  '[[ $out == *"in a session whose leader exited"* ]] && [ -s "$tmp/clean-stop" ] && [[ $out != *SIGKILL* ]] && [ -z "$(serving "$STUB_CWD")" ]'
+# A session whose leader exited can hold a process that is not of the runner. The runner ignores
+# SIGTERM, so the stop sends SIGKILL. The SIGKILL goes to the runner and its children, not to the
+# session: the sibling process stays alive.
+setsid sh -c "sh test/stub-runner.sh $tmp ignore-term </dev/null >/dev/null 2>&1 & sleep 600 & echo \$! > $tmp/sibling; sleep 0.3" </dev/null >/dev/null 2>&1
+wait_serving 1; sibling=$(cat "$tmp/sibling")
+out=$(m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)')
+for _ in $(seq 10); do [ "$(stubs)" -eq 0 ] && break; sleep 0.1; done
+check "the SIGKILL of a runner in a session whose leader exited kills the runner, not the other processes of the session" \
+  '[[ $out == *SIGKILL* ]] && [ -z "$(serving "$STUB_CWD")" ] && [ "$(stubs)" -eq 0 ] && alive "$sibling"'
+kill -KILL "$sibling" 2>/dev/null
 # A runner that a shell without a terminal started in the background: the shell leads the session and
 # stays alive. The stop sends SIGTERM to the process group of the top runner process, not to the shell,
 # and does not kill the session.
