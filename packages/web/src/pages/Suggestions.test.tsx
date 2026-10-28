@@ -427,7 +427,7 @@ describe("suggestion cards", () => {
     },
   );
 
-  // WT-20 waits after a 409 on Start dev. A start or a link on the card of WT-21 copies the facts, but is not a load:
+  // The card of WT-20 waits after a 409 on Start dev. A start or a link on the card of WT-21 copies the facts, but is not a load:
   // the wait stays, and the next load that finds the watch of WT-20 gives its link the focus.
   it.each(["Start dev", "Link this watch"] as const)(
     "keeps the wait of a 409 when %s on the card of another issue copies the facts",

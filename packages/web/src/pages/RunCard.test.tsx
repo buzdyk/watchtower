@@ -33,7 +33,7 @@ describe("run card", () => {
     expect(within(queued).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/issues/WT-1"]);
   });
 
-  it("shows the blockers that hold a queued dev run, each with its link (WT-120)", () => {
+  it("shows the blockers that hold a queued dev run, each with its link", () => {
     const held = card(run({ kind: "implementation", issue: "WT-12", heldBy: ["WT-7", "WT-8"], createdAt: minutesAgo(2) }));
     expect(held).toHaveTextContent("Waiting for WT-7, WT-8");
     expect(within(held).getByRole("link", { name: "WT-7" })).toHaveAttribute("href", "/issues/WT-7");

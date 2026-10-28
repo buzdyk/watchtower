@@ -11,9 +11,13 @@
 #   scripts/prose-lint --hook         # Claude Code PreToolUse hook (Write|Edit); reads the
 #                                     # tool call JSON on stdin and checks the text BEFORE
 #                                     # it reaches disk
-#   scripts/prose-lint --github PATH... # lint files/dirs, but only the prose and code files;
+#   scripts/prose-lint --github [--base SHA] [--] PATH...
+#                                     # lint files/dirs, but only the prose and code files;
 #                                     # prints a GitHub ::warning for each hit, then a
-#                                     # ::notice with the number of hits
+#                                     # ::notice with the number of hits. With --base, only
+#                                     # the hits on the lines that `git diff -U0 SHA` adds or
+#                                     # changes in the working tree are shown. A file that
+#                                     # git does not track has no such lines.
 #   scripts/prose-lint --help
 #
 # Prose files (.md, .mdx, .txt) are linted whole. For code files (.ts, .tsx, .sh, .bash,
@@ -32,7 +36,8 @@
 # a file cannot be extracted or a file cannot be read. For each file that it cannot read,
 # prose-lint prints "prose-lint: PATH: not readable" on stderr and lints the other files.
 # --github skips a path that does not exist and prints no message: CI gives it the files
-# that the PR adds or changes (git diff --diff-filter=d), and no deleted files. The hook does not refuse a write that it cannot check:
+# that the PR adds or changes (git diff --diff-filter=d), and no deleted files. --base exits 2
+# if SHA is not a commit or git diff fails. The hook does not refuse a write that it cannot check:
 # it tells the user that the file was not checked.
 set -uo pipefail
 
@@ -271,6 +276,24 @@ case "${1:-}" in
 
   --github)
     shift
+    base=""
+    if [ "${1:-}" = --base ]; then
+      [ $# -ge 2 ] || { usage >&2; exit 2; }
+      # SHA must give a commit, also when there is no hit. A value that starts with "-" is
+      # refused, so it is not an option of git. git diff gets the full SHA of the commit.
+      case "$2" in
+        ''|-*) base="" ;;
+        *) base=$(git rev-parse --verify --quiet "$2^{commit}") || base="" ;;
+      esac
+      [ -n "$base" ] || { printf 'prose-lint: --base %s: not a commit\n' "$2" >&2; exit 2; }
+      shift 2
+    fi
+    # "--" ends the options. An option after a path is an error: it is not linted as a path.
+    if [ "${1:-}" = -- ]; then
+      shift
+    else
+      for f in "$@"; do case "$f" in --*) usage >&2; exit 2 ;; esac; done
+    fi
     # Only the prose and code files: a changed lockfile or YAML file is not prose. A directory
     # gives its prose and code files, as in file mode. A symlink to a directory gives no files:
     # .claude/skills/<name> links to docs/skills/<name>, and the diff has the files of the target.
@@ -281,10 +304,49 @@ case "${1:-}" in
     [ ${#files[@]} -gt 0 ] || exit 0
     out=$(lint_files "${files[@]}")
     [ ! -e "$work/failed" ] || exit 2
+    # GitHub shows at most 10 warnings for each step, so the hits on lines that the PR does
+    # not change can hide the hits of the PR. With --base, only the lines of the hunks of
+    # `git diff -U0` ("@@ -a,b +start,count @@", count 1 if it is not given) are kept.
+    # git diff compares SHA to the working tree, which is the source of the hits. A path is
+    # literal, not a glob (--literal-pathspecs). For a renamed file, git diff -M compares the
+    # old path to the new path, so that the hunks are relative to the old file.
+    if [ -n "$base" ] && [ -n "$out" ]; then
+      : > "$work/ranges"
+      top=$(git rev-parse --show-toplevel) \
+        && git -C "$top" diff -z -M --name-status --diff-filter=R --no-ext-diff "$base" > "$work/renames" \
+        || { printf 'prose-lint: git diff -M %s failed\n' "$base" >&2; exit 2; }
+      # The NUL-separated records "R<score> OLD NEW" give the old path of each new path.
+      old_paths=() new_paths=()
+      while IFS= read -r -d '' status && IFS= read -r -d '' old && IFS= read -r -d '' new; do
+        old_paths+=("$old"); new_paths+=("$new")
+      done < "$work/renames"
+      while IFS= read -r f; do
+        old=""
+        if [ ${#new_paths[@]} -gt 0 ]; then
+          # A path outside the repo gives no name here; the git diff below reports it.
+          full=$(git --literal-pathspecs ls-files -z --full-name -- "$f" 2>/dev/null | tr -d '\0')
+          for i in "${!new_paths[@]}"; do
+            [ "${new_paths[$i]}" = "$full" ] && { old=${old_paths[$i]}; break; }
+          done
+        fi
+        if [ -n "$old" ]; then
+          diff=$(git -C "$top" --literal-pathspecs diff -U0 -M --no-color --no-ext-diff "$base" -- "$old" "$full")
+        else
+          diff=$(git --literal-pathspecs diff -U0 --no-color --no-ext-diff "$base" -- "$f")
+        fi || { printf 'prose-lint: git diff %s -- %s failed\n' "$base" "$f" >&2; exit 2; }
+        # Only the ranges come from awk: awk -v changes the backslashes of a path.
+        awk -v OFS='\t' '/^@@ / {
+            split($3, r, ","); start = substr(r[1], 2); count = (2 in r) ? r[2] : 1
+            if (count > 0) print start, start + count - 1 }' <<<"$diff" \
+          | while IFS= read -r range; do printf '%s\t%s\n' "$f" "$range"; done >> "$work/ranges"
+      done < <(cut -f1 <<<"$out" | sort -u)
+      out=$(awk -F'\t' 'NR == FNR { n[$1]++; lo[$1, n[$1]] = $2; hi[$1, n[$1]] = $3; next }
+        { for (i = 1; i <= n[$1]; i++) if ($2 >= lo[$1, i] && $2 <= hi[$1, i]) { print; next } }' \
+        "$work/ranges" - <<<"$out")
+    fi
     if [ -z "$out" ]; then [ ! -e "$work/unreadable" ] || exit 2; exit 0; fi
     # A GitHub annotation: "%" and CR in the message, and also "," and ":" in a
-    # property, are escaped. GitHub shows at most 10 warnings for each step, so a
-    # notice gives the number of all hits.
+    # property, are escaped. The notice gives the number of hits that are kept.
     awk -F'\t' '
       function esc(s) { gsub(/%/, "%25", s); gsub(/\r/, "%0D", s); return s }
       function prop(s) { s = esc(s); gsub(/:/, "%3A", s); gsub(/,/, "%2C", s); return s }
@@ -294,6 +356,11 @@ case "${1:-}" in
     exit 1 ;;
 
   *)
+    # "--" ends the options: a path after it can start with "-".
+    if [ "$1" = -- ]; then
+      shift
+      [ $# -gt 0 ] || { usage >&2; exit 2; }
+    fi
     out=$(lint_files "$@" | awk -F'\t' '{ printf "%s:%s: %s: \"%s\"%s\n", $1, $2, $3, $4, ($5 != "" ? "  -> " $5 : "") }')
     [ ! -e "$work/failed" ] || exit 2
     [ -z "$out" ] || printf '%s\n' "$out"
