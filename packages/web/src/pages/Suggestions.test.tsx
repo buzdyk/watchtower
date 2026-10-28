@@ -916,6 +916,9 @@ describe("suggestion list box", () => {
     const line = within(await list()).getByText("Suggested issues").closest("p")!;
     expect(line).toBeVisible();
     expect(line).toHaveTextContent(`Suggested issues${formatDate("2026-10-20T10:01:00.000Z")}2 issues`);
+    // jsdom has no layout. The time is the part of the line that shrinks on a narrow screen, so the title and the
+    // count stay whole.
+    expect(within(line).getByText(formatDate("2026-10-20T10:01:00.000Z"))).toHaveClass("box-line-time");
     expect(localStorage.getItem(key)).toBe("min");
 
     await user.click(await toggle());

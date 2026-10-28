@@ -858,16 +858,20 @@ button.primary:disabled {
   flex-shrink: 0;
 }
 
-.box-line > .box-line-text {
+.box-line > .box-line-text,
+.box-line > .box-line-time {
   flex-shrink: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.box-line > .box-line-text {
   color: var(--text);
 }
 
+/* The answer keeps its full width up to 40% of the line, so a short answer is not cut. The question shrinks. */
 .box-line > .box-line-answer {
-  flex-shrink: 1;
   max-width: 40%;
   overflow: hidden;
   text-overflow: ellipsis;

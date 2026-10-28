@@ -77,7 +77,10 @@ export function SuggestionList({ suggestion, watchId, facts, onStarted, onLink, 
         ) : (
           <p className="card-meta box-line">
             <span id={`${bodyId}-title`}>Suggested issues</span>
-            <time dateTime={suggestion.createdAt}>{formatDate(suggestion.createdAt)}</time>
+            {/* On a narrow screen the time shrinks, so the title and the count stay whole. */}
+            <time dateTime={suggestion.createdAt} className="box-line-time">
+              {formatDate(suggestion.createdAt)}
+            </time>
             <span>{count === 1 ? "1 issue" : `${count} issues`}</span>
           </p>
         )}
