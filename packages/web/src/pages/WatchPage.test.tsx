@@ -1967,6 +1967,14 @@ describe("watch header", () => {
   });
 });
 
+// The bodies of every rule whose selector ends at the class, also in a media query.
+function rulesOf(className: string) {
+  const own = new RegExp(`\\.${className}(?![\\w-])[^\\s>+~]*$`);
+  return [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]*)\{([^{}]*)\}/g)]
+    .filter(([, selectors = ""]) => selectors.split(",").some((s) => own.test(s.trim())))
+    .map(([, , body]) => body);
+}
+
 describe("the Actions tab", () => {
   const controls = [/^Set PR$/, /^Hand off/, /^Merge main/, /^Mark done/, /^Start dev run/];
 
@@ -2004,13 +2012,16 @@ describe("the Actions tab", () => {
     const controls = actions().getByRole("form", { name: "Set the PR" }).parentElement!;
     expect(actions().getByRole("form", { name: "Link an issue" }).parentElement).toBe(controls);
     // jsdom does no layout. A grid that sets justify-items shrinks its forms to the default width of a text field.
-    // Every rule whose selector ends at the grid, also in a media query.
-    const own = new RegExp(`\\.${controls.className}(?![\\w-])[^\\s>+~]*$`);
-    const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]*)\{([^{}]*)\}/g)]
-      .filter(([, selectors = ""]) => selectors.split(",").some((s) => own.test(s.trim())))
-      .map(([, , body]) => body);
+    const rules = rulesOf(controls.className);
     expect(rules.join(";")).toMatch(/display:\s*grid/);
     for (const rule of rules) expect(rule).not.toMatch(/justify-items/);
+  });
+
+  it("wraps the tabs, so the Actions tab stays in a narrow page", async () => {
+    renderApp(fakeClient({ getWatch: async () => withRuns(run()) }), "/watches/w1");
+    const list = await screen.findByRole("tablist", { name: "Watch" });
+    // jsdom does no layout. On one row, the tabs are wider than a phone and the last tab, Actions, is off the page.
+    expect(rulesOf(list.className).join(";")).toMatch(/flex-wrap:\s*wrap/);
   });
 });
 

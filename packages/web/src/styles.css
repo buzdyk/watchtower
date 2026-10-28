@@ -1103,8 +1103,10 @@ button.link-button:disabled {
   margin: 0;
 }
 
+/* The tabs wrap on a narrow page, so the last tab stays in view. The line is under the last row. */
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   margin-bottom: var(--space-4);
   border-bottom: 1px solid var(--border);
