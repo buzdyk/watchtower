@@ -320,6 +320,23 @@ a {
   padding-left: var(--space-5);
 }
 
+/* A link that matters less: it sits apart, in a lighter weight and color. */
+.nav-minor {
+  margin-top: var(--space-3);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.nav-minor a {
+  font-size: 0.875rem;
+  opacity: 0.7;
+}
+
+.nav-minor a:hover,
+.nav-minor a[aria-current="page"] {
+  opacity: 1;
+}
+
 .nav-links a[aria-current="page"] {
   font-weight: 600;
   color: var(--accent);

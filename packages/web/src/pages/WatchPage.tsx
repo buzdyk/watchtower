@@ -25,6 +25,7 @@ import { Markdown } from "../components/Markdown.tsx";
 import { PrIconLink } from "../components/IconLinks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
+import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { REFRESH_MS, usePolling, type Polled } from "../usePolling.ts";
 import { ActivityList } from "./Activity.tsx";
 import { DraftPanel, loadDraft } from "./Draft.tsx";
@@ -91,6 +92,7 @@ type Tab = "chat" | "runs" | "extractions" | "activity" | "draft";
 function WatchChat({ watchId }: { watchId: string }) {
   const client = useClient();
   const openQuestions = useOpenQuestions();
+  const unfiledExtractions = useUnfiledExtractions();
   const id = useId();
   // The facts on the page. A load reads them when it ends, so loads that overlap keep the newest facts.
   const facts = useRef<PickFacts | null>(null);
@@ -122,6 +124,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   // after a sent message.
   const changed = (extraction: Extraction) => {
     extractions.update((list) => list.map((e) => (e.id === extraction.id ? extraction : e)));
+    unfiledExtractions.update((list) => withChange(list, extraction));
     if (extraction.status !== "fixing") return;
     client.watches.get(watchId).then(
       (watch) => state.update((chat) => ({ ...chat, watch })),
