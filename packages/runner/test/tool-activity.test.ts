@@ -161,6 +161,28 @@ describe("toolSummary", () => {
       expect(performance.now() - startedAt).toBeLessThan(2000);
     });
 
+    it("reads a long chain of nested $(( that are not arithmetic fast", () => {
+      const command = `${"$(( ".repeat(12000)}a${" )".repeat(12000)}`;
+      const startedAt = performance.now();
+      expect(bash(command)).toBe(command.slice(0, ACTIVITY_SUMMARY_MAX - 1) + "…");
+      expect(performance.now() - startedAt).toBeLessThan(100);
+    });
+
+    it("cuts at 8192 characters when no cut comes before them", () => {
+      // The spaces become one space in the summary, so the text after the cut shows if the cut does not come.
+      expect(bash(`echo${" ".repeat(8188)}a <<EOF\nKEY=v\nEOF`)).toBe("echo …");
+      // A marker cuts only when the scan reads it: here << and its word end at the last character it reads.
+      expect(bash(`echo${" ".repeat(8183)}a <<EOF\nKEY=v\nEOF`)).toBe("echo a");
+      expect(bash(`echo${" ".repeat(8184)}a <<EOF\nKEY=v\nEOF`)).toBe("echo a <<…");
+      expect(bash(`echo${" ".repeat(8187)}a`)).toBe("echo a");
+      expect(bash(`echo${" ".repeat(8188)}a`)).toBe("echo …");
+      expect(bash(`echo a <<EOF\n${"b".repeat(9000)}`)).toBe("echo a");
+      // The cut drops half of a character at the cap.
+      expect(bash(`echo${" ".repeat(8187)}\u{1F600}`)).toBe("echo …");
+      // A cut that waits in a $((…)) that is still open at the cap does not apply: the cut comes at the cap.
+      expect(bash(`echo $(( $(cat <<EOF${" ".repeat(8192)}x ) )) <<y\nKEY=v`)).toBe("echo $(( $(cat <<EOF …");
+    });
+
     it("reads a ((…)) that is not arithmetic in a $((…)) that is", () => {
       expect(bash("echo $(( $( ((a) ) ) )) <<x\nKEY=v")).toBe("echo $(( $( ((a) ) ) ))");
       expect(bash("echo $(( $((a) ) )) && rm -rf x")).toBe("echo $(( $((a) ) )) && rm -rf x");

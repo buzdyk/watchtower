@@ -47,14 +47,28 @@ export function toolSummary(tool: string, input: unknown, mask: Mask): string {
   return `${line.slice(0, ACTIVITY_SUMMARY_MAX - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
 
-// The first line of a command, before a heredoc. The lines after it can hold the contents of a file.
+// The scan reads at most this number of characters of a command. A command is input from the agent, so this
+// sets a limit on the work of the scan.
+const SCAN_MAX = 8192;
+
+// The first line of a command, before a heredoc. The lines after it can hold the contents of a file. The scan
+// reads only the first SCAN_MAX characters. If no cut comes in them, the line stops at SCAN_MAX with "…", and
+// the text after it does not show. The cut drops a high surrogate at its end.
 function firstLine(command: string): string {
   const text = command.trimStart();
-  const end = heredocOrNewline(text);
-  return (end === -1 ? text : text.slice(0, end)).trimEnd();
+  const scanned = text.slice(0, SCAN_MAX);
+  const end = heredocOrNewline(scanned);
+  if (end !== -1) return text.slice(0, end).trimEnd();
+  if (text.length <= SCAN_MAX) return text.trimEnd();
+  return `${scanned.replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
 
-const HEREDOC = /^<<-?\s*['"]?\w+/;
+// A heredoc marker at the index. The regex is sticky: the test starts at the index and does not copy the text.
+const HEREDOC = /<<-?\s*['"]?\w+/y;
+function heredocAt(text: string, i: number): boolean {
+  HEREDOC.lastIndex = i;
+  return HEREDOC.test(text);
+}
 
 // A context of the scan: the command (the bottom of the stack), $(…), a backtick, "…", '…', $'…', ${…} or
 // arithmetic. The depth counts the plain brackets in $(…), ${…} and arithmetic. An arithmetic context has
@@ -84,7 +98,8 @@ interface Context {
 // As in bash, ((…)) and $((…)) are arithmetic only when the ) that closes the inner ( comes right before
 // the ) that closes the outer one. If not, the scan goes back to its start: (( is two subshells and $(( is
 // a $( with a subshell in it. A cut in a ((…)) or $((…)) waits until the scan knows that it is arithmetic.
-// If a newline or the end of the text comes first, the scan does not use that cut. A $$ is the process ID.
+// If a newline or the end of the text comes first, the scan does not use that cut. The end of the text is also
+// the end of the part that firstLine gives to the scan. A $$ is the process ID.
 // A <<< is not a heredoc marker. A backslash outside single quotes escapes the next character. A newline
 // cuts in each context, also when a context is still open. The scan knows only these parts of the shell
 // syntax.
@@ -205,7 +220,7 @@ function heredocOrNewline(text: string): number {
       top.depth++;
     } else if (command && text.startsWith("<<<", i)) {
       i += 2;
-    } else if (command && HEREDOC.test(text.slice(i))) {
+    } else if (command && heredocAt(text, i)) {
       if (open === 0) return i;
       if (cut === -1) cut = i;
     }
