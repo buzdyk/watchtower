@@ -213,15 +213,17 @@ async function linkIssue(store: Store, id: string, issue: string): Promise<Watch
   return linked!;
 }
 
-// The PR of the watch. A new URL replaces the PR and its time, and clears prMergedAt and mergeDoneAt: the merge
-// of the new PR can end the watch. The same URL again writes nothing. A done watch takes it too: the PR is a
-// record of the watch, and starts no run.
+// The PR of the watch. A new URL replaces the PR and its time. A new PR also clears prMergedAt and mergeDoneAt:
+// the merge of the new PR can end the watch. A new URL of the same PR (samePr), for example after a rename of
+// the repo, keeps them. The same URL again writes nothing. A done watch takes it too: the PR is a record of the
+// watch, and starts no run.
 async function setPr(store: Store, id: string, prUrl: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.prUrl === prUrl) return watch;
+  const merge = watch.prUrl && samePr(watch.prUrl, prUrl) ? {} : { prMergedAt: null, mergeDoneAt: null };
   const [row] = await store
     .update(watches)
-    .set({ prUrl, prOpenedAt: now(), prMergedAt: null, mergeDoneAt: null })
+    .set({ prUrl, prOpenedAt: now(), ...merge })
     .where(eq(watches.id, watch.id))
     .returning(fields(watches));
   return row!;

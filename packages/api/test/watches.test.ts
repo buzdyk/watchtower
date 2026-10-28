@@ -486,6 +486,20 @@ describe("mark a watch done on the merge of its PR", () => {
     expect(merged.watch.mergeDoneAt).not.toBeNull();
   });
 
+  it("keeps prMergedAt and mergeDoneAt on a new URL of the same PR", async () => {
+    const { client, watch, run } = await withPr();
+    await client.runs.update(run.id, { status: "done" });
+    const done = (await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).watch;
+    await client.watches.reopen(watch.id);
+    const renamed = "https://github.com/buzdyk/tower/pull/9";
+    expect(await client.watches.setPr(watch.id, { prUrl: renamed })).toMatchObject({
+      prUrl: renamed,
+      prMergedAt: mergedAt,
+      mergeDoneAt: done.mergeDoneAt,
+      doneAt: null,
+    });
+  });
+
   // The runner read the list while the watch had the PR pr, and a run gave the watch a new PR before the call.
   it("writes nothing when the merged PR is not the PR of the watch", async () => {
     const { client, watch, run } = await withPr();
