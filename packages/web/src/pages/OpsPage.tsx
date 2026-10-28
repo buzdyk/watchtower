@@ -84,7 +84,16 @@ export function OpsPage() {
       )}
       {data && !supervisorUp && (
         <p className="checkout-state checkout-warn">
-          Supervisor not running: run <code>make supervisor</code>.
+          {/* A report can be old because the api does not answer. Then the page does not blame the supervisor. */}
+          <span role="status">
+            {state.error ? (
+              "Could not refresh the supervisor report."
+            ) : (
+              <>
+                Supervisor not running: run <code>make supervisor</code>.
+              </>
+            )}
+          </span>
           {report && (
             <>
               {" "}

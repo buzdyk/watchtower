@@ -1,9 +1,11 @@
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { OpsState, Run } from "@watchtower/contract";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { run } from "../test/fixtures.ts";
-import { changes, fakeClient, renderApp } from "../test/render.tsx";
+import { SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
+import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
+import { FALLBACK_LOAD_MS } from "../useLive.ts";
 
 const page = () => screen.getByRole("region", { name: "Ops" });
 const side = () => screen.getByRole("navigation", { name: "Main" });
@@ -24,6 +26,10 @@ const buttons = async () => {
   await within(page()).findByRole("list", { name: "Ops actions" });
   return LABELS.map((name) => within(card(name)).getByRole("button", { name }));
 };
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("ops page", () => {
   it("has a nav link Ops after Events", async () => {
@@ -46,6 +52,20 @@ describe("ops page", () => {
     renderApp(fakeClient({ ops: async () => ops({ supervisor }) }), "/ops");
     for (const button of await buttons()) expect(button).toBeDisabled();
     expect(within(page()).getByText(/Supervisor not running/)).toHaveTextContent("Supervisor not running: run make supervisor.");
+    expect(within(page()).getByText(/Supervisor not running/)).toHaveAttribute("role", "status");
+  });
+
+  it("says that it could not refresh, and does not blame the supervisor, when the api fails until the report is old", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const state = ops();
+    let load: () => Promise<OpsState> = async () => state;
+    renderApp(fakeClient({ ops: () => load() }), "/ops");
+    for (const button of await buttons()) expect(button).toBeEnabled();
+    load = () => Promise.reject(new Error("down"));
+    await reload(SUPERVISOR_STALE_MS + FALLBACK_LOAD_MS);
+    expect(within(page()).getByText("Could not refresh the supervisor report.")).toHaveAttribute("role", "status");
+    expect(within(page()).queryByText(/make supervisor/)).not.toBeInTheDocument();
+    for (const button of await buttons()) expect(button).toBeDisabled();
   });
 
   it("disables all buttons while an op is active, and shows its status", async () => {
