@@ -61,6 +61,14 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
   afterAll(async () => {
     await Promise.all([one, two, pooled].filter(Boolean).map((db) => db.$client.end()));
     if (admin) {
+      // end() of pg-pool resolves before the sockets of its clients close. DROP DATABASE WITH (FORCE) ends each
+      // backend that is still open, and its client gets an error (57P01) that no listener takes. Then vitest
+      // fails the run. So the drop waits until the database has no backend.
+      for (let i = 0; i < 100; i++) {
+        const { rows } = await admin.query<{ n: number }>("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = $1", [name]);
+        if (rows[0]!.n === 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
       await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
       await admin.end();
     }
