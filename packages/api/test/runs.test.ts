@@ -1,7 +1,6 @@
 import { sql } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
-import { activeRunConflict } from "../src/http.ts";
 import { questionInput, setup, startRun } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
@@ -331,15 +330,15 @@ describe("runs", () => {
 
 // Two requests that start a run at the same time: the second inserts its run after the check of the
 // first, and before its write. A trigger plays the second request: it inserts a rival run just before
-// the run with the prompt "race".
+// the run with the prompt "race". The rival gets the id "rival", or the id of the run when rivalId is "NEW.id".
 describe("the active run indexes", () => {
-  async function race(rivalWatch: "same" | string) {
+  async function race(rivalWatch: "same" | string, rivalId = "'rival'") {
     const ctx = await setup();
     const watchId = rivalWatch === "same" ? "NEW.watch_id" : `'${rivalWatch}'`;
     await ctx.db.execute(
       sql.raw(`CREATE FUNCTION rival() RETURNS trigger AS $$ BEGIN
         INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at)
-          VALUES ('rival', ${watchId}, NEW.issue, NEW.kind, 'rival', 'queued', NEW.created_at, NEW.updated_at);
+          VALUES (${rivalId}, ${watchId}, NEW.issue, NEW.kind, 'rival', 'queued', NEW.created_at, NEW.updated_at);
         RETURN NEW;
       END $$ LANGUAGE plpgsql`),
     );
@@ -368,8 +367,21 @@ describe("the active run indexes", () => {
     });
   });
 
-  it("leave any other unique violation to the 500", () => {
-    const err = new Error("Failed query", { cause: Object.assign(new Error("duplicate key"), { code: "23505", constraint: "runs_pkey" }) });
-    expect(activeRunConflict(err)).toBeUndefined();
+  // The rival is in a watch with no issue, and has the id of the run. Thus the run breaks only runs_pkey.
+  it("leave any other unique violation to the 500", async () => {
+    const { call, client, db } = await race("w2", "NEW.id");
+    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w2', NULL, '2026-01-01T00:00:00.000Z')`);
+    const { watch, run } = await client.watches.create({ prompt: "Explore" });
+    await client.runs.update(run.id, { status: "done" });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt: "race" })).toEqual({
+        status: 500,
+        body: { error: "internal error" },
+      });
+      expect(error).toHaveBeenCalledWith(expect.objectContaining({ cause: expect.objectContaining({ code: "23505", constraint: "runs_pkey" }) }));
+    } finally {
+      error.mockRestore();
+    }
   });
 });
