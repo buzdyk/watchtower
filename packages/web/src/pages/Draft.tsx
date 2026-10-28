@@ -30,7 +30,7 @@ export async function loadDraft(client: WebClient, root: string): Promise<DraftV
 }
 
 // The parent spec first, then each child in the order of its first save. Only the agent changes the
-// draft (ADR 0008). The user publishes it to Linear with "Scoping complete" (WT-77).
+// draft (ADR 0008). The user publishes it to Linear with "Scoping complete".
 // onChange gets the draft that the publish request gave back.
 export function DraftPanel({ view, onChange }: { view: DraftView; onChange?: (draft: ScopingDraft) => void }) {
   const id = useId();
