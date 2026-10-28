@@ -224,7 +224,7 @@ export function extractionRoutes(db: Api) {
     // from the probabilities.
     .post("/:id/hints", async (c) => {
       const input = await readBody(c, CreateExtractionHint);
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         requireUnfiled(extraction);
         const hint = { extractionId: extraction.id, ...input, answer: extractionHintAnswer(input.probabilities), createdAt: now() };
