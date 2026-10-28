@@ -1269,6 +1269,11 @@ button.badge-blocked:hover {
   opacity: 0.8;
 }
 
+/* The API took the action on the answer of the Jev hint. */
+.decided-by {
+  font-weight: 600;
+}
+
 .sighting-note {
   margin: var(--space-1) 0 0;
   color: var(--muted);

@@ -4,6 +4,7 @@ import { createApp } from "./app.ts";
 import { ChangeFeed, pgListen } from "./changes.ts";
 import { openDb, storeLabel } from "./db/index.ts";
 import { parseRetentionDays } from "./routes/activity.ts";
+import { parseExtractionAuto } from "./routes/extractions.ts";
 import { closeServer } from "./shutdown.ts";
 
 const token = process.env.WATCHTOWER_TOKEN || undefined;
@@ -20,6 +21,9 @@ if (!databaseUrl) {
 }
 const port = Number(process.env.PORT ?? 8100);
 const activityRetentionDays = parseRetentionDays(process.env.WATCHTOWER_ACTIVITY_RETENTION_DAYS);
+// Off by default: the extraction hint is advice only. Set it to 1 only after the case set of the extraction
+// question meets the decision rule of WT-22.
+const extractionAuto = parseExtractionAuto(process.env.WATCHTOWER_EXTRACTION_AUTO);
 
 const db = await openDb(databaseUrl);
 // One LISTEN connection for the process, outside the pool: GET /events sends each change of the store.
@@ -27,9 +31,9 @@ const changes = new ChangeFeed(pgListen(databaseUrl));
 await changes.start();
 const store = storeLabel(databaseUrl);
 // serve gives an HTTP/1 server: the options have no createServer of http2.
-const server = serve({ fetch: createApp({ db, changes, token, activityRetentionDays }).fetch, port }, (info) => {
+const server = serve({ fetch: createApp({ db, changes, token, activityRetentionDays, extractionAuto }).fetch, port }, (info) => {
   console.log(
-    `Watch Tower API on http://localhost:${info.port} (store: ${store}, auth: ${token ? "token" : "off"})`,
+    `Watch Tower API on http://localhost:${info.port} (store: ${store}, auth: ${token ? "token" : "off"}, extraction auto: ${extractionAuto ? "on" : "off"})`,
   );
 }) as Server;
 
