@@ -278,6 +278,22 @@ describe("op_health", () => {
     expect((await call(OP_FINISH, { status: "done", summary: "Up." })).error).toBe(false);
   });
 
+  // The restart prompt tells the agent to call op_health first. That call does not start the wait of up.
+  it("up: starts the wait at the first op_health call after op_execute", async () => {
+    const { call, clock, exec, fake } = await opsSetup("up", { services: HEALTHY.map((s) => ({ ...s, state: "created" })) });
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: false });
+    clock.at += 4 * 60_000;
+    await call(OP_EXECUTE);
+    const start = clock.at;
+    let reads = 0;
+    fake.health.mockImplementation(async () => {
+      if (++reads === 3) exec.state.services = HEALTHY;
+      return { ok: true as const };
+    });
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true });
+    expect(clock.at - start).toBe(15_000);
+  });
+
   it("up: names a missing service", async () => {
     const { call } = await opsSetup("up", { services: HEALTHY.filter((s) => s.name !== "watchtower-db") });
     await call(OP_EXECUTE);

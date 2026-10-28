@@ -205,9 +205,10 @@ export function createOpsTools({
     {},
     async () => {
       const wait = executed && executed.exitCode === 0 ? healthWaitMs[action] : 0;
-      healthSince ??= now();
+      // A call before op_execute does not start the wait.
+      const since = executed ? (healthSince ??= now()) : now();
       let read = await readHealth();
-      while (read.healthy === false && now() - healthSince < wait) {
+      while (read.healthy === false && now() - since < wait) {
         await sleep(healthPollMs);
         read = await readHealth();
       }
