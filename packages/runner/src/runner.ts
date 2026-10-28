@@ -162,15 +162,18 @@ export const GH_LOGIN_NOTE =
   "gh and git have no GitHub login in this chat: the runner env has no GH_TOKEN. Set GH_TOKEN in .devcontainer/.env, then rebuild the container.";
 // The start of each Linear note: a run gets one Linear note, also when the status changes between turns.
 export const LINEAR_NOTE_START = "The linear MCP server";
-export function linearLoginNote(status: string | null): string {
-  const state = status === null ? "is not in the setup of the chat" : `has the status ${status}`;
-  return `${LINEAR_NOTE_START} ${state}, so this chat cannot read or write Linear. To log in, run LINEAR_TOKEN= claude in the primary checkout of the runner, then open /mcp and authenticate linear. The next run of the chat uses the login.`;
-}
-// The statuses of the linear server that get the Linear note. A pending server can still connect.
-const LINEAR_FAILED = new Set<string | null>([null, "failed", "needs-auth", "disabled"]);
 // The linear server of a chat: the server of .mcp.json with no Authorization header. A chat has no
 // LINEAR_TOKEN, so the OAuth login of the devcontainer applies (ADR 0011).
 const CHAT_LINEAR: McpHttpServerConfig = { type: "http", url: LINEAR_MCP_URL };
+// Claude Code keeps an OAuth login for the name, the URL and the headers of a server. So the login is
+// for this server, not for the linear server of .mcp.json.
+const CHAT_LINEAR_LOGIN = `claude --mcp-config '${JSON.stringify({ mcpServers: { [LINEAR_SERVER]: CHAT_LINEAR } })}'`;
+export function linearLoginNote(status: string | null): string {
+  const state = status === null ? "is not in the setup of the chat" : `has the status ${status}`;
+  return `${LINEAR_NOTE_START} ${state}, so this chat cannot read or write Linear. To log in, run ${CHAT_LINEAR_LOGIN} in the primary checkout of the runner, then open /mcp and authenticate linear. The next run of the chat uses the login.`;
+}
+// The statuses of the linear server that get the Linear note. A pending server can still connect.
+const LINEAR_FAILED = new Set<string | null>([null, "failed", "needs-auth", "disabled"]);
 const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",

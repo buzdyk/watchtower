@@ -3066,6 +3066,15 @@ describe("chats", () => {
     expect(calls[0]!.options.mcpServers!.linear).toStrictEqual({ type: "http", url: "https://mcp.linear.app/mcp" });
   });
 
+  it("tells in the Linear note a login for the linear server of the session, not for the server of .mcp.json", async () => {
+    const { runner, calls } = setup({ queue: [chat()], env, script: chatDone });
+    await runner.claim();
+    await runner.idle();
+    // Claude Code keeps an OAuth login for the name, the URL and the headers of a server.
+    const config = JSON.stringify({ mcpServers: { linear: calls[0]!.options.mcpServers!.linear } });
+    expect(linearLoginNote("needs-auth")).toContain(`run claude --mcp-config '${config}' in the primary checkout`);
+  });
+
   it("gives the session the activity hooks and the stop after ask_question, and no push gate", async () => {
     const { runner, calls } = setup({ queue: [chat()], env, script: chatDone });
     await runner.claim();
