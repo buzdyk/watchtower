@@ -64,6 +64,15 @@ describe("ops page", () => {
     expect(within(card("Pull main")).getByText("No op yet.")).toBeInTheDocument();
   });
 
+  it("keeps the paragraphs of the summary", async () => {
+    const summary = "The runner restarted.\n\nThe runner reports again.";
+    renderApp(fakeClient({ ops: async () => ops({ last: { runner: op({ opsAction: "runner", summary }), pull: null, up: null } }) }), "/ops");
+    await buttons();
+    // jsdom applies no CSS: the class holds the white-space rule that keeps the paragraphs.
+    const text = within(card("Restart the runner")).getByText((_, el) => el?.textContent === summary && el.tagName === "P");
+    expect(text).toHaveClass("run-summary");
+  });
+
   it("shows the error of a failed op once when the summary is the error", async () => {
     const error = "git pull failed: the branch diverged.";
     renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "failed", summary: error, error }), up: null } }) }), "/ops");
