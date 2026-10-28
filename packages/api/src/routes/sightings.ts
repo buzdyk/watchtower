@@ -106,7 +106,7 @@ export function sightingRoutes(db: Api) {
         if (sighting.status !== "open") throw conflict(`the sighting is ${sighting.status}`);
         const forUpdatedAt = iso(input.forUpdatedAt);
         const hint = { sightingId: id, forUpdatedAt, model: input.model, pDev: input.pDev, answer: hintAnswer(input.pDev), createdAt: now() };
-        // The unique index stops a second hint for the updatedAt, also from a request at the same time.
+        // The unique index stops a second hint for the updatedAt. Thus the 409 does not depend on the write lock.
         const inserted = await tx
           .insert(sightingHints)
           .values({ id: randomUUID(), ...hint })

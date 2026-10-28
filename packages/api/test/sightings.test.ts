@@ -619,8 +619,8 @@ describe("sighting hints", () => {
     expect(await db.select().from(sightingHints)).toEqual([]);
   });
 
-  // Two requests at the same time both see no hint before the insert. PGlite runs one transaction at a time,
-  // so the test makes a read of the hints see no row, as the second request of a race does.
+  // The test hides the hint from the read before the insert. A store without the write lock could do this.
+  // Thus only the unique index can give the 409.
   it("returns 409, not 500, when the hint for the updatedAt comes in after the check", async () => {
     const { client, db, call, sighting } = await sighted();
     const input = { forUpdatedAt: after(1), model: MODEL, pDev: 0.5 };
