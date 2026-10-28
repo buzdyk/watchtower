@@ -554,6 +554,9 @@ export const InterruptRun = z.object({ reason: z.string().trim().min(1) });
 // The most runner-restarted wakeups in a row for one run. The next interrupt fails the run.
 export const INTERRUPT_LIMIT = 3;
 
+// The error of the 409 of a change to running on a run that is running.
+export const RUN_IS_RUNNING = "the run is running";
+
 // --- Issues ----------------------------------------------------------------
 
 export const Team = z.enum(["NS", "WT"]);

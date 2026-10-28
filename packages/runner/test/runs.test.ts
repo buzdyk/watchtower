@@ -2187,8 +2187,8 @@ describe("the primary checkout", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     const update = runner.updateCheckout(true);
     await runner.poll();
-    // The turn has started: a resume beats at once. Its agent waits for the update.
-    await vi.waitFor(() => expect(fake.runs.heartbeat).toHaveBeenCalled());
+    // The turn starts after the change to running. Its agent waits for the update.
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null }));
     await settled();
     expect(order).toEqual([]);
     pending.resolve();
@@ -2223,7 +2223,7 @@ describe("the primary checkout", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     const update = runner.updateCheckout(true);
     await runner.poll();
-    await vi.waitFor(() => expect(fake.runs.heartbeat).toHaveBeenCalled());
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null }));
     await settled();
     expect(order).toEqual([]);
     hung.resolve();
