@@ -2060,7 +2060,10 @@ describe("the Actions tab", () => {
     renderApp(fakeClient({ getWatch: async () => withRuns(run()) }), "/watches/w1");
     const list = await screen.findByRole("tablist", { name: "Watch" });
     // jsdom does no layout. On one row, the tabs are wider than a phone and the last tab, Actions, is off the page.
-    expect(rulesOf(list.className).join(";")).toMatch(/flex-wrap:\s*wrap/);
+    // Each flex-wrap of the tabs wraps, also in a media query: one nowrap puts the tabs on one row again.
+    const wraps = rulesOf(list.className).flatMap((rule) => [...(rule ?? "").matchAll(/flex-wrap:\s*([^;]+)/g)].map(([, value = ""]) => value.trim()));
+    expect(wraps.length).toBeGreaterThan(0);
+    for (const value of wraps) expect(value).toBe("wrap");
   });
 });
 
