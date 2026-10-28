@@ -803,7 +803,8 @@ export const DIALOG_CHARS = 8_000;
 export const DialogMessage = z.object({ author: MessageAuthor, text: z.string() });
 
 // The dialog that Jev reads, from the messages of the user and the main agent before the extraction, oldest
-// first. The newest messages stay. The oldest message that stays can lose the start of its text.
+// first. The newest messages stay. The oldest message that stays can lose the start of its text, so the runner
+// cuts the dialog only after the secret filter (WT-441).
 export function extractionDialog(messages: DialogMessage[]): DialogMessage[] {
   const out: DialogMessage[] = [];
   let left = DIALOG_CHARS;
@@ -824,7 +825,8 @@ export const PendingExtractionHint = z.object({
   title: z.string(),
   body: z.string(),
   team: Team,
-  // The messages of the watch before the extraction, cut with extractionDialog.
+  // The last DIALOG_MESSAGES messages of the watch before the extraction, whole. The runner filters the secrets
+  // out of each message, then cuts the dialog with extractionDialog.
   dialog: z.array(DialogMessage),
   // The worktree of the latest run of the watch. The runner reads the branch files from it.
   worktree: z.string().nullable(),

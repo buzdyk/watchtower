@@ -177,9 +177,9 @@ describe("branch files", () => {
     expect(await files("/nowhere/wt-1")).toEqual([]);
   });
 
-  it("logs a git failure and gives no files", async () => {
+  it("logs a git failure and rejects", async () => {
     const logs: string[] = [];
-    expect(await createBranchFiles({ base: "origin/none", log: (m) => logs.push(m) })(repo())).toEqual([]);
+    await expect(createBranchFiles({ base: "origin/none", log: (m) => logs.push(m) })(repo())).rejects.toThrow();
     expect(logs).toHaveLength(1);
   });
 });
@@ -224,6 +224,50 @@ describe("extraction hints", () => {
     expect(fake.extractions.addHint.mock.calls.map(([id]) => id)).toEqual(["e2", "e1"]);
   });
 
+  it("stores no hint when git fails on the branch files, and asks again on the next round", async () => {
+    const { fake, client } = fakeClient();
+    fake.extractions.pendingHints.mockResolvedValue([pending()]);
+    const jev = jevWith(async () => ({ model: MODEL, probabilities }));
+    const exec = vi.fn(async () => {
+      throw Object.assign(new Error("git"), { stderr: "fatal: bad revision" });
+    });
+    const logs: string[] = [];
+    const branchFiles = createBranchFiles({ base: "origin/main", exec, exists: () => true, log: (m) => logs.push(m) });
+    const hints = createHints({ client, jev, branchFiles, log: (m) => logs.push(m) });
+
+    await hints.hint();
+    expect(jev.extraction).not.toHaveBeenCalled();
+    expect(fake.extractions.addHint).not.toHaveBeenCalled();
+    expect(logs).toEqual(["branch files /wt/wt-440: fatal: bad revision", "hint extraction e1: Error: git"]);
+
+    await hints.hint();
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends no part of a key block that the cut to 8,000 characters would split", async () => {
+    const { fake, client } = fakeClient();
+    const key = "-----BEGIN PRIVATE KEY-----\n" + ("A".repeat(64) + "\n").repeat(20) + "-----END PRIVATE KEY-----\n";
+    fake.extractions.pendingHints.mockResolvedValue([pending({ dialog: [{ author: "agent", text: key + "x".repeat(7_000) }] })]);
+    const fetch = fakeFetch(() => json(jevResponse()));
+    const logs: string[] = [];
+    const jev = createJev("t", { env: {}, fetch, log: (m) => logs.push(m) });
+    await createHints({ client, jev, branchFiles: async () => [], log: (m) => logs.push(m) }).hint();
+
+    const { state } = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
+    expect(state[3]).not.toMatch(/A{64}/);
+    expect(state[3]).toContain("[redacted]");
+    expect(logs).toEqual(["jev extraction: 1 redactions"]);
+    expect(fake.extractions.addHint).toHaveBeenCalledTimes(1);
+  });
+
+  it("cuts the dialog to 8,000 characters after the filter, newest kept", async () => {
+    const fetch = fakeFetch(() => json(jevResponse()));
+    const jev = createJev("t", { env: {}, fetch });
+    await jev.extraction(input({ dialog: [{ author: "user", text: "old" }, { author: "agent", text: "b".repeat(9_000) }] }));
+    const { state } = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
+    expect(state[3]).toBe(`Dialog:\n\nAgent: ${"b".repeat(8_000)}`);
+  });
+
   it("does not ask Jev again about an extraction it refused", async () => {
     const { fake, client } = fakeClient();
     fake.extractions.pendingHints.mockResolvedValue([pending()]);
@@ -261,12 +305,32 @@ describe("extraction hints", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(logs).toEqual(["hints: JevError: Jev: HTTP 401. The sightings and the extractions get no hint until Jev takes JEV_API_TOKEN."]);
   });
+
+  it("stops the round on a 429 of an extraction, logs it once, and asks again on the next round", async () => {
+    const { fake, client } = fakeClient();
+    fake.extractions.pendingHints.mockResolvedValue([pending(), pending({ extractionId: "e2" })]);
+    const fetch = fakeFetch(() => json({ error: "slow down" }, 429));
+    const logs: string[] = [];
+    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), branchFiles: async () => [], log: (m) => logs.push(m) });
+    await hints.hint();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await hints.hint();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fake.extractions.addHint).not.toHaveBeenCalled();
+    expect(logs).toEqual(["hints: JevError: Jev: HTTP 429. The round stops."]);
+  });
 });
 
 describe("serve", () => {
-  function setup(jev?: JevPort) {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  function setup(jev?: JevPort, prBase?: string) {
     const { fake, client } = fakeClient();
     const runner = createRunner({
+      prBase,
       client,
       query: () => (async function* () {})(),
       linear: fakeLinear(),
@@ -297,6 +361,28 @@ describe("serve", () => {
     await serveUntil(runner, () => fake.extractions.addHint.mock.calls.length > 0);
     expect(jev.extraction).toHaveBeenCalledWith(expect.objectContaining({ files: [] }), expect.anything());
     expect(fake.extractions.addHint).toHaveBeenCalledWith("e1", { question: "extraction@v1", model: MODEL, probabilities });
+  });
+
+  it("reads the branch files since origin/<prBase>", async () => {
+    // A repo with origin/develop and no origin/main, and a branch with one commit of its own.
+    const dir = mkdtempSync(join(tmpdir(), "watchtower-branch-files-"));
+    dirs.push(dir);
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir });
+    git("init", "-q", "-b", "develop");
+    writeFileSync(join(dir, "a.ts"), "a");
+    git("add", ".");
+    git("commit", "-q", "-m", "a");
+    git("update-ref", "refs/remotes/origin/develop", "HEAD");
+    git("checkout", "-q", "-b", "wt-1");
+    writeFileSync(join(dir, "b.ts"), "b");
+    git("add", ".");
+    git("commit", "-q", "-m", "b");
+
+    const jev = { routing: vi.fn(), extraction: vi.fn(async () => ({ model: MODEL, probabilities })) };
+    const { fake, runner } = setup(jev, "develop");
+    fake.extractions.pendingHints.mockResolvedValue([pending({ worktree: dir })]);
+    await serveUntil(runner, () => fake.extractions.addHint.mock.calls.length > 0);
+    expect(jev.extraction).toHaveBeenCalledWith(expect.objectContaining({ files: ["b.ts"] }), expect.anything());
   });
 
   it("asks for no extraction hint without a Jev port, and the runner starts", async () => {

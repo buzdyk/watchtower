@@ -90,6 +90,18 @@ describe("extraction hints", () => {
     expect(pending!.dialog.map((m) => m.text)).toEqual(Array.from({ length: 20 }, (_, i) => `m${i + 5}`));
   });
 
+  // The runner cuts the dialog after its secret filter, so a cut here can not split a secret.
+  it("gives each message whole, also over 8,000 characters", async () => {
+    const t = await setup();
+    const run = await agentRun(t.client, "WT-1");
+    tick();
+    await t.client.runs.addMessage(run.id, { text: "a".repeat(9_000) });
+    tick();
+    await t.client.extractions.record({ runId: run.id, ...extraction });
+    const [pending] = await t.client.extractions.pendingHints(EXTRACTION_QUESTION);
+    expect(pending!.dialog).toEqual([{ author: "agent", text: "a".repeat(9_000) }]);
+  });
+
   it("stores the hint and sends it on the extraction, and the extraction is not pending anymore", async () => {
     const { client, run, e } = await recorded();
     tick();

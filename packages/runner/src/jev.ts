@@ -1,4 +1,4 @@
-import { ExtractionAction, type DialogMessage, type PendingExtractionHint } from "@watchtower/contract";
+import { ExtractionAction, extractionDialog, type DialogMessage, type PendingExtractionHint } from "@watchtower/contract";
 import { z } from "zod";
 import extraction from "./jev-extraction.json" with { type: "json" };
 import routing from "./jev-routing.json" with { type: "json" };
@@ -131,8 +131,11 @@ export type JevOptions = { env: NodeJS.ProcessEnv; log?: (message: string) => vo
 export function createJev(token: string, { env, log = console.error, fetch: doFetch = fetch, timeoutMs = 10_000 }: JevOptions): JevPort {
   // One request path for each Jev call. kind: "routing", "extraction" (WT-440), "eval" (WT-400).
   // A new call names its text in ADR 0015.
-  const request = async (kind: string, parts: string[], questions: unknown, signal?: AbortSignal): Promise<unknown> => {
-    const { state, redactions } = jevState(parts, env);
+  // earlier: the redactions that the caller made before, for the log.
+  const request = async (kind: string, parts: string[], questions: unknown, signal?: AbortSignal, earlier = 0): Promise<unknown> => {
+    const filtered = jevState(parts, env);
+    const { state } = filtered;
+    const redactions = filtered.redactions + earlier;
     if (redactions > 0) log(`jev ${kind}: ${redactions} redactions`);
     const res = await doFetch(JEV_URL, {
       method: "POST",
@@ -146,8 +149,8 @@ export function createJev(token: string, { env, log = console.error, fetch: doFe
   };
 
   // The answer of Jev, with the model as "jev-latest@<version>".
-  const answer = async (kind: string, parts: string[], questions: unknown, signal?: AbortSignal) => {
-    const body = Response.safeParse(await request(kind, parts, questions, signal));
+  const answer = async (kind: string, parts: string[], questions: unknown, signal?: AbortSignal, earlier = 0) => {
+    const body = Response.safeParse(await request(kind, parts, questions, signal, earlier));
     if (!body.success) throw new JevError(`Jev: the answer is not valid: ${z.prettifyError(body.error)}`, "rejected");
     return { model: `${JEV_MODEL}@${body.data.model.replace(/^jev-/, "")}`, answers: body.data.answers };
   };
@@ -160,7 +163,12 @@ export function createJev(token: string, { env, log = console.error, fetch: doFe
       return { model, pDev };
     },
     async extraction(input, signal) {
-      const { model, answers } = await answer("extraction", extractionState(input), extraction.questions, signal);
+      // The filter goes over each whole message before the cut to DIALOG_CHARS. A cut can take the start of a
+      // secret, for example the BEGIN line of a key block, and then the filter does not find the rest.
+      const filtered = jevState(input.dialog.map((m) => m.text), env);
+      const dialog = extractionDialog(input.dialog.map((m, i) => ({ ...m, text: filtered.state[i]! })));
+      const parts = extractionState({ ...input, dialog });
+      const { model, answers } = await answer("extraction", parts, extraction.questions, signal, filtered.redactions);
       const got = answers[extraction.key]?.probabilities ?? {};
       const missing = ExtractionAction.options.filter((a) => got[a] === undefined);
       if (missing.length > 0) {

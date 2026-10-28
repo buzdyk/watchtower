@@ -6,7 +6,6 @@ import {
   EXTRACTION_QUESTION,
   Extraction,
   DIALOG_MESSAGES,
-  extractionDialog,
   ExtractionHint,
   extractionHintAnswer,
   FailExtraction,
@@ -150,7 +149,8 @@ async function pendingHint(store: Store, row: Pick<ExtractionRow, "id" | "watchI
       .where(eq(watches.id, row.watchId))
       .limit(1),
   );
-  // The newest DIALOG_MESSAGES messages are enough for extractionDialog. A subagent message is not in the dialog.
+  // The newest DIALOG_MESSAGES messages, whole: the runner cuts them after its secret filter. A subagent message
+  // is not in the dialog.
   const before = await store
     .select({ author: messages.author, text: messages.text })
     .from(messages)
@@ -163,7 +163,7 @@ async function pendingHint(store: Store, row: Pick<ExtractionRow, "id" | "watchI
     title: row.title,
     body: row.body,
     team: row.team,
-    dialog: extractionDialog(before.reverse()),
+    dialog: before.reverse(),
     worktree: (await latestRun(store, row.watchId))?.worktree ?? null,
   } satisfies PendingExtractionHint;
 }
