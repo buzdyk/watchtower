@@ -54,6 +54,13 @@ EOF
 check "a .ts file: strings, template literals, regex literals and identifiers give no hit" \
   '[ -z "$(lint "$tmp/src/code.ts")" ] && scripts/prose-lint "$tmp/src/code.ts" >/dev/null'
 
+cat >"$tmp/src/tags.tsx" <<'EOF'
+<p>Hi</p> // previously the api
+<b>x</b> {/* used to y */}
+EOF
+check "a .tsx file: a closing tag is no regex literal" \
+  '[ "$(lint "$tmp/src/tags.tsx")" = "$(printf "1: history\n2: history")" ]'
+
 cat >"$tmp/src/key.ts" <<'EOF'
 // WT-444: the question takes the issue of the watch.
 f(); // NS-9 has no sighting.

@@ -10,10 +10,11 @@
 function is_word(ch) { return ch ~ /[A-Za-z0-9_$]/ }
 
 # A "/" starts a regex literal after an operator, an open bracket or a keyword, or at the start.
+# A "/" after "<" is the closing tag of JSX, as in "</p>", not a regex literal.
 function regex_ok() {
   if (prev == "") return 1
   if (prev == "w") return lastword ~ /^(return|typeof|case|do|else|in|of|yield|await|void|delete|instanceof|new)$/
-  return prev ~ /[(,=:[!&|?{};+*%<>~^-]/
+  return prev ~ /[(,=:[!&|?{};+*%>~^-]/
 }
 
 BEGIN { st = "code"; sp = 0; prev = ""; lastword = "" }
