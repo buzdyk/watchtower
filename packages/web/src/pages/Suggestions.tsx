@@ -48,7 +48,7 @@ type ListProps = {
 // watch starts minimized to one line. Without facts, the list starts open.
 export function SuggestionList({ suggestion, watchId, facts, onStarted, onLink, box }: ListProps) {
   const bodyId = useId();
-  const { open, toggle } = useBoxOpen(
+  const { open, toggle, show } = useBoxOpen(
     box,
     !facts || !suggestion.items.every((item) => facts.openWatches.has(item.issue)),
   );
@@ -82,6 +82,7 @@ export function SuggestionList({ suggestion, watchId, facts, onStarted, onLink, 
               chatWatchId={watchId}
               onStarted={onStarted}
               onLink={onLink}
+              onFailed={show}
             />
           </li>
         ))}
@@ -101,6 +102,9 @@ type CardProps = {
   chatWatchId: string;
   onStarted: (watch: Watch) => void;
   onLink: ((issue: string) => Promise<void>) | null;
+  // A start or a link failed. The user can minimize the list while the call is in flight, so the list opens. Then
+  // the error shows and the focus can move to the elements of the card.
+  onFailed: () => void;
 };
 
 // A watch of the issue that is not done gets a link or a line, not a button. onStarted shows a started watch on each
@@ -108,7 +112,7 @@ type CardProps = {
 // chat. A 409 on Start dev (or a start of scoping) or on Link this watch means that another watch of the issue is not
 // done. The next load that finds that watch gives its link the focus when no other element has the focus. A watch that
 // the card showed at the 409 starts no wait. The next start or link, or a load without a watch of the issue, ends it.
-function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onStarted, onLink }: CardProps) {
+function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onStarted, onLink, onFailed }: CardProps) {
   const client = useClient();
   const link = useRef<HTMLAnchorElement>(null);
   const startButton = useRef<HTMLButtonElement>(null);
@@ -174,6 +178,7 @@ function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onS
       setFocusLink(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      onFailed();
       setRefocus("start");
       if (err instanceof ApiRequestError && err.status === 409 && !watchNow.current) setFocusLinkAfter409(true);
     } finally {
@@ -189,6 +194,7 @@ function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onS
       await linkIssue(item.issue);
     } catch (err) {
       setLinkError(err instanceof Error ? err.message : String(err));
+      onFailed();
       setRefocus("link");
       if (err instanceof ApiRequestError && err.status === 409 && !watchNow.current) setFocusLinkAfter409(true);
     } finally {

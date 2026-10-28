@@ -941,6 +941,38 @@ describe("suggestion list box", () => {
     expect(await toggle()).toHaveAttribute("aria-expanded", "true");
   });
 
+  it("shows the error of a start that fails after the user minimized the list", async () => {
+    const user = userEvent.setup();
+    const { held, call } = heldFailure();
+    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch: call });
+    await user.click(await within(await card("WT-20")).findByRole("button", { name: "Start dev" }));
+    await user.click(await toggle());
+    expect(await toggle()).toHaveAttribute("aria-expanded", "false");
+
+    act(() => held.reject(new Error("the store is locked")));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not start the watch: the store is locked");
+    expect(alert).toBeVisible();
+    expect(await toggle()).toHaveAccessibleName("Minimize");
+    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(localStorage.getItem(key)).toBe("open");
+  });
+
+  it("shows the error of a link that fails after the user minimized the list", async () => {
+    const user = userEvent.setup();
+    const { held, call } = heldFailure();
+    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })], linkWatch: call });
+    await user.click(await within(await card("WT-20")).findByRole("button", { name: "Link this watch" }));
+    await user.click(await toggle());
+    expect(await toggle()).toHaveAttribute("aria-expanded", "false");
+
+    act(() => held.reject(new Error("the watch already has issue WT-3")));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not link the watch: the watch already has issue WT-3");
+    expect(alert).toBeVisible();
+    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("starts a list in its stored state, not in its default", async () => {
     localStorage.setItem(key, "open");
     page([suggestion()], { watches: async () => [watch({ id: "w5", issue: "WT-20" })] });

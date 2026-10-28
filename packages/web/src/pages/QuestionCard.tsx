@@ -31,8 +31,8 @@ export function QuestionCard(props: Props) {
 }
 
 function BoxedCard(props: Props & { box: Box }) {
-  const { open, toggle } = useBoxOpen(props.box, true);
-  return <Card {...props} open={open} onToggle={toggle} />;
+  const { open, toggle, show } = useBoxOpen(props.box, true);
+  return <Card {...props} open={open} onToggle={toggle} onShow={show} />;
 }
 
 function Card({
@@ -45,7 +45,8 @@ function Card({
   links,
   open,
   onToggle,
-}: Props & { open: boolean; onToggle?: () => void }) {
+  onShow,
+}: Props & { open: boolean; onToggle?: () => void; onShow?: () => void }) {
   const Heading = `h${headingLevel}` as const;
   const client = useClient();
   const id = useId();
@@ -75,6 +76,8 @@ function Card({
       }
       setError(err instanceof Error ? err.message : String(err));
       setSending(false);
+      // The user can minimize the box while the answer is in flight. The box opens, so the error shows.
+      onShow?.();
     }
   };
 

@@ -698,6 +698,27 @@ describe("chat action boxes", () => {
     expect(card()).toHaveFocus();
   });
 
+  it("shows the error of an answer that fails after the user minimized the question", async () => {
+    const user = userEvent.setup();
+    const held = { reject: (_err: Error) => {} };
+    chat(async () => [question()], {
+      answer: () =>
+        new Promise((_, fail) => {
+          held.reject = fail;
+        }),
+    });
+    await user.click(await screen.findByRole("radio", { name: /Linear agent sessions/ }));
+    await user.click(screen.getByRole("button", { name: "Confirm answer" }));
+    await user.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+
+    await act(async () => held.reject(new Error("network down")));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not send the answer: network down");
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(toggle()).toHaveAccessibleName("Minimize");
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("starts a box in its stored state, not in its default", async () => {
     localStorage.setItem(key, "open");
     chat(async () => [answeredQuestion()]);

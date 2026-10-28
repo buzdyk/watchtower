@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 
 // An action box of the chat: a suggestion list or a question. The user minimizes it to one line or opens it.
@@ -44,14 +44,25 @@ export function useChatBoxes() {
   };
 }
 
-// Open or not: the state of the user, else the default of the box.
+// Open or not: the state of the user, else the default of the box. show opens a minimized box, also from a
+// callback that ends after a later render. show writes "open", so the store keeps the state that the page shows.
 export function useBoxOpen(box: Box, defaultOpen: boolean, { opensLater = false } = {}) {
   // The default is the default at the start, so a change of the facts does not close a box under the user.
   // With opensLater, a default that becomes true opens the box when the user did not choose a state.
   const [start, setStart] = useState(defaultOpen);
   if (opensLater && defaultOpen && !start) setStart(true);
   const open = box.state ? box.state === "open" : start;
-  return { open, toggle: () => box.set(open ? "min" : "open") };
+  const openNow = useRef(open);
+  useLayoutEffect(() => {
+    openNow.current = open;
+  }, [open]);
+  return {
+    open,
+    toggle: () => box.set(open ? "min" : "open"),
+    show: () => {
+      if (!openNow.current) box.set("open");
+    },
+  };
 }
 
 // The eye button in the top right of a box. The icon is decoration, so the button names the action.
