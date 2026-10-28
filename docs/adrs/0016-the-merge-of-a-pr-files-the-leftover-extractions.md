@@ -38,6 +38,7 @@ and Fix here needs a new run on a merged branch.
 - The merge of a PR closes its watch also when the watch has leftover extractions.
 - Linear gets a Backlog issue for each leftover extraction. The user triages it there.
 - The runner finds the case from the text of the block that the merged route returns. The
-  unfiled check stays the last check of Mark done in the API.
+  contract holds the text (`unfiledBlock`) and its matcher (`isUnfiledBlock`). The unfiled check
+  stays the last check of Mark done in the API.
 - Watch Tower stores no marker for a filing on merge. The body line of the Linear issue is the
   record.

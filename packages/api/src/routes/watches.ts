@@ -14,6 +14,7 @@ import {
   Watch,
   isClosed,
   samePr,
+  unfiledBlock,
   type Activity,
   type Extraction,
   type MergedWatchResult,
@@ -140,7 +141,8 @@ export async function reopenForRun(store: Store, run: { watchId: string }) {
 // open question blocks, because its answer resumes the run. A message that waits for the agent blocks, because
 // it resumes the run. An answer that waits for its run blocks, because the resume of a done watch fails. An
 // extraction that the runner files is still unfiled. The unfiled check is last, and the merged-PR check of the
-// runner matches its text: when it is the block, the runner files the leftover extractions (ADR 0016).
+// runner matches its text with isUnfiledBlock: when it is the block, the runner files the leftover extractions
+// (ADR 0016).
 async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
   const run = await first(
     store
@@ -184,7 +186,7 @@ async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
       .where(and(eq(extractions.watchId, watch.id), eq(extractions.status, "unfiled"))),
   );
   const n = unfiled?.count ?? 0;
-  if (n) return `the watch has ${n} unfiled ${n === 1 ? "extraction" : "extractions"}`;
+  if (n) return unfiledBlock(n);
   return null;
 }
 

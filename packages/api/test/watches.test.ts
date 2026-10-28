@@ -461,6 +461,19 @@ describe("mark a watch done on the merge of its PR", () => {
     expect(await client.watches.get(watch.id)).toMatchObject({ prMergedAt: mergedAt, mergeDoneAt: null, doneAt: null });
   });
 
+  // The unfiled check is last: the runner files the leftover extractions only when the other checks passed.
+  it("returns the block of another check before the unfiled extractions", async () => {
+    const { client, watch, run } = await withPr();
+    await client.extractions.record({ runId: run.id, title: "Retry the sync", team: "WT" });
+    expect((await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).blocked).toBe(
+      "the watch has a queued, running, waiting or interrupted run",
+    );
+    await client.runs.update(run.id, { status: "done" });
+    expect((await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).blocked).toBe(
+      "the watch has 1 unfiled extraction",
+    );
+  });
+
   it("marks the watch done on a later call once the check passes, and keeps the first prMergedAt", async () => {
     const { client, watch, run } = await withPr();
     const first = await client.watches.merged(watch.id, { prUrl: pr, mergedAt });

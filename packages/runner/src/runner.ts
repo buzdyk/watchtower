@@ -12,6 +12,7 @@ import {
   type DiskSpace,
   type EpicMember,
   type InProgressWatch,
+  isUnfiledBlock,
   type MessageSubagent,
   type ReportDisk,
   type Run,
@@ -242,10 +243,6 @@ const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",
   [SCOPED_STATUS]: "implementation",
 };
-
-// The block of the merged route when only unfiled extractions keep the watch open: doneBlocker of the API
-// checks them last, so the other checks of Mark done passed.
-const UNFILED_BLOCK = /^the watch has \d+ unfiled extractions?$/;
 
 // The Linear status of the issue of a filed extraction, from the then of its file-extraction wakeup.
 export function filingStatus(then: Wakeup["then"]): string {
@@ -1651,7 +1648,7 @@ export function createRunner({
       mergedAt = pr.mergedAt;
     }
     const { watch, blocked } = await client.watches.merged(w.id, { prUrl, mergedAt });
-    if (blocked && UNFILED_BLOCK.test(blocked)) await fileLeftovers(w.id, prUrl, name);
+    if (blocked && isUnfiledBlock(blocked)) await fileLeftovers(w.id, prUrl, name);
     if (blocked) return `merged check ${name}: ${prUrl} merged, but the watch stays open: ${blocked}`;
     if (watch.mergeDoneAt) log(`merged check ${name}: ${prUrl} merged, so the watch is done`);
     return null;

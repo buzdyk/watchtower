@@ -563,6 +563,12 @@ export const MergedWatch = z.object({ prUrl: SetWatchPr.shape.prUrl, mergedAt: T
 // text of the 409 of Mark done. Null when the merge marked the watch done, or had nothing to do.
 export const MergedWatchResult = z.object({ watch: Watch, blocked: z.string().nullable() });
 
+// The text of the 409 of Mark done when the watch has n unfiled extractions. The API checks them last, so this
+// block tells the runner that the other checks of Mark done passed, and the runner files the leftover
+// extractions (ADR 0016).
+export const unfiledBlock = (n: number) => `the watch has ${n} unfiled ${n === 1 ? "extraction" : "extractions"}`;
+export const isUnfiledBlock = (blocked: string) => /^the watch has \d+ unfiled extractions?$/.test(blocked);
+
 // No interrupted: only POST /runs/:id/interrupt sets it, with the runner-restarted wakeup that resumes the run.
 export const UpdateRun = z
   .object({
