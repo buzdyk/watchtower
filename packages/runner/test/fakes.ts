@@ -367,13 +367,13 @@ export function fakeClient() {
       })),
       // A merge that passes the checks of Mark done.
       merged: vi.fn(
-        async (id: string, input: { mergedAt: string }): Promise<MergedWatchResult> => ({
+        async (id: string, input: { prUrl: string; mergedAt: string }): Promise<MergedWatchResult> => ({
           watch: {
             id,
             issue: "WT-12",
             createdAt: now,
             doneAt: now,
-            prUrl: "https://github.com/buzdyk/watchtower/pull/9",
+            prUrl: input.prUrl,
             prOpenedAt: now,
             prMergedAt: input.mergedAt,
             mergeDoneAt: now,

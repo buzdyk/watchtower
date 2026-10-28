@@ -387,7 +387,7 @@ describe("mark a watch done on the merge of its PR", () => {
     await client.runs.update(run.id, { status: "done" });
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-28T09:05:00.000Z"));
-    const { status, body } = await call("POST", `/watches/${watch.id}/merged`, { mergedAt });
+    const { status, body } = await call("POST", `/watches/${watch.id}/merged`, { prUrl: pr, mergedAt });
     expect(status).toBe(200);
     expect(body).toEqual({
       watch: { ...watch, prMergedAt: mergedAt, mergeDoneAt: "2026-10-28T09:05:00.000Z", doneAt: "2026-10-28T09:05:00.000Z" },
@@ -399,7 +399,7 @@ describe("mark a watch done on the merge of its PR", () => {
 
   it("sets prMergedAt and keeps the watch open with the reason of each check of Mark done that fails", async () => {
     const { client, watch, run } = await withPr();
-    const blocked = async () => (await client.watches.merged(watch.id, { mergedAt })).blocked;
+    const blocked = async () => (await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).blocked;
 
     expect(await blocked()).toBe("the watch has a queued, running, waiting or interrupted run");
     expect(await client.watches.get(watch.id)).toMatchObject({ prMergedAt: mergedAt, mergeDoneAt: null, doneAt: null });
@@ -422,10 +422,10 @@ describe("mark a watch done on the merge of its PR", () => {
 
   it("marks the watch done on a later call once the check passes, and keeps the first prMergedAt", async () => {
     const { client, watch, run } = await withPr();
-    const first = await client.watches.merged(watch.id, { mergedAt });
+    const first = await client.watches.merged(watch.id, { prUrl: pr, mergedAt });
     expect(first.blocked).not.toBeNull();
     await client.runs.update(run.id, { status: "done" });
-    const later = await client.watches.merged(watch.id, { mergedAt: "2026-10-28T10:00:00.000Z" });
+    const later = await client.watches.merged(watch.id, { prUrl: pr, mergedAt: "2026-10-28T10:00:00.000Z" });
     expect(later.blocked).toBeNull();
     expect(later.watch.prMergedAt).toBe(mergedAt);
     expect(later.watch.mergeDoneAt).not.toBeNull();
@@ -435,12 +435,12 @@ describe("mark a watch done on the merge of its PR", () => {
   it("writes nothing when the merge marked the watch done once, also after the user reopened it", async () => {
     const { client, watch, run } = await withPr();
     await client.runs.update(run.id, { status: "done" });
-    const done = (await client.watches.merged(watch.id, { mergedAt })).watch;
-    expect(await client.watches.merged(watch.id, { mergedAt: "2026-10-28T10:00:00.000Z" })).toEqual({ watch: done, blocked: null });
+    const done = (await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).watch;
+    expect(await client.watches.merged(watch.id, { prUrl: pr, mergedAt: "2026-10-28T10:00:00.000Z" })).toEqual({ watch: done, blocked: null });
 
     const reopened = await client.watches.reopen(watch.id);
     expect(reopened).toMatchObject({ doneAt: null, prMergedAt: mergedAt, mergeDoneAt: done.mergeDoneAt });
-    expect(await client.watches.merged(watch.id, { mergedAt })).toEqual({ watch: reopened, blocked: null });
+    expect(await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).toEqual({ watch: reopened, blocked: null });
     expect((await client.watches.get(watch.id)).doneAt).toBeNull();
   });
 
@@ -448,28 +448,30 @@ describe("mark a watch done on the merge of its PR", () => {
     const { client, watch, run } = await withPr();
     await client.runs.update(run.id, { status: "done" });
     const done = await client.watches.done(watch.id);
-    expect(await client.watches.merged(watch.id, { mergedAt })).toEqual({
+    expect(await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).toEqual({
       watch: { ...done, prMergedAt: mergedAt },
       blocked: null,
     });
-    const again = await client.watches.merged(watch.id, { mergedAt: "2026-10-28T10:00:00.000Z" });
+    const again = await client.watches.merged(watch.id, { prUrl: pr, mergedAt: "2026-10-28T10:00:00.000Z" });
     expect(again).toEqual({ watch: { ...done, prMergedAt: mergedAt }, blocked: null });
   });
 
-  it("returns 404 for an unknown watch, and 400 without a mergedAt", async () => {
+  it("returns 404 for an unknown watch, and 400 without a mergedAt or a PR URL", async () => {
     const { call, watch } = await withPr();
-    expect(await call("POST", "/watches/missing/merged", { mergedAt })).toMatchObject({
+    expect(await call("POST", "/watches/missing/merged", { prUrl: pr, mergedAt })).toMatchObject({
       status: 404,
       body: { error: "watch not found" },
     });
     expect((await call("POST", `/watches/${watch.id}/merged`, {})).status).toBe(400);
-    expect((await call("POST", `/watches/${watch.id}/merged`, { mergedAt: "yesterday" })).status).toBe(400);
+    expect((await call("POST", `/watches/${watch.id}/merged`, { prUrl: pr, mergedAt: "yesterday" })).status).toBe(400);
+    expect((await call("POST", `/watches/${watch.id}/merged`, { mergedAt })).status).toBe(400);
+    expect((await call("POST", `/watches/${watch.id}/merged`, { prUrl: "https://example.com/9", mergedAt })).status).toBe(400);
   });
 
   it("clears prMergedAt and mergeDoneAt on a new PR, so the merge of the new PR can end the watch", async () => {
     const { client, watch, run } = await withPr();
     await client.runs.update(run.id, { status: "done" });
-    await client.watches.merged(watch.id, { mergedAt });
+    await client.watches.merged(watch.id, { prUrl: pr, mergedAt });
     await client.watches.reopen(watch.id);
     // The same PR again keeps them.
     expect(await client.watches.setPr(watch.id, { prUrl: pr })).toMatchObject({ prMergedAt: mergedAt });
@@ -479,9 +481,27 @@ describe("mark a watch done on the merge of its PR", () => {
       prMergedAt: null,
       mergeDoneAt: null,
     });
-    const merged = await client.watches.merged(watch.id, { mergedAt: "2026-10-28T10:00:00.000Z" });
+    const merged = await client.watches.merged(watch.id, { prUrl: other, mergedAt: "2026-10-28T10:00:00.000Z" });
     expect(merged.watch).toMatchObject({ prMergedAt: "2026-10-28T10:00:00.000Z", doneAt: merged.watch.mergeDoneAt });
     expect(merged.watch.mergeDoneAt).not.toBeNull();
+  });
+
+  // The runner read the list while the watch had the PR pr, and a run gave the watch a new PR before the call.
+  it("writes nothing when the merged PR is not the PR of the watch", async () => {
+    const { client, watch, run } = await withPr();
+    await client.runs.update(run.id, { status: "done" });
+    const other = await client.watches.setPr(watch.id, { prUrl: "https://github.com/buzdyk/watchtower/pull/11" });
+    expect(await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).toEqual({ watch: other, blocked: null });
+    expect(await client.watches.get(watch.id)).toMatchObject({ prMergedAt: null, mergeDoneAt: null, doneAt: null });
+  });
+
+  it("takes the merge of the PR of the watch at the URL of a renamed repo", async () => {
+    const { client, watch, run } = await withPr();
+    await client.runs.update(run.id, { status: "done" });
+    const renamed = "https://github.com/buzdyk/tower/pull/9";
+    const { watch: done } = await client.watches.merged(watch.id, { prUrl: renamed, mergedAt });
+    expect(done).toMatchObject({ prUrl: pr, prMergedAt: mergedAt });
+    expect(done.mergeDoneAt).not.toBeNull();
   });
 });
 

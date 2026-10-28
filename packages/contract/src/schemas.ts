@@ -524,6 +524,14 @@ export const SetWatchPr = z.object({
   prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
 });
 
+// True when the two URLs name the same PR. The branch is in one repo, so the number names its PR: a rename
+// or a move of the repo changes the URL that gh gives, not the number.
+// A URL with no PR number names no PR but itself.
+export function samePr(a: string, b: string): boolean {
+  const number = (url: string) => /\/pull\/(\d+)/.exec(url)?.[1];
+  return a === b || (number(a) !== undefined && number(a) === number(b));
+}
+
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
   runs: z.array(Run),
@@ -540,8 +548,9 @@ export const WatchWithRuns = Watch.extend({
 
 export const StartedWatch = z.object({ watch: Watch, run: Run });
 
-// The body of POST /watches/:id/merged: the runner saw the merge of the PR of the watch.
-export const MergedWatch = z.object({ mergedAt: Timestamp });
+// The body of POST /watches/:id/merged: the runner saw the merge of the PR at prUrl, the PR of the watch in
+// the list that the runner read.
+export const MergedWatch = z.object({ prUrl: SetWatchPr.shape.prUrl, mergedAt: Timestamp });
 // The response of POST /watches/:id/merged. blocked: the Mark done check that keeps the watch open, with the
 // text of the 409 of Mark done. Null when the merge marked the watch done, or had nothing to do.
 export const MergedWatchResult = z.object({ watch: Watch, blocked: z.string().nullable() });

@@ -1985,8 +1985,8 @@ describe("watches that the merge of their PR ends", () => {
     await runner.checkMergedPrs();
     expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
     expect(fake.watches.merged.mock.calls).toEqual([
-      ["w1", { mergedAt }],
-      ["w2", { mergedAt }],
+      ["w1", { prUrl, mergedAt }],
+      ["w2", { prUrl, mergedAt }],
     ]);
     expect(lines).toEqual([
       `merged check WT-12: ${prUrl} merged, so the watch is done`,
@@ -2020,7 +2020,7 @@ describe("watches that the merge of their PR ends", () => {
     const { fake, runner, github } = open([watchRow({ prMergedAt: mergedAt })]);
     await runner.checkMergedPrs();
     expect(github.prState).not.toHaveBeenCalled();
-    expect(fake.watches.merged).toHaveBeenCalledWith("w1", { mergedAt });
+    expect(fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl, mergedAt });
   });
 
   it("do nothing for an open or closed PR, a watch without a PR, or a watch that the merge ended once", async () => {
@@ -2045,7 +2045,7 @@ describe("watches that the merge of their PR ends", () => {
     github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
     github.prState.mockRejectedValueOnce(new Error("gh pr view failed: HTTP 502"));
     await runner.checkMergedPrs();
-    expect(fake.watches.merged.mock.calls).toEqual([["w2", { mergedAt }]]);
+    expect(fake.watches.merged.mock.calls).toEqual([["w2", { prUrl: other, mergedAt }]]);
     expect(lines[0]).toBe("merged check WT-12: Error: gh pr view failed: HTTP 502");
 
     fake.watches.merged.mockRejectedValueOnce(new Error("500 Internal Server Error"));

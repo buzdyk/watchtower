@@ -146,8 +146,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt, and sets prMergedAt and
       // mergeDoneAt back to null. The same URL again keeps them.
       setPr: (watchId: string, input: s.SetWatchPr) => call("POST", `/watches/${id(watchId)}/pr`, s.Watch, input),
-      // The runner saw the merge of the PR of the watch. Sets prMergedAt, and marks the watch done after the
-      // checks of Mark done. blocked: the check that failed. The merge marks a watch done only once.
+      // The runner saw the merge of the PR at prUrl. Sets prMergedAt, and marks the watch done after the
+      // checks of Mark done. blocked: the check that failed. The merge marks a watch done only once. When
+      // prUrl is not the PR of the watch, the call writes nothing.
       merged: (watchId: string, input: s.MergedWatch) =>
         call("POST", `/watches/${id(watchId)}/merged`, s.MergedWatchResult, input),
       // A new run in the watch. 409 when the watch is done or has an active run, and for an implementation
