@@ -14,7 +14,7 @@ The stack is TypeScript ([ADR 0005](docs/adrs/0005-watch-tower-is-full-typescrip
 
 ## Run
 
-On the host, copy `.devcontainer/.env.example` to `.devcontainer/.env` and set `GH_TOKEN` and `LINEAR_TOKEN`. The devcontainer reads the file only when it is created. Then:
+On the host, copy `.devcontainer/.env.example` to `.devcontainer/.env` and set `GH_TOKEN` and `LINEAR_TOKEN`. Then:
 
 ```sh
 make rebuild  # remove the devcontainer and build it again from .devcontainer/
@@ -24,12 +24,12 @@ make shell    # open a bash shell in the devcontainer, start it when it is down
 In the devcontainer:
 
 ```sh
-make up       # start or restart: the database, api, web and browser in compose, then the runner. A run of the runner never stops or starts the runner
+make up       # start or restart: the database, api, web and browser in compose, then the runner. Exceptions: docs/worktrees.md
 make status   # the compose services with their health, and the runner pid or "runner: not running"
 make logs     # follow .data/runner.log
 make runner   # restart the runner only
 make install  # locked pnpm install --frozen-lockfile in this checkout
-make down     # stop the runner, then remove the containers, their anonymous volumes and the network of the stack. A run of the runner never stops the runner
+make down     # stop the runner, then remove the containers, their anonymous volumes and the network of the stack. Exceptions: docs/worktrees.md
 make prune    # remove the containers stopped more than PRUNE_AGE ago (default 72h), the older build cache and the unused anonymous volumes
 make host-check  # for each host model service (WHISPER_URL, LLM_URL): reachable, unreachable or not set
 make worktree NAME=<name>  # a worktree with its own branch and stack
