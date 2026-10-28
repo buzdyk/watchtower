@@ -362,8 +362,9 @@ endef
 # (pnpm) is the session of another process: for example a shell that started the runner in the
 # background. The stop does that as for a terminal, so that it does not give SIGTERM to that leader or
 # SIGKILL to the other processes of its session.
-# The stop interrupts the running runs, and the next runner resumes them (WT-32). The stop lists
-# them first. jq keeps only the running runs, also from an api that ignores the status filter.
+# On SIGTERM, the runner interrupts its running runs, and a runner resumes them later (WT-32). The
+# stop lists the running runs before it sends SIGTERM. jq keeps only the running runs, also from an
+# api that ignores the status filter.
 # A pid can go to a new process after the runner exits (WT-495). The stop records the start time
 # (field 22 of /proc/<pid>/stat) of each pid when it first finds it, and signals a pid only when the
 # start time is the same. The process of the pid file is the runner only when it started at or before
