@@ -121,7 +121,6 @@ describe("sightings", () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1", updatedAt: "2026-10-01T00:00:00.000Z" })]);
     await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: "2026-10-02T00:00:00.000Z" })]);
-    vi.setSystemTime(LATER_SYNC);
 
     expect(await client.sightings.list()).toEqual([]);
   });
