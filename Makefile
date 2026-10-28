@@ -187,8 +187,8 @@ status:
 worktree:
 	scripts/worktree
 
-## pnpm install --frozen-lockfile in this checkout, under the install lock that the worktrees of
-## /workspace and of repos/watchtower share. See scripts/install-deps.
+## pnpm install --frozen-lockfile in this checkout, under the install lock of the pnpm store. Each
+## filesystem has its own store and lock. See scripts/install-deps.
 install:
 	scripts/install-deps
 
