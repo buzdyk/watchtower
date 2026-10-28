@@ -197,11 +197,16 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
   // 2. The spec of each doc. A cancel has no spec, so the description of the issue stays.
   for (const doc of draft.docs.filter((d) => d.action !== "cancel" && d.writtenAt === null)) {
     await step("write", doc.ref, async () => {
+      const key = keyOf(doc.ref);
       const title = doc.action === "create" ? doc.title : undefined;
       // The hash is of the text that Linear stored, not of the Markdown that the write sent: Linear can change
       // the Markdown, and the check of the next publish hashes the text that it reads from Linear.
-      const { updatedAt: linearUpdatedAt, ...stored } = await linear.setDescription(keyOf(doc.ref), doc.markdown, title);
-      await mark(doc, "write", { linearUpdatedAt, textHash: textHash(stored) });
+      const { updatedAt: linearUpdatedAt, ...stored } = await linear.setDescription(key, doc.markdown, title);
+      // A write with no title keeps the title that Linear has. When it is not the title that the check read,
+      // someone changed the title after the check. Then the mark gives no hash: the member keeps the hash of
+      // the read, and the next check counts the issue as changed. A create doc writes its own title.
+      const own = title !== undefined || stored.title === epic.find((i) => i.key === key)?.title;
+      await mark(doc, "write", { linearUpdatedAt, ...(own ? { textHash: textHash(stored) } : {}) });
     });
   }
 
