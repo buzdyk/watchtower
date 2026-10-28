@@ -13,8 +13,8 @@ The LAN IP is in the env file. When the host IP changes, change only `.devcontai
 rebuild the container: `--env-file` reads the file only when the container is created.
 Under Colima, `host.docker.internal` also resolves to the host and reaches `WHISPER_URL`.
 
-Port 8080 of the host is not port 8080 of the container: the tiles server on the container's
-`localhost:8080` does not conflict with Whisper.
+Port 8080 of the host is not port 8080 of the container. A service in the container can use
+`localhost:8080` and not conflict with Whisper.
 
 ## Check
 

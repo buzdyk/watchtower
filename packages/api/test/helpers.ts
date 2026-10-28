@@ -81,13 +81,14 @@ export async function setup({
   activityRetentionDays,
   eventPingMs,
   logger,
-}: { token?: string; activityRetentionDays?: number; eventPingMs?: number; logger?: Logger } = {}) {
+  extractionAuto,
+}: { token?: string; activityRetentionDays?: number; eventPingMs?: number; logger?: Logger; extractionAuto?: boolean } = {}) {
   const db = await freshDb(logger);
   const listener = pgliteListen(db.$client);
   const changes = new ChangeFeed(listener.listen, { retryMs: 10, log: () => {} });
   feeds.push(changes);
   await changes.start();
-  const app = createApp({ db, changes, token, activityRetentionDays, eventPingMs });
+  const app = createApp({ db, changes, token, activityRetentionDays, eventPingMs, extractionAuto });
 
   async function call(method: string, path: string, body?: unknown, token: string | null = TOKEN) {
     const headers: Record<string, string> = {};

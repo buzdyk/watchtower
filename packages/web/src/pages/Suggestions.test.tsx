@@ -178,6 +178,8 @@ describe("suggestion cards", () => {
         watch({ id: "w4", issue: "WT-20", doneAt: "2026-10-19T10:00:00.000Z" }),
       ],
     });
+    // Each card has a watch, so the list starts minimized.
+    await userEvent.click(await screen.findByRole("button", { name: "Show" }));
     const c = await card("WT-20");
     expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute(
       "href",
@@ -191,6 +193,8 @@ describe("suggestion cards", () => {
       issues: async () => [issue({ key: "WT-20", status: "Todo" })],
       watches: async () => [watch({ id: "w4", issue: "WT-20", doneAt: "2026-10-19T10:00:00.000Z" })],
     });
+    // A done watch counts for the default of the list, so the list starts minimized.
+    await userEvent.click(await screen.findByRole("button", { name: "Show" }));
     const c = await card("WT-20");
     expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
     expect(within(c).queryByRole("link", { name: /Go to the watch/ })).not.toBeInTheDocument();
@@ -880,5 +884,118 @@ describe("suggestion cards", () => {
     const c = await card("WT-20");
     expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
     expect(within(c).queryByRole("button", { name: "Link this watch" })).not.toBeInTheDocument();
+  });
+});
+
+describe("suggestion list box", () => {
+  const key = "wt.chat.box.suggestion.s1";
+  const twoItems = suggestion({
+    items: [
+      { issue: "WT-20", summary: "It unblocks the proofs in runs." },
+      { issue: "WT-21", summary: "It is the next step." },
+    ],
+  });
+  const list = () => screen.findByRole("region", { name: `Suggested issues, ${formatDate("2026-10-20T10:01:00.000Z")}` });
+  const toggle = async () => within(await list()).getByRole("button", { name: /^(Minimize|Show)$/ });
+
+  it("has one eye button for the list, and minimizes it to the title, the time and the count of cards", async () => {
+    const user = userEvent.setup();
+    page([twoItems], { issues: async () => [issue({ key: "WT-20", status: "Todo" }), issue({ key: "WT-21", status: "Todo" })] });
+    await card("WT-21");
+    expect(within(await list()).getAllByRole("button", { name: /^(Minimize|Show)$/ })).toHaveLength(1);
+    expect(await toggle()).toHaveAccessibleName("Minimize");
+    expect(await toggle()).toHaveAccessibleDescription("Suggested issues");
+    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(await toggle());
+    expect(await toggle()).toHaveAccessibleName("Show");
+    expect(await toggle()).toHaveAccessibleDescription("Suggested issues");
+    expect(await toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(document.getElementById((await toggle()).getAttribute("aria-controls")!)).not.toBeVisible();
+    expect(within(await list()).queryByRole("article")).not.toBeInTheDocument();
+    const line = within(await list()).getByText("Suggested issues").closest("p")!;
+    expect(line).toBeVisible();
+    expect(line).toHaveTextContent(`Suggested issues${formatDate("2026-10-20T10:01:00.000Z")}2 issues`);
+    // jsdom has no layout. The time is the part of the line that shrinks on a narrow screen, so the title and the
+    // count stay whole.
+    expect(within(line).getByText(formatDate("2026-10-20T10:01:00.000Z"))).toHaveClass("box-line-time");
+    expect(localStorage.getItem(key)).toBe("min");
+
+    await user.click(await toggle());
+    expect(await toggle()).toHaveAccessibleName("Minimize");
+    expect(await card("WT-20")).toBeVisible();
+    expect(localStorage.getItem(key)).toBe("open");
+  });
+
+  it("starts a list in which each card has a watch minimized, with the count of one card", async () => {
+    page([suggestion()], { watches: async () => [watch({ id: "w5", issue: "WT-20" })] });
+    await waitFor(async () => expect(await toggle()).toHaveAccessibleName("Show"));
+    expect(await toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(within(await list()).getByText("1 issue")).toBeVisible();
+  });
+
+  it("starts a list in which each card has a done watch minimized", async () => {
+    page([suggestion()], {
+      issues: async () => [issue({ key: "WT-20", status: "Done" })],
+      watches: async () => [watch({ id: "w5", issue: "WT-20", doneAt: "2026-10-20T11:00:00.000Z" })],
+    });
+    await waitFor(async () => expect(await toggle()).toHaveAccessibleName("Show"));
+    expect(await toggle()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("starts a list with a card without a watch open", async () => {
+    page([twoItems], { watches: async () => [watch({ id: "w5", issue: "WT-20" })] });
+    await card("WT-21");
+    expect(await toggle()).toHaveAccessibleName("Minimize");
+    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("starts a list open when no facts loaded", async () => {
+    page([suggestion()], { issues: () => Promise.reject(new Error("network down")) });
+    await screen.findByRole("alert");
+    expect(await toggle()).toHaveAccessibleName("Minimize");
+    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("shows the error of a start that fails after the user minimized the list", async () => {
+    const user = userEvent.setup();
+    const { held, call } = heldFailure();
+    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch: call });
+    await user.click(await within(await card("WT-20")).findByRole("button", { name: "Start dev" }));
+    await user.click(await toggle());
+    expect(await toggle()).toHaveAttribute("aria-expanded", "false");
+
+    act(() => held.reject(new Error("the store is locked")));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not start the watch: the store is locked");
+    expect(alert).toBeVisible();
+    expect(await toggle()).toHaveAccessibleName("Minimize");
+    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+    // The page opened the list, not the user, so the store keeps the choice of the user.
+    expect(localStorage.getItem(key)).toBe("min");
+  });
+
+  it("shows the error of a link that fails after the user minimized the list", async () => {
+    const user = userEvent.setup();
+    const { held, call } = heldFailure();
+    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })], linkWatch: call });
+    await user.click(await within(await card("WT-20")).findByRole("button", { name: "Link this watch" }));
+    await user.click(await toggle());
+    expect(await toggle()).toHaveAttribute("aria-expanded", "false");
+
+    act(() => held.reject(new Error("the watch already has issue WT-3")));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not link the watch: the watch already has issue WT-3");
+    expect(alert).toBeVisible();
+    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(localStorage.getItem(key)).toBe("min");
+  });
+
+  it("starts a list in its stored state, not in its default", async () => {
+    localStorage.setItem(key, "open");
+    page([suggestion()], { watches: async () => [watch({ id: "w5", issue: "WT-20" })] });
+    expect(await within(await card("WT-20")).findByRole("link", { name: "Go to the watch of WT-20" })).toBeVisible();
+    expect(await toggle()).toHaveAccessibleName("Minimize");
+    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
   });
 });

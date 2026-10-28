@@ -28,7 +28,7 @@ import {
 } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, toReport } from "./checkout.ts";
-import { DEFAULT_CONFIG, type MergeMain } from "./config.ts";
+import { DEFAULT_CONFIG, type HandoffAfterDev, type MergeMain } from "./config.ts";
 import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import type { ChangeStream } from "./events.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
@@ -117,6 +117,9 @@ export type RunnerDeps = {
   maxMergeRuns?: number;
   // When the runner queues a merge run: merge_main of watchtower.yaml (MergeMain in config.ts).
   mergeMain?: MergeMain;
+  // Whether the runner queues a handoff run when an implementation run ends done with a PR: handoff_after_dev
+  // of watchtower.yaml (HandoffAfterDev in config.ts).
+  handoffAfterDev?: HandoffAfterDev;
   // The time in milliseconds, as Date.now gives it.
   now?: () => number;
   log?: (message: string) => void;
@@ -189,6 +192,8 @@ type TurnEnd = {
   error: string | null;
   asked: boolean;
   usageLimit?: { resumeAt: number; limit: string | null };
+  prUrl?: string;
+  handedBack?: boolean;
 };
 
 const STOPPED = "The runner stopped before the turn ended.";
@@ -303,6 +308,7 @@ export function createRunner({
   mergeMs = 60_000,
   maxMergeRuns = 2,
   mergeMain = DEFAULT_CONFIG.mergeMain,
+  handoffAfterDev = DEFAULT_CONFIG.handoffAfterDev,
   now = Date.now,
   log = console.error,
   lease = { runner: randomUUID(), pid: process.pid },
@@ -999,7 +1005,7 @@ export function createRunner({
     } finally {
       stop();
     }
-    const { outcome, error, asked, usageLimit } = ended;
+    const { outcome, error, asked, usageLimit, prUrl, handedBack } = ended;
     if (outcome === "interrupted") {
       // The API sets the run interrupted with a runner-restarted wakeup, or failed after too many in a row.
       // At a usage limit, the wakeup is usage-limit, due at resumeAt, and the run does not fail. The pause
@@ -1015,9 +1021,38 @@ export function createRunner({
     }
     if (!asked) {
       const update = outcome === "failed" ? { status: outcome, error } : { status: outcome };
-      await client.runs.update(r.id, update).catch((err) => log(`end run ${r.id}: ${err}`));
+      const stored = await client.runs.update(r.id, update).then(
+        () => true,
+        (err) => {
+          log(`end run ${r.id}: ${err}`);
+          return false;
+        },
+      );
+      if (stored && outcome === "done" && r.kind === "implementation" && !handedBack && handoffAfterDev === "auto") {
+        await queueHandoff(r, prUrl);
+      }
     }
     return outcome;
+  }
+
+  // Queues one handoff run for each PR of the watch (WT-181). A handoff run active at or after prOpenedAt (its
+  // updatedAt) is for that PR, in any status. An update of an earlier handoff run, or a link of an issue, moves
+  // updatedAt: the user then starts the handoff run. A merged PR gets none. A failed queue logs one line, and the
+  // dev run stays done. turnPrUrl: the PR that open_pr gave in the turn, also when the write to the run failed.
+  async function queueHandoff(r: Working, turnPrUrl: string | undefined): Promise<void> {
+    try {
+      const watch = await client.watches.get(r.watchId);
+      const prUrl = turnPrUrl ?? watch.runs.find((x) => x.id === r.id)?.prUrl;
+      if (!prUrl || !watch.prUrl || !watch.prOpenedAt || watch.prMergedAt || !samePr(prUrl, watch.prUrl)) return;
+      const opened = Date.parse(watch.prOpenedAt);
+      if (watch.runs.some((x) => x.kind === "handoff" && Date.parse(x.updatedAt) >= opened)) return;
+      // A hand back in an earlier turn of the run left the issue in Scoping: the run did not finish the issue.
+      if (r.issue && (await linear.getIssue(r.issue)).status === "Scoping") return;
+      const queued = await client.runs.create({ watchId: r.watchId, kind: "handoff" });
+      log(`run ${queued.id}: queued a handoff of ${watch.prUrl} after run ${r.id}`);
+    } catch (err) {
+      log(`queue a handoff after run ${r.id}: ${message(err)}`);
+    }
   }
 
   async function turn(
@@ -1315,7 +1350,10 @@ export function createRunner({
         return { outcome: "waiting", error: null, asked: false };
       }
     }
-    return { outcome: "done", error: null, asked: false };
+    // The PR that open_pr gave in the turn, and the hand back of the turn, for the handoff run after a dev run.
+    const opened = tools.pr();
+    const prUrl = opened && "url" in opened ? { prUrl: opened.url } : {};
+    return { outcome: "done", error: null, asked: false, handedBack: tools.handedBack(), ...prUrl };
   }
 
   // Posts the note in the messages of the watch, once for each run: no message of the run is one of
@@ -1887,9 +1925,11 @@ export function createRunner({
       // An extraction with no body gets only the line, with no empty lines before it.
       const line = `Filed by Watch Tower when ${prUrl} merged.`;
       try {
-        await client.extractions.file(e.id, { body: e.body.trim() ? `${e.body}\n\n${line}` : line });
+        // leftover: the API files only an unfiled extraction, so a drop since the list stays, and it records
+        // the action as of "watchtower", not of the user.
+        await client.extractions.file(e.id, { body: e.body.trim() ? `${e.body}\n\n${line}` : line, leftover: true });
       } catch (err) {
-        // 409: the user filed, dropped or fixed the extraction since the list. Another error logs, and the
+        // 409: the user or Jev filed, dropped or fixed the extraction since the list. Another error logs, and the
         // runner goes on to the next extraction. The next check tries this extraction again. The same error
         // line logs once.
         if (err instanceof ApiRequestError && err.status === 409) {

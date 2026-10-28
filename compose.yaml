@@ -47,6 +47,7 @@ services:
     environment:
       WATCHTOWER_TOKEN: ${WATCHTOWER_TOKEN:-}
       WATCHTOWER_ACTIVITY_RETENTION_DAYS: ${WATCHTOWER_ACTIVITY_RETENTION_DAYS:-}
+      WATCHTOWER_EXTRACTION_AUTO: ${WATCHTOWER_EXTRACTION_AUTO:-}
       PORT: 8100
       DATABASE_URL: postgres://watchtower:watchtower@watchtower-db:5432/watchtower
     volumes:

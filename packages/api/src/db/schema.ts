@@ -22,6 +22,7 @@ import type {
   DraftAction,
   EpicMember,
   ExtractionAction,
+  ExtractionDecider,
   ExtractionStatus,
   FileThen,
   Finding,
@@ -396,6 +397,8 @@ export const extractions = pgTable(
     sha: text("sha"),
     // The watch that the link started after Scope or Dev.
     startedWatchId: text("started_watch_id").references(() => watches.id),
+    // Who took the last action. Null while unfiled and not filing.
+    decidedBy: text("decided_by").$type<ExtractionDecider>(),
     // The agent tool call that made the row.
     toolCallId: text("tool_call_id"),
     createdAt: timestamptz("created_at").notNull(),
