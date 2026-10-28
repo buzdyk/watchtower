@@ -564,7 +564,8 @@ mkdir -p "$tmp/failbin"
 printf '#!/bin/sh\n[ "$1" = store ] && echo "%s/pnpm-store/v11" && exit 0\nexit 1\n' "$tmp" >"$tmp/failbin/pnpm"
 chmod +x "$tmp/failbin/pnpm"
 out=$(PATH="$tmp/failbin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=lock-fail 2>&1); rc=$?
-check "a failed install: exit 1" '[ $rc -ne 0 ] && [[ $out == *"pnpm install --frozen-lockfile failed"* ]]'
+check "a failed install: exit 1, the line of scripts/worktree names the worktree" \
+  '[ $rc -ne 0 ] && grep -qxF "scripts/worktree: pnpm install --frozen-lockfile failed in .worktrees/lock-fail." <<<"$out"'
 out=$(pm NAME=lock-after-fail 2>&1); rc=$?
 check "a failed install: the next install does not wait" '[ $rc -eq 0 ] && [[ $out != *"waiting for another pnpm install"* ]]'
 # pnpm does not get the lock fd. A fake pnpm install starts a sleep that stays after pnpm exits,
@@ -646,12 +647,12 @@ if [ "$(id -u)" -eq 0 ]; then
   echo "skip install-deps, the fallback lock is not writable: root ignores chmod"
 else
   check "install-deps, the fallback lock is not writable: exit 1, a message, no install" \
-    '[ $rc -ne 0 ] && [[ $out == *"cannot write the install lock $repo/.git/worktree-install.lock"* ]] && [ ! -s "$tmp/install-log" ]'
+    '[ $rc -ne 0 ] && grep -qxF "scripts/install-deps: cannot write the install lock $repo/.git/worktree-install.lock." <<<"$out" && [ ! -s "$tmp/install-log" ]'
 fi
 # A failed install: exit 1 with the message, and the lock is free.
 out=$(cd "$repo/.worktrees/lock1" && PATH="$tmp/failbin:$PATH" "$repo/scripts/install-deps" 2>&1); rc=$?
 check "install-deps, a failed install: exit 1, the message names the dir" \
-  '[ $rc -ne 0 ] && [[ $out == *"pnpm install --frozen-lockfile failed in $repo/.worktrees/lock1."* ]]'
+  '[ $rc -ne 0 ] && grep -qxF "scripts/install-deps: pnpm install --frozen-lockfile failed in $repo/.worktrees/lock1." <<<"$out"'
 out=$(deps "$repo/.worktrees/lock1" 2>&1); rc=$?
 check "install-deps, a failed install: the next install does not wait" \
   '[ $rc -eq 0 ] && [[ $out != *waiting* ]]'

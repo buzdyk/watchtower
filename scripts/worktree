@@ -284,7 +284,7 @@ echo "    compose project $PROJECT, api on port $api_port, web on port $web_port
 
 if [[ "${WORKTREE_SKIP_INSTALL:-}" != 1 ]]; then
   # install-deps logs its own failure. The undo removes the worktree and the branch.
-  "$here/install-deps" "$WT" || exit 1
+  INSTALL_DEPS_NAME=scripts/worktree "$here/install-deps" "$WT" || exit 1
 fi
 
 echo "Worktree ready: $WT (branch $BRANCH)"

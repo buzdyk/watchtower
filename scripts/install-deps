@@ -4,6 +4,7 @@
 # Usage: scripts/install-deps [DIR]. DIR: default the top level of the current checkout.
 # `make install` runs it in the checkout of the Makefile. scripts/worktree runs it in a new
 # worktree.
+#   INSTALL_DEPS_NAME  the prefix of the error lines. Default: scripts/install-deps.
 #
 # The install lock: the worktrees of /workspace and of the runner clone repos/watchtower share
 # one pnpm store. Two installs at the same time can fail in the store. So the script holds a
@@ -17,7 +18,7 @@
 set -euo pipefail
 
 fail() {
-  echo "scripts/install-deps: $*" >&2
+  echo "${INSTALL_DEPS_NAME:-scripts/install-deps}: $*" >&2
   exit 1
 }
 
