@@ -10,9 +10,9 @@ import { IssueLink } from "./IssueLink.tsx";
 // The key, the title and the Linear status of the issue. A 404 tells that the issue is not synced, so
 // the header shows only the key, also after an earlier load gave the issue. A failed load keeps the
 // last answer. With no answer, the key gets the failed mark. underTitle shows directly below the
-// heading. The blockers show below the status, and the children below them. With titleLine, the heading
-// shows the title, or the key with no title, then an issue icon link and a PR icon link when prUrl is
-// set. The type accepts prUrl only with titleLine.
+// heading, or below the title line with titleLine. The blockers show below the status, and the children
+// below them. With titleLine, the heading shows the title, or the key with no title, then an issue icon
+// link and a PR icon link when prUrl is set. The type accepts prUrl only with titleLine.
 type IssueHeaderProps = { issue: string; underTitle?: ReactNode; children?: ReactNode } & (
   | { titleLine: true; prUrl: string | null }
   | { titleLine?: false; prUrl?: never }
