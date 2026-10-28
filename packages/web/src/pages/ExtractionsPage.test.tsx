@@ -777,6 +777,42 @@ describe("extractions page", () => {
       expect(within(await card("Retry the Linear sync")).queryByLabelText("Title")).toBeNull();
     });
 
+    it("leaves the focus on the tab when a load closes the form of a draft", async () => {
+      const user = userEvent.setup();
+      let dropped = false;
+      const row = () => (dropped ? extraction({ status: "dropped", decidedBy: "jev", decidedAt: "2026-10-21T10:00:00.000Z" }) : extraction());
+      open(() => [row()], { getExtraction: async () => row() });
+      await edit(user, await card("Retry the Linear sync"), "File", "My draft");
+      await roundTrip(user);
+      const c = await card("Retry the Linear sync");
+      expect(fields(c).title).toBe("My draft");
+      expect(tab("Open")).toHaveFocus();
+      // Jev drops the extraction. It leaves the Open tab, and the page holds the card until the form closes.
+      dropped = true;
+      await act(async () => changes.change("extractions"));
+      await waitFor(() => expect(within(c).queryByLabelText("Title")).toBeNull());
+      expect(within(c).getByRole("status")).toHaveTextContent("The extraction is dropped by Jev.");
+      expect(tab("Open")).toHaveFocus();
+    });
+
+    it("leaves the focus in the form of another card when a load closes the form of a card", async () => {
+      const user = userEvent.setup();
+      let status: "unfiled" | "fixing" = "unfiled";
+      open(() => [extraction({ id: "e1", title: "e1", status }), extraction({ id: "e2", title: "e2" })]);
+      await edit(user, await card("e1"), "File", "My draft");
+      const second = await card("e2");
+      await user.click(within(second).getByRole("button", { name: "File" }));
+      await user.type(within(second).getByLabelText("Title"), " more");
+      // Another tab starts a fix of e1.
+      status = "fixing";
+      await act(async () => changes.change("extractions"));
+      const first = await card("e1");
+      await waitFor(() => expect(within(first).queryByLabelText("Title")).toBeNull());
+      expect(within(first).getByRole("status")).toHaveTextContent("The extraction is fixing in another tab.");
+      expect(within(second).getByLabelText("Title")).toHaveFocus();
+      expect(within(second).getByLabelText("Title")).toHaveValue("e2 more");
+    });
+
     it("opens no form and drops the draft when a card mounts with a draft but can no longer file", async () => {
       const user = userEvent.setup();
       let status: "unfiled" | "fixing" = "unfiled";

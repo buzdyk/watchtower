@@ -459,14 +459,17 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
       mounted.current = false;
     };
   }, []);
+  // The api can answer, or a load can come, when the user is on another control, for example after a change of
+  // tab or page, or in the form of another card. Only a focus in the card, or on no control, goes to the heading.
+  const focusHeading = () => {
+    const active = document.activeElement;
+    if (active === null || active === document.body || card.current?.contains(active)) heading.current?.focus();
+  };
   const sent = (changed: Extraction) => {
     onChange(changed);
     setEditing(null);
     setAnnouncement(`The extraction is ${changed.filing ? "filing" : changed.status}.`);
-    // The api can answer after a change of tab or page, when the user is on another control. Only a focus in
-    // the card, or on no control, goes to the heading.
-    const active = document.activeElement;
-    if (active === null || active === document.body || card.current?.contains(active)) heading.current?.focus();
+    focusHeading();
   };
   const send = async (action: () => Promise<Extraction>) => {
     setSending(true);
@@ -521,8 +524,9 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
     if (draft && !draft.sending && !editing) onDraft?.(e.id, null);
   }, [draft, editing, e.id, onDraft]);
   // A load can show that Jev, the merge filing or another tab changed the status of the extraction, or that the
-  // watch is done. Then the form closes, the status element announces the new state, and the heading gets the
-  // focus. While this tab sends, the effect waits: sent closes the form when the api answers.
+  // watch is done. Then the form closes, and the status element announces the new state. The heading gets the
+  // focus only from the card or from no control. While this tab sends, the effect waits: sent closes the form
+  // when the api answers.
   const decidedBy = e.decidedBy;
   useEffect(() => {
     if (!editing || sending || (canFile && status === openedOn.current)) return;
@@ -534,7 +538,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
       const by = decidedBy === "jev" ? "by Jev" : decidedBy === "watchtower" ? "by Watch Tower" : "in another tab";
       setAnnouncement(`The extraction is ${status} ${by}.`);
     }
-    heading.current?.focus();
+    focusHeading();
   }, [editing, canFile, sending, status, decidedBy]);
   const formOpen = editing !== null;
   useEffect(() => {
