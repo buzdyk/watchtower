@@ -14,8 +14,9 @@ import { questionInput } from "./helpers.ts";
 
 // The api on a real Postgres, with two connections or more. PGlite has one connection, so it cannot show a
 // race. TEST_DATABASE_URL is a Postgres URL with the right to create a database. The tests create a database
-// of their own on it and drop it after. Without TEST_DATABASE_URL, they skip.
+// of their own on it and drop it after. Without TEST_DATABASE_URL, they skip, but not in CI: there the file fails.
 const serverUrl = process.env.TEST_DATABASE_URL;
+if (process.env.CI && !serverUrl) throw new Error("CI is set and TEST_DATABASE_URL is not: the concurrency tests cannot run.");
 
 type App = ReturnType<typeof createApp>;
 
