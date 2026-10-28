@@ -108,10 +108,31 @@ describe("merge prompts", () => {
 
   it("stop the stack of the worktree with make down before the merge", () => {
     const prompt = mergePrompt(42, "main");
-    const down = prompt.indexOf("1. When the compose stack of the worktree is up, run `make down` in the worktree.");
+    const down = prompt.indexOf("1. Run `make down` in the worktree. It does nothing when the stack is not up.");
     const merge = prompt.indexOf("2. Run `git merge origin/main`.");
     expect(down).toBeGreaterThan(-1);
     expect(merge).toBeGreaterThan(down);
+  });
+
+  it("check that the tree is clean before the merge", () => {
+    const prompt = mergePrompt(42, "main");
+    const clean = prompt.indexOf("Check that `git status` shows no changes. When it shows changes, call ask_question.");
+    expect(clean).toBeGreaterThan(-1);
+    expect(clean).toBeLessThan(prompt.indexOf("2. Run `git merge origin/main`."));
+  });
+
+  it("reset the tree when a failed merge left no merge to abort", () => {
+    const prompt = mergePrompt(42, "main");
+    const reset = prompt.indexOf("When git says that there is no merge to abort, run `git reset --hard HEAD`.");
+    expect(reset).toBeGreaterThan(prompt.indexOf("run `git merge --abort`."));
+    expect(reset).toBeLessThan(prompt.indexOf("3. Resolve each conflict."));
+    expect(prompt).toContain("The tree was clean before the merge, so this removes only the changes of the failed try.");
+  });
+
+  it("tell the user that the run stopped the stack of the worktree", () => {
+    const prompt = mergePrompt(42, "main");
+    const reply = prompt.slice(prompt.indexOf("7. Reply with"));
+    expect(reply).toContain("Say that you stopped the stack of the worktree with `make down`.");
   });
 
   it("abort a merge that fails with an error that is not a conflict, then try again once", () => {
