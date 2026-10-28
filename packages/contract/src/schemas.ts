@@ -1160,8 +1160,8 @@ export const DraftRef = z.union([IssueKey, NewRef]);
 export const DraftAction = z.enum(["update", "create", "cancel"]);
 
 // The issue when the runner read it: its Linear updatedAt, and textHash, the sha256 hex of
-// `${title}\n${description}`. Null on a member of an old draft: the drift check then uses the
-// linearUpdatedAt of the doc.
+// `${title}\n${description}`. Null on a member of an old draft: the drift check then compares the
+// updatedAt in Linear with the later of updatedAt and the linearUpdatedAt of the doc.
 export const EpicMember = z.object({
   key: IssueKey,
   updatedAt: Timestamp,
