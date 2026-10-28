@@ -25,7 +25,9 @@ workflow.
 2. GitHub: open the `RunsOnEntryPoint` URL from the stack outputs. On that page, register the
    RunsOn GitHub App on the account `buzdyk`. Install the App on `buzdyk/watchtower` only.
 3. License: RunsOn is free for non-commercial use (open source, non-profit and personal
-   non-commercial projects). The free license needs a public link back to runs-on.com. A
+   non-commercial projects). The free license needs a public link back to runs-on.com.
+   `buzdyk/watchtower` is private, so a link in the repo is not public: put the link on a
+   public page, for example a public profile or site. Else, take a commercial license. A
    commercial license is a yearly fee, from EUR 300 a year. See
    [RunsOn pricing](https://runs-on.com/pricing/). Pick the license that applies.
 4. Switch: set the repo variable `CI_RUNNER=runs-on` (Settings > Secrets and variables >
