@@ -358,14 +358,18 @@ function WatchChat({ watchId }: { watchId: string }) {
       <div id={`${id}-chat`} role="tabpanel" aria-labelledby={`${id}-chat-tab`} hidden={tab !== "chat"}>
         <LoadState state={state} />
         {state.data && <FactsNote chat={state.data} />}
-        {state.data && (
-          <MessageBox
-            watchId={watchId}
-            done={Boolean(state.data.watch.doneAt)}
-            unstarted={state.data.watch.latestRunUnstarted}
-            onSent={sent}
-          />
-        )}
+        {/* An ops watch takes no message: the ops agent reads only the answers to its questions (ADR 0017). */}
+        {state.data &&
+          (isOps(state.data.watch) ? (
+            <p className="card-meta">The ops agent reads only the answers to its questions, not messages.</p>
+          ) : (
+            <MessageBox
+              watchId={watchId}
+              done={Boolean(state.data.watch.doneAt)}
+              unstarted={state.data.watch.latestRunUnstarted}
+              onSent={sent}
+            />
+          ))}
         {state.data && (
           <ChatLog
             idPrefix={id}
