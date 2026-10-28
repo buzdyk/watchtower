@@ -1,5 +1,7 @@
+import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
+import { activeRunConflict } from "../src/http.ts";
 import { questionInput, setup, startRun } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
@@ -324,5 +326,50 @@ describe("runs", () => {
     expect(again).toMatchObject({ id: run.id, status: "running", error: null });
     await client.runs.update(run.id, { status: "done" });
     expect((await client.runs.list()).map((r) => [r.id, r.status])).toEqual([[run.id, "done"]]);
+  });
+});
+
+// Two requests that start a run at the same time: the second inserts its run after the check of the
+// first, and before its write. A trigger plays the second request: it inserts a rival run just before
+// the run with the prompt "race".
+describe("the active run indexes", () => {
+  async function race(rivalWatch: "same" | string) {
+    const ctx = await setup();
+    const watchId = rivalWatch === "same" ? "NEW.watch_id" : `'${rivalWatch}'`;
+    await ctx.db.execute(
+      sql.raw(`CREATE FUNCTION rival() RETURNS trigger AS $$ BEGIN
+        INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at)
+          VALUES ('rival', ${watchId}, NEW.issue, NEW.kind, 'rival', 'queued', NEW.created_at, NEW.updated_at);
+        RETURN NEW;
+      END $$ LANGUAGE plpgsql`),
+    );
+    await ctx.db.execute(sql`CREATE TRIGGER rival BEFORE INSERT ON runs FOR EACH ROW WHEN (NEW.prompt = 'race') EXECUTE FUNCTION rival()`);
+    return ctx;
+  }
+
+  it("give the 409 of the check for a second active run in a watch", async () => {
+    const { call, client } = await race("same");
+    const { watch, run } = await client.watches.create({ prompt: "Explore" });
+    await client.runs.update(run.id, { status: "done" });
+    expect(await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt: "race" })).toEqual({
+      status: 409,
+      body: { error: "the watch already has a queued, running, waiting or interrupted run" },
+    });
+  });
+
+  it("give the 409 of the check for a second active run of an issue", async () => {
+    const { call, client, db } = await race("w2");
+    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w2', NULL, '2026-01-01T00:00:00.000Z')`);
+    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    await client.runs.update(run.id, { status: "done" });
+    expect(await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt: "race" })).toEqual({
+      status: 409,
+      body: { error: "issue WT-1 already has a queued, running, waiting or interrupted run" },
+    });
+  });
+
+  it("leave any other unique violation to the 500", () => {
+    const err = new Error("Failed query", { cause: Object.assign(new Error("duplicate key"), { code: "23505", constraint: "runs_pkey" }) });
+    expect(activeRunConflict(err)).toBeUndefined();
   });
 });

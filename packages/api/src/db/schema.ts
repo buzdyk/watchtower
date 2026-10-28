@@ -219,6 +219,10 @@ export const runs = pgTable(
     uniqueIndex("runs_active_issue_unique")
       .on(t.issue)
       .where(sql`${t.status} in ('queued', 'running', 'waiting', 'interrupted')`),
+    // At most one queued, running, waiting or interrupted run in a watch.
+    uniqueIndex("runs_active_watch_unique")
+      .on(t.watchId)
+      .where(sql`${t.status} in ('queued', 'running', 'waiting', 'interrupted')`),
   ],
 );
 

@@ -79,7 +79,9 @@ const newestOfWorktree = (store: Store) =>
       ),
   );
 
-// Throws 409 when another active run exists for the issue or in the watch.
+// Throws 409 when another active run exists for the issue or in the watch. The store holds the rule: the
+// indexes runs_active_issue_unique and runs_active_watch_unique. A write that this check does not stop, for
+// example in a race, gets the same 409 from onError in app.ts. The check stays for its clear error.
 async function requireNoActiveRun(store: Store, run: { watchId: string; issue: string | null }, exceptId?: string) {
   const taken = (column: typeof runs.issue | typeof runs.watchId, value: string) =>
     first(
