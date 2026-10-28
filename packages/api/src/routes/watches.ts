@@ -175,7 +175,7 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
 // extraction that the runner files is still unfiled. The unfiled check is last, and the merged-PR check of the
 // runner matches its text with isUnfiledBlock: when it is the block, the runner files the leftover extractions
 // (ADR 0016).
-async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
+export async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
   const run = await first(
     store
       .select({ id: runs.id })

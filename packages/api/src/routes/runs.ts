@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, ne, notExists, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import {
@@ -26,7 +26,7 @@ import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, valida
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { addWakeup } from "./wakeups.ts";
-import { isChat, isOps, requireNotDone, requireWatch } from "./watches.ts";
+import { doneBlocker, isChat, isOps, requireNotDone, requireWatch } from "./watches.ts";
 
 // The statuses of an active run. See activeRunStatuses.
 export const active = activeRunStatuses;
@@ -43,12 +43,14 @@ export async function requireRun(store: Reader, id: string): Promise<RunRow> {
 
 type StackRow = typeof runStacks.$inferSelect;
 
-// An ops run ends its watch in the write that ends the run: each ops run has its own watch, and nothing else
-// ends it (WT-556). The watch is done at the time of the end of the run. A done watch keeps its doneAt. An
-// interrupted ops run is not ended: its watch stays open.
+// An ops run ends its watch in the write that ends the run (WT-556). A done watch keeps its doneAt. An
+// interrupted ops run keeps its watch open. The checks of Mark done (doneBlocker) also apply: when a check
+// fails, for example when a user message waits, the watch stays open, and the end of the next turn ends it.
 async function endOpsWatch(tx: Store, row: RunRow) {
   if (row.kind !== "ops" || (row.status !== "done" && row.status !== "failed")) return;
-  await tx.update(watches).set({ doneAt: row.updatedAt }).where(and(eq(watches.id, row.watchId), isNull(watches.doneAt)));
+  const watch = await requireWatch(tx, row.watchId);
+  if (watch.doneAt || (await doneBlocker(tx, watch))) return;
+  await tx.update(watches).set({ doneAt: row.updatedAt }).where(eq(watches.id, watch.id));
 }
 
 // The run with its last stack report, or with null when the run has no report.

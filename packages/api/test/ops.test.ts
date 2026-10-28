@@ -186,6 +186,57 @@ describe("the watch of an ops run", () => {
     expect(await done(client)).toEqual([run.watchId]);
   });
 
+  // The supervisor resumes the run with the chat-reply wakeups and gives the messages to the agent: it acks the
+  // wakeups after the change to running.
+  const replyTurn = async (client: Client, runId: string) => {
+    const replies = await client.wakeups.pending({ kind: "ops" });
+    expect(replies).not.toEqual([]);
+    for (const w of replies) expect(w).toMatchObject({ runId, reason: "chat-reply" });
+    expect(await client.runs.update(runId, { status: "running" })).toMatchObject({ status: "running" });
+    for (const w of replies) await client.wakeups.ack(w.id);
+  };
+
+  it("keeps the watch open while a message waits when the ops run ends", async () => {
+    const { client } = await setup();
+    const { run } = await client.ops.start({ action: "pull" });
+    await client.runs.claim({ kind: "ops" });
+    await client.runs.update(run.id, { sdkSessionId: "s1" });
+    await client.watches.addMessage(run.watchId, { text: "Also pull the tags." });
+    await client.runs.update(run.id, { status: "done" });
+    expect((await client.watches.get(run.watchId)).doneAt).toBeNull();
+    expect(await inProgress(client)).toEqual([run.watchId]);
+
+    await replyTurn(client, run.id);
+    const ended = await client.runs.update(run.id, { status: "done" });
+    expect((await client.watches.get(run.watchId)).doneAt).toEqual(ended.updatedAt);
+    expect(await done(client)).toEqual([run.watchId]);
+  });
+
+  // A chat-reply wakeup that waits stops the count of the interrupts. So at the interrupt limit, the message
+  // that waits is a message that the supervisor gave back. The next message of the user wakes the run with both.
+  it("keeps the watch open while a message waits when the interrupt limit fails the ops run", async () => {
+    const { client } = await setup();
+    const { run } = await client.ops.start({ action: "up" });
+    await client.runs.claim({ kind: "ops" });
+    await client.runs.update(run.id, { sdkSessionId: "s1" });
+    await client.watches.addMessage(run.watchId, { text: "Also restart the web." });
+    const [reply] = await client.wakeups.pending({ kind: "ops" });
+    await client.wakeups.ack(reply!.id, { delivered: false });
+    for (let i = 0; i < INTERRUPT_LIMIT; i++) {
+      await client.runs.interrupt(run.id, "The supervisor restarted.");
+      for (const w of await client.wakeups.pending({ kind: "ops" })) await client.wakeups.ack(w.id);
+      await client.runs.update(run.id, { status: "running", error: null });
+    }
+    expect(await client.runs.interrupt(run.id, "The supervisor restarted.")).toMatchObject({ status: "failed" });
+    expect((await client.watches.get(run.watchId)).doneAt).toBeNull();
+    expect(await inProgress(client)).toEqual([run.watchId]);
+
+    await client.watches.addMessage(run.watchId, { text: "Is the web up?" });
+    await replyTurn(client, run.id);
+    const ended = await client.runs.update(run.id, { status: "done" });
+    expect((await client.watches.get(run.watchId)).doneAt).toEqual(ended.updatedAt);
+  });
+
   it("stays open while the ops run is queued, running, waiting or interrupted", async () => {
     const { client } = await setup();
     const { run } = await client.ops.start({ action: "runner" });
