@@ -17,7 +17,7 @@ const RUN_ENV: Record<string, string> = { WATCHTOWER_RUN: "1", CLAUDE_CODE_DISAB
 export function sessionEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   const out: Record<string, string> = { ...RUN_ENV };
   for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined && !(key in RUN_ENV) && !SECRETS.includes(key) && !RUNNER_ONLY.includes(key)) out[key] = value;
+    if (value !== undefined && !Object.hasOwn(RUN_ENV, key) && !SECRETS.includes(key) && !RUNNER_ONLY.includes(key)) out[key] = value;
   }
   return out;
 }
