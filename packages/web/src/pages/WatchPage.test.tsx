@@ -1082,6 +1082,24 @@ describe("watch extractions", () => {
     expect(within(card).getByRole("status")).toBeEmptyDOMElement();
   });
 
+  it("closes the file form on a dropped extraction and says that the watch is done when a load shows the watch done", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const list = [extraction({ id: "e1", status: "dropped", decidedBy: "jev" })];
+    let current = withRuns(started);
+    extractions(async () => list, { getWatch: async () => current });
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+    await user.click(await within(card).findByRole("button", { name: "File" }));
+
+    // Another tab marks the watch done. The extraction does not change.
+    current = { ...current, doneAt: "2026-10-21T12:00:00.000Z" };
+    await reload();
+    await waitFor(() => expect(within(card).queryByRole("textbox", { name: "Title" })).not.toBeInTheDocument());
+    expect(within(card).getByRole("status")).toHaveTextContent(/^The watch is done\.$/);
+    expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus();
+  });
+
   it("does not name another tab when a load shows the extraction as filing while this tab files it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
