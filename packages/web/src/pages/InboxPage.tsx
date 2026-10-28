@@ -155,8 +155,9 @@ type OpenQuestion = { question: Question; watchId: string | null };
 // The open questions, newest first. The user answers each one in its card, or on the page of its
 // watch. The list comes from the shared load of the open questions, so the page and the count in the
 // nav show the same list. The runs give the watch of each question, for the link to the watch page. A
-// failed load of the runs takes out the links, not the page. A question answered on the watch page
-// leaves the page on the next load. The link says "chat" only for a watch without an issue.
+// failed load of the runs does not fail the page: a question with no loaded run shows no link to a
+// watch. A question answered on the watch page leaves the page on the next load. The link says
+// "chat" only for a watch without an issue.
 export function QuestionsPage() {
   const client = useClient();
   const shared = useOpenQuestions();
