@@ -61,7 +61,8 @@ check "the prose-lint step fetches the base before the diff" \
   'fetch=$(grep -nF "git fetch --no-tags --depth=1 origin \"\$BASE_SHA\"" <<<"$prose_step" | cut -d: -f1); diff=$(grep -nF " diff -z " <<<"$prose_step" | cut -d: -f1); [ -n "$fetch" ] && [ -n "$diff" ] && [ "$fetch" -lt "$diff" ]'
 check "the prose-lint step has no process substitution around git diff" '! grep -qF "<(git" <<<"$prose_step"'
 
-# The run script of the step, in a git repo with a commit that adds a file with a non-ASCII name.
+# The run script of the step, in a git repo with a commit that adds a file with a non-ASCII name
+# and a file whose name starts with "--".
 # "git fetch" does nothing: the repo has no remote.
 prose_run=$(sed -n '/^        run: |$/,$p' <<<"$prose_step" | tail -n +2 | sed 's/^          //')
 step_tmp=$(mktemp -d)
@@ -77,6 +78,7 @@ cp -R scripts/prose-lint scripts/prose-lint.d "$step_tmp/repo/scripts/"
 (
   cd "$step_tmp/repo" && git init -q && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
   printf 'a guard\n' >"$step_tmp/repo/café.md"
+  printf 'a guard\n' >"$step_tmp/repo/--x.md"
   git add . && git -c user.name=t -c user.email=t@t commit -q -m change
 )
 base=$(git -C "$step_tmp/repo" rev-list --max-parents=0 HEAD)
@@ -86,6 +88,8 @@ run_step() {
 }
 check "the prose-lint step lints a changed file with a non-ASCII name" \
   'out=$(run_step "$base"); grep -qF "::warning file=café.md,line=1::guard:" <<<"$out" && [ "$(tail -n 1 <<<"$out")" = "exit 1" ]'
+check "the prose-lint step lints a changed file whose name starts with \"--\"" \
+  'out=$(run_step "$base"); grep -qF "::warning file=--x.md,line=1::guard:" <<<"$out"'
 check "the prose-lint step fails when git diff fails" \
   'out=$(run_step 0000000000000000000000000000000000000000); [ "$(tail -n 1 <<<"$out")" != "exit 0" ]'
 check "the prose-lint step cannot fail the job" 'grep -qx "        continue-on-error: true" <<<"$prose_step"'
