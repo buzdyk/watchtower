@@ -2275,10 +2275,52 @@ describe("watches that the merge of their PR ends", () => {
     ]);
   });
 
-  it("file an extraction with no body with only the body line", async () => {
-    const { fake, runner } = leftovers([watchRow()], [extraction({ body: "" })], "the watch has 1 unfiled extraction");
+  it("file an extraction with no body or a body of only whitespace with only the body line", async () => {
+    const { fake, runner } = leftovers(
+      [watchRow()],
+      [extraction({ body: "" }), extraction({ id: "e2", body: "  \n" })],
+      "the watch has 2 unfiled extractions",
+    );
     await runner.checkMergedPrs();
-    expect(fake.extractions.file).toHaveBeenCalledWith("e1", { body: `Filed by Watch Tower when ${prUrl} merged.` });
+    expect(fake.extractions.file.mock.calls).toEqual([
+      ["e1", { body: `Filed by Watch Tower when ${prUrl} merged.` }],
+      ["e2", { body: `Filed by Watch Tower when ${prUrl} merged.` }],
+    ]);
+  });
+
+  it("log the same filing error once, and log a different error again", async () => {
+    const { fake, runner, lines, later } = leftovers([watchRow()], [extraction()], "the watch has 1 unfiled extraction");
+    fake.extractions.file.mockRejectedValue(new Error("500 Internal Server Error"));
+    await runner.checkMergedPrs();
+    later();
+    await runner.checkMergedPrs();
+    fake.extractions.file.mockRejectedValue(new Error("503 Service Unavailable"));
+    later();
+    await runner.checkMergedPrs();
+    expect(fake.extractions.file).toHaveBeenCalledTimes(3);
+    expect(lines.filter((l) => l.includes("file extraction"))).toEqual([
+      "merged check WT-12: file extraction e1: Error: 500 Internal Server Error",
+      "merged check WT-12: file extraction e1: Error: 503 Service Unavailable",
+    ]);
+  });
+
+  it("stop during a filing files no more extractions", async () => {
+    const { fake, runner } = leftovers(
+      [watchRow()],
+      [extraction(), extraction({ id: "e2" })],
+      "the watch has 2 unfiled extractions",
+    );
+    const pending = deferred();
+    fake.extractions.file.mockImplementationOnce(async (id) => {
+      await pending.promise;
+      return extraction({ id, filing: true });
+    });
+    void runner.checkMergedPrs();
+    await vi.waitFor(() => expect(fake.extractions.file).toHaveBeenCalledTimes(1));
+    const stopping = runner.stop();
+    pending.resolve();
+    await stopping;
+    expect(fake.extractions.file.mock.calls.map(([id]) => id)).toEqual(["e1"]);
   });
 
   it("file no extraction that is filing, failed, fixing, fixed, filed or dropped", async () => {

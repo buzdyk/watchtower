@@ -364,6 +364,8 @@ export function createRunner({
   // The last line of the check of merged PRs for each watch: a blocked Mark done or an error. The same line
   // logs once.
   const mergedLines = new Map<string, string>();
+  // The last error line of the filing of each leftover extraction. The same line logs once.
+  const fileLines = new Map<string, string>();
   // The fetches of the runner and the updates and checks of the checkout run one at a time, in one queue: the
   // worktrees share the refs of the repo, and two fetches at a time can fail on a ref lock.
   let fetching: Promise<unknown> = Promise.resolve();
@@ -1659,6 +1661,7 @@ export function createRunner({
   // after a failed filing the user files or drops it. The link of the issue lets a later check close the watch.
   async function fileLeftovers(watchId: string, prUrl: string, name: string): Promise<void> {
     for (const e of await client.watches.extractions(watchId)) {
+      if (mergeStopped) return;
       if (e.status !== "unfiled" || e.filing || e.error) continue;
       // An extraction with no body gets only the line, with no empty lines before it.
       const line = `Filed by Watch Tower when ${prUrl} merged.`;
@@ -1666,12 +1669,18 @@ export function createRunner({
         await client.extractions.file(e.id, { body: e.body.trim() ? `${e.body}\n\n${line}` : line });
       } catch (err) {
         // 409: the user filed, dropped or fixed the extraction since the list. Another error logs, and the
-        // runner goes on to the next extraction. The next check tries this extraction again.
-        if (!(err instanceof ApiRequestError && err.status === 409)) {
-          log(`merged check ${name}: file extraction ${e.id}: ${err}`);
+        // runner goes on to the next extraction. The next check tries this extraction again. The same error
+        // line logs once.
+        if (err instanceof ApiRequestError && err.status === 409) {
+          fileLines.delete(e.id);
+        } else {
+          const errLine = `merged check ${name}: file extraction ${e.id}: ${err}`;
+          if (fileLines.get(e.id) !== errLine) log(errLine);
+          fileLines.set(e.id, errLine);
         }
         continue;
       }
+      fileLines.delete(e.id);
       log(`merged check ${name}: ${prUrl} merged, so the runner files extraction ${e.id} to Backlog`);
     }
   }
