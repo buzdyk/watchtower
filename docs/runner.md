@@ -1,0 +1,73 @@
+# Runner
+
+The runner claims runs and starts and resumes their agents. It runs in the devcontainer, because it needs the repo and the Claude login.
+
+## Start
+
+`make up` and `make runner` start the runner. Or start it directly:
+
+```sh
+pnpm dev:runner serve                    # claim runs, and resume runs on answers
+pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; the key is optional
+```
+
+## Detach and pid
+
+The runner of make runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. For a worktree and a run of the runner, see [worktrees.md](worktrees.md).
+
+## Env
+
+The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN`. The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.
+
+## The update of the primary checkout
+
+The runner fast-forwards its primary checkout to `origin/main` once each minute, and before a run that starts there ([ADR 0013](adrs/0013-merge-runs-and-the-update-of-the-primary-checkout.md)). It skips the update when the checkout:
+
+- is on another branch
+- has changes to tracked files
+- has commits that `origin/main` does not have
+- has a compose stack up
+- has a run in a turn.
+
+`.data/runner.log` says why, once for each reason. The runner also reports each update to the api. The Dashboard, Scoping and Chats pages show the commit of the checkout, or how far it is behind `origin/main` and why the runner did not update it. With no report for 5 minutes, they say so. The update moves only files: it restarts neither the runner nor a stack. A restart stays manual: `make runner`.
+
+## The disk hold
+
+Before each claim, and before it resumes a run on a wakeup, the runner reads the free space of the disks of `/var/lib/docker` and `/`. When one disk has less than `WATCHTOWER_DISK_MIN_FREE_GIB` GiB free (default 5, 0 holds no run), the runner claims no run and resumes no run. The wakeups stay pending, and the runs that run go on. A publish and the filing of an extraction go on, because they write only to Linear.
+
+A disk that the runner cannot read does not hold the runs. When the statfs of a disk does not answer in 10 s, the runner stops the read and shows a disk error. `.data/runner.log` says when a hold starts and ends. The Dashboard shows the free space of each disk, why no run starts, and an error of a disk. With no report for 5 minutes, it says so. The runner does not prune the disk.
+
+## The claim backoff
+
+When a claimed run has no readable ID, the runner stops the claims and tries again after 1 minute. Each stop in a row doubles the wait, up to 1 hour. The Dashboard shows the stop, its cause and the next try.
+
+## Merge runs and handoff runs
+
+Once each minute, the runner queues a merge run for each watch whose open PR has the base `main` and is behind `origin/main`. It queues a maximum of one run for each commit of `origin/main`, and a maximum of 2 at a time.
+
+When an implementation run ends done with a PR, the runner queues a handoff run on the same watch. The handoff run works on that PR, in the worktree and on the branch of the issue. The runner queues one handoff run for each PR of the watch.
+
+## watchtower.yaml
+
+`watchtower.yaml` is at the root of the checkout that runs the runner, not of `WATCHTOWER_REPO`. The runner reads the file when it starts. A key or a value that the runner does not know stops its start. The start log names each value and its source.
+
+| Key | Values | Default |
+|---|---|---|
+| `merge_main` | when the runner queues merge runs: `never`, `conflicts` (only when the merge has conflicts) or `always` | `conflicts` |
+| `handoff_after_dev` | `auto`, or `manual`: the user starts the handoff run from the watch page | `auto` |
+
+With no file, each key has its default.
+
+## The activity log
+
+The runner records each tool call of a run, each end of a turn, and the start and end of each subagent. The Activity tab of the watch shows them. A record keeps the tool, a short summary of the input, the result and the duration. The summary of a command is its first line. A URL loses its credentials and its query. The runner masks the secrets in the summary.
+
+When the push gate denies a tool call, the record keeps the call with the result Denied. A record also keeps a hash of the input and a hash of the output. It never keeps the contents of a file or the output of a tool. The API shows a record for 30 days, and deletes it when the next record comes in after that. To change the limit, set `WATCHTOWER_ACTIVITY_RETENTION_DAYS` in `.env`, to a number of days up to 36500.
+
+## Questions
+
+Agents post questions through the `watchtower` tools, not the API ([ADR 0004](adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)). Each question belongs to a run. The user answers it in the inbox or on the page of its watch.
+
+## The stream
+
+The runner reads `GET /events` to claim runs and resume wakeups at once: see [events.md](events.md).
