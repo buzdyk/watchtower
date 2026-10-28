@@ -111,7 +111,8 @@ function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onS
   useLayoutEffect(() => {
     watchNow.current = watch;
   }, [watch]);
-  // A layout effect too, so the clear does not drop a wait of a 409 that lands after the commit of the load.
+  // A load without a watch of the issue means that the watch of the 409 is done, so a much later watch does not get
+  // the focus. A layout effect too, so the clear does not drop a wait of a 409 that lands after the commit of the load.
   useLayoutEffect(() => {
     if (!watchNow.current) setFocusLinkAfter409(false);
   }, [facts]);
