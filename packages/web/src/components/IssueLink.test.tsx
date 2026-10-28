@@ -84,6 +84,7 @@ describe("issue title next to the key", () => {
   it("shows the title in the heading of the issue page, not on its decisions", async () => {
     const client = fakeClient({
       answered: async () => [answered],
+      runs: async () => [run()],
       issues: async () => synced,
       getIssue: async () => issue({ key: "WT-12", title: "Store the runs" }),
     });

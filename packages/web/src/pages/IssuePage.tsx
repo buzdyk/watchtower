@@ -30,9 +30,9 @@ export function IssuePage({ issue }: { issue: string }) {
   const client = useClient();
   const id = useId();
   // The watch of a run does not change. So the page keeps the watch of each run that it got by ID,
-  // and the IDs of the runs that are not found, and gets only the other runs on the next load.
+  // and gets only the other runs on the next load.
   // IssueRoute keys the page by the issue, so a new issue starts with no runs.
-  const known = useRef({ watchOf: new Map<string, string>(), gone: new Set<string>() });
+  const known = useRef({ watchOf: new Map<string, string>() });
   const state = useLive(async (): Promise<IssueData> => {
     const [open, answered, runs, watches] = await Promise.all([
       client.questions.list({ status: "open", issue }),
@@ -41,20 +41,15 @@ export function IssuePage({ issue }: { issue: string }) {
       client.watches.list({ issue }),
     ]);
     // When an issue moves to a new key, its questions move, but a busy run stays on the old key. The
-    // page gets such a run by its ID, for the link to its watch. A run that is not found gets no
-    // link. Another failure fails the load.
+    // page gets such a run by its ID, for the link to its watch. Each question has a run, so a
+    // failure fails the load.
     const listed = new Set(runs.map((r) => r.id));
     const missing = [...new Set([...open, ...answered].map((q) => q.runId))].filter(
-      (id) => !listed.has(id) && !known.current.watchOf.has(id) && !known.current.gone.has(id),
+      (id) => !listed.has(id) && !known.current.watchOf.has(id),
     );
     await Promise.all(
       missing.map(async (id) => {
-        try {
-          known.current.watchOf.set(id, (await client.runs.get(id)).watchId);
-        } catch (err) {
-          if (!(err instanceof ApiRequestError && err.status === 404)) throw err;
-          known.current.gone.add(id);
-        }
+        known.current.watchOf.set(id, (await client.runs.get(id)).watchId);
       }),
     );
     const watchOf = new Map([...known.current.watchOf, ...runs.map((r) => [r.id, r.watchId] as const)]);
@@ -155,7 +150,7 @@ export function IssuePage({ issue }: { issue: string }) {
                   // The new ADR shows now, before the next load.
                   state.update((d) => ({ ...d, answered: d.answered.map((a) => (a.id === updated.id ? updated : a)) }))
                 }
-                links={watchOf(data, q) && <WatchLink watchId={watchOf(data, q)}>Open the watch</WatchLink>}
+                links={<WatchLink watchId={watchOf(data, q)}>Open the watch</WatchLink>}
               />
             )}
           </Panel>
@@ -175,28 +170,23 @@ function latestRun(runs: Run[], watch: Watch): Run | null {
   return runs.find((r) => r.watchId === watch.id) ?? null;
 }
 
-// Null when the run of the question is not found.
-function watchOf(data: IssueData, question: Question): string | null {
-  return data.watchOf.get(question.runId) ?? null;
+// The load gets the run of each question, so watchOf has the run of each question.
+function watchOf(data: IssueData, question: Question): string {
+  return data.watchOf.get(question.runId)!;
 }
 
-// A question without a watch gets no link to the watch page.
-function WatchLink({ watchId, children }: { watchId: string | null; children: ReactNode }) {
-  if (!watchId) return null;
+function WatchLink({ watchId, children }: { watchId: string; children: ReactNode }) {
   return <Link to={`/watches/${encodeURIComponent(watchId)}`}>{children}</Link>;
 }
 
-// The user answers the question on the page of its watch. A question without a watch gets no link.
-// The page shows no answer form.
-function OpenQuestion({ question, watchId }: { question: Question; watchId: string | null }) {
+// The user answers the question on the page of its watch. The page shows no answer form.
+function OpenQuestion({ question, watchId }: { question: Question; watchId: string }) {
   return (
     <article className="card" aria-label={question.question}>
       <h2 className="card-title">{question.question}</h2>
-      {watchId && (
-        <p className="run-links">
-          <WatchLink watchId={watchId}>Answer in the watch</WatchLink>
-        </p>
-      )}
+      <p className="run-links">
+        <WatchLink watchId={watchId}>Answer in the watch</WatchLink>
+      </p>
     </article>
   );
 }
