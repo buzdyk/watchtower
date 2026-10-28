@@ -67,8 +67,8 @@ the VM in the profile `ci`, apart from the default profile. Do these steps on th
    `self-hosted`, `Linux` and `ARM64`. Then install the runner as a service and start it:
    `sudo ./svc.sh install` and `sudo ./svc.sh start`. The service starts when the VM starts.
    The VM image is a minimal Ubuntu image. In the VM, install the tools that the job uses:
-   `sudo apt-get install -y make git`. `pnpm test` runs `test/make.sh`, which calls `make`, and
-   the shell tests call `git`.
+   `sudo apt-get install -y make git python3`. `pnpm test` runs `test/make.sh`, which calls
+   `make` and `python3`, and the shell tests call `git`.
 3. Login: add a LaunchAgent in `~/Library/LaunchAgents` that runs Colima at login. Set
    `ProgramArguments` to `/opt/homebrew/bin/colima start ci` and `RunAtLoad` to `true`. launchd
    gives an agent the PATH `/usr/bin:/bin:/usr/sbin:/sbin`, and Colima finds `limactl` through
@@ -80,7 +80,9 @@ the VM in the profile `ci`, apart from the default profile. Do these steps on th
    restart of the Mac mini, the user logs in, the profile starts, then the runner service starts
    in the VM.
 4. Switch: set the repo variable `CI_RUNNER=self-hosted` (Settings > Secrets and variables >
-   Actions > Variables).
+   Actions > Variables). Keep workflows of fork PRs off: in Settings > Actions > General, under
+   "Fork pull request workflows in private repositories", do not select "Run workflows from fork
+   pull requests". The job of a PR runs the code of the PR in the VM.
 5. Check: open a PR, or re-run the check of a PR. The job log shows the name of the runner in
    the VM. Settings > Actions > Runners shows the runner as active while the job runs.
 
