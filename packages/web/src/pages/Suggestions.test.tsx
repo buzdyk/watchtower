@@ -452,6 +452,47 @@ describe("suggestion cards", () => {
     expect(document.body).toHaveFocus();
   });
 
+  it.each([
+    ["Start dev", "createWatch"],
+    ["Link this watch", "linkWatch"],
+  ] as const)(
+    "keeps the wait of a 409 on %s that lands after the commit of a load without a watch, before the passive effects",
+    async (name, route) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const { held, call } = heldFailure();
+      let title = "Prove runs";
+      let open: Watch[] = [];
+      page([suggestion()], {
+        issues: async () => [issue({ key: "WT-20", title, status: "Todo", closedAt: null })],
+        watches: async () => open,
+        [route]: call,
+      });
+      const c = await card("WT-20");
+      const button = await within(c).findByRole("button", { name });
+      button.focus();
+      await user.keyboard("{Enter}");
+      await blurWhenDisabled(button);
+      // The load without a watch changes the title, so the observer sees the commit of that load. The 409 lands
+      // before React flushes the passive effects of the load.
+      const observer = new MutationObserver(() => {
+        if (!c.textContent?.includes("Prove the runs")) return;
+        observer.disconnect();
+        held.reject(new ApiRequestError(409, { error: "the issue has an active watch" }));
+      });
+      observer.observe(c, { childList: true, subtree: true, characterData: true });
+      title = "Prove the runs";
+      await vi.advanceTimersByTimeAsync(CLOCK_MS);
+      changes.ready();
+      await waitFor(() => expect(within(c).getByRole("button", { name })).toHaveFocus());
+      act(() => button.blur());
+      expect(document.body).toHaveFocus();
+      open = [watch({ id: "w5", issue: "WT-20" })];
+      await reload();
+      expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveFocus();
+    },
+  );
+
   it("keeps the focus in the message box when a load finds a watch after a 409", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
