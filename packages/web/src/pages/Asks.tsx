@@ -2,6 +2,7 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { Ask } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { Markdown } from "../components/Markdown.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { useOpenAsks, withAskChange } from "../openAsks.tsx";
 import { formatDate } from "../time.ts";
@@ -106,7 +107,8 @@ function AskCard({ ask, onChange, links }: CardProps) {
       <p className="visually-hidden" role="status">
         {announcement}
       </p>
-      {ask.body && <p className="message-text">{ask.body}</p>}
+      {/* The body is the steps of the action, in Markdown. The title stays plain text. */}
+      {ask.body && <Markdown text={ask.body} />}
       {ask.status === "open" && (
         <div className="actions">
           <button type="button" className="secondary" disabled={sending} onClick={() => send(() => client.asks.dismiss(ask.id))}>

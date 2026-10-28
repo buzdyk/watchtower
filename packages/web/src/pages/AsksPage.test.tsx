@@ -78,6 +78,52 @@ describe("asks page", () => {
     await waitFor(() => expect(within(page()).getAllByRole("article")).toHaveLength(2));
   });
 
+  describe("the body of an ask", () => {
+    const card = async (body: string) => {
+      renderApp(fakeClient({ allAsks: async () => [ask({ body })] }), "/inbox/asks");
+      return within(page()).findByRole("article", { name: "Merge PR #12" });
+    };
+
+    it("shows a numbered list, bold text and code spans as Markdown", async () => {
+      const box = await card("1. **Merge** the PR.\n2. Run `make up`.");
+      const items = within(box).getAllByRole("listitem");
+      expect(items.map((li) => li.textContent)).toEqual(["Merge the PR.", "Run make up."]);
+      expect(box.querySelector("ol strong")).toHaveTextContent(/^Merge$/);
+      expect(box.querySelector("ol code")).toHaveTextContent(/^make up$/);
+      expect(box).not.toHaveTextContent("**");
+      expect(box.querySelector(".message-markdown")).not.toBeNull();
+    });
+
+    it("links a Linear issue of the workspace to the issue page of Watch Tower", async () => {
+      const box = await card("See [the issue](https://linear.app/vibegarage/issue/WT-12/store-the-runs).");
+      const link = within(box).getByRole("link", { name: "the issue" });
+      expect(link).toHaveAttribute("href", "/issues/WT-12");
+      expect(link).not.toHaveAttribute("target");
+    });
+
+    it.each(["https://example.com/pr/12", "http://example.com/pr/12", "mailto:me@example.com"])(
+      "opens a %s link in a new tab",
+      async (href) => {
+        const box = await card(`Open [the link](${href}).`);
+        const link = within(box).getByRole("link", { name: "the link" });
+        expect(link).toHaveAttribute("href", href);
+        expect(link).toHaveAttribute("target", "_blank");
+      },
+    );
+
+    it("shows a link of another scheme and raw HTML as text", async () => {
+      const box = await card('[click](javascript:alert(1)) and <b onclick="x()">bold</b>');
+      expect(within(box).queryByRole("link", { name: "click" })).toBeNull();
+      expect(box.querySelector(".message-markdown b, .message-markdown [onclick]")).toBeNull();
+      expect(box).toHaveTextContent('click and <b onclick="x()">bold</b>');
+    });
+
+    it("shows no body element for an empty body", async () => {
+      const box = await card("");
+      expect(box.querySelector(".message-markdown, .message-text")).toBeNull();
+    });
+  });
+
   it("shows the empty state", async () => {
     renderApp(fakeClient(), "/inbox/asks");
     expect(await within(page()).findByText("No open asks.")).toBeInTheDocument();
