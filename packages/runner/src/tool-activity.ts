@@ -57,11 +57,11 @@ function firstLine(command: string): string {
 const HEREDOC = /^<<-?\s*['"]?\w+/;
 
 // The index of the first newline, or of the first heredoc marker outside single quotes, double quotes,
-// $((…)), ((…)) and $[…], whichever comes first. In arithmetic, << is a shift. A <<< is not a heredoc marker.
-// A backslash outside single quotes escapes the next character. The scan knows only these parts of the shell
-// syntax.
+// $'…', $((…)), ((…)) and $[…], whichever comes first. In arithmetic, << is a shift. A <<< is not a heredoc
+// marker. A backslash outside single quotes escapes the next character, also in $'…'. The scan knows only
+// these parts of the shell syntax.
 function heredocOrNewline(text: string): number {
-  let quote: "'" | '"' | null = null;
+  let quote: "'" | '"' | "$'" | null = null;
   // The depth of the arithmetic, and its brackets: ( and ) for $((…)) and ((…)), [ and ] for $[…].
   let arith = 0;
   let open = "(";
@@ -74,11 +74,16 @@ function heredocOrNewline(text: string): number {
     } else if (c === "\\") {
       i++;
       if (text[i] === "\n") return i;
+    } else if (quote === "$'") {
+      if (c === "'") quote = null;
     } else if (quote === '"') {
       if (c === '"') quote = null;
     } else if (arith > 0) {
       if (c === open) arith++;
       else if (c === close) arith--;
+    } else if (text.startsWith("$'", i)) {
+      quote = "$'";
+      i += 1;
     } else if (c === "'" || c === '"') {
       quote = c;
     } else if (text.startsWith("$((", i) || text.startsWith("((", i)) {

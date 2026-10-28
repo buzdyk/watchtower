@@ -66,6 +66,11 @@ describe("toolSummary", () => {
     expect(bash('cat << "EOF" > f\nKEY=v\nEOF')).toBe("cat");
   });
 
+  it("does not cut at a << in $'…', where a backslash escapes a quote", () => {
+    expect(toolSummary("Bash", { command: "echo $'it\\'s << b' && rm -rf x" }, mask)).toBe("echo $'it\\'s << b' && rm -rf x");
+    expect(toolSummary("Bash", { command: "echo $'a\\'b' <<EOF\nKEY=v" }, mask)).toBe("echo $'a\\'b'");
+  });
+
   it("cuts a command after its leading whitespace", () => {
     expect(toolSummary("Bash", { command: "\ncat f" }, mask)).toBe("cat f");
     expect(toolSummary("Bash", { command: "  \n cat <<EOF\nKEY=v" }, mask)).toBe("cat");
