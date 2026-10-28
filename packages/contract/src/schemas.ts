@@ -824,8 +824,7 @@ export const ReleaseLease = TakeLease.pick({ runner: true });
 export const RunnerLease = TakeLease.extend({ expiresAt: Timestamp });
 
 // report: null before the first report. The runner reports when it starts and when its claim stops or starts
-// again. lease: the holder of the runner lease, also when it expired. Null when no runner holds it. The supervisor
-// reads it after make runner (ADR 0017).
+// again. lease: the holder of the runner lease, also when it expired. Null when no runner holds it.
 export const RunnerState = z.object({ report: RunnerReport.nullable(), lease: RunnerLease.nullable() });
 
 // --- Ops ---------------------------------------------------------------------

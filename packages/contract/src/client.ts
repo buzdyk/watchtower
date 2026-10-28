@@ -127,7 +127,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
   const id = (value: string) => encodeURIComponent(value);
 
   return {
-    // GET /health answers when the api runs. The supervisor reads it after an ops action (ADR 0017).
+    // GET /health answers when the api runs.
     health: (options?: RequestOptions) => call("GET", "/health", z.object({ ok: z.literal(true) }), undefined, options),
     questions: {
       create: (input: s.CreateQuestion) => call("POST", "/questions", s.Question, input),

@@ -638,7 +638,7 @@ m supervisor >/dev/null
 out=$(m supervisor)
 sup=$(cat "$tmp/supervisor.pid")
 check "supervisor starts, writes its pid and leads a new session" 'alive "$sup" && [[ $out == *"supervisor: $sup, log in $tmp/supervisor.log"* ]] && [ "$(ps -o sid= -p "$sup" | tr -d " ")" = "$sup" ] && [ "$(sups)" -eq 1 ]'
-check "the supervisor gets no state of make and no WATCHTOWER_RUN in its env" '! grep "^stub env " "$tmp/supervisor.log"'
+check "the supervisor gets no state of make in its env" '! grep "^stub env " "$tmp/supervisor.log"'
 out=$(m COMPOSE=true up)
 check "up leaves the supervisor alive, and starts no second one" 'alive "$sup" && [ "$(cat "$tmp/supervisor.pid")" = "$sup" ] && [ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: $sup runs, not restarted"* ]]'
 m COMPOSE=true down >/dev/null

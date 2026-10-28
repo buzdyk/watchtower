@@ -342,12 +342,9 @@ for p in /proc/[0-9]*; do \
 done
 endef
 
-# Stop the supervisor of the pid file and each supervisor process of the checkout. The pid of the pid file
-# counts only when its session has a supervisor process: a pid can go to a new process. SIGTERM goes to the
-# leader of the session of the pid file, as for the runner: pnpm gives it to the supervisor. The top
-# supervisor process of each tree outside that session gets SIGTERM itself: tsx gives it to node, and a
-# second SIGTERM to node stops it before its clean stop. After STOP_TIMEOUT, SIGKILL goes to the session of the
-# pid file and to each supervisor process that is left.
+# Stop the supervisor of the pid file and each supervisor process of the checkout. The pid file counts only
+# when its session has a supervisor process. SIGTERM goes to that session leader and to the top supervisor
+# process of each other tree. After STOP_TIMEOUT, SIGKILL goes to each process that is left.
 define stop_supervisor
 pid=$$(cat $(SUPERVISOR_PID) 2>/dev/null); sid=""; \
 if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null && pgrep -s "$$pid" -f "cli.ts supervise" >/dev/null; then sid=$$pid; fi; \

@@ -21,15 +21,15 @@ When an entry of `node_modules/.bin` at the root of the worktree or in a `packag
 
 ## The stack of a worktree
 
-`make up` in the worktree runs beside the primary stack, with no runner. `make up WORKTREE_RUNNER=1` or `make runner` starts one. That runner uses the api of the worktree, also when the shell has another `WATCHTOWER_API_URL`. Each worktree has its own database: see [stack.md](stack.md).
+`make up` in the worktree runs beside the primary stack, with no runner. `make up WORKTREE_RUNNER=1` or `make runner` starts one. That runner uses the api of the worktree, also when the shell has another `WATCHTOWER_API_URL`. `make up WORKTREE_RUNNER=1` also starts a supervisor when none runs: see [supervisor.md](supervisor.md). Each worktree has its own database: see [stack.md](stack.md).
 
 ## A run of the runner
 
 A run of the runner starts no runner through make. The runner sets `WATCHTOWER_RUN=1` in the env of each run. With it:
 
-- `make up` starts no runner.
+- `make up` starts no runner and no supervisor.
 - `make up` and `make down` do not stop the runner.
-- `make runner` fails.
+- `make runner` and `make supervisor` fail.
 
 This applies in a worktree and in the primary checkout of the runner, where a chat runs. A chat shares the pid file of the live runner: a stop of the runner ends the chat too, and nothing starts the runner again. In a worktree, a run also keeps a runner that a person started there. That runner then talks to the new api of the `make up`.
 
