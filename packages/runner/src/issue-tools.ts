@@ -1,9 +1,8 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import type { Client, Question } from "@watchtower/contract";
+import { samePr, type Client, type Question } from "@watchtower/contract";
 import { z } from "zod";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
-import { samePr } from "./prompts.ts";
 
 // The run of the agent. The runner supplies it. The model never sees it.
 export type RunContext = {

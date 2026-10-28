@@ -125,7 +125,7 @@ export async function scopingWatchWithoutIssue(client: Client, db: Awaited<Retur
   await db
     .insert(schema.runs)
     .values({ id: runId, watchId, issue: null, kind: "scoping", prompt, status: "queued", createdAt: at, updatedAt: at });
-  const watch: Watch = { id: watchId, issue: null, createdAt: at, doneAt: null, prUrl: null, prOpenedAt: null };
+  const watch: Watch = { id: watchId, issue: null, createdAt: at, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null };
   return { watch, run: await client.runs.get(runId) };
 }
 

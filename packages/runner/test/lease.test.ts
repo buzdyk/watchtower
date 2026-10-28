@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiTimeoutError, type Client } from "@watchtower/contract";
+import { ApiTimeoutError, type Client, type InProgressWatch } from "@watchtower/contract";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import { createRunner, serveUntilStop } from "../src/runner.ts";
 import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, result, run, settled, type Script } from "./fakes.ts";
@@ -27,18 +27,19 @@ function runnerOn(
 ) {
   const logs: string[] = [];
   const linear = fakeLinear();
+  const github = fakeGitHub();
   const runner = createRunner({
     client,
     query: fakeQuery(script).query,
     linear,
-    github: fakeGitHub(),
+    github,
     worktrees: fakeWorktrees(),
     pollMs,
     changes,
     lease,
     log: (line) => logs.push(line),
   });
-  return { runner, logs, linear };
+  return { runner, logs, linear, github };
 }
 
 // A stream of GET /events that the test drives. It ends only when its signal aborts.
@@ -118,6 +119,28 @@ describe("the runner lease", () => {
     expect(await servingB).toBe("stopped");
     await b.runner.stop();
     expect(b.logs.at(-1)).toBe("lease: this runner (pid 202) holds the runner lease.");
+  });
+
+  // WT-457: only the runner that holds the lease asks GitHub for the state of a PR and ends the watch of a merge.
+  it("does not check the PRs of the open watches for a merge while another runner holds the lease", async () => {
+    const { fake, client, lease } = fakeClient();
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+    fake.inProgress.list.mockResolvedValue([{ id: "w1", prUrl, prMergedAt: null, mergeDoneAt: null } as InProgressWatch]);
+    const b = runnerOn(client, B);
+    b.github.prState.mockResolvedValue({ state: "MERGED", mergedAt: "2026-10-28T09:00:00.000Z" });
+    lease.holder = { ...A, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    const stop = new AbortController();
+    const serving = b.runner.serve(stop.signal);
+    await vi.waitFor(() => expect(leaseCalls(fake, B)).toBeGreaterThanOrEqual(3));
+    expect(b.github.prState).not.toHaveBeenCalled();
+    expect(fake.watches.merged).not.toHaveBeenCalled();
+
+    // The same watch gets the check once this runner holds the lease.
+    lease.holder = null;
+    await vi.waitFor(() => expect(fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl, mergedAt: "2026-10-28T09:00:00.000Z" }));
+    stop.abort();
+    await serving;
+    await b.runner.stop();
   });
 
   it("takes the lease of a killed runner after it expires", async () => {

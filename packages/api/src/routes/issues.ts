@@ -67,9 +67,23 @@ export function issueRoutes(db: Api) {
             await tx.delete(issues).where(inArray(issues.key, gone));
             await tx.update(issues).set({ parent: issue.key }).where(inArray(issues.parent, gone));
             // The sighting goes with the issue, so a decided issue does not come back with its new key.
-            const sighted = await first(tx.select({ id: sightings.id }).from(sightings).where(eq(sightings.issue, issue.key)).limit(1));
-            const moved = await first(tx.select({ id: sightings.id }).from(sightings).where(inArray(sightings.issue, gone)).limit(1));
-            if (!sighted && moved) await tx.update(sightings).set({ issue: issue.key }).where(eq(sightings.id, moved.id));
+            // The issue keeps one sighting: a decided one before an open one. The open sightings of the
+            // previous keys that do not move go, with their hints.
+            const sighted = await first(
+              tx.select({ id: sightings.id, status: sightings.status }).from(sightings).where(eq(sightings.issue, issue.key)).limit(1),
+            );
+            const goneSightings = await tx
+              .select({ id: sightings.id, status: sightings.status })
+              .from(sightings)
+              .where(inArray(sightings.issue, gone))
+              // The latest decision moves when more than one previous key has a decided sighting.
+              .orderBy(sql`${sightings.decidedAt} desc nulls last`);
+            const moved = goneSightings.find((s) => s.status !== "open") ?? goneSightings[0];
+            if (moved && (!sighted || (sighted.status === "open" && moved.status !== "open"))) {
+              if (sighted) await tx.delete(sightings).where(eq(sightings.id, sighted.id));
+              await tx.update(sightings).set({ issue: issue.key }).where(eq(sightings.id, moved.id));
+            }
+            await tx.delete(sightings).where(and(inArray(sightings.issue, gone), eq(sightings.status, "open")));
             await tx.update(questions).set({ issue: issue.key }).where(inArray(questions.issue, gone));
             // An issue has one watch that is not done at most, so only one such watch moves to the new key.
             await tx.update(watches).set({ issue: issue.key }).where(and(inArray(watches.issue, gone), isNotNull(watches.doneAt)));
@@ -105,15 +119,19 @@ export function issueRoutes(db: Api) {
             syncedAt: at,
           };
           const { key: _key, ...changes } = row;
-          // A moved issue keeps the flag of its previous rows. Any other issue is sightable when
-          // Linear changed it after the first sync.
+          // A moved issue keeps the flag of its previous rows. A new issue is sightable when Linear
+          // changed it after the first sync. A stored issue becomes sightable when a change after the
+          // first sync gives it another status, and never stops being sightable.
           const sightable = goneRows.length ? goneRows.some((r) => r.sightable) : row.updatedAt > firstSyncAt;
           const rows = await tx
             .insert(issues)
             .values({ ...row, sightable })
             .onConflictDoUpdate({
               target: issues.key,
-              set: changes,
+              set: {
+                ...changes,
+                sightable: sql`${issues.sightable} or (excluded.updated_at > ${firstSyncAt}::timestamptz and excluded.status <> ${issues.status})`,
+              },
               setWhere: sql`excluded.updated_at > ${issues.updatedAt}`,
             })
             .returning();
