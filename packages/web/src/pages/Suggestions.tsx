@@ -78,17 +78,11 @@ type CardProps = {
   onLink: ((issue: string) => Promise<void>) | null;
 };
 
-// A watch of the issue that is not done gets a link or a line, not a button. onStarted makes a started
-// watch such a watch at once, on each card of the issue, so a second click starts nothing. An issue that
-// the store does not have, or whose status does not wait for work, gets no start button. With Link this
-// watch, the user confirms the issue that the agent suggests: the issue links to the watch of the chat.
-// A closed issue gets no Link this watch. The link of a started watch gets the focus. After a failure, the
-// button of the failed action gets the focus back when it is enabled again, but only when no other element
-// has the focus. A 409 on Start dev (or a start of scoping) or on Link this watch means that another watch of
-// the issue is not done. When a load finds that watch after the 409, its link gets the focus, but only when no
-// other element has the focus. A watch that the card showed when the 409 came does not move the focus. The next
-// start or link, or the watch, clears the wait. A load of the facts without a watch of the issue also clears it:
-// that watch is done, so a much later watch of the issue does not take the focus.
+// A watch of the issue that is not done gets a link or a line, not a button. onStarted shows a started watch on each
+// card of the issue at once, so a second click starts nothing. Link this watch links the issue to the watch of the chat.
+// A 409 on Start dev (or a start of scoping) or on Link this watch means that another watch of the issue is not done.
+// The next load that finds that watch gives its link the focus, but only when no other element has the focus. A watch
+// that the card showed at the 409, the next start or link, or a load without a watch of the issue ends the wait.
 function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onStarted, onLink }: CardProps) {
   const client = useClient();
   const link = useRef<HTMLAnchorElement>(null);
@@ -103,8 +97,11 @@ function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onS
   const [focusLinkAfter409, setFocusLinkAfter409] = useState(false);
   // The watch of the last render. The watch in the closure of onStart is the watch of the click.
   const watchNow = useRef(watch);
+  // An issue that is not in the store, or whose status does not wait for work, gets no start button.
   const start = issue && !watch ? START[issue.status] : undefined;
+  // A closed issue gets no Link this watch.
   const linkable = onLink && issue && !isClosed(issue) && !watch ? onLink : null;
+  // The link of a started watch gets the focus.
   useEffect(() => {
     if (!focusLink || !watch) return;
     link.current?.focus();
@@ -125,7 +122,8 @@ function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onS
     if (!active || active === document.body) link.current?.focus();
     setFocusLinkAfter409(false);
   }, [focusLinkAfter409, watch]);
-  // Without its button, for example under a watch of the issue, the focus does not move.
+  // After a failure, the button of the failed action gets the focus back when it is enabled again, but only when no
+  // other element has the focus. Without its button, for example under a watch of the issue, the focus does not move.
   useEffect(() => {
     if (!refocus || sending || linking) return;
     const target = (refocus === "start" ? startButton : linkButton).current;
