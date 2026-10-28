@@ -59,6 +59,9 @@ export function runnerRoutes(db: Db) {
       // expiry, or when the caller holds it. Else the update changes no row, and the API answers 409 with the holder. Two
       // takes at the same time on one row: Postgres runs the second upsert after the first, and the
       // condition of the second sees the lease of the first.
+      // Each take writes the runner_report row, so the trigger notifies runner_report at each renew (each
+      // LEASE_RENEW_MS of the runner). Each web client then reads GET /runner again, and that read is small.
+      // A runner that waits for the lease wakes on the same notify, so it takes a released lease at once.
       .put("/lease", async (c) => {
         const { runner, pid } = await readBody(c, TakeLease);
         // The holder can release the lease between the upsert and the read of the holder, or the lease can
