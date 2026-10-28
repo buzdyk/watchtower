@@ -21,7 +21,8 @@ and `Grep`, the `watchtower` tools and the Linear read proxy. It loads no user o
 issues also read `worktrees.root`.
 
 The runner gives a run none of its tokens (`SECRETS` in `session-env.ts`). The devcontainer
-has a `gh` login and the OAuth login of the Linear MCP server.
+has a `gh` login. It has no OAuth login for Linear: the `linear` server of `.mcp.json` sends
+`LINEAR_TOKEN` of `.devcontainer/.env` in a header.
 
 Before this ADR, `GLOSSARY.md` used "Chat" for the messages of a watch, the first tab of the
 watch page.
@@ -47,9 +48,10 @@ of `.mcp.json`, which include Linear. It has the default Claude Code tools and t
 tools. It has no `Agent` tool, so a chat has no subagents.
 [ADR 0009](0009-runner-handoff-runs.md) stays as it is.
 
-The run of a chat has no push gate. The runner still gives it no token, and `SECRETS` stays as
-it is. The run uses the logins of the devcontainer: `gh` for GitHub, and the OAuth login for the
-Linear MCP server.
+The run of a chat has no push gate. The runner gives it `LINEAR_TOKEN`, the token that the runner
+reads from `.devcontainer/.env`. The `linear` server of `.mcp.json` sends it in a header. The run
+uses the `gh` login of the devcontainer for GitHub. `LINEAR_TOKEN` stays in `SECRETS`, so the
+runner masks its value in the text that the agent writes out.
 
 A chat commits on `main` and pushes `main` to `origin`, when the person asks. ADR 0007 keeps
 this rule for sessions under `AGENTS.md` that a user starts, and the person leads a chat. The
@@ -66,8 +68,8 @@ a permission prompt. The deny rules of the settings and the hooks of the setting
 
 Rejected:
 
-- Give the run of a chat `GH_TOKEN` and `LINEAR_TOKEN`. The runner keeps its tokens for its own
-  tools (ADR 0007).
+- Keep `LINEAR_TOKEN` from the run of a chat, and use the OAuth login of the Linear MCP server.
+  The devcontainer has no OAuth login for Linear.
 - A chat next to the watch without an issue, as a separate thing. The two would have the same
   messages and extractions.
 - Ask the person in the web app for each permission prompt. Each tool call would wait for the
@@ -76,10 +78,13 @@ Rejected:
 
 ## Consequences
 
-- A chat writes to the user's GitHub and Linear accounts with the logins of the devcontainer.
-  When a login is missing, the chat has no access of that kind.
-- `.mcp.json` sends `LINEAR_TOKEN` in a header. A chat does not get it, so its Linear server
-  depends on the OAuth login.
+- A chat writes to the user's GitHub account with the `gh` login of the devcontainer. When the
+  login is missing, the chat has no access to GitHub.
+- A chat writes to Linear with `LINEAR_TOKEN`, the Linear API key of the runner. When the token
+  is missing, the chat has no access to Linear. The token reaches each `Bash` command of a chat,
+  so a chat can do in Linear all that the token allows.
+- When the `linear` server of a chat fails, the runner posts a note. A new `LINEAR_TOKEN` in
+  `.devcontainer/.env` applies after a rebuild of the container.
 - A scoping run of an issue can read changes of a chat that are not committed or not pushed.
 - A person who leaves a chat open blocks the next chat. Uncommitted changes of a chat that is
   done stay in the checkout for the next chat.

@@ -13,7 +13,7 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
-  const { prompt, setPrompt, sending, setSending, error, setError } = useStartDraft();
+  const { prompt, setPrompt, sending, setSending, error, setError, chatConflict, setChatConflict } = useStartDraft();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -103,10 +103,16 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
               onSendingChange={setSending}
               error={error}
               onErrorChange={setError}
+              chatConflict={chatConflict}
+              onChatConflictChange={setChatConflict}
               onStarted={(s) => {
                 setOpen(false);
                 onNavigate?.();
                 navigate(`/watches/${encodeURIComponent(s.watch.id)}`);
+              }}
+              onLinkClick={() => {
+                setOpen(false);
+                onNavigate?.();
               }}
             />
           </div>

@@ -10,12 +10,14 @@ import { formatDate } from "../time.ts";
 import { useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { RunHeartbeat } from "./RunCard.tsx";
+import { isChatWatch } from "./StartWatchForm.tsx";
 
 type WatchRow = { kind: "watch"; watch: DoneWatch };
 
 
 // The sections of the watches that are not done. A watch with an issue is in the section of the kind
-// of its newest run. A merge run works on the PR, so it is a handoff. A watch without an issue is a chat.
+// of its newest run. A merge run works on the PR, so it is a handoff. A chat, with or without an issue,
+// and a watch without an issue are in Chats.
 export const STAGES = {
   scoping: { title: "Scoping", empty: "No watches in scoping." },
   dev: { title: "Dev", empty: "No watches in dev." },
@@ -27,7 +29,7 @@ export type Stage = keyof typeof STAGES;
 
 // A run from before the kind was stored is an implementation run when it has a branch, as in the runner.
 function stageOf(watch: InProgressWatch): Stage {
-  if (!watch.issue) return "chats";
+  if (!watch.issue || isChatWatch(watch)) return "chats";
   const run = watch.latestRun;
   const kind = run?.kind ?? (run?.branch ? "implementation" : "scoping");
   if (kind === "implementation") return "dev";
