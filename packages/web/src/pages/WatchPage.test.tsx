@@ -2094,22 +2094,25 @@ describe("watch asks", () => {
   }
 
   it("counts the open asks of the watch, and the count goes up when the agent records one", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
     let list = [ask({ id: "k1" }), ask({ id: "k2", status: "done", closedAt: "2026-10-20T11:00:00.000Z" })];
     const client = asks(async () => list);
     expect(await screen.findByRole("tab", { name: /^Asks\s*1\s*open$/ })).toBeInTheDocument();
     expect(client.watches.asks).toHaveBeenCalledWith("w1");
     list = [...list, ask({ id: "k3", title: "Set LINEAR_TOKEN" })];
-    await reload();
-    expect(tab(/^Asks/)).toHaveAccessibleName(/^Asks\s*2\s*open$/);
+    await act(async () => changes.change("asks"));
+    expect(await screen.findByRole("tab", { name: /^Asks\s*2\s*open$/ })).toBeInTheDocument();
   });
 
   it("shows no count when the watch has no open asks, and marks the tab when the asks could not load", async () => {
     asks(() => Promise.reject(new Error("the API is down")));
     expect(await screen.findByRole("tab", { name: /^Asks\s*could not load$/ })).toBeInTheDocument();
     cleanup();
+    const user = userEvent.setup();
     asks(async () => [ask({ status: "dismissed", closedAt: "2026-10-20T11:00:00.000Z" })]);
-    await waitFor(() => expect(screen.getAllByRole("tab").map((t) => t.textContent)).toContain("Asks"));
+    await user.click(await screen.findByRole("tab", { name: /^Asks/ }));
+    // The list shows the dismissed ask, so the load is done before the check of the name.
+    expect(await panel().findByRole("article", { name: "Merge PR #12" })).toBeInTheDocument();
+    expect(tab(/^Asks/)).toHaveAccessibleName("Asks");
   });
 
   it("lists the asks oldest first: an open one has Done and Dismiss, a closed one shows its status", async () => {
