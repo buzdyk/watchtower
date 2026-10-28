@@ -134,6 +134,77 @@ describe("merge prompts", () => {
     expect(prompt).toContain("call push_branch");
   });
 
+  it("stop the stack of the worktree with make down before the merge", () => {
+    const prompt = mergePrompt(42, "main");
+    const down = prompt.indexOf("1. Run `make down` in the worktree.");
+    const merge = prompt.indexOf("2. Run `git merge origin/main`.");
+    expect(down).toBeGreaterThan(-1);
+    expect(merge).toBeGreaterThan(down);
+  });
+
+  it("make no claim about what make down does in another repo", () => {
+    expect(mergePrompt(42, "main")).not.toContain("It does nothing when the stack is not up.");
+  });
+
+  it("check that the tree is clean before the merge", () => {
+    const prompt = mergePrompt(42, "main");
+    const clean = prompt.indexOf(
+      "Check that `git status` shows no changes and no untracked files. When it shows some, call ask_question.",
+    );
+    expect(clean).toBeGreaterThan(-1);
+    expect(clean).toBeLessThan(prompt.indexOf("2. Run `git merge origin/main`."));
+  });
+
+  it("reset the tree when a failed merge left no merge to abort", () => {
+    const prompt = mergePrompt(42, "main");
+    const reset = prompt.indexOf("When git says that there is no merge to abort, run `git reset --hard HEAD`.");
+    expect(reset).toBeGreaterThan(prompt.indexOf("run `git merge --abort`."));
+    expect(reset).toBeLessThan(prompt.indexOf("3. Resolve each conflict."));
+    expect(prompt).toContain("The tree was clean before the merge, so this removes only the changes of the failed try.");
+  });
+
+  it("remove the untracked files that a failed merge left, after the abort or the reset", () => {
+    const prompt = mergePrompt(42, "main");
+    const clean = prompt.indexOf(
+      "After the abort or the reset, run `git clean -fd`: a failed merge can leave new files of the base as untracked files.",
+    );
+    expect(clean).toBeGreaterThan(prompt.indexOf("run `git reset --hard HEAD`."));
+    expect(clean).toBeLessThan(prompt.indexOf("then try again."));
+  });
+
+  it("remove the old files that a merge with an unlink warning left", () => {
+    const prompt = mergePrompt(42, "main");
+    const warn = prompt.indexOf(
+      "When the merge succeeds but warns `unable to unlink`, the old files stay as untracked files. Run `git clean -fd`, then check that `git status` shows no untracked files. When it shows some, call ask_question.",
+    );
+    expect(warn).toBeGreaterThan(prompt.indexOf("2. Run `git merge origin/main`."));
+    expect(warn).toBeLessThan(prompt.indexOf("3. Resolve each conflict."));
+  });
+
+  it("skip make down in a target repo that has no make down", () => {
+    const prompt = mergePrompt(42, "main");
+    const skip = prompt.indexOf("When the repo has no `make down`, skip it.");
+    expect(skip).toBeGreaterThan(prompt.indexOf("1. Run `make down` in the worktree."));
+    expect(skip).toBeLessThan(prompt.indexOf("2. Run `git merge origin/main`."));
+  });
+
+  it("tell the user what make down stopped, the runner of the worktree included", () => {
+    const prompt = mergePrompt(42, "main");
+    const reply = prompt.slice(prompt.indexOf("7. Reply with"));
+    expect(reply).toContain(
+      "Say what `make down` stopped: the stack of the worktree, and the runner of the worktree when one ran. Or say that the repo has no `make down`.",
+    );
+  });
+
+  it("abort a merge that fails with an error that is not a conflict, then try again once", () => {
+    const prompt = mergePrompt(42, "main");
+    expect(prompt).toContain("When the merge fails with an error that is not a conflict, run `git merge --abort`.");
+    expect(prompt).toContain("Check that `git status` shows no changes from the failed try, then try again.");
+    expect(prompt).toContain("When the error comes back, call ask_question.");
+    expect(prompt.indexOf("git merge --abort")).toBeGreaterThan(prompt.indexOf("2. Run `git merge origin/main`."));
+    expect(prompt.indexOf("git merge --abort")).toBeLessThan(prompt.indexOf("3. Resolve each conflict."));
+  });
+
   it("add the merge lines, not the handoff lines, to a merge run", () => {
     const append = systemAppend(true, true, { pr: 42, merge: true });
     expect(append).toContain("This is a merge run on PR #42.");
