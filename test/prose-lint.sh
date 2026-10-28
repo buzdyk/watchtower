@@ -54,6 +54,14 @@ EOF
 check "a .ts file: strings, template literals, regex literals and identifiers give no hit" \
   '[ -z "$(lint "$tmp/src/code.ts")" ] && scripts/prose-lint "$tmp/src/code.ts" >/dev/null'
 
+cat >"$tmp/src/regex.ts" <<'EOF'
+const re = /https?:\/\//; guard();
+const q = /'/; // the guard
+const half = a / b; // the seam
+EOF
+check "a .ts file: a regex literal gives no text, and a division is no regex literal" \
+  '[ "$(lint "$tmp/src/regex.ts")" = "$(printf "2: guard\n3: seam")" ]'
+
 cat >"$tmp/src/tags.tsx" <<'EOF'
 <p>Hi</p> // previously the api
 <b>x</b> {/* used to y */}
@@ -66,9 +74,12 @@ cat >"$tmp/src/key.ts" <<'EOF'
 f(); // NS-9 has no sighting.
 // The decision comes from WT-444.
 // sha-256 of the body, in lower case: no key.
+/**
+ * WT-12: the run
+ */
 EOF
 check "a .ts file: an issue key at the start of a comment is a hit, elsewhere not" \
-  '[ "$(lint "$tmp/src/key.ts")" = "$(printf "1: issue-key\n2: issue-key")" ]'
+  '[ "$(lint "$tmp/src/key.ts")" = "$(printf "1: issue-key\n2: issue-key\n6: issue-key")" ]'
 
 printf 'WT-19 (review answers), WT-20 (Agent SDK tools).\n' >"$tmp/src/refs.md"
 check "a .md file: an issue key at the start of a line is no hit" '[ -z "$(lint "$tmp/src/refs.md")" ]'
@@ -107,6 +118,11 @@ check "a .sh file: hits on the # comments only" '[ "$(lint "$tmp/src/run.sh")" =
 
 printf 'X := a guard\n# the seam of the build\nall:\n\techo "#guard" $$# # no longer\n' >"$tmp/src/Makefile"
 check "a Makefile: hits on the # comments only" '[ "$(lint "$tmp/src/Makefile")" = "$(printf "2: seam\n4: history")" ]'
+mkdir -p "$tmp/mk"
+printf "X := it's here\n# the guard\nall:\n\tcat <<EOF\n# the seam\n" >"$tmp/mk/Makefile"
+check "a Makefile: a quote closes at the end of the line, and << starts no here-document" \
+  '[ "$(lint "$tmp/mk/Makefile")" = "$(printf "2: guard\n5: seam")" ]'
+
 printf "cat <<<'stop: x'\n# previously x\n" >"$tmp/src/hs-quoted.sh"
 check "a .sh file: a quoted here-string starts no here-document" '[ "$(lint "$tmp/src/hs-quoted.sh")" = "2: history" ]'
 printf 'cat <<<word\n# previously x\n' >"$tmp/src/hs-word.sh"
@@ -165,6 +181,15 @@ check "--github: no file is no hit" 'scripts/prose-lint --github'
 for i in $(seq 12); do echo "a guard"; done >"$tmp/src/many.md"
 check "--github: a notice gives the number of all hits" \
   '[ "$(scripts/prose-lint --github "$tmp/src/many.md" | tail -n 1)" = "::notice::prose-lint: 12 hits" ]'
+
+# A copy of the script with a rule that has no hint, so the message is the fragment.
+mkdir -p "$tmp/esc/scripts/prose-lint.d"
+cp scripts/prose-lint "$tmp/esc/scripts/"
+cp scripts/prose-lint.d/*.awk "$tmp/esc/scripts/prose-lint.d/"
+printf 'pct 100%% guard\n' >"$tmp/esc/scripts/prose-lint.d/patterns"
+printf '100%% guard\n' >"$tmp/esc/a,b:c.md"
+check "--github: \",\" and \":\" in the file and \"%\" in the message are escaped" \
+  '"$tmp/esc/scripts/prose-lint" --github "$tmp/esc/a,b:c.md" | head -n 1 | grep -qF "file=$tmp/esc/a%2Cb%3Ac.md,line=1::pct: \"100%25 guard\""'
 
 # A copy of the script without comments-ts.awk: the comments of a .ts file cannot be extracted.
 mkdir -p "$tmp/broken/scripts/prose-lint.d"
