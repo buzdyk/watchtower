@@ -1,6 +1,7 @@
 #!/bin/bash
-# Checks make worktree and scripts/worktree in temp repos: a bare origin and a clone of it.
-# The clone has the Makefile and the script of this checkout. pnpm install is skipped.
+# Checks make worktree, scripts/worktree, make install and scripts/install-deps in temp repos: a bare origin and a clone of it.
+# The clone has the Makefile and the script of this checkout. WORKTREE_SKIP_INSTALL=1 skips
+# pnpm install. The checks of an install use a fake pnpm on PATH.
 set -u
 cd "$(dirname "$0")/.."
 src=$(pwd)
@@ -27,7 +28,7 @@ git clone -q "$tmp/origin.git" "$tmp/repo" 2>/dev/null
 repo="$tmp/repo"
 mkdir -p "$repo/scripts"
 cp Makefile "$repo/"
-cp scripts/worktree "$repo/scripts/"
+cp scripts/worktree scripts/install-deps "$repo/scripts/"
 printf '.env\n.worktrees/\n.data/\n' >"$repo/.gitignore"
 git -C "$repo" add -A
 git -C "$repo" commit -qm base
@@ -508,6 +509,232 @@ check "a fetch that hangs: a warning and the worktree, in less than 15 s" \
 out=$(cd "$repo" && NAME=quoted BRANCH='q"b`x' make --no-print-directory worktree 2>&1); rc=$?
 check "a quote and a backtick in BRANCH: exit 0, the branch has that name" \
   '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/quoted" branch --show-current)" = "q\"b\`x" ]'
+
+# The install lock: one pnpm install at a time. A fake pnpm: store path prints a store in a
+# temp dir (or fails with PNPM_STUB_STORE_FAIL=1, or prints a relative path with
+# PNPM_STUB_STORE_REL=1), install logs its start and end and waits for
+# the gate file (10 s at most).
+mkdir -p "$tmp/pnpmbin" "$tmp/pnpm-store/v11"
+cat >"$tmp/pnpmbin/pnpm" <<STUB
+#!/bin/sh
+case "\$1" in
+  store)
+    [ -n "\${PNPM_STUB_STORE_FAIL:-}" ] && exit 1
+    if [ -n "\${PNPM_STUB_STORE_REL:-}" ]; then echo pnpm-store/v11; else echo "$tmp/pnpm-store/v11"; fi ;;
+  install)
+    echo "start \$(basename "\$PWD")" >>"$tmp/install-log"
+    i=0; while [ ! -e "$tmp/install-gate" ] && [ \$i -lt 100 ]; do sleep 0.1; i=\$((i + 1)); done
+    sleep 0.2
+    echo "end \$(basename "\$PWD")" >>"$tmp/install-log" ;;
+esac
+STUB
+chmod +x "$tmp/pnpmbin/pnpm"
+pm() { PATH="$tmp/pnpmbin:$PATH" WORKTREE_SKIP_INSTALL= mw "$@"; }
+# wait_for <file> <text>: at most 10 s.
+wait_for() { local i=0; until grep -qF "$2" "$1" 2>/dev/null || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done; }
+# The failed installs above have no store path: they left a lock in the common git dir.
+rm -f "$repo/.git/worktree-install.lock"
+: >"$tmp/install-log"
+pm NAME=lock1 >"$tmp/lock1.out" 2>&1 & p1=$!
+wait_for "$tmp/install-log" "start lock1"
+pm NAME=lock2 >"$tmp/lock2.out" 2>&1 & p2=$!
+wait_for "$tmp/lock2.out" "waiting for another pnpm install"
+touch "$tmp/install-gate"
+wait $p1; rc1=$?
+wait $p2; rc2=$?
+check "two installs at the same time: both exit 0" \
+  '[ $rc1 -eq 0 ] && [ $rc2 -eq 0 ] && [ -d "$repo/.worktrees/lock1" ] && [ -d "$repo/.worktrees/lock2" ]'
+check "two installs at the same time: they do not overlap" \
+  '[ "$(cat "$tmp/install-log" | tr "\n" " ")" = "start lock1 end lock1 start lock2 end lock2 " ]'
+check "two installs at the same time: the second logs one wait line with the lock next to the store" \
+  '[ "$(grep -c "waiting for another pnpm install" "$tmp/lock2.out")" -eq 1 ] && grep -qF "(lock $tmp/pnpm-store/worktree-install.lock)" "$tmp/lock2.out" && ! grep -q waiting "$tmp/lock1.out"'
+check "the lock file is next to the pnpm store, not in the common git dir" \
+  '[ -f "$tmp/pnpm-store/worktree-install.lock" ] && [ ! -e "$repo/.git/worktree-install.lock" ]'
+# pnpm store path fails: the lock is in the common git dir, and the install runs.
+: >"$tmp/install-log"
+out=$(PNPM_STUB_STORE_FAIL=1 pm NAME=lock-nostore 2>&1); rc=$?
+check "pnpm store path fails: exit 0, the install runs, the lock is in the common git dir" \
+  '[ $rc -eq 0 ] && grep -q "end lock-nostore" "$tmp/install-log" && [ -f "$repo/.git/worktree-install.lock" ]'
+# The dir of the store is not writable: the lock is in the common git dir too.
+rm -f "$repo/.git/worktree-install.lock" "$tmp/pnpm-store/worktree-install.lock"
+chmod a-w "$tmp/pnpm-store"
+out=$(pm NAME=lock-ro 2>&1); rc=$?
+chmod u+w "$tmp/pnpm-store"
+check "the dir of the store is not writable: exit 0, the lock is in the common git dir" \
+  '[ $rc -eq 0 ] && grep -q "end lock-ro" "$tmp/install-log" && [ -f "$repo/.git/worktree-install.lock" ] && [ ! -e "$tmp/pnpm-store/worktree-install.lock" ]'
+# A failed install: the next install does not wait.
+mkdir -p "$tmp/failbin"
+printf '#!/bin/sh\n[ "$1" = store ] && echo "%s/pnpm-store/v11" && exit 0\nexit 1\n' "$tmp" >"$tmp/failbin/pnpm"
+chmod +x "$tmp/failbin/pnpm"
+out=$(PATH="$tmp/failbin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=lock-fail 2>&1); rc=$?
+check "a failed install: exit 1, the line of scripts/worktree names the worktree" \
+  '[ $rc -ne 0 ] && grep -qxF "scripts/worktree: pnpm install --frozen-lockfile failed in .worktrees/lock-fail." <<<"$out"'
+out=$(pm NAME=lock-after-fail 2>&1); rc=$?
+check "a failed install: the next install does not wait" '[ $rc -eq 0 ] && [[ $out != *"waiting for another pnpm install"* ]]'
+# pnpm does not get the lock fd. A fake pnpm install starts a sleep that stays after pnpm exits,
+# writes the fds of the sleep to a file, and exits 0. The sleep must not hold the lock.
+mkdir -p "$tmp/straybin"
+cat >"$tmp/straybin/pnpm" <<STUB
+#!/bin/sh
+case "\$1" in
+  store) echo "$tmp/pnpm-store/v11" ;;
+  install)
+    sleep 5 >/dev/null 2>&1 </dev/null &
+    echo \$! >"$tmp/stray.pid"
+    ls -l /proc/\$!/fd >"$tmp/stray.fds" 2>&1 ;;
+esac
+STUB
+chmod +x "$tmp/straybin/pnpm"
+out=$(PATH="$tmp/straybin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=lock-stray 2>&1); rc=$?
+stray=$(cat "$tmp/stray.pid" 2>/dev/null)
+check "a process that pnpm leaves running: exit 0, the process does not have the lock fd" \
+  '[ $rc -eq 0 ] && grep -q -- " -> " "$tmp/stray.fds" && ! grep -q worktree-install.lock "$tmp/stray.fds"'
+out=$(pm NAME=lock-after-stray 2>&1); rc=$?
+check "a process that pnpm leaves running: the next install does not wait" \
+  '[ $rc -eq 0 ] && [[ $out != *"waiting for another pnpm install"* ]]'
+[ -n "$stray" ] && kill "$stray" 2>/dev/null
+
+# scripts/install-deps and make install, on their own.
+deps() { (cd "$1" && PATH="$tmp/pnpmbin:$PATH" "$repo/scripts/install-deps" "${@:2}"); }
+rm -f "$repo/.git/worktree-install.lock" "$tmp/install-gate"
+: >"$tmp/install-log"
+out=$(touch "$tmp/install-gate"; cd "$repo/.worktrees/lock1" && PATH="$tmp/pnpmbin:$PATH" make --no-print-directory install 2>&1); rc=$?
+check "make install: exit 0, pnpm install in the checkout of the Makefile, no wait" \
+  '[ $rc -eq 0 ] && [ "$(cat "$tmp/install-log" | tr "\n" " ")" = "start lock1 end lock1 " ] && [[ $out != *waiting* ]]'
+: >"$tmp/install-log"
+out=$(deps "$repo/.worktrees/lock1/scripts" 2>&1); rc=$?
+check "install-deps with no DIR: the top level of the current checkout" \
+  '[ $rc -eq 0 ] && [ "$(cat "$tmp/install-log" | tr "\n" " ")" = "start lock1 end lock1 " ]'
+# install-deps in a worktree and make worktree at the same time, in each order.
+rm -f "$tmp/install-gate"
+: >"$tmp/install-log"
+deps "$repo/.worktrees/lock1" >"$tmp/id1.out" 2>&1 & p1=$!
+wait_for "$tmp/install-log" "start lock1"
+pm NAME=lock3 >"$tmp/lock3.out" 2>&1 & p2=$!
+wait_for "$tmp/lock3.out" "waiting for another pnpm install"
+touch "$tmp/install-gate"
+wait $p1; rc1=$?
+wait $p2; rc2=$?
+check "install-deps, then make worktree: both exit 0, no overlap, make worktree logs one wait line" \
+  '[ $rc1 -eq 0 ] && [ $rc2 -eq 0 ] && [ "$(cat "$tmp/install-log" | tr "\n" " ")" = "start lock1 end lock1 start lock3 end lock3 " ] && [ "$(grep -c "waiting for another pnpm install" "$tmp/lock3.out")" -eq 1 ] && ! grep -q waiting "$tmp/id1.out"'
+rm -f "$tmp/install-gate"
+: >"$tmp/install-log"
+pm NAME=lock4 >"$tmp/lock4.out" 2>&1 & p1=$!
+wait_for "$tmp/install-log" "start lock4"
+deps "$repo/.worktrees/lock1" >"$tmp/id2.out" 2>&1 & p2=$!
+wait_for "$tmp/id2.out" "waiting for another pnpm install"
+touch "$tmp/install-gate"
+wait $p1; rc1=$?
+wait $p2; rc2=$?
+check "make worktree, then install-deps: both exit 0, no overlap, install-deps logs one wait line with the lock" \
+  '[ $rc1 -eq 0 ] && [ $rc2 -eq 0 ] && [ "$(cat "$tmp/install-log" | tr "\n" " ")" = "start lock4 end lock4 start lock1 end lock1 " ] && [ "$(grep -c "^==> pnpm install: waiting for another pnpm install to finish (lock $tmp/pnpm-store/worktree-install.lock)$" "$tmp/id2.out")" -eq 1 ] && ! grep -q waiting "$tmp/lock4.out"'
+# The fallback lock.
+rm -f "$repo/.git/worktree-install.lock"
+: >"$tmp/install-log"
+out=$(PNPM_STUB_STORE_FAIL=1 deps "$repo/.worktrees/lock1" 2>&1); rc=$?
+check "install-deps, pnpm store path fails: exit 0, the lock is in the common git dir" \
+  '[ $rc -eq 0 ] && grep -q "end lock1" "$tmp/install-log" && [ -f "$repo/.git/worktree-install.lock" ]'
+rm -f "$repo/.git/worktree-install.lock" "$tmp/pnpm-store/worktree-install.lock"
+chmod a-w "$tmp/pnpm-store"
+out=$(deps "$repo/.worktrees/lock1" 2>&1); rc=$?
+chmod u+w "$tmp/pnpm-store"
+check "install-deps, the dir of the store is not writable: exit 0, the lock is in the common git dir" \
+  '[ $rc -eq 0 ] && [ -f "$repo/.git/worktree-install.lock" ] && [ ! -e "$tmp/pnpm-store/worktree-install.lock" ]'
+rm -f "$repo/.git/worktree-install.lock"
+: >"$tmp/install-log"
+out=$(PNPM_STUB_STORE_REL=1 deps "$repo/.worktrees/lock1" 2>&1); rc=$?
+check "install-deps, pnpm store path gives a relative path: exit 0, the lock is in the common git dir" \
+  '[ $rc -eq 0 ] && grep -q "end lock1" "$tmp/install-log" && [ -f "$repo/.git/worktree-install.lock" ] && [ ! -e "$repo/.worktrees/lock1/worktree-install.lock" ] && [ ! -e "$repo/.worktrees/lock1/pnpm-store" ]'
+# The dir of the store is writable but not readable. chmod has no effect for root, so root
+# skips the check.
+rm -f "$repo/.git/worktree-install.lock" "$tmp/pnpm-store/worktree-install.lock"
+chmod a-r "$tmp/pnpm-store"
+out=$(deps "$repo/.worktrees/lock1" 2>&1); rc=$?
+chmod u+r "$tmp/pnpm-store"
+if [ "$(id -u)" -eq 0 ]; then
+  echo "skip install-deps, the dir of the store is not readable: root ignores chmod"
+else
+  check "install-deps, the dir of the store is not readable: exit 0, the lock is in the common git dir" \
+    '[ $rc -eq 0 ] && [ -f "$repo/.git/worktree-install.lock" ] && [ ! -e "$tmp/pnpm-store/worktree-install.lock" ]'
+fi
+# The fallback lock is not writable: exit 1, no install. chmod has no effect for root, so root
+# skips the check.
+chmod a-w "$tmp/pnpm-store" "$repo/.git/worktree-install.lock"
+: >"$tmp/install-log"
+out=$(deps "$repo/.worktrees/lock1" 2>&1); rc=$?
+chmod u+w "$tmp/pnpm-store" "$repo/.git/worktree-install.lock"
+if [ "$(id -u)" -eq 0 ]; then
+  echo "skip install-deps, the fallback lock is not writable: root ignores chmod"
+else
+  check "install-deps, the fallback lock is not writable: exit 1, a message, no install" \
+    '[ $rc -ne 0 ] && grep -qxF "scripts/install-deps: cannot write the install lock $repo/.git/worktree-install.lock." <<<"$out" && [ ! -s "$tmp/install-log" ]'
+fi
+# A failed install: exit 1 with the message, and the lock is free.
+out=$(cd "$repo/.worktrees/lock1" && PATH="$tmp/failbin:$PATH" "$repo/scripts/install-deps" 2>&1); rc=$?
+check "install-deps, a failed install: exit 1, the message names the dir" \
+  '[ $rc -ne 0 ] && grep -qxF "scripts/install-deps: pnpm install --frozen-lockfile failed in $repo/.worktrees/lock1." <<<"$out"'
+out=$(deps "$repo/.worktrees/lock1" 2>&1); rc=$?
+check "install-deps, a failed install: the next install does not wait" \
+  '[ $rc -eq 0 ] && [[ $out != *waiting* ]]'
+# A process that pnpm leaves running does not hold the lock fd.
+rm -f "$tmp/stray.fds"
+out=$(cd "$repo/.worktrees/lock1" && PATH="$tmp/straybin:$PATH" "$repo/scripts/install-deps" 2>&1); rc=$?
+stray=$(cat "$tmp/stray.pid" 2>/dev/null)
+check "install-deps, a process that pnpm leaves running: exit 0, the process does not have the lock fd" \
+  '[ $rc -eq 0 ] && grep -q -- " -> " "$tmp/stray.fds" && ! grep -q worktree-install.lock "$tmp/stray.fds"'
+out=$(deps "$repo/.worktrees/lock1" 2>&1); rc=$?
+check "install-deps, a process that pnpm leaves running: the next install does not wait" \
+  '[ $rc -eq 0 ] && [[ $out != *waiting* ]]'
+[ -n "$stray" ] && kill "$stray" 2>/dev/null
+
+# The bin check. A fake pnpm install writes a bin in node_modules/.bin at the root and in
+# packages/web, with the mode of PNPM_STUB_BIN_MODE (default 755).
+mkdir -p "$tmp/binbin"
+cat >"$tmp/binbin/pnpm" <<STUB
+#!/bin/sh
+case "\$1" in
+  store) echo "$tmp/pnpm-store/v11" ;;
+  install)
+    for d in node_modules/.bin packages/web/node_modules/.bin; do
+      mkdir -p "\$d" && printf '#!/bin/sh\n' >"\$d/vitest" && chmod "\${PNPM_STUB_BIN_MODE:-755}" "\$d/vitest"
+    done
+    printf '#!/bin/sh\n' >node_modules/.bin/tsc && chmod 755 node_modules/.bin/tsc ;;
+esac
+STUB
+chmod +x "$tmp/binbin/pnpm"
+bm() { PATH="$tmp/binbin:$PATH" WORKTREE_SKIP_INSTALL= mw "$@"; }
+out=$(bm NAME=bins-ok 2>&1); rc=$?
+check "a new worktree, all bins executable: exit 0, the output ends with WORKTREE=<path>" \
+  '[ $rc -eq 0 ] && [ -x "$repo/.worktrees/bins-ok/node_modules/.bin/vitest" ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/bins-ok" ]'
+out=$(PNPM_STUB_BIN_MODE=644 bm NAME=bins-bad 2>&1); rc=$?
+check "a new worktree, bins not executable: exit 1, each bad bin and the fix, no WORKTREE=" \
+  '[ $rc -ne 0 ] && [[ $out == *"not executable"* ]] && [[ $out == *".worktrees/bins-bad/node_modules/.bin/vitest"* ]] && [[ $out == *"$repo/.worktrees/bins-bad/packages/web/node_modules/.bin/vitest"* ]] && [[ $out != *"node_modules/.bin/tsc"* ]] && [[ $out == *"pnpm install --frozen-lockfile again"* ]] && [[ $out != *WORKTREE=* ]]'
+check "a new worktree, bins not executable: the undo removes the worktree and the branch" \
+  '[ ! -e "$repo/.worktrees/bins-bad" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/bins-bad'
+out=$(bm NAME=bins-ok 2>&1); rc=$?
+check "an existing worktree, all bins executable: exit 0, no change" \
+  '[ $rc -eq 0 ] && [[ $out == *"bins-ok exists: no change."* ]] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/bins-ok" ]'
+mkdir "$repo/.worktrees/bins-ok/node_modules/.bin/a-dir"
+out=$(bm NAME=bins-ok 2>&1); rc=$?
+check "an existing worktree, a directory in .bin: exit 1, the directory, no WORKTREE=" \
+  '[ $rc -ne 0 ] && [[ $out == *"$repo/.worktrees/bins-ok/node_modules/.bin/a-dir"* ]] && [[ $out != *WORKTREE=* ]]'
+rmdir "$repo/.worktrees/bins-ok/node_modules/.bin/a-dir"
+chmod 644 "$repo/.worktrees/bins-ok/packages/web/node_modules/.bin/vitest"
+out=$(bm NAME=bins-ok 2>&1); rc=$?
+check "an existing worktree, a bin not executable: exit 1, the bad bin and the fix, no WORKTREE=" \
+  '[ $rc -ne 0 ] && [[ $out == *"$repo/.worktrees/bins-ok/packages/web/node_modules/.bin/vitest"* ]] && [[ $out != *".worktrees/bins-ok/node_modules/.bin/vitest"* ]] && [[ $out == *"pnpm install --frozen-lockfile in $repo/.worktrees/bins-ok again"* ]] && [[ $out != *WORKTREE=* ]]'
+check "an existing worktree, a bin not executable: the worktree, the branch and the mode stay" \
+  '[ -d "$repo/.worktrees/bins-ok" ] && git -C "$repo" show-ref --verify --quiet refs/heads/bins-ok && [ ! -x "$repo/.worktrees/bins-ok/packages/web/node_modules/.bin/vitest" ]'
+out=$(bm NAME=bins-other BRANCH=bins-ok 2>&1); rc=$?
+check "the branch in a worktree with a bin not executable: exit 1, no WORKTREE=" \
+  '[ $rc -ne 0 ] && [[ $out == *"packages/web/node_modules/.bin/vitest"* ]] && [[ $out != *WORKTREE=* ]] && [ ! -e "$repo/.worktrees/bins-other" ]'
+# WORKTREE_SKIP_INSTALL=1: a post-checkout hook writes a bin that is not executable. No check.
+mkdir -p "$tmp/binhooks"
+printf '#!/bin/sh\nmkdir -p node_modules/.bin && : >node_modules/.bin/vitest && chmod 644 node_modules/.bin/vitest\n' >"$tmp/binhooks/post-checkout"
+chmod +x "$tmp/binhooks/post-checkout"
+out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$tmp/binhooks" mw NAME=bins-skip 2>&1); rc=$?
+check "WORKTREE_SKIP_INSTALL=1: no check on a new worktree" \
+  '[ $rc -eq 0 ] && [ -f "$repo/.worktrees/bins-skip/node_modules/.bin/vitest" ] && [ ! -x "$repo/.worktrees/bins-skip/node_modules/.bin/vitest" ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/bins-skip" ]'
 
 # Errors.
 out=$(mw 2>&1); rc=$?

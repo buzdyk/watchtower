@@ -15,15 +15,18 @@ kind.
 
 A watch without an issue gets a scoping run from the runner. The run works in `worktrees.root`, the
 primary checkout of the runner (`WATCHTOWER_REPO`, a clone on `main`). It has only `Read`, `Glob`
-and `Grep`, the `watchtower` tools and the Linear read proxy. It loads no user or project settings
-(`strictMcpConfig`), and the push gate of
+and `Grep`, the `watchtower` tools and the Linear read proxy. It loads the user, project and local
+settings, and the `CLAUDE.md` files of its cwd and of the directories above it. It loads no MCP
+servers other than the servers of the runner (`strictMcpConfig`). The push gate of
 [ADR 0007](0007-runner-implementation-runs-commit-and-push.md) applies. The scoping runs of
 issues also read `worktrees.root`.
 
 The runner gives a run none of its tokens (`SECRETS` in `session-env.ts`). The devcontainer
-has a `gh` login and the OAuth login of the Linear MCP server.
+has a `gh` login. It has no OAuth login for Linear: the `linear` server of `.mcp.json` sends
+`LINEAR_TOKEN` of `.devcontainer/.env` in a header.
 
-`GLOSSARY.md` uses "Chat" for the messages of a watch, the first tab of the watch page.
+Before this ADR, `GLOSSARY.md` used "Chat" for the messages of a watch, the first tab of the
+watch page.
 
 ## Decision
 
@@ -46,9 +49,10 @@ of `.mcp.json`, which include Linear. It has the default Claude Code tools and t
 tools. It has no `Agent` tool, so a chat has no subagents.
 [ADR 0009](0009-runner-handoff-runs.md) stays as it is.
 
-The run of a chat has no push gate. The runner still gives it no token, and `SECRETS` stays as
-it is. The run uses the logins of the devcontainer: `gh` for GitHub, and the OAuth login for the
-Linear MCP server.
+The run of a chat has no push gate. The runner gives it `LINEAR_TOKEN`, the token that the runner
+reads from `.devcontainer/.env`. The `linear` server of `.mcp.json` sends it in a header. The run
+uses the `gh` login of the devcontainer for GitHub. `LINEAR_TOKEN` stays in `SECRETS`, so the
+runner masks its value in the text that the agent writes out.
 
 A chat commits on `main` and pushes `main` to `origin`, when the person asks. ADR 0007 keeps
 this rule for sessions under `AGENTS.md` that a user starts, and the person leads a chat. The
@@ -65,8 +69,8 @@ a permission prompt. The deny rules of the settings and the hooks of the setting
 
 Rejected:
 
-- Give the run of a chat `GH_TOKEN` and `LINEAR_TOKEN`. The runner keeps its tokens for its own
-  tools (ADR 0007).
+- Keep `LINEAR_TOKEN` from the run of a chat, and use the OAuth login of the Linear MCP server.
+  The devcontainer has no OAuth login for Linear.
 - A chat next to the watch without an issue, as a separate thing. The two would have the same
   messages and extractions.
 - Ask the person in the web app for each permission prompt. Each tool call would wait for the
@@ -75,11 +79,23 @@ Rejected:
 
 ## Consequences
 
-- A chat writes to the user's GitHub and Linear accounts with the logins of the devcontainer.
-  When a login is missing, the chat has no access of that kind.
-- `.mcp.json` sends `LINEAR_TOKEN` in a header. A chat does not get it, so its Linear server
-  depends on the OAuth login.
+- A chat writes to the user's GitHub account with the `gh` login of the devcontainer. When the
+  login is missing, the chat has no access to GitHub.
+- A chat writes to Linear with `LINEAR_TOKEN`, the Linear API key of the runner. When the token
+  is missing, the chat has no access to Linear. The token reaches each `Bash` command of a chat,
+  so a chat can do in Linear all that the token allows.
+- When the `linear` server of a chat fails, the runner posts a note. A new `LINEAR_TOKEN` in
+  `.devcontainer/.env` applies after a rebuild of the container.
 - A scoping run of an issue can read changes of a chat that are not committed or not pushed.
+- The runner clone is at `/workspace/repos/watchtower`, in the devcontainer checkout. Claude Code
+  reads up from the cwd, so the `CLAUDE.md` and `AGENTS.md` of `/workspace` load into a chat.
+  The `.mcp.json` of `/workspace` can also load. The other runs work in the clone or in its
+  worktrees (`.worktrees/<name>` in the clone), so the `CLAUDE.md` of `/workspace` and the
+  `AGENTS.md` that it imports also load into them. `strictMcpConfig` keeps the `.mcp.json` of
+  `/workspace` out of them. These files are a second copy of the same instructions, at the commit
+  of the devcontainer checkout. That commit can be different from `main` of the
+  clone. The fix is to move the runner clone out of `/workspace`, for example to a named Docker
+  volume. That change needs a new ADR.
 - A person who leaves a chat open blocks the next chat. Uncommitted changes of a chat that is
   done stay in the checkout for the next chat.
 - The first tab of the watch page is "Messages". The ADRs before this one use "chat" for the

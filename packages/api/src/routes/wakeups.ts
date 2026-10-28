@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import { AckWakeup, type FileThen, type Wakeup, type WakeupReason } from "@watchtower/contract";
-import { type Db, first, type Store } from "../db/index.ts";
+import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, wakeups } from "../db/schema.ts";
 import { notFound, now, parseJson, validate } from "../http.ts";
 import { giveBackMessage } from "./messages.ts";
@@ -24,7 +24,7 @@ export async function addWakeup(
   await store.insert(wakeups).values({ id: randomUUID(), then: null, ...wakeup, createdAt: now() });
 }
 
-export function wakeupRoutes(db: Db) {
+export function wakeupRoutes(db: Api) {
   return new Hono()
     .get("/", async (c) => {
       const rows = await db
@@ -42,7 +42,7 @@ export function wakeupRoutes(db: Db) {
       const text = await c.req.text();
       const body: unknown = text.trim() === "" ? {} : parseJson(text);
       const { delivered } = validate(AckWakeup, body);
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const [acked] = await tx
           .update(wakeups)
           .set({ ackedAt: now(), delivered })

@@ -16,9 +16,10 @@ async function opened() {
   const draft = await t.client.drafts.open("WT-1", { runId: run.id, members });
   const save = (doc: Record<string, unknown>, turn = "t1", runId = run.id) =>
     t.call("PUT", `/drafts/WT-1/docs/${doc.ref}`, { runId, turn, title: "A title", markdown: spec, ...doc });
-  // A later scoping run on WT-1, after the first one ended.
+  // A later scoping run on WT-1 in a new watch, after the first one ended and its watch is done.
   const later = async () => {
     await t.client.runs.update(run.id, { status: "done" });
+    await t.client.watches.done(run.watchId);
     return agentRun(t.client, "WT-1");
   };
   // The spec of the root: a publish needs it.
@@ -351,6 +352,7 @@ describe("draft publish", () => {
     await t.rooted();
     const child = await childDraft(t);
     await t.client.runs.update(child.run.id, { status: "done" });
+    await t.client.watches.done(child.run.watchId);
     const next = await agentRun(t.client, "WT-2");
     await t.client.drafts.open("WT-2", { runId: next.id, members: [members[1]!] });
     expect((await t.call("POST", "/drafts/WT-1/complete")).status).toBe(409);

@@ -6,9 +6,11 @@ import * as s from "./schemas.ts";
 // loudly at the caller.
 
 export class ApiRequestError extends Error {
+  // raw: the JSON body of the response, also when it is not an ApiError. Undefined when it is not JSON.
   constructor(
     readonly status: number,
     readonly body: s.ApiError | null,
+    readonly raw?: unknown,
   ) {
     super(body?.error ?? `HTTP ${status}`);
     this.name = "ApiRequestError";
@@ -20,6 +22,18 @@ export class ApiTimeoutError extends Error {
   constructor(readonly timeoutMs: number) {
     super(`the API did not answer in ${timeoutMs / 1000} s`);
     this.name = "ApiTimeoutError";
+  }
+}
+
+// The API answered 2xx, and the client cannot read the body as JSON: for example a body that is not JSON,
+// or a response cut off mid-body. The API can still have done the request. cause is the error of res.json().
+export class UnreadableBodyError extends Error {
+  constructor(
+    readonly status: number,
+    readonly cause: unknown,
+  ) {
+    super(`The API answered ${status} with a body that the client cannot read as JSON: ${cause instanceof Error ? cause.message : String(cause)}`);
+    this.name = "UnreadableBodyError";
   }
 }
 
@@ -51,8 +65,15 @@ export type Client = ReturnType<typeof createClient>;
 export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientOptions) {
   const base = baseUrl.replace(/\/$/, "");
 
-  // Returns the parsed JSON body, or undefined for a 204 response.
-  async function request(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<unknown> {
+  // Returns the parsed JSON body, or undefined for a 204 response. With read false, a 2xx body is not read
+  // and the result is undefined. UnreadableBodyError when a 2xx body is not JSON.
+  async function request(
+    method: string,
+    path: string,
+    body?: unknown,
+    options: RequestOptions = {},
+    read = true,
+  ): Promise<unknown> {
     const { timeoutMs } = options;
     const headers: Record<string, string> = {};
     if (token) headers.authorization = `Bearer ${token}`;
@@ -69,14 +90,19 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       throw timedOut(err);
     });
     if (res.status === 204) return undefined;
+    if (res.ok && !read) {
+      await res.body?.cancel().catch(() => {});
+      return undefined;
+    }
     // The timeout also stops a body that comes too slowly.
-    const json: unknown = await res.json().catch(() => {
+    const json: unknown = await res.json().catch((err: unknown) => {
       if (signal?.aborted) throw new ApiTimeoutError(timeoutMs!);
+      if (res.ok) throw new UnreadableBodyError(res.status, err);
       return null;
     });
     if (!res.ok) {
       const parsed = s.ApiError.safeParse(json);
-      throw new ApiRequestError(res.status, parsed.success ? parsed.data : null);
+      throw new ApiRequestError(res.status, parsed.success ? parsed.data : null, json ?? undefined);
     }
     return json;
   }
@@ -128,24 +154,31 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("POST", `/findings/${id(findingId)}/answers`, s.Finding, input),
     },
     watches: {
-      // Starts the watch and its first run.
+      // Starts the watch and its first run. 409 when the issue has a watch that is not done or an active run.
       create: (input: s.CreateWatch, options?: RequestOptions) =>
         call("POST", "/watches", s.StartedWatch, input, options),
       // Newest first.
       list: (params: { issue?: string } = {}) => call("GET", `/watches${query(params)}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
       // The user ends the watch. 409 while a run of the watch is queued, running, waiting or interrupted, a
-      // question of one of its runs is open, a message waits for the agent, or an extraction is unfiled.
+      // question of one of its runs is open, a message waits for the agent, an answer waits for its run, or an
+      // extraction is unfiled.
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
-      // The user opens a done watch again. An open watch stays as it is.
+      // The user opens a done watch again. An open watch stays as it is. 409 when another watch on the issue
+      // is not done.
       reopen: (watchId: string) => call("POST", `/watches/${id(watchId)}/reopen`, s.Watch),
       // Links the Linear issue to a watch that started without one. Its runs take the issue. 404 when the
       // issue store has no row for the key. 409 when the watch is done or has another issue, or when the
       // issue is closed or has a watch that is not done or an active run.
       link: (watchId: string, input: s.LinkWatch) => call("POST", `/watches/${id(watchId)}/issue`, s.Watch, input),
-      // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt. The same URL again keeps
-      // prOpenedAt.
+      // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt. A new PR also sets
+      // prMergedAt and mergeDoneAt back to null. A new URL of the same PR, and the same URL again, keep them.
       setPr: (watchId: string, input: s.SetWatchPr) => call("POST", `/watches/${id(watchId)}/pr`, s.Watch, input),
+      // The runner saw the merge of the PR at prUrl. Sets prMergedAt, and marks the watch done after the
+      // checks of Mark done. blocked: the check that failed. The merge marks a watch done only once. When
+      // prUrl is not the PR of the watch, the call writes nothing.
+      merged: (watchId: string, input: s.MergedWatch) =>
+        call("POST", `/watches/${id(watchId)}/merged`, s.MergedWatchResult, input),
       // A new run in the watch. 409 when the watch is done or has an active run, and for an implementation
       // run when the watch has no issue or its issue is not in Todo: it has not passed scoping.
       startRun: (watchId: string, input: s.StartWatchRun) =>
@@ -200,7 +233,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Newest first.
       list: (params: { issue?: string; status?: s.RunStatus } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
       get: (runId: string) => call("GET", `/runs/${id(runId)}`, s.Run),
-      // The oldest queued run, now running. Null on a 204: no run is queued. UnreadableRunError when the run does not parse.
+      // The oldest queued run, now running. Null on a 204: no run is queued. UnreadableRunError when the run does
+      // not parse. UnreadableBodyError when the body is not JSON.
       claim: async (): Promise<s.Run | null> => {
         const json = await request("POST", "/runs/claim");
         if (json === undefined) return null;
@@ -211,9 +245,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         throw new UnreadableRunError(runId.success ? runId.data : null, json, parsed.error);
       },
       // Fails a run that the caller cannot read, for example after an UnreadableRunError. The response
-      // holds the same run, so the client does not parse it.
+      // holds the same run, so the client does not read it.
       failUnreadable: async (runId: string, error: string): Promise<void> => {
-        await request("PATCH", `/runs/${id(runId)}`, { status: "failed", error } satisfies s.UpdateRun);
+        await request("PATCH", `/runs/${id(runId)}`, { status: "failed", error } satisfies s.UpdateRun, {}, false);
       },
       // A change to running also sets the heartbeat. 409 when the input sets a running run running, or when
       // it sets the run active and the watch is done or another run of the watch or of its issue is active.
@@ -275,6 +309,20 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // only the last report, and stamps the time.
       report: (input: s.ReportRunner) => call("PUT", "/runner", s.RunnerState, input),
       get: () => call("GET", "/runner", s.RunnerState),
+      // Takes or renews the runner lease. A 409 is no error: the result has held false and the holder.
+      lease: async (input: s.TakeLease, options?: RequestOptions): Promise<s.LeaseResult> => {
+        try {
+          return { held: true, lease: await call("PUT", "/runner/lease", s.RunnerLease, input, options) };
+        } catch (err) {
+          const holder = err instanceof ApiRequestError && err.status === 409 ? s.RunnerLease.safeParse(err.raw) : null;
+          if (holder?.success) return { held: false, lease: holder.data };
+          throw err;
+        }
+      },
+      // Removes the lease when input.runner holds it. Else the lease stays.
+      release: async (input: s.ReleaseLease, options?: RequestOptions): Promise<void> => {
+        await request("DELETE", "/runner/lease", input, options);
+      },
     },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.

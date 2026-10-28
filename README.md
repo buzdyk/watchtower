@@ -7,7 +7,7 @@ The stack is TypeScript ([ADR 0005](docs/adrs/0005-watch-tower-is-full-typescrip
 |---|---|---|
 | `packages/contract` | zod schemas and the typed API client. The other packages use it. | |
 | `packages/api` | HTTP API (Hono) and the Postgres store (drizzle, `pg`) | 8100 |
-| `packages/web` | Web app (React, Vite): dashboard, inbox (routing, questions, events), issue page, watches (in progress and done) with their chat | 4800 |
+| `packages/web` | Web app (React, Vite): dashboard, inbox (routing, questions, events), issue page, watches (in progress and done) with their messages | 4800 |
 | `packages/runner` | Claims runs and starts and resumes their agents with the `watchtower` tools and the read-only Linear tools | |
 
 ## Run
@@ -19,7 +19,9 @@ make up       # start or restart: the database, api and web in compose, then the
 make status   # the compose services with their health, and the runner pid or "runner: not running"
 make logs     # follow .data/runner.log
 make runner   # restart the runner only
+make install  # locked pnpm install --frozen-lockfile in this checkout
 make down     # stop the runner, then remove the containers, their anonymous volumes and the network of the stack
+make prune    # remove the stopped containers created more than PRUNE_AGE ago (default 72h), the older build cache and the unused anonymous volumes
 ```
 
 On the host:
@@ -29,9 +31,9 @@ make rebuild  # remove the devcontainer and build it again from .devcontainer/
 make shell    # open a bash shell in the devcontainer, start it when it is down
 ```
 
-`make worktree NAME=<name> [BRANCH=<branch>] [BASE=<ref>]` makes `.worktrees/<name>` on its branch, with a copy of the `.env` files, its own compose project and its own API and web ports. When the local branch is behind `origin/<branch>`, the command fast-forwards it. When the branch has diverged from `origin/<branch>`, or git refuses the fast-forward, the command warns and uses the local branch. When the branch is checked out in another worktree under `.worktrees/`, the command uses that worktree and changes nothing. When the branch is checked out in the primary checkout or outside `.worktrees/`, the command fails. `make up` in the worktree then runs beside the primary stack, with no runner: `make up WORKTREE_RUNNER=1` or `make runner` starts one, against the api of the worktree, also when the shell has another `WATCHTOWER_API_URL`. A run of the runner starts no runner through make: the runner sets `WATCHTOWER_RUN=1` in the env of each run, and with it, `make up` starts no runner and `make runner` fails, in a worktree and in the primary checkout of the runner, where a chat runs.
+`make worktree NAME=<name> [BRANCH=<branch>] [BASE=<ref>]` makes `.worktrees/<name>` on its branch, with a copy of the `.env` files, its own compose project and its own API and web ports. When the local branch is behind `origin/<branch>`, the command fast-forwards it. When the branch has diverged from `origin/<branch>`, or git refuses the fast-forward, the command warns and uses the local branch. When the branch is checked out in another worktree under `.worktrees/`, the command uses that worktree and changes nothing. When the branch is checked out in the primary checkout or outside `.worktrees/`, the command fails. When an entry of `node_modules/.bin` at the root of the worktree or in a `packages/*` is not an executable file, the command lists it and fails, also for an existing worktree. Else a command in the worktree runs the bin of another checkout on PATH. Run `pnpm install --frozen-lockfile` in the worktree again. `make up` in the worktree then runs beside the primary stack, with no runner: `make up WORKTREE_RUNNER=1` or `make runner` starts one, against the api of the worktree, also when the shell has another `WATCHTOWER_API_URL`. A run of the runner starts no runner through make: the runner sets `WATCHTOWER_RUN=1` in the env of each run, and with it, `make up` starts no runner and `make runner` fails, in a worktree and in the primary checkout of the runner, where a chat runs.
 
-Each stack has a Postgres service, `watchtower-db` (`postgres:18.6-alpine`). It is the store of the api, and the api gets its `DATABASE_URL`. The api opens a pool of one connection, so its transactions run one at a time. `make up` starts the api only after the healthcheck of `watchtower-db` passes. The data is in `.data/pg` of the checkout, so each checkout and each worktree has its own database, and the database of a new worktree starts empty. `make down` keeps the data. The service runs as the user of `make up`, so the files of `.data/pg` belong to that user. The service has no published port: only the services of the compose network reach it. An api from `pnpm dev:api` in the devcontainer cannot reach the database. To remove a worktree, run `make down` in it first, then `git worktree remove --force` or `rm -rf`. The database goes with `.data/`, and no Docker volume stays.
+Each stack has a Postgres service, `watchtower-db` (`postgres:18.6-alpine`). It is the store of the api, and the api gets its `DATABASE_URL`. The api opens a pool of one connection. Each write of the api takes one global advisory lock, so the writes run one at a time, also from a second api process. `make up` starts the api only after the healthcheck of `watchtower-db` passes. The data is in `.data/pg` of the checkout, so each checkout and each worktree has its own database, and the database of a new worktree starts empty. `make down` keeps the data. The service runs as the user of `make up`, so the files of `.data/pg` belong to that user. The service has no published port: only the services of the compose network reach it. An api from `pnpm dev:api` in the devcontainer cannot reach the database. To remove a worktree, run `make down` in it first, then `git worktree remove --force` or `rm -rf`. The database goes with `.data/`, and no Docker volume stays.
 
 The runner runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN`. The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.
 
@@ -45,7 +47,13 @@ Once each minute, the runner also queues a merge run for each watch whose open P
 
 The API token is optional. Without `WATCHTOWER_TOKEN`, the API accepts every request, and access depends on who can reach port 4800 (the devcontainer and the tailnet). To turn auth on, set `WATCHTOWER_TOKEN` in `.env`. The API, the web app proxy and the runner then use the same token.
 
-The runner records each tool call of a run, each end of a turn, and the start and end of each subagent. The Activity tab of the watch shows them. A record keeps the tool, a short summary of the input, the result and the duration. The summary of a command is its first line. A URL loses its credentials and its query. The runner masks its secrets in the summary. When the push gate denies a tool call, the record keeps the call with the result Denied. A record also keeps a hash of the input and a hash of the output. It never keeps the contents of a file or the output of a tool. The API shows a record for 30 days, and deletes it when the next record comes in after that. To change the limit, set `WATCHTOWER_ACTIVITY_RETENTION_DAYS` in `.env`, to a number of days up to 36500.
+The api sends the changes of the store at `GET /events`, a stream of server-sent events. It needs the token, as each route. The first event of each connection is `ready`. After the commit of each transaction that inserts, updates or deletes rows, the stream gets one `change` event for each table of the transaction, with the table as its topic, for example `{"topic":"questions"}`. The event does not hold the rows: the client loads them through the routes it uses. A rolled-back transaction sends no event, and neither does a statement that changes no row, for example a claim with no queued run. A `: ping` comment comes every 15 s, so a proxy does not close the stream. The topics are `CHANGE_TOPICS` in `@watchtower/contract`. The triggers of each table call `pg_notify('watchtower_changes', <table>)`, and the api listens on one connection of its own, outside its pool. When that connection drops, the api connects again and sends `ready` on each open stream, so each client loads all its data again. When the api shuts down, it ends each open stream, and `GET /events` answers 503.
+
+The web app opens one stream of `/events` for all its tabs, through the proxy of the web app, which adds the token: an `EventSource` cannot send a header. A `SharedWorker` holds the stream and sends its events to each tab, because a browser opens a maximum of 6 HTTP/1.1 connections to a host for all its tabs. A browser with no `SharedWorker`, for example Chrome on Android, opens one stream in each tab. A tab also opens its own stream when the worker fails. A view loads once when it shows, then again on `ready`, on an error of the stream, and on a change of a table that it reads. A view that had no load for 60 s loads again: this load is the fallback for a change that the stream loses. `READS` in `packages/web/src/topics.ts` gives the tables of each read of the api: a new read, or a route that reads a new table, changes it. The changes of a transaction come as one signal, so a view loads once for them. When the browser closes the stream, for example after a 502 while the api is down, the web app opens a new one after 5 s.
+
+The runner also reads `/events`, with the token. Its loop claims runs and resumes the pending wakeups at once on `ready`, and on a change of `runs` or `wakeups`. A change during a pass starts the next pass at once. With no change, it passes again after 30 s: the poll is the fallback for a change that the stream loses. When the stream ends or fails, the runner connects again after 1 s, doubled after each failure in a row, up to 30 s. A connection with no data for 45 s, which is three pings, is dead, and the runner connects again.
+
+The runner records each tool call of a run, each end of a turn, and the start and end of each subagent. The Activity tab of the watch shows them. A record keeps the tool, a short summary of the input, the result and the duration. The summary of a command is its first line. A URL loses its credentials and its query. The runner masks the secrets in the summary. When the push gate denies a tool call, the record keeps the call with the result Denied. A record also keeps a hash of the input and a hash of the output. It never keeps the contents of a file or the output of a tool. The API shows a record for 30 days, and deletes it when the next record comes in after that. To change the limit, set `WATCHTOWER_ACTIVITY_RETENTION_DAYS` in `.env`, to a number of days up to 36500.
 
 Or compose only (database, api and web). Make `.data/pg` first, else Docker makes it as root and the database cannot start. Give compose your uid and gid: without them, the database runs as 1000:1000 and cannot write to the files of a user with a different uid:
 
@@ -127,7 +135,7 @@ pnpm dev:runner serve                    # claim runs, and resume runs on answer
 pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; the key is optional
 ```
 
-Agents post questions through the `watchtower` tools, not the API ([ADR 0004](docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)). Each question belongs to a run. The user answers it in the inbox or in the chat of its watch.
+Agents post questions through the `watchtower` tools, not the API ([ADR 0004](docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)). Each question belongs to a run. The user answers it in the inbox or on the page of its watch.
 
 CI (`.github/workflows/ci.yml`) runs on every PR and on every push to `main`. The check `CI / Watch Tower` runs `pnpm install --frozen-lockfile`, `pnpm -r typecheck` and `pnpm test` (Node 22, pnpm 12). A failed test makes the check red.
 
@@ -136,6 +144,23 @@ CI (`.github/workflows/ci.yml`) runs on every PR and on every push to `main`. Th
 The schema is in `packages/api/src/db/schema.ts`. To change it, edit the schema, then run `pnpm --filter @watchtower/api db:generate`. drizzle-kit writes a Postgres migration with the time as its prefix, for example `20261025012231_watch_flags.sql`, and a snapshot. The first migration is the baseline of ADR 0014: it makes the schema in an empty database. A table that a route orders by has a `seq` identity column. The API leaves `seq` out of its responses.
 
 The API applies each migration whose hash is not in the `drizzle.__drizzle_migrations` table of the store, in the order of the journal. A migration that merges after a migration with a later time also applies. All the pending migrations apply in one transaction. The migrator takes an advisory lock (`pg_advisory_xact_lock`) first, so a second api that starts at the same time waits, then applies nothing.
+
+Each table has three triggers that notify `watchtower_changes` with the name of the table, for `GET /events`: one for each insert, update and delete statement that changes rows. Each trigger has a transition table, and Postgres allows a transition table only on a trigger with one event. When you add a table:
+
+1. Add these lines to the end of its migration, before you pin the hash:
+
+   ```sql
+   --> statement-breakpoint
+   CREATE TRIGGER "<table>_notify_insert" AFTER INSERT ON "<table>" REFERENCING NEW TABLE AS "changed" FOR EACH STATEMENT EXECUTE FUNCTION "watchtower_notify_change"();
+   --> statement-breakpoint
+   CREATE TRIGGER "<table>_notify_update" AFTER UPDATE ON "<table>" REFERENCING NEW TABLE AS "changed" FOR EACH STATEMENT EXECUTE FUNCTION "watchtower_notify_change"();
+   --> statement-breakpoint
+   CREATE TRIGGER "<table>_notify_delete" AFTER DELETE ON "<table>" REFERENCING OLD TABLE AS "changed" FOR EACH STATEMENT EXECUTE FUNCTION "watchtower_notify_change"();
+   ```
+
+2. Add the table to `CHANGE_TOPICS` in `packages/contract/src/events.ts`.
+
+A test fails when a table has no triggers or no topic.
 
 A migration can log lines, for example the rows that it drops: it creates `__migration_log` with a `seq` identity column and a `line` text column, and inserts the lines. The API logs them in the order of `seq` after the commit, and drops the table.
 

@@ -206,14 +206,30 @@ export const watches = pgTable(
     id: text("id").primaryKey(),
     issue: text("issue"),
     createdAt: timestamptz("created_at").notNull(),
-    // Set when the user marks the watch done.
+    // Set when the user marks the watch done, or when the merge of its PR does.
     doneAt: timestamptz("done_at"),
     // The pull request of the watch, and when the watch got it.
     prUrl: text("pr_url"),
     prOpenedAt: timestamptz("pr_opened_at"),
+    // When the PR merged, and when the merge marked the watch done. A reopen keeps mergeDoneAt, so the merge
+    // marks a watch done only once. A new PR clears both.
+    prMergedAt: timestamptz("pr_merged_at"),
+    mergeDoneAt: timestamptz("merge_done_at"),
   },
-  (t) => [index("watches_issue_idx").on(t.issue)],
+  (t) => [
+    index("watches_issue_idx").on(t.issue),
+    // At most one watch that is not done for an issue.
+    uniqueIndex("watches_open_issue_unique").on(t.issue).where(sql`${t.doneAt} is null`),
+  ],
 );
+
+// The statuses of an active run. A waiting run is active: the answer to its question resumes it. An
+// interrupted run is active: its runner-restarted wakeup resumes it. The routes check them, and the two
+// unique indexes of runs back the checks.
+export const activeRunStatuses: RunStatus[] = ["queued", "running", "waiting", "interrupted"];
+
+// The predicate of the indexes. drizzle-kit writes it into the migration as SQL, so the statuses are literals.
+const isActive = (status: AnyPgColumn) => sql`${status} in (${sql.raw(activeRunStatuses.map((s) => `'${s}'`).join(", "))})`;
 
 export const runs = pgTable(
   "runs",
@@ -250,9 +266,9 @@ export const runs = pgTable(
     // GET /runs/stacks looks up the later runs of a worktree for each report.
     index("runs_worktree_idx").on(t.worktree),
     // At most one queued, running, waiting or interrupted run for an issue.
-    uniqueIndex("runs_active_issue_unique")
-      .on(t.issue)
-      .where(sql`${t.status} in ('queued', 'running', 'waiting', 'interrupted')`),
+    uniqueIndex("runs_active_issue_unique").on(t.issue).where(isActive(t.status)),
+    // At most one queued, running, waiting or interrupted run in a watch.
+    uniqueIndex("runs_active_watch_unique").on(t.watchId).where(isActive(t.status)),
   ],
 );
 
@@ -333,7 +349,7 @@ export const issues = pgTable(
     closedAt: timestamptz("closed_at"),
     updatedAt: timestamptz("updated_at").notNull(),
     syncedAt: timestamptz("synced_at").notNull(),
-    // True: the issue came after the first sync, so it can become a sighting.
+    // True: the issue came after the first sync, or its status changed after it, so it can become a sighting.
     sightable: boolean("sightable").notNull().default(false),
   },
   (t) => [index("issues_status_idx").on(t.status), index("issues_updated_at_idx").on(t.updatedAt)],
@@ -435,14 +451,19 @@ export const diskReport = pgTable("disk_report", {
   reportedAt: timestamptz("reported_at").notNull(),
 });
 
-// One row: the last report of the state of the claim of the runner. No row before the first report. The
-// three claim columns are all null when the runner claims runs.
+// One row: the last report of the state of the claim of the runner, and the runner lease (WT-436). No row
+// before the first report or lease. The three claim columns are all null when the runner claims runs.
+// reportedAt is null when the lease made the row and no report came yet. The three lease columns are all
+// null when no runner holds the lease.
 export const runnerReport = pgTable("runner_report", {
   id: integer("id").primaryKey(),
   claimStopReason: text("claim_stop_reason"),
   claimStopSince: timestamptz("claim_stop_since"),
   claimRetryAt: timestamptz("claim_retry_at"),
-  reportedAt: timestamptz("reported_at").notNull(),
+  reportedAt: timestamptz("reported_at"),
+  leaseRunner: text("lease_runner"),
+  leasePid: integer("lease_pid"),
+  leaseExpiresAt: timestamptz("lease_expires_at"),
 });
 
 // One sighting for each issue at most. A decided sighting stays, so the issue does not come back.

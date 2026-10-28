@@ -4,8 +4,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { extraction, inProgressWatch, issue, question, run, sighting, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp } from "../test/render.tsx";
-import { REFRESH_MS } from "../usePolling.ts";
+import { fakeClient, renderApp, reload } from "../test/render.tsx";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
 const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
@@ -85,6 +84,7 @@ describe("issue title next to the key", () => {
   it("shows the title in the heading of the issue page, not on its decisions", async () => {
     const client = fakeClient({
       answered: async () => [answered],
+      runs: async () => [run()],
       issues: async () => synced,
       getIssue: async () => issue({ key: "WT-12", title: "Store the runs" }),
     });
@@ -155,7 +155,7 @@ describe("issue title next to the key", () => {
     expect(css).toMatch(/\.card-meta\s*\{[^}]*flex-wrap:\s*wrap/);
   });
 
-  it("shows the new title after the next poll when the title changes in Linear", async () => {
+  it("shows the new title after the next load when the title changes in Linear", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let title = "Store the runs";
     renderApp(
@@ -166,7 +166,7 @@ describe("issue title next to the key", () => {
     await within(card).findByText("Store the runs");
 
     title = "Store the runs in SQLite";
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expectTitle(card, "WT-12", "Store the runs in SQLite");
     expect(within(card).queryByText("Store the runs")).not.toBeInTheDocument();
   });

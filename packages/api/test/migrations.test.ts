@@ -6,9 +6,10 @@ import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, type RunnerTask, type RunnerTestCase } from "vitest";
 import { type Db, migrationsFolder } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
+import { activeRunStatuses } from "../src/db/schema.ts";
 import { pgliteDb } from "./pglite.ts";
 
 // A copy of the migrations folder that stops after the migration with the tag `last`.
@@ -77,7 +78,13 @@ const applied = (db: Db) => rows<{ hash: string; created_at: string }>(db, sql`S
 
 const silent = () => {};
 
-describe("migrations", () => {
+// Most tests migrate an empty PGlite of their own: about 5 s on CI, past the 15 s default under heavy load.
+describe("migrations", { timeout: 60_000 }, () => {
+  it("give each test a 60 s timeout", ({ task }) => {
+    const tests = (t: RunnerTask): RunnerTestCase[] => (t.type === "suite" ? t.tasks.flatMap(tests) : t.type === "test" ? [t] : []);
+    expect(tests(task.suite!).filter((t) => t.timeout !== 60_000).map((t) => t.name)).toEqual([]);
+  });
+
   // drizzle-kit generates a snapshot from the last one. Two branches that each generate a migration
   // from the same snapshot fork the chain, and the branch that merges second must generate again.
   it("have one chain of snapshots, from the first migration to the last", () => {
@@ -149,7 +156,7 @@ describe("migrations", () => {
     addMigrations(before, [{ tag: "20990101000000_earlier", when: 4_000_000_000_000, sql: `CREATE TABLE "earlier" ("id" text);` }]);
     await drizzleMigrate(stock, { migrationsFolder: before });
     expect(await tables(stock)).not.toContain("earlier");
-  }, 30_000);
+  });
 
   it("apply nothing again to a store that the migrator of drizzle-orm migrated", async () => {
     const db = emptyDb();
@@ -268,6 +275,58 @@ describe("migrations", () => {
     expect(logged).toEqual([]);
   });
 
+  // Before 20261028055536_open_watch_unique, an issue can have two watches that are not done. The
+  // migration keeps the watch with an active run, else the newest, and marks the others done.
+  it("keep one open watch for each issue, mark the others done and log them", async () => {
+    const db = emptyDb();
+    const dir = migrationsUpTo("20261027175001_question_issue_null");
+    dirs.push(dir);
+    await migrate(db, dir, silent);
+    const addWatch = (id: string, issue: string, createdAt: string) =>
+      db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES (${id}, ${issue}, ${createdAt})`);
+    // WT-1: w1 is older, but it has the queued run.
+    await addWatch("w1", "WT-1", "2026-01-01T00:00:00.000Z");
+    await addWatch("w2", "WT-1", "2026-01-02T00:00:00.000Z");
+    await db.execute(
+      sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES ('run1', 'w1', 'WT-1', 'scoping', '', 'queued', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+    );
+    // WT-2: no watch has an active run, so the newest stays. w4 and w5 have the same created_at, and w5 is later in seq.
+    await addWatch("w3", "WT-2", "2026-01-01T00:00:00.000Z");
+    await addWatch("w4", "WT-2", "2026-01-03T00:00:00.000Z");
+    await addWatch("w5", "WT-2", "2026-01-03T00:00:00.000Z");
+    // WT-3 has one open watch: it stays.
+    await addWatch("w6", "WT-3", "2026-01-01T00:00:00.000Z");
+    const logged: string[] = [];
+    const start = new Date().toISOString();
+    await migrate(db, migrationsFolder, (line) => logged.push(line));
+    const open = await rows<{ id: string }>(db, sql`SELECT id FROM watches WHERE done_at IS NULL ORDER BY id`);
+    expect(open.map((r) => r.id)).toEqual(["w1", "w5", "w6"]);
+    const done = await rows<{ id: string; now: boolean }>(
+      db,
+      sql`SELECT id, done_at BETWEEN ${start}::timestamptz AND now() AS now FROM watches WHERE done_at IS NOT NULL ORDER BY id`,
+    );
+    expect(done.map((r) => r.id)).toEqual(["w2", "w3", "w4"]);
+    // done_at is the time of the migration.
+    for (const r of done) expect(r.now, r.id).toBe(true);
+    expect(logged).toEqual([
+      "migration: Watch w2 is not the only open watch of issue WT-1. It is marked done.",
+      "migration: Watch w3 is not the only open watch of issue WT-2. It is marked done.",
+      "migration: Watch w4 is not the only open watch of issue WT-2. It is marked done.",
+    ]);
+    expect(await tables(db)).not.toContain("__migration_log");
+  });
+
+  // The migrations are SQL, so a change of activeRunStatuses needs a new migration of the two indexes.
+  it("give both run indexes the statuses of activeRunStatuses", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsFolder, silent);
+    for (const name of ["runs_active_issue_unique", "runs_active_watch_unique"]) {
+      const [index] = await rows<{ def: string }>(db, sql`SELECT pg_get_indexdef(${name}::regclass) AS def`);
+      const statuses = [...index!.def.matchAll(/'([^']+)'::text/g)].map((m) => m[1]);
+      expect(statuses, name).toEqual(activeRunStatuses);
+    }
+  });
+
   describe("to timestamptz", () => {
     const before = "20261027175001_question_issue_null";
     // The timestamp columns: each *_at column, activity.at and runner_report.claim_stop_since.
@@ -304,10 +363,15 @@ describe("migrations", () => {
       expect(columns).toHaveLength(41);
       expect(columns.filter((c) => c.type !== "text")).toEqual([]);
       const indexesBefore = await indexes(db);
+      // The migrations after this one add indexes.
+      const upToTimestamptz = migrationsUpTo("20261027181742_timestamptz");
+      dirs.push(upToTimestamptz);
 
-      await migrate(db, migrationsFolder, silent);
+      await migrate(db, upToTimestamptz, silent);
 
-      expect((await timestampColumns(db)).map((c) => c.type)).toEqual(columns.map(() => "timestamp with time zone"));
+      // A later migration can add a timestamp column, so the check reads only the columns of the text store.
+      const after = (await timestampColumns(db)).filter((c) => columns.some((t) => t.table === c.table && t.column === c.column));
+      expect(after.map((c) => c.type)).toEqual(columns.map(() => "timestamp with time zone"));
       expect(await indexes(db)).toEqual(indexesBefore);
       // A value with Z keeps its time. A value with no offset reads as UTC, not as the time zone of the session.
       const iso = (column: string) => sql.raw(`to_char("${column}" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "${column}"`);
@@ -394,7 +458,7 @@ describe("migrations", () => {
     const db = emptyDb();
     await migrate(db, migrationsFolder, silent);
     const at = "2026-01-01T00:00:00.000Z";
-    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${at}), ('w2', 'WT-1', ${at})`);
+    await db.execute(sql`INSERT INTO watches (id, issue, created_at, done_at) VALUES ('w1', 'WT-1', ${at}, ${at}), ('w2', 'WT-1', ${at}, null)`);
     const addRun = (id: string, watchId: string, status: string) =>
       db.execute(
         sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES (${id}, ${watchId}, 'WT-1', 'implementation', '', ${status}, ${at}, ${at})`,
@@ -403,5 +467,58 @@ describe("migrations", () => {
     await expect(addRun("run2", "w2", "running")).rejects.toMatchObject({
       cause: { message: expect.stringMatching(/runs_active_issue_unique/) },
     });
+  });
+
+  it("block a second active run in a watch, and a second watch that is not done for an issue", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsFolder, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    const addWatch = (id: string, doneAt: string | null) =>
+      db.execute(sql`INSERT INTO watches (id, issue, created_at, done_at) VALUES (${id}, 'WT-1', ${at}, ${doneAt})`);
+    await addWatch("w1", at);
+    await addWatch("w2", null);
+    await expect(addWatch("w3", null)).rejects.toMatchObject({
+      cause: { message: expect.stringMatching(/watches_open_issue_unique/) },
+    });
+    const addRun = (id: string, status: string) =>
+      db.execute(
+        sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES (${id}, 'w2', null, 'scoping', 'p', ${status}, ${at}, ${at})`,
+      );
+    await addRun("run1", "done");
+    await addRun("run2", "waiting");
+    await expect(addRun("run3", "queued")).rejects.toMatchObject({
+      cause: { message: expect.stringMatching(/runs_active_watch_unique/) },
+    });
+  });
+
+  it("block a second active run in a watch that has an interrupted run", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsFolder, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', NULL, ${at})`);
+    const addRun = (id: string, status: string) =>
+      db.execute(
+        sql`INSERT INTO runs (id, watch_id, kind, prompt, status, created_at, updated_at) VALUES (${id}, 'w1', 'scoping', '', ${status}, ${at}, ${at})`,
+      );
+    await addRun("run1", "done");
+    await addRun("run2", "interrupted");
+    await expect(addRun("run3", "queued")).rejects.toMatchObject({
+      cause: { message: expect.stringMatching(/runs_active_watch_unique/) },
+    });
+  });
+
+  it("add runs_active_watch_unique to a store with runs", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261027181742_timestamptz");
+    dirs.push(before);
+    await migrate(db, before, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${at})`);
+    await db.execute(
+      sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES ('run1', 'w1', 'WT-1', 'implementation', '', 'done', ${at}, ${at}), ('run2', 'w1', 'WT-1', 'implementation', '', 'running', ${at}, ${at})`,
+    );
+    await migrate(db, migrationsFolder, silent);
+    expect(await rows(db, sql`SELECT indexname FROM pg_indexes WHERE indexname = 'runs_active_watch_unique'`)).toHaveLength(1);
+    expect(await rows(db, sql`SELECT id FROM runs ORDER BY id`)).toEqual([{ id: "run1" }, { id: "run2" }]);
   });
 });

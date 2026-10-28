@@ -1,7 +1,8 @@
 import type { DiskSpace } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { amount, gib, lowDisks } from "../disk.ts";
-import { REFRESH_MS, useNow, usePolling } from "../usePolling.ts";
+import { CLOCK_MS, useNow, useLive } from "../useLive.ts";
+import { topicsOf } from "../topics.ts";
 import { ReportTime } from "./CheckoutLine.tsx";
 
 // The runner reports its disks at least once a minute, and at once on a change. A report this old says that
@@ -14,8 +15,8 @@ export const DISK_REPORT_MAX_AGE_MS = 5 * 60_000;
 // each report, and a screen reader reads the status again on each change.
 export function DiskLine() {
   const client = useClient();
-  const { data, error } = usePolling(() => client.disk.get(), REFRESH_MS);
-  const clock = useNow(REFRESH_MS);
+  const { data, error } = useLive(() => client.disk.get(), topicsOf("disk"));
+  const clock = useNow(CLOCK_MS);
   if (!data) {
     return error ? (
       <p className="checkout-state checkout-warn" role="alert">

@@ -7,13 +7,16 @@ import {
   CreateSuggestion,
   CreateWatch,
   LinkWatch,
+  MergedWatch,
   SCOPED_STATUS,
   SetWatchPr,
   StartWatchRun,
   Watch,
   isClosed,
+  samePr,
   type Activity,
   type Extraction,
+  type MergedWatchResult,
   type Message,
   type Run,
   type StartKind,
@@ -21,19 +24,29 @@ import {
   type Suggestion,
   type WatchWithRuns,
 } from "@watchtower/contract";
-import { type Db, first, type Store } from "../db/index.ts";
-import { extractions, fields, issues, questions, runs, sightings, watches } from "../db/schema.ts";
-import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { type Api, first, type Reader, type Store } from "../db/index.ts";
+import { extractions, fields, issues, questions, runs, sightings, wakeups, watches } from "../db/schema.ts";
+import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
-import { active, insertRun, selectRuns, toRun } from "./runs.ts";
+import { active, insertRun, requireChatFits, selectRuns, toRun } from "./runs.ts";
 import { addSuggestion, listSuggestions } from "./suggestions.ts";
 
 const ListQuery = Watch.pick({ issue: true }).partial();
 
-export async function requireWatch(store: Store, id: string): Promise<Watch> {
+export async function requireWatch(store: Reader, id: string): Promise<Watch> {
   const row = await first(store.select(fields(watches)).from(watches).where(eq(watches.id, id)).limit(1));
+  if (!row) throw notFound("watch");
+  return row;
+}
+
+// requireWatch with a row lock (`for update`) until the commit. A link of an issue and a create of a question
+// in the watch both take it before they read the issue, so they run one after the other: a create that commits
+// during a link does not keep a null issue. Each request takes it before it writes a run of the watch, so two
+// requests do not deadlock. On the pool of one connection (ADR 0014) the race cannot happen.
+export async function lockWatch(store: Store, id: string): Promise<Watch> {
+  const row = await first(store.select(fields(watches)).from(watches).where(eq(watches.id, id)).limit(1).for("update"));
   if (!row) throw notFound("watch");
   return row;
 }
@@ -43,12 +56,56 @@ export function requireNotDone(watch: Watch) {
   if (watch.doneAt) throw conflict("the watch is done");
 }
 
+// The watch on the issue that is not done, if there is one.
+async function openWatchOf(store: Reader, issue: string): Promise<{ id: string } | undefined> {
+  return first(
+    store
+      .select({ id: watches.id })
+      .from(watches)
+      .where(and(eq(watches.issue, issue), isNull(watches.doneAt)))
+      .limit(1),
+  );
+}
+
+// Throws 409 when another watch on the issue is not done. An issue has one watch that is not done at most.
+async function requireNoOpenWatch(store: Reader, issue: string) {
+  const other = await openWatchOf(store, issue);
+  if (other) throw conflict(`issue ${issue} already has a watch that is not done: ${other.id}`);
+}
+
+// A watch with a chat run is a chat (ADR 0011).
+export async function isChat(store: Reader, watchId: string): Promise<boolean> {
+  const row = await first(
+    store
+      .select({ id: runs.id })
+      .from(runs)
+      .where(and(eq(runs.watchId, watchId), eq(runs.kind, "chat")))
+      .limit(1),
+  );
+  return Boolean(row);
+}
+
+// Throws 409 when a chat is not done: one chat at a time is open (ADR 0011).
+async function requireNoOpenChat(store: Reader) {
+  const open = await first(
+    store
+      .selectDistinct({ id: watches.id })
+      .from(watches)
+      .innerJoin(runs, eq(runs.watchId, watches.id))
+      .where(and(isNull(watches.doneAt), eq(runs.kind, "chat")))
+      .limit(1),
+  );
+  if (open) throw conflict(`chat ${open.id} is not done: mark it done first`);
+}
+
 // Starts the watch and its first run. An open sighting of the issue becomes watched, with the
-// prompt as its message.
+// prompt as its message. A chat starts only when no other chat is open.
 export async function startWatch(
   store: Store,
   input: { issue: string | null; kind: StartKind; prompt: string },
 ): Promise<StartedWatch> {
+  if (input.issue) await requireNoOpenWatch(store, input.issue);
+  if (input.kind === "chat") await requireNoOpenChat(store);
   const at = now();
   const [watch] = await store
     .insert(watches)
@@ -65,18 +122,22 @@ export async function startWatch(
 }
 
 // A run of a done watch asked a question, so the watch is open again: the run waits for the answer,
-// and the page shows the question and Mark done.
+// and the page shows the question and Mark done. When another watch on the issue is not done, the watch
+// stays done, because an issue has one watch that is not done at most. The question is still stored and
+// shows on its watch and its issue.
 export async function reopenForRun(store: Store, run: { watchId: string }) {
-  await store.update(watches).set({ doneAt: null }).where(eq(watches.id, run.watchId));
+  const watch = await requireWatch(store, run.watchId);
+  if (!watch.doneAt) return;
+  if (watch.issue && (await openWatchOf(store, watch.issue))) return;
+  await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id));
 }
 
-// The user ends the watch. A queued run would start after the end, so it blocks the same as a running,
-// waiting or interrupted run. An open question blocks, because its answer resumes the run. A message that waits for
-// the agent blocks, because it resumes the run. An extraction that the runner files is still unfiled.
-// A done watch stays as it is.
-async function markDone(store: Store, id: string): Promise<Watch> {
-  const watch = await requireWatch(store, id);
-  if (watch.doneAt) return watch;
+// The check of Mark done that keeps the watch open, with the text of its 409. Null when all the checks pass.
+// A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An
+// open question blocks, because its answer resumes the run. A message that waits for the agent blocks, because
+// it resumes the run. An answer that waits for its run blocks, because the resume of a done watch fails. An
+// extraction that the runner files is still unfiled.
+async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
   const run = await first(
     store
       .select({ id: runs.id })
@@ -84,7 +145,7 @@ async function markDone(store: Store, id: string): Promise<Watch> {
       .where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)))
       .limit(1),
   );
-  if (run) throw conflict("the watch has a queued, running, waiting or interrupted run");
+  if (run) return "the watch has a queued, running, waiting or interrupted run";
   const question = await first(
     store
       .select({ id: questions.id })
@@ -93,8 +154,25 @@ async function markDone(store: Store, id: string): Promise<Watch> {
       .where(and(eq(runs.watchId, watch.id), eq(questions.status, "open")))
       .limit(1),
   );
-  if (question) throw conflict("a run of the watch has an open question");
-  if (await messageWaits(store, watch.id)) throw conflict("a message waits for the agent");
+  if (question) return "a run of the watch has an open question";
+  if (await messageWaits(store, watch.id)) return "a message waits for the agent";
+  // An answer to a question or to the findings of a review that the runner has not given to the agent yet.
+  // Done would make the resume fail, and the agent never reads the answer.
+  const answer = await first(
+    store
+      .select({ id: wakeups.id })
+      .from(wakeups)
+      .innerJoin(runs, eq(runs.id, wakeups.runId))
+      .where(
+        and(
+          eq(runs.watchId, watch.id),
+          inArray(wakeups.reason, ["question-answered", "review-answered"]),
+          isNull(wakeups.ackedAt),
+        ),
+      )
+      .limit(1),
+  );
+  if (answer) return "an answer waits for its run";
   const unfiled = await first(
     store
       .select({ count: count() })
@@ -102,22 +180,58 @@ async function markDone(store: Store, id: string): Promise<Watch> {
       .where(and(eq(extractions.watchId, watch.id), eq(extractions.status, "unfiled"))),
   );
   const n = unfiled?.count ?? 0;
-  if (n) throw conflict(`the watch has ${n} unfiled ${n === 1 ? "extraction" : "extractions"}`);
+  if (n) return `the watch has ${n} unfiled ${n === 1 ? "extraction" : "extractions"}`;
+  return null;
+}
+
+// The user ends the watch, after the checks of doneBlocker. A done watch stays as it is.
+async function markDone(store: Store, id: string): Promise<Watch> {
+  const watch = await requireWatch(store, id);
+  if (watch.doneAt) return watch;
+  const blocked = await doneBlocker(store, watch);
+  if (blocked) throw conflict(blocked);
   const [done] = await store.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id)).returning(fields(watches));
   return done!;
 }
 
+// The runner saw the merge of the PR at prUrl. The merge ends the watch after the checks of Mark done,
+// and only once: when mergeDoneAt is set, also after a reopen, the call writes nothing. A failed check keeps
+// the watch open, and a later call tries again. prMergedAt keeps its first value. A watch that the user
+// marked done keeps its doneAt and gets no mergeDoneAt. When prUrl is not the PR of the watch, the call
+// writes nothing: the watch got a new PR after the runner read its list. samePr compares the PRs as the
+// runner does, so a rename of the repo keeps the merge.
+async function markMerged(store: Store, id: string, prUrl: string, mergedAt: string): Promise<MergedWatchResult> {
+  const watch = await requireWatch(store, id);
+  if (!watch.prUrl || !samePr(watch.prUrl, prUrl) || watch.mergeDoneAt) return { watch, blocked: null };
+  const blocked = watch.doneAt ? null : await doneBlocker(store, watch);
+  const prMergedAt = watch.prMergedAt ?? mergedAt;
+  if (watch.doneAt || blocked) {
+    if (watch.prMergedAt) return { watch, blocked };
+    const [row] = await store.update(watches).set({ prMergedAt }).where(eq(watches.id, watch.id)).returning(fields(watches));
+    return { watch: row!, blocked };
+  }
+  const at = now();
+  const [done] = await store
+    .update(watches)
+    .set({ prMergedAt, mergeDoneAt: at, doneAt: at })
+    .where(eq(watches.id, watch.id))
+    .returning(fields(watches));
+  return { watch: done!, blocked: null };
+}
+
 // The user opens a done watch again, to start more runs or send more messages in it. The runs stay as
-// they are. An open watch stays as it is.
+// they are. An open watch stays as it is. A chat opens again only when no other chat is open.
 async function reopen(store: Store, id: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (!watch.doneAt) return watch;
+  if (watch.issue) await requireNoOpenWatch(store, watch.issue);
+  if (await isChat(store, watch.id)) await requireNoOpenChat(store);
   const [row] = await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id)).returning(fields(watches));
   return row!;
 }
 
 // The Linear status of the issue in the issue store. Null when the store has no row for the key.
-async function issueStatus(store: Store, issue: string | null): Promise<string | null> {
+async function issueStatus(store: Reader, issue: string | null): Promise<string | null> {
   if (!issue) return null;
   return (await first(store.select({ status: issues.status }).from(issues).where(eq(issues.key, issue)).limit(1)))?.status ?? null;
 }
@@ -127,6 +241,7 @@ async function issueStatus(store: Store, issue: string | null): Promise<string |
 async function startRun(store: Store, id: string, input: { kind: StartKind; prompt: string }): Promise<Run> {
   const watch = await requireWatch(store, id);
   requireNotDone(watch);
+  await requireChatFits(store, watch, input.kind);
   if (input.kind === "implementation") {
     if (!watch.issue) throw conflict("a dev run needs a watch with an issue");
     const status = await issueStatus(store, watch.issue);
@@ -141,22 +256,17 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
 // issue becomes watched, as in startWatch. The same issue again gives the watch as it is, also when
 // the issue closed after the link: the request writes nothing. The issue must be in the issue store
 // and not closed.
+// The lock comes first: a question that a create inserts in the watch during the link gets the issue. A create
+// of a question also locks the watch before it writes the run, so the two requests do not deadlock.
 async function linkIssue(store: Store, id: string, issue: string): Promise<Watch> {
-  const watch = await requireWatch(store, id);
+  const watch = await lockWatch(store, id);
   if (watch.issue === issue) return watch;
   if (watch.issue) throw conflict(`the watch already has issue ${watch.issue}`);
   requireNotDone(watch);
   const row = await first(store.select().from(issues).where(eq(issues.key, issue)).limit(1));
   if (!row) throw new HttpError(404, { error: `issue ${issue} is not synced or does not exist` });
   if (isClosed(row)) throw conflict(`issue ${issue} is closed`);
-  const other = await first(
-    store
-      .select({ id: watches.id })
-      .from(watches)
-      .where(and(eq(watches.issue, issue), isNull(watches.doneAt)))
-      .limit(1),
-  );
-  if (other) throw conflict(`issue ${issue} already has a watch that is not done: ${other.id}`);
+  await requireNoOpenWatch(store, issue);
   // An issue has one active run at most, also when no watch holds the issue.
   const run = await first(
     store
@@ -165,7 +275,7 @@ async function linkIssue(store: Store, id: string, issue: string): Promise<Watch
       .where(and(eq(runs.issue, issue), inArray(runs.status, active)))
       .limit(1),
   );
-  if (run) throw conflict(`issue ${issue} already has a queued, running, waiting or interrupted run`);
+  if (run) throw issueHasActiveRun(issue);
   const at = now();
   await store.update(runs).set({ issue, updatedAt: at }).where(eq(runs.watchId, watch.id));
   const runIds = store.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watch.id));
@@ -178,12 +288,19 @@ async function linkIssue(store: Store, id: string, issue: string): Promise<Watch
   return linked!;
 }
 
-// The PR of the watch. A new URL replaces the PR and its time. The same URL again writes nothing. A done watch
-// takes it too: the PR is a record of the watch, and starts no run.
+// The PR of the watch. A new URL replaces the PR and its time. A new PR also clears prMergedAt and mergeDoneAt:
+// the merge of the new PR can end the watch. A new URL of the same PR (samePr), for example after a rename of
+// the repo, keeps them. The same URL again writes nothing. A done watch takes it too: the PR is a record of the
+// watch, and starts no run.
 async function setPr(store: Store, id: string, prUrl: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.prUrl === prUrl) return watch;
-  const [row] = await store.update(watches).set({ prUrl, prOpenedAt: now() }).where(eq(watches.id, watch.id)).returning(fields(watches));
+  const merge = watch.prUrl && samePr(watch.prUrl, prUrl) ? {} : { prMergedAt: null, mergeDoneAt: null };
+  const [row] = await store
+    .update(watches)
+    .set({ prUrl, prOpenedAt: now(), ...merge })
+    .where(eq(watches.id, watch.id))
+    .returning(fields(watches));
   return row!;
 }
 
@@ -192,12 +309,12 @@ export type WatchRouteOptions = {
   activityRetentionDays?: number;
 };
 
-export function watchRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_DAYS }: WatchRouteOptions = {}) {
+export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_DAYS }: WatchRouteOptions = {}) {
   return new Hono()
     // Starts the watch and its first run in one transaction.
     .post("/", async (c) => {
       const input = await readBody(c, CreateWatch);
-      const started = await db.transaction((tx) => startWatch(tx, input));
+      const started = await db.write((tx) => startWatch(tx, input));
       return c.json(started satisfies StartedWatch, 201);
     })
     .get("/", async (c) => {
@@ -231,7 +348,7 @@ export function watchRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION
     })
     .post("/:id/runs", async (c) => {
       const input = await readBody(c, StartWatchRun);
-      const run = await db.transaction((tx) => startRun(tx, c.req.param("id"), input));
+      const run = await db.write((tx) => startRun(tx, c.req.param("id"), input));
       return c.json(run satisfies Run, 201);
     })
     .get("/:id/messages", async (c) => {
@@ -241,7 +358,7 @@ export function watchRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION
     // A done watch gets no message: no run resumes in it.
     .post("/:id/messages", async (c) => {
       const input = await readBody(c, CreateMessage);
-      const row = await db.transaction(async (tx) => {
+      const row = await db.write(async (tx) => {
         const watch = await requireWatch(tx, c.req.param("id"));
         requireNotDone(watch);
         return addUserMessage(tx, watch.id, input.text);
@@ -251,7 +368,7 @@ export function watchRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION
     // An issue list of the agent of a run of the watch. A done watch also takes it: it starts no run.
     .post("/:id/suggestions", async (c) => {
       const input = await readBody(c, CreateSuggestion);
-      const { row, repeat } = await db.transaction(async (tx) =>
+      const { row, repeat } = await db.write(async (tx) =>
         addSuggestion(tx, (await requireWatch(tx, c.req.param("id"))).id, input),
       );
       return c.json(row satisfies Suggestion, repeat ? 200 : 201);
@@ -261,21 +378,27 @@ export function watchRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION
       return c.json((await listExtractions(db, watch.id)) satisfies Extraction[]);
     })
     .post("/:id/done", async (c) => {
-      const watch = await db.transaction((tx) => markDone(tx, c.req.param("id")));
+      const watch = await db.write((tx) => markDone(tx, c.req.param("id")));
       return c.json(watch satisfies Watch);
     })
+    // The runner saw the merge of the PR of the watch: see markMerged.
+    .post("/:id/merged", async (c) => {
+      const { prUrl, mergedAt } = await readBody(c, MergedWatch);
+      const result = await db.write((tx) => markMerged(tx, c.req.param("id"), prUrl, mergedAt));
+      return c.json(result satisfies MergedWatchResult);
+    })
     .post("/:id/reopen", async (c) => {
-      const watch = await db.transaction((tx) => reopen(tx, c.req.param("id")));
+      const watch = await db.write((tx) => reopen(tx, c.req.param("id")));
       return c.json(watch satisfies Watch);
     })
     .post("/:id/issue", async (c) => {
       const { issue } = await readBody(c, LinkWatch);
-      const watch = await db.transaction((tx) => linkIssue(tx, c.req.param("id"), issue));
+      const watch = await db.write((tx) => linkIssue(tx, c.req.param("id"), issue));
       return c.json(watch satisfies Watch);
     })
     .post("/:id/pr", async (c) => {
       const { prUrl } = await readBody(c, SetWatchPr);
-      const watch = await db.transaction((tx) => setPr(tx, c.req.param("id"), prUrl));
+      const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl));
       return c.json(watch satisfies Watch);
     });
 }

@@ -1,6 +1,7 @@
 # Watch Tower stack: the API, the web app, the database and the browser in compose, the runner
 # detached in the devcontainer.
-# make up, make down, make logs, make status, make runner, make worktree.
+# make up, make down, make logs, make status, make runner, make worktree, make install,
+# make prune.
 # make rebuild and make shell run on the host: they drive the devcontainer of this checkout.
 
 # -p gives the project name of .env precedence over COMPOSE_PROJECT_NAME in the shell:
@@ -15,6 +16,8 @@ PROJECT := $(call env,COMPOSE_PROJECT_NAME)
 DOCKER ?= docker
 # The prune of make up keeps a network younger than this, in seconds.
 NET_GRACE ?= 300
+# make prune keeps stopped containers and build cache younger than this. A Docker "until" duration.
+PRUNE_AGE ?= 72h
 COMPOSE := BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(DOCKER) compose $(if $(PROJECT),-p $(PROJECT))
 SERVICES := watchtower-db watchtower-api watchtower-web watchtower-browser
 RUNNER ?= pnpm --filter @watchtower/runner start serve
@@ -26,6 +29,10 @@ PID := $(DATA)/runner.pid
 LOG := $(DATA)/runner.log
 # Seconds to wait after SIGTERM, then SIGKILL.
 STOP_TIMEOUT ?= 10
+# The cwd of a runner process of this checkout: pnpm runs cli.ts in the runner package. A runner of a
+# worktree has its cwd under .worktrees/, so the stop of this checkout leaves it alive.
+# The test points RUNNER_CWD at a temp dir, so that it does not stop the runner of the checkout.
+RUNNER_CWD ?= $(CURDIR)/packages/runner
 # The devcontainer CLI. Set DEVCONTAINER=devcontainer to use an installed binary in place of npx.
 DEVCONTAINER ?= npx --yes @devcontainers/cli@0.89.0
 
@@ -45,11 +52,19 @@ UP_RUNNER := $(if $(WATCHTOWER_RUN),,$(if $(WORKTREE),$(filter 1,$(WORKTREE_RUNN
 # The runner reads the API URL and the token from its env. The port of .env wins over the
 # shell, as the project name does. The token of the shell wins, as it does for compose.
 # In a worktree, the API URL of the worktree also wins over the shell: a runner of a worktree
-# never claims work from the primary api. 8100 is the port of the primary api, so a worktree
-# without WATCHTOWER_API_PORT in its .env starts no runner.
+# never claims work from the primary api. The command line wins over .env.
+# The port of the primary api is WATCHTOWER_API_PORT of the .env of the primary checkout, else
+# 8100. That .env is next to the common git dir. When git gives no common dir, for example for a
+# broken .git link, PRIMARY_ENV_FILE is empty and the port is 8100. Without the check, the file is
+# .env, the .env of the worktree. The test points PRIMARY_ENV_FILE at a temp file.
+# In a worktree, no runner starts when the port of the runner URL is empty or is the port of the
+# primary api: a worktree .env without WATCHTOWER_API_PORT, a copy of the primary .env, or a
+# WATCHTOWER_API_PORT of the primary api on the command line.
 ENV_PORT := $(call env,WATCHTOWER_API_PORT)
 WATCHTOWER_API_PORT := $(or $(ENV_PORT),8100)
-NO_RUNNER_PORT := $(if $(WORKTREE),$(if $(ENV_PORT),,1))
+GIT_COMMON := $(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+PRIMARY_ENV_FILE ?= $(if $(GIT_COMMON),$(dir $(GIT_COMMON)).env)
+SET_PORT := $(if $(filter command line,$(origin WATCHTOWER_API_PORT)),$(WATCHTOWER_API_PORT),$(ENV_PORT))
 WATCHTOWER_TOKEN ?= $(call env,WATCHTOWER_TOKEN)
 ifneq ($(WORKTREE),)
 WATCHTOWER_API_URL := http://localhost:$(WATCHTOWER_API_PORT)
@@ -57,6 +72,23 @@ else
 WATCHTOWER_API_URL ?= http://localhost:$(WATCHTOWER_API_PORT)
 endif
 export WATCHTOWER_API_URL WATCHTOWER_TOKEN
+# The port of http://user:password@host:port/path, empty when the URL has none. The userinfo is
+# before the last @. The port is after the last : of the host part, also for an IPv6 host
+# ([::1]:8100). A port that is not all digits is empty.
+URL_HOST := $(lastword $(subst @, ,$(word 2,$(subst /, ,$(WATCHTOWER_API_URL)))))
+# $(call digits,x) is x when x is all digits, else empty.
+digits = $(if $(strip $(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 4,,$(subst 5,,$(subst 6,,$(subst 7,,$(subst 8,,$(subst 9,,$(1)))))))))))),,$(1))
+URL_PORT := $(if $(findstring :,$(URL_HOST)),$(call digits,$(lastword $(subst :, ,$(URL_HOST)))))
+# A primary port that is not all digits is not a port: then the primary port is 8100.
+# $(call nozeros,x) removes the leading zeros of each word of x: 08100 and 8100 are the same port.
+# A word of zeros only becomes 0.
+nozero = $(if $(filter 0%,$(1)),$(if $(filter 0,$(1)),0,$(call nozero,$(patsubst 0%,%,$(1)))),$(1))
+nozeros = $(foreach w,$(1),$(call nozero,$(w)))
+ifneq ($(WORKTREE),)
+PRIMARY_PORT := $(call nozeros,$(or $(foreach w,$(shell sed -n 's/^WATCHTOWER_API_PORT=//p' '$(PRIMARY_ENV_FILE)' 2>/dev/null),$(call digits,$(w))),8100))
+NO_RUNNER_PORT := $(if $(and $(SET_PORT),$(URL_PORT)),,1)
+PRIMARY_RUNNER_PORT := $(if $(NO_RUNNER_PORT),,$(filter $(PRIMARY_PORT),$(call nozeros,$(URL_PORT))))
+endif
 
 # watchtower-db runs as the user of make, so the files of .data/pg belong to that user and not to
 # uid 70 of the image. Then a removal of the checkout needs no sudo. The shell sets UID, but not
@@ -65,7 +97,7 @@ WATCHTOWER_UID := $(shell id -u)
 WATCHTOWER_GID := $(shell id -g)
 export WATCHTOWER_UID WATCHTOWER_GID
 
-.PHONY: up down runner logs status worktree rebuild shell
+.PHONY: up down runner logs status worktree install prune rebuild shell
 
 ## Start or restart the stack: stop the runner, prune the watchtower-* networks, make .data/pg,
 ## compose up (db, api, web, browser), then start the runner.
@@ -113,11 +145,16 @@ logs:
 	@mkdir -p $(DATA) && touch $(LOG)
 	tail -f $(LOG)
 
-## The compose services with their health, and the runner pid or "not running".
+## The compose services with their health, the runner pid of the pid file, and each runner process of
+## the checkout with its session. "runner: not running" when there is none.
 status:
 	@$(COMPOSE) ps $(SERVICES)
-	@pid=$$(cat $(PID) 2>/dev/null); \
-	if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then echo "runner: $$pid"; else echo "runner: not running"; fi
+	@pid=$$(cat $(PID) 2>/dev/null); pids=$$($(runner_pids)); \
+	if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then echo "runner: $$pid (pid file)"; \
+	elif [ -z "$$pids" ]; then echo "runner: not running"; fi; \
+	for p in $$pids; do \
+		echo "runner process: $$p, session $$(ps -o sid= -p "$$p" | tr -d ' '): $$(tr '\0' ' ' <"/proc/$$p/cmdline" 2>/dev/null)"; \
+	done
 
 ## Create .worktrees/$(NAME) on its branch, with the env files, its own compose project and ports.
 ## NAME=<name> [BRANCH=<branch>] [BASE=<ref>]
@@ -125,6 +162,37 @@ status:
 ## The values do not go into the shell text, so a quote or a backtick in them does no harm.
 worktree:
 	scripts/worktree
+
+## pnpm install --frozen-lockfile in this checkout, under the install lock that the worktrees of
+## /workspace and of repos/watchtower share. See scripts/install-deps.
+install:
+	scripts/install-deps
+
+## Free the space of the docker-in-docker: remove the stopped containers created more than
+## PRUNE_AGE ago (default 72h), the build cache older than PRUNE_AGE, and the anonymous volumes that
+## no container uses. [PRUNE_AGE=<until>]
+## A person runs it. No running container, named volume, image, network or bind mount is touched.
+## Docker compares PRUNE_AGE with the time that a container was created, not the time that it
+## stopped: a container that stopped a short time ago is removed if it was created before PRUNE_AGE.
+## Each step prints the space that Docker freed. A failed step warns and
+## the next step runs; make prune then exits non-zero. With WATCHTOWER_RUN, it fails and no step
+## runs: an agent must not remove the data of other stacks.
+prune:
+	@if [ -n "$(WATCHTOWER_RUN)" ]; then \
+		echo "prune: not run, WATCHTOWER_RUN is set: a run of the runner never removes the data of other stacks." >&2; \
+		exit 1; \
+	fi; \
+	if ! $(DOCKER) info >/dev/null 2>&1; then echo "prune: docker is not reachable" >&2; exit 1; fi; \
+	failed=; \
+	echo "prune: stopped containers created more than $(PRUNE_AGE) ago"; \
+	$(DOCKER) container prune -f --filter "until=$(PRUNE_AGE)" || \
+		{ echo "prune: warning, the container prune failed" >&2; failed=1; }; \
+	echo "prune: anonymous volumes that no container uses"; \
+	$(DOCKER) volume prune -f || { echo "prune: warning, the volume prune failed" >&2; failed=1; }; \
+	echo "prune: build cache older than $(PRUNE_AGE)"; \
+	$(DOCKER) builder prune -f --filter "until=$(PRUNE_AGE)" || \
+		{ echo "prune: warning, the build cache prune failed" >&2; failed=1; }; \
+	[ -z "$$failed" ]
 
 ## On the host: remove the devcontainer of this checkout and build it again from .devcontainer/.
 rebuild:
@@ -145,15 +213,19 @@ endef
 # setsid makes the runner the leader of a new session, so a closed terminal does not stop it.
 # The session leader writes its own pid: setsid forks when it is already a process group leader.
 # env -u removes the state of make from the env of the runner. Without it, the runner gives
-# WORKTREE_RUNNER=1, DATA and ENV_FILE to the agent of a run. Then a make up of the agent in its
-# worktree starts a runner, or stops the runner of this checkout.
+# WORKTREE_RUNNER=1, DATA, ENV_FILE and PRIMARY_ENV_FILE to the agent of a run. Then a make up of
+# the agent in its worktree starts a runner, or stops the runner of this checkout.
 define start_runner
 if [ -n "$(NO_RUNNER_PORT)" ]; then \
 	echo "runner: not started, $(ENV_FILE) has no WATCHTOWER_API_PORT. A worktree runner needs the port of the worktree api." >&2; \
 	exit 1; \
 fi; \
+if [ -n "$(PRIMARY_RUNNER_PORT)" ]; then \
+	echo "runner: not started, port $(PRIMARY_RUNNER_PORT) is the port of the primary api ($(or $(PRIMARY_ENV_FILE),no primary .env: the default port 8100)). A worktree runner needs the port of the worktree api." >&2; \
+	exit 1; \
+fi; \
 mkdir -p $(DATA); \
-env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -u ENV_FILE \
+env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -u ENV_FILE -u PRIMARY_ENV_FILE \
 	setsid sh -c 'echo $$$$ > $(PID); exec nohup $(RUNNER)' </dev/null >>$(LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(PID) ] && break; sleep 0.1; done; \
 echo "runner: $$(cat $(PID)), log in $(LOG)"
@@ -183,21 +255,84 @@ for net in $$nets; do \
 done; true
 endef
 
-# SIGTERM the runner, then wait until its whole session exits. pnpm runs the script in a process
-# group of its own, so the wait and the SIGKILL go by session, not by group.
+# The pids of the runner processes of this checkout: each process whose cwd is RUNNER_CWD and whose
+# command line has "cli.ts serve". It does not depend on the pid file: a runner that another shell
+# started, or that started when the pid file held another pid, has no pid in it (WT-436).
+define runner_pids
+for p in /proc/[0-9]*; do \
+	[ "$$(readlink "$$p/cwd" 2>/dev/null)" = "$(RUNNER_CWD)" ] || continue; \
+	case "$$(tr '\0' ' ' <"$$p/cmdline" 2>/dev/null)" in *"cli.ts serve"*) echo "$${p#/proc/}" ;; esac; \
+done
+endef
+
+# Stop the runner of the pid file and each runner process of the checkout (runner_pids), with their
+# sessions. SIGTERM goes to the leader of each session, then the stop waits until each session exits.
+# After STOP_TIMEOUT it sends SIGKILL to the session, and waits up to 1 s more for it to go. pnpm runs
+# the script in a process group of its own, so the wait and the SIGKILL go by session, not by group.
+# Only the leader gets SIGTERM: pnpm gives it to the runner, and a second SIGTERM would kill the runner
+# before it interrupts its runs.
+# The script of pnpm ("sh -c"), tsx and node have "cli.ts serve" in their command line. pnpm does not.
+# Only the top one of each tree counts. The session of the pid file, and a session whose leader is the
+# top runner process or its parent (pnpm), holds only the runner: setsid started it for the runner. A
+# session whose leader exited can hold other processes: the stop does that as for a terminal. It sends
+# SIGTERM to the process group of each top runner process, and SIGKILL only to the top process and its
+# children, not to the session. A runner that started in a terminal has the session of the shell of the
+# terminal. The stop does not kill that shell: it sends SIGTERM to the process group of the top runner
+# process, then waits, and then sends SIGKILL to the top process and its children. The script of pnpm
+# does not give a SIGTERM to tsx, so SIGTERM to the script only does not stop the runner (WT-436). pnpm
+# starts the script in a process group of its own, and tsx gives a SIGTERM to node only when node did
+# not get it. When the top process does not lead its group, or the group is the group of the make
+# shell, only the top process gets SIGTERM.
+# A session without a terminal whose leader is alive and is not the top runner process or its parent
+# (pnpm) is the session of another process: for example a shell that started the runner in the
+# background. The stop does that as for a terminal, so that it does not give SIGTERM to that leader or
+# SIGKILL to the other processes of its session.
 # Runs that are running when the runner stops are lost until WT-32 resumes them. An api from before
 # the status filter lists every run, so jq keeps only the running ones.
 define stop_runner
-pid=$$(cat $(PID) 2>/dev/null); \
-if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then \
+pid=$$(cat $(PID) 2>/dev/null); sids=""; tops=""; procs=""; others=""; exited=""; \
+if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then sids="$$pid"; fi; \
+tree() { echo "$$1"; for c in $$(pgrep -P "$$1"); do tree "$$c"; done; }; \
+me=$$(ps -o pgid= -p $$$$ | tr -d ' '); \
+term() { g=$$(ps -o pgid= -p "$$1" 2>/dev/null | tr -d ' '); \
+	if [ "$$g" = "$$1" ] && [ "$$g" != "$$me" ]; then kill -TERM "-$$g" 2>/dev/null; else kill -TERM "$$1" 2>/dev/null; fi; }; \
+found=" $$($(runner_pids) | tr '\n' ' ') "; \
+for p in $$found; do \
+	case "$$found" in *" $$(ps -o ppid= -p "$$p" 2>/dev/null | tr -d ' ') "*) continue ;; esac; \
+	sid=$$(ps -o sid= -p "$$p" 2>/dev/null | tr -d ' '); [ -n "$$sid" ] || continue; \
+	tops="$$tops $$p"; \
+	case " $$sids " in *" $$sid "*) continue ;; esac; \
+	tty=$$(ps -o tty= -p "$$sid" 2>/dev/null | tr -d ' '); \
+	ppid=$$(ps -o ppid= -p "$$p" 2>/dev/null | tr -d ' '); \
+	if [ -n "$$tty" ] && [ "$$tty" != "?" ]; then procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
+	elif ! kill -0 "$$sid" 2>/dev/null; then exited="$$exited $$p"; procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
+	elif [ "$$sid" != "$$ppid" ] && [ "$$sid" != "$$p" ]; then \
+		others="$$others $$p"; procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
+	else sids="$$sids $$sid"; fi; \
+done; \
+if [ -n "$$sids$$procs" ]; then \
 	running=$$(curl -fsS --max-time 5 $${WATCHTOWER_TOKEN:+-H "Authorization: Bearer $$WATCHTOWER_TOKEN"} \
 		"$$WATCHTOWER_API_URL/runs?status=running" 2>/dev/null \
 		| jq -r '.[] | select(.status == "running") | "  \(.id) \(.issue // "no issue") \(.kind // "from status")"' 2>/dev/null); \
 	if [ -n "$$running" ]; then echo "runner restart stops these running runs:"; echo "$$running"; fi; \
-	echo "runner: stopping $$pid"; \
-	kill -TERM "$$pid" 2>/dev/null; \
-	i=0; while pgrep -s "$$pid" >/dev/null && [ $$i -lt $$(($(STOP_TIMEOUT) * 10)) ]; do sleep 0.1; i=$$((i + 1)); done; \
-	if pgrep -s "$$pid" >/dev/null; then echo "runner: no exit after $(STOP_TIMEOUT) s, SIGKILL"; pkill -KILL -s "$$pid"; fi; \
+	for sid in $$sids; do \
+		echo "runner: stopping $$sid"; \
+		if kill -0 "$$sid" 2>/dev/null; then kill -TERM "$$sid" 2>/dev/null; \
+		else for p in $$tops; do [ "$$(ps -o sid= -p "$$p" 2>/dev/null | tr -d ' ')" = "$$sid" ] && term "$$p"; done; fi; \
+	done; \
+	for p in $$tops; do case " $$procs " in *" $$p "*) \
+		case " $$others " in *" $$p "*) echo "runner: stopping $$p, in the session of another process" ;; *) \
+		case " $$exited " in *" $$p "*) echo "runner: stopping $$p, in a session whose leader exited" ;; \
+		*) echo "runner: stopping $$p, in the session of a terminal" ;; esac ;; esac; term "$$p" ;; esac; done; \
+	left() { for sid in $$sids; do pgrep -s "$$sid" >/dev/null && return 0; done; \
+		for p in $$procs; do kill -0 "$$p" 2>/dev/null && return 0; done; return 1; }; \
+	i=0; while left && [ $$i -lt $$(($(STOP_TIMEOUT) * 10)) ]; do sleep 0.1; i=$$((i + 1)); done; \
+	if left; then \
+		echo "runner: no exit after $(STOP_TIMEOUT) s, SIGKILL"; \
+		for sid in $$sids; do pkill -KILL -s "$$sid"; done; \
+		for p in $$procs; do kill -KILL "$$p" 2>/dev/null; done; \
+		i=0; while left && [ $$i -lt 10 ]; do sleep 0.1; i=$$((i + 1)); done; \
+	fi; \
 fi; \
 rm -f $(PID)
 endef

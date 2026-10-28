@@ -17,7 +17,7 @@ async function cli(args: string[]): Promise<unknown[]> {
     req.on("data", (chunk) => (data += chunk));
     req.on("end", () => {
       bodies.push(JSON.parse(data || "null"));
-      const watch = { id: "w1", issue: "WT-1", createdAt: "2026-01-01T00:00:00.000Z", doneAt: null, prUrl: null, prOpenedAt: null };
+      const watch = { id: "w1", issue: "WT-1", createdAt: "2026-01-01T00:00:00.000Z", doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null };
       res.writeHead(201, { "content-type": "application/json" });
       res.end(JSON.stringify({ watch, run: run({ watchId: "w1", issue: "WT-1", kind: "scoping", status: "queued" }) }));
     });
@@ -52,5 +52,15 @@ describe("cli run", () => {
 
   it("starts a merge run with --kind merge", async () => {
     expect(await cli(["run", "WT-1", "--kind", "merge"])).toEqual([{ issue: "WT-1", prompt: "", kind: "merge" }]);
+  }, 20_000);
+
+  it("starts a chat without an issue, with or without --kind chat", async () => {
+    const chat = { issue: null, prompt: "Write an ADR", kind: "chat" };
+    expect(await cli(["run", "--prompt", "Write an ADR"])).toEqual([chat]);
+    expect(await cli(["run", "--kind", "chat", "--prompt", "Write an ADR"])).toEqual([chat]);
+  }, 20_000);
+
+  it("starts no chat with an issue", async () => {
+    await expect(cli(["run", "WT-1", "--kind", "chat"])).rejects.toThrow();
   }, 20_000);
 });

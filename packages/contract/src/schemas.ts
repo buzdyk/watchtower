@@ -383,13 +383,18 @@ export const Watch = z.object({
   id: Id,
   issue: IssueKey.nullable(),
   createdAt: Timestamp,
-  // When the user marked the watch done. Null while the watch is open. The run statuses do not set it.
-  // A new question of a run of the watch sets it back to null.
+  // When the user marked the watch done, or the merge of its PR did. Null while the watch is open. The run
+  // statuses do not set it. A new question of a run of the watch sets it back to null.
   doneAt: Timestamp.nullable(),
   // The pull request of the watch, and the PR that a handoff or merge run works on. Null until the watch has a PR.
   prUrl: z.string().url().nullable(),
   // When the watch got its PR. Null while the watch has no PR.
   prOpenedAt: Timestamp.nullable(),
+  // When the PR of the watch merged. Null until the runner sees the merge. A new PR sets it back to null.
+  prMergedAt: Timestamp.nullable(),
+  // When the merge of the PR marked the watch done. The merge marks a watch done only once: a reopen keeps
+  // this time, so a watch that the user reopens stays open. A new PR sets it back to null.
+  mergeDoneAt: Timestamp.nullable(),
 });
 
 // --- Runs --------------------------------------------------------------------
@@ -398,9 +403,11 @@ export const Watch = z.object({
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
 // handoff: /handoff-pr on the PR of the watch, which must be the open PR of the branch of the issue (ADR 0009).
 // merge: merges the base into the PR of the watch, and pushes it (ADR 0013).
-export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge"]);
+// chat: a session that a person leads in the primary checkout of the runner (ADR 0011). A watch with a chat
+// run is a chat: it takes only chat runs, also after it gets an issue.
+export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "chat"]);
 // The kinds that the web app, the CLI and the runner start.
-export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge"]);
+export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "chat"]);
 // A full git commit hash.
 export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
 
@@ -487,17 +494,23 @@ export const CreateRun = z
     path: ["baseSha"],
   });
 
-// Starts a watch and its first run, a scoping run unless kind says otherwise.
+// Starts a watch and its first run. Without kind, the first run is a chat without an issue and a scoping
+// run with one. A chat starts without an issue, and a watch without an issue starts only as a chat.
 export const CreateWatch = z
   .object({
     prompt: z.string().default(""),
     issue: IssueKey.nullable().default(null),
-    kind: StartKind.default("scoping"),
+    kind: StartKind.optional(),
   })
   .refine((w) => w.issue !== null || w.prompt.trim() !== "", {
     message: "write a prompt, or give an issue key",
     path: ["prompt"],
-  });
+  })
+  .refine((w) => w.kind === undefined || (w.kind === "chat") === (w.issue === null), {
+    message: "a chat starts without an issue, and a watch without an issue starts as a chat",
+    path: ["kind"],
+  })
+  .transform((w) => ({ ...w, kind: w.kind ?? (w.issue === null ? "chat" : "scoping") }) satisfies { kind: StartKind });
 
 // The body of POST /watches/:id/runs: a new run in the watch. The prompt is the first user message of the run.
 export const StartWatchRun = z.object({
@@ -519,6 +532,14 @@ export const SetWatchPr = z.object({
   prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
 });
 
+// True when the two URLs name the same PR. The branch is in one repo, so the number names its PR: a rename
+// or a move of the repo changes the URL that gh gives, not the number.
+// A URL with no PR number names no PR but itself.
+export function samePr(a: string, b: string): boolean {
+  const number = (url: string) => /\/pull\/(\d+)/.exec(url)?.[1];
+  return a === b || (number(a) !== undefined && number(a) === number(b));
+}
+
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
   runs: z.array(Run),
@@ -534,6 +555,13 @@ export const WatchWithRuns = Watch.extend({
 });
 
 export const StartedWatch = z.object({ watch: Watch, run: Run });
+
+// The body of POST /watches/:id/merged: the runner saw the merge of the PR at prUrl, the PR of the watch in
+// the list that the runner read.
+export const MergedWatch = z.object({ prUrl: SetWatchPr.shape.prUrl, mergedAt: Timestamp });
+// The response of POST /watches/:id/merged. blocked: the Mark done check that keeps the watch open, with the
+// text of the 409 of Mark done. Null when the merge marked the watch done, or had nothing to do.
+export const MergedWatchResult = z.object({ watch: Watch, blocked: z.string().nullable() });
 
 // No interrupted: only POST /runs/:id/interrupt sets it, with the runner-restarted wakeup that resumes the run.
 export const UpdateRun = z
@@ -707,6 +735,21 @@ export const RunnerReport = ReportRunner.extend({ reportedAt: Timestamp });
 
 // Null before the first report. The runner reports when it starts and when its claim stops or starts again.
 export const RunnerState = z.object({ report: RunnerReport.nullable() });
+
+// The runner lease (WT-436): one runner process works at a time. A runner works only while it holds the lease.
+// The holder renews it on each tick of its serve loop. A runner that a SIGKILL stopped holds it until expiresAt.
+export const LEASE_TTL_MS = 60_000;
+
+export const TakeLease = z.object({
+  // A new UUID for each runner process.
+  runner: z.uuid(),
+  pid: z.number().int().positive().max(INT4_MAX),
+});
+
+export const ReleaseLease = TakeLease.pick({ runner: true });
+
+// The holder of the lease. The API sets expiresAt with its own clock: the time of the take plus LEASE_TTL_MS.
+export const RunnerLease = TakeLease.extend({ expiresAt: Timestamp });
 
 // --- In progress -------------------------------------------------------------
 
@@ -1099,6 +1142,8 @@ export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
 export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type DoneWatch = z.infer<typeof DoneWatch>;
 export type StartedWatch = z.infer<typeof StartedWatch>;
+export type MergedWatch = z.input<typeof MergedWatch>;
+export type MergedWatchResult = z.infer<typeof MergedWatchResult>;
 export type Run = z.infer<typeof Run>;
 export type RunStackService = z.infer<typeof RunStackService>;
 export type RunStack = z.infer<typeof RunStack>;
@@ -1130,6 +1175,12 @@ export type ClaimStop = z.infer<typeof ClaimStop>;
 export type ReportRunner = z.infer<typeof ReportRunner>;
 export type RunnerReport = z.infer<typeof RunnerReport>;
 export type RunnerState = z.infer<typeof RunnerState>;
+export type TakeLease = z.infer<typeof TakeLease>;
+export type ReleaseLease = z.infer<typeof ReleaseLease>;
+export type RunnerLease = z.infer<typeof RunnerLease>;
+// The result of a take. held: false when another runner holds the lease and it did not expire: lease is
+// that holder.
+export type LeaseResult = { held: boolean; lease: RunnerLease };
 export type DoneIssue = z.infer<typeof DoneIssue>;
 export type DoneRow = z.infer<typeof DoneRow>;
 export type Extraction = z.infer<typeof Extraction>;
