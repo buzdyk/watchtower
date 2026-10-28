@@ -398,9 +398,11 @@ export const Watch = z.object({
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
 // handoff: /handoff-pr on the PR of the watch, which must be the open PR of the branch of the issue (ADR 0009).
 // merge: merges the base into the PR of the watch, and pushes it (ADR 0013).
-export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge"]);
+// chat: a session that a person leads in the primary checkout of the runner (ADR 0011). A watch with a chat
+// run is a chat: it takes only chat runs, also after it gets an issue.
+export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "chat"]);
 // The kinds that the web app, the CLI and the runner start.
-export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge"]);
+export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "chat"]);
 // A full git commit hash.
 export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
 
@@ -487,17 +489,23 @@ export const CreateRun = z
     path: ["baseSha"],
   });
 
-// Starts a watch and its first run, a scoping run unless kind says otherwise.
+// Starts a watch and its first run. Without kind, the first run is a chat without an issue and a scoping
+// run with one. A chat starts without an issue, and a watch without an issue starts only as a chat.
 export const CreateWatch = z
   .object({
     prompt: z.string().default(""),
     issue: IssueKey.nullable().default(null),
-    kind: StartKind.default("scoping"),
+    kind: StartKind.optional(),
   })
   .refine((w) => w.issue !== null || w.prompt.trim() !== "", {
     message: "write a prompt, or give an issue key",
     path: ["prompt"],
-  });
+  })
+  .refine((w) => w.kind === undefined || (w.kind === "chat") === (w.issue === null), {
+    message: "a chat starts without an issue, and a watch without an issue starts as a chat",
+    path: ["kind"],
+  })
+  .transform((w) => ({ ...w, kind: w.kind ?? (w.issue === null ? "chat" : "scoping") }) satisfies { kind: StartKind });
 
 // The body of POST /watches/:id/runs: a new run in the watch. The prompt is the first user message of the run.
 export const StartWatchRun = z.object({
@@ -553,6 +561,9 @@ export const InterruptRun = z.object({ reason: z.string().trim().min(1) });
 
 // The most runner-restarted wakeups in a row for one run. The next interrupt fails the run.
 export const INTERRUPT_LIMIT = 3;
+
+// The error of the 409 of a change to running on a run that is running.
+export const RUN_IS_RUNNING = "the run is running";
 
 // --- Issues ----------------------------------------------------------------
 
@@ -704,6 +715,21 @@ export const RunnerReport = ReportRunner.extend({ reportedAt: Timestamp });
 
 // Null before the first report. The runner reports when it starts and when its claim stops or starts again.
 export const RunnerState = z.object({ report: RunnerReport.nullable() });
+
+// The runner lease (WT-436): one runner process works at a time. A runner works only while it holds the lease.
+// The holder renews it on each tick of its serve loop. A runner that a SIGKILL stopped holds it until expiresAt.
+export const LEASE_TTL_MS = 60_000;
+
+export const TakeLease = z.object({
+  // A new UUID for each runner process.
+  runner: z.uuid(),
+  pid: z.number().int().positive().max(INT4_MAX),
+});
+
+export const ReleaseLease = TakeLease.pick({ runner: true });
+
+// The holder of the lease. The API sets expiresAt with its own clock: the time of the take plus LEASE_TTL_MS.
+export const RunnerLease = TakeLease.extend({ expiresAt: Timestamp });
 
 // --- In progress -------------------------------------------------------------
 
@@ -1109,6 +1135,12 @@ export type ClaimStop = z.infer<typeof ClaimStop>;
 export type ReportRunner = z.infer<typeof ReportRunner>;
 export type RunnerReport = z.infer<typeof RunnerReport>;
 export type RunnerState = z.infer<typeof RunnerState>;
+export type TakeLease = z.infer<typeof TakeLease>;
+export type ReleaseLease = z.infer<typeof ReleaseLease>;
+export type RunnerLease = z.infer<typeof RunnerLease>;
+// The result of a take. held: false when another runner holds the lease and it did not expire: lease is
+// that holder.
+export type LeaseResult = { held: boolean; lease: RunnerLease };
 export type DoneIssue = z.infer<typeof DoneIssue>;
 export type DoneRow = z.infer<typeof DoneRow>;
 export type Extraction = z.infer<typeof Extraction>;

@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
-import type { Polled } from "../usePolling.ts";
+import type { Live } from "../useLive.ts";
 
 type Props<T> = {
   title: string;
-  state: Polled<T[]>;
+  state: Live<T[]>;
   empty: string;
   // Shown under the title in every state, for example a form.
   intro?: ReactNode;

@@ -7,8 +7,8 @@ import type { Db } from "./index.ts";
 // of seq, after the commit, then drops the table.
 const LOG_TABLE = "__migration_log";
 
-// The key of the advisory lock of the migrator. Any bigint does, so long as no other code locks it.
-const LOCK_KEY = 0x77746d6967; // "wtmig"
+// The key of the advisory lock of the migrator. Any bigint does, so long as no other code locks it: the write lock of the api has another key.
+export const LOCK_KEY = 0x77746d6967; // "wtmig"
 
 // Applies each migration whose hash is not in drizzle.__drizzle_migrations, in journal order, in one
 // transaction. drizzle-orm applies only a `when` later than the last applied one, so it skips a

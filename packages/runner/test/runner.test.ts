@@ -2,7 +2,7 @@ import type { HookCallback, McpSdkServerConfigWithInstance, SDKMessage } from "@
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError, type Client } from "@watchtower/contract";
+import { ApiRequestError, type Client, RUN_IS_RUNNING } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
 import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps } from "../src/runner.ts";
 import {
@@ -208,6 +208,34 @@ describe("startRun", () => {
     }
   });
 
+  it("stops the beats at the end of the turn, before the wait for the activity posts", async () => {
+    const signal = new AbortController().signal;
+    const { fake, runner } = setup(async function* ({ options }) {
+      yield init("sdk-1");
+      const record = options.hooks!.Stop![0]!.hooks[0]!;
+      await record({ session_id: "sdk-1", transcript_path: "/t", cwd: "/repo", hook_event_name: "Stop", stop_hook_active: false } as never, undefined, { signal });
+      yield result();
+    }, 1_000);
+    // The API never answers the post, so the end of the turn waits ACTIVITY_FLUSH_MS.
+    let posted = false;
+    fake.runs.addActivity.mockImplementation(() => {
+      posted = true;
+      return new Promise(() => {});
+    });
+    vi.useFakeTimers();
+    try {
+      const started = runner.startRun(claimed, start);
+      await vi.waitFor(() => expect(posted).toBe(true));
+      await vi.advanceTimersByTimeAsync(0);
+      const beats = fake.runs.heartbeat.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(ACTIVITY_FLUSH_MS);
+      await started;
+      expect(fake.runs.heartbeat).toHaveBeenCalledTimes(beats);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("records a tool call that the push gate denies, and the gate still denies it", async () => {
     const signal = new AbortController().signal;
     let output: unknown;
@@ -283,7 +311,7 @@ describe("startRun", () => {
       yield result();
     }, 60_000, env);
     expect(await runner.startRun(claimed, start)).toBe("done");
-    expect(calls[0]!.options.env).toEqual({ HOME: "/home/agent", WATCHTOWER_RUN: "1" });
+    expect(calls[0]!.options.env).toEqual({ HOME: "/home/agent", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
   });
 
   it("masks the runner secrets in the error when the query throws", async () => {
@@ -591,7 +619,8 @@ describe("wakeups", () => {
     expect(calls[0]!.prompt).toContain("Keep it local.");
     expect(fake.runs.get).toHaveBeenCalledWith("run1");
     expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", { status: "running", error: null });
-    expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
+    // The change to running sets the heartbeat. The first beat of the runner comes after heartbeatMs.
+    expect(fake.runs.heartbeat).not.toHaveBeenCalled();
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
@@ -746,7 +775,7 @@ describe("wakeups", () => {
       yield result();
     });
     // A run that does not wait for an answer: the turn ends it.
-    fake.runs.get.mockResolvedValue(stored({ status: "running" }));
+    fake.runs.get.mockResolvedValue(stored({ status: "done" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Use SQLite." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -757,9 +786,10 @@ describe("wakeups", () => {
     expect(calls[0]!.prompt).toContain("Message from the user:\n\nUse SQLite.");
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "SQLite it is.", subagent: null });
-    // The run was running: it does not start again, and the turn ends it.
-    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running" }));
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
+    expect(fake.runs.update.mock.calls).toEqual([
+      ["run1", { status: "running", error: null }],
+      ["run1", { status: "done" }],
+    ]);
   });
 
   it("runs a done or failed run again for the turn of a chat reply", async () => {
@@ -957,21 +987,49 @@ describe("wakeups", () => {
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
-  it("keeps a running run with an open question waiting after the turn of a chat reply", async () => {
-    // The runner stopped after the status update of a resume and before its ack: the run is
-    // running, and its question is still open.
-    const { fake, runner } = setup(async function* () {
-      yield assistant([{ type: "text", text: "I still wait for your answer." }]);
+  // The change to running is the lock of the turn: a run that the runner reads as running gets the change
+  // too, and its 409 starts no turn (WT-450).
+  it("starts no turn for a chat reply on a running run, and keeps the wakeup pending", async () => {
+    const { fake, runner, calls, logs } = setup(async function* () {
       yield result();
     });
-    openQuestion(fake);
     fake.runs.get.mockResolvedValue(stored({ status: "running" }));
+    fake.watches.get.mockImplementation(async (id: string) => ({
+      ...(await fakeClient().client.watches.get(id)),
+      runs: [stored({ status: "running" })],
+    }));
+    fake.runs.update.mockRejectedValue(new ApiRequestError(409, { error: RUN_IS_RUNNING }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(fake.questions.list).toHaveBeenCalledWith({ runId: "run1", status: "open" });
-    expect(fake.runs.update.mock.calls).toEqual([["run1", { status: "waiting" }]]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.update.mock.calls).toEqual([
+      ["run1", { status: "running", error: null }],
+      ["run1", { status: "running", error: null }],
+    ]);
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    expect(logs).toEqual([`chat-reply m1: ${RUN_IS_RUNNING}. Run run1 resumes when it stops running.`]);
+  });
+
+  // The 409 gives the reason, not a second read of the watch: the turn can end between the two reads.
+  it("logs the case of the run on a 409 for a running run, also when the watch shows it waiting", async () => {
+    const { fake, runner, calls, logs } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "running" }));
+    fake.watches.get.mockImplementation(async (id: string) => ({
+      ...(await fakeClient().client.watches.get(id)),
+      runs: [stored({ status: "waiting" })],
+    }));
+    fake.runs.update.mockRejectedValue(new ApiRequestError(409, { error: RUN_IS_RUNNING }));
+    fake.wakeups.pending.mockResolvedValue([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(logs).toEqual([`question-answered q1: ${RUN_IS_RUNNING}. Run run1 resumes when it stops running.`]);
   });
 
   it("keeps a waiting run waiting after a chat turn while the answer to its question waits", async () => {
@@ -1790,5 +1848,259 @@ describe("restarts", () => {
     expect(second.calls[0]!.prompt).toMatch(/^The runner restarted before your last turn ended\./);
     expect(pending).toEqual([]);
     expect(current).toMatchObject({ status: "done", error: null });
+  });
+
+  // The API is the lock of a turn, so it holds across runner processes (WT-450).
+  describe("one turn for each run", () => {
+    // One store for the runners: the run and the wakeups that the API keeps. The change to running is a
+    // compare-and-set, and sets the heartbeat, as in the API.
+    function store(initial: ReturnType<typeof stored>, wakeups: ReturnType<typeof wakeup>[]) {
+      const { fake, client } = fakeClient();
+      let current = initial;
+      const pending = [...wakeups];
+      fake.drafts.get.mockResolvedValue(draft({ completedAt: claimed.createdAt }));
+      fake.runs.get.mockImplementation(async () => current);
+      fake.runs.list.mockImplementation(async (params) => (params?.status === current.status ? [current] : []));
+      fake.watches.get.mockImplementation(async (id: string) => ({
+        ...(await fakeClient().client.watches.get(id)),
+        runs: [current],
+      }));
+      fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
+        const change = input as Partial<ReturnType<typeof stored>>;
+        if (change.status === "running" && current.status === "running") {
+          throw new ApiRequestError(409, { error: RUN_IS_RUNNING });
+        }
+        const beat = change.status === "running" ? { lastHeartbeatAt: new Date().toISOString() } : {};
+        return (current = { ...current, ...change, ...beat });
+      });
+      fake.runs.heartbeat.mockImplementation(async () => (current = { ...current, lastHeartbeatAt: new Date().toISOString() }));
+      fake.runs.interrupt.mockImplementation(async (id: string, reason: string) => {
+        pending.push(wakeup({ id: "wr", reason: "runner-restarted", refId: id }));
+        return (current = { ...current, status: "interrupted", error: reason });
+      });
+      fake.wakeups.pending.mockImplementation(async () => [...pending]);
+      fake.wakeups.ack.mockImplementation(async (id: string) => {
+        const i = pending.findIndex((w) => w.id === id);
+        return pending.splice(i, 1)[0]!;
+      });
+      return { fake, client, pending, run: () => current };
+    }
+
+    function runner(client: Client, script: Script, over: Partial<RunnerDeps> = {}) {
+      const q = fakeQuery(script);
+      const logs: string[] = [];
+      const r = createRunner({
+        client,
+        query: q.query,
+        toolset: q.toolset,
+        linear: fakeLinear(),
+        github: fakeGitHub(),
+        worktrees: fakeWorktrees(),
+        log: (line) => logs.push(line),
+        ...over,
+      });
+      return { runner: r, calls: q.calls, logs };
+    }
+
+    it("starts one turn for two resumes of one answer in two runners", async () => {
+      const { client, pending, run: current } = store(stored({ status: "waiting" }), [wakeup()]);
+      const gate = deferred();
+      const script: Script = async function* () {
+        yield init("sdk-1");
+        await gate.promise;
+        yield result();
+      };
+      const a = runner(client, script);
+      const b = runner(client, script);
+
+      // Both read the run as waiting, then both send the change to running.
+      await Promise.all([a.runner.poll(), b.runner.poll()]);
+      await vi.waitFor(() => expect(a.calls.length + b.calls.length).toBe(1));
+      // A resume that reads the run as running sends the change too, and gets 409.
+      if (pending.length === 0) pending.push(wakeup());
+      await Promise.all([a.runner.poll(), b.runner.poll()]);
+      gate.resolve();
+      await Promise.all([a.runner.idle(), b.runner.idle()]);
+      expect(a.calls.length + b.calls.length).toBe(1);
+      expect([...a.logs, ...b.logs].filter((l) => l.includes(RUN_IS_RUNNING))).toHaveLength(1);
+      expect(current().status).toBe("done");
+    });
+
+    // A waiting run keeps the heartbeat of its last turn. The turn of runner A sends its first heartbeat only
+    // after the PR check of a handoff run. Until then, the heartbeat check of runner B must not find the run
+    // stale: an interrupt gives B a runner-restarted wakeup and a second turn on the session.
+    it("does not interrupt a run between its change to running and its first heartbeat", async () => {
+      const { fake, client } = store(
+        stored({ kind: "handoff", status: "waiting", branch: "wt-12", lastHeartbeatAt: new Date(0).toISOString() }),
+        [wakeup()],
+      );
+      const script: Script = async function* () {
+        yield init("sdk-1");
+        yield result();
+      };
+      const pr = deferred();
+      const githubA = fakeGitHub();
+      const open = githubA.findOpenPr.getMockImplementation()!;
+      githubA.findOpenPr.mockImplementation(async (input) => {
+        await pr.promise;
+        return open(input);
+      });
+      const a = runner(client, script, { github: githubA });
+      const b = runner(client, script, { heartbeatMs: 1_000 });
+
+      await a.runner.poll();
+      await vi.waitFor(() => expect(githubA.findOpenPr).toHaveBeenCalled());
+      await b.runner.poll();
+      await b.runner.idle();
+      pr.resolve();
+      await a.runner.idle();
+      expect(fake.runs.interrupt).not.toHaveBeenCalled();
+      expect(a.calls.length + b.calls.length).toBe(1);
+      expect(b.calls).toHaveLength(0);
+    });
+
+    // The PR check of a handoff resume has no time limit. The beats start at the change to running, so the
+    // heartbeat check of runner B does not find the run stale while the check holds it past the limit.
+    it("beats from the change to running while the PR check of a resume holds the run", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+      try {
+        const { fake, client } = store(
+          stored({ kind: "handoff", status: "waiting", branch: "wt-12", lastHeartbeatAt: new Date(0).toISOString() }),
+          [wakeup()],
+        );
+        const script: Script = async function* () {
+          yield init("sdk-1");
+          yield result();
+        };
+        const pr = deferred();
+        const githubA = fakeGitHub();
+        const open = githubA.findOpenPr.getMockImplementation()!;
+        githubA.findOpenPr.mockImplementation(async (input) => {
+          await pr.promise;
+          return open(input);
+        });
+        const a = runner(client, script, { github: githubA, heartbeatMs: 1_000 });
+        const b = runner(client, script, { heartbeatMs: 1_000 });
+
+        await a.runner.poll();
+        await vi.waitFor(() => expect(githubA.findOpenPr).toHaveBeenCalled());
+        // Longer than three missed heartbeats.
+        await vi.advanceTimersByTimeAsync(10_000);
+        await b.runner.poll();
+        await b.runner.idle();
+        pr.resolve();
+        await a.runner.idle();
+        expect(fake.runs.interrupt).not.toHaveBeenCalled();
+        expect(a.calls.length + b.calls.length).toBe(1);
+        expect(b.calls).toHaveLength(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // A chat message to a scoping run whose draft has changed issues reads Linear before the turn starts,
+    // with no time limit.
+    it("beats from the change to running while a chat resume reads the changed issues in Linear", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+      try {
+        const { fake, client } = store(stored({ lastHeartbeatAt: new Date(0).toISOString() }), [
+          wakeup({ reason: "chat-reply", refId: "m1" }),
+        ]);
+        const failure = { step: "check" as const, ref: null, error: "WT-12 changed.", changed: ["WT-12"] };
+        fake.drafts.get.mockResolvedValue(draft({ publishFailure: failure }));
+        fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+        const script: Script = async function* () {
+          yield init("sdk-1");
+          yield result();
+        };
+        const read = deferred();
+        const linearA = fakeLinear();
+        const get = linearA.getIssue.getMockImplementation()!;
+        linearA.getIssue.mockImplementation(async (key) => {
+          await read.promise;
+          return get(key);
+        });
+        const a = runner(client, script, { linear: linearA, heartbeatMs: 1_000 });
+        const b = runner(client, script, { heartbeatMs: 1_000 });
+
+        await a.runner.poll();
+        await vi.waitFor(() => expect(linearA.getIssue).toHaveBeenCalled());
+        // Longer than three missed heartbeats.
+        await vi.advanceTimersByTimeAsync(10_000);
+        await b.runner.poll();
+        await b.runner.idle();
+        read.resolve();
+        await a.runner.idle();
+        expect(fake.runs.interrupt).not.toHaveBeenCalled();
+        expect(a.calls).toHaveLength(1);
+        expect(a.calls[0]!.prompt).toContain("WT-12");
+        expect(b.calls).toHaveLength(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("stops the beats when a resume fails after the change to running", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+      try {
+        const { fake, client, run: current } = store(stored({ status: "waiting" }), [wakeup()]);
+        const toolset = () => {
+          throw new Error("no toolset");
+        };
+        const a = runner(
+          client,
+          async function* () {
+            yield result();
+          },
+          { heartbeatMs: 1_000, toolset },
+        );
+
+        await a.runner.poll();
+        await a.runner.idle();
+        expect(a.logs).toEqual(["resume run1: Error: no toolset"]);
+        expect(current().status).toBe("running");
+        const beats = fake.runs.heartbeat.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(fake.runs.heartbeat).toHaveBeenCalledTimes(beats);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("starts no turn on a running run with a pending answer until its runner-restarted wakeup", async () => {
+      // The runner stopped after the change to running and before the ack: the run is running, with no turn
+      // and an old heartbeat.
+      const beat = new Date(0).toISOString();
+      const { client, pending } = store(stored({ status: "running", lastHeartbeatAt: beat }), [wakeup({ id: "wa" })]);
+      const clock = { now: 0 };
+      const { runner: r, calls, logs } = runner(
+        client,
+        async function* () {
+          yield init("sdk-1");
+          yield result();
+        },
+        { heartbeatMs: 1_000, now: () => clock.now },
+      );
+
+      await r.poll();
+      await r.idle();
+      expect(calls).toHaveLength(0);
+      expect(pending.map((w) => w.id)).toEqual(["wa"]);
+      expect(logs).toEqual([`question-answered q1: ${RUN_IS_RUNNING}. Run run1 resumes when it stops running.`]);
+
+      // The heartbeat check interrupts the run, and the same poll resumes it with the restart turn. The
+      // answer waits for the next poll.
+      clock.now = 60_000;
+      await r.poll();
+      await r.idle();
+      expect(calls).toHaveLength(1);
+      expect(pending.map((w) => w.id)).toEqual(["wa"]);
+      expect(calls[0]!.prompt).toMatch(/^The runner restarted before your last turn ended\./);
+      await r.poll();
+      await r.idle();
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.prompt).not.toMatch(/^The runner restarted/);
+      expect(pending).toEqual([]);
+    });
   });
 });

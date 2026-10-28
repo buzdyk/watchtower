@@ -35,10 +35,10 @@ describe("Markdown", () => {
   });
 
   it("does not parse a message again when the chat shows again with the same text", () => {
-    const view = (text: string, poll: number) => (
+    const view = (text: string, load: number) => (
       <MemoryRouter>
         <Markdown text={text} />
-        <span>{poll}</span>
+        <span>{load}</span>
       </MemoryRouter>
     );
     const { rerender } = render(view("A **bold** word.", 1));

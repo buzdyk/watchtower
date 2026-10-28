@@ -12,6 +12,16 @@
 #   WORKTREE_SKIP_INSTALL=1  no pnpm install (the tests use it).
 #   WORKTREE_FETCH_TIMEOUT   the seconds that git fetch can take. Default: 60.
 #
+# The install lock: the worktrees of /workspace and of the runner clone repos/watchtower share
+# one pnpm store. Two installs at the same time can fail in the store. So the script holds a
+# flock on <dir of `pnpm store path`>/worktree-install.lock around pnpm install. When another
+# install holds the lock, the script logs one line and waits, with no time limit. The script
+# releases the lock after the install, also when the install fails.
+#
+# The fallback lock is in the common git dir. The script uses it when pnpm store path fails or
+# gives no absolute path. It also uses it when it cannot read the dir of the store or write the
+# lock file there. When it cannot write the fallback lock either, it fails.
+#
 # The branch:
 #   - a local branch $BRANCH: the worktree uses it. When origin/$BRANCH is ahead of it, the
 #     script fast-forwards it. When the two have diverged, the script warns and keeps it. When
@@ -22,11 +32,21 @@
 #   - else a new branch $BRANCH from $BASE.
 # An existing branch is never put on $BASE again.
 #
-# An existing .worktrees/$NAME is not changed: the script exits 0. When $BRANCH is checked out
-# in a worktree under .worktrees/, the script uses that worktree and does not change it: git
-# allows one worktree for each branch. When $BRANCH is checked out in the primary checkout or
-# in a worktree outside .worktrees/, the script fails. A run that fails removes the worktree
-# that it added, and the branch that it made, so the next run starts again.
+# An existing .worktrees/$NAME is not changed: the script exits 0, or 1 when the bin check fails.
+# When $BRANCH is checked out in a worktree under .worktrees/, the script uses that worktree and
+# does not change it: git allows one worktree for each branch. When $BRANCH is checked out in the
+# primary checkout or in a worktree outside .worktrees/, the script fails. A run that fails
+# removes the worktree that it added, and the branch that it made, so the next run starts again.
+#
+# The bin check: a PATH lookup skips an entry that is not an executable file, e.g. a directory.
+# npx (npm exec) and the lifecycle scripts put the node_modules/.bin of each ancestor directory
+# on PATH, and a worktree is under repos/watchtower and /workspace. So a bin of the worktree that
+# is not executable falls back to the bin of another checkout, e.g. a second vitest. After pnpm
+# install, and on an existing worktree (also the worktree of $BRANCH), the script reads each
+# entry of node_modules/.bin at the worktree root and in each packages/*. When one or more
+# entries are not executable files, the script lists them and fails. It does not repair them. On
+# a new worktree, the undo removes the worktree. An existing worktree is not changed. With
+# WORKTREE_SKIP_INSTALL=1, a new worktree gets no check.
 #
 # Output: on success, the last line is WORKTREE=<absolute path of the worktree to use>.
 set -euo pipefail
@@ -36,6 +56,26 @@ fail() {
   exit 1
 }
 trap 'fail "the command on line $LINENO failed (exit $?)."' ERR
+
+# check_bins <worktree> <fix>: fail when an entry of a node_modules/.bin is not an executable file.
+check_bins() {
+  local dir f bad=()
+  shopt -s nullglob dotglob
+  for dir in "$1/node_modules/.bin" "$1"/packages/*/node_modules/.bin; do
+    for f in "$dir"/*; do
+      [[ -f "$f" && -x "$f" ]] || bad+=("$f")
+    done
+  done
+  shopt -u nullglob dotglob
+  [[ ${#bad[@]} -eq 0 ]] && return 0
+  {
+    echo "scripts/worktree: these bins of $1 are not executable files:"
+    printf '  %s\n' "${bad[@]}"
+    echo "A command in the worktree then runs the bin of another checkout on PATH. $2"
+  } >&2
+  exit 1
+}
+reinstall_fix() { echo "Run pnpm install --frozen-lockfile in $1 again."; }
 
 NAME="${NAME:-}"
 [[ -n "$NAME" ]] || fail "NAME is required. Usage: make worktree NAME=<name> [BRANCH=<branch>] [BASE=<ref>]"
@@ -52,6 +92,7 @@ cd "$ROOT"
 WT=".worktrees/$NAME"
 
 if [[ -e "$WT" ]]; then
+  check_bins "$ROOT/$WT" "$(reinstall_fix "$ROOT/$WT")"
   echo "$WT exists: no change."
   echo "WORKTREE=$ROOT/$WT"
   exit 0
@@ -88,6 +129,7 @@ if [[ -n "$other" ]]; then
   fi
   [[ "$other_real/" == "$worktrees_real/"?* ]] ||
     fail "the branch $BRANCH is checked out in $other, which is not a worktree under .worktrees/. Check out another branch there, then run make worktree again."
+  check_bins "$other" "$(reinstall_fix "$other")"
   echo "The branch $BRANCH is checked out in $other: the script uses that worktree, no change."
   echo "WORKTREE=$other"
   exit 0
@@ -277,8 +319,32 @@ sed -i -E '/^(COMPOSE_PROJECT_NAME|WATCHTOWER_API_PORT|WATCHTOWER_WEB_PORT)=/d' 
 echo "    compose project $PROJECT, api on port $api_port, web on port $web_port"
 
 if [[ "${WORKTREE_SKIP_INSTALL:-}" != 1 ]]; then
+  # The install lock (see the header). The last line of pnpm store path is the path.
+  lock=""
+  store=$(cd "$WT" && pnpm store path 2>/dev/null | tail -1) || store=""
+  if [[ "$store" == /* ]]; then
+    lock_dir=$(dirname "$store")
+    mkdir -p "$lock_dir" 2>/dev/null || true
+    if [[ -r "$lock_dir" && -w "$lock_dir" ]] && : 2>/dev/null >>"$lock_dir/worktree-install.lock"; then
+      lock="$lock_dir/worktree-install.lock"
+    fi
+  fi
+  if [[ -z "$lock" ]]; then
+    lock="$common/worktree-install.lock"
+    : 2>/dev/null >>"$lock" || fail "cannot write the install lock $lock."
+  fi
+  exec {lock_fd}>>"$lock"
+  if ! flock -n "$lock_fd"; then
+    echo "==> pnpm install: waiting for another pnpm install to finish (lock $lock)"
+    flock "$lock_fd"
+  fi
   echo "==> pnpm install"
-  (cd "$WT" && pnpm install --frozen-lockfile) || fail "pnpm install --frozen-lockfile failed in $WT."
+  # pnpm does not get the lock fd: a process that pnpm leaves running must not hold the lock.
+  install_rc=0
+  (cd "$WT" && pnpm install --frozen-lockfile {lock_fd}>&-) || install_rc=$?
+  exec {lock_fd}>&-
+  [[ $install_rc -eq 0 ]] || fail "pnpm install --frozen-lockfile failed in $WT."
+  check_bins "$ROOT/$WT" "The script removes $WT. Run make worktree again: it runs pnpm install --frozen-lockfile again."
 fi
 
 echo "Worktree ready: $WT (branch $BRANCH)"

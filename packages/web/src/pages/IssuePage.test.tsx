@@ -3,8 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { issue, question, run, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp } from "../test/render.tsx";
-import { REFRESH_MS } from "../usePolling.ts";
+import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -80,6 +79,16 @@ describe("issue page header", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  // PUT /issues/blockers changes only issue_blockers, and GET /issues/:key reads the blockers from it.
+  it("loads the blockers again on an issue_blockers change", async () => {
+    const client = issueClient();
+    renderApp(client, "/issues/WT-86");
+    await screen.findByRole("heading", { level: 1, name: "WT-86 Issue page tabs" });
+    expect(client.issues.get).toHaveBeenCalledTimes(1);
+    await act(async () => changes.change("issue_blockers"));
+    expect(client.issues.get).toHaveBeenCalledTimes(2);
+  });
+
   it("links to the newest open watch with the status of its latest run, next to Start dev run", async () => {
     renderApp(
       fakeClient({
@@ -140,7 +149,7 @@ describe("issue page tabs", () => {
     expect(screen.getByRole("tab", { name: "Questions" })).toHaveTextContent(/^Questions$/);
   });
 
-  it("keeps the selected tab when a poll brings an open question", async () => {
+  it("keeps the selected tab when a load brings an open question", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let open = false;
     renderApp(
@@ -149,7 +158,7 @@ describe("issue page tabs", () => {
     );
     expect(await screen.findByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "true");
     open = true;
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     const questions = screen.getByRole("tab", { name: /^Questions/ });
     await waitFor(() => expect(questions).toHaveTextContent(/^Questions 1 open$/));
     expect(questions).toHaveAttribute("aria-selected", "false");
@@ -204,13 +213,13 @@ describe("issue page tabs", () => {
     expect(within(rows[1]!).getByRole("link")).not.toHaveAccessibleDescription();
   });
 
-  it("shows the open questions as links to the watch chat, with no answer form", async () => {
+  it("shows the open questions as links to the watch, with no answer form", async () => {
     const client = issueClient();
     renderApp(client, "/issues/WT-86");
     const card = await within(await screen.findByRole("tabpanel", { name: /^Questions/ })).findByRole("article", {
       name: "Which store holds agent messages?",
     });
-    expect(within(card).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(card).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
     expect(within(card).queryByRole("radio")).not.toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: "Confirm answer" })).not.toBeInTheDocument();
     expect(client.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-86" });
@@ -223,7 +232,7 @@ describe("issue page tabs", () => {
     expect(within(card).queryByRole("link")).not.toBeInTheDocument();
   });
 
-  it("links a question to the chat of a run on another issue key, by the ID of the run", async () => {
+  it("links a question to the watch of a run on another issue key, by the ID of the run", async () => {
     // The issue moved to WT-86. Its questions moved, but its busy run r1 stayed on the old key.
     const client = fakeClient({
       open: async () => [question({ issue: "WT-86", runId: "r1" })],
@@ -232,15 +241,15 @@ describe("issue page tabs", () => {
     });
     renderApp(client, "/issues/WT-86");
     const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
-    expect(within(open).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(open).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
     await openTab("Answers");
     const card = within(panel("Answers")).getByRole("article", { name: "Which port?" });
-    expect(within(card).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(card).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w1");
     expect(client.runs.get).toHaveBeenCalledTimes(1);
     expect(client.runs.get).toHaveBeenCalledWith("r1");
   });
 
-  it("gets a run that is not found, or that is found, by its ID only once over two polls", async () => {
+  it("gets a run that is not found, or that is found, by its ID only once over two loads", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const client = fakeClient({
       open: async () => [question({ issue: "WT-86", runId: "r1" })],
@@ -252,23 +261,23 @@ describe("issue page tabs", () => {
     });
     renderApp(client, "/issues/WT-86");
     const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
-    // Two polls of the page, each with a list of the open and of the answered questions.
+    await reload();
+    // Two loads of the page, each with a list of the open and of the answered questions.
     expect(client.questions.list.mock.calls.filter(([p]) => p?.issue === "WT-86")).toHaveLength(4);
     expect(client.runs.get).toHaveBeenCalledTimes(2);
     expect(client.runs.get).toHaveBeenCalledWith("r1");
     expect(client.runs.get).toHaveBeenCalledWith("r-gone");
-    expect(within(open).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(open).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
     await openTab("Answers");
     const card = within(panel("Answers")).getByRole("article", { name: "Which port?" });
-    expect(within(card).queryByRole("link", { name: /chat/ })).not.toBeInTheDocument();
+    expect(within(card).queryAllByRole("link").filter((l) => l.getAttribute("href")?.startsWith("/watches/"))).toEqual([]);
   });
 
   it("does not get by its ID a run of a question that is in the runs of the issue", async () => {
     const client = issueClient();
     renderApp(client, "/issues/WT-86");
     const open = await screen.findByRole("article", { name: "Which store holds agent messages?" });
-    expect(within(open).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(open).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
     expect(client.runs.get).not.toHaveBeenCalled();
   });
 
@@ -283,7 +292,7 @@ describe("issue page tabs", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: HTTP 500");
   });
 
-  it("shows the answered questions newest first, with a link to the watch chat", async () => {
+  it("shows the answered questions newest first, with a link to the watch", async () => {
     const older = question({
       ...answered,
       id: "q3",
@@ -296,7 +305,7 @@ describe("issue page tabs", () => {
     const cards = within(panel("Answers")).getAllByRole("article");
     expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual(["Which port?", "Which host?"]);
     expect(cards[0]).toHaveTextContent("Use 8100.");
-    expect(within(cards[0]!).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(cards[0]!).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w1");
     expect(client.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-86" });
   });
 

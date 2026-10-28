@@ -1,11 +1,11 @@
+import { CLOCK_MS } from "../useLive.ts";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp } from "../test/render.tsx";
+import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
-import { REFRESH_MS } from "../usePolling.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -52,13 +52,13 @@ describe("events", () => {
       "WT-7 Run started.",
     ]);
     expect(within(cards[0]!).getByText("needs answer")).toBeInTheDocument();
-    expect(within(cards[0]!).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(cards[0]!).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
     expect(within(cards[1]!).queryByRole("link", { name: "Pull request" })).not.toBeInTheDocument();
     expect(within(cards[2]!).getByRole("link", { name: "Pull request" })).toHaveAttribute(
       "href",
       "https://github.com/buzdyk/watchtower/pull/9",
     );
-    expect(within(cards[2]!).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w7");
+    expect(within(cards[2]!).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w7");
   });
 
   it("shows a failed run with its error and an agent decision", async () => {
@@ -68,7 +68,7 @@ describe("events", () => {
     expect(await screen.findByRole("article", { name: "WT-12 Run failed: boom" })).toBeInTheDocument();
     const decided = screen.getByRole("article", { name: "WT-12 Agent decided: Which store holds agent messages?" });
     expect(within(decided).queryByText("needs answer")).not.toBeInTheDocument();
-    expect(within(decided).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(decided).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w1");
   });
 
   it("shows the pull request of a watch at the time the watch got it", async () => {
@@ -81,7 +81,7 @@ describe("events", () => {
     expect(screen.getAllByRole("article")).toHaveLength(1);
   });
 
-  it("gives an open question whose run is not loaded no link: it has no chat and no issue page link", async () => {
+  it("gives an open question whose run is not loaded no link: it has no watch page and no issue page link", async () => {
     const orphan = question({ runId: "r-orphan" });
     renderApp(fakeClient({ open: async () => [orphan], all: async () => [orphan] }), "/events");
     const asked = await screen.findByRole("article", { name: "WT-12 Agent asks: Which store holds agent messages?" });
@@ -97,10 +97,10 @@ describe("events", () => {
     renderApp(fakeClient({ watches: async () => [watch({ prUrl: pr, prOpenedAt: "2026-10-20T09:30:00.000Z" })] }), "/events");
     const done = await screen.findByRole("article", { name: "WT-12 Pull request opened." });
     const last = done.lastElementChild!;
-    expect(within(last as HTMLElement).getAllByRole("link").map((l) => l.textContent)).toEqual(["Open chat", "Pull request"]);
+    expect(within(last as HTMLElement).getAllByRole("link").map((l) => l.textContent)).toEqual(["Open the watch", "Pull request"]);
   });
 
-  it("opens the watch chat from an event", async () => {
+  it("opens the watch from an event", async () => {
     const user = userEvent.setup();
     const r = run({ status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:00:00.000Z" });
     const client = fakeClient({
@@ -109,7 +109,7 @@ describe("events", () => {
       all: async () => [question()],
     });
     renderApp(client, "/events");
-    const link = await screen.findByRole("link", { name: "Answer in the chat" });
+    const link = await screen.findByRole("link", { name: "Answer in the watch" });
     expect(link).toHaveAttribute("href", "/watches/w1");
     await user.click(link);
     expect(await screen.findByRole("heading", { level: 1, name: "WT-12" })).toBeInTheDocument();
@@ -122,6 +122,14 @@ describe("events", () => {
     const card = await screen.findByRole("article", { name: "No issue Run done." });
     expect(within(card).getByText("No issue")).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
+  });
+
+  it("links an open question in a watch without an issue to its chat", async () => {
+    const runs = [run({ issue: null, status: "waiting" })];
+    const asked = question({ issue: null });
+    renderApp(fakeClient({ runs: async () => runs, open: async () => [asked], all: async () => [asked] }), "/events");
+    const card = await screen.findByRole("article", { name: "No issue Agent asks: Which store holds agent messages?" });
+    expect(within(card).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
   });
 
   it("shows a loading state, then the empty state", async () => {
@@ -155,7 +163,7 @@ describe("questions", () => {
     expect(client.questions.list).toHaveBeenCalledWith({ status: "open" });
   });
 
-  it("shows a card with the issue key, the time, the question, the answer form and a link to the chat", async () => {
+  it("shows a card with the issue key, the time, the question, the answer form and a link to the watch", async () => {
     renderApp(fakeClient({ runs: async () => runs, open: async () => [question()] }), "/inbox/questions");
     const open = await card();
     expect(within(open).getByRole("link", { name: "WT-12" })).toBeInTheDocument();
@@ -169,7 +177,7 @@ describe("questions", () => {
     expect(within(open).getByRole("radio", { name: "Linear agent sessions" })).toBeInTheDocument();
     expect(within(open).getByRole("radio", { name: "Write my own answer" })).toBeInTheDocument();
     expect(within(open).getByRole("button", { name: "Confirm answer" })).toBeDisabled();
-    expect(within(open).getByRole("link", { name: "Open the chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(open).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w1");
   });
 
   // WT-444: a question in a watch without an issue names the watch in place of the issue key.
@@ -184,14 +192,15 @@ describe("questions", () => {
     expect(within(open).queryByText("No issue")).not.toBeInTheDocument();
     expect(within(open).queryByRole("link", { name: /^WT-/ })).not.toBeInTheDocument();
     expect(within(open).getByRole("radio", { name: "SQLite file Recommended" })).toBeInTheDocument();
+    expect(within(open).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w2");
   });
 
-  it("shows a question with a run that is not loaded with the answer form and no chat link", async () => {
+  it("shows a question with a run that is not loaded with the answer form and no link to the watch page", async () => {
     renderApp(fakeClient({ runs: async () => runs, open: async () => [question({ runId: "r404" })] }), "/inbox/questions");
     const orphan = await card();
     expect(within(orphan).getByRole("link", { name: "WT-12" })).toBeInTheDocument();
     expect(within(orphan).getByRole("radio", { name: "SQLite file Recommended" })).toBeInTheDocument();
-    expect(within(orphan).queryByRole("link", { name: /chat/i })).not.toBeInTheDocument();
+    expect(within(orphan).getAllByRole("link").map((l) => l.textContent)).toEqual(["WT-12"]);
   });
 
   it("answers with an option, and the card leaves the page", async () => {
@@ -291,13 +300,13 @@ describe("questions", () => {
     await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Questions" })).toHaveFocus());
   });
 
-  it("takes out a card on the next load when the user answered it in the chat", async () => {
+  it("takes out a card on the next load when the user answered it on the watch page", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let open = [question()];
     renderApp(fakeClient({ runs: async () => runs, open: async () => open }), "/inbox/questions");
     expect(await card()).toBeInTheDocument();
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(await screen.findByText("No open questions.")).toBeInTheDocument();
   });
 
@@ -348,7 +357,7 @@ describe("routing", () => {
     renderApp(client, "/inbox/routing");
     expect(await screen.findByText(/Last issue sync:/)).toHaveTextContent("Last issue sync: 5 minutes ago.");
 
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS + 1));
+    await reload(CLOCK_MS + 1);
     expect(client.issues.syncStatus).toHaveBeenCalledTimes(2);
     expect(screen.getByText(/Last issue sync:/)).toHaveTextContent("Last issue sync: 5 minutes ago.");
     expect(screen.queryByText("Could not load the time of the last issue sync.")).not.toBeInTheDocument();
@@ -368,7 +377,7 @@ describe("routing", () => {
     expect(screen.getByText("No successful issue sync recorded yet.")).toBeInTheDocument();
 
     // The second load starts with the tick of the clock. The clock does not tick again before the load ends.
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     vi.setSystemTime(new Date("2026-10-20T12:01:05.000Z"));
     await act(async () => end({ lastSyncAt: new Date().toISOString() }));
     expect(screen.getByText(/Last issue sync:/)).toHaveTextContent("Last issue sync: just now.");
@@ -452,6 +461,16 @@ describe("routing", () => {
     await user.click(badge);
     await user.click(screen.getByRole("dialog").parentElement!);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  // PUT /issues/blockers changes only issue_blockers, and GET /sightings reads the blockers from it.
+  it("loads the sightings again on an issue_blockers change", async () => {
+    const client = fakeClient({ sightings: async () => [sighting()] });
+    renderApp(client, "/inbox/routing");
+    await screen.findByRole("article", { name: "WT-30 New issue" });
+    const loads = client.sightings.list.mock.calls.length;
+    await act(async () => changes.change("issue_blockers"));
+    expect(client.sightings.list.mock.calls.length).toBeGreaterThan(loads);
   });
 
   it("shows no blocked badge when every blocker is closed", async () => {
@@ -653,7 +672,7 @@ describe("routing", () => {
 
     // The next load does not have the sighting. The card stays until the user closes it.
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Look.");
     await user.click(within(card).getByRole("button", { name: "Close" }));
     expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
@@ -677,7 +696,7 @@ describe("routing", () => {
     await user.click(within(card).getByRole("button", { name: "Scope" }));
     // A decision in another tab takes WT-30 out before this decision ends.
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
 
     await act(async () => refuse(new ApiRequestError(409, { error: "the sighting is already watched" })));
@@ -706,7 +725,7 @@ describe("routing", () => {
 
     // The next load does not have WT-30. Its card stays between WT-31 and WT-32.
     open = [open[0]!, open[2]!];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(within(card).getByRole("textbox", { name: "Message" })).toHaveValue("Look.");
     expect(names()).toEqual(["WT-31 New issue", "WT-30 New issue", "WT-32 New issue"]);
   });
@@ -722,7 +741,7 @@ describe("routing", () => {
     await user.type(within(card).getByRole("textbox", { name: "Message" }), "Look.");
     // The issue moved to Done, or a decision in another tab came first.
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(within(card).getByRole("alert")).toHaveTextContent(
       "WT-30 does not wait for a decision anymore. Copy the message if you need it.",
     );
@@ -747,7 +766,7 @@ describe("routing", () => {
     const card = await screen.findByRole("article", { name: "WT-30 New issue" });
     if (text) await user.type(within(card).getByRole("textbox", { name: "Message" }), text);
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -763,7 +782,7 @@ describe("routing", () => {
     await user.type(box, "Look.");
     await user.clear(box);
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
   });
 
@@ -780,7 +799,7 @@ describe("routing", () => {
 
     // The next load does not have WT-30. Its card stays between WT-31 and WT-32.
     open = [open[0]!, open[2]!];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(within(card).getByRole("alert")).toHaveTextContent("WT-30 does not wait for a decision anymore.");
     expect(names()).toEqual(["WT-31 New issue", "WT-30 New issue", "WT-32 New issue"]);
   });
@@ -801,7 +820,7 @@ describe("routing", () => {
     await user.click(within(card).getByRole("button", { name: "Scope" }));
     // A decision in another tab takes WT-30 out before this decision ends.
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
 
     await act(async () => refuse(new ApiRequestError(500, { error: "the store is locked" })));
@@ -825,7 +844,7 @@ describe("routing", () => {
     await user.click(within(card).getByRole("button", { name: "Scope" }));
     await within(card).findByText("Could not decide: the store is locked");
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(within(card).getByText(/WT-30 does not wait for a decision anymore/)).toBeInTheDocument();
     expect(within(card).getByRole("textbox", { name: "Message" })).toHaveValue("Look.");
   });
@@ -973,7 +992,7 @@ describe("routing", () => {
     await user.click(within(first).getByRole("button", { name: "Dismiss" }));
     // A decision in another tab takes WT-30 out before this decision ends.
     open = [b];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(screen.queryByRole("article", { name: "WT-30 New issue" })).not.toBeInTheDocument();
     expect(document.body).toHaveFocus();
 
@@ -1000,7 +1019,7 @@ describe("routing", () => {
     await user.click(within(first).getByRole("button", { name: "Dismiss" }));
     // A decision in another tab takes WT-31 out before this decision ends.
     open = [a, c];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(screen.queryByRole("article", { name: "WT-31 New issue" })).not.toBeInTheDocument();
 
     await act(async () => answer(sighting({ status: "dismissed" })));
@@ -1060,12 +1079,12 @@ describe("the disk hold on the questions page", () => {
     expect(hold()).toBeNull();
   });
 
-  it("polls no disk report and shows no line with no open questions", async () => {
+  it("loads no disk report and shows no line with no open questions", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     renderApp(fakeClient({ runs: async () => [run()], open: async () => [], disk }), "/inbox/questions");
     expect(await screen.findByText("No open questions.")).toBeInTheDocument();
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(disk).not.toHaveBeenCalled();
     expect(hold()).toBeNull();
   });
@@ -1079,29 +1098,29 @@ describe("the disk hold on the questions page", () => {
     expect(before).toContain(line.closest("[role=status]"));
   });
 
-  it("removes the line and stops the disk polls when the last question leaves", async () => {
+  it("removes the line and stops the disk loads when the last question leaves", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     let open = [question()];
     await page({ open: async () => open, disk });
     expect(await screen.findByText(/Disk space is low/)).toBeInTheDocument();
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(await screen.findByText("No open questions.")).toBeInTheDocument();
     expect(hold()).toBeNull();
     const calls = disk.mock.calls.length;
-    await act(() => vi.advanceTimersByTimeAsync(2 * REFRESH_MS));
+    await reload(2 * CLOCK_MS);
     expect(disk).toHaveBeenCalledTimes(calls);
     expect(hold()).toBeNull();
   });
 
-  it("removes the line when a poll clears the hold", async () => {
+  it("removes the line when a load clears the hold", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let state = held();
     await page({ disk: async () => state });
     expect(await screen.findByText(/Disk space is low/)).toBeInTheDocument();
     state = held({ held: false });
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(hold()).toBeNull();
   });
 });

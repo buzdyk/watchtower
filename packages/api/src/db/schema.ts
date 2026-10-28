@@ -212,8 +212,20 @@ export const watches = pgTable(
     prUrl: text("pr_url"),
     prOpenedAt: timestamptz("pr_opened_at"),
   },
-  (t) => [index("watches_issue_idx").on(t.issue)],
+  (t) => [
+    index("watches_issue_idx").on(t.issue),
+    // At most one watch that is not done for an issue.
+    uniqueIndex("watches_open_issue_unique").on(t.issue).where(sql`${t.doneAt} is null`),
+  ],
 );
+
+// The statuses of an active run. A waiting run is active: the answer to its question resumes it. An
+// interrupted run is active: its runner-restarted wakeup resumes it. The routes check them, and the two
+// unique indexes of runs back the checks.
+export const activeRunStatuses: RunStatus[] = ["queued", "running", "waiting", "interrupted"];
+
+// The predicate of the indexes. drizzle-kit writes it into the migration as SQL, so the statuses are literals.
+const isActive = (status: AnyPgColumn) => sql`${status} in (${sql.raw(activeRunStatuses.map((s) => `'${s}'`).join(", "))})`;
 
 export const runs = pgTable(
   "runs",
@@ -250,9 +262,9 @@ export const runs = pgTable(
     // GET /runs/stacks looks up the later runs of a worktree for each report.
     index("runs_worktree_idx").on(t.worktree),
     // At most one queued, running, waiting or interrupted run for an issue.
-    uniqueIndex("runs_active_issue_unique")
-      .on(t.issue)
-      .where(sql`${t.status} in ('queued', 'running', 'waiting', 'interrupted')`),
+    uniqueIndex("runs_active_issue_unique").on(t.issue).where(isActive(t.status)),
+    // At most one queued, running, waiting or interrupted run in a watch.
+    uniqueIndex("runs_active_watch_unique").on(t.watchId).where(isActive(t.status)),
   ],
 );
 
@@ -435,14 +447,19 @@ export const diskReport = pgTable("disk_report", {
   reportedAt: timestamptz("reported_at").notNull(),
 });
 
-// One row: the last report of the state of the claim of the runner. No row before the first report. The
-// three claim columns are all null when the runner claims runs.
+// One row: the last report of the state of the claim of the runner, and the runner lease (WT-436). No row
+// before the first report or lease. The three claim columns are all null when the runner claims runs.
+// reportedAt is null when the lease made the row and no report came yet. The three lease columns are all
+// null when no runner holds the lease.
 export const runnerReport = pgTable("runner_report", {
   id: integer("id").primaryKey(),
   claimStopReason: text("claim_stop_reason"),
   claimStopSince: timestamptz("claim_stop_since"),
   claimRetryAt: timestamptz("claim_retry_at"),
-  reportedAt: timestamptz("reported_at").notNull(),
+  reportedAt: timestamptz("reported_at"),
+  leaseRunner: text("lease_runner"),
+  leasePid: integer("lease_pid"),
+  leaseExpiresAt: timestamptz("lease_expires_at"),
 });
 
 // One sighting for each issue at most. A decided sighting stays, so the issue does not come back.

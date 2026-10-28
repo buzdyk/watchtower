@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { handoffPrompt, issuePrompt, mergePrompt, prNumber, systemAppend, watchScopingPrompt } from "../src/prompts.ts";
+import { handoffPrompt, issuePrompt, mergePrompt, prNumber, systemAppend, chatPrompt } from "../src/prompts.ts";
 import { issue } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -34,10 +34,11 @@ describe("record_extraction in the prompts", () => {
     );
   });
 
-  it("tells a scoping run without an issue to record each piece of unfiled work", () => {
-    expect(watchScopingPrompt("Look into the logs.")).toMatch(
-      /^3\. Call record_extraction for each piece of unfiled work that you find/m,
-    );
+  it("tells a chat to record work with no ticket, and to create a Linear issue only when the person asks", () => {
+    const append = systemAppend(true, false, undefined, true);
+    expect(append).toMatch(/^When you find work that has no ticket, call record_extraction for each piece\./m);
+    expect(append).toMatch(/^When a skill says "file an issue", call record_extraction\. Create a Linear issue only when the person asks for it\.$/m);
+    expect(append).not.toContain("Do not create a Linear issue.");
   });
 });
 
@@ -46,7 +47,7 @@ describe("decisions in the prompts", () => {
   const decide = (append: string) => append.split("\n").filter((line) => /ask_question|record_decision/.test(line));
 
   it("gives a run in a watch without an issue the same decide lines as a run on an issue", () => {
-    expect(decide(systemAppend(true, true))).toHaveLength(3);
+    expect(decide(systemAppend(true, true))).toHaveLength(4);
     expect(decide(systemAppend(true, false))).toEqual(decide(systemAppend(true, true)));
     expect(decide(systemAppend(false, false))).toEqual(decide(systemAppend(false, true)));
   });
@@ -96,6 +97,34 @@ describe("handoff prompts", () => {
   });
 });
 
+// WT-248: a full disk stops the step. The agent asks with the output of df and does not reuse files.
+describe("ENOSPC in the prompts", () => {
+  const line =
+    /^On ENOSPC \("no space left on device"\), stop the step\. Do not copy files from other runs, worktrees or \/tmp\. Run `df -h \/var\/lib\/docker \/` and call ask_question with its output\. After the answer, do the step again from the start\.$/m;
+  const runs = {
+    scoping: systemAppend(true, true),
+    implementation: systemAppend(true, true),
+    "implementation without Linear": systemAppend(false, true),
+    "watch without an issue": systemAppend(true, false),
+    handoff: systemAppend(true, true, { pr: 42 }),
+    merge: systemAppend(true, true, { pr: 42, merge: true }),
+    chat: systemAppend(true, false, undefined, true),
+  };
+
+  it.each(Object.entries(runs))("gives the ENOSPC line to a %s run", (_kind, append) => {
+    expect(append).toMatch(line);
+  });
+
+  it("gives the subagent form only to a handoff run", () => {
+    const subagent =
+      /^Tell each subagent that builds, installs, tests or starts the stack: on ENOSPC, stop with `QUESTIONS — PR #42 <step>` and put the output of `df -h \/var\/lib\/docker \/` in its report\. Do not copy files from other runs, worktrees or \/tmp\.$/m;
+    expect(runs.handoff).toMatch(subagent);
+    for (const [kind, append] of Object.entries(runs)) {
+      if (kind !== "handoff") expect(append).not.toContain("Tell each subagent that builds, installs, tests or starts the stack");
+    }
+  });
+});
+
 describe("merge prompts", () => {
   it("merge origin/<base> into the branch of the PR, and push it with push_branch", () => {
     const prompt = mergePrompt(42, "main");
@@ -105,11 +134,112 @@ describe("merge prompts", () => {
     expect(prompt).toContain("call push_branch");
   });
 
+  it("stop the stack of the worktree with make down before the merge", () => {
+    const prompt = mergePrompt(42, "main");
+    const down = prompt.indexOf("1. Run `make down` in the worktree.");
+    const merge = prompt.indexOf("2. Run `git merge origin/main`.");
+    expect(down).toBeGreaterThan(-1);
+    expect(merge).toBeGreaterThan(down);
+  });
+
+  it("make no claim about what make down does in another repo", () => {
+    expect(mergePrompt(42, "main")).not.toContain("It does nothing when the stack is not up.");
+  });
+
+  it("check that the tree is clean before the merge", () => {
+    const prompt = mergePrompt(42, "main");
+    const clean = prompt.indexOf(
+      "Check that `git status` shows no changes and no untracked files. When it shows some, call ask_question.",
+    );
+    expect(clean).toBeGreaterThan(-1);
+    expect(clean).toBeLessThan(prompt.indexOf("2. Run `git merge origin/main`."));
+  });
+
+  it("reset the tree when a failed merge left no merge to abort", () => {
+    const prompt = mergePrompt(42, "main");
+    const reset = prompt.indexOf("When git says that there is no merge to abort, run `git reset --hard HEAD`.");
+    expect(reset).toBeGreaterThan(prompt.indexOf("run `git merge --abort`."));
+    expect(reset).toBeLessThan(prompt.indexOf("3. Resolve each conflict."));
+    expect(prompt).toContain("The tree was clean before the merge, so this removes only the changes of the failed try.");
+  });
+
+  it("remove the untracked files that a failed merge left, after the abort or the reset", () => {
+    const prompt = mergePrompt(42, "main");
+    const clean = prompt.indexOf(
+      "After the abort or the reset, run `git clean -fd`: a failed merge can leave new files of the base as untracked files.",
+    );
+    expect(clean).toBeGreaterThan(prompt.indexOf("run `git reset --hard HEAD`."));
+    expect(clean).toBeLessThan(prompt.indexOf("then try again."));
+  });
+
+  it("remove the old files that a merge with an unlink warning left", () => {
+    const prompt = mergePrompt(42, "main");
+    const warn = prompt.indexOf(
+      "When the merge succeeds but warns `unable to unlink`, the old files stay as untracked files. Run `git clean -fd`, then check that `git status` shows no untracked files. When it shows some, call ask_question.",
+    );
+    expect(warn).toBeGreaterThan(prompt.indexOf("2. Run `git merge origin/main`."));
+    expect(warn).toBeLessThan(prompt.indexOf("3. Resolve each conflict."));
+  });
+
+  it("skip make down in a target repo that has no make down", () => {
+    const prompt = mergePrompt(42, "main");
+    const skip = prompt.indexOf("When the repo has no `make down`, skip it.");
+    expect(skip).toBeGreaterThan(prompt.indexOf("1. Run `make down` in the worktree."));
+    expect(skip).toBeLessThan(prompt.indexOf("2. Run `git merge origin/main`."));
+  });
+
+  it("tell the user what make down stopped, the runner of the worktree included", () => {
+    const prompt = mergePrompt(42, "main");
+    const reply = prompt.slice(prompt.indexOf("7. Reply with"));
+    expect(reply).toContain(
+      "Say what `make down` stopped: the stack of the worktree, and the runner of the worktree when one ran. Or say that the repo has no `make down`.",
+    );
+  });
+
+  it("abort a merge that fails with an error that is not a conflict, then try again once", () => {
+    const prompt = mergePrompt(42, "main");
+    expect(prompt).toContain("When the merge fails with an error that is not a conflict, run `git merge --abort`.");
+    expect(prompt).toContain("Check that `git status` shows no changes from the failed try, then try again.");
+    expect(prompt).toContain("When the error comes back, call ask_question.");
+    expect(prompt.indexOf("git merge --abort")).toBeGreaterThan(prompt.indexOf("2. Run `git merge origin/main`."));
+    expect(prompt.indexOf("git merge --abort")).toBeLessThan(prompt.indexOf("3. Resolve each conflict."));
+  });
+
   it("add the merge lines, not the handoff lines, to a merge run", () => {
     const append = systemAppend(true, true, { pr: 42, merge: true });
     expect(append).toContain("This is a merge run on PR #42.");
     expect(append).toContain("do not rebase");
     expect(append).not.toContain("handoff run");
     expect(append).not.toContain("update_pr");
+  });
+});
+
+// A chat: a person leads it in the primary checkout of the runner (ADR 0011).
+describe("chats in the prompts", () => {
+  it("gives the message of the user as it is, so a slash command runs its skill", () => {
+    expect(chatPrompt("  /adr Chats in the checkout \n")).toBe("/adr Chats in the checkout");
+  });
+
+  it("asks what to do when the run has no message", () => {
+    expect(chatPrompt("  ")).toBe("The user started this run with no message. Ask what to do.");
+  });
+
+  it("tells a chat that it works on main, commits and pushes only when the person asks, and merges nothing", () => {
+    const append = systemAppend(true, false, undefined, true);
+    expect(append).toContain("This is a chat in the primary checkout of the runner, on main.");
+    expect(append).toContain("Commit on main and push main to origin only when the person asks.");
+    expect(append).toContain("Do not merge a PR from a chat.");
+    expect(append).toContain("call ask_question");
+    expect(append).toContain("suggest_issues");
+    expect(append).not.toContain("Linear is read-only for you.");
+    expect(systemAppend(true, true, undefined, true)).not.toContain("suggest_issues");
+  });
+
+  it("tells a chat that the linear server of .mcp.json uses LINEAR_TOKEN of the devcontainer", () => {
+    expect(systemAppend(true, false, undefined, true)).toContain("The linear server of .mcp.json uses LINEAR_TOKEN of the devcontainer.");
+  });
+
+  it("gives no chat lines to the other runs", () => {
+    expect(systemAppend(true, false)).not.toContain("This is a chat");
   });
 });

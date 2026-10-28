@@ -2,13 +2,16 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, type InProgressWatch, Run, UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, type InProgressWatch, Run, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
 import type { LinearIssue } from "../src/linear.ts";
-import { createRunner, type RunnerDeps } from "../src/runner.ts";
+import { createRunner, GH_LOGIN_NOTE, linearNote, type RunnerDeps } from "../src/runner.ts";
+import { chatReplyPrompt } from "../src/prompts.ts";
+import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import type { ExecFn } from "../src/worktree.ts";
 import {
+  assistant,
   deferred,
   draft,
   fakeCheckout,
@@ -418,19 +421,41 @@ describe("claim", () => {
     expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: expect.objectContaining({ since, retryAt }) });
   });
 
-  it("stops on an UnreadableRunError with a null body, as the client gives for a response cut off mid-body, and does not give the parse error as the cause", async () => {
+  it("stops on an UnreadableBodyError with the body reason, backs off and reports the stop", async () => {
+    let clock = Date.parse("2026-10-26T09:00:00.000Z");
+    const log = vi.fn();
+    const { fake, runner } = setup({ queue: [], log, now: () => clock });
+    const cutOff = () => new UnreadableBodyError(200, new SyntaxError("Unterminated string in JSON at position 25"));
+    const reason = "The claim response body cannot be read as JSON: Unterminated string in JSON at position 25";
+    fake.runs.claim.mockRejectedValueOnce(cutOff()).mockRejectedValueOnce(cutOff());
+    await runner.claim();
+    expect(log).toHaveBeenCalledWith(`claim: ${reason}. The runner stops claiming runs until 2026-10-26T09:01:00.000Z.`);
+    expect(fake.runner.report).toHaveBeenLastCalledWith({
+      claimStop: { reason, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:01:00.000Z" },
+    });
+    expect(fake.runs.failUnreadable).not.toHaveBeenCalled();
+
+    clock += 59_999;
+    await runner.claim();
+    expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+
+    clock += 1;
+    await runner.claim();
+    expect(fake.runs.claim).toHaveBeenCalledTimes(2);
+    expect(fake.runner.report).toHaveBeenLastCalledWith({
+      claimStop: { reason, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:03:00.000Z" },
+    });
+  });
+
+  it("stops on an UnreadableRunError with a JSON null body with the parse reason, not the body reason", async () => {
     const log = vi.fn();
     const { fake, runner } = setup({ queue: [], log });
     fake.runs.claim.mockRejectedValueOnce(new UnreadableRunError(null, null, Run.safeParse(null).error!));
     await runner.claim();
-    expect(log).toHaveBeenCalledWith(
-      expect.stringMatching(/^claim: The claim response has no readable JSON body: it is cut off, not JSON, or null\. /),
-    );
-    expect(log).not.toHaveBeenCalledWith(expect.stringContaining("does not parse"));
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/^claim: The claimed run without an ID does not parse: /));
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining("cannot be read as JSON"));
     expect(fake.runner.report).toHaveBeenLastCalledWith({
-      claimStop: expect.objectContaining({
-        reason: "The claim response has no readable JSON body: it is cut off, not JSON, or null",
-      }),
+      claimStop: expect.objectContaining({ reason: expect.stringMatching(/^The claimed run without an ID does not parse: /) }),
     });
   });
 
@@ -538,7 +563,7 @@ describe("implementation runs", () => {
     );
     expect(options.permissionMode).toBe("bypassPermissions");
     expect(options.allowDangerouslySkipPermissions).toBe(true);
-    expect(options.env).toEqual({ PATH: "/bin", HOME: "/home/greg", WATCHTOWER_RUN: "1" });
+    expect(options.env).toEqual({ PATH: "/bin", HOME: "/home/greg", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
     const gate = options.hooks!.PreToolUse![0]!;
     expect(gate.matcher).toBeUndefined();
     const decision = await gate.hooks[0]!(
@@ -844,7 +869,7 @@ describe("implementation runs", () => {
   });
 
   it("end done on a chat turn that does not call open_pr, so a run that handed back stays done", async () => {
-    const { fake, runner, runUpdates, stored } = setup({
+    const { fake, runner, runUpdates, stored, calls } = setup({
       queue: [],
       script: async function* () {
         yield init("sdk-1");
@@ -859,6 +884,7 @@ describe("implementation runs", () => {
     // Only the read of the run to resume. No read of its PR.
     expect(fake.runs.get).toHaveBeenCalledTimes(1);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
   });
 
   it("leave a failed run failed, with its earlier error, after a chat turn that opens no PR", async () => {
@@ -953,6 +979,8 @@ describe("handoff runs", () => {
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
     expect(calls[0]!.prompt).toBe("/handoff-pr 9");
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
+    // A subagent of the handoff runs in the foreground, so the end of the main turn does not cancel it.
+    expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
     expect(runUpdates()[0]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }]);
     // The agent ends: the run is done, and the issue stays In Review.
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
@@ -1335,6 +1363,7 @@ describe("merge runs", () => {
     expect(calls[0]!.prompt).toContain("call push_branch");
     expect(calls[0]!.prompt).toContain("Message from the user:\n\nKeep the new route of main.");
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
+    expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
     expect(runUpdates()[0]).toEqual([
       "run1",
       { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", baseSha: MAIN_SHA },
@@ -1611,6 +1640,17 @@ describe("merge runs that the runner queues", () => {
     later();
     await runner.queueMerges();
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+  });
+
+  it("queue no merge run in a chat with an issue and a PR, also when the PR has conflicts", async () => {
+    const { fake, runner, github } = behind([watchRow({ latestRun: run({ kind: "chat", status: "done", branch: null, worktree: null }) })], {
+      mergeMain: "conflicts",
+    });
+    github.conflicts.mockResolvedValue(true);
+    await runner.queueMerges();
+    expect(github.conflicts).not.toHaveBeenCalled();
+    expect(github.findOpenPr).not.toHaveBeenCalled();
+    expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
   it("queue no merge run in a watch without an issue or without a PR", async () => {
@@ -2186,8 +2226,8 @@ describe("the primary checkout", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     const update = runner.updateCheckout(true);
     await runner.poll();
-    // The turn has started: a resume beats at once. Its agent waits for the update.
-    await vi.waitFor(() => expect(fake.runs.heartbeat).toHaveBeenCalled());
+    // The turn starts after the change to running. Its agent waits for the update.
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null }));
     await settled();
     expect(order).toEqual([]);
     pending.resolve();
@@ -2222,7 +2262,7 @@ describe("the primary checkout", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     const update = runner.updateCheckout(true);
     await runner.poll();
-    await vi.waitFor(() => expect(fake.runs.heartbeat).toHaveBeenCalled());
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null }));
     await settled();
     expect(order).toEqual([]);
     hung.resolve();
@@ -2527,7 +2567,7 @@ describe("scoping runs", () => {
     ]) {
       expect(options.allowedTools).not.toContain(name);
     }
-    expect(options.env).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1" });
+    expect(options.env).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
   });
 
   it("get the scoping prompt with the steps and the template", async () => {
@@ -2759,18 +2799,15 @@ describe("watches", () => {
   const append = (options: Options) => (options.systemPrompt as { append: string }).append;
   const unlinked = () => run({ issue: null, kind: "scoping", prompt: "Look into why the runner logs twice." });
 
-  it("work a scoping run in a watch without an issue on the prompt, in the repo root, without Linear", async () => {
+  it("work a scoping run in a watch without an issue from before chats on the prompt, in the repo root, without Linear", async () => {
     const { fake, runner, calls, linear, worktrees, runUpdates } = setup({ queue: [unlinked()] });
     await runner.claim();
     await runner.idle();
     expect(linear.getIssue).not.toHaveBeenCalled();
     expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
     expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
-    const prompt = calls[0]!.prompt;
-    expect(prompt).toContain("The work has no Linear issue.");
-    expect(prompt).toContain("Message from the user:\n\nLook into why the runner logs twice.");
-    expect(prompt).toContain("unfiled work");
-    expect(prompt).not.toContain("save_draft");
+    // The prompt of a chat: the message as it is.
+    expect(calls[0]!.prompt).toBe("Look into why the runner logs twice.");
     expect(fake.drafts.open).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
       ["run1", { worktree: null, branch: null }],
@@ -2935,7 +2972,7 @@ describe("Linear access", () => {
     const sent = Object.fromEntries(Object.entries(mcpServers!).filter(([, c]) => !("instance" in c)));
     expect(JSON.stringify({ ...rest, mcpServers: sent })).not.toContain("lin-secret");
     expect(options.allowedTools).toContain("mcp__linear");
-    expect(options.env).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1" });
+    expect(options.env).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
     expect(append(options)).toContain("Linear is read-only for you.");
     expect(await read(options, "mcp__linear__get_issue")).toEqual({});
     expect(await read(options, "mcp__linear__save_issue")).toMatchObject({
@@ -2986,5 +3023,556 @@ describe("Linear access", () => {
     expect(options.allowedTools).not.toContain("mcp__linear");
     expect(append(options)).not.toContain("mcp__linear__");
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+});
+
+// A chat: a person leads it in the primary checkout of the runner (ADR 0011, ADR 0012).
+describe("chats", () => {
+  const append = (options: Options) => (options.systemPrompt as { append: string }).append;
+  const chat = (over: Partial<Run> = {}) => run({ issue: null, kind: "chat", prompt: "  /adr Chats in the checkout  ", ...over });
+  const env = { GH_TOKEN: "gh-secret-123", LINEAR_TOKEN: "lin-secret", WATCHTOWER_TOKEN: "wt-secret", PATH: "/bin" };
+  const connected = [{ name: "linear", status: "connected" }];
+  const chatDone: Script = async function* () {
+    yield init("sdk-1", connected);
+    yield result();
+  };
+  const linkNotes = (fake: ReturnType<typeof setup>["fake"]) =>
+    fake.runs.addMessage.mock.calls.filter(([, m]) => m.text.startsWith("This watch is now on"));
+  const notes = (fake: ReturnType<typeof setup>["fake"]) =>
+    fake.runs.addMessage.mock.calls.filter(([, m]) => m.text === GH_LOGIN_NOTE || m.text.startsWith("The linear MCP server"));
+
+  it("updates the checkout first, then works in the repo root on the message as it is, with no branch and no worktree", async () => {
+    const checkout = fakeCheckout();
+    const { fake, runner, calls, linear, worktrees, runUpdates } = setup({ queue: [chat()], checkout, env, script: chatDone });
+    await runner.claim();
+    await runner.idle();
+    expect(checkout.update).toHaveBeenCalledTimes(1);
+    expect(checkout.update.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
+    expect(linear.getIssue).not.toHaveBeenCalled();
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(calls[0]!.options.cwd).toBe("/repo");
+    expect(calls[0]!.prompt).toBe("/adr Chats in the checkout");
+    expect(runUpdates()).toEqual([
+      ["run1", { worktree: null, branch: null }],
+      ["run1", { sdkSessionId: "sdk-1" }],
+      ["run1", { status: "done" }],
+    ]);
+  });
+
+  it("works a chat with an issue in the repo root too, with no Linear read", async () => {
+    const { runner, calls, linear, worktrees } = setup({ queue: [chat({ issue: "WT-7" })], env, script: chatDone });
+    await runner.claim();
+    await runner.idle();
+    expect(linear.getIssue).not.toHaveBeenCalled();
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(calls[0]!.options.cwd).toBe("/repo");
+  });
+
+  it("gives the session the setup of a normal Claude Code session, with only the watchtower server and no Linear proxy", async () => {
+    const listTools = vi.fn(async () => []);
+    const linearMcp = () => ({ listTools, instructions: async () => undefined, callTool: vi.fn() });
+    const { runner, calls } = setup({ queue: [chat()], env, script: chatDone, linearToken: "lin", linearMcp });
+    await runner.claim();
+    await runner.idle();
+    const options = calls[0]!.options;
+    expect(options.settingSources).toEqual(["user", "project", "local"]);
+    expect(options.strictMcpConfig).toBeUndefined();
+    // The linear server of .mcp.json applies as it is.
+    expect(Object.keys(options.mcpServers!)).toEqual(["watchtower"]);
+    expect(options.tools).toEqual({ type: "preset", preset: "claude_code" });
+    expect(options.disallowedTools).toEqual(["Agent"]);
+    expect(options.permissionMode).toBe("bypassPermissions");
+    expect(options.allowDangerouslySkipPermissions).toBe(true);
+    // The proxy lists the tools of the remote server. A chat starts no proxy.
+    expect(listTools).not.toHaveBeenCalled();
+    expect(append(options)).toContain("Commit on main and push main to origin only when the person asks.");
+    expect(append(options)).not.toContain("Linear is read-only for you.");
+  });
+
+  it.each(["failed", "needs-auth"])("tells in the Linear note for %s to set LINEAR_TOKEN and rebuild the container", (status) => {
+    // The linear server of .mcp.json sends LINEAR_TOKEN in a header. The devcontainer has no OAuth login for Linear.
+    const note = linearNote(status)!;
+    expect(note).toContain("set a Linear API key as LINEAR_TOKEN in .devcontainer/.env, then rebuild the container.");
+    expect(note).not.toMatch(/log in|authenticate|--mcp-config/);
+  });
+
+  it.each([null, "disabled"])("tells in the Linear note for %s neither a login nor a token", (status) => {
+    const note = linearNote(status)!;
+    expect(note).toContain("so this chat cannot read or write Linear.");
+    expect(note).not.toMatch(/LINEAR_TOKEN|log in|authenticate|--mcp-config/);
+  });
+
+  it("tells in the Linear note for disabled that the settings of Claude Code disable the server", () => {
+    expect(linearNote("disabled")).toContain("The settings of Claude Code disable the server.");
+  });
+
+  it("gives the session the activity hooks and the stop after ask_question, and no push gate", async () => {
+    const { runner, calls } = setup({ queue: [chat()], env, script: chatDone });
+    await runner.claim();
+    await runner.idle();
+    const hooks = calls[0]!.options.hooks!;
+    expect(hooks.PreToolUse).toBeUndefined();
+    expect(hooks.PostToolUse![0]!.matcher).toBe("mcp__watchtower__ask_question");
+    for (const event of ["PostToolUseFailure", "Stop", "SubagentStart", "SubagentStop"] as const) expect(hooks[event]).toHaveLength(1);
+  });
+
+  it("ends the turn after ask_question, and the run waits", async () => {
+    const { runner, runUpdates } = setup({
+      queue: [chat()],
+      env,
+      script: async function* ({ call }) {
+        yield init("sdk-1", connected);
+        await call("ask_question", { question: "Which ADR?", options: [{ key: "a", label: "A" }, { key: "b", label: "B" }], recommendation: "a" });
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().filter(([, u]) => "status" in (u as object))).toEqual([]);
+  });
+
+  it("gives the session GH_TOKEN and LINEAR_TOKEN of the runner env, no other secret, and WATCHTOWER_RUN", async () => {
+    const { runner, calls } = setup({ queue: [chat()], env: { ...env, GITHUB_TOKEN: "ghp", WATCHTOWER_RUN: "0" }, script: chatDone });
+    await runner.claim();
+    await runner.idle();
+    const sessionEnv = calls[0]!.options.env!;
+    expect(sessionEnv.GH_TOKEN).toBe("gh-secret-123");
+    // The linear server of .mcp.json sends LINEAR_TOKEN in a header (ADR 0011).
+    expect(sessionEnv.LINEAR_TOKEN).toBe("lin-secret");
+    for (const key of ["GITHUB_TOKEN", "WATCHTOWER_TOKEN"]) expect(sessionEnv).not.toHaveProperty(key);
+    expect(sessionEnv.WATCHTOWER_RUN).toBe("1");
+  });
+
+  it.each([
+    ["scoping", run({ issue: null, kind: "scoping", prompt: "Look" })],
+    ["implementation", run({ kind: "implementation" })],
+  ] as const)("gives the session of a %s run no secret", async (_kind, queued) => {
+    const { runner, calls } = setup({ queue: [queued], env });
+    await runner.claim();
+    await runner.idle();
+    for (const key of ["GH_TOKEN", "LINEAR_TOKEN", "WATCHTOWER_TOKEN"]) expect(calls[0]!.options.env).not.toHaveProperty(key);
+  });
+
+  it("masks the value of GH_TOKEN in the text of the chat", async () => {
+    const { fake, runner } = setup({
+      queue: [chat()],
+      env,
+      script: async function* () {
+        yield init("sdk-1", connected);
+        yield assistant([{ type: "text", text: "The token is gh-secret-123." }]);
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The token is [redacted].", subagent: null });
+  });
+
+  it("gives a chat without an issue the tools of a watch without an issue, suggest_issues included, and no draft tools", async () => {
+    const { runner, calls } = setup({ queue: [chat()], env, script: chatDone });
+    await runner.claim();
+    await runner.idle();
+    const allowed = calls[0]!.options.allowedTools!;
+    for (const name of ["ask_question", "record_decision", "record_extraction", "suggest_issues"]) {
+      expect(allowed).toContain(`mcp__watchtower__${name}`);
+    }
+    for (const name of ["save_draft", "drop_draft", "get_draft", "open_pr", "hand_back"]) {
+      expect(allowed).not.toContain(`mcp__watchtower__${name}`);
+    }
+  });
+
+  it("gives a chat that got an issue by a link the tools of the issue on its next turn, and never the draft tools", async () => {
+    const { fake, runner, calls, stored } = setup({ queue: [chat()], env, script: chatDone });
+    await runner.claim();
+    await runner.idle();
+    fake.runs.get.mockResolvedValueOnce(stored({ issue: "WT-7", kind: "chat", status: "done", worktree: null }));
+    fake.drafts.get.mockResolvedValue(draft({ root: "WT-7", runId: "run1" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "This chat is on WT-7 now." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    const allowed = calls[1]!.options.allowedTools!;
+    expect(allowed).toContain("mcp__watchtower__ask_question");
+    for (const name of ["suggest_issues", "save_draft", "drop_draft", "get_draft"]) {
+      expect(allowed).not.toContain(`mcp__watchtower__${name}`);
+    }
+    // The first turn on the issue gets the key, and the note marks the line as given for the run.
+    expect(calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("This chat is on WT-7 now.")}`);
+    expect(linkNotes(fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+  });
+
+  // A resume of the chat run run1 on a chat message, after its watch got WT-7 by a link.
+  async function resumeLinked(
+    s: ReturnType<typeof setup>,
+    over: Partial<Run> = {},
+    messages = [message({ id: "m1", text: "Go on." })],
+  ) {
+    s.fake.runs.get.mockResolvedValueOnce(s.stored({ issue: "WT-7", kind: "chat", status: "done", worktree: null, ...over }));
+    s.fake.drafts.get.mockResolvedValue(draft({ root: "WT-7", runId: "run1" }));
+    s.fake.watches.messages.mockResolvedValue(messages);
+    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await s.runner.poll();
+    await s.runner.idle();
+  }
+
+  it("gives the issue line and the note only on the first turn on the issue", async () => {
+    const s = setup({ queue: [chat()], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    await resumeLinked(s, {}, [
+      message({ id: "m0", author: "agent", runId: "run1", text: "This watch is now on WT-7." }),
+      message({ id: "m1", text: "Go on." }),
+    ]);
+    expect(s.calls[1]!.prompt).toBe(chatReplyPrompt("Go on."));
+    expect(linkNotes(s.fake)).toEqual([]);
+  });
+
+  it("gives the issue line again when the note in the messages is of another run", async () => {
+    const s = setup({ queue: [chat()], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    await resumeLinked(s, {}, [
+      message({ id: "m0", author: "agent", runId: "run0", text: "This watch is now on WT-7." }),
+      message({ id: "m1", text: "Go on." }),
+    ]);
+    expect(s.calls[1]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
+    expect(linkNotes(s.fake)).toHaveLength(1);
+  });
+
+  it("gives no issue line and no note to a chat run with no issue", async () => {
+    const s = setup({ queue: [chat()], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    await resumeLinked(s, { issue: null });
+    expect(s.calls[1]!.prompt).toBe(chatReplyPrompt("Go on."));
+    expect(linkNotes(s.fake)).toEqual([]);
+  });
+
+  it.each([
+    ["scoping", null],
+    ["implementation", "/wt"],
+  ] as const)("gives no issue line and no note to a %s run on an issue", async (kind, worktree) => {
+    const { fake, runner, calls, stored } = setup({ queue: [], env, script: async function* () { yield init("sdk-1"); yield result(); } });
+    fake.runs.get.mockResolvedValueOnce(stored({ issue: "WT-7", kind, status: "done", branch: "greg/wt-7", worktree }));
+    fake.drafts.get.mockResolvedValue(draft({ root: "WT-7", runId: "run1" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls[0]!.prompt).toBe(chatReplyPrompt("Go on."));
+    expect(linkNotes(fake)).toEqual([]);
+  });
+
+  it("puts the issue line before the chat reply with the open question line in a run that waits", async () => {
+    const s = setup({ queue: [chat()], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    s.fake.questions.list.mockResolvedValueOnce([question({ runId: "run1" })]);
+    await resumeLinked(s, { status: "waiting" });
+    expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.", true)}`);
+    expect(s.calls[1]!.prompt).toContain("Your question to the user is still open.");
+  });
+
+  it("gives the issue line with no note when the read of the messages fails, and again on the next turn", async () => {
+    const lines: string[] = [];
+    const s = setup({ queue: [chat()], env, script: chatDone, log: (line) => lines.push(line) });
+    await s.runner.claim();
+    await s.runner.idle();
+    await resumeLinked(s);
+    // The chat message reads the messages first. The read for the note fails.
+    s.fake.runs.get.mockResolvedValueOnce(s.stored({ issue: "WT-7", kind: "chat", status: "done", worktree: null }));
+    s.fake.watches.messages
+      .mockResolvedValueOnce([message({ id: "m2", text: "And now?" })])
+      .mockRejectedValueOnce(new Error("api down"));
+    s.fake.runs.addMessage.mockClear();
+    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m2" })]);
+    await s.runner.poll();
+    await s.runner.idle();
+    expect(s.calls[2]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("And now?")}`);
+    expect(linkNotes(s.fake)).toEqual([]);
+    expect(lines).toContain("note run1: Error: api down");
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    // The note is not in the messages, so the next turn gives the line again.
+    await resumeLinked(s);
+    expect(s.calls[3]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
+  });
+
+  it("gives the issue line when the post of the note fails, and again on the next turn", async () => {
+    const lines: string[] = [];
+    const s = setup({ queue: [chat()], env, script: chatDone, log: (line) => lines.push(line) });
+    await s.runner.claim();
+    await s.runner.idle();
+    s.fake.runs.addMessage.mockRejectedValueOnce(new Error("api down"));
+    await resumeLinked(s);
+    expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
+    expect(lines).toContain("note run1: Error: api down");
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    await resumeLinked(s);
+    expect(s.calls[2]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
+  });
+
+  it("posts the note only at the init of the turn, so a turn that fails before the init gives the line again", async () => {
+    let turns = 0;
+    const script: Script = async function* (ctx) {
+      turns += 1;
+      if (turns === 2) throw new Error("resume failed");
+      yield* chatDone(ctx);
+    };
+    const s = setup({ queue: [chat()], env, script });
+    await s.runner.claim();
+    await s.runner.idle();
+    await resumeLinked(s);
+    expect(s.calls[1]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
+    expect(linkNotes(s.fake)).toEqual([]);
+    await resumeLinked(s);
+    expect(s.calls[2]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+  });
+
+  it("posts the note once when the turn gets two init messages", async () => {
+    let turns = 0;
+    const script: Script = async function* () {
+      turns += 1;
+      yield init("sdk-1", connected);
+      if (turns === 2) yield init("sdk-1", connected);
+      yield result();
+    };
+    const s = setup({ queue: [chat()], env, script });
+    await s.runner.claim();
+    await s.runner.idle();
+    await resumeLinked(s);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+  });
+
+  // Each resume gives the issue line, not only a chat message. A restart resumes only an interrupted run.
+  it.each([
+    ["question-answered", "done"],
+    ["review-answered", "done"],
+    ["runner-restarted", "interrupted"],
+  ] as const)("gives the issue line and the note on a %s resume", async (reason, status) => {
+    const s = setup({ queue: [chat()], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    s.fake.runs.get.mockResolvedValueOnce(s.stored({ issue: "WT-7", kind: "chat", status, worktree: null }));
+    s.fake.watches.messages.mockResolvedValue([]);
+    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason, refId: "ref1" })]);
+    await s.runner.poll();
+    await s.runner.idle();
+    expect(s.calls[1]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
+    expect(linkNotes(s.fake)).toHaveLength(1);
+  });
+
+  it("posts the GitHub login note once for each run when the runner env has no GH_TOKEN", async () => {
+    const { fake, runner, stored } = setup({ queue: [chat()], env: { PATH: "/bin" }, script: chatDone });
+    await runner.claim();
+    await runner.idle();
+    expect(notes(fake)).toEqual([["run1", { text: GH_LOGIN_NOTE }]]);
+    // The next turn finds the note in the messages of the watch.
+    fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: "done", worktree: null }));
+    fake.watches.messages.mockResolvedValue([
+      message({ id: "m0", author: "agent", runId: "run1", text: GH_LOGIN_NOTE }),
+      message({ id: "m1", text: "Go on." }),
+    ]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(notes(fake)).toHaveLength(1);
+  });
+
+  it("posts no login note when GH_TOKEN is set and the linear server is connected", async () => {
+    const { fake, runner } = setup({ queue: [chat()], env, script: chatDone });
+    await runner.claim();
+    await runner.idle();
+    expect(notes(fake)).toEqual([]);
+  });
+
+  it.each([
+    ["needs-auth", [{ name: "linear", status: "needs-auth" }], "needs-auth"],
+    ["failed", [{ name: "linear", status: "failed" }], "failed"],
+    ["missing", [], null],
+    ["disabled", [{ name: "linear", status: "disabled" }], "disabled"],
+  ] as const)("posts the Linear note once for each run when the linear server is %s", async (_case, servers, status) => {
+    const script: Script = async function* () {
+      yield init("sdk-1", [...servers]);
+      yield result();
+    };
+    const { fake, runner, stored } = setup({ queue: [chat()], env, script });
+    await runner.claim();
+    await runner.idle();
+    expect(notes(fake)).toEqual([["run1", { text: linearNote(status) }]]);
+    fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: "done", worktree: null }));
+    fake.watches.messages.mockResolvedValue([
+      message({ id: "m0", author: "agent", runId: "run1", text: linearNote(status)! }),
+      message({ id: "m1", text: "Go on." }),
+    ]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(notes(fake)).toHaveLength(1);
+  });
+
+  it("posts no Linear note when the linear server is pending at the init", async () => {
+    const script: Script = async function* () {
+      yield init("sdk-1", [{ name: "linear", status: "pending" }]);
+      yield result();
+    };
+    const { fake, runner } = setup({ queue: [chat()], env, script });
+    await runner.claim();
+    await runner.idle();
+    expect(notes(fake)).toEqual([]);
+  });
+
+  it("posts at most one Linear note for each run, also when the status of the linear server changes between turns", async () => {
+    const statuses = ["needs-auth", "failed"];
+    const script: Script = async function* () {
+      yield init("sdk-1", [{ name: "linear", status: statuses.shift()! }]);
+      yield result();
+    };
+    const { fake, runner, stored } = setup({ queue: [chat()], env, script });
+    await runner.claim();
+    await runner.idle();
+    expect(notes(fake)).toEqual([["run1", { text: linearNote("needs-auth") }]]);
+    fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: "done", worktree: null }));
+    fake.watches.messages.mockResolvedValue([
+      message({ id: "m0", author: "agent", runId: "run1", text: linearNote("needs-auth")! }),
+      message({ id: "m1", text: "Go on." }),
+    ]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(statuses).toEqual([]);
+    expect(notes(fake)).toHaveLength(1);
+  });
+
+  it("posts the Linear note when an agent reply of the run starts as a Linear note", async () => {
+    const script: Script = async function* () {
+      yield init("sdk-1", [{ name: "linear", status: "failed" }]);
+      yield result();
+    };
+    const { fake, runner } = setup({ queue: [chat()], env, script });
+    // Only the runner notes stop a note. The agent replies of the run have the same author.
+    fake.watches.messages.mockResolvedValue([message({ id: "m0", author: "agent", runId: "run1", text: "The linear MCP server is up." })]);
+    await runner.claim();
+    await runner.idle();
+    expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }]]);
+  });
+
+  it("posts the Linear note when a message of the person in the run has the text of the note", async () => {
+    const script: Script = async function* () {
+      yield init("sdk-1", [{ name: "linear", status: "failed" }]);
+      yield result();
+    };
+    const { fake, runner } = setup({ queue: [chat()], env, script });
+    // Only a message of the agent author is a note of the runner.
+    fake.watches.messages.mockResolvedValue([message({ id: "m0", author: "user", runId: "run1", text: linearNote("failed")! })]);
+    await runner.claim();
+    await runner.idle();
+    expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }]]);
+  });
+
+  it("ends a chat turn done when the read of the messages for a note fails", async () => {
+    const script: Script = async function* () {
+      yield init("sdk-1", []);
+      yield result();
+    };
+    const { fake, runner, runUpdates } = setup({ queue: [chat()], env: { PATH: "/bin" }, script });
+    fake.watches.messages.mockRejectedValue(new Error("api down"));
+    await runner.claim();
+    await runner.idle();
+    expect(notes(fake)).toEqual([]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it.each(["chat-reply", "question-answered"] as const)("resumes a chat run on a %s in the repo root with the chat options", async (reason) => {
+    const { fake, runner, calls, stored } = setup({ queue: [chat()], env, script: chatDone });
+    await runner.claim();
+    await runner.idle();
+    fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: reason === "chat-reply" ? "done" : "waiting", worktree: null }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Commit it." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason, refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    const options = calls[1]!.options;
+    expect(options.cwd).toBe("/repo");
+    expect(options.resume).toBe("sdk-1");
+    expect(options.settingSources).toEqual(["user", "project", "local"]);
+    expect(options.permissionMode).toBe("bypassPermissions");
+    expect(options.env!.GH_TOKEN).toBe("gh-secret-123");
+  });
+});
+
+describe("serve on the changes of the store", () => {
+  // A stream of GET /events that the test drives.
+  function fakeChanges() {
+    let send: (event: StreamEvent) => void = () => {};
+    let opened!: () => void;
+    const open = new Promise<void>((resolve) => (opened = resolve));
+    const changes: ChangeStream = (onEvent, signal) => {
+      send = onEvent;
+      opened();
+      return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+    };
+    return { changes, open, send: (event: StreamEvent) => send(event) };
+  }
+
+  function serving(pollMs: number) {
+    const { fake, client } = fakeClient();
+    const stream = fakeChanges();
+    const runner = createRunner({
+      client,
+      query: () => (async function* () {})(),
+      linear: fakeLinear(),
+      github: fakeGitHub(),
+      worktrees: fakeWorktrees(),
+      pollMs,
+      changes: stream.changes,
+      log: () => {},
+    });
+    const stop = new AbortController();
+    const done = runner.serve(stop.signal);
+    return { fake, stream, end: async () => (stop.abort(), await done, await runner.stop()) };
+  }
+
+  it("ticks at once on ready and on a change of the runs or the wakeups, and not on another topic", async () => {
+    const { fake, stream, end } = serving(60 * 60_000);
+    await stream.open;
+    await vi.waitFor(() => expect(fake.runs.claim).toHaveBeenCalledTimes(1));
+    expect(fake.wakeups.pending).toHaveBeenCalledTimes(1);
+
+    stream.send({ kind: "change", topic: "messages" });
+    stream.send({ kind: "change", topic: "activity" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+
+    stream.send({ kind: "change", topic: "runs" });
+    await vi.waitFor(() => expect(fake.runs.claim).toHaveBeenCalledTimes(2));
+    stream.send({ kind: "change", topic: "wakeups" });
+    await vi.waitFor(() => expect(fake.wakeups.pending).toHaveBeenCalledTimes(3));
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(fake.runs.claim).toHaveBeenCalledTimes(4));
+    await end();
+  });
+
+  it("ticks again after a wake that comes during a tick", async () => {
+    const { fake, stream, end } = serving(60 * 60_000);
+    await stream.open;
+    let release!: () => void;
+    fake.runs.claim.mockImplementationOnce(async () => {
+      // The run is queued after the claim read the store.
+      stream.send({ kind: "change", topic: "runs" });
+      await new Promise<void>((resolve) => (release = resolve));
+      return null;
+    });
+    await vi.waitFor(() => expect(release).toBeDefined());
+    release();
+    await vi.waitFor(() => expect(fake.runs.claim).toHaveBeenCalledTimes(2));
+    await end();
+  });
+
+  it("polls after pollMs with no change", async () => {
+    const { fake, stream, end } = serving(20);
+    await stream.open;
+    await vi.waitFor(() => expect(fake.runs.claim.mock.calls.length).toBeGreaterThanOrEqual(3));
+    await end();
   });
 });

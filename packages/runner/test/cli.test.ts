@@ -53,4 +53,14 @@ describe("cli run", () => {
   it("starts a merge run with --kind merge", async () => {
     expect(await cli(["run", "WT-1", "--kind", "merge"])).toEqual([{ issue: "WT-1", prompt: "", kind: "merge" }]);
   }, 20_000);
+
+  it("starts a chat without an issue, with or without --kind chat", async () => {
+    const chat = { issue: null, prompt: "Write an ADR", kind: "chat" };
+    expect(await cli(["run", "--prompt", "Write an ADR"])).toEqual([chat]);
+    expect(await cli(["run", "--kind", "chat", "--prompt", "Write an ADR"])).toEqual([chat]);
+  }, 20_000);
+
+  it("starts no chat with an issue", async () => {
+    await expect(cli(["run", "WT-1", "--kind", "chat"])).rejects.toThrow();
+  }, 20_000);
 });

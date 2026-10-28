@@ -1,0 +1,77 @@
+#!/bin/bash
+# Checks the docker-in-docker options in .devcontainer/devcontainer.json.
+set -u
+cd "$(dirname "$0")/.."
+fails=0
+
+check() {
+  if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
+}
+
+# pool_of prints the dockerDefaultAddressPool of the docker-in-docker feature in a JSONC file.
+# The scan keeps "..." strings as they are, removes // and /* */ comments, and removes a comma
+# before } or ]. Then JSON.parse reads the text.
+pool_of() {
+  node -e '
+    const src = require("fs").readFileSync(process.argv[1], "utf8");
+    let out = "";
+    for (let i = 0; i < src.length; i++) {
+      const c = src[i];
+      if (c === "\"") {
+        let j = i + 1;
+        while (j < src.length && src[j] !== "\"") j += src[j] === "\\" ? 2 : 1;
+        out += src.slice(i, j + 1);
+        i = j;
+      } else if (c === "/" && src[i + 1] === "/") {
+        while (i + 1 < src.length && src[i + 1] !== "\n") i++;
+      } else if (c === "/" && src[i + 1] === "*") {
+        const end = src.indexOf("*/", i + 2);
+        i = end < 0 ? src.length : end + 1;
+      } else if (c === "}" || c === "]") {
+        out = out.replace(/,(\s*)$/, "$1") + c;
+      } else {
+        out += c;
+      }
+    }
+    const dind = JSON.parse(out).features["ghcr.io/devcontainers/features/docker-in-docker:2"];
+    process.stdout.write(dind.dockerDefaultAddressPool ?? "");
+  ' "$1"
+}
+
+pool=$(pool_of .devcontainer/devcontainer.json)
+check "the devcontainer.json parses" '[ $? -eq 0 ]'
+check "the daemon gets the 10.200.0.0/16 pool in /24 subnets" '[ "$pool" = "base=10.200.0.0/16,size=24" ]'
+
+# The parse must read valid JSONC that has more than whole-line comments. Each case changes a
+# temp copy of devcontainer.json with one sed expression. A copy that the expression does not
+# change gives no pool: the case cannot pass without its JSONC.
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+pool_of_copy() {
+  sed "$1" .devcontainer/devcontainer.json > "$tmp" &&
+    ! cmp -s "$tmp" .devcontainer/devcontainer.json && pool_of "$tmp"
+}
+nomatch=$(pool_of_copy 's|no such text|x|')
+check "a case whose sed expression changes nothing gives no pool" '[ -z "$nomatch" ]'
+trailing=$(pool_of_copy 's|"v2",|"v2", // x|')
+block=$(pool_of_copy 's|"v2",|/* x */ "v2", /* y\n z */|')
+comma_obj=$(pool_of_copy 's|size=24"|size=24",|')
+comma_arr=$(pool_of_copy 's|"redhat.vscode-yaml"|&,|')
+slashes=$(pool_of_copy 's|"dockerDashComposeVersion"|"url": "https://a.b/c", "q": "x\\"//", &|')
+want="base=10.200.0.0/16,size=24"
+check "the parse reads a // comment at the end of a line" '[ "$trailing" = "$want" ]'
+check "the parse reads a /* */ comment" '[ "$block" = "$want" ]'
+check "the parse reads a comma before }" '[ "$comma_obj" = "$want" ]'
+check "the parse reads a comma before ]" '[ "$comma_arr" = "$want" ]'
+check "the parse keeps // in a string" '[ "$slashes" = "$want" ]'
+
+# Version 2.17.0 of the docker-in-docker feature has the dockerDefaultAddressPool option. The lock
+# must not go below it.
+version=$(node -e '
+  const lock = require("./.devcontainer/devcontainer-lock.json");
+  process.stdout.write(lock.features["ghcr.io/devcontainers/features/docker-in-docker:2"].version);
+')
+check "the locked feature version has the dockerDefaultAddressPool option" \
+  '[ "$(printf "2.17.0\n%s\n" "$version" | sort -V | head -1)" = "2.17.0" ]'
+
+[ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

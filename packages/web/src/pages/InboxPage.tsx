@@ -9,7 +9,8 @@ import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { formatDate, formatRelative } from "../time.ts";
-import { REFRESH_MS, useNow, usePolling } from "../usePolling.ts";
+import { CLOCK_MS, useNow, useLive } from "../useLive.ts";
+import { topicsOf } from "../topics.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
 
@@ -21,7 +22,7 @@ type Event = {
   text: string;
   // Open questions need the user. They go first.
   open: boolean;
-  // The watch of the run. The chat of the run is on the watch page.
+  // The watch of the run. Its messages are on the watch page.
   watchId: string | null;
   prUrl: string | null;
 };
@@ -122,8 +123,8 @@ export function RoutingPage() {
 // uses its own clock, so it grows also when a load does not end.
 function LastSync() {
   const client = useClient();
-  const { data, error } = usePolling(() => client.issues.syncStatus(), REFRESH_MS);
-  const now = useNow(REFRESH_MS);
+  const { data, error } = useLive(() => client.issues.syncStatus(), topicsOf("syncStatus"));
+  const now = useNow(CLOCK_MS);
   if (!data) {
     return error ? (
       <p className="last-sync" role="alert">
@@ -148,22 +149,23 @@ function LastSync() {
   );
 }
 
-// An open question with the watch of its run. The chat of the run is on the watch page.
+// An open question with the watch of its run. Its messages are on the watch page.
 type OpenQuestion = { question: Question; watchId: string | null };
 
-// The open questions, newest first. The user answers each one in its card, or in the chat of its
-// watch. The runs give the watch of each question, for the link to its chat. A question answered in
-// the chat leaves the page on the next load.
+// The open questions, newest first. The user answers each one in its card, or on the page of its
+// watch. The runs give the watch of each question, for the link to the watch page. A question
+// answered on the watch page leaves the page on the next load. The link says "chat" only for a watch
+// without an issue.
 export function QuestionsPage() {
   const client = useClient();
   const shared = useOpenQuestions();
-  const state = usePolling(async (): Promise<OpenQuestion[]> => {
+  const state = useLive(async (): Promise<OpenQuestion[]> => {
     const [runs, questions] = await Promise.all([client.runs.list(), client.questions.list({ status: "open" })]);
     const watchFor = new Map(runs.map((r) => [r.id, r.watchId] as const));
     return questions
       .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((question) => ({ question, watchId: watchFor.get(question.runId) ?? null }));
-  }, REFRESH_MS);
+  }, topicsOf("runs", "questions"));
   const { focus, leave } = useFocusAfterLeave(state.data, (q) => q.question.id);
   // An answered question leaves the page at once. So does a 409: the question is already answered.
   const gone = (question: Question, card: HTMLElement | null) => {
@@ -180,7 +182,7 @@ export function QuestionsPage() {
         <>
           <NotifyButton />
           {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
-              The hold polls the disks only while the page has an open question: with none, no answer waits. */}
+              The hold loads the disks only while the page has an open question: with none, no answer waits. */}
           <div role="status">{state.data && state.data.length > 0 && <DiskHold />}</div>
         </>
       }
@@ -195,7 +197,11 @@ export function QuestionsPage() {
                 onAnswered={gone}
                 onGone={gone}
                 focus={focus?.target === question.id ? focus : null}
-                links={watchId && <Link to={`/watches/${encodeURIComponent(watchId)}`}>Open the chat</Link>}
+                links={
+                  watchId && (
+                    <Link to={`/watches/${encodeURIComponent(watchId)}`}>{question.issue ? "Open the watch" : "Open chat"}</Link>
+                  )
+                }
               />
             </li>
           ))}
@@ -208,10 +214,10 @@ export function QuestionsPage() {
 // The feed: the run lines and the question lines. Open questions go first.
 export function EventsPage() {
   const client = useClient();
-  const state = usePolling(async (): Promise<Event[]> => {
+  const state = useLive(async (): Promise<Event[]> => {
     const [runs, questions, watches] = await Promise.all([client.runs.list(), client.questions.list(), client.watches.list()]);
     return toEvents(runs, questions, watches);
-  }, REFRESH_MS);
+  }, topicsOf("runs", "questions", "watches"));
   return (
     <PageBody title="Events" state={state} empty="Nothing happened yet.">
       {(list) => <EventList events={list} />}
@@ -241,10 +247,17 @@ function EventCard({ event }: { event: Event }) {
       </p>
       <p className="summary">{event.text}</p>
       <p className="run-links">
-        {/* A question gets a link only when the list of runs has its run. */}
+        {/* A question gets a link only when the list of runs has its run. The link says "chat" only for a
+            watch without an issue. */}
         {event.watchId && (
           <Link to={`/watches/${encodeURIComponent(event.watchId)}`}>
-            {event.open ? "Answer in the chat" : "Open chat"}
+            {event.issue
+              ? event.open
+                ? "Answer in the watch"
+                : "Open the watch"
+              : event.open
+                ? "Answer in the chat"
+                : "Open chat"}
           </Link>
         )}
         {event.prUrl && (

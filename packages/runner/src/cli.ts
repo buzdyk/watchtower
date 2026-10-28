@@ -4,20 +4,27 @@ import { createClient, CreateWatch } from "@watchtower/contract";
 import { createCheckout } from "./checkout.ts";
 import { CONFIG_PATH, type Config, loadConfig } from "./config.ts";
 import { createDisk, minFreeFromEnv } from "./disk.ts";
+import { sseChanges } from "./events.ts";
 import { createGitHub } from "./github.ts";
 import { jevFromEnv } from "./jev.ts";
 import { createLinear } from "./linear.ts";
-import { createRunner } from "./runner.ts";
+import { createRunner, serveUntilStop } from "./runner.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
   cli serve [--max-runs 8]
-  cli run [WT-12] [--kind scoping|implementation|handoff|merge] [--prompt "text"]`;
+  cli run [WT-12] [--kind scoping|implementation|handoff|merge|chat] [--prompt "text"]
+  A run without an issue starts a chat.`;
 
-const client = createClient({
+const api = {
   baseUrl: process.env.WATCHTOWER_API_URL ?? "http://localhost:8100",
   token: process.env.WATCHTOWER_TOKEN || undefined,
-});
+};
+const client = createClient(api);
+
+// The serve loop ticks on each change of the runs or the wakeups (GET /events). The poll is the fallback,
+// for a change that the stream loses.
+const FALLBACK_POLL_MS = 30_000;
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -83,6 +90,8 @@ async function serve(): Promise<void> {
     maxRuns,
     mergeMain: config.mergeMain,
     jev: jevFromEnv(process.env),
+    changes: sseChanges(api),
+    pollMs: FALLBACK_POLL_MS,
   });
   const shutdown = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -91,8 +100,8 @@ async function serve(): Promise<void> {
       void runner.stop();
     });
   }
-  await runner.serve(shutdown.signal);
-  await runner.stop();
+  // A runner that lost the lease exits 1. A clean stop releases the lease after stop() ends.
+  if ((await serveUntilStop(runner, shutdown.signal)) !== 0) process.exit(1);
 }
 
 function fail(message: string): never {
