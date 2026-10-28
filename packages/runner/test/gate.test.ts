@@ -79,6 +79,9 @@ describe("push gate: Bash", () => {
     "gh api repos/o/r/issues/1/comments -if body=x",
     "gh api graphql -Fquery=@q.graphql",
     "gh api repos/o/r/pulls/1 --input=b.json",
+    "gh api -X GET -X POST repos/o/r/issues/1/comments",
+    "gh api --method GET --method=PATCH repos/o/r/pulls/1",
+    "gh api -XGET -iXPOST repos/o/r/issues/1/comments",
   ])("blocks %s", (command) => {
     const decision = bash(command);
     expect(decision.allow).toBe(false);

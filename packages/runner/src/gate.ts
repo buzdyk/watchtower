@@ -217,13 +217,15 @@ function ghCommand(args: string[]): { words: string[]; args: string[] } {
 }
 
 // gh api uses POST when the call has fields and no method. Short flags can be in one word, as in -iXPOST
-// or -fbody=x: a flag that takes a value takes the rest of the word, or the next word.
+// or -fbody=x: a flag that takes a value takes the rest of the word, or the next word. gh uses the last
+// method of the call, as in -X GET -X POST.
 function apiMethod(args: string[]): string {
   let fields = false;
+  let method: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (arg === "--method") return (args[i + 1] ?? "").toUpperCase();
-    if (arg.startsWith("--method=")) return arg.slice(9).toUpperCase();
+    if (arg === "--method") method = args[++i] ?? "";
+    if (arg.startsWith("--method=")) method = arg.slice(9);
     if (/^--(field|raw-field|input)(=|$)/.test(arg)) fields = true;
     if (arg.startsWith("--") || !arg.startsWith("-")) continue;
     for (let j = 1; j < arg.length; j++) {
@@ -231,13 +233,13 @@ function apiMethod(args: string[]): string {
       if (!GH_API_SHORT_WITH_VALUE.has(flag)) continue;
       const rest = arg.slice(j + 1).replace(/^=/, "");
       const value = rest || (args[i + 1] ?? "");
-      if (flag === "X") return value.toUpperCase();
+      if (flag === "X") method = value;
       if (flag === "f" || flag === "F") fields = true;
       if (!rest) i++;
       break;
     }
   }
-  return fields ? "POST" : "GET";
+  return method?.toUpperCase() ?? (fields ? "POST" : "GET");
 }
 
 // The text inside $(...) and backticks, which the shell runs as commands.
