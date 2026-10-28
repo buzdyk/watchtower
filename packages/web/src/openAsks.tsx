@@ -4,7 +4,7 @@ import { useClient } from "./client.tsx";
 import { topicsOf } from "./topics.ts";
 import { useLive, type Live } from "./useLive.ts";
 
-// One shared load of the open asks of all the watches, for the Asks page and the count in the nav.
+// One shared load of the open asks of all the watches.
 const OpenAsksContext = createContext<Live<Ask[]> | null>(null);
 
 export function OpenAsksProvider({ children }: { children: ReactNode }) {

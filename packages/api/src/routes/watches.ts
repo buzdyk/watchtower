@@ -58,7 +58,7 @@ export async function lockWatch(store: Store, id: string): Promise<Watch> {
   return row;
 }
 
-// Throws 409 when the user marked the watch done. A done watch gets no new run and no new extraction.
+// Throws 409 when the user marked the watch done. A done watch gets no new run, no new extraction and no new ask.
 export function requireNotDone(watch: Watch) {
   if (watch.doneAt) throw conflict("the watch is done");
 }
