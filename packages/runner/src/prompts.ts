@@ -96,17 +96,17 @@ export function mergePrompt(pr: number, base: string): string {
   return [
     `Merge origin/${base} into the branch of PR #${pr}. The runner fetched origin before this run.`,
     "",
-    "1. Run `make down` in the worktree. It does nothing when the stack is not up. The watchers of the stack can hold files, and then the merge cannot write them.",
+    "1. Run `make down` in the worktree. The watchers of the stack can hold files, and then the merge cannot write them.",
     "   When the repo has no `make down`, skip it.",
     "   Check that `git status` shows no changes and no untracked files. When it shows some, call ask_question.",
     `2. Run \`git merge origin/${base}\`. When it is already up to date, say so and stop. Do not push.`,
-    "   When the merge fails with an error that is not a conflict, run `git merge --abort`. When git says that there is no merge to abort, run `git reset --hard HEAD`. Then run `git clean -fd`: a failed merge can leave new files of the base as untracked files. The tree was clean before the merge, so this removes only the changes of the failed try.",
+    "   When the merge fails with an error that is not a conflict, run `git merge --abort`. When git says that there is no merge to abort, run `git reset --hard HEAD`. After the abort or the reset, run `git clean -fd`: a failed merge can leave new files of the base as untracked files. The tree was clean before the merge, so this removes only the changes of the failed try.",
     "   Check that `git status` shows no changes from the failed try, then try again. When the error comes back, call ask_question.",
     "3. Resolve each conflict. Keep the intent of both sides. When a conflict needs a decision of the user, call ask_question.",
     "4. Follow the instructions of the repo (AGENTS.md, README.md) for the steps after a merge of the base, for example new migrations on the base.",
     "5. Run the checks of the repo. Fix what the merge broke, in a separate commit. A failure that the base also has is not yours: call record_extraction for it.",
     "6. Commit the merge, then call push_branch.",
-    "7. Reply with each conflict and how you resolved it, the results of the checks, and the pushed commit. Say that you stopped the stack of the worktree with `make down`, or that the repo has no `make down`.",
+    "7. Reply with each conflict and how you resolved it, the results of the checks, and the pushed commit. Say what `make down` stopped: the stack of the worktree, and the runner of the worktree when one ran. Or say that the repo has no `make down`.",
   ].join("\n");
 }
 

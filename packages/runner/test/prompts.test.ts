@@ -108,10 +108,14 @@ describe("merge prompts", () => {
 
   it("stop the stack of the worktree with make down before the merge", () => {
     const prompt = mergePrompt(42, "main");
-    const down = prompt.indexOf("1. Run `make down` in the worktree. It does nothing when the stack is not up.");
+    const down = prompt.indexOf("1. Run `make down` in the worktree.");
     const merge = prompt.indexOf("2. Run `git merge origin/main`.");
     expect(down).toBeGreaterThan(-1);
     expect(merge).toBeGreaterThan(down);
+  });
+
+  it("make no claim about what make down does in another repo", () => {
+    expect(mergePrompt(42, "main")).not.toContain("It does nothing when the stack is not up.");
   });
 
   it("check that the tree is clean before the merge", () => {
@@ -131,9 +135,11 @@ describe("merge prompts", () => {
     expect(prompt).toContain("The tree was clean before the merge, so this removes only the changes of the failed try.");
   });
 
-  it("remove the untracked files that a failed merge left, after the reset", () => {
+  it("remove the untracked files that a failed merge left, after the abort or the reset", () => {
     const prompt = mergePrompt(42, "main");
-    const clean = prompt.indexOf("Then run `git clean -fd`: a failed merge can leave new files of the base as untracked files.");
+    const clean = prompt.indexOf(
+      "After the abort or the reset, run `git clean -fd`: a failed merge can leave new files of the base as untracked files.",
+    );
     expect(clean).toBeGreaterThan(prompt.indexOf("run `git reset --hard HEAD`."));
     expect(clean).toBeLessThan(prompt.indexOf("then try again."));
   });
@@ -145,10 +151,12 @@ describe("merge prompts", () => {
     expect(skip).toBeLessThan(prompt.indexOf("2. Run `git merge origin/main`."));
   });
 
-  it("tell the user that the run stopped the stack of the worktree", () => {
+  it("tell the user what make down stopped, the runner of the worktree included", () => {
     const prompt = mergePrompt(42, "main");
     const reply = prompt.slice(prompt.indexOf("7. Reply with"));
-    expect(reply).toContain("Say that you stopped the stack of the worktree with `make down`, or that the repo has no `make down`.");
+    expect(reply).toContain(
+      "Say what `make down` stopped: the stack of the worktree, and the runner of the worktree when one ran. Or say that the repo has no `make down`.",
+    );
   });
 
   it("abort a merge that fails with an error that is not a conflict, then try again once", () => {
