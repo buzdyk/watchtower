@@ -150,6 +150,25 @@ export type StartInput = {
 // start checked. A resumed run has none: the turn checks the PR of the watch again.
 type Working = Run & { checkedPr?: string };
 
+// The options of a turn of the agent. Names, not places, so that a new option cannot move another.
+type TurnOptions = {
+  // The Agent SDK session that the turn resumes.
+  resumeId?: string | null;
+  onStart?: () => Promise<unknown>;
+  // True for a chat turn of a run that waits for an answer. The turn leaves the run waiting, also when it fails.
+  keepWaiting?: boolean;
+  // True for a turn on a chat message. A chat turn on a run that handed back must not need a PR.
+  chat?: boolean;
+  // The error of the run before a chat turn on a failed run. Undefined when the run was not failed.
+  failed?: { error: string | null };
+  // Runs after the agent ends the turn without an error, before the run gets its status.
+  afterTurn?: () => Promise<void>;
+  // Stops the beats of the run. The beats start before the turn, so a slow PR check does not stop them.
+  stopBeats?: () => void;
+  // Runs at the init message of the SDK, when the agent starts. It logs its errors.
+  onInit?: () => Promise<void>;
+};
+
 // interrupted: the runner stopped before the turn ended. A runner-restarted wakeup resumes the run.
 export type Outcome = "done" | "waiting" | "interrupted" | "failed";
 
@@ -278,8 +297,9 @@ export function createRunner({
   // so that the first claim of a new runner clears a stop of the last one.
   let reportedClaim: string | undefined;
   // Run ID to the error of each claimed run that this runner cannot read and did not fail yet: the PATCH
-  // failed. Nothing else ends such a run. The API does not claim a running run again, and interruptStale
-  // skips a run with no heartbeat. Each claim tries the PATCH again.
+  // failed. Nothing else ends such a run. The API does not claim a running run again. interruptStale does not
+  // interrupt it, but only because runs.list reads each run strictly: the unreadable run makes the list throw,
+  // and the heartbeat check fails until failUnfailed fails the run. Each claim tries the PATCH again.
   const unfailed = new Map<string, string>();
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
@@ -336,10 +356,12 @@ export function createRunner({
 
   // Starts the agent of a claimed run. When the agent gets its Agent SDK session, the API makes a
   // chat-reply wakeup for each message that the user sent while the run started, and a poll gives it
-  // to the agent only after the first turn, since the run is active.
+  // to the agent only after the first turn, since the run is active. stopBeats: the beats of the claim. The
+  // turn stops them at its end. Without it, the turn starts its own beats.
   async function startRun(
     claimed: Run,
     { kind, prompt, cwd, branch, worktree, prUrl, baseSha, epic }: StartInput,
+    stopBeats?: () => void,
   ): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
       const set = baseSha ? { baseSha } : {};
@@ -347,17 +369,17 @@ export function createRunner({
       await client.runs.heartbeat(claimed.id);
       const r: Working = { ...claimed, kind, worktree, branch, ...set, ...(prUrl ? { checkedPr: prUrl } : {}) };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
-      return run(r, prompt, cwd);
+      return run(r, prompt, cwd, { stopBeats });
     });
   }
 
-  async function work(r: Run): Promise<void> {
+  async function work(r: Run, stopBeats: () => void): Promise<void> {
     try {
       if (r.kind === "review") throw new Error("The runner does not start a review run.");
       if (r.kind === "chat") {
         // A chat works in the primary checkout, on main, with or without an issue (ADR 0011).
         await updateCheckout(true);
-        await startRun(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: worktrees.root, branch: null, worktree: null });
+        await startRun(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: worktrees.root, branch: null, worktree: null }, stopBeats);
         return;
       }
       if (!r.issue) {
@@ -367,7 +389,7 @@ export function createRunner({
         if (r.kind === "merge") throw new Error("A merge run needs a watch with an issue.");
         const prompt = chatPrompt(r.prompt);
         await updateCheckout(true);
-        await startRun(r, { kind: "scoping", prompt, cwd: worktrees.root, branch: null, worktree: null });
+        await startRun(r, { kind: "scoping", prompt, cwd: worktrees.root, branch: null, worktree: null }, stopBeats);
         return;
       }
       const issue = await linear.getIssue(r.issue);
@@ -376,7 +398,7 @@ export function createRunner({
         const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
         const { url: prUrl } = await watchPr(r.watchId, cwd, issue.branch);
         const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
-        await startRun(r, { kind: "handoff", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl });
+        await startRun(r, { kind: "handoff", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl }, stopBeats);
         return;
       }
       if (r.kind === "merge") {
@@ -391,7 +413,7 @@ export function createRunner({
         // The runner queues no second merge run on this commit.
         const baseSha = (await github.head({ cwd, ref: `origin/${prBase}` })) ?? undefined;
         const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);
-        await startRun(r, { kind: "merge", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl, baseSha });
+        await startRun(r, { kind: "merge", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl, baseSha }, stopBeats);
         return;
       }
       const kind = r.kind ?? KIND_FOR_STATUS[issue.status];
@@ -406,13 +428,13 @@ export function createRunner({
         const prompt = withUserMessage(issuePrompt(kind, issue, { children }), r.prompt);
         const epic = [issue, ...children].map((i) => ({ key: i.key, updatedAt: i.updatedAt }));
         await updateCheckout(true);
-        await startRun(r, { kind, prompt, cwd: worktrees.root, branch: null, worktree: null, epic });
+        await startRun(r, { kind, prompt, cwd: worktrees.root, branch: null, worktree: null, epic }, stopBeats);
         return;
       }
       const prompt = withUserMessage(issuePrompt(kind, issue), r.prompt);
       const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
       if (issue.status !== "In Progress") await linear.setStatus(issue.key, "In Progress");
-      await startRun(r, { kind, prompt, cwd, branch: issue.branch, worktree: cwd });
+      await startRun(r, { kind, prompt, cwd, branch: issue.branch, worktree: cwd }, stopBeats);
     } catch (err) {
       // The error of gh can hold a secret value, as the other run errors can.
       await client.runs.update(r.id, { status: "failed", error: masked(message(err), env) });
@@ -452,9 +474,14 @@ export function createRunner({
         continue;
       }
       claimedIds.add(r.id);
-      const task = work(r)
+      // The claim set the run running. The beats start now, not at the turn: the Linear read, the worktree
+      // and the checkout update have no time limit, and the heartbeat check of another runner must not find
+      // the run stale. The turn of startRun takes these beats and stops them at its end, before the flush.
+      const stopBeats = beat(r.id);
+      const task = work(r, stopBeats)
         .catch((err) => log(`run ${r.id}: ${err}`))
         .finally(() => {
+          stopBeats();
           working.delete(key);
           claimedIds.delete(r.id);
         });
@@ -717,7 +744,16 @@ export function createRunner({
         }
       }
       const chat = wakeup.reason === "chat-reply";
-      return await run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, chat, failed, afterTurn, stopBeats, onInit);
+      return await run(r, prompt, cwd, {
+        resumeId: r.sdkSessionId,
+        onStart,
+        keepWaiting,
+        chat,
+        failed,
+        afterTurn,
+        stopBeats,
+        onInit,
+      });
     } finally {
       stopBeats();
     }
@@ -801,23 +837,11 @@ export function createRunner({
   // A turn of the agent, then the run ends done or failed, or waits. A run that asked a question is
   // waiting already: the API set it. The beats of the run start before the turn: the beats of stopBeats from
   // the change to running, or else new beats. The turn stops them at its end, before the activity flush.
-  async function run(
-    r: Working,
-    prompt: string,
-    cwd: string,
-    resumeId?: string | null,
-    onStart?: () => Promise<unknown>,
-    keepWaiting = false,
-    chat = false,
-    failed?: { error: string | null },
-    afterTurn?: () => Promise<void>,
-    stopBeats?: () => void,
-    onInit?: () => Promise<void>,
-  ): Promise<Outcome> {
-    const stop = stopBeats ?? beat(r.id);
+  async function run(r: Working, prompt: string, cwd: string, options: TurnOptions = {}): Promise<Outcome> {
+    const stop = options.stopBeats ?? beat(r.id);
     let ended: Awaited<ReturnType<typeof turn>>;
     try {
-      ended = await turn(r, prompt, cwd, resumeId, onStart, keepWaiting, chat, failed, afterTurn, stop, onInit);
+      ended = await turn(r, prompt, cwd, { ...options, stopBeats: stop });
     } finally {
       stop();
     }
@@ -842,20 +866,16 @@ export function createRunner({
     r: Working,
     prompt: string,
     cwd: string,
-    resumeId?: string | null,
-    onStart?: () => Promise<unknown>,
-    // True for a chat turn of a run that waits for an answer. The turn leaves the run waiting, also when it fails.
-    keepWaiting = false,
-    // True for a turn on a chat message. A chat turn on a run that handed back must not need a PR.
-    chat = false,
-    // The error of the run before a chat turn on a failed run. Undefined when the run was not failed.
-    failed?: { error: string | null },
-    // Runs after the agent ends the turn without an error, before the run gets its status.
-    afterTurn?: () => Promise<void>,
-    // Stops the beats of the run. The beats start before the turn, so a slow PR check does not stop them.
-    stopBeats: () => void = () => {},
-    // Runs at the init message of the SDK, when the agent starts. It logs its errors.
-    onInit?: () => Promise<void>,
+    {
+      resumeId,
+      onStart,
+      keepWaiting = false,
+      chat = false,
+      failed,
+      afterTurn,
+      stopBeats = () => {},
+      onInit,
+    }: TurnOptions = {},
   ): Promise<{ outcome: Outcome; error: string | null; asked: boolean }> {
     const scoping = r.kind === "scoping";
     // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
@@ -1285,12 +1305,15 @@ export function createRunner({
   }
 
   // A crash leaves a run running with no agent at work. When no process of this runner runs it and its
-  // last heartbeat is older than STALE_BEATS heartbeats, the runner interrupts it, so a poll resumes it.
-  // A run with no heartbeat has not started its agent yet: another runner can be at work on it.
+  // last sign of life is older than STALE_BEATS heartbeats, the runner interrupts it, so a poll resumes it.
+  // The last sign of life is the last heartbeat, else the claim: a crash before the first heartbeat of
+  // startRun leaves a run with no heartbeat. Its resume fails it with no Agent SDK session. The runner that
+  // claimed a run beats from the claim, so a slow start in another runner does not go stale.
   async function interruptStale(): Promise<void> {
     for (const r of await client.runs.list({ status: "running" })) {
-      if (active.has(r.id) || claimedIds.has(r.id) || r.lastHeartbeatAt === null) continue;
-      if (now() - Date.parse(r.lastHeartbeatAt) <= STALE_BEATS * heartbeatMs) continue;
+      if (active.has(r.id) || claimedIds.has(r.id)) continue;
+      const alive = r.lastHeartbeatAt ?? r.claimedAt;
+      if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
       try {
         await client.runs.interrupt(r.id, NO_HEARTBEAT);
         log(`run ${r.id}: ${NO_HEARTBEAT}`);

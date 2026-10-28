@@ -1,6 +1,7 @@
 # Watch Tower stack: the API, the web app, the database and the browser in compose, the runner
 # detached in the devcontainer.
-# make up, make down, make logs, make status, make runner, make worktree, make prune.
+# make up, make down, make logs, make status, make runner, make worktree, make install,
+# make prune.
 # make rebuild and make shell run on the host: they drive the devcontainer of this checkout.
 
 # -p gives the project name of .env precedence over COMPOSE_PROJECT_NAME in the shell:
@@ -71,7 +72,7 @@ WATCHTOWER_UID := $(shell id -u)
 WATCHTOWER_GID := $(shell id -g)
 export WATCHTOWER_UID WATCHTOWER_GID
 
-.PHONY: up down runner logs status worktree prune rebuild shell
+.PHONY: up down runner logs status worktree install prune rebuild shell
 
 ## Start or restart the stack: stop the runner, prune the watchtower-* networks, make .data/pg,
 ## compose up (db, api, web, browser), then start the runner.
@@ -136,6 +137,11 @@ status:
 ## The values do not go into the shell text, so a quote or a backtick in them does no harm.
 worktree:
 	scripts/worktree
+
+## pnpm install --frozen-lockfile in this checkout, under the install lock that the worktrees of
+## /workspace and of repos/watchtower share. See scripts/install-deps.
+install:
+	scripts/install-deps
 
 ## Free the space of the docker-in-docker: remove the stopped containers created more than
 ## PRUNE_AGE ago (default 72h), the build cache older than PRUNE_AGE, and the anonymous volumes that
