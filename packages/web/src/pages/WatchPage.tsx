@@ -198,8 +198,8 @@ function WatchChat({ watchId }: { watchId: string }) {
     setTab(next);
     document.getElementById(`${id}-${next}-tab`)?.focus();
   };
-  // The Messages panel and the full question show before the focus moves, because a hidden element cannot take the
-  // focus.
+  // The Messages panel shows before the focus moves, because a hidden element cannot take the focus. The question
+  // opens, so the user sees the full question.
   const showQuestion = (questionId: string) => {
     flushSync(() => {
       setTab("chat");
