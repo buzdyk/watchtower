@@ -1286,6 +1286,26 @@ describe("handoff runs that the runner queues", () => {
     }
   });
 
+  it("queue no handoff run when a chat turn ends done a dev run that handed back with a PR", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      found: issue({ status: "Scoping" }),
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    // An earlier turn opened the PR and then handed back: the issue is in Scoping. This turn calls no hand_back.
+    afterDev(fake);
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt", prUrl }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did you hand it back?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
   it("queue no handoff run when a chat turn ends the dev run done after its PR merged", async () => {
     const { fake, runner, runUpdates, stored } = setup({
       queue: [],

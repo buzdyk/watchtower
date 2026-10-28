@@ -902,6 +902,8 @@ export function createRunner({
       if (!prUrl || !watch.prUrl || !watch.prOpenedAt || watch.prMergedAt || !samePr(prUrl, watch.prUrl)) return;
       const opened = Date.parse(watch.prOpenedAt);
       if (watch.runs.some((x) => x.kind === "handoff" && Date.parse(x.updatedAt) >= opened)) return;
+      // A hand back in an earlier turn of the run left the issue in Scoping: the run did not finish the issue.
+      if (r.issue && (await linear.getIssue(r.issue)).status === "Scoping") return;
       const queued = await client.runs.create({ watchId: r.watchId, kind: "handoff" });
       log(`run ${queued.id}: queued a handoff of ${watch.prUrl} after run ${r.id}`);
     } catch (err) {
