@@ -318,9 +318,12 @@ describe("extractions page", () => {
     const titles = () => within(page()).getAllByRole("article").map((c) => within(c).getByRole("heading").textContent);
     expect(titles()).toEqual(["e0", "e1", "e2"]);
     expect(within(page()).getByLabelText("Title")).toHaveValue("My draft");
+    // The Cancel removes the held card at once, with no load, and the focus goes to the card before it.
+    const loads = client.extractions.list.mock.calls.length;
     await user.click(within(page()).getByRole("button", { name: "Cancel" }));
-    await act(async () => changes.change("extractions"));
-    await waitFor(() => expect(titles()).toEqual(["e0", "e1"]));
+    expect(titles()).toEqual(["e0", "e1"]);
+    expect(client.extractions.list).toHaveBeenCalledTimes(loads);
+    expect(within(page()).getByRole("heading", { name: "e1" })).toHaveFocus();
   });
 
   it("shows the time of the decision on a decided card, and the time of the creation on an open card", async () => {

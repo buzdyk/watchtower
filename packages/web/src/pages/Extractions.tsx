@@ -150,10 +150,13 @@ function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) 
   ];
   const shownList = useRef<WatchedExtraction[]>([]);
   shownList.current = list ?? [];
+  // The number of closed forms of held cards. A close renders the page, so a held card that left the page goes
+  // at once, and the focus effect runs.
+  const [closes, setCloses] = useState(0);
   const onEdit = useCallback((extraction: string, open: boolean) => {
     const row = shownList.current.find((w) => w.extraction.id === extraction);
     if (open && row) held.current.set(extraction, row);
-    else held.current.delete(extraction);
+    else if (held.current.delete(extraction)) setCloses((n) => n + 1);
   }, []);
   const changed = (extraction: Extraction) => {
     state.update((page) => ({
@@ -165,12 +168,10 @@ function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) 
     shared.update((list) => withChange(list, extraction));
   };
   const next = state.data?.next ?? null;
-  // The element of the page that has the focus, and the ID of its card. A load can take the element out: a
-  // card that left the tab, or Older when the page has no next now. The focus then goes to the heading of
-  // the card in the place of the removed card: the card after it, else the card before it. When no such
-  // card stays, or the element was not in a card, the focus goes to the page title, not to the body. A blur
-  // with no new target comes from a removed element or from a click on empty space. Only after the click is
-  // the element still in the page without the focus, so only then the page forgets it.
+  // The focused element and the ID of its card. When a render removes it, the focus goes to the heading of the
+  // next card, else of the card before it, else to the page title. A blur with no new target comes from a
+  // removed element or from a click on empty space. Only after the click is the element still in the page,
+  // so only then the page forgets it.
   const focused = useRef<{ element: Element; card: string | null } | null>(null);
   const onFocus = (event: FocusEvent) => {
     const card = event.target.closest<HTMLElement>("[data-extraction]");
@@ -187,7 +188,7 @@ function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) 
     });
   };
   const container = useRef<HTMLDivElement>(null);
-  // The IDs of the shown cards after the last load, in their order.
+  // The IDs of the shown cards after the last run of the effect, in their order.
   const shownIds = useRef<string[]>([]);
   useLayoutEffect(() => {
     const before = shownIds.current;
@@ -209,7 +210,7 @@ function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) 
       (c) => c.dataset.extraction === target,
     );
     (card?.querySelector<HTMLElement>(".card-title") ?? document.getElementById("page-title"))?.focus();
-  }, [state.data]);
+  }, [state.data, closes]);
   return (
     <div ref={container} onFocus={onFocus} onBlur={onBlur}>
       <PageState state={{ ...state, data: list }} empty={cursor === undefined ? empty : EMPTY_LATER_PAGE}>
