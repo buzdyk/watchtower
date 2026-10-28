@@ -744,7 +744,7 @@ describe("publish of a draft", () => {
 });
 
 describe("changedIssues", () => {
-  // The epic as Linear has it now, after a change of over to one issue.
+  // The epic as Linear has it now: the issue with the key gets a later updatedAt and the fields of over.
   const now = (key?: string, over: Partial<LinearIssue> = {}) =>
     epic().map((i) => (i.key === key ? { ...i, updatedAt: later, ...over } : i));
 
@@ -764,8 +764,7 @@ describe("changedIssues", () => {
     expect(changedIssues(drafted({ docs: [] }), now("WT-13", over))).toEqual([]);
   });
 
-  // WT-440: after the read, the root got a comment and a save by the Linear editor with the same text.
-  // Both moved its updatedAt, and the old history check read the save as an edit.
+  // WT-440: after the read, the root got a comment and a save with the same text, and its text did not change.
   it("does not count the root after a comment and a same-text description save (WT-440)", () => {
     const d = drafted({ docs: [] });
     expect(changedIssues(d, now("WT-12"))).toEqual([]);
@@ -815,9 +814,11 @@ describe("changedIssues", () => {
         { key: "WT-13", updatedAt: read, textHash: null },
         { key: "WT-14", updatedAt: read, textHash: null },
       ],
-      docs: [draftDoc({ ref: "WT-12", linearUpdatedAt: read })],
+      docs: [draftDoc({ ref: "WT-12", linearUpdatedAt: read }), draftDoc({ ref: "WT-14", linearUpdatedAt: later })],
     });
     expect(changedIssues(d, now("WT-12"))).toEqual([]);
+    // The doc of WT-14 is later than its member.
+    expect(changedIssues(d, now("WT-14"))).toEqual([]);
     expect(changedIssues(d, epic())).toEqual([]);
     expect(changedIssues(d, now("WT-13"))).toEqual(["WT-13"]);
   });
