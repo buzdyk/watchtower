@@ -34,7 +34,8 @@
     "-p", "127.0.0.1:4900:4800"
   ],
 
-  // The runner works on the clone in repos/watchtower (post-create.sh), not on this checkout.
+  // The runner works on the clone in repos/watchtower (.devcontainer/repos.sh, which
+  // post-create.sh runs), not on this checkout.
   "containerEnv": {
     "WATCHTOWER_REPO": "/workspace/repos/watchtower"
   },
