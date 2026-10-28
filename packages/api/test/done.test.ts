@@ -118,6 +118,19 @@ describe("mark done with an answer that waits", () => {
     expect((await client.watches.get(run.watchId)).doneAt).toBeNull();
   });
 
+  it("gives answerWaits on the watch while the wakeup has no ack, and not after the ack", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client, "WT-1");
+    const question = await client.questions.create(questionInput(run.id));
+    expect((await client.watches.get(run.watchId)).answerWaits).toBe(false);
+    await client.questions.answer(question.id, { optionKey: "a", text: null });
+    await client.runs.update(run.id, { status: "done" });
+    expect((await client.watches.get(run.watchId)).answerWaits).toBe(true);
+    for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+    expect((await client.watches.get(run.watchId)).answerWaits).toBe(false);
+    expect((await client.watches.done(run.watchId)).doneAt).not.toBeNull();
+  });
+
   it("returns 409 while a review-answered wakeup of a run of the watch has no ack", async () => {
     const { client, db } = await setup();
     const author = await client.runs.update((await agentRun(client, "WT-1")).id, { status: "done" });

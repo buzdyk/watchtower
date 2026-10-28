@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
 import { activity, draft, draftDoc, extraction, issue, message, question, run, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp, reload } from "../test/render.tsx";
+import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
@@ -27,7 +27,7 @@ const actions = () => within(screen.getByRole("tabpanel", { name: "Actions" }));
 
 const started = run({ status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:58:00.000Z" });
 
-const withRuns = (...runs: ReturnType<typeof run>[]) => ({ ...watch(), messageWaits: false, latestRunUnstarted: false, issueStatus: null as string | null, suggestions: [], runs });
+const withRuns = (...runs: ReturnType<typeof run>[]) => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null as string | null, suggestions: [], runs });
 
 // The chat of watch w1 with the run r1, with these questions.
 function chat(questions: () => Promise<ReturnType<typeof question>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
@@ -255,7 +255,7 @@ describe("watch chat", () => {
 
   it("does not show the chat of the last watch after a move to another watch", async () => {
     const user = userEvent.setup();
-    const second = { ...watch({ id: "w2", issue: "WT-13" }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
+    const second = { ...watch({ id: "w2", issue: "WT-13" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
     const client = fakeClient({
       getWatch: async (id) => (id === "w1" ? withRuns(started) : second),
       messages: async (watchId) => (watchId === "w1" ? [message({ text: "Chat of r1." })] : new Promise(() => {})),
@@ -306,7 +306,7 @@ describe("watch chat", () => {
     });
     const next = run({ id: "r2", issue: null, status: "queued", createdAt: "2026-10-20T11:00:00.000Z" });
     const client = fakeClient({
-      getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [scoping, next] }),
+      getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [scoping, next] }),
       messages: async () => [message({ text: "The runner logs each line twice." })],
     });
     renderApp(client, "/watches/w1");
@@ -568,7 +568,7 @@ describe("watch chat", () => {
 
   it("shows no message box in a watch that is done", async () => {
     const client = fakeClient({
-      getWatch: async () => ({ ...watch({ doneAt: "2026-10-20T12:00:00.000Z" }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] }),
+      getWatch: async () => ({ ...watch({ doneAt: "2026-10-20T12:00:00.000Z" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] }),
       messages: async () => [message()],
     });
     renderApp(client, "/watches/w1");
@@ -1684,7 +1684,7 @@ describe("watch draft", () => {
   });
 
   it("has no Draft tab in a watch without an issue", async () => {
-    const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [started] }) });
+    const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [started] }) });
     renderApp(client, "/watches/w1");
     await screen.findByRole("log", { name: "Messages" });
     expect(tab("Messages")).toBeInTheDocument();
@@ -1694,7 +1694,7 @@ describe("watch draft", () => {
 
   it("moves between Messages, Runs, Extractions, Activity and Actions with the arrow keys in a watch without an issue", async () => {
     const user = userEvent.setup();
-    renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [started] }) }), "/watches/w1");
+    renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [started] }) }), "/watches/w1");
     await screen.findByRole("log", { name: "Messages" });
     await user.click(tab("Messages"));
     await user.keyboard("{ArrowRight}");
@@ -2289,6 +2289,123 @@ describe("mark a watch done", () => {
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
+  it("loads the watch after the user answers, so Mark done waits for the run to read the answer", async () => {
+    const user = userEvent.setup();
+    // Each load after the answer has the answer that waits.
+    let answered = false;
+    page({
+      getWatch: async () => ({
+        ...withRuns(run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),
+        answerWaits: answered,
+      }),
+      ofRun: async () => [question()],
+      answer: async () => {
+        answered = true;
+        return question({
+          status: "answered",
+          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+        });
+      },
+    });
+    await openActions();
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription("Mark done waits for a run to end and an answer to the open question."),
+    );
+
+    await user.click(screen.getByRole("tab", { name: "Messages" }));
+    await user.click(within(card()).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(card()).getByRole("button", { name: "Confirm answer" }));
+    await openActions();
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription("Mark done waits for a run to end and the run to read the answer."),
+    );
+    expect(markDone()).toBeDisabled();
+  });
+
+  it("drops the load after the answer when it ends after a newer load, so the older watch does not show", async () => {
+    const user = userEvent.setup();
+    // The load after the answer is slow. It reads the answer that waits, but the runner acks the wakeup and
+    // the page loads the watch again before it ends.
+    let finishSlow: () => void = () => {};
+    const slow = new Promise<void>((resolve) => (finishSlow = resolve));
+    const waiting = (answerWaits: boolean) => ({
+      ...withRuns(run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),
+      answerWaits,
+    });
+    const answer = question({
+      status: "answered",
+      answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+    });
+    let answered = false;
+    let loads = 0;
+    const client = page({
+      getWatch: async () => {
+        loads += 1;
+        if (loads !== 2) return waiting(false);
+        await slow;
+        return waiting(true);
+      },
+      ofRun: async () => [answered ? answer : question()],
+      answer: async () => {
+        answered = true;
+        return answer;
+      },
+    });
+    await openActions();
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription("Mark done waits for a run to end and an answer to the open question."),
+    );
+
+    await user.click(screen.getByRole("tab", { name: "Messages" }));
+    await user.click(within(card()).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(card()).getByRole("button", { name: "Confirm answer" }));
+    await waitFor(() => expect(client.watches.get).toHaveBeenCalledTimes(2));
+    // The runner acked the wakeup. The page loads the watch again, and this load ends first.
+    act(() => changes.change("wakeups"));
+    await waitFor(() => expect(client.watches.get).toHaveBeenCalledTimes(3));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    await act(async () => finishSlow());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    await openActions();
+    expect(markDone()).toHaveAccessibleDescription("Mark done waits for a run to end.");
+  });
+
+  it("loads the watch after the answer gets a 409, so Mark done waits for the run to read the answer", async () => {
+    const user = userEvent.setup();
+    // The answer of another place is in the api before the 409. Each load after the 409 has the answer that waits.
+    let answered = false;
+    page({
+      getWatch: async () => ({
+        ...withRuns(run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),
+        answerWaits: answered,
+      }),
+      ofRun: async () => [question()],
+      answer: () => {
+        answered = true;
+        return Promise.reject(new ApiRequestError(409, { error: "question is already answered" }));
+      },
+      getQuestion: async () =>
+        question({
+          status: "answered",
+          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+        }),
+    });
+    await openActions();
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription("Mark done waits for a run to end and an answer to the open question."),
+    );
+
+    await user.click(screen.getByRole("tab", { name: "Messages" }));
+    await user.click(within(card()).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(card()).getByRole("button", { name: "Confirm answer" }));
+    await openActions();
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription("Mark done waits for a run to end and the run to read the answer."),
+    );
+    expect(markDone()).toBeDisabled();
+  });
+
   it("disables the button while a message waits for the agent, tells why, and enables it after the reply", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let waits = true;
@@ -2305,9 +2422,76 @@ describe("mark a watch done", () => {
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
+  it("disables Mark done while an answer waits for its run", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    // The user answered a question, and the page did not load the wait yet.
+    let waits = false;
+    const client = page({
+      getWatch: async () => ({ ...withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })), answerWaits: waits }),
+      doneWatch: () => Promise.reject(new Error("an answer waits for its run")),
+    });
+    await openActions();
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    await user.click(markDone());
+    await user.click(actions().getByRole("button", { name: "Confirm" }));
+    expect(await actions().findByRole("alert")).toHaveTextContent("Could not mark the watch done: an answer waits for its run");
+
+    waits = true;
+    await reload();
+    expect(markDone()).toHaveAccessibleDescription("Mark done waits for the run to read the answer.");
+    expect(markDone()).toBeDisabled();
+    expect(actions().queryByRole("alert")).not.toBeInTheDocument();
+
+    // The runner acked the wakeup.
+    waits = false;
+    await reload();
+    expect(markDone()).toBeEnabled();
+    expect(actions().queryByText(/^Mark done waits for/)).not.toBeInTheDocument();
+    expect(client.watches.done).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["answerWaits", "an answer waits for its run"],
+    ["messageWaits", "a message waits for the agent"],
+  ] as const)("clears the 409 of %s when a load after it shows that the wait is over", async (flag, text) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    // The page did not load the wait, and the wait ends before the next load. The reasons do not change.
+    const client = page({
+      getWatch: async () => ({ ...withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })), [flag]: false }),
+      doneWatch: () => Promise.reject(new ApiRequestError(409, { error: text })),
+    });
+    await openActions();
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    await user.click(markDone());
+    await user.click(actions().getByRole("button", { name: "Confirm" }));
+    expect(await actions().findByRole("alert")).toHaveTextContent(`Could not mark the watch done: ${text}`);
+
+    await reload();
+    expect(actions().queryByRole("alert")).not.toBeInTheDocument();
+    expect(markDone()).toBeEnabled();
+    expect(client.watches.done).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the error of another 409 of Mark done after a load", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    page({ doneWatch: () => Promise.reject(new ApiRequestError(409, { error: "a run of the watch has an open question" })) });
+    await openActions();
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    await user.click(markDone());
+    await user.click(actions().getByRole("button", { name: "Confirm" }));
+    const error = "Could not mark the watch done: a run of the watch has an open question";
+    expect(await actions().findByRole("alert")).toHaveTextContent(error);
+
+    await reload();
+    expect(actions().getByRole("alert")).toHaveTextContent(error);
+  });
+
   it("disables the button while a message waits for a new run because the latest run did not start", async () => {
     const client = page({
-      getWatch: async () => ({ ...withRuns(run({ status: "failed" })), messageWaits: true, latestRunUnstarted: true }),
+      getWatch: async () => ({ ...withRuns(run({ status: "failed" })), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),
     });
     await openActions();
     await waitFor(() =>
@@ -2321,7 +2505,7 @@ describe("mark a watch done", () => {
     const user = userEvent.setup();
     const failed = run({ issue: null, kind: "scoping", prompt: "Look into the logs", status: "failed" });
     const next = run({ id: "r2", issue: null, kind: "scoping", prompt: "Look into the logs", createdAt: "2026-10-20T10:10:00.000Z" });
-    let current = { ...watch({ issue: null }), messageWaits: true, latestRunUnstarted: true, issueStatus: null, suggestions: [], runs: [failed] };
+    let current = { ...watch({ issue: null }), messageWaits: true, answerWaits: false, latestRunUnstarted: true, issueStatus: null, suggestions: [], runs: [failed] };
     const client = page({
       getWatch: async () => current,
       createRun: async () => {
@@ -2343,7 +2527,7 @@ describe("mark a watch done", () => {
     const user = userEvent.setup();
     const failed = run({ kind: "implementation", status: "failed" });
     const client = page({
-      getWatch: async () => ({ ...withRuns(failed), messageWaits: true, latestRunUnstarted: true }),
+      getWatch: async () => ({ ...withRuns(failed), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),
       createRun: async () => run({ id: "r2", kind: "implementation" }),
     });
     await openActions();
@@ -2355,7 +2539,7 @@ describe("mark a watch done", () => {
     const user = userEvent.setup();
     const failed = run({ kind: "handoff", prompt: "Hand it off", status: "failed" });
     const client = page({
-      getWatch: async () => ({ ...withRuns(failed), messageWaits: true, latestRunUnstarted: true }),
+      getWatch: async () => ({ ...withRuns(failed), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),
       createRun: async () => run({ id: "r2", kind: "handoff" }),
     });
     await openActions();
@@ -2367,7 +2551,7 @@ describe("mark a watch done", () => {
     const user = userEvent.setup();
     const failed = run({ kind: null, branch: "wt-12-retry", status: "failed" });
     const client = page({
-      getWatch: async () => ({ ...withRuns(failed), messageWaits: true, latestRunUnstarted: true }),
+      getWatch: async () => ({ ...withRuns(failed), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),
       createRun: async () => run({ id: "r2", kind: "implementation" }),
     });
     await openActions();
@@ -2377,7 +2561,7 @@ describe("mark a watch done", () => {
 
   it("shows no Run again button for a run of a kind that the page cannot start, and tells so", async () => {
     page({
-      getWatch: async () => ({ ...withRuns(run({ kind: "review", status: "failed" })), messageWaits: true, latestRunUnstarted: true }),
+      getWatch: async () => ({ ...withRuns(run({ kind: "review", status: "failed" })), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),
     });
     await openActions();
     await waitFor(() =>
@@ -2392,7 +2576,7 @@ describe("mark a watch done", () => {
     // An earlier run waits for an answer. The latest run failed before its agent started.
     const waiting = run({ id: "r0", status: "waiting", sdkSessionId: "sdk-0", createdAt: "2026-10-20T09:00:00.000Z" });
     page({
-      getWatch: async () => ({ ...withRuns(waiting, run({ status: "failed" })), messageWaits: true, latestRunUnstarted: true }),
+      getWatch: async () => ({ ...withRuns(waiting, run({ status: "failed" })), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),
     });
     await openActions();
     await waitFor(() =>
@@ -2407,7 +2591,7 @@ describe("mark a watch done", () => {
     const user = userEvent.setup();
     const failed = run({ status: "failed" });
     const next = run({ id: "r2", createdAt: "2026-10-20T10:10:00.000Z" });
-    let current = { ...withRuns(failed), messageWaits: true, latestRunUnstarted: true };
+    let current = { ...withRuns(failed), messageWaits: true, answerWaits: false, latestRunUnstarted: true };
     page({
       getWatch: async () => current,
       createRun: async () => {
@@ -2427,7 +2611,7 @@ describe("mark a watch done", () => {
   it("tells why the run did not start again", async () => {
     const user = userEvent.setup();
     page({
-      getWatch: async () => ({ ...withRuns(run({ status: "failed" })), messageWaits: true, latestRunUnstarted: true }),
+      getWatch: async () => ({ ...withRuns(run({ status: "failed" })), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),
       createRun: async () => {
         throw new ApiRequestError(409, { error: "the watch is done" });
       },
@@ -2540,7 +2724,7 @@ describe("mark a watch done", () => {
 
   it("shows Mark done and the question again when a load shows that a question opened the done watch again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let current = { ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
+    let current = { ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
     let questions: ReturnType<typeof question>[] = [];
     page({ getWatch: async () => current, ofRun: async () => questions });
     await openActions();
@@ -2561,7 +2745,7 @@ describe("mark a watch done", () => {
 
   it("opens a done watch again with Resume: Mark done, Hand off and the message box come back", async () => {
     const user = userEvent.setup();
-    const done = { ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] };
+    const done = { ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] };
     let current = done;
     const client = page({
       getWatch: async () => current,
@@ -2648,7 +2832,7 @@ describe("mark a watch done", () => {
   it("shows the error of a failed Resume and keeps the watch done", async () => {
     const user = userEvent.setup();
     page({
-      getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] }),
+      getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] }),
       reopenWatch: async () => Promise.reject(new Error("offline")),
     });
     await openActions();
@@ -2660,7 +2844,7 @@ describe("mark a watch done", () => {
   });
 
   it("shows no Mark done button on a done watch", async () => {
-    page({ getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] }) });
+    page({ getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] }) });
     await openActions();
     expect(await findDoneLine()).toHaveTextContent(`Watch done ${formatDate(doneAt)}`);
     expect(actions().queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
@@ -2930,6 +3114,7 @@ describe("link an issue to the watch", () => {
   const unlinked = (over: Partial<ReturnType<typeof watch>> = {}) => ({
     ...watch({ issue: null, ...over }),
     messageWaits: false,
+    answerWaits: false,
     latestRunUnstarted: false,
     issueStatus: null,
     suggestions: [],
@@ -3310,6 +3495,7 @@ describe("the watch page of a chat", () => {
   const chatWatch = (issue: string | null, ...runs: ReturnType<typeof run>[]) => ({
     ...watch({ issue }),
     messageWaits: false,
+    answerWaits: false,
     latestRunUnstarted: false,
     issueStatus: issue ? "Todo" : null,
     suggestions: [],
@@ -3344,7 +3530,7 @@ describe("the watch page of a chat", () => {
     const user = userEvent.setup();
     const failed = run({ issue: null, kind: "chat", prompt: "/adr Chats", status: "failed" });
     const client = fakeClient({
-      getWatch: async () => ({ ...chatWatch(null, failed), messageWaits: true, latestRunUnstarted: true }),
+      getWatch: async () => ({ ...chatWatch(null, failed), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),
       createRun: async () => run({ id: "r2", issue: null, kind: "chat" }),
     });
     renderApp(client, "/watches/w1");
