@@ -738,6 +738,28 @@ describe("extractions page", () => {
       expect(within(again).queryByLabelText("Title")).toBeNull();
     });
 
+    it("opens no form and drops the draft when a card mounts with a draft and a new status that can file", async () => {
+      const user = userEvent.setup();
+      let dropped = false;
+      open(() => [dropped ? extraction({ status: "dropped", decidedBy: "jev", decidedAt: "2026-10-21T10:00:00.000Z" }) : extraction()]);
+      await edit(user, await card("Retry the Linear sync"), "Scope", "My draft");
+      // Jev drops the extraction while the card does not mount. The dropped card in an open watch has File.
+      dropped = true;
+      await user.click(tab("Processed"));
+      const c = await card("Retry the Linear sync");
+      expect(within(c).getByText("dropped")).toBeInTheDocument();
+      await within(c).findByRole("button", { name: "File" });
+      expect(within(c).queryByLabelText("Title")).toBeNull();
+      expect(within(c).queryByRole("button", { name: "File and scope" })).toBeNull();
+      expect(tab("Processed")).toHaveFocus();
+      // Back to unfiled: the draft is gone, so no form opens.
+      dropped = false;
+      await user.click(tab("Open"));
+      const again = await card("Retry the Linear sync");
+      await within(again).findByRole("button", { name: "File" });
+      expect(within(again).queryByLabelText("Title")).toBeNull();
+    });
+
     it("drops the drafts when the user leaves the Extractions route", async () => {
       const user = userEvent.setup();
       open(() => [extraction()]);

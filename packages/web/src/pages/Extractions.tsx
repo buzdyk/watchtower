@@ -371,9 +371,10 @@ type CardProps = {
 type FileAction = "file" | FileThen;
 // The open form of a card: its action and the fields as the user edited them.
 type DraftFields = { action: FileAction; title: string; body: string; team: Team };
-// sending: the send of the form while the api has not answered. error: the error of the last send. A card that
-// mounts again during the send shows the send, and its result.
-type FileDraft = DraftFields & { sending: Promise<Extraction> | null; error: string | null };
+// openedOn: the status of the card when the form opened. sending: the send of the form while the api has not
+// answered. error: the error of the last send. A card that mounts again during the send shows the send, and its
+// result.
+type FileDraft = DraftFields & { openedOn: string; sending: Promise<Extraction> | null; error: string | null };
 type Drafts = Map<string, FileDraft>;
 const FILE_ACTIONS: { action: FileAction; label: string }[] = [
   { action: "scope", label: "Scope" },
@@ -428,9 +429,12 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
   // File on a dropped extraction undoes the drop. The api files only in a watch that is not done.
   const refileable = e.status === "dropped" && open;
   const canFile = fileable || refileable;
-  // The action whose form is open. Null when no form is open. A card that mounts with a draft opens its form,
-  // when it can still file.
-  const [editing, setEditing] = useState<FileAction | null>(() => (draft && canFile ? draft.action : null));
+  // The action whose form is open. Null when no form is open. A card that mounts with a draft opens its form
+  // when it can still file and its status is the one that the form opened on. Else no form opens, the draft
+  // goes away, and the focus stays where it is, as for a form of a draft.
+  const [editing, setEditing] = useState<FileAction | null>(() =>
+    draft && canFile && status === draft.openedOn ? draft.action : null,
+  );
   // True while the form is the one of the draft. That form does not take the focus: the focus stays on the
   // control that changed the tab or the page.
   const [fromDraft, setFromDraft] = useState(editing !== null);
@@ -445,7 +449,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
   // After Cancel, the form goes away. The button that opened it gets the focus again.
   const focusFile = useRef<FileAction | null>(null);
   // The status of the card when the form opened: unfiled, or dropped for File that undoes the drop.
-  const openedOn = useRef<string | null>(editing && status);
+  const openedOn = useRef<string | null>(editing && draft ? draft.openedOn : null);
 
   const mounted = useRef(false);
   useEffect(() => {
@@ -505,10 +509,10 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
     openedOn.current = status;
     setEditing(action);
     setFromDraft(false);
-    onDraft?.(e.id, { action, title: e.title, body: e.body, team: e.team, sending: null, error: null });
+    onDraft?.(e.id, { action, title: e.title, body: e.body, team: e.team, openedOn: status, sending: null, error: null });
   };
-  // A card with no open form has no draft: after Cancel, the close below, or a mount where it cannot file. The
-  // draft of a send stays until the api answers.
+  // A card with no open form has no draft: after Cancel, the close below, or a mount where it cannot file or has
+  // a new status. The draft of a send stays until the api answers.
   useEffect(() => {
     if (draft && !draft.sending && !editing) onDraft?.(e.id, null);
   }, [draft, editing, e.id, onDraft]);
@@ -566,7 +570,9 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
           action={editing}
           draft={draft}
           autoFocus={!fromDraft}
-          onDraft={onDraft && ((next) => onDraft(e.id, { sending: null, error: null, ...draft, ...next }))}
+          onDraft={
+            onDraft && ((next) => onDraft(e.id, { openedOn: openedOn.current ?? status, sending: null, error: null, ...draft, ...next }))
+          }
           sending={sending}
           onCancel={() => {
             focusFile.current = editing;
