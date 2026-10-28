@@ -1,16 +1,12 @@
 import { PGlite } from "@electric-sql/pglite";
-import { drizzle } from "drizzle-orm/pglite";
-import { afterEach } from "vitest";
+import { afterEach, beforeAll } from "vitest";
 import { createClient, type Client, type Run, type UpsertIssue } from "@watchtower/contract";
 import { createApp } from "../src/app.ts";
 import { migrationsFolder } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
-import * as schema from "../src/db/schema.ts";
+import { pgliteDb } from "./pglite.ts";
 
 export const TOKEN = "test-token";
-
-// A store on PGlite, in the test process. No container.
-export const pgliteDb = (client: PGlite) => drizzle({ client, schema });
 
 // One migrated database for each test file. Each setup() gets a clone of it: a fresh database, faster than
 // a new one with the migrations.
@@ -23,6 +19,12 @@ function migrated(): Promise<PGlite> {
   })();
   return template;
 }
+
+// The template build takes about 5 s on CI. It runs here, with its own timeout, and not in the first test of
+// the file.
+beforeAll(async () => {
+  await migrated();
+}, 60_000);
 
 const open: PGlite[] = [];
 afterEach(async () => {

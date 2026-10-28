@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { ApiRequestError } from "@watchtower/contract";
-import { questionInput, setup, startRun } from "./helpers.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiRequestError, RUN_IS_RUNNING } from "@watchtower/contract";
+import { agentRun, questionInput, setup, startRun } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("runs", () => {
   it("queues a run in a watch, with the issue of the watch", async () => {
@@ -301,8 +305,9 @@ describe("runs", () => {
     expect(invalid.body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["branch", "prUrl", "status"]);
   });
 
-  // The runner claims the run, then starts the agent with a first heartbeat. No other record is made.
-  it("sets lastHeartbeatAt on a heartbeat, and only then", async () => {
+  // The runner claims the run, then starts the agent with a first heartbeat. A claim or an update without a
+  // change to running sets no heartbeat.
+  it("sets lastHeartbeatAt on a heartbeat, not on a claim or an update without a change to running", async () => {
     const { call, client } = await setup();
     const run = await startRun(client, "WT-1");
     const claimed = (await client.runs.claim())!;
@@ -326,5 +331,86 @@ describe("runs", () => {
     expect(again).toMatchObject({ id: run.id, status: "running", error: null });
     await client.runs.update(run.id, { status: "done" });
     expect((await client.runs.list()).map((r) => [r.id, r.status])).toEqual([[run.id, "done"]]);
+  });
+
+  // A run has one agent turn at a time: the change to running is the lock of the turn (WT-450).
+  describe("the change to running", () => {
+    it("sets a waiting, interrupted, done or failed run running", async () => {
+      const { call, client } = await setup();
+      const waiting = await agentRun(client, "WT-1");
+      await client.questions.create(questionInput(waiting.id));
+      const interrupted = await agentRun(client, "WT-2");
+      await client.runs.interrupt(interrupted.id, "The runner stopped.");
+      const done = await agentRun(client, "WT-3");
+      await client.runs.update(done.id, { status: "done" });
+      const failed = await agentRun(client, "WT-4");
+      await client.runs.update(failed.id, { status: "failed", error: "Linear is down" });
+
+      for (const run of [waiting, interrupted, done, failed]) {
+        const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "running", error: null });
+        expect(status).toBe(200);
+        expect(body).toMatchObject({ id: run.id, status: "running", error: null });
+      }
+    });
+
+    it("gives 409 on a running run, and changes nothing", async () => {
+      const { call, client } = await setup();
+      const run = await agentRun(client);
+      const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "running", error: null, worktree: "/w" });
+      expect(status).toBe(409);
+      expect(body).toEqual({ error: RUN_IS_RUNNING });
+      expect(await client.runs.get(run.id)).toMatchObject({ status: "running", worktree: null });
+    });
+
+    it("sets a waiting run running for one of two changes that run one after the other", async () => {
+      const { call, client } = await setup();
+      const run = await agentRun(client);
+      await client.questions.create(questionInput(run.id));
+
+      const results = await Promise.all([
+        call("PATCH", `/runs/${run.id}`, { status: "running", error: null }),
+        call("PATCH", `/runs/${run.id}`, { status: "running", error: null }),
+      ]);
+      expect(results.map((r) => r.status).toSorted()).toEqual([200, 409]);
+      expect(results.find((r) => r.status === 409)!.body).toEqual({ error: RUN_IS_RUNNING });
+      expect((await client.runs.get(run.id)).status).toBe("running");
+    });
+
+    // A waiting run keeps the heartbeat of its last turn. Without a new heartbeat, the heartbeat check of
+    // another runner interrupts the run before the turn sends its first heartbeat.
+    it("sets the heartbeat", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-10-20T09:00:00.000Z"));
+      const { client } = await setup();
+      const run = await agentRun(client);
+      await client.questions.create(questionInput(run.id));
+      expect(await client.runs.get(run.id)).toMatchObject({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:00:00.000Z" });
+
+      vi.setSystemTime(new Date("2026-10-20T10:00:00.000Z"));
+      const again = await client.runs.update(run.id, { status: "running", error: null });
+      expect(again).toMatchObject({ status: "running", lastHeartbeatAt: "2026-10-20T10:00:00.000Z" });
+    });
+
+    it("updates a running run without a status, or with another status, as before", async () => {
+      const { call, client } = await setup();
+      const run = await agentRun(client);
+      expect(await call("PATCH", `/runs/${run.id}`, { sdkSessionId: "sdk-1" })).toMatchObject({
+        status: 200,
+        body: { status: "running", sdkSessionId: "sdk-1" },
+      });
+      expect(await call("PATCH", `/runs/${run.id}`, { status: "done" })).toMatchObject({
+        status: 200,
+        body: { status: "done" },
+      });
+    });
+
+    it("gives one queued run to one of two claims that run one after the other", async () => {
+      const { call, client } = await setup();
+      const run = await startRun(client, "WT-1");
+
+      const results = await Promise.all([call("POST", "/runs/claim"), call("POST", "/runs/claim")]);
+      expect(results.map((r) => r.status).toSorted()).toEqual([200, 204]);
+      expect(results.find((r) => r.status === 200)!.body).toMatchObject({ id: run.id, status: "running" });
+    });
   });
 });

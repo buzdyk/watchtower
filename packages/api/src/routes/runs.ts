@@ -11,6 +11,7 @@ import {
   InterruptRun,
   PutRunStack,
   Run,
+  RUN_IS_RUNNING,
   UpdateRun,
   type Activity,
   type Message,
@@ -172,6 +173,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       return c.json(rows.map(toRun) satisfies Run[]);
     })
     // The write lock comes before the select of the oldest queued run, so two claims never get the same run.
+    // The WHERE also checks that the run is still queued, as a second check on the claim.
     .post("/claim", async (c) => {
       const run = await db.write(async (tx) => {
         const at = now();
@@ -184,7 +186,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const [row] = await tx
           .update(runs)
           .set({ status: "running", claimedAt: at, updatedAt: at })
-          .where(eq(runs.id, oldest))
+          .where(and(eq(runs.id, oldest), eq(runs.status, "queued")))
           .returning(fields(runs));
         return row && withStack(tx, row);
       });
@@ -196,21 +198,30 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const input = await readBody(c, UpdateRun);
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
+        // A run has one agent turn at a time: the change to running is the lock of the turn.
+        if (input.status === "running" && run.status === "running") throw conflict(RUN_IS_RUNNING);
         if (input.status && active.includes(input.status)) {
           // A done or failed run that becomes active again, for example on a chat message or an answer,
           // is work in the watch again.
           requireNotDone(await requireWatch(tx, run.watchId));
           await requireNoActiveRun(tx, run, run.id);
         }
+        // The change to running also sets the heartbeat. A waiting run keeps the heartbeat of its last turn,
+        // and the heartbeat check of another runner must not find the new turn stale before its first beat.
+        const at = now();
         const [row] = await tx
           .update(runs)
-          .set({ ...input, updatedAt: now() })
-          .where(eq(runs.id, run.id))
+          .set({ ...input, ...(input.status === "running" ? { lastHeartbeatAt: at } : {}), updatedAt: at })
+          .where(and(eq(runs.id, run.id), input.status === "running" ? ne(runs.status, "running") : undefined))
           .returning(fields(runs));
+        // With one connection (ADR 0014), the read check above stops a second change to running. The WHERE
+        // protects the lock on a pool of more than one connection: there, another change can come between
+        // the read and the update.
+        if (!row) throw conflict(RUN_IS_RUNNING);
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
         // watch that waits then gets a chat-reply wakeup for the run.
-        if (!run.sdkSessionId && row!.sdkSessionId) await wakeForWaitingMessages(tx, row!);
-        return withStack(tx, row!);
+        if (!run.sdkSessionId && row.sdkSessionId) await wakeForWaitingMessages(tx, row);
+        return withStack(tx, row);
       });
       return c.json(row satisfies Run);
     })

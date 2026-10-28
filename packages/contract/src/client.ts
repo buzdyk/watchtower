@@ -216,6 +216,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       failUnreadable: async (runId: string, error: string): Promise<void> => {
         await request("PATCH", `/runs/${id(runId)}`, { status: "failed", error } satisfies s.UpdateRun);
       },
+      // A change to running also sets the heartbeat. 409 when the input sets a running run running, or when
+      // it sets the run active and the watch is done or another run of the watch or of its issue is active.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
