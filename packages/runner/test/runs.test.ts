@@ -2206,6 +2206,28 @@ describe("merge runs that the runner queues", () => {
     expect(lines).toEqual([`merge check WT-12: the open PR of ${branch} is ${other}, not the PR of the watch ${prUrl}`]);
   });
 
+  it("keep the entry of another open PR of the branch after a retarget that ends while the merge check waits for the open PR", async () => {
+    const other = "https://github.com/buzdyk/watchtower/pull/11";
+    const { fake, runner, github, later } = behind([watchRow()]);
+    const answer = deferred();
+    github.findOpenPr.mockImplementationOnce(async () => {
+      await answer.promise;
+      return { url: other, base: "main" };
+    });
+    const queueing = runner.queueMerges();
+    await vi.waitFor(() => expect(github.findOpenPr).toHaveBeenCalledTimes(1));
+    github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+    github.branchPr.mockResolvedValue({ url: "https://github.com/buzdyk/watchtower/pull/8", state: "MERGED", mergedAt: run().createdAt, base: "main" });
+    await runner.checkMergedPrs();
+    expect(github.retargetPr).toHaveBeenCalledTimes(1);
+    answer.resolve();
+    await queueing;
+    later();
+    await runner.queueMerges();
+    expect(github.findOpenPr).toHaveBeenCalledTimes(1);
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
   it("queue a merge run when the repo moved and the open PR of the branch is the PR of the watch", async () => {
     const { fake, runner } = behind([watchRow({ prUrl: "https://github.com/old/watchtower/pull/9" })]);
     await runner.queueMerges();
