@@ -47,7 +47,7 @@ describe("decisions in the prompts", () => {
   const decide = (append: string) => append.split("\n").filter((line) => /ask_question|record_decision/.test(line));
 
   it("gives a run in a watch without an issue the same decide lines as a run on an issue", () => {
-    expect(decide(systemAppend(true, true))).toHaveLength(3);
+    expect(decide(systemAppend(true, true))).toHaveLength(4);
     expect(decide(systemAppend(true, false))).toEqual(decide(systemAppend(true, true)));
     expect(decide(systemAppend(false, false))).toEqual(decide(systemAppend(false, true)));
   });
@@ -94,6 +94,34 @@ describe("handoff prompts", () => {
     expect(systemAppend(true, true, { pr: 42 })).toContain("Call ask_question only when no subagent still runs.");
     expect(systemAppend(true, true, { pr: 42 })).not.toContain("send the answers back");
     expect(systemAppend(true, true)).not.toContain("push_branch");
+  });
+});
+
+// WT-248: a full disk stops the step. The agent asks with the output of df and does not reuse files.
+describe("ENOSPC in the prompts", () => {
+  const line =
+    /^On ENOSPC \("no space left on device"\), stop the step\. Do not copy files from other runs, worktrees or \/tmp\. Run `df -h \/var\/lib\/docker \/` and call ask_question with its output\. After the answer, do the step again from the start\.$/m;
+  const runs = {
+    scoping: systemAppend(true, true),
+    implementation: systemAppend(true, true),
+    "implementation without Linear": systemAppend(false, true),
+    "watch without an issue": systemAppend(true, false),
+    handoff: systemAppend(true, true, { pr: 42 }),
+    merge: systemAppend(true, true, { pr: 42, merge: true }),
+    chat: systemAppend(true, false, undefined, true),
+  };
+
+  it.each(Object.entries(runs))("gives the ENOSPC line to a %s run", (_kind, append) => {
+    expect(append).toMatch(line);
+  });
+
+  it("gives the subagent form only to a handoff run", () => {
+    const subagent =
+      /^Tell each subagent that builds, installs, tests or starts the stack: on ENOSPC, stop with `QUESTIONS — PR #42 <step>` and put the output of `df -h \/var\/lib\/docker \/` in its report\. Do not copy files from other runs, worktrees or \/tmp\.$/m;
+    expect(runs.handoff).toMatch(subagent);
+    for (const [kind, append] of Object.entries(runs)) {
+      if (kind !== "handoff") expect(append).not.toContain("Tell each subagent that builds, installs, tests or starts the stack");
+    }
   });
 });
 
