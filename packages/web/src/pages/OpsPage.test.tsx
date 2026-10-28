@@ -135,6 +135,15 @@ describe("ops page", () => {
     renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "failed", summary: error, error }), up: null } }) }), "/ops");
     await buttons();
     expect(within(card("Pull main")).getAllByText(error)).toHaveLength(1);
+    expect(within(card("Pull main")).getByText(error)).toHaveClass("run-error");
+  });
+
+  it("shows the reason of an interrupted op once, as the reason, when the summary is the reason", async () => {
+    const error = "The supervisor stopped.";
+    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "interrupted", summary: error, error }), up: null } }) }), "/ops");
+    await buttons();
+    expect(within(card("Pull main")).getAllByText(error)).toHaveLength(1);
+    expect(within(card("Pull main")).getByText(error)).toHaveClass("run-reason");
   });
 
   it("names the follow-up of the last op, and its button starts that action", async () => {
