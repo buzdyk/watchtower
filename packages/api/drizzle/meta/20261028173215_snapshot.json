@@ -1,5 +1,5 @@
 {
-  "id": "5270faf9-ea14-43a7-9090-516cb320fd72",
+  "id": "f6e5ffd0-7937-4094-a262-9970c339d75c",
   "prevId": "14c9581b-9f58-4806-8ccd-2e9af1706847",
   "version": "7",
   "dialect": "postgresql",
@@ -2384,6 +2384,12 @@
         "due_at": {
           "name": "due_at",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "failed": {
+          "name": "failed",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         }

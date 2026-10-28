@@ -248,7 +248,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // With resumeAt, the turn ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the
     // limit does not count it.
     .post("/:id/interrupt", async (c) => {
-      const { reason, resumeAt } = await readBody(c, InterruptRun);
+      const { reason, resumeAt, failed = null } = await readBody(c, InterruptRun);
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         if (run.status !== "running") throw conflict(`only a running run can be interrupted; the run is ${run.status}`);
@@ -264,7 +264,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const wakeup = resumeAt
           ? { reason: "usage-limit" as const, dueAt: resumeAt }
           : { reason: "runner-restarted" as const };
-        await addWakeup(tx, { ...wakeup, runId: run.id, refId: run.id });
+        await addWakeup(tx, { ...wakeup, failed, runId: run.id, refId: run.id });
         const [row] = await tx
           .update(runs)
           .set({ status: "interrupted", error: reason, updatedAt: now() })

@@ -829,8 +829,14 @@ export function createRunner({
         ({ prompt, afterTurn } = await withChangedIssues(r.issue!, r.id, prompt));
       }
       // A chat turn on a failed implementation run that opens no PR and does not hand back leaves the run
-      // failed, with its earlier error.
-      const failed = wakeup.reason === "chat-reply" && r.status === "failed" ? { error: r.error } : undefined;
+      // failed, with its earlier error. A restart or usage-limit turn after such a chat turn does the same: its
+      // wakeup has the earlier error.
+      const failed =
+        wakeup.reason === "chat-reply" && r.status === "failed"
+          ? { error: r.error }
+          : CUT.has(wakeup.reason) && wakeup.failed
+            ? wakeup.failed
+            : undefined;
       const cwd = r.worktree ?? worktrees.root;
       const onStart = async () => {
         await client.wakeups.ack(wakeup.id);
@@ -957,8 +963,13 @@ export function createRunner({
       // also holds in this runner, so it holds when the call fails.
       // When the call fails, the run stays running, and the heartbeat check of the next runner finds it.
       if (usageLimit) holdUsage(usageLimit.resumeAt, usageLimit.limit);
-      const resumeAt = usageLimit ? [new Date(usageLimit.resumeAt).toISOString()] : [];
-      const stored = await client.runs.interrupt(r.id, error ?? STOPPED, ...resumeAt).catch((err) => {
+      // A cut chat turn on a failed run: the wakeup keeps the earlier error, so the resume turn gets it.
+      const more = {
+        ...(usageLimit ? { resumeAt: new Date(usageLimit.resumeAt).toISOString() } : {}),
+        ...(options.failed ? { failed: options.failed } : {}),
+      };
+      const args = Object.keys(more).length > 0 ? [more] : [];
+      const stored = await client.runs.interrupt(r.id, error ?? STOPPED, ...args).catch((err) => {
         log(`interrupt run ${r.id}: ${err}`);
         return null;
       });

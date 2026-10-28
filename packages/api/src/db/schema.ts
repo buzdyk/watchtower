@@ -198,6 +198,8 @@ export const wakeups = pgTable(
     then: text("then_start").$type<FileThen>(),
     // When the runner can resume the run. Null: due at once. Only a usage-limit wakeup sets it.
     dueAt: timestamptz("due_at"),
+    // runner-restarted or usage-limit: the error of the run before the cut chat turn on the failed run.
+    failed: jsonb("failed").$type<{ error: string | null }>(),
   },
   (t) => [index("wakeups_acked_idx").on(t.ackedAt)],
 );

@@ -341,6 +341,9 @@ export const Wakeup = z.object({
   then: FileThen.nullable(),
   // When the runner can resume the run. Null: due at once. Only a usage-limit wakeup sets it.
   dueAt: Timestamp.nullable(),
+  // runner-restarted or usage-limit: the cut turn was a chat turn on a failed run, and this is the error of the
+  // run before that turn. The resume turn leaves the run failed with it, as the chat turn would. Else null.
+  failed: z.object({ error: z.string().nullable() }).nullable(),
   createdAt: Timestamp,
 });
 
@@ -599,7 +602,12 @@ export const UpdateRun = z
 // The runner stopped before the turn of a running run ended. reason: why, for the error of the run.
 // resumeAt: the turn ended at a Claude usage limit. The wakeup is usage-limit, due at resumeAt. It is not
 // counted in the INTERRUPT_LIMIT count, and it does not reset that count.
-export const InterruptRun = z.object({ reason: z.string().trim().min(1), resumeAt: Timestamp.optional() });
+// failed: the turn was a chat turn on a failed run. The wakeup keeps the error of the run before that turn.
+export const InterruptRun = z.object({
+  reason: z.string().trim().min(1),
+  resumeAt: Timestamp.optional(),
+  failed: z.object({ error: z.string().nullable() }).optional(),
+});
 
 // The most runner-restarted wakeups in a row for one run. The next interrupt fails the run. A usage-limit
 // wakeup is not counted.

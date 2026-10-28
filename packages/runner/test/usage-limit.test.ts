@@ -1,5 +1,5 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Wakeup } from "@watchtower/contract";
 import { createRunner, USAGE_LIMIT_DELAY_MS } from "../src/runner.ts";
 import {
@@ -92,7 +92,8 @@ function wire(fake: ReturnType<typeof fakeClient>["fake"], store: Store) {
   fake.runs.update.mockImplementation(
     async (_id: string, input: unknown) => (store.current = { ...store.current, ...(input as object) }),
   );
-  fake.runs.interrupt.mockImplementation(async (id: string, reason: string, resumeAt?: string) => {
+  fake.runs.interrupt.mockImplementation(async (id: string, reason: string, more = {}) => {
+    const { resumeAt, failed = null } = more;
     store.pending.push(
       wakeup({
         id: `wk${++store.seq}`,
@@ -100,6 +101,7 @@ function wire(fake: ReturnType<typeof fakeClient>["fake"], store: Store) {
         reason: resumeAt ? "usage-limit" : "runner-restarted",
         refId: id,
         dueAt: resumeAt ?? null,
+        failed,
         createdAt: iso(store.clock.now),
       }),
     );
@@ -126,7 +128,7 @@ describe("a usage limit", () => {
     });
     expect(await runner.startRun(claimed, start)).toBe("interrupted");
     const reason = `The turn stopped at a Claude usage limit: Claude AI usage limit reached. The run resumes at ${iso(RESET)}.`;
-    expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", reason, iso(RESET));
+    expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", reason, { resumeAt: iso(RESET) });
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.anything() }));
     await runner.claim();
     expect(fake.runs.claim).not.toHaveBeenCalled();
@@ -144,7 +146,7 @@ describe("a usage limit", () => {
       yield failed();
     });
     expect(await runner.startRun(claimed, start)).toBe("interrupted");
-    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), iso(T0 + USAGE_LIMIT_DELAY_MS));
+    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), { resumeAt: iso(T0 + USAGE_LIMIT_DELAY_MS) });
   });
 
   it.each([
@@ -159,7 +161,7 @@ describe("a usage limit", () => {
     });
     expect(await runner.startRun(claimed, start)).toBe("interrupted");
     expect(USAGE_LIMIT_DELAY_MS).toBe(15 * 60_000);
-    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), iso(T0 + 15 * 60_000));
+    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), { resumeAt: iso(T0 + 15 * 60_000) });
   });
 
   it("keeps a resetsAt that is 1 minute ahead", async () => {
@@ -169,7 +171,7 @@ describe("a usage limit", () => {
       yield failed();
     });
     await runner.startRun(claimed, start);
-    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), iso(T0 + 60_000));
+    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), { resumeAt: iso(T0 + 60_000) });
   });
 
   it("does not pause when the query ends with no error after a rejected event, for example on overage", async () => {
@@ -376,6 +378,88 @@ describe("a usage limit", () => {
     expect(store.current.status).toBe("waiting");
   });
 
+  describe("in a chat turn on a failed implementation run", () => {
+    const EARLIER = "push_branch failed: the gate found a secret.";
+    // The failed run, the chat message to it, and a resume turn that opens a PR when openPr is set.
+    function failedRun(first: Script, openPr = false) {
+      const ctx = setup(async function* (args) {
+        if (ctx.calls.length === 1) yield* first(args);
+        else {
+          yield init("sdk-1");
+          if (openPr) await args.call("open_pr", { title: "Store the runs", body: "Adds a table." });
+          yield result();
+        }
+      });
+      const { fake, store } = ctx;
+      store.current = run({
+        kind: "implementation",
+        status: "failed",
+        error: EARLIER,
+        branch: "greg/wt-12-store-the-runs",
+        worktree: "/wt",
+        sdkSessionId: "sdk-1",
+      });
+      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
+      store.pending.push(wakeup({ id: "wc", reason: "chat-reply", refId: "m1" }));
+      return ctx;
+    }
+
+    it("keeps the earlier error on the usage-limit wakeup, and the turn after the reset leaves the run failed with it", async () => {
+      const { fake, runner, calls, store } = failedRun(hitsLimit);
+      await runner.poll();
+      await runner.idle();
+      expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), {
+        resumeAt: iso(RESET),
+        failed: { error: EARLIER },
+      });
+      expect(store.pending).toEqual([expect.objectContaining({ reason: "usage-limit", failed: { error: EARLIER } })]);
+
+      store.clock.now = RESET;
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.prompt).toBe(PROMPT);
+      expect(store.current).toMatchObject({ status: "failed", error: EARLIER });
+    });
+
+    it("ends the run done when the turn after the reset opens a PR", async () => {
+      const { runner, store } = failedRun(hitsLimit, true);
+      await runner.poll();
+      await runner.idle();
+      store.clock.now = RESET;
+      await runner.poll();
+      await runner.idle();
+      expect(store.current).toMatchObject({ status: "done", error: null });
+    });
+
+    it("keeps the earlier error on the runner-restarted wakeup after a stop, and the restart turn leaves the run failed with it", async () => {
+      const first = failedRun(async function* ({ options }) {
+        yield init("sdk-1");
+        await new Promise((_, reject) =>
+          options.abortController!.signal.addEventListener("abort", () => reject(new Error("aborted"))),
+        );
+      });
+      await first.runner.poll();
+      await vi.waitFor(() => expect(first.calls).toHaveLength(1));
+      await first.runner.stop();
+      expect(first.fake.runs.interrupt).toHaveBeenCalledWith("run1", "The runner stopped before the turn ended.", {
+        failed: { error: EARLIER },
+      });
+      expect(first.store.pending).toEqual([
+        expect.objectContaining({ reason: "runner-restarted", failed: { error: EARLIER } }),
+      ]);
+
+      const second = setup(async function* () {
+        yield init("sdk-1");
+        yield result();
+      }, first.store);
+      await second.runner.poll();
+      await second.runner.idle();
+      expect(second.calls[0]!.prompt).toMatch(/^The runner restarted before your last turn ended\./);
+      expect(first.store.current).toMatchObject({ status: "failed", error: EARLIER });
+    });
+  });
+
   it("pauses again with the new reset time when a turn hits the limit again after a resume", async () => {
     const { fake, runner, calls, store } = setup(async function* () {
       yield init("sdk-1");
@@ -389,7 +473,7 @@ describe("a usage limit", () => {
     expect(calls).toHaveLength(2);
     expect(calls[1]!.prompt).toBe(PROMPT);
     const next = RESET + 5 * 60 * 60_000;
-    expect(fake.runs.interrupt).toHaveBeenLastCalledWith("run1", expect.any(String), iso(next));
+    expect(fake.runs.interrupt).toHaveBeenLastCalledWith("run1", expect.any(String), { resumeAt: iso(next) });
     expect(store.current.status).toBe("interrupted");
     await runner.claim();
     expect(fake.runs.claim).not.toHaveBeenCalled();

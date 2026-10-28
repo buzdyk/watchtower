@@ -99,18 +99,20 @@ describe("interrupt", () => {
     ]);
   });
 
-  it("gives a null dueAt to a runner-restarted wakeup", async () => {
+  it("gives a null dueAt and a null failed to a runner-restarted wakeup", async () => {
     const { client } = await setup();
     const run = await agentRun(client);
     await client.runs.interrupt(run.id, REASON);
-    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ reason: "runner-restarted", dueAt: null })]);
+    expect(await client.wakeups.pending()).toEqual([
+      expect.objectContaining({ reason: "runner-restarted", dueAt: null, failed: null }),
+    ]);
   });
 
   it("does not fail the run at a usage limit after INTERRUPT_LIMIT interrupts in a row", async () => {
     const { client } = await setup();
     const run = await agentRun(client);
     for (let i = 0; i < 3; i++) await interruptAndResume(client, run.id);
-    const limited = await client.runs.interrupt(run.id, LIMIT, RESET);
+    const limited = await client.runs.interrupt(run.id, LIMIT, { resumeAt: RESET });
     expect(limited).toMatchObject({ status: "interrupted", error: LIMIT });
     expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ reason: "usage-limit", dueAt: RESET })]);
   });
@@ -120,11 +122,21 @@ describe("interrupt", () => {
     const run = await agentRun(client);
     for (let i = 0; i < 3; i++) {
       await interruptAndResume(client, run.id);
-      await client.runs.interrupt(run.id, LIMIT, RESET);
+      await client.runs.interrupt(run.id, LIMIT, { resumeAt: RESET });
       for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
       await client.runs.update(run.id, { status: "running", error: null });
     }
     expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
+  });
+
+  it.each([
+    ["a usage-limit", { resumeAt: RESET }, "The agent ended without a PR."],
+    ["a runner-restarted", {}, null],
+  ] as const)("keeps the error of the run before a cut chat turn on %s wakeup", async (_case, more, error) => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    await client.runs.interrupt(run.id, LIMIT, { ...more, failed: { error } });
+    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ failed: { error } })]);
   });
 
   it("returns 400 for a resumeAt that is not a timestamp", async () => {
