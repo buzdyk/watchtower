@@ -540,6 +540,12 @@ export function samePr(a: string, b: string): boolean {
   return a === b || (number(a) !== undefined && number(a) === number(b));
 }
 
+// The 409 errors of Mark done for the waits that the watch shows in messageWaits and answerWaits.
+export const DONE_WAITS = {
+  messageWaits: "a message waits for the agent",
+  answerWaits: "an answer waits for its run",
+} as const;
+
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
   runs: z.array(Run),

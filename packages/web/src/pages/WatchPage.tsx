@@ -4,6 +4,7 @@ import { Link, Navigate, useParams } from "react-router";
 import {
   ApiRequestError,
   CreateMessage,
+  DONE_WAITS,
   LinkWatch,
   SCOPED_STATUS,
   SetWatchPr,
@@ -385,6 +386,8 @@ function WatchChat({ watchId }: { watchId: string }) {
                 doneLine={`${id}-done`}
                 onChange={changeWatch}
                 onStarted={runStarted}
+                watchLoad={state.data.watchLoad}
+                latestLoad={() => watchLoads.current}
               />
             </div>
           </div>
@@ -767,7 +770,14 @@ type MarkDoneProps = {
   doneLine: string;
   onChange: (watch: Watch) => void;
   onStarted: (run: Run) => void;
+  // The number of the load that gave the watch, and the number of the newest load that started.
+  watchLoad: number;
+  latestLoad: () => number;
 };
+
+// The flag of the watch that shows the wait of a 409 of Mark done. Null for another error.
+const waitOf = (error: string) =>
+  (Object.keys(DONE_WAITS) as (keyof typeof DONE_WAITS)[]).find((wait) => DONE_WAITS[wait] === error) ?? null;
 
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
 
@@ -791,6 +801,8 @@ function MarkDone({
   doneLine,
   onChange,
   onStarted,
+  watchLoad,
+  latestLoad,
 }: MarkDoneProps) {
   const client = useClient();
   const id = useId();
@@ -849,6 +861,13 @@ function MarkDone({
   useEffect(() => {
     setError(null);
   }, [reasonKey]);
+  // A 409 for a wait that the page did not show. The wait can end before a load shows it, and then the
+  // reasons do not change. A load that started after the error and shows no wait makes the error go.
+  const [errorWait, setErrorWait] = useState<{ wait: keyof typeof DONE_WAITS; after: number } | null>(null);
+  if (errorWait && watchLoad > errorWait.after && !watch[errorWait.wait]) {
+    setErrorWait(null);
+    setError(null);
+  }
   // A Confirm button that is shown while the button is disabled would send a request that fails.
   // When the group closes with the focus in it, or the button is disabled with the focus on it, the
   // reasons get the focus. The disabled button cannot keep the focus. A layout effect, so it
@@ -915,12 +934,15 @@ function MarkDone({
   const markDone = async () => {
     setSending(true);
     setError(null);
+    setErrorWait(null);
     try {
       const changed = await client.watches.done(watch.id);
       focusNext.current = "done";
       onChange(changed);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      const wait = err instanceof ApiRequestError && err.status === 409 ? waitOf(err.message) : null;
+      if (wait) setErrorWait({ wait, after: latestLoad() });
       setConfirming(false);
       focusNext.current = "button";
     } finally {

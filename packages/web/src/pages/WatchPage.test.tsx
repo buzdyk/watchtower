@@ -2451,6 +2451,44 @@ describe("mark a watch done", () => {
     expect(client.watches.done).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["answerWaits", "an answer waits for its run"],
+    ["messageWaits", "a message waits for the agent"],
+  ] as const)("clears the 409 of %s when a load after it shows that the wait is over", async (flag, text) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    // The page did not load the wait, and the wait ends before the next load. The reasons do not change.
+    const client = page({
+      getWatch: async () => ({ ...withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })), [flag]: false }),
+      doneWatch: () => Promise.reject(new ApiRequestError(409, { error: text })),
+    });
+    await openActions();
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    await user.click(markDone());
+    await user.click(actions().getByRole("button", { name: "Confirm" }));
+    expect(await actions().findByRole("alert")).toHaveTextContent(`Could not mark the watch done: ${text}`);
+
+    await reload();
+    expect(actions().queryByRole("alert")).not.toBeInTheDocument();
+    expect(markDone()).toBeEnabled();
+    expect(client.watches.done).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the error of another 409 of Mark done after a load", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    page({ doneWatch: () => Promise.reject(new ApiRequestError(409, { error: "a run of the watch has an open question" })) });
+    await openActions();
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    await user.click(markDone());
+    await user.click(actions().getByRole("button", { name: "Confirm" }));
+    const error = "Could not mark the watch done: a run of the watch has an open question";
+    expect(await actions().findByRole("alert")).toHaveTextContent(error);
+
+    await reload();
+    expect(actions().getByRole("alert")).toHaveTextContent(error);
+  });
+
   it("disables the button while a message waits for a new run because the latest run did not start", async () => {
     const client = page({
       getWatch: async () => ({ ...withRuns(run({ status: "failed" })), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),

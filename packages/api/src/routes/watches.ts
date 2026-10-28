@@ -7,6 +7,7 @@ import {
   CreateSuggestion,
   CreateWatch,
   LinkWatch,
+  DONE_WAITS,
   MergedWatch,
   SCOPED_STATUS,
   SetWatchPr,
@@ -175,8 +176,8 @@ async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
       .limit(1),
   );
   if (question) return "a run of the watch has an open question";
-  if (await messageWaits(store, watch.id)) return "a message waits for the agent";
-  if (await answerWaits(store, watch.id)) return "an answer waits for its run";
+  if (await messageWaits(store, watch.id)) return DONE_WAITS.messageWaits;
+  if (await answerWaits(store, watch.id)) return DONE_WAITS.answerWaits;
   const unfiled = await first(
     store
       .select({ count: count() })
