@@ -12,6 +12,7 @@ const started = run({ issue: null, status: "running", lastHeartbeatAt: "2026-10-
 const withSuggestions = (...suggestions: Suggestion[]) => ({
   ...watch({ issue: null }),
   messageWaits: false,
+  answerWaits: false,
   latestRunUnstarted: false,
   issueStatus: null,
   runs: [started],
@@ -419,6 +420,124 @@ describe("suggestion cards", () => {
       expect(document.body).toHaveFocus();
     },
   );
+
+  // WT-20 waits after a 409 on Start dev. A start or a link on the card of WT-21 copies the facts, but is not a load:
+  // the wait stays, and the next load that finds the watch of WT-20 gives its link the focus.
+  it.each(["Start dev", "Link this watch"] as const)(
+    "keeps the wait of a 409 when %s on the card of another issue copies the facts",
+    async (name) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const { held, call } = heldFailure();
+      let open: Watch[] = [];
+      let linked: string | null = null;
+      const twoItems = suggestion({
+        items: [
+          { issue: "WT-20", summary: "It unblocks the proofs in runs." },
+          { issue: "WT-21", summary: "It comes next." },
+        ],
+      });
+      page([twoItems], {
+        getWatch: async () => ({ ...withSuggestions(twoItems), issue: linked }),
+        issues: async () => [
+          issue({ key: "WT-20", status: "Todo", closedAt: null }),
+          issue({ key: "WT-21", status: "Todo", closedAt: null }),
+        ],
+        watches: async () => open,
+        createWatch: (input) =>
+          input.issue === "WT-20"
+            ? call()
+            : Promise.resolve({ watch: watch({ id: "w9", issue: "WT-21" }), run: run({ id: "r9", watchId: "w9", issue: "WT-21" }) }),
+        linkWatch: async (_id, input) => {
+          linked = input.issue;
+          return watch({ id: "w1", issue: input.issue });
+        },
+      });
+      const a = await card("WT-20");
+      const b = await card("WT-21");
+      const button = await within(a).findByRole("button", { name: "Start dev" });
+      button.focus();
+      await user.keyboard("{Enter}");
+      await blurWhenDisabled(button);
+      act(() => held.reject(new ApiRequestError(409, { error: "the issue has an active run" })));
+      await waitFor(() => expect(within(a).getByRole("button", { name: "Start dev" })).toHaveFocus());
+      await user.click(within(b).getByRole("button", { name }));
+      const other = name === "Start dev" ? { id: "w9", issue: "WT-21" } : { id: "w1", issue: "WT-21" };
+      if (name === "Start dev") await within(b).findByRole("link", { name: "Go to the watch of WT-21" });
+      else await within(b).findByText("This watch is on WT-21");
+      act(() => (document.activeElement as HTMLElement | null)?.blur());
+      expect(document.body).toHaveFocus();
+      open = [watch(other), watch({ id: "w5", issue: "WT-20" })];
+      await reload();
+      expect(await within(a).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveFocus();
+    },
+  );
+
+  it("keeps the wait of a 409 when a load cannot load the facts", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { held, call } = heldFailure();
+    let open: Watch[] = [];
+    let fail = false;
+    page([suggestion()], {
+      issues: async () => {
+        if (fail) throw new Error("down");
+        return [issue({ key: "WT-20", status: "Todo" })];
+      },
+      watches: async () => open,
+      createWatch: call,
+    });
+    const c = await card("WT-20");
+    const button = await within(c).findByRole("button", { name: "Start dev" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await blurWhenDisabled(button);
+    act(() => held.reject(new ApiRequestError(409, { error: "the issue has an active run" })));
+    await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
+    fail = true;
+    await reload();
+    expect(factsNotes()).toEqual([["status", "Could not load the issues. The cards may be out of date."]]);
+    act(() => button.blur());
+    expect(document.body).toHaveFocus();
+    fail = false;
+    open = [watch({ id: "w5", issue: "WT-20" })];
+    await reload();
+    expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveFocus();
+  });
+
+  it.each([
+    ["Start dev", "createWatch"],
+    ["Link this watch", "linkWatch"],
+  ] as const)("ends the wait of a 409 on a new %s on the card", async (name, route) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const first = heldFailure();
+    const second = heldFailure();
+    let calls = 0;
+    let open: Watch[] = [];
+    page([suggestion()], {
+      issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
+      watches: async () => open,
+      [route]: () => (++calls === 1 ? first.call() : second.call()),
+    });
+    const c = await card("WT-20");
+    const button = await within(c).findByRole("button", { name });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await blurWhenDisabled(button);
+    act(() => first.held.reject(new ApiRequestError(409, { error: "the issue has an active watch" })));
+    await waitFor(() => expect(within(c).getByRole("button", { name })).toHaveFocus());
+    await user.keyboard("{Enter}");
+    await blurWhenDisabled(button);
+    act(() => second.held.reject(new ApiRequestError(500, { error: "down" })));
+    await waitFor(() => expect(within(c).getByRole("button", { name })).toHaveFocus());
+    act(() => button.blur());
+    expect(document.body).toHaveFocus();
+    open = [watch({ id: "w5", issue: "WT-20" })];
+    await reload();
+    expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+  });
 
   it("moves no focus when a 409 lands after the commit of a load with a watch, before the passive effects", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

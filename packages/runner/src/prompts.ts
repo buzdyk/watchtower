@@ -69,7 +69,14 @@ function mergeLines(pr: number): string[] {
 // `handoff` is the PR of a handoff run, or of a merge run with merge: true.
 // `chat` is true for a chat run. Its linear server is the server of .mcp.json with LINEAR_TOKEN of the
 // devcontainer, not the read proxy.
-export function systemAppend(linear = false, issue = true, handoff?: { pr: number; merge?: boolean }, chat = false): string {
+// `key` is the issue of a chat run. Only a chat run gets its line (WT-493).
+export function systemAppend(
+  linear = false,
+  issue = true,
+  handoff?: { pr: number; merge?: boolean },
+  chat = false,
+  key: string | null = null,
+): string {
   const decide = [
     "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
     "The run pauses after ask_question. It resumes with the answer in a new message.",
@@ -88,6 +95,7 @@ export function systemAppend(linear = false, issue = true, handoff?: { pr: numbe
     ...decide,
     ...(chat ? CHAT_EXTRACTION_LINES : EXTRACTION_LINES),
     ...(chat ? CHAT_LINES : []),
+    ...(chat && key ? [issueKeyLine(key)] : []),
     ...(handoff ? (handoff.merge ? mergeLines(handoff.pr) : handoffLines(handoff.pr)) : []),
     ...read,
   ].join("\n");
@@ -253,6 +261,11 @@ export async function resumePrompt(client: Client, wakeup: Wakeup, questionOpen 
     return questionPrompt(await client.questions.get(wakeup.refId));
   }
   return reviewPrompt(await client.reviews.get(wakeup.refId));
+}
+
+// The system prompt line of a chat run that has an issue.
+export function issueKeyLine(key: string): string {
+  return `This watch is on ${key}.`;
 }
 
 // The note and the first prompt line of a chat run after its watch got its issue by a link (WT-231).

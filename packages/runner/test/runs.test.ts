@@ -6,6 +6,7 @@ import { ApiRequestError, type InProgressWatch, Run, UnreadableBodyError, Unread
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
 import type { LinearIssue } from "../src/linear.ts";
+import { textHash } from "../src/publish.ts";
 import { createRunner, GH_LOGIN_NOTE, linearNote, type RunnerDeps } from "../src/runner.ts";
 import { chatReplyPrompt } from "../src/prompts.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
@@ -2903,9 +2904,9 @@ describe("scoping runs", () => {
     expect(fake.drafts.open).toHaveBeenCalledWith("WT-12", {
       runId: "run1",
       members: [
-        { key: "WT-12", updatedAt: "2026-10-22T09:00:00.000Z" },
-        { key: "WT-13", updatedAt: "2026-10-22T09:13:00.000Z" },
-        { key: "WT-14", updatedAt: "2026-10-22T09:14:00.000Z" },
+        { key: "WT-12", updatedAt: "2026-10-22T09:00:00.000Z", textHash: textHash({ title: "Store the runs", description: "Keep each run in SQLite." }) },
+        { key: "WT-13", updatedAt: "2026-10-22T09:13:00.000Z", textHash: textHash({ title: "Store the steps", description: "One row for each step." }) },
+        { key: "WT-14", updatedAt: "2026-10-22T09:14:00.000Z", textHash: textHash({ title: "Show the runs", description: "" }) },
       ],
     });
     const prompt = calls[0]!.prompt;
@@ -2925,7 +2926,9 @@ describe("scoping runs", () => {
     expect(linear.children).toHaveBeenCalledWith("WT-13");
     expect(fake.drafts.open).toHaveBeenCalledWith("WT-13", {
       runId: "run1",
-      members: [{ key: "WT-13", updatedAt: "2026-10-22T09:00:00.000Z" }],
+      members: [
+        { key: "WT-13", updatedAt: "2026-10-22T09:00:00.000Z", textHash: textHash({ title: "Store the steps", description: "Keep each run in SQLite." }) },
+      ],
     });
     const prompt = calls[0]!.prompt;
     expect(prompt).toContain("The issue has no sub-issues. It is an epic without children.");
@@ -3543,6 +3546,7 @@ describe("chats", () => {
     await runner.poll();
     await runner.idle();
     expect(calls[0]!.prompt).toBe(chatReplyPrompt("Go on."));
+    expect(append(calls[0]!.options)).not.toContain("This watch is on");
     expect(linkNotes(fake)).toEqual([]);
   });
 
@@ -3625,6 +3629,125 @@ describe("chats", () => {
     await s.runner.idle();
     await resumeLinked(s);
     expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+  });
+
+  // WT-493: a new chat run on a watch that has its issue.
+  const keyLine = /^This watch is on WT-7\.$/m;
+  const onIssue = () => chat({ issue: "WT-7" });
+
+  it("gives a new chat run on an issue the key in the system prompt, the message as it is, and the note at init", async () => {
+    // The notes before the init, and after it.
+    const seen: number[] = [];
+    const script: Script = async function* () {
+      seen.push(linkNotes(s.fake).length);
+      yield init("sdk-1", connected);
+      seen.push(linkNotes(s.fake).length);
+      yield result();
+    };
+    const s = setup({ queue: [onIssue()], env, script });
+    await s.runner.claim();
+    await s.runner.idle();
+    expect(append(s.calls[0]!.options)).toMatch(keyLine);
+    // A first message "/adr" still runs the skill.
+    expect(s.calls[0]!.prompt).toBe("/adr Chats in the checkout");
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+    expect(seen).toEqual([0, 1]);
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("posts the note of a new chat run once when the first turn gets two init messages", async () => {
+    const script: Script = async function* () {
+      yield init("sdk-1", connected);
+      yield init("sdk-1", connected);
+      yield result();
+    };
+    const s = setup({ queue: [onIssue()], env, script });
+    await s.runner.claim();
+    await s.runner.idle();
+    expect(linkNotes(s.fake)).toHaveLength(1);
+  });
+
+  it("gives a later turn of a new chat run on an issue the key in the system prompt, and no line and no second note", async () => {
+    const s = setup({ queue: [onIssue()], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    s.fake.runs.addMessage.mockClear();
+    await resumeLinked(s, {}, [
+      message({ id: "m0", author: "agent", runId: "run1", text: "This watch is now on WT-7." }),
+      message({ id: "m1", text: "Go on." }),
+    ]);
+    expect(append(s.calls[1]!.options)).toMatch(keyLine);
+    expect(s.calls[1]!.prompt).toBe(chatReplyPrompt("Go on."));
+    expect(linkNotes(s.fake)).toEqual([]);
+  });
+
+  it("gives the key in the system prompt also on the first turn after a link", async () => {
+    const s = setup({ queue: [chat()], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    expect(append(s.calls[0]!.options)).not.toMatch(keyLine);
+    await resumeLinked(s);
+    expect(append(s.calls[1]!.options)).toMatch(keyLine);
+    expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+  });
+
+  it.each(["scoping", "implementation", "handoff", "merge"] as const)(
+    "gives no key line and no note to a new %s run on an issue",
+    async (kind) => {
+      const pr = kind === "handoff" || kind === "merge";
+      const s = setup({
+        queue: [run({ kind, issue: "WT-7" })],
+        env,
+        script: chatDone,
+        ...(pr ? { found: issue({ status: "In Review" }) } : {}),
+      });
+      if (pr) s.fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
+      await s.runner.claim();
+      await s.runner.idle();
+      expect(s.calls).toHaveLength(1);
+      expect(append(s.calls[0]!.options)).not.toContain("This watch is on");
+      expect(linkNotes(s.fake)).toEqual([]);
+    },
+  );
+
+  it("gives a chat run with no issue no key line and no note", async () => {
+    const s = setup({ queue: [chat()], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    await resumeLinked(s, { issue: null });
+    for (const c of s.calls) expect(append(c.options)).not.toContain("This watch is on");
+    expect(linkNotes(s.fake)).toEqual([]);
+  });
+
+  it("posts no note when the first turn of a new chat run fails before the init, and gives the line next turn", async () => {
+    let turns = 0;
+    const script: Script = async function* (ctx) {
+      turns += 1;
+      if (turns === 1) throw new Error("start failed");
+      yield* chatDone(ctx);
+    };
+    const s = setup({ queue: [onIssue()], env, script });
+    await s.runner.claim();
+    await s.runner.idle();
+    expect(linkNotes(s.fake)).toEqual([]);
+    await resumeLinked(s);
+    expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+  });
+
+  it("logs a failed post of the note on the first turn of a new chat run, goes on, and gives the line next turn", async () => {
+    const lines: string[] = [];
+    const s = setup({ queue: [onIssue()], env, script: chatDone, log: (line) => lines.push(line) });
+    s.fake.runs.addMessage.mockRejectedValueOnce(new Error("api down"));
+    await s.runner.claim();
+    await s.runner.idle();
+    expect(lines).toContain("note run1: Error: api down");
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    await resumeLinked(s);
+    expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
+    expect(linkNotes(s.fake)).toHaveLength(2);
+    expect(linkNotes(s.fake)[1]).toEqual(["run1", { text: "This watch is now on WT-7." }]);
   });
 
   // Each resume gives the issue line, not only a chat message. A restart resumes only an interrupted run.

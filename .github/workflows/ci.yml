@@ -16,7 +16,9 @@ permissions:
 jobs:
   watchtower:
     name: Watch Tower
-    runs-on: ubuntu-latest
+    # The repo variable CI_RUNNER selects the runner: `runs-on` sends the job to an EC2 runner of the
+    # RunsOn stack in our AWS account; any other value, or no value, uses ubuntu-latest. See docs/ci.md.
+    runs-on: ${{ vars.CI_RUNNER == 'runs-on' && format('runs-on={0}/runner=2cpu-linux-x64/image=ubuntu24-full-x64', github.run_id) || 'ubuntu-latest' }}
     # A real Postgres for the concurrency tests of the api: PGlite has one connection. The tests create a
     # database of their own on it.
     services:

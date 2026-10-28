@@ -105,16 +105,14 @@ export function sightingRoutes(db: Api) {
         const sighting = await requireSighting(tx, id);
         if (sighting.status !== "open") throw conflict(`the sighting is ${sighting.status}`);
         const forUpdatedAt = iso(input.forUpdatedAt);
-        const found = await first(
-          tx
-            .select({ id: sightingHints.id })
-            .from(sightingHints)
-            .where(and(eq(sightingHints.sightingId, id), eq(sightingHints.forUpdatedAt, forUpdatedAt)))
-            .limit(1),
-        );
-        if (found) throw conflict("the sighting has a hint for this updatedAt");
         const hint = { sightingId: id, forUpdatedAt, model: input.model, pDev: input.pDev, answer: hintAnswer(input.pDev), createdAt: now() };
-        await tx.insert(sightingHints).values({ id: randomUUID(), ...hint });
+        // The unique index stops a second hint for the updatedAt. Thus the 409 for a second hint does not depend on the write lock.
+        const inserted = await tx
+          .insert(sightingHints)
+          .values({ id: randomUUID(), ...hint })
+          .onConflictDoNothing({ target: [sightingHints.sightingId, sightingHints.forUpdatedAt] })
+          .returning({ id: sightingHints.id });
+        if (inserted.length === 0) throw conflict("the sighting has a hint for this updatedAt");
         return hint;
       });
       return c.json(row satisfies SightingHint, 201);

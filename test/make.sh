@@ -442,6 +442,31 @@ reset
 out=$(d down 2>&1); rc=$?
 check "down on a stack that is not up exits 0" '[ $rc -eq 0 ]'
 
+# host-check: the fake API answers, a closed port does not. A slow host must not hold the check.
+closed=$((port + 1))
+# hc runs with no URL in the shell unless the call gives one in its env.
+hc() { env -u WHISPER_URL -u LLM_URL ${SHELL_URL:+WHISPER_URL="$SHELL_URL"} \
+  make --no-print-directory HOST_ENV_FILE="$tmp/host.env" HOST_TIMEOUT=1 "$@" host-check 2>&1; }
+printf 'WHISPER_URL=http://localhost:%s\nLLM_URL=\n' "$port" > "$tmp/host.env"
+out=$(hc); rc=$?
+check "host-check says reachable for a service that answers" '[ $rc -eq 0 ] && [[ $out == *"WHISPER_URL: reachable, http://localhost:$port"* ]]'
+check "host-check says not set for an empty URL" '[[ $out == *"LLM_URL: not set"* ]]'
+out=$(hc LLM_URL="http://localhost:$closed"); rc=$?
+check "host-check says unreachable and exits 0" '[ $rc -eq 0 ] && [[ $out == *"LLM_URL: unreachable, http://localhost:$closed"* ]]'
+out=$(SHELL_URL="http://localhost:$closed" hc)
+check "the URL of the shell wins over the file" '[[ $out == *"WHISPER_URL: unreachable, http://localhost:$closed"* ]]'
+printf 'WHISPER_URL=http://localhost:%s\nWHISPER_URL=http://localhost:%s\n' "$closed" "$port" > "$tmp/host.env"
+out=$(hc)
+check "the last line of a key in the file wins" '[[ $out == *"WHISPER_URL: reachable, http://localhost:$port"* ]]'
+rm -f "$tmp/host.env"
+out=$(hc); rc=$?
+check "host-check without the file says not set for each URL" '[ $rc -eq 0 ] && [[ $out == *"WHISPER_URL: not set"* && $out == *"LLM_URL: not set"* ]]'
+out=$(hc WHISPER_URL='http://x"; echo injected; "')
+check "a quote in a URL does no harm" '! grep -qx injected <<<"$out" && [[ $out == *"WHISPER_URL: unreachable"* ]]'
+start=$(date +%s)
+hc WHISPER_URL=http://10.255.255.1 >/dev/null
+check "host-check stops at the timeout" '[ $(( $(date +%s) - start )) -le 3 ]'
+
 # make prune. The container step selects the containers itself, by the time that they stopped, and
 # removes them with docker rm. The volume and build cache prunes have no -a or --all, so a named
 # volume, the anonymous volume of a kept container and build cache in use stay. Images, networks

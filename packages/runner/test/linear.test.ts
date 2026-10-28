@@ -432,11 +432,10 @@ describe("setBlockedBy", () => {
 });
 
 describe("setDescription", () => {
-  it("changes the description and the title, and returns the updatedAt of the issue after the change", async () => {
-    const bodies = [
-      { data: { issue: { id: "uuid-wt-7" } } },
-      { data: { issueUpdate: { success: true, issue: { updatedAt: "2026-10-07T00:00:00.000Z" } } } },
-    ];
+  it("changes the description and the title, and returns the updatedAt and the text that Linear stored", async () => {
+    // Linear stores other Markdown than it got: the "*" list marker becomes "-".
+    const issue = { updatedAt: "2026-10-07T00:00:00.000Z", title: "Ship it", description: "## What\n- Run" };
+    const bodies = [{ data: { issue: { id: "uuid-wt-7" } } }, { data: { issueUpdate: { success: true, issue } } }];
     const requests: { query: string; variables: Record<string, unknown> }[] = [];
     vi.stubGlobal(
       "fetch",
@@ -445,8 +444,20 @@ describe("setDescription", () => {
         return new Response(JSON.stringify(bodies[requests.length - 1]), { headers: { "Content-Type": "application/json" } });
       }),
     );
-    expect(await createLinear("lin_api_test").setDescription("WT-7", "## What", "Ship it")).toBe("2026-10-07T00:00:00.000Z");
-    expect(requests[1]!.variables).toEqual({ id: "uuid-wt-7", input: { description: "## What", title: "Ship it" } });
+    expect(await createLinear("lin_api_test").setDescription("WT-7", "## What\n* Run", "Ship it")).toEqual(issue);
+    expect(requests[1]!.query).toContain("issue { updatedAt title description }");
+    expect(requests[1]!.variables).toEqual({ id: "uuid-wt-7", input: { description: "## What\n* Run", title: "Ship it" } });
+  });
+
+  it("returns an empty description when Linear stored none", async () => {
+    const issue = { updatedAt: "2026-10-07T00:00:00.000Z", title: "Ship it", description: null };
+    const bodies = [{ data: { issue: { id: "uuid-wt-7" } } }, { data: { issueUpdate: { success: true, issue } } }];
+    let n = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(bodies[n++]), { headers: { "Content-Type": "application/json" } })),
+    );
+    expect(await createLinear("lin_api_test").setDescription("WT-7", "")).toEqual({ ...issue, description: "" });
   });
 });
 
@@ -491,6 +502,59 @@ describe("setStatus", () => {
   });
 });
 
+describe("getIssue", () => {
+  const at = "2026-10-01T00:00:00.000Z";
+  // The SDK reads the issue, then its state and its team. The SDK model of an issue reads reactions and
+  // sharedAccess.
+  function stubIssue(over: Record<string, unknown>) {
+    const issue = {
+      id: "uuid-wt-7",
+      identifier: "WT-7",
+      title: "Ship it",
+      description: null,
+      branchName: "b",
+      createdAt: at,
+      updatedAt: at,
+      state: { id: "state-todo" },
+      team: { id: "team-wt" },
+      reactions: [],
+      sharedAccess: { sharedWithUsers: [] },
+      ...over,
+    };
+    const answer = (query: string) =>
+      /workflowState\(/.test(query)
+        ? { data: { workflowState: { id: "state-todo", name: "Todo", createdAt: at, updatedAt: at } } }
+        : /team\(/.test(query)
+          ? { data: { team: { id: "team-wt", key: "WT", createdAt: at, updatedAt: at } } }
+          : { data: { issue } };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const body = answer(JSON.parse(init.body as string).query);
+        return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+      }),
+    );
+  }
+
+  it.each([
+    ["an issue that is not archived", { archivedAt: null, trashed: null }, false],
+    ["an archived issue", { archivedAt: "2026-10-08T00:00:00.000Z", trashed: null }, true],
+    ["a trashed issue", { archivedAt: null, trashed: true }, true],
+  ])("getIssue marks an archived or trashed issue as archived: %s", async (_name, over, archived) => {
+    stubIssue(over);
+    expect(await createLinear("lin_api_test").getIssue("WT-7")).toEqual({
+      key: "WT-7",
+      title: "Ship it",
+      description: "",
+      status: "Todo",
+      team: "WT",
+      branch: "b",
+      updatedAt: at,
+      archived,
+    });
+  });
+});
+
 describe("children", () => {
   it("gets the sub-issues of the issue in one request", async () => {
     const child = {
@@ -498,6 +562,8 @@ describe("children", () => {
       title: "Store it",
       description: null,
       updatedAt: "2026-10-07T00:00:00Z",
+      archivedAt: null,
+      trashed: null,
       branchName: "greg/wt-6-store-it",
       state: { name: "Scoping" },
       team: { key: "WT" },
@@ -514,6 +580,7 @@ describe("children", () => {
         team: "WT",
         branch: "greg/wt-6-store-it",
         updatedAt: "2026-10-07T00:00:00.000Z",
+        archived: false,
       },
     ]);
     expect(requests).toHaveLength(1);
@@ -525,61 +592,19 @@ describe("children", () => {
     await expect(createLinear("lin_api_test").children("WT-5")).rejects.toThrow("WT-5 has more than 250 sub-issues");
   });
 
-  it("throws when Linear has no issue with the key", async () => {
-    stubFetch({ data: { issue: null } });
-    await expect(createLinear("lin_api_test").children("WT-5")).rejects.toThrow("Linear sent no issue WT-5.");
-  });
-});
-
-describe("editedSince", () => {
-  const entry = (over: Record<string, unknown> = {}) => ({
-    createdAt: "2026-10-26T12:00:00.000Z",
-    updatedDescription: false,
-    fromTitle: null,
-    toTitle: null,
-    archived: null,
-    trashed: null,
-    ...over,
-  });
-  const history = (nodes: unknown[]) =>
-    stubFetch({ data: { issue: { history: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
-  const since = "2026-10-26T11:00:00.000Z";
-
   it.each([
-    ["the description", { updatedDescription: true }],
-    ["the title", { fromTitle: "Old", toTitle: "New" }],
-    ["an archive", { archived: true }],
-    ["a delete", { trashed: true }],
-  ])("is true for an edit of %s after the time", async (_name, over) => {
-    const requests = history([entry(over)]);
-    expect(await createLinear("lin_api_test").editedSince("WT-5", since)).toBe(true);
-    expect(requests[0]!.body.variables).toEqual({ key: "WT-5", after: null });
-  });
-
-  it("is false for an edit before the time", async () => {
-    history([entry({ createdAt: "2026-10-26T10:00:00.000Z", updatedDescription: true })]);
-    expect(await createLinear("lin_api_test").editedSince("WT-5", since)).toBe(false);
-  });
-
-  // A publish does not write over these changes. Linear makes the relation entry when a blocker is done.
-  it.each([
-    ["a new status", { fromStateId: "s1", toStateId: "s2" }],
-    ["a new parent", { fromParentId: null, toParentId: "p1" }],
-    ["a new assignee", { fromAssigneeId: null, toAssigneeId: "u1" }],
-    ["a done blocker", { relationChanges: [{ identifier: "WT-9", type: "br" }], actor: null }],
-  ])("is false for %s", async (_name, over) => {
-    history([entry(over)]);
-    expect(await createLinear("lin_api_test").editedSince("WT-5", since)).toBe(false);
-  });
-
-  it("is false for an issue with no history after the time: a comment makes no entry", async () => {
-    history([]);
-    expect(await createLinear("lin_api_test").editedSince("WT-5", since)).toBe(false);
+    ["an archived", { archivedAt: "2026-10-08T00:00:00Z", trashed: null }],
+    // Linear archives a deleted issue, but the check of trashed does not need archivedAt.
+    ["a trashed", { archivedAt: null, trashed: true }],
+  ])("marks %s sub-issue as archived", async (_name, over) => {
+    const child = { identifier: "WT-6", title: "Store it", description: "", updatedAt: "2026-10-07T00:00:00Z", branchName: "b", state: null, team: null, ...over };
+    stubFetch({ data: { issue: { children: { nodes: [child], pageInfo: { hasNextPage: false } } } } });
+    expect((await createLinear("lin_api_test").children("WT-5"))[0]!.archived).toBe(true);
   });
 
   it("throws when Linear has no issue with the key", async () => {
     stubFetch({ data: { issue: null } });
-    await expect(createLinear("lin_api_test").editedSince("WT-5", since)).rejects.toThrow("Linear sent no issue WT-5.");
+    await expect(createLinear("lin_api_test").children("WT-5")).rejects.toThrow("Linear sent no issue WT-5.");
   });
 });
 

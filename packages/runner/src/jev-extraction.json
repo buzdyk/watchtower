@@ -1,0 +1,20 @@
+{
+  "decision": "extraction",
+  "variant": "v1",
+  "context": "You read the extractions of Watch Tower, an agent layer over a monorepo. An extraction is work without a ticket that an agent found during a run on a parent issue. The user files it to Linear as a new issue for later, drops it, has the agent fix it on the branch of the parent issue, or files it and starts work on it now: scoping when it needs a spec, development when it is clear.",
+  "questions": {
+    "action": {
+      "type": "choice",
+      "instructions": "Which action does this extraction need?",
+      "criteria": {
+        "file": "It is work that stands alone, large enough for its own issue, and it can wait: nothing in the dialog asks for it now.",
+        "drop": "It is noise: a note, a duplicate of work that another issue has, work that the dialog shows is done, or an idea with no change to make.",
+        "fix": "It is a small change near the work of the parent issue, for example a stale comment, a missing test or a small defect in the files of the branch.",
+        "scope": "It is work that stands alone and is needed now, but it is not clear what to build: it lists options, has open decisions or is only an idea.",
+        "dev": "It is work that stands alone and is needed now, and the extraction says what to build and how to tell it is done."
+      }
+    }
+  },
+  "key": "action",
+  "safe": ["file"]
+}

@@ -1,14 +1,21 @@
 # Watch Tower stack: the API, the web app, the database and the browser in compose, the runner
 # detached in the devcontainer.
 # make up, make down, make logs, make status, make runner, make worktree, make install,
-# make prune.
+# make prune, make host-check.
 # make rebuild and make shell run on the host: they drive the devcontainer of this checkout.
 
 # -p gives the project name of .env precedence over COMPOSE_PROJECT_NAME in the shell:
 # without it, a worktree takes over the containers of the primary checkout.
 # The test points ENV_FILE at a temp file.
 ENV_FILE ?= .env
-env = $(shell sed -n 's/^$(1)=//p' $(ENV_FILE) 2>/dev/null)
+# The last line of a key wins, as with docker --env-file and compose.
+env_of = $(shell sed -n 's/^$(2)=//p' $(1) 2>/dev/null | tail -n 1)
+env = $(call env_of,$(ENV_FILE),$(1))
+# make host-check reads the host service URLs from this file when the shell has none.
+# The test points HOST_ENV_FILE at a temp file.
+HOST_ENV_FILE ?= .devcontainer/.env
+# Seconds that make host-check waits for each host service.
+HOST_TIMEOUT ?= 3
 PROJECT := $(call env,COMPOSE_PROJECT_NAME)
 # The default provenance attestation gives each build a new image id, and a new image recreates
 # the containers. Without it, compose up is a no-op for unchanged images.
@@ -98,7 +105,7 @@ WATCHTOWER_UID := $(shell id -u)
 WATCHTOWER_GID := $(shell id -g)
 export WATCHTOWER_UID WATCHTOWER_GID
 
-.PHONY: up down runner logs status worktree install prune rebuild shell
+.PHONY: up down runner logs status worktree install prune host-check rebuild shell
 
 ## Start or restart the stack: stop the runner, prune the watchtower-* networks, make .data/pg,
 ## compose up (db, api, web, browser), then start the runner.
@@ -198,6 +205,21 @@ prune:
 	$(DOCKER) builder prune -f --filter "until=$(PRUNE_AGE)" || \
 		{ echo "prune: warning, the build cache prune failed" >&2; failed=1; }; \
 	[ -z "$$failed" ]
+
+## Ask each host model service that is set for an answer: reachable, unreachable or not set.
+## Any HTTP answer is reachable. It always exits 0: a host service is optional.
+## The URL of the shell wins: clients in the devcontainer see that one. When the shell has none,
+## the URL of .devcontainer/.env is used.
+## The URLs go to the recipe in its env, not in the shell text.
+host-check: export WHISPER_URL := $(or $(WHISPER_URL),$(call env_of,$(HOST_ENV_FILE),WHISPER_URL))
+host-check: export LLM_URL := $(or $(LLM_URL),$(call env_of,$(HOST_ENV_FILE),LLM_URL))
+host-check:
+	@for name in WHISPER_URL LLM_URL; do \
+		eval "url=\$$$$name"; \
+		if [ -z "$$url" ]; then echo "$$name: not set"; \
+		elif curl -s -o /dev/null --max-time $(HOST_TIMEOUT) "$$url"; then echo "$$name: reachable, $$url"; \
+		else echo "$$name: unreachable, $$url"; fi; \
+	done
 
 ## On the host: remove the devcontainer of this checkout and build it again from .devcontainer/.
 rebuild:

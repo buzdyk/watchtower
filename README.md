@@ -22,7 +22,10 @@ make runner   # restart the runner only
 make install  # locked pnpm install --frozen-lockfile in this checkout
 make down     # stop the runner, then remove the containers, their anonymous volumes and the network of the stack
 make prune    # remove the containers stopped more than PRUNE_AGE ago (default 72h), the older build cache and the unused anonymous volumes
+make host-check  # for each host model service (WHISPER_URL, LLM_URL): reachable, unreachable or not set
 ```
+
+The models (Whisper, the local LLM) run on the host, not in compose. See `docs/agents/host-services.md`.
 
 On the host:
 
@@ -137,7 +140,7 @@ pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; th
 
 Agents post questions through the `watchtower` tools, not the API ([ADR 0004](docs/adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)). Each question belongs to a run. The user answers it in the inbox or on the page of its watch.
 
-CI (`.github/workflows/ci.yml`) runs on every PR and on every push to `main`. The check `CI / Watch Tower` runs `pnpm install --frozen-lockfile`, `pnpm -r typecheck` and `pnpm test` (Node 22, pnpm 12). A failed test makes the check red.
+CI (`.github/workflows/ci.yml`) runs on every PR and on every push to `main`. The check `CI / Watch Tower` runs `pnpm install --frozen-lockfile`, `pnpm -r typecheck` and `pnpm test` (Node 22, pnpm 12). A failed test makes the check red. The job runs on `ubuntu-latest`, or on a RunsOn runner in our AWS account when the repo variable `CI_RUNNER` is `runs-on`. [docs/ci.md](docs/ci.md) has the setup steps and the fallback.
 
 ## Migrations
 

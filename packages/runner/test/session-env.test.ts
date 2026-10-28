@@ -14,6 +14,13 @@ describe("sessionEnv", () => {
     expect(out).not.toHaveProperty("WATCHTOWER_API_URL");
   });
 
+  it("gives a handoff run GH_TOKEN, and no other secret (ADR 0012)", () => {
+    const out = sessionEnv(env, "handoff");
+    expect(out.GH_TOKEN).toBe("GH_TOKEN-value");
+    for (const key of SECRETS.filter((k) => k !== "GH_TOKEN")) expect(out).not.toHaveProperty(key);
+    expect(out).toMatchObject({ PATH: "/bin", WATCHTOWER_RUN: "1" });
+  });
+
   it.each<RunKind | null>(["scoping", "implementation", "merge", "review", null])("gives a %s run no secret", (kind) => {
     const out = sessionEnv(env, kind);
     for (const key of SECRETS) expect(out).not.toHaveProperty(key);

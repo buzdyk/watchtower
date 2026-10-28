@@ -7,6 +7,7 @@ import {
   CreateSuggestion,
   CreateWatch,
   LinkWatch,
+  DONE_WAITS,
   MergedWatch,
   SCOPED_STATUS,
   SetWatchPr,
@@ -44,7 +45,10 @@ export async function requireWatch(store: Reader, id: string): Promise<Watch> {
 // requireWatch with a row lock (`for update`) until the commit. A link of an issue and a create of a question
 // in the watch both take it before they read the issue, so they run one after the other: a create that commits
 // during a link does not keep a null issue. Each request takes it before it writes a run of the watch, so two
-// requests do not deadlock. On the pool of one connection (ADR 0014) the race cannot happen.
+// requests do not deadlock. The race cannot happen: a link, a create of a question and a start of a run all
+// write in db.write, which first takes the global write lock (ADR 0014, WT-419). So they run one after the
+// other, also on a pool of more than one connection or from a second api process, and the read of the issue
+// after the lock sees the commit of the link. The row lock is a second protection on the question and link paths.
 export async function lockWatch(store: Store, id: string): Promise<Watch> {
   const row = await first(store.select(fields(watches)).from(watches).where(eq(watches.id, id)).limit(1).for("update"));
   if (!row) throw notFound("watch");
@@ -132,6 +136,26 @@ export async function reopenForRun(store: Store, run: { watchId: string }) {
   await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id));
 }
 
+// True while an answer to a question or to the findings of a review waits for its run: the runner did not
+// give it to the agent yet.
+export async function answerWaits(store: Reader, watchId: string): Promise<boolean> {
+  const answer = await first(
+    store
+      .select({ id: wakeups.id })
+      .from(wakeups)
+      .innerJoin(runs, eq(runs.id, wakeups.runId))
+      .where(
+        and(
+          eq(runs.watchId, watchId),
+          inArray(wakeups.reason, ["question-answered", "review-answered"]),
+          isNull(wakeups.ackedAt),
+        ),
+      )
+      .limit(1),
+  );
+  return answer !== undefined;
+}
+
 // The check of Mark done that keeps the watch open, with the text of its 409. Null when all the checks pass.
 // A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An
 // open question blocks, because its answer resumes the run. A message that waits for the agent blocks, because
@@ -155,24 +179,8 @@ async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
       .limit(1),
   );
   if (question) return "a run of the watch has an open question";
-  if (await messageWaits(store, watch.id)) return "a message waits for the agent";
-  // An answer to a question or to the findings of a review that the runner has not given to the agent yet.
-  // Done would make the resume fail, and the agent never reads the answer.
-  const answer = await first(
-    store
-      .select({ id: wakeups.id })
-      .from(wakeups)
-      .innerJoin(runs, eq(runs.id, wakeups.runId))
-      .where(
-        and(
-          eq(runs.watchId, watch.id),
-          inArray(wakeups.reason, ["question-answered", "review-answered"]),
-          isNull(wakeups.ackedAt),
-        ),
-      )
-      .limit(1),
-  );
-  if (answer) return "an answer waits for its run";
+  if (await messageWaits(store, watch.id)) return DONE_WAITS.messageWaits;
+  if (await answerWaits(store, watch.id)) return DONE_WAITS.answerWaits;
   const unfiled = await first(
     store
       .select({ count: count() })
@@ -336,6 +344,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
         runs: list.map(toRun),
         suggestions: await listSuggestions(db, watch.id),
         messageWaits: await messageWaits(db, watch.id),
+        answerWaits: await answerWaits(db, watch.id),
         latestRunUnstarted: await latestRunUnstarted(db, watch.id),
         issueStatus: await issueStatus(db, watch.issue),
       } satisfies WatchWithRuns);
