@@ -522,8 +522,9 @@ describe("migrations", { timeout: 60_000 }, () => {
     expect(await rows(db, sql`SELECT id FROM runs ORDER BY id`)).toEqual([{ id: "run1" }, { id: "run2" }]);
   });
 
-  // Before 20261028170016_extraction_decided_by, only the user took an action on an extraction.
-  it("mark each extraction that is not unfiled, and each filing one, as decided by the user", async () => {
+  // Before 20261028170016_extraction_decided_by, the user or the runner took an action on an extraction. The
+  // filing of the runner after the merge of the PR (ADR 0016) has its line at the end of the body.
+  it("mark each extraction that is not unfiled, and each filing one, as decided by the user or by the merge filing", async () => {
     const db = emptyDb();
     const before = migrationsUpTo("20261028081934_extraction_hints");
     dirs.push(before);
@@ -546,9 +547,21 @@ describe("migrations", { timeout: 60_000 }, () => {
         sql`INSERT INTO extractions (id, watch_id, run_id, title, body, team, status, created_at) VALUES (${id}, 'w1', 'run1', 'T', '', 'WT', ${status}, ${at})`,
       );
     }
+    const merged = "Filed by Watch Tower when https://github.com/o/r/pull/1 merged.";
+    for (const [id, status, body] of [
+      ["merge-filed", "filed", `Work.\n\n${merged}`],
+      ["merge-filing", "unfiled", merged],
+      ["merge-unfiled", "unfiled", merged],
+      ["merge-dropped", "dropped", merged],
+      ["merge-quoted", "filed", `${merged} Then more.`],
+    ] as const) {
+      await db.execute(
+        sql`INSERT INTO extractions (id, watch_id, run_id, title, body, team, status, created_at) VALUES (${id}, 'w1', 'run1', 'T', ${body}, 'WT', ${status}, ${at})`,
+      );
+    }
     // filing waits for the runner. The filing of failed ended: its wakeup is acked.
     await db.execute(
-      sql`INSERT INTO wakeups (id, run_id, reason, ref_id, created_at, acked_at) VALUES ('k1', 'run1', 'file-extraction', 'filing', ${at}, NULL), ('k2', 'run1', 'file-extraction', 'failed', ${at}, ${at})`,
+      sql`INSERT INTO wakeups (id, run_id, reason, ref_id, created_at, acked_at) VALUES ('k1', 'run1', 'file-extraction', 'filing', ${at}, NULL), ('k2', 'run1', 'file-extraction', 'failed', ${at}, ${at}), ('k3', 'run1', 'file-extraction', 'merge-filing', ${at}, NULL)`,
     );
     await migrate(db, migrationsFolder, silent);
     expect(await rows(db, sql`SELECT id, decided_by FROM extractions ORDER BY id`)).toEqual([
@@ -558,6 +571,11 @@ describe("migrations", { timeout: 60_000 }, () => {
       { id: "filing", decided_by: "user" },
       { id: "fixed", decided_by: "user" },
       { id: "fixing", decided_by: "user" },
+      { id: "merge-dropped", decided_by: "user" },
+      { id: "merge-filed", decided_by: "watchtower" },
+      { id: "merge-filing", decided_by: "watchtower" },
+      { id: "merge-quoted", decided_by: "user" },
+      { id: "merge-unfiled", decided_by: null },
       { id: "unfiled", decided_by: null },
     ]);
   });

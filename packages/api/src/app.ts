@@ -24,7 +24,7 @@ import { watchRoutes } from "./routes/watches.ts";
 // activityRetentionDays: the API lists an activity row for this many days. The next activity that comes
 // in after that deletes the row.
 // changes: the feed of GET /events. eventPingMs: the interval of its ping comment.
-// extractionAuto: the API does the action of the answer of each extraction hint (WATCHTOWER_EXTRACTION_AUTO).
+// extractionAuto: the API does the action of the answer of each hint for EXTRACTION_QUESTION (WATCHTOWER_EXTRACTION_AUTO).
 export type AppOptions = {
   db: Db;
   changes: ChangeFeed;

@@ -4,6 +4,7 @@ import { createApp } from "./app.ts";
 import { ChangeFeed, pgListen } from "./changes.ts";
 import { openDb, storeLabel } from "./db/index.ts";
 import { parseRetentionDays } from "./routes/activity.ts";
+import { parseExtractionAuto } from "./routes/extractions.ts";
 import { closeServer } from "./shutdown.ts";
 
 const token = process.env.WATCHTOWER_TOKEN || undefined;
@@ -22,7 +23,7 @@ const port = Number(process.env.PORT ?? 8100);
 const activityRetentionDays = parseRetentionDays(process.env.WATCHTOWER_ACTIVITY_RETENTION_DAYS);
 // Off by default: the extraction hint is advice only. Set it to 1 only after the case set of the extraction
 // question meets the decision rule of WT-22.
-const extractionAuto = process.env.WATCHTOWER_EXTRACTION_AUTO === "1";
+const extractionAuto = parseExtractionAuto(process.env.WATCHTOWER_EXTRACTION_AUTO);
 
 const db = await openDb(databaseUrl);
 // One LISTEN connection for the process, outside the pool: GET /events sends each change of the store.

@@ -129,7 +129,7 @@ function requireFileable(extraction: Extraction) {
 async function fileExtraction(
   tx: Store,
   extraction: Extraction,
-  { then, ...input }: FileExtraction,
+  { then, leftover: _leftover, ...input }: FileExtraction,
   decidedBy: ExtractionDecider,
 ) {
   await tx.update(extractions).set({ ...input, status: "unfiled", error: null, decidedBy }).where(eq(extractions.id, extraction.id));
@@ -159,8 +159,10 @@ async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionD
 }
 
 // With auto, the action of the answer of the hint: File with no changes, Drop, or Fix here when it is available.
-// Scope, Dev and no answer leave the extraction unfiled for the user.
+// Scope, Dev and no answer leave the extraction unfiled for the user. After a failed filing (error), the user
+// decides (ADR 0016), so no action.
 async function actOnHint(tx: Store, extraction: Extraction, answer: ExtractionHint["answer"]) {
+  if (extraction.error) return;
   if (answer === "file") await fileExtraction(tx, extraction, {}, "jev");
   else if (answer === "drop") await dropExtraction(tx, extraction, "jev");
   else if (answer === "fix" && (await fixHereBlock(tx, extraction)) === null) await fixHere(tx, extraction, "jev");
@@ -232,7 +234,15 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
   } satisfies PendingExtractionHint;
 }
 
-// auto: the API does the action of the answer of each hint that it stores (WATCHTOWER_EXTRACTION_AUTO).
+// Parses WATCHTOWER_EXTRACTION_AUTO. Off when the value is not set, empty or 0. Each value other than 1 or 0 stops
+// the start: thus a typo such as "true" does not leave the setting off with no message.
+export function parseExtractionAuto(value: string | undefined): boolean {
+  if (value === undefined || value === "" || value === "0") return false;
+  if (value === "1") return true;
+  throw new Error(`WATCHTOWER_EXTRACTION_AUTO must be 1 or 0, not "${value}".`);
+}
+
+// auto: the API does the action of the answer of each hint for EXTRACTION_QUESTION (WATCHTOWER_EXTRACTION_AUTO).
 export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } = {}) {
   return new Hono()
     // The extractions of all the watches. Newest first.
@@ -328,13 +338,16 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
     // the runner creates the Linear issue and links it. The wakeup keeps then (Scope or Dev), so the
     // runner picks the Linear status from it, and the link starts the watch. A new filing has a new wakeup,
     // so a plain File after a failed Scope starts no watch. File on a dropped extraction undoes the drop.
+    // leftover: the runner files the extraction after the merge of the PR (ADR 0016). Only an unfiled extraction
+    // that is not filing, so a drop since the list of the runner stays, and the action is of "watchtower".
     .post("/:id/file", async (c) => {
       const input = await readBody(c, FileExtraction);
       const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
-        requireFileable(extraction);
+        if (input.leftover) requireUnfiled(extraction);
+        else requireFileable(extraction);
         requireNotDone(await requireWatch(tx, extraction.watchId));
-        await fileExtraction(tx, extraction, input, "user");
+        await fileExtraction(tx, extraction, input, input.leftover ? "watchtower" : "user");
         return requireExtraction(tx, extraction.id);
       });
       return c.json(row satisfies Extraction);

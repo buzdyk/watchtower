@@ -35,7 +35,8 @@ describe("the label of a stored extraction", () => {
     expect(labelOf({ status: "unfiled", startedWatchId: null }, null)).toBeNull();
   });
 
-  // WT-397: only the actions of the user are labels. An api older than decidedBy sends none: the user decided.
+  // WT-397: only the actions of the user are labels. An api older than decidedBy sends none: the label takes the
+  // action as of the user.
   it("is none for an action of Jev, and the action for an action of the user or of an older api", () => {
     expect(labelOf({ status: "dropped", startedWatchId: null, decidedBy: "jev" }, null)).toBeNull();
     expect(labelOf({ status: "fixing", startedWatchId: null, decidedBy: "jev" }, null)).toBeNull();
@@ -43,6 +44,12 @@ describe("the label of a stored extraction", () => {
     expect(labelOf({ status: "filed", startedWatchId: null, decidedBy: null }, null)).toBeNull();
     expect(labelOf({ status: "dropped", startedWatchId: null, decidedBy: "user" }, null)).toBe("drop");
     expect(labelOf({ status: "dropped", startedWatchId: null }, null)).toBe("drop");
+  });
+
+  // WT-397: the runner files each leftover extraction when the PR merges (ADR 0016). The user did not pick File.
+  it("is none for the filing of the merge (watchtower)", () => {
+    expect(labelOf({ status: "filed", startedWatchId: null, decidedBy: "watchtower" }, null)).toBeNull();
+    expect(labelOf({ status: "filed", startedWatchId: null, decidedBy: "user" }, null)).toBe("file");
   });
 });
 

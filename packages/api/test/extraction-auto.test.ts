@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type Client, EXTRACTION_QUESTION, type ExtractionAction } from "@watchtower/contract";
-import { fixHereMessage } from "../src/routes/extractions.ts";
+import { fixHereMessage, parseExtractionAuto } from "../src/routes/extractions.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
 
 const MODEL = "jev-latest@1.14.0";
@@ -83,12 +83,32 @@ describe("the action of the Jev hint (WATCHTOWER_EXTRACTION_AUTO)", () => {
     expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", decidedBy: null });
   });
 
-  it("rolls back the action with the hint: the hint of a second request gets 409 and takes no action", async () => {
+  it("returns 409 for a hint on an extraction that Jev dropped, and takes no action", async () => {
     const { client, call, e } = await recorded();
     await hint(client, e.id, "drop");
     const input = { question: EXTRACTION_QUESTION, model: MODEL, probabilities: probabilities("file") };
     expect((await call("POST", `/extractions/${e.id}/hints`, input)).status).toBe(409);
     expect(await client.extractions.get(e.id)).toMatchObject({ status: "dropped", filing: false, decidedBy: "jev" });
+  });
+
+  // WT-397: after a failed filing the user decides (ADR 0016), so a hint after it takes no action.
+  it("takes no action on an extraction with the error of a failed filing", async () => {
+    const { client, run } = await recorded();
+    for (const answer of ["drop", "file", "fix"] as const) {
+      const e = await client.extractions.record({ runId: run.id, ...extraction });
+      await client.extractions.file(e.id);
+      const wakeup = (await client.wakeups.pending()).find((w) => w.refId === e.id)!;
+      await client.extractions.fail(e.id, { wakeupId: wakeup.id, error: "Linear is down." });
+      await hint(client, e.id, answer);
+      expect(await client.extractions.get(e.id)).toMatchObject({
+        status: "unfiled",
+        filing: false,
+        error: "Linear is down.",
+        decidedBy: null,
+      });
+    }
+    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await userMessages(client, run.watchId)).toEqual([]);
   });
 });
 
@@ -151,5 +171,61 @@ describe("the decider of an extraction", () => {
     expect(await call("POST", `/extractions/${e.id}/drop`)).toEqual({ status: 409, body: { error: "extraction is already dropped" } });
     await client.extractions.file(e.id);
     expect(await call("POST", `/extractions/${e.id}/file`, {})).toEqual({ status: 409, body: { error: "extraction is already being filed" } });
+  });
+
+  // WT-397: the runner files the leftover extractions after the merge (ADR 0016). A drop by Jev or the user since
+  // its list stays, and the filing is of "watchtower", not of the user.
+  it("returns 409 for the leftover filing of a dropped extraction, and keeps the drop", async () => {
+    const { client, call, run, e } = await recorded();
+    await hint(client, e.id, "drop");
+    const byUser = await client.extractions.record({ runId: run.id, ...extraction });
+    await client.extractions.drop(byUser.id);
+    const body = "Filed by Watch Tower when https://github.com/o/r/pull/1 merged.";
+    for (const [id, decidedBy] of [
+      [e.id, "jev"],
+      [byUser.id, "user"],
+    ] as const) {
+      expect(await call("POST", `/extractions/${id}/file`, { body, leftover: true })).toEqual({
+        status: 409,
+        body: { error: "extraction is already dropped" },
+      });
+      expect(await client.extractions.get(id)).toMatchObject({ status: "dropped", filing: false, body: extraction.body, decidedBy });
+    }
+    expect(await client.wakeups.pending()).toEqual([]);
+  });
+
+  it("is watchtower after the leftover filing of an unfiled extraction, also after the link", async () => {
+    const { client, call, run, e } = await recorded({ auto: false });
+    const body = "Filed by Watch Tower when https://github.com/o/r/pull/1 merged.";
+    expect(await client.extractions.file(e.id, { body, leftover: true })).toMatchObject({
+      status: "unfiled",
+      filing: true,
+      body,
+      decidedBy: "watchtower",
+    });
+    expect(await client.wakeups.pending()).toEqual([
+      expect.objectContaining({ reason: "file-extraction", runId: run.id, refId: e.id, then: null }),
+    ]);
+    expect(await call("POST", `/extractions/${e.id}/file`, { body, leftover: true })).toEqual({
+      status: 409,
+      body: { error: "extraction is already being filed" },
+    });
+    expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", decidedBy: "watchtower" });
+  });
+});
+
+// WT-397: a typo in the setting stops the start, so the API does not run with auto off and no message.
+describe("parseExtractionAuto", () => {
+  it("is off when the value is not set, empty or 0, and on for 1", () => {
+    expect(parseExtractionAuto(undefined)).toBe(false);
+    expect(parseExtractionAuto("")).toBe(false);
+    expect(parseExtractionAuto("0")).toBe(false);
+    expect(parseExtractionAuto("1")).toBe(true);
+  });
+
+  it("throws for each other value", () => {
+    for (const value of ["true", "yes", " 1", "2", "on"]) {
+      expect(() => parseExtractionAuto(value)).toThrow(`WATCHTOWER_EXTRACTION_AUTO must be 1 or 0, not "${value}".`);
+    }
   });
 });

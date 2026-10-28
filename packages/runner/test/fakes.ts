@@ -441,7 +441,9 @@ export function fakeClient() {
     extractions: {
       record: vi.fn(async (_input: unknown) => extraction()),
       get: vi.fn(async (_id: string) => extraction()),
-      file: vi.fn(async (id: string, input: { body?: string } = {}) => extraction({ id, ...input, filing: true })),
+      file: vi.fn(async (id: string, { leftover, ...input }: { body?: string; leftover?: true } = {}) =>
+        extraction({ id, ...input, filing: true, decidedBy: leftover ? "watchtower" : "user" }),
+      ),
       link: vi.fn(async (_id: string, input: { issue: string }) => extraction({ status: "filed", issue: input.issue })),
       fail: vi.fn(async (_id: string, input: { wakeupId: string; error: string }) => extraction({ error: input.error })),
       fixed: vi.fn(async (id: string, input: { runId: string; sha: string }) => extraction({ id, status: "fixed", sha: input.sha })),

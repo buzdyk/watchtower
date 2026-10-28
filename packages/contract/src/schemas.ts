@@ -818,9 +818,10 @@ export const DoneQuery = z.object({ limit: z.coerce.number().int().min(1).max(DO
 // When the fix does not come, the user sets a fixing extraction back to unfiled.
 export const ExtractionStatus = z.enum(["unfiled", "filed", "dropped", "fixing", "fixed"]);
 
-// Who took the last action of an extraction: the user, or the API on the answer of the Jev hint
-// (WATCHTOWER_EXTRACTION_AUTO). Only the actions of the user are labels of the extraction question.
-export const ExtractionDecider = z.enum(["user", "jev"]);
+// Who took the last action of an extraction: the user, the API on the answer of the Jev hint
+// (WATCHTOWER_EXTRACTION_AUTO), or the runner when the PR of the watch merged (ADR 0016). Only the actions of
+// the user are labels of the extraction question.
+export const ExtractionDecider = z.enum(["user", "jev", "watchtower"]);
 
 // --- Extraction hints --------------------------------------------------------
 
@@ -942,6 +943,10 @@ export const FileExtraction = z
     body: z.string(),
     team: Team,
     then: FileThen,
+    // Only the runner sends it, when it files a leftover extraction after the merge of the PR (ADR 0016). The
+    // API then files only an unfiled extraction that is not filing, and records the action as "watchtower".
+    // Without it, File also undoes a drop, and the action is of the user.
+    leftover: z.literal(true),
   })
   .partial();
 
