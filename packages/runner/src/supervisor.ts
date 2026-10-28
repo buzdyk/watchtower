@@ -5,6 +5,7 @@ import {
   type Client,
   OpsAction,
   type Run,
+  UnreadableRunError,
   type Wakeup,
 } from "@watchtower/contract";
 import { createOpsTools, OP_FINISH, OPS_TOOLS, type OpsToolset } from "./ops-tools.ts";
@@ -76,12 +77,23 @@ export function createSupervisor({
   const mask = (text: string) => masked(text, env);
 
   // One tick: the heartbeat check, then one wakeup or one claim when no run is in progress.
+  // An error of the heartbeat check does not stop the wakeups and the claim.
   async function tick(): Promise<void> {
-    await interruptStale();
+    await interruptStale().catch((err) => log(`interrupt stale: ${err}`));
     if (busy || stopped) return;
     const next = await nextWakeup();
     if (next) return track(next.id, () => resume(next));
-    const r = await client.runs.claim({ kind: "ops" });
+    let r: Run | null;
+    try {
+      r = await client.runs.claim({ kind: "ops" });
+    } catch (err) {
+      // The api set the run running, and the supervisor cannot read it. It fails the run by its ID, as the runner
+      // does, so that the run does not block the ops runs. The next tick claims again.
+      if (!(err instanceof UnreadableRunError) || err.runId === null) throw err;
+      log(`claim: ${err.message}`);
+      await client.runs.failUnreadable(err.runId, err.message);
+      return;
+    }
     if (r) return track(r.id, () => start(r));
   }
 

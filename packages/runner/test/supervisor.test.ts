@@ -1,5 +1,6 @@
 import type { HookCallback, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, ApiTimeoutError, createClient, type Run, type Wakeup } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, createClient, type Run, UnreadableRunError, type Wakeup } from "@watchtower/contract";
+import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 import { createOpsTools, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, type OpsToolset } from "../src/ops-tools.ts";
 import { createOps } from "../src/ops.ts";
@@ -349,6 +350,24 @@ describe("the supervisor", () => {
       ["ops1", SUPERVISOR_NO_HEARTBEAT],
       ["ops1", SUPERVISOR_NO_HEARTBEAT],
     ]);
+  });
+
+  it("fails a claimed run that it cannot read, and claims again at the next tick", async () => {
+    const s = await setup([]);
+    const parseError = new z.ZodError([{ code: "custom", path: ["opsAction"], message: "Invalid input", input: "reboot" }]);
+    s.fake.runs.claim.mockRejectedValueOnce(new UnreadableRunError("ops9", { id: "ops9", opsAction: "reboot" }, parseError));
+    await s.supervisor.tick();
+    expect(s.fake.runs.failUnreadable).toHaveBeenCalledWith("ops9", expect.stringContaining("The claimed run ops9 does not parse"));
+    await s.supervisor.tick();
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+  });
+
+  it("claims when the read of the running runs fails", async () => {
+    const s = await setup([]);
+    s.fake.runs.list.mockRejectedValue(new Error("runs do not parse"));
+    await s.supervisor.tick();
+    expect(s.fake.runs.claim).toHaveBeenCalledWith({ kind: "ops" });
+    expect(s.log).toHaveBeenCalledWith(expect.stringContaining("runs do not parse"));
   });
 
   it("resumes an interrupted ops run from its runner-restarted wakeup, and op_execute does not run again", async () => {
