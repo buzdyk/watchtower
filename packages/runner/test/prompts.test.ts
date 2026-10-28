@@ -69,9 +69,11 @@ describe("decisions in the prompts", () => {
 describe("record_ask in the prompts", () => {
   const appends = [
     systemAppend(false, true),
+    systemAppend(false, false),
     systemAppend(true, true),
     systemAppend(true, false),
     systemAppend(true, false, undefined, true),
+    systemAppend(true, true, undefined, true, "WT-1"),
     systemAppend(true, true, { pr: 12 }),
     systemAppend(true, true, { pr: 12, merge: true }),
   ];
@@ -87,6 +89,12 @@ describe("record_ask in the prompts", () => {
   it("tells each run to call ask_question, not record_ask, when the run cannot go on without the user", () => {
     for (const append of appends) {
       expect(append).toMatch(/^When the run cannot go on without a decision or an action of the user, call ask_question, not record_ask\.$/m);
+    }
+  });
+
+  it("tells each run to write the action in the reply when record_ask fails", () => {
+    for (const append of appends) {
+      expect(append).toMatch(/^If record_ask fails, write the action and its steps in your reply\.$/m);
     }
   });
 
