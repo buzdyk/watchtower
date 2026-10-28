@@ -8,8 +8,6 @@ import { pgliteDb } from "./pglite.ts";
 
 export const TOKEN = "test-token";
 
-export { pgliteDb };
-
 // One migrated database for each test file. Each setup() gets a clone of it: a fresh database, faster than
 // a new one with the migrations.
 let template: Promise<PGlite> | undefined;
