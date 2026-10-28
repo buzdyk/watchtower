@@ -43,12 +43,16 @@ check "the devcontainer.json parses" '[ $? -eq 0 ]'
 check "the daemon gets the 10.200.0.0/16 pool in /24 subnets" '[ "$pool" = "base=10.200.0.0/16,size=24" ]'
 
 # The parse must read valid JSONC that has more than whole-line comments. Each case changes a
-# temp copy of devcontainer.json with one sed expression.
+# temp copy of devcontainer.json with one sed expression. A copy that the expression does not
+# change gives no pool: the case cannot pass without its JSONC.
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 pool_of_copy() {
-  sed "$1" .devcontainer/devcontainer.json > "$tmp" && pool_of "$tmp"
+  sed "$1" .devcontainer/devcontainer.json > "$tmp" &&
+    ! cmp -s "$tmp" .devcontainer/devcontainer.json && pool_of "$tmp"
 }
+nomatch=$(pool_of_copy 's|no such text|x|')
+check "a case whose sed expression changes nothing gives no pool" '[ -z "$nomatch" ]'
 trailing=$(pool_of_copy 's|"v2",|"v2", // x|')
 block=$(pool_of_copy 's|"v2",|/* x */ "v2", /* y\n z */|')
 comma=$(pool_of_copy 's|size=24"|size=24",|; s|"redhat.vscode-yaml"|&,|')
