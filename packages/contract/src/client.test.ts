@@ -15,6 +15,7 @@ const run = {
   prUrl: null,
   baseSha: null,
   stack: null,
+  heldBy: [],
   error: null,
   sdkSessionId: null,
   lastHeartbeatAt: null,

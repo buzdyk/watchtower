@@ -934,6 +934,12 @@ button.link-button:disabled {
   color: var(--muted);
 }
 
+.run-held {
+  margin: var(--space-2) 0 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
 .run-links {
   display: flex;
   flex-wrap: wrap;

@@ -250,6 +250,33 @@ describe("runs", () => {
     expect(claimed?.claimedAt).toBe(claimed?.updatedAt);
   });
 
+  // WT-120: the runner holds a dev run with two or more open blockers that have a branch.
+  it("skips a held run in the claim until the runner clears heldBy", async () => {
+    const { client } = await setup();
+    const held = await startRun(client, "WT-1");
+    const next = await startRun(client, "WT-2");
+    expect(held.heldBy).toEqual([]);
+    expect((await client.runs.update(held.id, { heldBy: ["WT-7", "WT-8"] })).heldBy).toEqual(["WT-7", "WT-8"]);
+
+    expect(await client.runs.claim()).toMatchObject({ id: next.id, status: "running" });
+    expect(await client.runs.claim()).toBeNull();
+
+    await client.runs.update(held.id, { heldBy: [] });
+    expect(await client.runs.claim()).toMatchObject({ id: held.id, status: "running", heldBy: [] });
+  });
+
+  it("puts a claimed run back in the queue with heldBy and no claim time, and clears heldBy on another status", async () => {
+    const { client } = await setup();
+    const run = await startRun(client, "WT-1");
+    await client.runs.claim();
+
+    const back = await client.runs.update(run.id, { status: "queued", heldBy: ["WT-7", "WT-8"] });
+    expect(back).toMatchObject({ status: "queued", heldBy: ["WT-7", "WT-8"], claimedAt: null });
+    expect(await client.runs.claim()).toBeNull();
+
+    expect(await client.runs.update(run.id, { status: "failed", error: "Stopped." })).toMatchObject({ heldBy: [] });
+  });
+
   it("gives two claims at the same time different runs", async () => {
     const { client } = await setup();
     const a = await startRun(client, "WT-1");

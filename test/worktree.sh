@@ -52,6 +52,7 @@ check "a new branch: exit 0 and the worktree exists" '[ $rc -eq 0 ] && [ -d "$wt
 check "a new branch is on BRANCH=NAME" '[ "$(git -C "$wt" branch --show-current)" = feat ]'
 check "a new branch starts at origin/main, not HEAD" '[ "$(git -C "$wt" rev-parse HEAD)" = "$(git -C "$repo" rev-parse origin/main)" ]'
 check "a new branch does not track origin/main" '! git -C "$wt" rev-parse --abbrev-ref "@{upstream}" >/dev/null 2>&1'
+check "a new branch records its base" '[ "$(git -C "$wt" config --get branch.feat.watchtowerBase)" = origin/main ]'
 
 # .env copied, with its own project name and ports.
 check ".env is copied (the token is there)" '[ "$(env_of "$wt" WATCHTOWER_TOKEN)" = secret ]'
@@ -82,6 +83,7 @@ tip=$(git -C "$repo" rev-parse topic)
 out=$(cd "$repo" && NAME=topic-wt BRANCH=topic make --no-print-directory worktree 2>&1); rc=$?
 check "a local branch (env form, as the runner calls it): its commits are there" \
   '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/topic-wt" rev-parse HEAD)" = "$tip" ]'
+check "a local branch gets no recorded base" '! git -C "$repo" config --get branch.topic.watchtowerBase'
 
 # A local branch behind origin/<branch>: the script fast-forwards it.
 git -C "$repo" branch behind main
@@ -290,6 +292,7 @@ git -C "$repo" fetch -q origin "pr-branch:refs/pr/7"
 out=$(mw NAME=review-7 BRANCH=review-7 BASE=refs/pr/7 2>&1); rc=$?
 check "BASE=refs/pr/<n> gives a new branch at that ref" \
   '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/review-7" rev-parse HEAD)" = "$tip" ]'
+check "BASE=refs/pr/<n> is the recorded base" '[ "$(git -C "$repo" config --get branch.review-7.watchtowerBase)" = refs/pr/7 ]'
 
 # No .env in the main checkout: the worktree gets a new one.
 rm "$repo/.env" "$repo/.devcontainer/.env"

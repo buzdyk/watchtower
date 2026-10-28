@@ -52,6 +52,7 @@ import {
   withUserMessage,
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./session-env.ts";
+import { createOrder } from "./order.ts";
 import { createSync } from "./sync.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
@@ -290,6 +291,10 @@ export function createRunner({
   const filing = new Map<string, Promise<void>>();
   // Wakeup ID to the time of the first failed try to file its extraction.
   const fileFailures = new Map<string, number>();
+  // The base or the hold of each dev run, from its blockers (WT-120).
+  const order = createOrder({ client, github, root: worktrees.root });
+  // The last line of the hold check of each queued dev run. The same line logs once.
+  const holdLines = new Map<string, string>();
   // IDs of the answer and chat-reply wakeups whose run cannot run now: the run is running, or another run
   // is active. The runner logged them.
   const blocked = new Set<string>();
@@ -455,8 +460,18 @@ export function createRunner({
         await startRun(r, { kind, prompt, cwd: worktrees.root, branch: null, worktree: null, epic }, stopBeats);
         return;
       }
+      const { base, heldBy } = await order.of(r);
+      if (heldBy.length) {
+        // The blockers changed after the check of the queue. The run waits in the queue again, and the claim
+        // skips it until a check of the queue frees it.
+        await client.runs.update(r.id, { status: "queued", heldBy });
+        holdLine(r.id, `waits for ${heldBy.join(", ")}`);
+        return;
+      }
       const prompt = withUserMessage(issuePrompt(kind, issue), r.prompt);
-      const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
+      // A run with one open blocker that has a branch is stacked on that branch. Its PR goes into that branch.
+      const from = base ? { base: `origin/${base}` } : {};
+      const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch, ...from });
       if (issue.status !== "In Progress") await linear.setStatus(issue.key, "In Progress");
       await startRun(r, { kind, prompt, cwd, branch: issue.branch, worktree: cwd }, stopBeats);
     } catch (err) {
@@ -470,6 +485,7 @@ export function createRunner({
     await reportClaim();
     if (await diskHeld()) return;
     if (claimStop && now() < claimStop.retryAt) return;
+    if (working.size < maxRuns) await holdQueued();
     while (working.size < maxRuns) {
       let r: Run | null;
       try {
@@ -511,6 +527,37 @@ export function createRunner({
         });
       working.set(key, task);
     }
+  }
+
+  // Holds each queued dev run with two or more open blockers that have a branch, and frees each held run that
+  // has fewer (WT-120). The claim skips a held run, so the claim after this check gets a free run. A check that
+  // fails leaves the run as it is, and the next poll checks it again.
+  async function holdQueued(): Promise<void> {
+    let queued: Run[];
+    try {
+      queued = await client.runs.list({ status: "queued" });
+    } catch (err) {
+      log(`hold check: the runner cannot list the queued runs: ${err}`);
+      return;
+    }
+    const dev = queued.filter((r) => r.kind === "implementation" && !r.worktree);
+    for (const id of holdLines.keys()) if (!dev.some((r) => r.id === id)) holdLines.delete(id);
+    for (const r of dev) {
+      try {
+        const { heldBy } = await order.of(r);
+        if (heldBy.join() === r.heldBy.join()) continue;
+        await client.runs.update(r.id, { heldBy });
+        holdLine(r.id, heldBy.length ? `waits for ${heldBy.join(", ")}` : "waits for no blocker");
+      } catch (err) {
+        holdLine(r.id, `the hold check failed: ${masked(message(err), env)}`);
+      }
+    }
+  }
+
+  function holdLine(runId: string, line: string): void {
+    if (holdLines.get(runId) === line) return;
+    holdLines.set(runId, line);
+    log(`run ${runId}: ${line}`);
   }
 
   // The API set the run running, and this runner cannot read it. The runner fails it by its ID, so that
@@ -577,15 +624,25 @@ export function createRunner({
     }
   }
 
-  // The issue tools need an implementation, a handoff or a merge run with a branch and a worktree.
-  function workFor(r: Run): Parameters<typeof toolset>[0]["work"] {
+  // The issue tools need an implementation, a handoff or a merge run with a branch and a worktree. The PR of
+  // a dev run goes into the base of its worktree: the branch of its blocker for a stacked run (WT-120), else
+  // prBase.
+  async function workFor(r: Run): Promise<Parameters<typeof toolset>[0]["work"]> {
     if (r.kind !== "implementation" && r.kind !== "handoff" && r.kind !== "merge") return undefined;
     if (!r.branch || !r.worktree) return undefined;
+    const branch = r.branch;
+    const base =
+      r.kind === "implementation"
+        ? await worktrees.baseOf(branch).catch((err) => {
+            log(`run ${r.id}: the runner cannot read the base of ${branch}, the PR goes into ${prBase}: ${err}`);
+            return null;
+          })
+        : null;
     return {
-      run: { id: r.id, watchId: r.watchId, branch: r.branch, worktree: r.worktree },
+      run: { id: r.id, watchId: r.watchId, branch, worktree: r.worktree },
       linear,
       github,
-      base: prBase,
+      base: base ?? prBase,
     };
   }
 
@@ -925,7 +982,7 @@ export function createRunner({
       issue: r.issue,
       readsLinear: withLinear || chatRun,
       linear,
-      work: workFor(r),
+      work: await workFor(r),
       ...(handoff ? { handoff: { prUrl: handoff.prUrl, secrets: secretValues(env), merge: handoff.merge } } : {}),
       mask: (text) => masked(text, env),
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.

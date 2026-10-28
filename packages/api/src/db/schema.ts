@@ -260,6 +260,8 @@ export const runs = pgTable(
     createdAt: timestamptz("created_at").notNull(),
     updatedAt: timestamptz("updated_at").notNull(),
     claimedAt: timestamptz("claimed_at"),
+    // The open blockers that hold a queued dev run (WT-120). Empty when the run is not held.
+    heldBy: jsonb("held_by").$type<string[]>().notNull().default([]),
   },
   (t) => [
     index("runs_status_idx").on(t.status),

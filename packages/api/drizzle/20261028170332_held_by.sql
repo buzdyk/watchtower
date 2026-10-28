@@ -1,0 +1,1 @@
+ALTER TABLE "runs" ADD COLUMN "held_by" jsonb DEFAULT '[]'::jsonb NOT NULL;

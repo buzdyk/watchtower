@@ -479,6 +479,8 @@ export const Run = z.object({
   claimedAt: Timestamp.nullable(),
   // The last stack report of the run. Null: no report yet.
   stack: RunStack.nullable(),
+  // The open blockers that hold a queued dev run. Empty when the run is not held. The claim skips a held run.
+  heldBy: z.array(IssueKey),
 });
 
 export const CreateRun = z
@@ -588,6 +590,9 @@ export const UpdateRun = z
     baseSha: Sha.nullable(),
     error: z.string().nullable(),
     sdkSessionId: z.string().nullable(),
+    // The runner sets it on a held run and clears it when the run is not held. A change to a status other
+    // than queued clears it.
+    heldBy: z.array(IssueKey),
   })
   .partial();
 
