@@ -433,6 +433,18 @@ describe("scope and dev", () => {
     expect((await startedOn(client)).watches).toEqual([expect.objectContaining({ id: blocker.watch.id })]);
   });
 
+  // The run of the other watch ended, but the watch is not done: a second watch on the issue cannot start.
+  it("links the issue and starts no watch when the issue has a watch that is not done", async () => {
+    const { client, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    await client.extractions.file(e.id, { then: "scope" });
+    const other = await client.watches.create({ issue: "WT-200" });
+    await client.runs.update(other.run.id, { status: "done" });
+    expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", issue: "WT-200", startedWatchId: null });
+    const open = (await client.watches.list({ issue: "WT-200" })).filter((w) => !w.doneAt);
+    expect(open).toEqual([expect.objectContaining({ id: other.watch.id })]);
+  });
+
   it("returns 409 for File, Scope and Dev when the watch is done", async () => {
     const { call, client, db, run } = await running();
     const e = await client.extractions.record({ runId: run.id, ...extraction });

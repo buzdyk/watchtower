@@ -11,7 +11,7 @@ import {
   type FileThen,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { extractions, fields, type Row, runs, sightings, wakeups } from "../db/schema.ts";
+import { extractions, fields, type Row, runs, sightings, wakeups, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody } from "../http.ts";
 import { addUserMessage, latestRun } from "./messages.ts";
 import { active, requireRun } from "./runs.ts";
@@ -43,13 +43,16 @@ async function pendingThen(store: Reader, id: string): Promise<FileThen | null> 
   return row?.then ?? null;
 }
 
-// True when the issue has a queued, running, waiting or interrupted run. A second active run of the issue
-// cannot start.
-async function hasActiveRun(store: Reader, issue: string): Promise<boolean> {
-  const row = await first(
+// True when a new watch can start on the issue: the issue has no queued, running, waiting or interrupted
+// run, and no watch that is not done. Else startWatch throws 409.
+async function canStartWatch(store: Reader, issue: string): Promise<boolean> {
+  const run = await first(
     store.select({ id: runs.id }).from(runs).where(and(eq(runs.issue, issue), inArray(runs.status, active))).limit(1),
   );
-  return row !== undefined;
+  const watch = await first(
+    store.select({ id: watches.id }).from(watches).where(and(eq(watches.issue, issue), isNull(watches.doneAt))).limit(1),
+  );
+  return run === undefined && watch === undefined;
 }
 
 // filing: the user filed the extraction and the runner has not linked the Linear issue yet.
@@ -242,9 +245,9 @@ export function extractionRoutes(db: Api) {
         const then = await pendingThen(tx, extraction.id);
         await dismissFiled(tx, extraction, issue);
         // The Linear issue exists, so the link stores it also when the watch cannot start: the extraction is
-        // then filed with no watch, and the user starts one on the issue.
+        // then filed with no watch. The user works in the open watch of the issue, or starts one.
         const started =
-          then && !(await hasActiveRun(tx, issue))
+          then && (await canStartWatch(tx, issue))
             ? await startWatch(tx, { issue, kind: then === "scope" ? "scoping" : "implementation", prompt: "" })
             : null;
         const [row] = await tx
