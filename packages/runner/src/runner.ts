@@ -203,8 +203,8 @@ export function createRunner({
   const filing = new Map<string, Promise<void>>();
   // Wakeup ID to the time of the first failed try to file its extraction.
   const fileFailures = new Map<string, number>();
-  // IDs of the answer and chat-reply wakeups whose run cannot run now: another run is active. The runner
-  // logged them.
+  // IDs of the answer and chat-reply wakeups whose run cannot run now: the run is running, or another run
+  // is active. The runner logged them.
   const blocked = new Set<string>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();
@@ -587,12 +587,10 @@ export function createRunner({
         blocked.delete(wakeup.id);
         return "done";
       }
-      // The run is running, or another run is active. The wakeup of an answer or a chat message stays
-      // pending: a later poll resumes the run when it stops running or the other run ends. A run that is
-      // running with no turn, since its runner stopped before the ack, gets no heartbeat: the heartbeat
-      // check interrupts it, and its runner-restarted wakeup goes first. The error of the 409 gives the
-      // case: the watch can change between the update and the read. One log line for each wakeup, not one
-      // for each poll.
+      // The run is running, or another run is active. The wakeup stays pending, and a later poll resumes the
+      // run. A running run with no turn gets no heartbeat: the heartbeat check interrupts it, and its
+      // runner-restarted wakeup goes first. The error of the 409 gives the case, as the watch can change
+      // after the update. One log line for each wakeup, not one for each poll.
       if (!blocked.has(wakeup.id)) {
         blocked.add(wakeup.id);
         const until = err.message === RUN_IS_RUNNING ? "it stops running" : "the other run ends";

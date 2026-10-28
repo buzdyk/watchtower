@@ -376,7 +376,7 @@ describe("runs", () => {
 
     // A waiting run keeps the heartbeat of its last turn. Without a new heartbeat, the heartbeat check of
     // another runner interrupts the run before the turn sends its first heartbeat.
-    it("the change to running sets the heartbeat", async () => {
+    it("sets the heartbeat", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(new Date("2026-10-20T09:00:00.000Z"));
       const { client } = await setup();
