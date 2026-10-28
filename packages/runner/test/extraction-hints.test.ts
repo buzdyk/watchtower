@@ -284,6 +284,22 @@ describe("extraction hints", () => {
     expect(logs).toEqual(["branch files /wt/wt-440: fatal: bad revision", "branch files /wt/wt-440: fatal: bad revision"]);
   });
 
+  it("logs the git failure of a worktree again after the worktree stops existing", async () => {
+    const exec = vi.fn(async () => {
+      throw Object.assign(new Error("git"), { stderr: "fatal: bad revision" });
+    });
+    let present = true;
+    const logs: string[] = [];
+    const branchFiles = createBranchFiles({ base: "origin/main", exec, exists: () => present, log: (m) => logs.push(m) });
+
+    await expect(branchFiles("/wt/wt-440")).rejects.toThrow("fatal: bad revision");
+    present = false;
+    await expect(branchFiles("/wt/wt-440")).resolves.toEqual([]);
+    present = true;
+    await expect(branchFiles("/wt/wt-440")).rejects.toThrow("fatal: bad revision");
+    expect(logs).toEqual(["branch files /wt/wt-440: fatal: bad revision", "branch files /wt/wt-440: fatal: bad revision"]);
+  });
+
   it("sends no part of a key block that the cut to 8,000 characters would split", async () => {
     const { fake, client } = fakeClient();
     const key = "-----BEGIN PRIVATE KEY-----\n" + ("A".repeat(64) + "\n").repeat(20) + "-----END PRIVATE KEY-----\n";
