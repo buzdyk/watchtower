@@ -49,26 +49,64 @@ export function toolSummary(tool: string, input: unknown, mask: Mask): string {
 
 // The first line of a command, before a heredoc. The lines after it can hold the contents of a file.
 function firstLine(command: string): string {
-  const end = command.search(/\n|<</);
-  return (end === -1 ? command : command.slice(0, end)).trimEnd();
+  const text = command.trimStart();
+  const end = heredocOrNewline(text);
+  return (end === -1 ? text : text.slice(0, end)).trimEnd();
 }
 
-// The URL without its credentials, its query and its fragment. They can hold a token.
+const HEREDOC = /^<<-?\s*['"]?\w+/;
+
+// The index of the first newline, or of the first heredoc marker outside single quotes, double quotes and
+// $((…)), whichever comes first. A <<< is not a heredoc marker. A backslash outside single quotes escapes
+// the next character. The scan knows only these parts of the shell syntax.
+function heredocOrNewline(text: string): number {
+  let quote: "'" | '"' | null = null;
+  let arith = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === "\n") return i;
+    if (quote === "'") {
+      if (c === "'") quote = null;
+    } else if (c === "\\") {
+      i++;
+      if (text[i] === "\n") return i;
+    } else if (quote === '"') {
+      if (c === '"') quote = null;
+    } else if (arith > 0) {
+      if (c === "(") arith++;
+      else if (c === ")") arith--;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+    } else if (text.startsWith("$((", i)) {
+      arith = 2;
+      i += 2;
+    } else if (text.startsWith("<<<", i)) {
+      i += 2;
+    } else if (HEREDOC.test(text.slice(i))) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+// The URL without its credentials, its query and its fragment. They can hold a token. A data: URL shows
+// only its scheme: the rest is its payload.
 function bareUrl(url: string): string {
+  if (/^data:/i.test(url)) return "data:";
   try {
     const u = new URL(url);
     if (u.host) return `${u.protocol}//${u.host}${u.pathname}`;
   } catch {
     // The text below cuts a URL that does not parse.
   }
-  // A URL that does not parse, or has no host: cut it at the query or the fragment, and drop the credentials.
-  const cut = url.split(/[?#]/, 1)[0]!;
-  const scheme = cut.match(/^([A-Za-z][A-Za-z0-9+.-]*:)?\/\//)?.[0] ?? "";
-  const rest = cut.slice(scheme.length);
+  // A URL that does not parse, or has no host: drop the credentials up to the last @ before the first /,
+  // then cut at the query or the fragment. A ? or a # can be in a password, so the cut comes after.
+  const scheme = url.match(/^([A-Za-z][A-Za-z0-9+.-]*:)?\/\//)?.[0] ?? "";
+  const rest = url.slice(scheme.length);
   const slash = rest.indexOf("/");
   const authority = slash === -1 ? rest : rest.slice(0, slash);
-  const path = slash === -1 ? "" : rest.slice(slash);
-  return `${scheme}${authority.slice(authority.lastIndexOf("@") + 1)}${path}`;
+  const tail = `${authority.slice(authority.lastIndexOf("@") + 1)}${slash === -1 ? "" : rest.slice(slash)}`;
+  return `${scheme}${tail.split(/[?#]/, 1)[0]!}`;
 }
 
 // The SHA-256 of the masked JSON of the value. The store keeps the hash, not the text.
