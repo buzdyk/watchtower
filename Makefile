@@ -15,7 +15,8 @@ PROJECT := $(call env,COMPOSE_PROJECT_NAME)
 DOCKER ?= docker
 # The prune of make up keeps a network younger than this, in seconds.
 NET_GRACE ?= 300
-# make prune keeps stopped containers and build cache younger than this. A Docker "until" duration.
+# make prune keeps containers that stopped less than this ago, and build cache younger than this.
+# A whole number of h, m or s.
 PRUNE_AGE ?= 72h
 COMPOSE := BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(DOCKER) compose $(if $(PROJECT),-p $(PROJECT))
 SERVICES := watchtower-db watchtower-api watchtower-web watchtower-browser
@@ -137,25 +138,29 @@ status:
 worktree:
 	scripts/worktree
 
-## Free the space of the docker-in-docker: remove the stopped containers created more than
-## PRUNE_AGE ago (default 72h), the build cache older than PRUNE_AGE, and the anonymous volumes that
-## no container uses. [PRUNE_AGE=<until>]
+## Free the space of the docker-in-docker: remove the containers that stopped more than PRUNE_AGE
+## ago (default 72h), the build cache older than PRUNE_AGE, and the anonymous volumes that no
+## container uses. [PRUNE_AGE=<N>h|<N>m|<N>s]
 ## A person runs it. No running container, named volume, image, network or bind mount is touched.
-## Docker compares PRUNE_AGE with the time that a container was created, not the time that it
-## stopped: a container that stopped a short time ago is removed if it was created before PRUNE_AGE.
-## Each step prints the space that Docker freed. A failed step warns and
-## the next step runs; make prune then exits non-zero. With WATCHTOWER_RUN, it fails and no step
-## runs: an agent must not remove the data of other stacks.
+## A container that never started is removed when it was created more than PRUNE_AGE ago.
+## The container step prints the name of each container that it removes and their number. The other
+## steps print the space that Docker freed. A failed step warns and the next step runs; make prune
+## then exits non-zero. With WATCHTOWER_RUN, it fails and no step runs: an agent must not remove the
+## data of other stacks.
 prune:
 	@if [ -n "$(WATCHTOWER_RUN)" ]; then \
 		echo "prune: not run, WATCHTOWER_RUN is set: a run of the runner never removes the data of other stacks." >&2; \
 		exit 1; \
 	fi; \
+	age="$(PRUNE_AGE)"; n=$${age%[hms]}; \
+	case "$$n" in ''|*[!0-9]*) n= ;; esac; \
+	if [ -z "$$n" ] || [ "$$n" = "$$age" ]; then \
+		echo "prune: PRUNE_AGE must be a whole number of h, m or s" >&2; exit 1; \
+	fi; \
+	case "$$age" in *h) max=$$(expr "$$n" \* 3600) ;; *m) max=$$(expr "$$n" \* 60) ;; *) max=$$(expr "$$n" + 0) ;; esac; \
 	if ! $(DOCKER) info >/dev/null 2>&1; then echo "prune: docker is not reachable" >&2; exit 1; fi; \
 	failed=; \
-	echo "prune: stopped containers created more than $(PRUNE_AGE) ago"; \
-	$(DOCKER) container prune -f --filter "until=$(PRUNE_AGE)" || \
-		{ echo "prune: warning, the container prune failed" >&2; failed=1; }; \
+	$(prune_containers); \
 	echo "prune: anonymous volumes that no container uses"; \
 	$(DOCKER) volume prune -f || { echo "prune: warning, the volume prune failed" >&2; failed=1; }; \
 	echo "prune: build cache older than $(PRUNE_AGE)"; \
@@ -194,6 +199,40 @@ env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -
 	setsid sh -c 'echo $$$$ > $(PID); exec nohup $(RUNNER)' </dev/null >>$(LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(PID) ] && break; sleep 0.1; done; \
 echo "runner: $$(cat $(PID)), log in $(LOG)"
+endef
+
+# The container step of make prune. Docker compares the until filter of container prune with the
+# creation time, so the step selects the containers itself: a stopped container whose FinishedAt is
+# more than max seconds ago, or a container that never started whose Created is. A running container
+# stays: ps does not list it, the step skips it if it started after the ps, and rm without -f does
+# not remove it. A time that date cannot read keeps the container. A failed ps, inspect or rm warns
+# and sets failed.
+define prune_containers
+echo "prune: containers that stopped more than $(PRUNE_AGE) ago"; \
+if ! ids=$$($(DOCKER) ps -aq --filter status=exited --filter status=created --filter status=dead) || \
+	! rows=$$([ -z "$$ids" ] || $(DOCKER) inspect -f '{{.Id}} {{.State.Status}} {{.Created}} {{.State.FinishedAt}} {{.Name}}' $$ids); then \
+	echo "prune: warning, the container prune failed" >&2; failed=1; \
+else \
+	now=$$(date +%s); \
+	old=$$(printf '%s\n' "$$rows" | while read -r id status created finished name; do \
+		case "$$status" in created) at=$$created ;; exited|dead) at=$$finished ;; *) continue ;; esac; \
+		if [ -z "$$at" ] || ! t=$$(date -d "$$at" +%s 2>/dev/null); then \
+			echo "prune: kept $$id, the age check failed" >&2; continue; \
+		fi; \
+		[ $$((now - t)) -gt $$max ] && echo "$$id $${name#/}"; \
+	done); \
+	removed=; \
+	if [ -n "$$old" ]; then \
+		removed=$$($(DOCKER) rm $$(printf '%s\n' "$$old" | cut -d' ' -f1)) || \
+			{ echo "prune: warning, the container prune failed" >&2; failed=1; }; \
+	fi; \
+	count=0; \
+	for id in $$removed; do \
+		echo "prune: removed $$(printf '%s\n' "$$old" | awk -v id="$$id" '$$1 == id { print $$2 }')"; \
+		count=$$((count + 1)); \
+	done; \
+	echo "prune: removed $$count containers"; \
+fi
 endef
 
 # Remove each network whose name starts with watchtower, that no container uses, running or
