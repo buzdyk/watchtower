@@ -42,7 +42,7 @@ export function IssuePage({ issue }: { issue: string }) {
     ]);
     // When an issue moves to a new key, its questions move, but a busy run stays on the old key. The
     // page gets such a run by its ID, for the link to its watch. Each question has a run, so a
-    // failure fails the load.
+    // failure of runs.get fails the load.
     const listed = new Set(runs.map((r) => r.id));
     const missing = [...new Set([...open, ...answered].map((q) => q.runId))].filter(
       (id) => !listed.has(id) && !known.current.watchOf.has(id),
