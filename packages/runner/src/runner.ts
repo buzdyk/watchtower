@@ -38,12 +38,14 @@ import {
   chatPrompt,
   chatReplyPrompt,
   handoffPrompt,
+  issueLinkNote,
   issuePrompt,
   mergePrompt,
   prNumber,
   resumePrompt,
   samePr,
   systemAppend,
+  withIssueLine,
   withUserMessage,
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./session-env.ts";
@@ -682,8 +684,27 @@ export function createRunner({
         // After the ack, so that a resume that runs again does not log the answer again.
         if (wakeup.reason === "question-answered") await logAnswer(wakeup.refId);
       };
+      // A chat run whose watch got its issue by a link: the first turn on the issue gets the key, and the
+      // note marks the line as given for the run. The note posts at the init of the turn, so a turn that
+      // fails before the agent starts gives the line again next turn. A failed read or post also gives the
+      // line again next turn.
+      let onInit: (() => Promise<void>) | undefined;
+      if (r.kind === "chat" && r.issue) {
+        const note = issueLinkNote(r.issue);
+        const given = await hasNote(r.id, r.watchId, [note]);
+        if (!given) prompt = withIssueLine(r.issue, prompt);
+        // An SDK stream can send more than one init message. The note posts at the first.
+        if (given === false) {
+          let posted = false;
+          onInit = async () => {
+            if (posted) return;
+            posted = true;
+            await postNote(r.id, note);
+          };
+        }
+      }
       const chat = wakeup.reason === "chat-reply";
-      return await run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, chat, failed, afterTurn, stopBeats);
+      return await run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, chat, failed, afterTurn, stopBeats, onInit);
     } finally {
       stopBeats();
     }
@@ -778,11 +799,12 @@ export function createRunner({
     failed?: { error: string | null },
     afterTurn?: () => Promise<void>,
     stopBeats?: () => void,
+    onInit?: () => Promise<void>,
   ): Promise<Outcome> {
     const stop = stopBeats ?? beat(r.id);
     let ended: Awaited<ReturnType<typeof turn>>;
     try {
-      ended = await turn(r, prompt, cwd, resumeId, onStart, keepWaiting, chat, failed, afterTurn, stop);
+      ended = await turn(r, prompt, cwd, resumeId, onStart, keepWaiting, chat, failed, afterTurn, stop, onInit);
     } finally {
       stop();
     }
@@ -819,6 +841,8 @@ export function createRunner({
     afterTurn?: () => Promise<void>,
     // Stops the beats of the run. The beats start before the turn, so a slow PR check does not stop them.
     stopBeats: () => void = () => {},
+    // Runs at the init message of the SDK, when the agent starts. It logs its errors.
+    onInit?: () => Promise<void>,
   ): Promise<{ outcome: Outcome; error: string | null; asked: boolean }> {
     const scoping = r.kind === "scoping";
     // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
@@ -987,6 +1011,7 @@ export function createRunner({
             const note = linearNote(linearStatus);
             if (note) await noteOnce(r.id, r.watchId, note, LINEAR_NOTES);
           }
+          await onInit?.();
         } else if (message.type === "assistant") {
           addSubagents(subagents, message, (text) => masked(text, env));
           const text = masked(assistantText(message), env);
@@ -1079,15 +1104,28 @@ export function createRunner({
 
   // Posts the note in the messages of the watch, once for each run: no message of the run is one of
   // `same`. The agent replies of the run have the same author, so only the exact text of a note
-  // matches. A failed read or post logs, and the turn goes on.
-  async function noteOnce(runId: string, watchId: string, text: string, same: readonly string[] = [text]): Promise<void> {
+  // matches. A failed read or post logs, and the turn goes on. True when the messages had the note
+  // before the call.
+  async function noteOnce(runId: string, watchId: string, text: string, same: readonly string[] = [text]): Promise<boolean> {
+    const had = await hasNote(runId, watchId, same);
+    if (had === false) await postNote(runId, text);
+    return had === true;
+  }
+
+  // True when an agent message of the run is one of `same`. Null when the read fails: the read logs.
+  async function hasNote(runId: string, watchId: string, same: readonly string[]): Promise<boolean | null> {
     try {
       const messages = await client.watches.messages(watchId);
-      if (messages.some((m) => m.runId === runId && m.author === "agent" && same.includes(m.text))) return;
-      await client.runs.addMessage(runId, { text });
+      return messages.some((m) => m.runId === runId && m.author === "agent" && same.includes(m.text));
     } catch (err) {
       log(`note ${runId}: ${err}`);
+      return null;
     }
+  }
+
+  // Posts the note in the messages of the watch. A failed post logs, and the turn goes on.
+  async function postNote(runId: string, text: string): Promise<void> {
+    await client.runs.addMessage(runId, { text }).catch((err) => log(`note ${runId}: ${err}`));
   }
 
   // The sentence of the chat after a failed chat turn of a scoping run with no open question. An answer
