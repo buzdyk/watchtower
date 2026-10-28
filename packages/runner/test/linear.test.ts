@@ -399,6 +399,7 @@ describe("blockers", () => {
             inverseRelations: {
               nodes: [
                 { type: "blocks", issue: { identifier: "NS-3", completedAt: "2026-10-05T00:00:00.000Z", canceledAt: null, trashed: null, state: { name: "Done" } } },
+                { type: "blocks", issue: { identifier: "WT-4", completedAt: null, canceledAt: "2026-10-04T00:00:00.000Z", trashed: null, state: { name: "Won't do" } } },
               ],
               pageInfo: { hasNextPage: false, endCursor: null },
             },
@@ -417,6 +418,8 @@ describe("blockers", () => {
     expect(await createLinear("lin_api_test").blockers("WT-7")).toEqual([
       { key: "WT-5", status: "In Review", closedAt: null },
       { key: "NS-3", status: "Done", closedAt: "2026-10-05T00:00:00.000Z" },
+      // A canceled issue has no completedAt. Its canceledAt closes it, also in a status with another name.
+      { key: "WT-4", status: "Won't do", closedAt: "2026-10-04T00:00:00.000Z" },
     ]);
     expect(requests.map((r) => r.variables)).toEqual([
       { key: "WT-7", after: null },
