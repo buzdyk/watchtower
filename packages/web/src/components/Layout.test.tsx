@@ -242,6 +242,23 @@ describe("layout", () => {
       expect(events).toHaveFocus();
     });
 
+    it("leaves the focus where it is when it goes after a change of its count while it had the focus", async () => {
+      let open = [sighting(), sighting({ id: "si2", issue: "WT-31" })];
+      renderApp(fakeClient({ sightings: async () => open }), "/inbox/questions");
+      const side = screen.getByRole("navigation", { name: "Main" });
+      const link = await within(side).findByRole("link", { name: /^Routing\s*2\s*open$/ });
+      act(() => link.focus());
+      open = [sighting()];
+      await act(async () => changes.change("sightings"));
+      await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ });
+      const events = within(side).getByRole("link", { name: "Events" });
+      act(() => events.focus());
+      open = [];
+      await act(async () => changes.change("sightings"));
+      await waitFor(() => expect(routing(side)).toBeNull());
+      expect(events).toHaveFocus();
+    });
+
     it("keeps the page when the user opens it with no open sightings", async () => {
       renderApp(fakeClient(), "/inbox/routing");
       expect(await screen.findByRole("heading", { level: 1, name: "Routing" })).toBeInTheDocument();

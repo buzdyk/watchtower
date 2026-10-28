@@ -19,8 +19,10 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const routingHadFocus = useRef(false);
   const questionsLink = useRef<HTMLAnchorElement>(null);
   // React lets go of the ref before it takes the link out of the page, so the focus is still on the link here.
+  // NavLink gives a new ref at each render, so React lets go of the ref and sets it again with the link still in
+  // the page: each set clears the mark, and only a link that goes keeps it.
   const holdRouting = useCallback((link: HTMLAnchorElement | null) => {
-    if (link === null && routingLink.current?.contains(document.activeElement)) routingHadFocus.current = true;
+    routingHadFocus.current = link === null && (routingLink.current?.contains(document.activeElement) ?? false);
     routingLink.current = link;
   }, []);
   // When Routing goes while it has the focus, the focus goes to Questions in this nav, not to the body of the page.
