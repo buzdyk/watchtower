@@ -98,7 +98,7 @@ describe("jevFromEnv", () => {
   });
 
   it("gives a Jev port with JEV_API_TOKEN", () => {
-    expect(jevFromEnv({ JEV_API_TOKEN: "secret" })).toEqual({ routing: expect.any(Function) });
+    expect(jevFromEnv({ JEV_API_TOKEN: "secret" })).toEqual({ routing: expect.any(Function), extraction: expect.any(Function) });
   });
 });
 
@@ -115,7 +115,7 @@ describe("jev-routing.json", () => {
 });
 
 describe("hints", () => {
-  const jevWith = (routingFn: JevPort["routing"]) => ({ routing: vi.fn(routingFn) });
+  const jevWith = (routingFn: JevPort["routing"]) => ({ routing: vi.fn(routingFn), extraction: vi.fn() });
 
   it("asks Jev about each pending sighting and stores the hint for the updatedAt of its issue", async () => {
     const { fake, client } = fakeClient();
@@ -162,7 +162,7 @@ describe("hints", () => {
     await hints.hint();
     // One call for each round, not one for each sighting.
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(logs).toEqual(["hints: JevError: Jev: HTTP 401. The sightings get no hint until Jev takes JEV_API_TOKEN."]);
+    expect(logs).toEqual(["hints: JevError: Jev: HTTP 401. The sightings and the extractions get no hint until Jev takes JEV_API_TOKEN."]);
     expect(fake.sightings.addHint).not.toHaveBeenCalled();
   });
 
@@ -285,7 +285,7 @@ describe("serve", () => {
   }
 
   it("gives the pending sightings a hint on a tick", async () => {
-    const jev = { routing: vi.fn(async () => ({ model: "jev-latest@1.14.0", pDev: 0.94 })) };
+    const jev = { routing: vi.fn(async () => ({ model: "jev-latest@1.14.0", pDev: 0.94 })), extraction: vi.fn() };
     const { fake, runner } = setup(jev);
     fake.sightings.pendingHints.mockResolvedValue([pending()]);
     await serveUntil(runner, () => fake.sightings.addHint.mock.calls.length > 0);
@@ -311,6 +311,7 @@ describe("serve", () => {
         await hang.promise;
         return { model: "jev-latest@1.14.0", pDev: 0.94 };
       }),
+      extraction: vi.fn(),
     };
     const { fake, runner, logs } = setup(jev);
     fake.sightings.pendingHints.mockResolvedValue([pending()]);
@@ -330,7 +331,7 @@ describe("serve", () => {
   });
 
   it("tries a failed sighting again on a later tick", async () => {
-    const jev = { routing: vi.fn(async () => ({ model: "jev-latest@1.14.0", pDev: 0.3 })) };
+    const jev = { routing: vi.fn(async () => ({ model: "jev-latest@1.14.0", pDev: 0.3 })), extraction: vi.fn() };
     jev.routing.mockRejectedValueOnce(new Error("Jev is down"));
     const { fake, runner } = setup(jev);
     fake.sightings.pendingHints.mockResolvedValue([pending()]);

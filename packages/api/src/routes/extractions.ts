@@ -1,17 +1,24 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt } from "drizzle-orm";
 import { Hono } from "hono";
 import {
+  CreateExtractionHint,
+  EXTRACTION_QUESTION,
   Extraction,
+  DIALOG_MESSAGES,
+  extractionDialog,
+  ExtractionHint,
+  extractionHintAnswer,
   FailExtraction,
   FileExtraction,
   FixedExtraction,
   LinkExtraction,
+  PendingExtractionHint,
   RecordExtraction,
   type FileThen,
 } from "@watchtower/contract";
 import { type Db, first, type Store } from "../db/index.ts";
-import { extractions, fields, type Row, runs, sightings, wakeups } from "../db/schema.ts";
+import { extractionHints, extractions, fields, issues, messages, type Row, runs, sightings, wakeups, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { addUserMessage, latestRun } from "./messages.ts";
 import { active, requireRun } from "./runs.ts";
@@ -21,6 +28,7 @@ import { requireNotDone, requireWatch, startWatch } from "./watches.ts";
 type ExtractionRow = Row<typeof extractions>;
 
 const ListQuery = Extraction.pick({ status: true }).partial();
+const PendingQuery = CreateExtractionHint.pick({ question: true });
 
 // The IDs of the extractions that have a file-extraction wakeup that waits for the runner.
 async function pendingFiles(store: Store, ids: string[]): Promise<Set<string>> {
@@ -54,14 +62,33 @@ async function hasActiveRun(store: Store, issue: string): Promise<boolean> {
   return row !== undefined;
 }
 
+const { id: _hintId, ...hintColumns } = fields(extractionHints);
+
+// The hints for EXTRACTION_QUESTION of the extractions, by extraction ID.
+async function currentHints(store: Store, ids: string[]): Promise<Map<string, ExtractionHint>> {
+  if (ids.length === 0) return new Map();
+  const rows = await store
+    .select(hintColumns)
+    .from(extractionHints)
+    .where(and(eq(extractionHints.question, EXTRACTION_QUESTION), inArray(extractionHints.extractionId, ids)));
+  return new Map(rows.map((r) => [r.extractionId, r]));
+}
+
 // filing: the user filed the extraction and the runner has not linked the Linear issue yet.
 // A linked extraction is filed, also before the runner acks its wakeup.
-function withFiling(rows: ExtractionRow[], pending: Set<string>): Extraction[] {
-  return rows.map(({ toolCallId: _t, ...row }) => ({ ...row, filing: row.status === "unfiled" && pending.has(row.id) }));
+async function toExtractions(store: Store, rows: ExtractionRow[]): Promise<Extraction[]> {
+  const ids = rows.map((r) => r.id);
+  const pending = await pendingFiles(store, ids);
+  const hints = await currentHints(store, ids);
+  return rows.map(({ toolCallId: _t, ...row }) => ({
+    ...row,
+    filing: row.status === "unfiled" && pending.has(row.id),
+    hint: hints.get(row.id) ?? null,
+  }));
 }
 
 async function toExtraction(store: Store, row: ExtractionRow): Promise<Extraction> {
-  return withFiling([row], await pendingFiles(store, [row.id]))[0]!;
+  return (await toExtractions(store, [row]))[0]!;
 }
 
 async function requireExtraction(store: Store, id: string): Promise<Extraction> {
@@ -109,7 +136,36 @@ export async function listExtractions(store: Store, watchId: string): Promise<Ex
     .from(extractions)
     .where(eq(extractions.watchId, watchId))
     .orderBy(asc(extractions.createdAt), asc(extractions.seq));
-  return withFiling(rows, await pendingFiles(store, rows.map((r) => r.id)));
+  return toExtractions(store, rows);
+}
+
+// The text that Jev reads for an extraction: the issue of the watch, the dialog before the extraction and
+// the worktree of the latest run.
+async function pendingHint(store: Store, row: Pick<ExtractionRow, "id" | "watchId" | "title" | "body" | "team" | "createdAt">) {
+  const issue = await first(
+    store
+      .select({ key: issues.key, title: issues.title, description: issues.description })
+      .from(watches)
+      .innerJoin(issues, eq(issues.key, watches.issue))
+      .where(eq(watches.id, row.watchId))
+      .limit(1),
+  );
+  // The newest DIALOG_MESSAGES messages are enough for extractionDialog. A subagent message is not in the dialog.
+  const before = await store
+    .select({ author: messages.author, text: messages.text })
+    .from(messages)
+    .where(and(eq(messages.watchId, row.watchId), isNull(messages.subagentId), lt(messages.createdAt, row.createdAt)))
+    .orderBy(desc(messages.createdAt), desc(messages.seq))
+    .limit(DIALOG_MESSAGES);
+  return {
+    extractionId: row.id,
+    issue: issue ?? null,
+    title: row.title,
+    body: row.body,
+    team: row.team,
+    dialog: extractionDialog(before.reverse()),
+    worktree: (await latestRun(store, row.watchId))?.worktree ?? null,
+  } satisfies PendingExtractionHint;
 }
 
 export function extractionRoutes(db: Db) {
@@ -122,7 +178,44 @@ export function extractionRoutes(db: Db) {
         .from(extractions)
         .where(status ? eq(extractions.status, status) : undefined)
         .orderBy(desc(extractions.createdAt), desc(extractions.seq));
-      return c.json(withFiling(rows, await pendingFiles(db, rows.map((r) => r.id))) satisfies Extraction[]);
+      return c.json((await toExtractions(db, rows)) satisfies Extraction[]);
+    })
+    // The unfiled extractions that are not filing, on watches that are not done, with no hint for the
+    // question. Oldest first.
+    .get("/hints/pending", async (c) => {
+      const { question } = validate(PendingQuery, c.req.query());
+      const rows = await db
+        .select(fields(extractions))
+        .from(extractions)
+        .innerJoin(watches, eq(watches.id, extractions.watchId))
+        .leftJoin(extractionHints, and(eq(extractionHints.extractionId, extractions.id), eq(extractionHints.question, question)))
+        .where(and(eq(extractions.status, "unfiled"), isNull(watches.doneAt), isNull(extractionHints.id)))
+        .orderBy(asc(extractions.createdAt), asc(extractions.seq));
+      const filing = await pendingFiles(db, rows.map((r) => r.id));
+      const out: PendingExtractionHint[] = [];
+      for (const row of rows) if (!filing.has(row.id)) out.push(await pendingHint(db, row));
+      return c.json(out);
+    })
+    // Only an unfiled extraction that is not filing gets a hint, one for each question. The answer follows
+    // from the probabilities.
+    .post("/:id/hints", async (c) => {
+      const input = await readBody(c, CreateExtractionHint);
+      const row = await db.transaction(async (tx) => {
+        const extraction = await requireExtraction(tx, c.req.param("id"));
+        requireUnfiled(extraction);
+        const found = await first(
+          tx
+            .select({ id: extractionHints.id })
+            .from(extractionHints)
+            .where(and(eq(extractionHints.extractionId, extraction.id), eq(extractionHints.question, input.question)))
+            .limit(1),
+        );
+        if (found) throw conflict("the extraction has a hint for this question");
+        const hint = { extractionId: extraction.id, ...input, answer: extractionHintAnswer(input.probabilities), createdAt: now() };
+        await tx.insert(extractionHints).values({ id: randomUUID(), ...hint });
+        return hint;
+      });
+      return c.json(row satisfies ExtractionHint, 201);
     })
     // The extraction goes on the watch of the run.
     .post("/", async (c) => {

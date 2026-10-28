@@ -21,6 +21,7 @@ import type {
   DiskSpace,
   DraftAction,
   EpicMember,
+  ExtractionAction,
   ExtractionStatus,
   FileThen,
   Finding,
@@ -481,6 +482,25 @@ export const sightingHints = pgTable(
     createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [uniqueIndex("sighting_hints_sighting_updated_at_unique").on(t.sightingId, t.forUpdatedAt)],
+);
+
+// The hints of Jev on unfiled extractions. One for each extraction and question. The hints stay after the
+// action of the user.
+export const extractionHints = pgTable(
+  "extraction_hints",
+  {
+    id: text("id").primaryKey(),
+    extractionId: text("extraction_id")
+      .notNull()
+      .references(() => extractions.id, { onDelete: "cascade" }),
+    // The decision and the variant, for example "extraction@v1".
+    question: text("question").notNull(),
+    model: text("model").notNull(),
+    probabilities: jsonb("probabilities").$type<Record<ExtractionAction, number>>().notNull(),
+    answer: text("answer").$type<ExtractionAction>(),
+    createdAt: timestamptz("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("extraction_hints_extraction_question_unique").on(t.extractionId, t.question)],
 );
 
 // The spec drafts of an epic during scoping (ADR 0008). One draft for each root issue.

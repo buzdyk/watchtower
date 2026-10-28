@@ -6,7 +6,8 @@
     "dev": "tsx watch src/cli.ts",
     "start": "tsx src/cli.ts",
     "typecheck": "tsc -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "eval:extraction": "tsx eval/extraction/run.ts"
   },
   "devDependencies": {
     "tsx": "^4.23.15"

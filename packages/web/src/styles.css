@@ -1245,6 +1245,12 @@ button.badge-blocked:hover {
   border: 1px solid var(--border);
 }
 
+.hint-percent {
+  margin-left: var(--space-1);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+
 .sighting-note {
   margin: var(--space-1) 0 0;
   color: var(--muted);

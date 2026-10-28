@@ -43,6 +43,13 @@
       "when": 1793162361140,
       "tag": "20261028043921_active_watch",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1793167533824,
+      "tag": "20261028060533_extraction_hints",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,6 @@
+import { ExtractionAction, type DialogMessage, type PendingExtractionHint } from "@watchtower/contract";
 import { z } from "zod";
+import extraction from "./jev-extraction.json" with { type: "json" };
 import routing from "./jev-routing.json" with { type: "json" };
 import { masked } from "./session-env.ts";
 
@@ -12,7 +14,17 @@ export type RoutingInput = { title: string; description: string };
 // model: the requested model and the version that answered, for example "jev-latest@1.14.0".
 export type RoutingAnswer = { model: string; pDev: number };
 
-export type JevPort = { routing(input: RoutingInput, signal?: AbortSignal): Promise<RoutingAnswer> };
+// The text of an extraction, and the paths of the files that the branch of the watch changes.
+export type ExtractionInput = Omit<PendingExtractionHint, "extractionId" | "worktree"> & { files: string[] };
+export type ExtractionAnswer = { model: string; probabilities: Record<ExtractionAction, number> };
+
+// The question of the extraction hints, for example "extraction@v1". It is EXTRACTION_QUESTION of the contract.
+export const EXTRACTION_HINT_QUESTION = `${extraction.decision}@${extraction.variant}`;
+
+export type JevPort = {
+  routing(input: RoutingInput, signal?: AbortSignal): Promise<RoutingAnswer>;
+  extraction(input: ExtractionInput, signal?: AbortSignal): Promise<ExtractionAnswer>;
+};
 
 // Why a Jev call failed:
 // - "auth": Jev refused the token (401 or 403). No call can get an answer.
@@ -45,6 +57,37 @@ const Response = z.object({
 
 // The same state as the cases of the spike.
 export const routingState = ({ title, description }: RoutingInput) => `Title: ${title}\n\nDescription:\n${description}`;
+
+// The parts of the extraction state, after the context.
+export const parentIssueText = (issue: ExtractionInput["issue"]) =>
+  issue ? `Parent issue ${issue.key}: ${issue.title}\n\nDescription:\n${issue.description}` : "No parent issue.";
+
+export const extractionText = ({ title, body, team }: Pick<ExtractionInput, "title" | "body" | "team">) =>
+  `Extraction: ${title}\n\nTeam: ${team}\n\nBody:\n${body}`;
+
+export const dialogText = (dialog: DialogMessage[]) =>
+  dialog.length === 0
+    ? "No dialog."
+    : `Dialog:\n\n${dialog.map((m) => `${m.author === "user" ? "User" : "Agent"}: ${m.text}`).join("\n\n")}`;
+
+// At most BRANCH_FILES paths. A longer list ends with the count of the rest.
+export const BRANCH_FILES = 100;
+export const branchFilesText = (files: string[]) =>
+  files.length === 0
+    ? "No branch files."
+    : [
+        "Branch files:",
+        ...files.slice(0, BRANCH_FILES),
+        ...(files.length > BRANCH_FILES ? [`… ${files.length - BRANCH_FILES} more …`] : []),
+      ].join("\n");
+
+export const extractionState = (input: ExtractionInput) => [
+  extraction.context,
+  parentIssueText(input.issue),
+  extractionText(input),
+  dialogText(input.dialog),
+  branchFilesText(input.files),
+];
 
 // Jev is hosted and can keep the text that it gets (ADR 0015). The filter takes out the secrets that it can find:
 // the values of the runner secrets, private key blocks, tokens of known formats, and the values of secret names.
@@ -102,13 +145,29 @@ export function createJev(token: string, { env, log = console.error, fetch: doFe
     return parseJson(await res.text());
   };
 
+  // The answer of Jev, with the model as "jev-latest@<version>".
+  const answer = async (kind: string, parts: string[], questions: unknown, signal?: AbortSignal) => {
+    const body = Response.safeParse(await request(kind, parts, questions, signal));
+    if (!body.success) throw new JevError(`Jev: the answer is not valid: ${z.prettifyError(body.error)}`, "rejected");
+    return { model: `${JEV_MODEL}@${body.data.model.replace(/^jev-/, "")}`, answers: body.data.answers };
+  };
+
   return {
     async routing(input, signal) {
-      const body = Response.safeParse(await request("routing", [routing.context, routingState(input)], routing.questions, signal));
-      if (!body.success) throw new JevError(`Jev: the answer is not valid: ${z.prettifyError(body.error)}`, "rejected");
-      const pDev = body.data.answers[routing.key]?.probabilities.dev;
+      const { model, answers } = await answer("routing", [routing.context, routingState(input)], routing.questions, signal);
+      const pDev = answers[routing.key]?.probabilities.dev;
       if (pDev === undefined) throw new JevError(`Jev: no probability for dev in the answer to ${routing.key}`, "rejected");
-      return { model: `${JEV_MODEL}@${body.data.model.replace(/^jev-/, "")}`, pDev };
+      return { model, pDev };
+    },
+    async extraction(input, signal) {
+      const { model, answers } = await answer("extraction", extractionState(input), extraction.questions, signal);
+      const got = answers[extraction.key]?.probabilities ?? {};
+      const missing = ExtractionAction.options.filter((a) => got[a] === undefined);
+      if (missing.length > 0) {
+        throw new JevError(`Jev: no probability for ${missing.join(", ")} in the answer to ${extraction.key}`, "rejected");
+      }
+      const probabilities = Object.fromEntries(ExtractionAction.options.map((a) => [a, got[a]!])) as Record<ExtractionAction, number>;
+      return { model, probabilities };
     },
   };
 }
@@ -121,6 +180,6 @@ const parseJson = (text: string): unknown => {
   }
 };
 
-// The Jev port when the env has JEV_API_TOKEN. Without the token, the sightings get no hint.
+// The Jev port when the env has JEV_API_TOKEN. Without the token, the sightings and the extractions get no hint.
 export const jevFromEnv = (env: NodeJS.ProcessEnv, log?: (message: string) => void): JevPort | undefined =>
   env.JEV_API_TOKEN ? createJev(env.JEV_API_TOKEN, { env, log }) : undefined;

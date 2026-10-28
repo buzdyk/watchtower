@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Team, type Extraction, type FileThen } from "@watchtower/contract";
+import { DEV_CUTOFF, Team, type Extraction, type ExtractionAction, type ExtractionHint, type FileThen } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
@@ -116,6 +116,24 @@ const FILE_ACTIONS: { action: FileAction; label: string }[] = [
   { action: "file", label: "File" },
 ];
 
+// For example "94%", as the sighting hint shows its probability: it rounds down to a whole percent, after a round
+// to six decimals that removes the float error. An action that is not the answer never shows the cutoff.
+export const percentText = (hint: ExtractionHint, action: ExtractionAction) => {
+  const shown = Math.floor(Math.round(hint.probabilities[action] * 1e6) / 1e4);
+  return `${action === hint.answer ? shown : Math.min(shown, Math.round(DEV_CUTOFF * 100) - 1)}%`;
+};
+
+// The probability that Jev gives the action, next to its label.
+function HintPercent({ hint, action }: { hint: ExtractionHint | null; action: ExtractionAction }) {
+  if (!hint) return null;
+  return (
+    <span className="hint-percent">
+      <span className="visually-hidden">, Jev hint </span>
+      {percentText(hint, action)}
+    </span>
+  );
+}
+
 function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardProps) {
   const client = useClient();
   const id = useId();
@@ -147,6 +165,11 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
   };
 
   const status = e.filing ? "filing" : e.status;
+  // The action that the Jev hint names is the primary one. Without an answer, File is. Fix here is an answer
+  // only when the card has it.
+  const answer = e.hint?.answer === "fix" && !fixable ? null : (e.hint?.answer ?? null);
+  const primary: ExtractionAction = answer ?? "file";
+  const kind = (action: ExtractionAction) => (action === primary ? "primary" : "secondary");
   const fileable = e.status === "unfiled" && !e.filing;
   // A poll can show that another tab filed or dropped the extraction. Then the form closes, the
   // status element announces the new state, and the heading gets the focus. While this tab sends,
@@ -200,24 +223,26 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
           {fileable && e.error && <p className="state-error">The runner could not file it: {e.error}</p>}
           {fileable && (
             <div className="actions">
-              <button type="button" className="secondary" disabled={sending} onClick={() => send(() => client.extractions.drop(e.id))}>
+              <button type="button" className={kind("drop")} disabled={sending} onClick={() => send(() => client.extractions.drop(e.id))}>
                 Drop
+                <HintPercent hint={e.hint} action="drop" />
               </button>
               {fixable && (
                 <button
                   type="button"
-                  className="secondary"
+                  className={kind("fix")}
                   disabled={sending}
                   onClick={() => send(() => client.extractions.fixHere(e.id))}
                 >
                   Fix here
+                  <HintPercent hint={e.hint} action="fix" />
                 </button>
               )}
               {FILE_ACTIONS.map(({ action, label }) => (
                 <button
                   key={action}
                   type="button"
-                  className={action === "file" ? "primary" : "secondary"}
+                  className={kind(action)}
                   disabled={sending}
                   onClick={() => setEditing(action)}
                   ref={(button) => {
@@ -228,6 +253,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
                   }}
                 >
                   {label}
+                  <HintPercent hint={e.hint} action={action} />
                 </button>
               ))}
             </div>
