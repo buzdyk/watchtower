@@ -61,7 +61,8 @@ export function runnerRoutes(db: Db) {
       // condition of the second sees the lease of the first.
       .put("/lease", async (c) => {
         const { runner, pid } = await readBody(c, TakeLease);
-        // The holder can release the lease between the upsert and the read of the holder. Then the take runs again.
+        // The holder can release the lease between the upsert and the read of the holder, or the lease can
+        // expire. Then the take runs again.
         for (;;) {
           const at = new Date();
           const set = { leaseRunner: runner, leasePid: pid, leaseExpiresAt: new Date(at.getTime() + LEASE_TTL_MS).toISOString() };
@@ -78,7 +79,7 @@ export function runnerRoutes(db: Db) {
           );
           if (taken) return c.json(lease(taken));
           const holder = await first(db.select(leaseColumns).from(runnerReport).limit(1));
-          if (holder?.leaseRunner) return c.json(lease(holder), 409);
+          if (holder?.leaseRunner && Date.parse(holder.leaseExpiresAt!) > Date.now()) return c.json(lease(holder), 409);
         }
       })
       // Removes the lease only when the caller holds it, so that a runner that lost the lease does not

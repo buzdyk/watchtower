@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LEASE_TTL_MS, type RunnerLease, type RunnerState } from "@watchtower/contract";
 import { runnerReport } from "../src/db/schema.ts";
 import { setup } from "./helpers.ts";
@@ -65,6 +65,11 @@ const A = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
 const B = { runner: "5d1f7c7e-8b0e-4f6e-b3a4-2d8f6a9c4b02", pid: 202 };
 
 describe("the runner lease", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
   it("gives the lease to the first runner, until the API clock plus LEASE_TTL", async () => {
     const { call } = await setup();
     const before = Date.now();
@@ -101,6 +106,22 @@ describe("the runner lease", () => {
     const taken = await client.runner.lease(B);
     expect(taken).toEqual({ held: true, lease: { ...B, expiresAt: expect.any(String) } });
     expect((await client.runner.lease(A)).held).toBe(false);
+  });
+
+  it("takes the lease again when it expires between the take and the read of the holder", async () => {
+    const { call, client, db } = await setup();
+    const { lease } = await client.runner.lease(A);
+    const expiresAt = Date.parse(lease.expiresAt);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(expiresAt - 1_000);
+    const select = db.select.bind(db);
+    // The lease of A expires after the take of B, and before the read of the holder.
+    vi.spyOn(db, "select").mockImplementationOnce(((...args: Parameters<typeof db.select>) => {
+      vi.setSystemTime(expiresAt + 1);
+      return select(...args);
+    }) as typeof db.select);
+    const res = await call("PUT", "/runner/lease", B);
+    expect(res).toEqual({ status: 200, body: { ...B, expiresAt: new Date(expiresAt + 1 + LEASE_TTL_MS).toISOString() } });
   });
 
   it("gives the lease to one of two runners that take it at the same time", async () => {
