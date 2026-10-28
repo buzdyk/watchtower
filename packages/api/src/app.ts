@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { bearerAuth } from "./auth.ts";
 import type { ChangeFeed } from "./changes.ts";
-import type { Db } from "./db/index.ts";
-import { activeRunConflict, HttpError } from "./http.ts";
+import { api, type Db } from "./db/index.ts";
+import { HttpError, uniqueConflict } from "./http.ts";
 import { checkoutRoutes } from "./routes/checkout.ts";
 import { diskRoutes } from "./routes/disk.ts";
 import { doneRoutes } from "./routes/done.ts";
@@ -26,8 +26,10 @@ import { watchRoutes } from "./routes/watches.ts";
 // changes: the feed of GET /events. eventPingMs: the interval of its ping comment.
 export type AppOptions = { db: Db; changes: ChangeFeed; token?: string; activityRetentionDays?: number; eventPingMs?: number };
 
-export function createApp({ db, changes, token, activityRetentionDays, eventPingMs }: AppOptions) {
+export function createApp({ db: store, changes, token, activityRetentionDays, eventPingMs }: AppOptions) {
   const app = new Hono();
+  // The routes write only through db.write.
+  const db = api(store);
 
   app.get("/health", (c) => c.json({ ok: true }));
   if (token) app.use("*", bearerAuth(token));
@@ -59,9 +61,8 @@ export function createApp({ db, changes, token, activityRetentionDays, eventPing
 
   app.notFound((c) => c.json({ error: "not found" }, 404));
   app.onError((err, c) => {
-    if (err instanceof HttpError) return c.json(err.body, err.status);
-    const active = activeRunConflict(err);
-    if (active) return c.json(active.body, active.status);
+    const http = err instanceof HttpError ? err : uniqueConflict(err);
+    if (http) return c.json(http.body, http.status);
     console.error(err);
     return c.json({ error: "internal error" }, 500);
   });

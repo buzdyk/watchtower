@@ -20,7 +20,7 @@ describe("the store", () => {
     expect((await client.watches.get(watch.id)).runs.filter((r) => r.status === "queued")).toHaveLength(1);
   });
 
-  // The api has one connection, so its transactions run one at a time (ADR 0014).
+  // The api opens one connection. The write lock, not the pool, runs the writes one at a time (ADR 0014).
   it("opens a pool of one connection, and ends it when the migrations fail", async () => {
     const Pool = vi.spyOn(pg, "Pool");
     const end = vi.spyOn(pg.Pool.prototype, "end");

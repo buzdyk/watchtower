@@ -16,7 +16,7 @@ import {
   type RunKind,
   type ScopingDraft,
 } from "@watchtower/contract";
-import { type Db, first, type Store } from "../db/index.ts";
+import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { draftDocs, drafts, fields, issues, questions, type Row, runs, wakeups } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { active, requireRun } from "./runs.ts";
@@ -32,12 +32,12 @@ function toDoc({ root: _r, turn: _t, ...row }: DocRow): DraftDoc {
   return row;
 }
 
-function docRows(store: Store, root: string): Promise<DocRow[]> {
+function docRows(store: Reader, root: string): Promise<DocRow[]> {
   return store.select(fields(draftDocs)).from(draftDocs).where(eq(draftDocs.root, root)).orderBy(asc(draftDocs.seq));
 }
 
 // True while a scoping-complete wakeup of the root waits for the runner.
-async function publishing(store: Store, root: string): Promise<boolean> {
+async function publishing(store: Reader, root: string): Promise<boolean> {
   const row = await first(
     store
       .select({ id: wakeups.id })
@@ -53,7 +53,7 @@ const RUN_NOUN: Partial<Record<RunKind, string>> = { implementation: "dev", hand
 // Why the draft cannot publish any more, or null. The work of the issue went on without the publish: the
 // issue is closed, or a dev, handoff or merge run on the root started after the scoping run of the draft.
 // The seq gives the order of the runs.
-async function outdated(store: Store, row: DraftRow): Promise<string | null> {
+async function outdated(store: Reader, row: DraftRow): Promise<string | null> {
   if (row.completedAt) return null;
   const issue = await first(store.select().from(issues).where(eq(issues.key, row.root)).limit(1));
   if (issue && isClosed(issue)) return `${row.root} is ${issue.status} in Linear`;
@@ -69,7 +69,7 @@ async function outdated(store: Store, row: DraftRow): Promise<string | null> {
   return later?.kind ? `a ${RUN_NOUN[later.kind]} run on ${row.root} started after the scoping run` : null;
 }
 
-async function toDraft(store: Store, row: DraftRow): Promise<ScopingDraft> {
+async function toDraft(store: Reader, row: DraftRow): Promise<ScopingDraft> {
   return {
     ...row,
     docs: (await docRows(store, row.root)).map(toDoc),
@@ -80,7 +80,7 @@ async function toDraft(store: Store, row: DraftRow): Promise<ScopingDraft> {
 
 // The issues of a draft: its members, the issue of each doc of an issue key, and the issue that the publish
 // made for a "new-" doc.
-async function issuesOf(store: Store, row: DraftRow): Promise<Set<string>> {
+async function issuesOf(store: Reader, row: DraftRow): Promise<Set<string>> {
   const docs = (await docRows(store, row.root)).flatMap((d) => [NewRef.safeParse(d.ref).success ? null : d.ref, d.linearKey]);
   return new Set([...row.members.map((m) => m.key), ...docs.filter((key): key is string => key !== null)]);
 }
@@ -90,7 +90,7 @@ async function issuesOf(store: Store, row: DraftRow): Promise<Set<string>> {
 // the child would then write the child again. The child can publish first: its publish changes only its own
 // issues. A draft whose run is done or failed does not block. It blocks again when its run becomes active
 // again, or when a new scoping run on the child opens the draft again.
-async function requireNoChildDraft(store: Store, row: DraftRow) {
+async function requireNoChildDraft(store: Reader, row: DraftRow) {
   const own = await issuesOf(store, row);
   const others = await store
     .select({ root: drafts.root })
@@ -126,12 +126,12 @@ async function endPublish(store: Store, root: string, wakeupId: string) {
   if (!acked) throw conflict("the publish of the wakeup already ended");
 }
 
-function findDraft(store: Store, root: string): Promise<DraftRow | undefined> {
+function findDraft(store: Reader, root: string): Promise<DraftRow | undefined> {
   return first(store.select().from(drafts).where(eq(drafts.root, root)).limit(1));
 }
 
 // Throws 404 when the root has no draft, and 409 when another run holds the draft.
-async function requireOwnDraft(store: Store, root: string, runId: string): Promise<DraftRow> {
+async function requireOwnDraft(store: Reader, root: string, runId: string): Promise<DraftRow> {
   const draft = await findDraft(store, root);
   if (!draft) throw notFound("draft");
   if (draft.runId !== runId) throw conflict("the draft belongs to another run");
@@ -199,14 +199,14 @@ async function pruneLeftMembers(store: Store, root: string, members: string[]) {
   }
 }
 
-export function draftRoutes(db: Db) {
+export function draftRoutes(db: Api) {
   return new Hono()
     // Opens the draft of a scoping run. A draft from an earlier run keeps its docs.
     .post("/:root", async (c) => {
       const root = rootParam(c.req.param("root"));
       const { runId, members } = await readBody(c, OpenDraft);
       if (members[0]!.key !== root) throw invalid("members", "the first member must be the root");
-      const draft = await db.transaction(async (tx) => {
+      const draft = await db.write(async (tx) => {
         await requireRun(tx, runId);
         const at = now();
         // A new run reads the epic at its start, so its open clears the failure. The run of the draft opens
@@ -236,7 +236,7 @@ export function draftRoutes(db: Db) {
       const root = rootParam(c.req.param("root"));
       const { runId, turn, ...input } = await readBody(c, SaveDraftDocRequest);
       if (input.ref !== c.req.param("ref")) throw invalid("ref", "the ref of the body must be the ref of the path");
-      const draft = await db.transaction(async (tx) => {
+      const draft = await db.write(async (tx) => {
         const draft = await requireOpenDraft(tx, root, runId);
         const docs = await docRows(tx, root);
         const existing = docs.find((d) => d.ref === input.ref);
@@ -296,7 +296,7 @@ export function draftRoutes(db: Db) {
       const root = rootParam(c.req.param("root"));
       const ref = c.req.param("ref");
       const { runId } = await readBody(c, DraftRun);
-      const draft = await db.transaction(async (tx) => {
+      const draft = await db.write(async (tx) => {
         await requireOpenDraft(tx, root, runId);
         if (!NewRef.safeParse(ref).success) throw invalid("ref", 'only a "new-" ref can be dropped; cancel an issue');
         const docs = await docRows(tx, root);
@@ -315,7 +315,7 @@ export function draftRoutes(db: Db) {
     // The user publishes the draft to Linear. The runner does the publish, with no model call.
     .post("/:root/complete", async (c) => {
       const root = rootParam(c.req.param("root"));
-      const draft = await db.transaction(async (tx) => {
+      const draft = await db.write(async (tx) => {
         const draft = await findDraft(tx, root);
         if (!draft) throw notFound("draft");
         if (draft.completedAt) throw conflict("the draft is published: Linear holds the epic");
@@ -352,7 +352,7 @@ export function draftRoutes(db: Db) {
       const root = rootParam(c.req.param("root"));
       const ref = c.req.param("ref");
       const { runId, step, linearKey, linearUpdatedAt } = await readBody(c, MarkDraftDoc);
-      const draft = await db.transaction(async (tx) => {
+      const draft = await db.write(async (tx) => {
         await requireOwnDraft(tx, root, runId);
         const value = step === "create" ? linearKey! : now();
         const [doc] = await tx
@@ -369,7 +369,7 @@ export function draftRoutes(db: Db) {
     .post("/:root/publish/fail", async (c) => {
       const root = rootParam(c.req.param("root"));
       const { runId, wakeupId, failure } = await readBody(c, FailPublish);
-      const draft = await db.transaction(async (tx) => {
+      const draft = await db.write(async (tx) => {
         await requireOwnDraft(tx, root, runId);
         await endPublish(tx, root, wakeupId);
         const [row] = await tx.update(drafts).set({ publishFailure: failure }).where(eq(drafts.root, root)).returning();
@@ -382,7 +382,7 @@ export function draftRoutes(db: Db) {
     .post("/:root/publish/read", async (c) => {
       const root = rootParam(c.req.param("root"));
       const { runId } = await readBody(c, DraftRun);
-      const draft = await db.transaction(async (tx) => {
+      const draft = await db.write(async (tx) => {
         await requireOwnDraft(tx, root, runId);
         const [row] = await tx.update(drafts).set({ publishFailure: null }).where(eq(drafts.root, root)).returning();
         return toDraft(tx, row!);
@@ -393,7 +393,7 @@ export function draftRoutes(db: Db) {
     .post("/:root/publish/done", async (c) => {
       const root = rootParam(c.req.param("root"));
       const { runId, wakeupId } = await readBody(c, FinishPublish);
-      const draft = await db.transaction(async (tx) => {
+      const draft = await db.write(async (tx) => {
         await requireOwnDraft(tx, root, runId);
         await endPublish(tx, root, wakeupId);
         const at = now();
