@@ -55,12 +55,14 @@ nomatch=$(pool_of_copy 's|no such text|x|')
 check "a case whose sed expression changes nothing gives no pool" '[ -z "$nomatch" ]'
 trailing=$(pool_of_copy 's|"v2",|"v2", // x|')
 block=$(pool_of_copy 's|"v2",|/* x */ "v2", /* y\n z */|')
-comma=$(pool_of_copy 's|size=24"|size=24",|; s|"redhat.vscode-yaml"|&,|')
+comma_obj=$(pool_of_copy 's|size=24"|size=24",|')
+comma_arr=$(pool_of_copy 's|"redhat.vscode-yaml"|&,|')
 slashes=$(pool_of_copy 's|"dockerDashComposeVersion"|"url": "https://a.b/c", "q": "x\\"//", &|')
 want="base=10.200.0.0/16,size=24"
 check "the parse reads a // comment at the end of a line" '[ "$trailing" = "$want" ]'
 check "the parse reads a /* */ comment" '[ "$block" = "$want" ]'
-check "the parse reads a comma before } and ]" '[ "$comma" = "$want" ]'
+check "the parse reads a comma before }" '[ "$comma_obj" = "$want" ]'
+check "the parse reads a comma before ]" '[ "$comma_arr" = "$want" ]'
 check "the parse keeps // in a string" '[ "$slashes" = "$want" ]'
 
 # Version 2.17.0 of the docker-in-docker feature has the dockerDefaultAddressPool option. The lock
