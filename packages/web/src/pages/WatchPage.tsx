@@ -44,8 +44,8 @@ type Entry =
 
 // facts: for the cards of the suggestions. Null when the watch has no suggestion, or no load gave facts.
 // A failed load keeps the last facts. factsFailed: the last load of the facts failed. Only a watch with a
-// suggestion loads them.
-type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null; factsFailed: boolean };
+// suggestion loads them. watchLoad: the number of the load that gave the watch.
+type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null; factsFailed: boolean; watchLoad: number };
 
 // The messages of one subagent, newest first.
 type SubagentGroup = { kind: "subagent"; subagent: MessageSubagent; messages: Message[] };
@@ -97,7 +97,20 @@ function WatchChat({ watchId }: { watchId: string }) {
   const id = useId();
   // The facts on the page. A load reads them when it ends, so loads that overlap keep the newest facts.
   const facts = useRef<PickFacts | null>(null);
-  const state = useLive(() => loadChat(client, watchId, () => facts.current), topicsOf("watch", "messages", "questions"));
+  // Each load of the watch gets a number when it starts: the loads of the page and the one-off loads after an action.
+  // A one-off load that ends after a newer load is dropped, so it does not put an older watch on the page.
+  const watchLoads = useRef(0);
+  const state = useLive(() => {
+    const load = ++watchLoads.current;
+    return loadChat(client, watchId, () => facts.current).then((chat) => ({ ...chat, watchLoad: load }));
+  }, topicsOf("watch", "messages", "questions"));
+  const reloadWatch = () => {
+    const load = ++watchLoads.current;
+    client.watches.get(watchId).then(
+      (watch) => state.update((chat) => (load < chat.watchLoad ? chat : { ...chat, watch, watchLoad: load })),
+      () => {},
+    );
+  };
   useEffect(() => {
     facts.current = state.data?.facts ?? null;
   });
@@ -116,10 +129,7 @@ function WatchChat({ watchId }: { watchId: string }) {
     }));
     openQuestions.update((list) => list.filter((o) => o.id !== q.id));
     setFocusId(q.id);
-    client.watches.get(watchId).then(
-      (watch) => state.update((chat) => ({ ...chat, watch })),
-      () => {},
-    );
+    reloadWatch();
   };
   // A 409: the question has an answer from another place. The card shows it as answered. When the
   // get fails, the card stays disabled until the next load.
@@ -132,10 +142,7 @@ function WatchChat({ watchId }: { watchId: string }) {
     extractions.update((list) => list.map((e) => (e.id === extraction.id ? extraction : e)));
     unfiledExtractions.update((list) => withChange(list, extraction));
     if (extraction.status !== "fixing") return;
-    client.watches.get(watchId).then(
-      (watch) => state.update((chat) => ({ ...chat, watch })),
-      () => {},
-    );
+    reloadWatch();
   };
   const unfiled = extractions.data ? unfiledCount(extractions.data) : 0;
   const tabs: { key: Tab; label: ReactNode }[] = [
@@ -218,19 +225,13 @@ function WatchChat({ watchId }: { watchId: string }) {
       started(watch);
     });
     document.getElementById("page-title")?.focus();
-    client.watches.get(watchId).then(
-      (got) => state.update((chat) => ({ ...chat, watch: got })),
-      () => {},
-    );
+    reloadWatch();
   };
   const onLink = state.data && !state.data.watch.issue && !state.data.watch.doneAt ? linkIssue : null;
   // The new run shows at once. The watch then tells what waits, as after a sent message.
   const runStarted = (run: Run) => {
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, run], latestRunUnstarted: false } }));
-    client.watches.get(watchId).then(
-      (watch) => state.update((chat) => ({ ...chat, watch })),
-      () => {},
-    );
+    reloadWatch();
   };
   // The new run shows at once and hides Start dev run, and disables Hand off, Merge main and Mark done, so the page does not wait for the next load.
   const handedOff = (r: Run) =>
@@ -239,10 +240,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   // does not wait for the next load. A failed load keeps the last watch until that load.
   const sent = (message: Message) => {
     state.update((chat) => ({ ...chat, entries: [{ kind: "message", message }, ...chat.entries] }));
-    client.watches.get(watchId).then(
-      (watch) => state.update((chat) => ({ ...chat, watch })),
-      () => {},
-    );
+    reloadWatch();
   };
   // The PR of the watch shows in the header as an icon link, not on its run cards.
   const prUrl = state.data?.watch.prUrl ?? null;
@@ -1161,7 +1159,11 @@ function FactsNote({ chat }: { chat: Chat }) {
 }
 
 // last: the facts of the page. A failed load of the facts keeps them.
-async function loadChat(client: WebClient, watchId: string, last: () => PickFacts | null): Promise<Chat> {
+async function loadChat(
+  client: WebClient,
+  watchId: string,
+  last: () => PickFacts | null,
+): Promise<Omit<Chat, "watchLoad">> {
   const [watch, messages] = await Promise.all([client.watches.get(watchId), client.watches.messages(watchId)]);
   const [perRun, loaded] = await Promise.all([
     Promise.all(watch.runs.map((run) => runEntries(client, run))),

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
 import { activity, draft, draftDoc, extraction, issue, message, question, run, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp, reload } from "../test/render.tsx";
+import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
@@ -2320,6 +2320,55 @@ describe("mark a watch done", () => {
       expect(markDone()).toHaveAccessibleDescription("Mark done waits for a run to end and the run to read the answer."),
     );
     expect(markDone()).toBeDisabled();
+  });
+
+  it("drops the load after the answer when it ends after a newer load, so the older watch does not show", async () => {
+    const user = userEvent.setup();
+    // The load after the answer is slow. It reads the answer that waits, but the runner acks the wakeup and
+    // the page loads the watch again before it ends.
+    let finishSlow: () => void = () => {};
+    const slow = new Promise<void>((resolve) => (finishSlow = resolve));
+    const waiting = (answerWaits: boolean) => ({
+      ...withRuns(run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),
+      answerWaits,
+    });
+    const answer = question({
+      status: "answered",
+      answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+    });
+    let answered = false;
+    let loads = 0;
+    const client = page({
+      getWatch: async () => {
+        loads += 1;
+        if (loads !== 2) return waiting(false);
+        await slow;
+        return waiting(true);
+      },
+      ofRun: async () => [answered ? answer : question()],
+      answer: async () => {
+        answered = true;
+        return answer;
+      },
+    });
+    await openActions();
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription("Mark done waits for a run to end and an answer to the open question."),
+    );
+
+    await user.click(screen.getByRole("tab", { name: "Messages" }));
+    await user.click(within(card()).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(card()).getByRole("button", { name: "Confirm answer" }));
+    await waitFor(() => expect(client.watches.get).toHaveBeenCalledTimes(2));
+    // The runner acked the wakeup. The page loads the watch again, and this load ends first.
+    act(() => changes.change("wakeups"));
+    await waitFor(() => expect(client.watches.get).toHaveBeenCalledTimes(3));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    await act(async () => finishSlow());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    await openActions();
+    expect(markDone()).toHaveAccessibleDescription("Mark done waits for a run to end.");
   });
 
   it("loads the watch after the answer gets a 409, so Mark done waits for the run to read the answer", async () => {
