@@ -1663,9 +1663,12 @@ export function createRunner({
       try {
         await client.extractions.file(e.id, { body: `${e.body}\n\nFiled by Watch Tower when ${prUrl} merged.` });
       } catch (err) {
-        // 409: the user filed, dropped or fixed the extraction since the list.
-        if (err instanceof ApiRequestError && err.status === 409) continue;
-        throw err;
+        // 409: the user filed, dropped or fixed the extraction since the list. Another error logs, and the
+        // runner goes on to the next extraction. The next check tries this extraction again.
+        if (!(err instanceof ApiRequestError && err.status === 409)) {
+          log(`merged check ${name}: file extraction ${e.id}: ${err}`);
+        }
+        continue;
       }
       log(`merged check ${name}: ${prUrl} merged, so the runner files extraction ${e.id} to Backlog`);
     }

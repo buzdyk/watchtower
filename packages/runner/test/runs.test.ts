@@ -2313,21 +2313,29 @@ describe("watches that the merge of their PR ends", () => {
     expect(lines.at(-1)).toBe(`merged check WT-12: ${prUrl} merged, so the watch is done`);
   });
 
-  it("go on to the next extraction after a 409, and try again on the next check after another error", async () => {
+  it("go on to the next extraction after an error, try again on the next check, and skip a 409 with no line", async () => {
     const { fake, runner, lines, later } = leftovers(
       [watchRow()],
       [extraction(), extraction({ id: "e2" })],
       "the watch has 2 unfiled extractions",
     );
-    fake.extractions.file.mockRejectedValueOnce(new ApiRequestError(409, { error: "extraction is already dropped" }));
+    fake.extractions.file.mockRejectedValueOnce(new Error("500 Internal Server Error"));
     await runner.checkMergedPrs();
     expect(fake.extractions.file.mock.calls.map(([id]) => id)).toEqual(["e1", "e2"]);
-    expect(lines[0]).toBe(`merged check WT-12: ${prUrl} merged, so the runner files extraction e2 to Backlog`);
+    expect(lines).toEqual([
+      "merged check WT-12: file extraction e1: Error: 500 Internal Server Error",
+      `merged check WT-12: ${prUrl} merged, so the runner files extraction e2 to Backlog`,
+      `merged check WT-12: ${prUrl} merged, but the watch stays open: the watch has 2 unfiled extractions`,
+    ]);
 
-    fake.extractions.file.mockRejectedValueOnce(new Error("500 Internal Server Error"));
+    lines.length = 0;
+    fake.extractions.file.mockClear();
+    fake.extractions.file.mockRejectedValueOnce(new ApiRequestError(409, { error: "extraction is already dropped" }));
     later();
     await runner.checkMergedPrs();
-    expect(lines.at(-1)).toBe("merged check WT-12: Error: 500 Internal Server Error");
+    expect(fake.extractions.file.mock.calls.map(([id]) => id)).toEqual(["e1", "e2"]);
+    // The stays-open line is the same as on the check before, so it does not log again.
+    expect(lines).toEqual([`merged check WT-12: ${prUrl} merged, so the runner files extraction e2 to Backlog`]);
   });
 
   it("file nothing for a watch with mergeDoneAt, also after a reopen", async () => {

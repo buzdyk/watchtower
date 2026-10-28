@@ -26,6 +26,9 @@ files its leftover extractions.
 - The body of the issue is the body of the extraction and the line
   `Filed by Watch Tower when <prUrl> merged.`
 - An extraction whose filing failed stays unfiled. The user files or drops it.
+- A 409 from the file route skips the extraction: the user filed, dropped or fixed it. Another
+  error logs a line, and the runner goes on to the next extraction. The next check tries the
+  extraction again.
 - A later check calls the merged route again. When the runner has linked all the issues, the
   route closes the watch.
 - A watch with `mergeDoneAt` gets no filing, also after a reopen.
