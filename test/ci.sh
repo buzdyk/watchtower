@@ -36,6 +36,7 @@ check "CI_RUNNER=github: ubuntu-latest" '[ "$(runner_for github)" = ubuntu-lates
 check "CI_RUNNER=runsOn: ubuntu-latest" '[ "$(runner_for runsOn)" = ubuntu-latest ]'
 check "CI_RUNNER=runs-on: the RunsOn label" '[ "$(runner_for runs-on)" = "$runs_on" ]'
 check "CI_RUNNER=RUNS-ON: the RunsOn label" '[ "$(runner_for RUNS-ON)" = "$runs_on" ]'
-check "the Postgres service stays" 'grep -q "image: postgres:18.6-alpine" .github/workflows/ci.yml'
+# The version of the image is free to change (WT-494): only the service and its image stay.
+check "the Postgres service stays" 'grep -qx "      postgres:" .github/workflows/ci.yml && grep -qE "^        image: postgres:[^ ]+$" .github/workflows/ci.yml'
 
 [ "$fails" = 0 ] || { echo "$fails failed"; exit 1; }
