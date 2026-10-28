@@ -95,7 +95,7 @@ export function OpsPage() {
           {/* A report can be old because the api does not answer. Then the page does not blame the supervisor. */}
           <span role="status">
             {state.error ? (
-              "Could not refresh the supervisor report."
+              "The buttons stay off until the supervisor report refreshes."
             ) : (
               <>
                 Supervisor not running: run <code>make supervisor</code>.

@@ -55,7 +55,7 @@ describe("ops page", () => {
     expect(within(page()).getByText(/Supervisor not running/)).toHaveAttribute("role", "status");
   });
 
-  it("says that it could not refresh, and does not blame the supervisor, when the api fails until the report is old", async () => {
+  it("says that the buttons stay off until the report refreshes, and does not blame the supervisor, when the api fails until the report is old", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const state = ops();
     let load: () => Promise<OpsState> = async () => state;
@@ -63,7 +63,9 @@ describe("ops page", () => {
     for (const button of await buttons()) expect(button).toBeEnabled();
     load = () => Promise.reject(new Error("down"));
     await reload(SUPERVISOR_STALE_MS + FALLBACK_LOAD_MS);
-    expect(within(page()).getByText("Could not refresh the supervisor report.")).toHaveAttribute("role", "status");
+    expect(within(page()).getByText("The buttons stay off until the supervisor report refreshes.")).toHaveAttribute("role", "status");
+    expect(within(page()).queryByText("Could not refresh the supervisor report.")).not.toBeInTheDocument();
+    expect(within(page()).getByRole("alert")).toHaveTextContent("Could not refresh. Showing the last data.");
     expect(within(page()).queryByText(/make supervisor/)).not.toBeInTheDocument();
     for (const button of await buttons()) expect(button).toBeDisabled();
   });
