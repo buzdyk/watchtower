@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { extraction, question, sighting } from "../test/fixtures.ts";
+import { extraction, question, run, sighting } from "../test/fixtures.ts";
 import { fakeClient, renderApp, reload } from "../test/render.tsx";
 
 afterEach(() => {
@@ -155,6 +155,41 @@ describe("layout", () => {
     expect(await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ })).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Dismiss" }));
     expect(await within(side).findByRole("link", { name: "Routing" })).toBeInTheDocument();
+  });
+
+  it("takes an answered question out of the Questions page and the Questions count at once", async () => {
+    const user = userEvent.setup();
+    renderApp(
+      fakeClient({
+        runs: async () => [run()],
+        open: async () => [question()],
+        answer: async () => question({ status: "answered" }),
+      }),
+      "/inbox/questions",
+    );
+    const side = screen.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("link", { name: /^Questions\s*1\s*open$/ })).toBeInTheDocument();
+    const card = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    await user.click(within(card).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(card).getByRole("button", { name: "Confirm answer" }));
+    // The page and the count read the same list, so the count is out in the render that takes out the card.
+    expect(await screen.findByText("No open questions.")).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: "Questions" })).toBeInTheDocument();
+  });
+
+  it("shows the error on the Questions page and marks Questions when the open questions could not load", async () => {
+    renderApp(
+      fakeClient({
+        runs: async () => [run()],
+        open: async () => {
+          throw new Error("down");
+        },
+      }),
+      "/inbox/questions",
+    );
+    const side = screen.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("link", { name: /^Questions\s*could not load$/ })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load: down");
   });
 });
 

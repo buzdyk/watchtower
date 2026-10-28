@@ -160,6 +160,8 @@ describe("questions", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
     const cards = await screen.findAllByRole("article");
     expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Which port?", "Which store holds agent messages?"]);
+    // The questions come only from the shared load of the open questions, the same as the count in the nav.
+    expect(client.questions.list).toHaveBeenCalledTimes(1);
     expect(client.questions.list).toHaveBeenCalledWith({ status: "open" });
   });
 
@@ -201,6 +203,17 @@ describe("questions", () => {
     expect(within(orphan).getByRole("link", { name: "WT-12" })).toBeInTheDocument();
     expect(within(orphan).getByRole("radio", { name: "SQLite file Recommended" })).toBeInTheDocument();
     expect(within(orphan).getAllByRole("link").map((l) => l.textContent)).toEqual(["WT-12"]);
+  });
+
+  it("shows the open questions without the links to the watch pages when the runs could not load", async () => {
+    renderApp(
+      fakeClient({ runs: () => Promise.reject(new Error("HTTP 500")), open: async () => [question()] }),
+      "/inbox/questions",
+    );
+    const open = await card();
+    expect(within(open).getByRole("radio", { name: "SQLite file Recommended" })).toBeInTheDocument();
+    expect(within(open).getAllByRole("link").map((l) => l.textContent)).toEqual(["WT-12"]);
+    expect(screen.queryByText(/Could not/)).not.toBeInTheDocument();
   });
 
   it("answers with an option, and the card leaves the page", async () => {
