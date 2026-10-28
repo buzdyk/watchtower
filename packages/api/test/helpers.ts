@@ -1,16 +1,14 @@
 import { PGlite } from "@electric-sql/pglite";
-import { drizzle } from "drizzle-orm/pglite";
 import { afterEach, beforeAll } from "vitest";
 import { createClient, type Client, type Run, type UpsertIssue } from "@watchtower/contract";
 import { createApp } from "../src/app.ts";
 import { migrationsFolder } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
-import * as schema from "../src/db/schema.ts";
+import { pgliteDb } from "./pglite.ts";
 
 export const TOKEN = "test-token";
 
-// A store on PGlite, in the test process. No container.
-export const pgliteDb = (client: PGlite) => drizzle({ client, schema });
+export { pgliteDb };
 
 // One migrated database for each test file. Each setup() gets a clone of it: a fresh database, faster than
 // a new one with the migrations.

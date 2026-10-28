@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Db, migrationsFolder } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
-import { pgliteDb } from "./helpers.ts";
+import { pgliteDb } from "./pglite.ts";
 
 // A copy of the migrations folder that stops after the migration with the tag `last`.
 function migrationsUpTo(last: string): string {
