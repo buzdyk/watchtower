@@ -303,8 +303,10 @@ describe("migrations", () => {
       expect(columns).toHaveLength(41);
       expect(columns.filter((c) => c.type !== "text")).toEqual([]);
       const indexesBefore = await indexes(db);
+      const upToTimestamptz = migrationsUpTo("20261027181742_timestamptz");
+      dirs.push(upToTimestamptz);
 
-      await migrate(db, migrationsFolder, silent);
+      await migrate(db, upToTimestamptz, silent);
 
       expect((await timestampColumns(db)).map((c) => c.type)).toEqual(columns.map(() => "timestamp with time zone"));
       expect(await indexes(db)).toEqual(indexesBefore);
@@ -422,7 +424,7 @@ describe("migrations", () => {
 
   it("add runs_active_watch_unique to a store with runs", async () => {
     const db = emptyDb();
-    const before = migrationsUpTo("20261027175001_question_issue_null");
+    const before = migrationsUpTo("20261027181742_timestamptz");
     dirs.push(before);
     await migrate(db, before, silent);
     const at = "2026-01-01T00:00:00.000Z";
