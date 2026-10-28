@@ -267,6 +267,131 @@ describe("migrations", () => {
     expect(logged).toEqual([]);
   });
 
+  describe("to timestamptz", () => {
+    const before = "20261027175001_question_issue_null";
+    // The timestamp columns: each *_at column, activity.at and runner_report.claim_stop_since.
+    const timestampColumns = (db: Db) =>
+      rows<{ table: string; column: string; type: string }>(
+        db,
+        sql`SELECT table_name AS "table", column_name AS "column", data_type AS "type" FROM information_schema.columns
+            WHERE table_schema = 'public' AND (column_name LIKE '%\_at' OR column_name IN ('at', 'claim_stop_since'))
+            ORDER BY table_name, column_name`,
+      );
+    const indexes = (db: Db) => rows<{ indexname: string }>(db, sql`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' ORDER BY indexname`);
+
+    // A store with text timestamps, in a session that is not in UTC.
+    async function textStore(runClaimedAt: string | null = null) {
+      const db = emptyDb();
+      const dir = migrationsUpTo(before);
+      dirs.push(dir);
+      await migrate(db, dir, silent);
+      await db.execute(sql`SET timezone = 'Asia/Kolkata'`);
+      await db.execute(
+        sql`INSERT INTO watches (id, issue, created_at, done_at, pr_opened_at) VALUES ('w1', 'WT-1', '2026-01-01T10:00:00.123Z', NULL, '2026-01-02T03:04:05')`,
+      );
+      await db.execute(
+        sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at, claimed_at)
+            VALUES ('r1', 'w1', 'WT-1', 'implementation', '', 'done', '2026-01-01T10:00:01.000Z', '2026-01-01T10:00:02', ${runClaimedAt})`,
+      );
+      await db.execute(sql`INSERT INTO activity (id, run_id, kind, summary, at, created_at) VALUES ('a1', 'r1', 'tool', 'Read', '2026-01-01T10:00:03.456Z', '2026-01-01T10:00:04Z')`);
+      return { db, dir };
+    }
+
+    it("make each timestamp column timestamptz, with the same times, a null as null, and the same indexes", async () => {
+      const { db } = await textStore();
+      const columns = await timestampColumns(db);
+      expect(columns).toHaveLength(41);
+      expect(columns.filter((c) => c.type !== "text")).toEqual([]);
+      const indexesBefore = await indexes(db);
+
+      // Up to the migration to timestamptz: a later migration adds columns.
+      const upTo = migrationsUpTo("20261027181742_timestamptz");
+      dirs.push(upTo);
+      await migrate(db, upTo, silent);
+
+      expect((await timestampColumns(db)).map((c) => c.type)).toEqual(columns.map(() => "timestamp with time zone"));
+      expect(await indexes(db)).toEqual(indexesBefore);
+      // A value with Z keeps its time. A value with no offset reads as UTC, not as the time zone of the session.
+      const iso = (column: string) => sql.raw(`to_char("${column}" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "${column}"`);
+      expect(await rows(db, sql`SELECT ${iso("created_at")}, ${iso("done_at")}, ${iso("pr_opened_at")} FROM watches`)).toEqual([
+        { created_at: "2026-01-01T10:00:00.123Z", done_at: null, pr_opened_at: "2026-01-02T03:04:05.000Z" },
+      ]);
+      expect(await rows(db, sql`SELECT ${iso("created_at")}, ${iso("updated_at")}, ${iso("claimed_at")} FROM runs`)).toEqual([
+        { created_at: "2026-01-01T10:00:01.000Z", updated_at: "2026-01-01T10:00:02.000Z", claimed_at: null },
+      ]);
+      expect(await rows(db, sql`SELECT ${iso("at")}, ${iso("created_at")} FROM activity`)).toEqual([
+        { at: "2026-01-01T10:00:03.456Z", created_at: "2026-01-01T10:00:04.000Z" },
+      ]);
+      // The SET LOCAL of the migration ends with its transaction.
+      expect(await rows(db, sql`SHOW timezone`)).toEqual([{ TimeZone: "Asia/Kolkata" }]);
+    });
+
+    it("fail on a value that is not a time, name the column, and change nothing", async () => {
+      const { db } = await textStore("soon");
+      const columns = await timestampColumns(db);
+
+      await expect(migrate(db, migrationsFolder, silent)).rejects.toMatchObject({
+        cause: { message: expect.stringMatching(/^Column runs\.claimed_at has a value that is not a time: .*"soon"/) },
+      });
+      expect(await timestampColumns(db)).toEqual(columns);
+      expect(await applied(db)).toHaveLength(journalTags().indexOf(before) + 1);
+      expect(await rows(db, sql`SELECT created_at FROM watches`)).toEqual([{ created_at: "2026-01-01T10:00:00.123Z" }]);
+    });
+
+    // These values start with a date, so the cast refuses them, not the check of the date.
+    it.each([
+      ["2026-01-01Tsoon", "22007"],
+      ["2026-13-45T00:00:00Z", "22008"],
+    ])("fail on %j, which the cast refuses, name the column, and keep the SQLSTATE", async (value, code) => {
+      const { db } = await textStore(value);
+      const columns = await timestampColumns(db);
+
+      const err = await migrate(db, migrationsFolder, silent).then(
+        () => expect.unreachable(),
+        (e: { cause: { message: string; code: string } }) => e.cause,
+      );
+      expect(err.message).toMatch(/^Column runs\.claimed_at has a value that is not a time: /);
+      expect(err.code).toBe(code);
+      expect(await timestampColumns(db)).toEqual(columns);
+      expect(await applied(db)).toHaveLength(journalTags().indexOf(before) + 1);
+    });
+
+    // The cast takes these special inputs of Postgres as times. 'infinity' then has no ISO string.
+    it.each(["now", "infinity"])("fail on the special input %j, name the column, and change nothing", async (value) => {
+      const { db } = await textStore(value);
+      const columns = await timestampColumns(db);
+
+      await expect(migrate(db, migrationsFolder, silent)).rejects.toMatchObject({
+        cause: { message: expect.stringMatching(new RegExp(`^Column runs\\.claimed_at has a value that is not a time: "${value}"$`)) },
+      });
+      expect(await timestampColumns(db)).toEqual(columns);
+      expect(await applied(db)).toHaveLength(journalTags().indexOf(before) + 1);
+      expect(await rows(db, sql`SELECT claimed_at FROM runs`)).toEqual([{ claimed_at: value }]);
+    });
+
+    it("fail on an error that is not about the values, name the column, and keep the SQLSTATE", async () => {
+      const { db } = await textStore();
+      // Two hints of one sighting: the two texts are not equal, but the times are, so the unique index refuses them.
+      await db.execute(sql`INSERT INTO sightings (id, issue, status, created_at) VALUES ('s1', 'WT-1', 'open', '2026-01-01T10:00:00.000Z')`);
+      await db.execute(
+        sql`INSERT INTO sighting_hints (id, sighting_id, for_updated_at, model, p_dev, answer, created_at) VALUES
+            ('h1', 's1', '2026-01-01T10:00:00Z', 'm', 0.5, 'dev', '2026-01-01T10:00:00.000Z'),
+            ('h2', 's1', '2026-01-01T10:00:00.000Z', 'm', 0.5, 'dev', '2026-01-01T10:00:00.000Z')`,
+      );
+      const columns = await timestampColumns(db);
+
+      const err = await migrate(db, migrationsFolder, silent).then(
+        () => expect.unreachable(),
+        (e: { cause: { message: string; code: string } }) => e.cause,
+      );
+      expect(err.message).toMatch(/^Column sighting_hints\.for_updated_at does not change to timestamptz: .*sighting_hints_sighting_updated_at_unique/);
+      expect(err.message).not.toMatch(/not a time/);
+      expect(err.code).toBe("23505");
+      expect(await timestampColumns(db)).toEqual(columns);
+      expect(await applied(db)).toHaveLength(journalTags().indexOf(before) + 1);
+    });
+  });
+
   it("block a second active run of an issue that has an interrupted run", async () => {
     const db = emptyDb();
     await migrate(db, migrationsFolder, silent);

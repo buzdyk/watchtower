@@ -42,6 +42,22 @@ describe("extractions", () => {
     expect(unfiled(list)).toBe(2);
   });
 
+  it("lists the extractions of all the watches, newest first, and filters them by status", async () => {
+    const { client, call, run } = await running();
+    const first = await client.extractions.record({ runId: run.id, ...extraction });
+    const other = await agentRun(client, "WT-2");
+    const second = await client.extractions.record({ runId: other.id, ...extraction, title: "Second" });
+    await client.extractions.drop(first.id);
+    await client.extractions.file(second.id);
+    const list = await client.extractions.list();
+    expect(list.map((e) => [e.id, e.watchId, e.status, e.filing])).toEqual([
+      [second.id, other.watchId, "unfiled", true],
+      [first.id, run.watchId, "dropped", false],
+    ]);
+    expect((await client.extractions.list({ status: "dropped" })).map((e) => e.id)).toEqual([first.id]);
+    expect((await call("GET", "/extractions?status=other")).status).toBe(400);
+  });
+
   it("returns the stored extraction for a tool call ID it has, and makes no second row", async () => {
     const { client, call, run } = await running();
     const input = { runId: run.id, ...extraction, toolCallId: "toolu_1" };

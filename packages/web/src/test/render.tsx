@@ -28,6 +28,8 @@ export function fakeClient(overrides: {
   addMessage?: WebClient["watches"]["addMessage"];
   activity?: WebClient["watches"]["activity"];
   extractions?: () => Promise<Extraction[]>;
+  // The extractions of all the watches. The list with a status gives the ones with that status.
+  allExtractions?: () => Promise<Extraction[]>;
   fileExtraction?: WebClient["extractions"]["file"];
   dropExtraction?: WebClient["extractions"]["drop"];
   fixHere?: WebClient["extractions"]["fixHere"];
@@ -120,6 +122,10 @@ export function fakeClient(overrides: {
       activity: vi.fn<WebClient["watches"]["activity"]>(overrides.activity ?? (() => Promise.resolve([]))),
     },
     extractions: {
+      list: vi.fn<WebClient["extractions"]["list"]>(async (params = {}) => {
+        const all = await (overrides.allExtractions ?? (() => Promise.resolve([])))();
+        return params.status ? all.filter((e) => e.status === params.status) : all;
+      }),
       file: vi.fn<WebClient["extractions"]["file"]>(
         overrides.fileExtraction ?? (() => Promise.reject(new Error("not stubbed"))),
       ),

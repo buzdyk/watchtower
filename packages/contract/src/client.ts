@@ -171,6 +171,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),
     },
     extractions: {
+      // The extractions of all the watches. Newest first.
+      list: (params: { status?: s.ExtractionStatus } = {}) =>
+        call("GET", `/extractions${query(params)}`, z.array(s.Extraction)),
       // An unfiled extraction on the watch of the run.
       record: (input: s.RecordExtraction) => call("POST", "/extractions", s.Extraction, input),
       get: (extractionId: string) => call("GET", `/extractions/${id(extractionId)}`, s.Extraction),

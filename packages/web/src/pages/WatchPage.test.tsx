@@ -1688,17 +1688,27 @@ describe("watch header", () => {
   // The Linear status line by its visible text. The hidden label splits the text into more than one element.
   const status = () => screen.queryByText((_, el) => el?.tagName === "P" && /^Linear status /.test(el.textContent ?? ""));
 
-  it("shows the PR of the watch as its number, and the run cards show no PR", async () => {
+  it("shows the PR of the watch as an icon link after the issue icon link, and the run cards show no PR", async () => {
     const pr = "https://github.com/buzdyk/watchtower/pull/9";
     renderApp(
-      fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done", prUrl: pr })), prUrl: pr, prOpenedAt: started.createdAt }) }),
+      fakeClient({
+        getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done", prUrl: pr })), prUrl: pr, prOpenedAt: started.createdAt }),
+        getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages" }),
+      }),
       "/watches/w1",
     );
     const link = await screen.findByRole("link", { name: "Pull request #9" });
-    expect(link).toHaveTextContent(/^#9$/);
+    expect(link).toHaveTextContent(/^$/);
+    expect(link.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
     expect(link).toHaveAttribute("href", pr);
     expect(link).toHaveAttribute("target", "_blank");
-    expect(link.closest("header")).not.toBeNull();
+    expect(link).toHaveAttribute("rel", "noreferrer");
+    // One line: the title, the issue icon link, the PR icon link.
+    const heading = await screen.findByRole("heading", { level: 1, name: "Store the agent messages" });
+    const line = heading.parentElement!;
+    expect(line.closest("header")).not.toBeNull();
+    expect(within(line).getAllByRole("link").map((a) => a.getAttribute("aria-label"))).toEqual(["Issue WT-12", "Pull request #9"]);
+    expect(line.firstElementChild).toBe(heading);
     await openRuns();
     const card = screen.getByRole("article", { name: "WT-12 handoff" });
     expect(within(card).queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
@@ -1708,7 +1718,10 @@ describe("watch header", () => {
     const pr = "https://github.com/buzdyk/watchtower/pull/9";
     renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(started), issue: null, prUrl: pr }) }), "/watches/w1");
     const link = await screen.findByRole("link", { name: "Pull request #9" });
-    expect(link.closest("header")).not.toBeNull();
+    expect(link).toHaveAttribute("target", "_blank");
+    const heading = screen.getByRole("heading", { level: 1, name: "Watch" });
+    expect(link.parentElement).toBe(heading.parentElement);
+    expect(screen.queryByRole("link", { name: /^Issue / })).not.toBeInTheDocument();
   });
 
   it("shows no PR link when the watch has no PR", async () => {
@@ -1717,14 +1730,18 @@ describe("watch header", () => {
     expect(screen.queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
   });
 
-  it("shows the key, the title and the Linear status of the issue", async () => {
+  it("shows the title, an issue icon link and the Linear status of the issue", async () => {
     const client = fakeClient({
       getWatch: async () => withRuns(started),
       getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages", status: "In Progress" }),
     });
     renderApp(client, "/watches/w1");
-    const heading = await screen.findByRole("heading", { level: 1, name: "WT-12 Store the agent messages" });
-    expect(within(heading).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/issues/WT-12");
+    const heading = await screen.findByRole("heading", { level: 1, name: "Store the agent messages" });
+    expect(within(heading).queryByRole("link")).not.toBeInTheDocument();
+    const link = screen.getByRole("link", { name: "Issue WT-12" });
+    expect(link).toHaveAttribute("href", "/issues/WT-12");
+    expect(link).not.toHaveAttribute("target");
+    expect(link).toHaveTextContent(/^$/);
     expect(status()).toHaveTextContent(/^Linear status In Progress$/);
     expect(client.issues.get).toHaveBeenCalledWith("WT-12");
   });
@@ -1765,7 +1782,7 @@ describe("watch header", () => {
   it("shows no blockers line when the issue has no blocker", async () => {
     const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12" }) });
     renderApp(client, "/watches/w1");
-    await screen.findByRole("heading", { level: 1, name: /^WT-12 / });
+    await screen.findByRole("heading", { level: 1, name: "Show the done issues" });
     expect(screen.queryByRole("list", { name: "Blocked by" })).not.toBeInTheDocument();
   });
 
@@ -1780,6 +1797,7 @@ describe("watch header", () => {
     });
     const heading = await screen.findByRole("heading", { level: 1, name: "WT-12" });
     expect(heading).toHaveTextContent(/^WT-12$/);
+    expect(screen.getByRole("link", { name: "Issue WT-12" })).toHaveAttribute("href", "/issues/WT-12");
     expect(status()).not.toBeInTheDocument();
     expect(screen.queryByText("could not load")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -1808,10 +1826,10 @@ describe("watch header", () => {
       }),
       "/watches/w1",
     );
-    await screen.findByRole("heading", { level: 1, name: "WT-12 Store the agent messages" });
+    await screen.findByRole("heading", { level: 1, name: "Store the agent messages" });
     fail = true;
     await act(() => vi.advanceTimersByTimeAsync(5000));
-    expect(screen.getByRole("heading", { level: 1, name: "WT-12 Store the agent messages" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Store the agent messages" })).toBeInTheDocument();
     expect(status()).toHaveTextContent(/^Linear status In Progress$/);
   });
 
@@ -1828,7 +1846,7 @@ describe("watch header", () => {
       }),
       "/watches/w1",
     );
-    await screen.findByRole("heading", { level: 1, name: "WT-12 Store the agent messages" });
+    await screen.findByRole("heading", { level: 1, name: "Store the agent messages" });
     synced = false;
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^WT-12$/);
@@ -1848,7 +1866,7 @@ describe("watch header", () => {
       }),
       "/watches/w1",
     );
-    await screen.findByRole("heading", { level: 1, name: "WT-12 Store the agent messages" });
+    await screen.findByRole("heading", { level: 1, name: "Store the agent messages" });
     key = "NS-3";
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^NS-3$/);
@@ -1868,7 +1886,7 @@ describe("watch header", () => {
       }),
       "/watches/w1",
     );
-    await screen.findByRole("heading", { level: 1, name: "WT-12 Store the agent messages" });
+    await screen.findByRole("heading", { level: 1, name: "Store the agent messages" });
     key = "NS-3";
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(await screen.findByRole("heading", { level: 1, name: "NS-3 could not load" })).toBeInTheDocument();
@@ -2630,7 +2648,7 @@ describe("link an issue to the watch", () => {
     await user.type(within(f).getByLabelText("Issue key"), " wt-7 ");
     await user.click(within(f).getByRole("button", { name: "Link issue" }));
     expect(client.watches.link).toHaveBeenCalledWith("w1", { issue: "WT-7" });
-    expect(await screen.findByRole("heading", { level: 1, name: "WT-7 Retry the sync" })).toHaveFocus();
+    expect(await screen.findByRole("heading", { level: 1, name: "Retry the sync" })).toHaveFocus();
     expect(screen.getByRole("tab", { name: "Draft" })).toBeInTheDocument();
     expect(screen.queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
   });
