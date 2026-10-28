@@ -9,15 +9,16 @@ import { IssueLink } from "./IssueLink.tsx";
 
 // The key, the title and the Linear status of the issue. A 404 tells that the issue is not synced, so
 // the header shows only the key, also after an earlier load gave the issue. A failed load keeps the
-// last answer. With no answer, the key gets the failed mark. The blockers show below the status, and
-// the children below them. With titleLine, the heading shows the title, or the key with no title, then
-// an issue icon link and a PR icon link when prUrl is set. The type accepts prUrl only with titleLine.
-type IssueHeaderProps = { issue: string; children?: ReactNode } & (
+// last answer. With no answer, the key gets the failed mark. underTitle shows directly below the
+// heading, or below the title line with titleLine. The blockers show below the status, and the children
+// below them. With titleLine, the heading shows the title, or the key with no title, then an issue icon
+// link and a PR icon link when prUrl is set. The type accepts prUrl only with titleLine.
+type IssueHeaderProps = { issue: string; underTitle?: ReactNode; children?: ReactNode } & (
   | { titleLine: true; prUrl: string | null }
   | { titleLine?: false; prUrl?: never }
 );
 
-export function IssueHeader({ issue, titleLine = false, prUrl = null, children }: IssueHeaderProps) {
+export function IssueHeader({ issue, titleLine = false, prUrl = null, underTitle, children }: IssueHeaderProps) {
   const client = useClient();
   // Null when the store has no row for the key.
   const { data, error } = usePolling(
@@ -46,6 +47,7 @@ export function IssueHeader({ issue, titleLine = false, prUrl = null, children }
           {data === undefined && error && <FailedMark />}
         </h1>
       )}
+      {underTitle}
       {data && (
         <p className="card-meta">
           <span className="badge">
