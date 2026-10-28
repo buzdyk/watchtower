@@ -278,8 +278,9 @@ export function createRunner({
   // so that the first claim of a new runner clears a stop of the last one.
   let reportedClaim: string | undefined;
   // Run ID to the error of each claimed run that this runner cannot read and did not fail yet: the PATCH
-  // failed. Nothing else ends such a run. The API does not claim a running run again, and interruptStale
-  // does not interrupt a run that this process claimed. Each claim tries the PATCH again.
+  // failed. Nothing else ends such a run. The API does not claim a running run again. interruptStale does not
+  // interrupt it, but only because runs.list reads each run strictly: the unreadable run makes the list throw,
+  // and the heartbeat check fails until failUnfailed fails the run. Each claim tries the PATCH again.
   const unfailed = new Map<string, string>();
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
