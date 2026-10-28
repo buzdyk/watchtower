@@ -1,14 +1,21 @@
 # Watch Tower stack: the API, the web app, the database and the browser in compose, the runner
 # detached in the devcontainer.
 # make up, make down, make logs, make status, make runner, make worktree, make install,
-# make prune.
+# make prune, make host-check.
 # make rebuild and make shell run on the host: they drive the devcontainer of this checkout.
 
 # -p gives the project name of .env precedence over COMPOSE_PROJECT_NAME in the shell:
 # without it, a worktree takes over the containers of the primary checkout.
 # The test points ENV_FILE at a temp file.
 ENV_FILE ?= .env
-env = $(shell sed -n 's/^$(1)=//p' $(ENV_FILE) 2>/dev/null)
+# The last line of a key wins, as with docker --env-file and compose.
+env_of = $(shell sed -n 's/^$(2)=//p' $(1) 2>/dev/null | tail -n 1)
+env = $(call env_of,$(ENV_FILE),$(1))
+# make host-check reads the host service URLs from this file when the shell has none.
+# The test points HOST_ENV_FILE at a temp file.
+HOST_ENV_FILE ?= .devcontainer/.env
+# Seconds that make host-check waits for each host service.
+HOST_TIMEOUT ?= 3
 PROJECT := $(call env,COMPOSE_PROJECT_NAME)
 # The default provenance attestation gives each build a new image id, and a new image recreates
 # the containers. Without it, compose up is a no-op for unchanged images.
@@ -16,7 +23,8 @@ PROJECT := $(call env,COMPOSE_PROJECT_NAME)
 DOCKER ?= docker
 # The prune of make up keeps a network younger than this, in seconds.
 NET_GRACE ?= 300
-# make prune keeps stopped containers and build cache younger than this. A Docker "until" duration.
+# make prune keeps containers that stopped less than this ago, and build cache younger than this.
+# A whole number of h, m or s.
 PRUNE_AGE ?= 72h
 COMPOSE := BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(DOCKER) compose $(if $(PROJECT),-p $(PROJECT))
 SERVICES := watchtower-db watchtower-api watchtower-web watchtower-browser
@@ -100,7 +108,7 @@ WATCHTOWER_UID := $(shell id -u)
 WATCHTOWER_GID := $(shell id -g)
 export WATCHTOWER_UID WATCHTOWER_GID
 
-.PHONY: up down runner logs status worktree install prune rebuild shell
+.PHONY: up down runner logs status worktree install prune host-check rebuild shell
 
 ## Start or restart the stack: stop the runner (without WATCHTOWER_RUN), prune the watchtower-*
 ## networks, make .data/pg, compose up (db, api, web, browser), then start the runner.
@@ -184,31 +192,50 @@ worktree:
 install:
 	scripts/install-deps
 
-## Free the space of the docker-in-docker: remove the stopped containers created more than
-## PRUNE_AGE ago (default 72h), the build cache older than PRUNE_AGE, and the anonymous volumes that
-## no container uses. [PRUNE_AGE=<until>]
+## Free the space of the docker-in-docker: remove the containers that stopped more than PRUNE_AGE
+## ago (default 72h), the build cache older than PRUNE_AGE, and the anonymous volumes that no
+## container uses. [PRUNE_AGE=<N>h|<N>m|<N>s]
 ## A person runs it. No running container, named volume, image, network or bind mount is touched.
-## Docker compares PRUNE_AGE with the time that a container was created, not the time that it
-## stopped: a container that stopped a short time ago is removed if it was created before PRUNE_AGE.
-## Each step prints the space that Docker freed. A failed step warns and
-## the next step runs; make prune then exits non-zero. With WATCHTOWER_RUN, it fails and no step
-## runs: an agent must not remove the data of other stacks.
+## A container that never started is removed when it was created more than PRUNE_AGE ago.
+## The container step prints the name of each container that it removes and their number. The other
+## steps print the space that Docker freed. A failed step warns and the next step runs; make prune
+## then exits non-zero. With WATCHTOWER_RUN, it fails and no step runs: an agent must not remove the
+## data of other stacks.
 prune:
 	@if [ -n "$(WATCHTOWER_RUN)" ]; then \
 		echo "prune: not run, WATCHTOWER_RUN is set: a run of the runner never removes the data of other stacks." >&2; \
 		exit 1; \
 	fi; \
+	age="$(PRUNE_AGE)"; n=$${age%[hms]}; \
+	case "$$n" in ''|*[!0-9]*) n= ;; esac; \
+	if [ -z "$$n" ] || [ "$$n" = "$$age" ]; then \
+		echo "prune: PRUNE_AGE must be a whole number of h, m or s" >&2; exit 1; \
+	fi; \
+	case "$$age" in *h) max=$$(expr "$$n" \* 3600) ;; *m) max=$$(expr "$$n" \* 60) ;; *) max=$$(expr "$$n" + 0) ;; esac; \
 	if ! $(DOCKER) info >/dev/null 2>&1; then echo "prune: docker is not reachable" >&2; exit 1; fi; \
 	failed=; \
-	echo "prune: stopped containers created more than $(PRUNE_AGE) ago"; \
-	$(DOCKER) container prune -f --filter "until=$(PRUNE_AGE)" || \
-		{ echo "prune: warning, the container prune failed" >&2; failed=1; }; \
+	$(prune_containers); \
 	echo "prune: anonymous volumes that no container uses"; \
 	$(DOCKER) volume prune -f || { echo "prune: warning, the volume prune failed" >&2; failed=1; }; \
 	echo "prune: build cache older than $(PRUNE_AGE)"; \
 	$(DOCKER) builder prune -f --filter "until=$(PRUNE_AGE)" || \
 		{ echo "prune: warning, the build cache prune failed" >&2; failed=1; }; \
 	[ -z "$$failed" ]
+
+## Ask each host model service that is set for an answer: reachable, unreachable or not set.
+## Any HTTP answer is reachable. It always exits 0: a host service is optional.
+## The URL of the shell wins: clients in the devcontainer see that one. When the shell has none,
+## the URL of .devcontainer/.env is used.
+## The URLs go to the recipe in its env, not in the shell text.
+host-check: export WHISPER_URL := $(or $(WHISPER_URL),$(call env_of,$(HOST_ENV_FILE),WHISPER_URL))
+host-check: export LLM_URL := $(or $(LLM_URL),$(call env_of,$(HOST_ENV_FILE),LLM_URL))
+host-check:
+	@for name in WHISPER_URL LLM_URL; do \
+		eval "url=\$$$$name"; \
+		if [ -z "$$url" ]; then echo "$$name: not set"; \
+		elif curl -s -o /dev/null --max-time $(HOST_TIMEOUT) "$$url"; then echo "$$name: reachable, $$url"; \
+		else echo "$$name: unreachable, $$url"; fi; \
+	done
 
 ## On the host: remove the devcontainer of this checkout and build it again from .devcontainer/.
 rebuild:
@@ -245,6 +272,38 @@ env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -
 	setsid sh -c 'echo $$$$ > $(PID); exec nohup $(RUNNER)' </dev/null >>$(LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(PID) ] && break; sleep 0.1; done; \
 echo "runner: $$(cat $(PID)), log in $(LOG)"
+endef
+
+# The container step of make prune. The until filter of container prune compares the creation
+# time, so the step selects by FinishedAt, or by Created for a container that never started.
+# rm has no -f, so a container that started after the ps stays. A zero time, or a time that date
+# cannot read, keeps it.
+define prune_containers
+echo "prune: containers that stopped more than $(PRUNE_AGE) ago"; \
+if ! ids=$$($(DOCKER) ps -aq --filter status=exited --filter status=created --filter status=dead) || \
+	! rows=$$([ -z "$$ids" ] || $(DOCKER) inspect -f '{{.Id}} {{.State.Status}} {{.Created}} {{.State.FinishedAt}} {{.Name}}' $$ids); then \
+	echo "prune: warning, the container prune failed" >&2; failed=1; \
+else \
+	now=$$(date +%s); \
+	old=$$(printf '%s\n' "$$rows" | while read -r id status created finished name; do \
+		case "$$status" in created) at=$$created ;; exited|dead) at=$$finished ;; *) continue ;; esac; \
+		if [ -z "$$at" ] || [ "$$at" = 0001-01-01T00:00:00Z ] || ! t=$$(date -d "$$at" +%s 2>/dev/null); then \
+			echo "prune: kept $$id, the age check failed" >&2; continue; \
+		fi; \
+		[ $$((now - t)) -gt $$max ] && echo "$$id $${name#/}"; \
+	done); \
+	removed=; \
+	if [ -n "$$old" ]; then \
+		removed=$$($(DOCKER) rm $$(printf '%s\n' "$$old" | cut -d' ' -f1)) || \
+			{ echo "prune: warning, the container prune failed" >&2; failed=1; }; \
+	fi; \
+	count=0; \
+	for id in $$removed; do \
+		echo "prune: removed $$(printf '%s\n' "$$old" | awk -v id="$$id" '$$1 == id { print $$2 }')"; \
+		count=$$((count + 1)); \
+	done; \
+	echo "prune: containers removed: $$count"; \
+fi
 endef
 
 # Remove each network whose name starts with watchtower, that no container uses, running or
@@ -305,14 +364,28 @@ endef
 # SIGKILL to the other processes of its session.
 # Runs that are running when the runner stops are lost until WT-32 resumes them. An api from before
 # the status filter lists every run, so jq keeps only the running ones.
+# A pid can go to a new process after the runner exits (WT-495). The stop records the start time
+# (field 22 of /proc/<pid>/stat) of each pid when it first finds it, and signals a pid only when the
+# start time is the same. The process of the pid file is the runner only when it started at or before
+# the mtime of the file, plus 1 s for the 1 s resolution of btime and the mtime. STOP_HOOK, when it is
+# on the command line of make, is a shell file that the stop sources after the scan.
 define stop_runner
-pid=$$(cat $(PID) 2>/dev/null); sids=""; tops=""; procs=""; others=""; exited=""; \
-if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then sids="$$pid"; fi; \
-tree() { echo "$$1"; for c in $$(pgrep -P "$$1"); do tree "$$c"; done; }; \
+pid=$$(cat $(PID) 2>/dev/null); sids=""; tops=""; procs=""; others=""; exited=""; starts=""; \
+st() { sed 's/^.*) //' "/proc/$$1/stat" 2>/dev/null | cut -d' ' -f20; }; \
+known() { case " $$starts " in *" $$1:"*) ;; *) false ;; esac; }; \
+rec() { known "$$1" && return 0; s=$$(st "$$1"); [ -z "$$s" ] || starts="$$starts $$1:$$s"; }; \
+same() { s=$$(st "$$1"); [ -n "$$s" ] && case " $$starts " in *" $$1:$$s "*) ;; *) false ;; esac; }; \
+other() { s=$$(st "$$1"); [ -n "$$s" ] && case " $$starts " in *" $$1:$$s "*) false ;; esac; }; \
+born() { s=$$(st "$$1"); [ -n "$$s" ] && echo $$(( $$(sed -n 's/^btime //p' /proc/stat) + s / $$(getconf CLK_TCK) )); }; \
+if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null && b=$$(born "$$pid") && \
+	[ "$$b" -le $$(( $$(stat -c %Y $(PID) 2>/dev/null || echo 0) + 1 )) ]; then sids="$$pid"; rec "$$pid"; fi; \
+tree() { echo "$$1:$$(st "$$1")"; for c in $$(pgrep -P "$$1"); do tree "$$c"; done; }; \
+add() { for e in $$(tree "$$1"); do [ -n "$${e#*:}" ] || continue; procs="$$procs $${e%%:*}"; known "$${e%%:*}" || starts="$$starts $$e"; done; }; \
 me=$$(ps -o pgid= -p $$$$ | tr -d ' '); \
-term() { g=$$(ps -o pgid= -p "$$1" 2>/dev/null | tr -d ' '); \
+term() { same "$$1" || return 0; g=$$(ps -o pgid= -p "$$1" 2>/dev/null | tr -d ' '); \
 	if [ "$$g" = "$$1" ] && [ "$$g" != "$$me" ]; then kill -TERM "-$$g" 2>/dev/null; else kill -TERM "$$1" 2>/dev/null; fi; }; \
 found=" $$($(runner_pids) | tr '\n' ' ') "; \
+for p in $$found; do rec "$$p"; done; \
 for p in $$found; do \
 	case "$$found" in *" $$(ps -o ppid= -p "$$p" 2>/dev/null | tr -d ' ') "*) continue ;; esac; \
 	sid=$$(ps -o sid= -p "$$p" 2>/dev/null | tr -d ' '); [ -n "$$sid" ] || continue; \
@@ -320,12 +393,13 @@ for p in $$found; do \
 	case " $$sids " in *" $$sid "*) continue ;; esac; \
 	tty=$$(ps -o tty= -p "$$sid" 2>/dev/null | tr -d ' '); \
 	ppid=$$(ps -o ppid= -p "$$p" 2>/dev/null | tr -d ' '); \
-	if [ -n "$$tty" ] && [ "$$tty" != "?" ]; then procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
-	elif ! kill -0 "$$sid" 2>/dev/null; then exited="$$exited $$p"; procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
+	if [ -n "$$tty" ] && [ "$$tty" != "?" ]; then add "$$p"; \
+	elif ! kill -0 "$$sid" 2>/dev/null; then exited="$$exited $$p"; add "$$p"; \
 	elif [ "$$sid" != "$$ppid" ] && [ "$$sid" != "$$p" ]; then \
-		others="$$others $$p"; procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
-	else sids="$$sids $$sid"; fi; \
+		others="$$others $$p"; add "$$p"; \
+	else sids="$$sids $$sid"; rec "$$sid"; fi; \
 done; \
+$(if $(filter command line,$(origin STOP_HOOK)),. "$(STOP_HOOK)";) \
 if [ -n "$$sids$$procs" ]; then \
 	running=$$(curl -fsS --max-time 5 $${WATCHTOWER_TOKEN:+-H "Authorization: Bearer $$WATCHTOWER_TOKEN"} \
 		"$$WATCHTOWER_API_URL/runs?status=running" 2>/dev/null \
@@ -333,20 +407,20 @@ if [ -n "$$sids$$procs" ]; then \
 	if [ -n "$$running" ]; then echo "runner restart stops these running runs:"; echo "$$running"; fi; \
 	for sid in $$sids; do \
 		echo "runner: stopping $$sid"; \
-		if kill -0 "$$sid" 2>/dev/null; then kill -TERM "$$sid" 2>/dev/null; \
+		if same "$$sid"; then kill -TERM "$$sid" 2>/dev/null; \
 		else for p in $$tops; do [ "$$(ps -o sid= -p "$$p" 2>/dev/null | tr -d ' ')" = "$$sid" ] && term "$$p"; done; fi; \
 	done; \
 	for p in $$tops; do case " $$procs " in *" $$p "*) \
 		case " $$others " in *" $$p "*) echo "runner: stopping $$p, in the session of another process" ;; *) \
 		case " $$exited " in *" $$p "*) echo "runner: stopping $$p, in a session whose leader exited" ;; \
 		*) echo "runner: stopping $$p, in the session of a terminal" ;; esac ;; esac; term "$$p" ;; esac; done; \
-	left() { for sid in $$sids; do pgrep -s "$$sid" >/dev/null && return 0; done; \
-		for p in $$procs; do kill -0 "$$p" 2>/dev/null && return 0; done; return 1; }; \
+	left() { for sid in $$sids; do other "$$sid" || ! pgrep -s "$$sid" >/dev/null || return 0; done; \
+		for p in $$procs; do same "$$p" && return 0; done; return 1; }; \
 	i=0; while left && [ $$i -lt $$(($(STOP_TIMEOUT) * 10)) ]; do sleep 0.1; i=$$((i + 1)); done; \
 	if left; then \
 		echo "runner: no exit after $(STOP_TIMEOUT) s, SIGKILL"; \
-		for sid in $$sids; do pkill -KILL -s "$$sid"; done; \
-		for p in $$procs; do kill -KILL "$$p" 2>/dev/null; done; \
+		for sid in $$sids; do other "$$sid" || pkill -KILL -s "$$sid"; done; \
+		for p in $$procs; do same "$$p" && kill -KILL "$$p" 2>/dev/null; done; \
 		i=0; while left && [ $$i -lt 10 ]; do sleep 0.1; i=$$((i + 1)); done; \
 	fi; \
 fi; \
