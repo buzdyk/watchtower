@@ -1,5 +1,7 @@
 # 0010. The runner reports the stacks of its runs
 
+[ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md) changes three rules of the Decision: nothing in Watch Tower starts a stack, the runner is the only part that calls Docker, and the web app has no action on a stack. Through a supervisor, the web app runs `make up` in the checkout that runs the runner, and the supervisor reads its compose stack.
+
 Status: accepted
 Date: 2026-10-25
 
