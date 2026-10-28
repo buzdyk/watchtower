@@ -15,6 +15,7 @@ import {
   assistant,
   deferred,
   draft,
+  extraction,
   fakeCheckout,
   fakeClient,
   fakeGitHub,
@@ -2225,6 +2226,175 @@ describe("watches that the merge of their PR ends", () => {
     await stopping;
     expect(fake.watches.merged.mock.calls.map(([id]) => id)).toEqual(["w1"]);
     expect(github.prState).toHaveBeenCalledTimes(1);
+  });
+
+  // The route blocks with the text of the API until the runner linked each issue, then marks the watch done.
+  function leftovers(rows: InProgressWatch[], extractions: ReturnType<typeof extraction>[], blocked: string) {
+    const ctx = open(rows);
+    ctx.github.prState.mockResolvedValue({ state: "MERGED", mergedAt });
+    ctx.fake.watches.extractions.mockResolvedValue(extractions);
+    ctx.fake.watches.merged.mockImplementation(async (id, input) => ({
+      watch: { ...watchRow({ id }), prMergedAt: input.mergedAt },
+      blocked,
+    }));
+    return ctx;
+  }
+  const filedBody = (body: string) => `${body}\n\nFiled by Watch Tower when ${prUrl} merged.`;
+
+  it("file nothing when a check other than the unfiled extractions blocks", async () => {
+    for (const blocked of [
+      "the watch has a queued, running, waiting or interrupted run",
+      "a run of the watch has an open question",
+      "a message waits for the agent",
+      "an answer waits for its run",
+    ]) {
+      const { fake, runner, lines } = leftovers([watchRow()], [extraction()], blocked);
+      await runner.checkMergedPrs();
+      expect(fake.watches.extractions).not.toHaveBeenCalled();
+      expect(fake.extractions.file).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check WT-12: ${prUrl} merged, but the watch stays open: ${blocked}`]);
+    }
+  });
+
+  it("file each unfiled extraction to Backlog with the body line, and log one line for each filing", async () => {
+    const { fake, runner, lines } = leftovers(
+      [watchRow()],
+      [extraction(), extraction({ id: "e2", team: "NS", body: "Cap the retries." })],
+      "the watch has 2 unfiled extractions",
+    );
+    await runner.checkMergedPrs();
+    expect(fake.watches.extractions).toHaveBeenCalledWith("w1");
+    expect(fake.extractions.file.mock.calls).toEqual([
+      ["e1", { body: filedBody("It stops after one error.") }],
+      ["e2", { body: filedBody("Cap the retries.") }],
+    ]);
+    expect(lines).toEqual([
+      `merged check WT-12: ${prUrl} merged, so the runner files extraction e1 to Backlog`,
+      `merged check WT-12: ${prUrl} merged, so the runner files extraction e2 to Backlog`,
+      `merged check WT-12: ${prUrl} merged, but the watch stays open: the watch has 2 unfiled extractions`,
+    ]);
+  });
+
+  it("file an extraction with no body or a body of only whitespace with only the body line", async () => {
+    const { fake, runner } = leftovers(
+      [watchRow()],
+      [extraction({ body: "" }), extraction({ id: "e2", body: "  \n" })],
+      "the watch has 2 unfiled extractions",
+    );
+    await runner.checkMergedPrs();
+    expect(fake.extractions.file.mock.calls).toEqual([
+      ["e1", { body: `Filed by Watch Tower when ${prUrl} merged.` }],
+      ["e2", { body: `Filed by Watch Tower when ${prUrl} merged.` }],
+    ]);
+  });
+
+  it("log the same filing error once, and log a different error again", async () => {
+    const { fake, runner, lines, later } = leftovers([watchRow()], [extraction()], "the watch has 1 unfiled extraction");
+    fake.extractions.file.mockRejectedValue(new Error("500 Internal Server Error"));
+    await runner.checkMergedPrs();
+    later();
+    await runner.checkMergedPrs();
+    fake.extractions.file.mockRejectedValue(new Error("503 Service Unavailable"));
+    later();
+    await runner.checkMergedPrs();
+    expect(fake.extractions.file).toHaveBeenCalledTimes(3);
+    expect(lines.filter((l) => l.includes("file extraction"))).toEqual([
+      "merged check WT-12: file extraction e1: Error: 500 Internal Server Error",
+      "merged check WT-12: file extraction e1: Error: 503 Service Unavailable",
+    ]);
+  });
+
+  it("stop during a filing files no more extractions", async () => {
+    const { fake, runner } = leftovers(
+      [watchRow()],
+      [extraction(), extraction({ id: "e2" })],
+      "the watch has 2 unfiled extractions",
+    );
+    const pending = deferred();
+    fake.extractions.file.mockImplementationOnce(async (id) => {
+      await pending.promise;
+      return extraction({ id, filing: true });
+    });
+    void runner.checkMergedPrs();
+    await vi.waitFor(() => expect(fake.extractions.file).toHaveBeenCalledTimes(1));
+    const stopping = runner.stop();
+    pending.resolve();
+    await stopping;
+    expect(fake.extractions.file.mock.calls.map(([id]) => id)).toEqual(["e1"]);
+  });
+
+  it("file no extraction that is filing, failed, fixing, fixed, filed or dropped", async () => {
+    const { fake, runner, later } = leftovers(
+      [watchRow()],
+      [
+        extraction({ id: "e1", filing: true }),
+        extraction({ id: "e2", error: "Linear said 400" }),
+        extraction({ id: "e3", status: "fixing" }),
+        extraction({ id: "e4", status: "fixed", sha: "a".repeat(40) }),
+        extraction({ id: "e5", status: "filed", issue: "WT-99" }),
+        extraction({ id: "e6", status: "dropped" }),
+      ],
+      "the watch has 2 unfiled extractions",
+    );
+    await runner.checkMergedPrs();
+    later();
+    await runner.checkMergedPrs();
+    expect(fake.watches.merged).toHaveBeenCalledTimes(2);
+    expect(fake.extractions.file).not.toHaveBeenCalled();
+  });
+
+  it("file an extraction once, and mark the watch done on a later check after the link", async () => {
+    const { fake, runner, lines, later } = leftovers([watchRow()], [extraction()], "the watch has 1 unfiled extraction");
+    await runner.checkMergedPrs();
+    fake.watches.extractions.mockResolvedValue([extraction({ filing: true })]);
+    later();
+    await runner.checkMergedPrs();
+    expect(fake.extractions.file).toHaveBeenCalledTimes(1);
+    // The runner linked the issue: the route passes the checks.
+    fake.watches.merged.mockImplementation(async (id, input) => ({
+      watch: { ...watchRow({ id }), doneAt: input.mergedAt, prMergedAt: input.mergedAt, mergeDoneAt: input.mergedAt },
+      blocked: null,
+    }));
+    later();
+    await runner.checkMergedPrs();
+    expect(fake.extractions.file).toHaveBeenCalledTimes(1);
+    expect(lines.at(-1)).toBe(`merged check WT-12: ${prUrl} merged, so the watch is done`);
+  });
+
+  it("go on to the next extraction after an error, try again on the next check, and skip a 409 with no line", async () => {
+    const { fake, runner, lines, later } = leftovers(
+      [watchRow()],
+      [extraction(), extraction({ id: "e2" })],
+      "the watch has 2 unfiled extractions",
+    );
+    fake.extractions.file.mockRejectedValueOnce(new Error("500 Internal Server Error"));
+    await runner.checkMergedPrs();
+    expect(fake.extractions.file.mock.calls.map(([id]) => id)).toEqual(["e1", "e2"]);
+    expect(lines).toEqual([
+      "merged check WT-12: file extraction e1: Error: 500 Internal Server Error",
+      `merged check WT-12: ${prUrl} merged, so the runner files extraction e2 to Backlog`,
+      `merged check WT-12: ${prUrl} merged, but the watch stays open: the watch has 2 unfiled extractions`,
+    ]);
+
+    lines.length = 0;
+    fake.extractions.file.mockClear();
+    fake.extractions.file.mockRejectedValueOnce(new ApiRequestError(409, { error: "extraction is already dropped" }));
+    later();
+    await runner.checkMergedPrs();
+    expect(fake.extractions.file.mock.calls.map(([id]) => id)).toEqual(["e1", "e2"]);
+    // The stays-open line is the same as on the check before, so it does not log again.
+    expect(lines).toEqual([`merged check WT-12: ${prUrl} merged, so the runner files extraction e2 to Backlog`]);
+  });
+
+  it("file nothing for a watch with mergeDoneAt, also after a reopen", async () => {
+    const { fake, runner } = leftovers(
+      [watchRow({ prMergedAt: mergedAt, mergeDoneAt: "2026-10-28T09:01:00.000Z" })],
+      [extraction()],
+      "the watch has 1 unfiled extraction",
+    );
+    await runner.checkMergedPrs();
+    expect(fake.watches.merged).not.toHaveBeenCalled();
+    expect(fake.extractions.file).not.toHaveBeenCalled();
   });
 
   it("log the blocked check again after the watch left the list and came back", async () => {

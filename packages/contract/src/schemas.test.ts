@@ -23,6 +23,8 @@ import {
   SaveDraftDoc,
   SuggestIssues,
   UpdateQuestion,
+  isUnfiledBlock,
+  unfiledBlock,
 } from "./schemas.ts";
 
 const question = {
@@ -447,5 +449,22 @@ describe("the watch rows", () => {
     const row = { kind: "watch", watch: { ...watch, issueTitle: null, prompt: "Look at the logs" } };
     expect(DoneRow.parse(row)).toEqual(row);
     expect(DoneRow.safeParse({ kind: "watch", watch }).success).toBe(false);
+  });
+});
+
+describe("unfiledBlock", () => {
+  it("is the text that isUnfiledBlock matches, and isUnfiledBlock matches no other block of Mark done", () => {
+    expect(unfiledBlock(1)).toBe("the watch has 1 unfiled extraction");
+    expect(unfiledBlock(2)).toBe("the watch has 2 unfiled extractions");
+    expect(isUnfiledBlock(unfiledBlock(1))).toBe(true);
+    expect(isUnfiledBlock(unfiledBlock(2))).toBe(true);
+    for (const blocked of [
+      "the watch has a queued, running, waiting or interrupted run",
+      "a run of the watch has an open question",
+      "a message waits for the agent",
+      "an answer waits for its run",
+    ]) {
+      expect(isUnfiledBlock(blocked)).toBe(false);
+    }
   });
 });
