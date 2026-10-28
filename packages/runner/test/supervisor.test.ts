@@ -154,8 +154,8 @@ describe("the supervisor", () => {
     expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", { status: "done", summary: "The stack is up.", opsFollowUp: null, error: null });
     expect(s.fake.runs.addMessage).toHaveBeenLastCalledWith("ops1", { text: "The stack is up." });
     expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["make up"]);
-    // The api ends the watch of an ops run (WT-556): the supervisor does not.
-    expect(s.fake.watches.merged).not.toHaveBeenCalled();
+    // The supervisor does not end the watch of an ops run: WT-556 puts that in the api.
+    expect(s.fake.watches.done).not.toHaveBeenCalled();
   });
 
   for (const action of ["runner", "up"] as const) {

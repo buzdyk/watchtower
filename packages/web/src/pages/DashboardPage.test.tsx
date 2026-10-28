@@ -308,7 +308,7 @@ describe("the claim of the runner", () => {
       reason: null,
       reportedAt: at(0),
     };
-    renderApp(fakeClient({ checkout: async () => ({ lease: null, report }), runner: down }));
+    renderApp(fakeClient({ checkout: async () => ({ report }), runner: down }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/^Could not load the state of the claim of the runner\.$/);
     expect(screen.getByRole("status")).toHaveTextContent("Checkout at abc1234, current with origin/main.");
   });

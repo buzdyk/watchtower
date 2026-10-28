@@ -421,6 +421,8 @@ export function fakeClient() {
           blocked: null,
         }),
       ),
+      // The user ends the watch.
+      done: vi.fn(async (id: string) => ({ id, issue: "WT-12", createdAt: now, doneAt: now, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null })),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
       extractions: vi.fn(async (_watchId: string): Promise<Extraction[]> => []),
       suggest: vi.fn(

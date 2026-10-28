@@ -2,6 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OpsAction, RunStackService } from "@watchtower/contract";
+import { vi } from "vitest";
 import { createOpsTools, type OpsToolContext, type OpsToolset } from "../src/ops-tools.ts";
 import { createOps, type Exec, type ExecResult, SERVICES } from "../src/ops.ts";
 import { fakeClient, run } from "./fakes.ts";
@@ -41,7 +42,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
   };
   const calls: { line: string; cwd: string; env: NodeJS.ProcessEnv }[] = [];
   const out = (output: string): ExecResult => ({ exitCode: 0, output });
-  const exec: Exec = async (file, args, { cwd, env }) => {
+  const exec = vi.fn<Exec>(async (file, args, { cwd, env }) => {
     const line = [file, ...args].join(" ");
     calls.push({ line, cwd, env });
     const failed = state.fail[line];
@@ -63,7 +64,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     }
     if (line === "make install" || line === "make runner" || line === "make up") return out(`${line}: ok\n`);
     return { exitCode: 127, output: `fake exec: no command ${line}\n` };
-  };
+  });
   return { exec, calls, state, lines: () => calls.map((c) => c.line) };
 }
 

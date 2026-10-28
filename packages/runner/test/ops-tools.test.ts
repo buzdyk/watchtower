@@ -254,6 +254,8 @@ describe("op_execute once", () => {
     const { call, fake, exec, make } = await opsSetup("up");
     await call(OP_EXECUTE);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: "The supervisor runs `make up`." });
+    const makeUp = exec.calls.findIndex((c) => c.line === "make up");
+    expect(fake.runs.addMessage.mock.invocationCallOrder[0]).toBeLessThan(exec.exec.mock.invocationCallOrder[makeUp]!);
     expect(executeNote("pull")).toBe("The supervisor runs `git fetch origin main && git merge --ff-only origin/main && make install`.");
     // A turn after a restart of the supervisor: a new toolset, and the note in the messages of the watch.
     fake.watches.messages.mockResolvedValue([message({ author: "agent", runId: "ops1", text: executeNote("up") })]);
