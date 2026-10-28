@@ -34,7 +34,8 @@ describe("ensureWorktree", () => {
     const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
     const path = join(repo, ".worktrees", "wt-12");
     mkdirSync(path, { recursive: true });
-    const warn = "WARN: git fetch origin failed or took too long; the script uses the refs that it has.";
+    // scripts/worktree prints no fetch WARN for a worktree that exists. The runner logs each WARN line that make prints.
+    const warn = "WARN: a test line.";
     const make = vi.fn<ExecFn>(async () => ({
       stdout: `.worktrees/wt-12 exists: no change.\nWORKTREE=${path}\n`,
       stderr: `${warn}\n`,

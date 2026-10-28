@@ -59,7 +59,7 @@ export function createWorktrees({
   // worktrees do not use. Two makes at the same time can collide, so they run in sequence.
   let queue: Promise<unknown> = Promise.resolve();
 
-  async function create(name: string, path: string, branch: string): Promise<string> {
+  async function runMake(name: string, path: string, branch: string): Promise<string> {
     let stdout: string;
     let stderr: string;
     try {
@@ -85,7 +85,7 @@ export function createWorktrees({
     ensureWorktree({ key, branch }) {
       const name = key.toLowerCase();
       const path = join(repo, ".worktrees", name);
-      const next = queue.then(() => create(name, path, branch));
+      const next = queue.then(() => runMake(name, path, branch));
       queue = next.catch(() => {});
       return next;
     },
