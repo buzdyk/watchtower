@@ -1,6 +1,10 @@
 # Stack
 
-`make up` starts the database, the api and the web app in compose, then the runner. See [runner.md](runner.md) for the runner.
+`make up` starts the database, the api, the web app and the browser in compose, then the runner. A worktree and a run of the runner are exceptions for the runner: see [runner.md](runner.md) and [worktrees.md](worktrees.md).
+
+## Browser
+
+The browser service, `watchtower-browser`, is a Playwright browser server for screenshots and e2e specs. Its port on the host is random, so each stack gets its own. `make status` or `docker compose port watchtower-browser 3000` prints the port.
 
 ## Postgres
 
@@ -10,7 +14,7 @@ The data is in `.data/pg` of the checkout, so each checkout and each worktree ha
 
 ## Compose only
 
-To start the database, the api and the web app without make, make `.data/pg` first. Else Docker makes it as root and the database cannot start. Give compose your uid and gid: without them, the database runs as 1000:1000 and cannot write to the files of a user with a different uid.
+To start the database, the api, the web app and the browser without make, make `.data/pg` first. Else Docker makes it as root and the database cannot start. Give compose your uid and gid: without them, the database runs as 1000:1000 and cannot write to the files of a user with a different uid.
 
 ```sh
 mkdir -p .data/pg

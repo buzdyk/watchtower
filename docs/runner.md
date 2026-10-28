@@ -4,7 +4,12 @@ The runner claims runs and starts and resumes their agents. It runs in the devco
 
 ## Start
 
-`make up` and `make runner` start the runner. Or start it directly:
+`make up` and `make runner` start the runner. There are two exceptions:
+
+- In a worktree, `make up` starts a runner only with `WORKTREE_RUNNER=1`.
+- In a run of the runner (`WATCHTOWER_RUN` is set), `make up` starts no runner and `make runner` fails.
+
+See [worktrees.md](worktrees.md). Or start the runner directly:
 
 ```sh
 pnpm dev:runner serve                    # claim runs, and resume runs on answers

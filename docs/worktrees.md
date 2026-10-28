@@ -8,7 +8,7 @@ A feature gets a worktree with its own branch, `.env` files, compose project and
 make worktree NAME=<name> [BRANCH=<branch>] [BASE=<ref>]
 ```
 
-The command makes `.worktrees/<name>` on its branch, with a copy of the `.env` files, its own compose project and its own API and web ports.
+The command makes `.worktrees/<name>` on its branch, with a copy of the `.env` files, its own compose project and its own API and web ports. The ports are `WATCHTOWER_API_PORT` and `WATCHTOWER_WEB_PORT` in the `.env` of the worktree.
 
 ## Branch rules
 
