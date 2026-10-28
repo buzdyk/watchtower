@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, type RunnerTask, type RunnerTestCase } from "vitest";
 import { type Db, migrationsFolder } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { activeRunStatuses } from "../src/db/schema.ts";
@@ -78,10 +78,11 @@ const applied = (db: Db) => rows<{ hash: string; created_at: string }>(db, sql`S
 
 const silent = () => {};
 
-// Each test migrates an empty PGlite of its own: about 5 s on CI, past the 15 s default under heavy load.
+// Most tests migrate an empty PGlite of their own: about 5 s on CI, past the 15 s default under heavy load.
 describe("migrations", { timeout: 60_000 }, () => {
-  it("have a 60 s timeout", ({ task }) => {
-    expect(task.timeout).toBe(60_000);
+  it("give each test a 60 s timeout", ({ task }) => {
+    const tests = (t: RunnerTask): RunnerTestCase[] => (t.type === "suite" ? t.tasks.flatMap(tests) : t.type === "test" ? [t] : []);
+    expect(tests(task.suite!).filter((t) => t.timeout !== 60_000).map((t) => t.name)).toEqual([]);
   });
 
   // drizzle-kit generates a snapshot from the last one. Two branches that each generate a migration
@@ -327,10 +328,6 @@ describe("migrations", { timeout: 60_000 }, () => {
   });
 
   describe("to timestamptz", () => {
-    it("have the 60 s timeout of the migrations", ({ task }) => {
-      expect(task.timeout).toBe(60_000);
-    });
-
     const before = "20261027175001_question_issue_null";
     // The timestamp columns: each *_at column, activity.at and runner_report.claim_stop_since.
     const timestampColumns = (db: Db) =>
