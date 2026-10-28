@@ -292,7 +292,7 @@ export function createRunner({
   // Wakeup ID to the time of the first failed try to file its extraction.
   const fileFailures = new Map<string, number>();
   // The base or the hold of each dev run, from its blockers (WT-120).
-  const order = createOrder({ client, github, root: worktrees.root });
+  const order = createOrder({ client, linear, github, root: worktrees.root });
   // The last line of the hold check of each queued dev run. The same line logs once.
   const holdLines = new Map<string, string>();
   // IDs of the answer and chat-reply wakeups whose run cannot run now: the run is running, or another run
@@ -460,7 +460,7 @@ export function createRunner({
         await startRun(r, { kind, prompt, cwd: worktrees.root, branch: null, worktree: null, epic }, stopBeats);
         return;
       }
-      const { base, heldBy } = await order.of(r);
+      const { base, heldBy } = await order.of(r, { atClaim: true });
       if (heldBy.length) {
         // The blockers changed after the check of the queue. The run waits in the queue again, and the claim
         // skips it until a check of the queue frees it.

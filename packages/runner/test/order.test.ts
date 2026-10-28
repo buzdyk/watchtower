@@ -21,15 +21,24 @@ const blocker = (key: string, status = "In Progress"): IssueBlocker => ({
 });
 const branchOf = (key: string) => `greg/${key.toLowerCase()}-work`;
 
-// blockers: the blockers of WT-12 in the API copy. branches: the blockers whose last dev run has a branch.
-// remote: the branches of origin, by default the branch of each blocker in branches.
+// blockers: the blockers of WT-12 in the API copy. inLinear: its blockers in Linear, by default the same.
+// branches: the blockers whose last dev run has a branch. remote: the branches of origin, by default the branch of
+// each blocker in branches.
 function setup({
   queue = [run({ kind: "implementation" })],
   blockers = [] as IssueBlocker[],
+  inLinear,
   branches = [] as string[],
   remote,
   earlier = [] as Run[],
-}: { queue?: Run[]; blockers?: IssueBlocker[]; branches?: string[]; remote?: string[]; earlier?: Run[] } = {}) {
+}: {
+  queue?: Run[];
+  blockers?: IssueBlocker[];
+  inLinear?: IssueBlocker[];
+  branches?: string[];
+  remote?: string[];
+  earlier?: Run[];
+} = {}) {
   const { fake, client } = fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
   const state = { blockers, queued: [] as Run[] };
@@ -53,10 +62,14 @@ function setup({
     const base = worktrees.ensureWorktree.mock.calls.at(-1)?.[0].base;
     return base ? base.slice("origin/".length) : "main";
   });
+  const linear = fakeLinear(issue());
+  linear.blockers.mockImplementation(async (key: string) =>
+    key === "WT-12" ? (inLinear ?? state.blockers).map(({ title: _title, ...b }) => b) : [],
+  );
   const q = fakeQuery(done);
-  const runner = createRunner({ client, query: q.query, toolset: q.toolset, linear: fakeLinear(issue()), github, worktrees });
-  const order = createOrder({ client, github, root: "/repo" });
-  return { fake, github, worktrees, runner, order, calls: q.calls, state };
+  const runner = createRunner({ client, query: q.query, toolset: q.toolset, linear, github, worktrees });
+  const order = createOrder({ client, linear, github, root: "/repo" });
+  return { fake, github, linear, worktrees, runner, order, calls: q.calls, state };
 }
 
 async function claimOnce(runner: ReturnType<typeof createRunner>) {
@@ -226,10 +239,41 @@ describe("the order of a dev run (WT-120)", () => {
     expect(again.worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
   });
 
-  it("an issue that the sync did not store has no blockers", async () => {
-    const { fake, order } = setup();
+  it("an issue that the sync did not store has no blockers in the check of the queue", async () => {
+    const { fake, order, linear } = setup();
     fake.issues.get.mockRejectedValueOnce(new ApiRequestError(404, { error: "issue not found" }));
     expect(await order.of(run({ kind: "implementation" }))).toEqual({ base: null, heldBy: [] });
+    expect(linear.blockers).not.toHaveBeenCalled();
+  });
+
+  it("a run whose issue is not in the copy, but whose blocker in Linear has a branch, is stacked at the claim", async () => {
+    const { fake, runner, worktrees, linear, github } = setup({ inLinear: [blocker("WT-7")], branches: ["WT-7"] });
+    fake.issues.get.mockRejectedValue(new ApiRequestError(404, { error: "issue not found" }));
+    await claimOnce(runner);
+    expect(linear.blockers).toHaveBeenCalledWith("WT-12");
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({
+      key: "WT-12",
+      branch: "greg/wt-12-store-the-runs",
+      base: "origin/greg/wt-7-work",
+    });
+    expect(github.openDraftPr.mock.calls[0]![0].base).toBe("greg/wt-7-work");
+  });
+
+  it("a copy that is one sync old: the claim holds the run on the blockers that Linear has now", async () => {
+    const { fake, runner, worktrees } = setup({ blockers: [], inLinear: [blocker("WT-7"), blocker("WT-8")], branches: ["WT-7", "WT-8"] });
+    await claimOnce(runner);
+    expect(fake.runs.update.mock.calls).toEqual([["run1", { status: "queued", heldBy: ["WT-7", "WT-8"] }]]);
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+  });
+
+  it("a claim that cannot read Linear fails the run, and does not start it off origin/main", async () => {
+    const { fake, runner, worktrees, linear } = setup({ blockers: [blocker("WT-7")], branches: ["WT-7"] });
+    linear.blockers.mockRejectedValueOnce(new Error("Linear could not get the blockers of WT-12: timeout"));
+    await claimOnce(runner);
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(fake.runs.update.mock.calls).toEqual([
+      ["run1", { status: "failed", error: "Linear could not get the blockers of WT-12: timeout" }],
+    ]);
   });
 
   it("a check of the queue that fails leaves the run as it is, and the claim goes on", async () => {

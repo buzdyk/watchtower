@@ -1,17 +1,20 @@
 import { ApiRequestError, isClosed, type Client, type Run } from "@watchtower/contract";
 import type { GitHubPort } from "./github.ts";
+import type { LinearPort } from "./linear.ts";
 
 // The declared order of the dev runs (WT-120). A Linear "blocked by" relation decides the order: the runner
 // stacks a dev run on the branch of its blocker, or holds the run while two or more blockers have a branch.
-// The blockers come from the copy that the sync keeps in the API (WT-106).
+// At the claim, the blockers come from Linear: the copy that the sync keeps in the API (WT-106) can be one sync
+// old, or not have the issue yet. The check of the queue on each poll reads the copy, so that a held run does not
+// send a Linear request on each poll.
 
 // base: the branch on origin that a new worktree starts from. Null: the default base of the runner.
 // heldBy: the open blockers with a branch that hold the run. Empty when the run is not held.
 export type Order = { base: string | null; heldBy: string[] };
 
 export type OrderPort = {
-  // The order of a dev run, at its claim or while it waits in the queue.
-  of: (run: Run) => Promise<Order>;
+  // The order of a dev run, at its claim or while it waits in the queue. atClaim: read the blockers from Linear.
+  of: (run: Run, options?: { atClaim?: boolean }) => Promise<Order>;
 };
 
 const free: Order = { base: null, heldBy: [] };
@@ -35,9 +38,21 @@ export function pickOrder(blockers: { key: string; branch: string | null }[], re
   return { base: null, heldBy: based.map((b) => b.key) };
 }
 
-export function createOrder({ client, github, root }: { client: Client; github: GitHubPort; root: string }): OrderPort {
-  // The blockers of the issue from the API copy. An issue that the sync did not store yet has none.
-  async function blockersOf(issue: string) {
+export function createOrder({
+  client,
+  linear,
+  github,
+  root,
+}: {
+  client: Client;
+  linear: Pick<LinearPort, "blockers">;
+  github: GitHubPort;
+  root: string;
+}): OrderPort {
+  // The blockers of the issue. At the claim, from Linear. Else from the API copy, where an issue that the sync did
+  // not store yet has none: the claim reads Linear again.
+  async function blockersOf(issue: string, atClaim: boolean) {
+    if (atClaim) return linear.blockers(issue);
     try {
       return (await client.issues.get(issue)).blockers;
     } catch (err) {
@@ -47,7 +62,7 @@ export function createOrder({ client, github, root }: { client: Client; github: 
   }
 
   return {
-    async of(run) {
+    async of(run, { atClaim = false } = {}) {
       // Only a dev run gets a worktree, so only a dev run has an order. A run with a worktree keeps its base.
       if (run.kind !== "implementation" || !run.issue || run.worktree) return free;
       // An earlier dev run of the issue made its branch: the worktree keeps its branch and its base.
@@ -55,7 +70,7 @@ export function createOrder({ client, github, root }: { client: Client; github: 
       if (lastDevBranch(earlier)) return free;
       // A blocker in another team has its code in another repo: it is no base and does not hold the run.
       const team = teamOf(run.issue);
-      const open = (await blockersOf(run.issue)).filter((b) => !isClosed(b) && teamOf(b.key) === team);
+      const open = (await blockersOf(run.issue, atClaim)).filter((b) => !isClosed(b) && teamOf(b.key) === team);
       if (open.length === 0) return free;
       const blockers = await Promise.all(
         open.map(async (b) => ({ key: b.key, branch: lastDevBranch(await client.runs.list({ issue: b.key })) })),

@@ -372,6 +372,64 @@ describe("createIssue", () => {
   });
 });
 
+describe("blockers", () => {
+  it("reads every page of the blocks relations, with the status of each blocker, and skips the others", async () => {
+    const bodies = [
+      {
+        data: {
+          issue: {
+            id: "uuid-wt-7",
+            updatedAt: "2026-10-06T00:00:00.000Z",
+            inverseRelations: {
+              nodes: [
+                { type: "blocks", issue: { identifier: "WT-5", completedAt: null, canceledAt: null, trashed: null, state: { name: "In Review" } } },
+                { type: "related", issue: { identifier: "WT-6", completedAt: null, canceledAt: null, trashed: null, state: { name: "Todo" } } },
+                { type: "blocks", issue: { identifier: "WT-9", completedAt: null, canceledAt: null, trashed: true, state: { name: "Todo" } } },
+              ],
+              pageInfo: { hasNextPage: true, endCursor: "c2" },
+            },
+          },
+        },
+      },
+      {
+        data: {
+          issue: {
+            id: "uuid-wt-7",
+            updatedAt: "2026-10-06T00:00:00.000Z",
+            inverseRelations: {
+              nodes: [
+                { type: "blocks", issue: { identifier: "NS-3", completedAt: "2026-10-05T00:00:00.000Z", canceledAt: null, trashed: null, state: { name: "Done" } } },
+              ],
+              pageInfo: { hasNextPage: false, endCursor: null },
+            },
+          },
+        },
+      },
+    ];
+    const requests: { query: string; variables: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(init.body as string));
+        return new Response(JSON.stringify(bodies[requests.length - 1]), { headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    expect(await createLinear("lin_api_test").blockers("WT-7")).toEqual([
+      { key: "WT-5", status: "In Review", closedAt: null },
+      { key: "NS-3", status: "Done", closedAt: "2026-10-05T00:00:00.000Z" },
+    ]);
+    expect(requests.map((r) => r.variables)).toEqual([
+      { key: "WT-7", after: null },
+      { key: "WT-7", after: "c2" },
+    ]);
+  });
+
+  it("throws when Linear sends no issue", async () => {
+    stubFetch({ data: { issue: null } });
+    await expect(createLinear("lin_api_test").blockers("WT-7")).rejects.toThrow("Linear sent no issue WT-7.");
+  });
+});
+
 describe("setBlockedBy", () => {
   // Sends the bodies in order, as Linear would.
   function stubLinear(...bodies: unknown[]) {
