@@ -198,8 +198,6 @@ export const wakeups = pgTable(
     then: text("then_start").$type<FileThen>(),
     // When the runner can resume the run. Null: due at once. Only a usage-limit wakeup sets it.
     dueAt: timestamptz("due_at"),
-    // runner-restarted or usage-limit: the error of the run before the cut chat turn on the failed run.
-    failed: jsonb("failed").$type<{ error: string | null }>(),
   },
   (t) => [index("wakeups_acked_idx").on(t.ackedAt)],
 );
@@ -257,6 +255,8 @@ export const runs = pgTable(
     // the run, and again when the run starts.
     baseSha: text("base_sha"),
     error: text("error"),
+    // The error of the run before a chat turn on the failed run. Only a change to running sets it.
+    failedBefore: jsonb("failed_before").$type<{ error: string | null }>(),
     summary: text("summary"),
     sdkSessionId: text("sdk_session_id"),
     // Null until the runner starts the agent.

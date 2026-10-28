@@ -133,6 +133,7 @@ export function run(over: Partial<Run> = {}): Run {
     prUrl: null,
     baseSha: null,
     error: null,
+    failedBefore: null,
     sdkSessionId: null,
     lastHeartbeatAt: null,
     createdAt: now,
@@ -268,7 +269,6 @@ export function wakeup(over: Partial<Wakeup> = {}): Wakeup {
     refId: "q1",
     then: null,
     dueAt: null,
-    failed: null,
     createdAt: now,
     ...over,
   };
@@ -356,7 +356,7 @@ export function fakeClient() {
       update: vi.fn(async (id: string, _input: unknown) => run({ id })),
       failUnreadable: vi.fn(async (_id: string, _error: string): Promise<void> => {}),
       heartbeat: vi.fn(async (id: string) => run({ id, lastHeartbeatAt: now })),
-      interrupt: vi.fn(async (id: string, reason: string, _more?: { resumeAt?: string; failed?: { error: string | null } }) =>
+      interrupt: vi.fn(async (id: string, reason: string, _more?: { resumeAt?: string }) =>
         run({ id, status: "interrupted", error: reason }),
       ),
       addMessage: vi.fn(async (runId: string, input: { text: string }) =>

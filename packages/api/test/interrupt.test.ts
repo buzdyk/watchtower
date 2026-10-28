@@ -5,6 +5,7 @@ import { agentRun, questionInput, setup } from "./helpers.ts";
 const REASON = "The runner stopped before the turn ended.";
 const LIMIT = "The turn stopped at a Claude usage limit.";
 const RESET = "2026-10-28T15:00:00.000Z";
+const EARLIER = "push_branch failed: the gate found a secret.";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -99,12 +100,12 @@ describe("interrupt", () => {
     ]);
   });
 
-  it("gives a null dueAt and a null failed to a runner-restarted wakeup", async () => {
+  it("gives a null dueAt to a runner-restarted wakeup", async () => {
     const { client } = await setup();
     const run = await agentRun(client);
     await client.runs.interrupt(run.id, REASON);
     expect(await client.wakeups.pending()).toEqual([
-      expect.objectContaining({ reason: "runner-restarted", dueAt: null, failed: null }),
+      expect.objectContaining({ reason: "runner-restarted", dueAt: null }),
     ]);
   });
 
@@ -129,14 +130,14 @@ describe("interrupt", () => {
     expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
   });
 
-  it.each([
-    ["a usage-limit", { resumeAt: RESET }, "The agent ended without a PR."],
-    ["a runner-restarted", {}, null],
-  ] as const)("keeps the error of the run before a cut chat turn on %s wakeup", async (_case, more, error) => {
+  it("keeps failedBefore of the turn on the interrupted run", async () => {
     const { client } = await setup();
     const run = await agentRun(client);
-    await client.runs.interrupt(run.id, LIMIT, { ...more, failed: { error } });
-    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ failed: { error } })]);
+    await client.runs.update(run.id, { status: "failed", error: EARLIER });
+    await client.runs.update(run.id, { status: "running", error: null, failedBefore: { error: EARLIER } });
+    const interrupted = await client.runs.interrupt(run.id, LIMIT, { resumeAt: RESET });
+    expect(interrupted).toMatchObject({ status: "interrupted", error: LIMIT, failedBefore: { error: EARLIER } });
+    expect(await client.runs.get(run.id)).toMatchObject({ failedBefore: { error: EARLIER } });
   });
 
   it("returns 400 for a resumeAt that is not a timestamp", async () => {

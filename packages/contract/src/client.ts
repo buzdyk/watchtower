@@ -261,7 +261,6 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
       // runner-restarted wakeup, or is failed after INTERRUPT_LIMIT of them in a row. With resumeAt, the turn
       // ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the run does not fail.
-      // With failed, the wakeup keeps the error of the run before a chat turn on a failed run.
       // 409 when the run is not running.
       interrupt: (runId: string, reason: string, more: Omit<s.InterruptRun, "reason"> = {}) =>
         call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason, ...more } satisfies s.InterruptRun),

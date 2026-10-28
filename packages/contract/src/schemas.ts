@@ -341,9 +341,6 @@ export const Wakeup = z.object({
   then: FileThen.nullable(),
   // When the runner can resume the run. Null: due at once. Only a usage-limit wakeup sets it.
   dueAt: Timestamp.nullable(),
-  // runner-restarted or usage-limit: the cut turn was a chat turn on a failed run, and this is the error of the
-  // run before that turn. The resume turn leaves the run failed with it, as the chat turn would. Else null.
-  failed: z.object({ error: z.string().nullable() }).nullable(),
   createdAt: Timestamp,
 });
 
@@ -458,6 +455,9 @@ export const PutRunStack = RunStack.omit({ reportedAt: true })
     path: ["error"],
   });
 
+// The error of a failed run before a chat turn on it.
+export const FailedBefore = z.object({ error: z.string().nullable() });
+
 export const Run = z.object({
   id: Id,
   watchId: Id,
@@ -477,6 +477,10 @@ export const Run = z.object({
   // the run, and again when the run starts.
   baseSha: Sha.nullable(),
   error: z.string().nullable(),
+  // The turn that runs, or that a stop, a crash or a usage limit cut, is a chat turn on a failed run: the
+  // error of the run before that turn. The turn that completes it leaves the run failed with this error when
+  // it does not fix the run. Null for the other turns.
+  failedBefore: FailedBefore.nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
   sdkSessionId: z.string().nullable(),
   // Null until the runner starts the agent.
@@ -596,18 +600,15 @@ export const UpdateRun = z
     baseSha: Sha.nullable(),
     error: z.string().nullable(),
     sdkSessionId: z.string().nullable(),
+    // Only with the change to running. A change to running without it sets it null.
+    failedBefore: FailedBefore.nullable(),
   })
   .partial();
 
 // The runner stopped before the turn of a running run ended. reason: why, for the error of the run.
 // resumeAt: the turn ended at a Claude usage limit. The wakeup is usage-limit, due at resumeAt. It is not
 // counted in the INTERRUPT_LIMIT count, and it does not reset that count.
-// failed: the turn was a chat turn on a failed run. The wakeup keeps the error of the run before that turn.
-export const InterruptRun = z.object({
-  reason: z.string().trim().min(1),
-  resumeAt: Timestamp.optional(),
-  failed: z.object({ error: z.string().nullable() }).optional(),
-});
+export const InterruptRun = z.object({ reason: z.string().trim().min(1), resumeAt: Timestamp.optional() });
 
 // The most runner-restarted wakeups in a row for one run. The next interrupt fails the run. A usage-limit
 // wakeup is not counted.

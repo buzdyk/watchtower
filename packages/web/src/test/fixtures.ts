@@ -52,6 +52,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     prUrl: null,
     baseSha: null,
     error: null,
+    failedBefore: null,
     sdkSessionId: null,
     lastHeartbeatAt: null,
     createdAt: "2026-10-20T10:00:00.000Z",

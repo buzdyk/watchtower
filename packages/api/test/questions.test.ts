@@ -179,7 +179,6 @@ describe("questions", () => {
         refId: question.id,
         then: null,
         dueAt: null,
-        failed: null,
         createdAt: expect.any(String),
       },
     ]);

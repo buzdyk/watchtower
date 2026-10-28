@@ -985,7 +985,10 @@ describe("implementation runs", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(runUpdates()[0]).toEqual(["run1", { status: "running", error: null }]);
+    expect(runUpdates()[0]).toEqual([
+      "run1",
+      { status: "running", error: null, failedBefore: { error: "The agent ended without a PR." } },
+    ]);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
   });
 

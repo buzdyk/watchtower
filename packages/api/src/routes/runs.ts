@@ -226,10 +226,14 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         }
         // The change to running also sets the heartbeat. A waiting run keeps the heartbeat of its last turn,
         // and the heartbeat check of another runner must not find the new turn stale before its first beat.
+        // It also sets failedBefore for the new turn, null when the input has none, so that the error of an
+        // earlier chat turn on a failed run does not stay. Only a change to running sets failedBefore.
+        const { failedBefore = null, ...set } = input;
         const at = now();
+        const turn = input.status === "running" ? { lastHeartbeatAt: at, failedBefore } : {};
         const [row] = await tx
           .update(runs)
-          .set({ ...input, ...(input.status === "running" ? { lastHeartbeatAt: at } : {}), updatedAt: at })
+          .set({ ...set, ...turn, updatedAt: at })
           .where(and(eq(runs.id, run.id), input.status === "running" ? ne(runs.status, "running") : undefined))
           .returning(fields(runs));
         // The global write lock of db.write (ADR 0014, WT-419) runs the writes one after the other on any pool
@@ -248,7 +252,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // With resumeAt, the turn ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the
     // limit does not count it.
     .post("/:id/interrupt", async (c) => {
-      const { reason, resumeAt, failed = null } = await readBody(c, InterruptRun);
+      const { reason, resumeAt } = await readBody(c, InterruptRun);
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         if (run.status !== "running") throw conflict(`only a running run can be interrupted; the run is ${run.status}`);
@@ -264,7 +268,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const wakeup = resumeAt
           ? { reason: "usage-limit" as const, dueAt: resumeAt }
           : { reason: "runner-restarted" as const };
-        await addWakeup(tx, { ...wakeup, failed, runId: run.id, refId: run.id });
+        await addWakeup(tx, { ...wakeup, runId: run.id, refId: run.id });
         const [row] = await tx
           .update(runs)
           .set({ status: "interrupted", error: reason, updatedAt: now() })

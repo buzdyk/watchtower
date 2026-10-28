@@ -14,26 +14,15 @@ const columns = {
   refId: wakeups.refId,
   then: wakeups.then,
   dueAt: wakeups.dueAt,
-  failed: wakeups.failed,
   createdAt: wakeups.createdAt,
 };
 
-// then: only a file-extraction wakeup has it. dueAt: only a usage-limit wakeup has it. failed: only a
-// runner-restarted or usage-limit wakeup has it.
+// then: only a file-extraction wakeup has it. dueAt: only a usage-limit wakeup has it.
 export async function addWakeup(
   store: Store,
-  wakeup: {
-    reason: WakeupReason;
-    runId: string;
-    refId: string;
-    then?: FileThen | null;
-    dueAt?: string | null;
-    failed?: { error: string | null } | null;
-  },
+  wakeup: { reason: WakeupReason; runId: string; refId: string; then?: FileThen | null; dueAt?: string | null },
 ) {
-  await store
-    .insert(wakeups)
-    .values({ id: randomUUID(), then: null, dueAt: null, failed: null, ...wakeup, createdAt: now() });
+  await store.insert(wakeups).values({ id: randomUUID(), then: null, dueAt: null, ...wakeup, createdAt: now() });
 }
 
 export function wakeupRoutes(db: Api) {

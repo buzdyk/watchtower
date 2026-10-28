@@ -803,7 +803,12 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(1);
-    expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", { status: "running", error: null });
+    // The change to running keeps the error of the failed run as failedBefore of the turn.
+    expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", {
+      status: "running",
+      error: null,
+      failedBefore: { error: "boom" },
+    });
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "Retried.", subagent: null });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
     expect(fake.runs.update).toHaveBeenCalledTimes(2);

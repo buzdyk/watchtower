@@ -1,6 +1,6 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
-import type { Wakeup } from "@watchtower/contract";
+import type { UpdateRun, Wakeup } from "@watchtower/contract";
 import { createRunner, USAGE_LIMIT_DELAY_MS } from "../src/runner.ts";
 import {
   assistant,
@@ -89,11 +89,14 @@ function wire(fake: ReturnType<typeof fakeClient>["fake"], store: Store) {
   // The draft of WT-12 is published, so a turn of the scoping run ends it done.
   fake.drafts.get.mockResolvedValue(draft({ completedAt: iso(T0) }));
   fake.runs.get.mockImplementation(async () => store.current);
-  fake.runs.update.mockImplementation(
-    async (_id: string, input: unknown) => (store.current = { ...store.current, ...(input as object) }),
-  );
+  // As the API does: a change to running sets failedBefore, null when the input has none.
+  fake.runs.update.mockImplementation(async (_id: string, raw: unknown) => {
+    const input = raw as UpdateRun;
+    const turn = input.status === "running" ? { failedBefore: input.failedBefore ?? null } : {};
+    return (store.current = { ...store.current, ...input, ...turn });
+  });
   fake.runs.interrupt.mockImplementation(async (id: string, reason: string, more = {}) => {
-    const { resumeAt, failed = null } = more;
+    const { resumeAt } = more;
     store.pending.push(
       wakeup({
         id: `wk${++store.seq}`,
@@ -101,7 +104,6 @@ function wire(fake: ReturnType<typeof fakeClient>["fake"], store: Store) {
         reason: resumeAt ? "usage-limit" : "runner-restarted",
         refId: id,
         dueAt: resumeAt ?? null,
-        failed,
         createdAt: iso(store.clock.now),
       }),
     );
@@ -404,21 +406,24 @@ describe("a usage limit", () => {
       return ctx;
     }
 
-    it("keeps the earlier error on the usage-limit wakeup, and the turn after the reset leaves the run failed with it", async () => {
+    it("keeps the earlier error on the run at the chat turn, and the turn after the reset leaves the run failed with it", async () => {
       const { fake, runner, calls, store } = failedRun(hitsLimit);
       await runner.poll();
       await runner.idle();
-      expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), {
-        resumeAt: iso(RESET),
-        failed: { error: EARLIER },
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", {
+        status: "running",
+        error: null,
+        failedBefore: { error: EARLIER },
       });
-      expect(store.pending).toEqual([expect.objectContaining({ reason: "usage-limit", failed: { error: EARLIER } })]);
+      expect(store.current).toMatchObject({ status: "interrupted", failedBefore: { error: EARLIER } });
+      expect(store.pending).toEqual([expect.objectContaining({ reason: "usage-limit" })]);
 
       store.clock.now = RESET;
       await runner.poll();
       await runner.idle();
       expect(calls).toHaveLength(2);
       expect(calls[1]!.prompt).toBe(PROMPT);
+      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: EARLIER });
       expect(store.current).toMatchObject({ status: "failed", error: EARLIER });
     });
 
@@ -432,7 +437,7 @@ describe("a usage limit", () => {
       expect(store.current).toMatchObject({ status: "done", error: null });
     });
 
-    it("keeps the earlier error on the runner-restarted wakeup after a stop, and the restart turn leaves the run failed with it", async () => {
+    it("leaves the run failed with the earlier error after a stop in the chat turn and a restart", async () => {
       const first = failedRun(async function* ({ options }) {
         yield init("sdk-1");
         await new Promise((_, reject) =>
@@ -442,12 +447,8 @@ describe("a usage limit", () => {
       await first.runner.poll();
       await vi.waitFor(() => expect(first.calls).toHaveLength(1));
       await first.runner.stop();
-      expect(first.fake.runs.interrupt).toHaveBeenCalledWith("run1", "The runner stopped before the turn ended.", {
-        failed: { error: EARLIER },
-      });
-      expect(first.store.pending).toEqual([
-        expect.objectContaining({ reason: "runner-restarted", failed: { error: EARLIER } }),
-      ]);
+      expect(first.fake.runs.interrupt).toHaveBeenCalledWith("run1", "The runner stopped before the turn ended.");
+      expect(first.store.pending).toEqual([expect.objectContaining({ reason: "runner-restarted" })]);
 
       const second = setup(async function* () {
         yield init("sdk-1");
@@ -457,6 +458,53 @@ describe("a usage limit", () => {
       await second.runner.idle();
       expect(second.calls[0]!.prompt).toMatch(/^The runner restarted before your last turn ended\./);
       expect(first.store.current).toMatchObject({ status: "failed", error: EARLIER });
+    });
+
+    it("leaves the run failed with the earlier error after a crash in the chat turn and the heartbeat check", async () => {
+      // The first runner crashes in the chat turn: its turn never ends, and it sends no more heartbeats.
+      const first = failedRun(async function* () {
+        yield init("sdk-1");
+        await new Promise(() => {});
+      });
+      await first.runner.poll();
+      await vi.waitFor(() => expect(first.calls).toHaveLength(1));
+      expect(first.store.current).toMatchObject({ status: "running", error: null, failedBefore: { error: EARLIER } });
+
+      const second = setup(async function* () {
+        yield init("sdk-1");
+        yield result();
+      }, first.store);
+      first.store.clock.now = T0 + 4 * 60_000;
+      first.store.current = { ...first.store.current, lastHeartbeatAt: iso(T0) };
+      second.fake.runs.list.mockImplementation(async () =>
+        first.store.current.status === "running" ? [first.store.current] : [],
+      );
+      await second.runner.poll();
+      expect(second.fake.runs.interrupt).toHaveBeenCalledWith(
+        "run1",
+        "No heartbeat. The runner stopped without a clean shutdown.",
+      );
+      await second.runner.poll();
+      await second.runner.idle();
+      expect(second.calls[0]!.prompt).toMatch(/^The runner restarted before your last turn ended\./);
+      expect(first.store.current).toMatchObject({ status: "failed", error: EARLIER });
+    });
+
+    it("clears the earlier error on the next change to running that has none", async () => {
+      const { fake, runner, store } = failedRun(async function* () {
+        yield init("sdk-1");
+        yield result();
+      });
+      await runner.poll();
+      await runner.idle();
+      expect(store.current).toMatchObject({ status: "failed", failedBefore: { error: EARLIER } });
+      // A later chat turn on the run, after an answer that made it waiting again: no earlier error.
+      store.current = { ...store.current, status: "waiting", error: null };
+      store.pending.push(wakeup({ id: "wc2", reason: "chat-reply", refId: "m1" }));
+      await runner.poll();
+      await runner.idle();
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null });
+      expect(store.current.failedBefore).toBeNull();
     });
   });
 
