@@ -251,7 +251,7 @@ describe("runs", () => {
     expect(claimed?.claimedAt).toBe(claimed?.updatedAt);
   });
 
-  // The runner holds a dev run with two or more open blockers that have a branch.
+  // The runner holds a dev run with two or more open blockers that have a branch (ADR 0018).
   it("skips a held run in the claim until the runner clears heldBy", async () => {
     const { client } = await setup();
     const held = await startRun(client, "WT-1");
