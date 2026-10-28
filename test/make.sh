@@ -328,6 +328,11 @@ out=$(w runner 'WATCHTOWER_API_URL=http://[::1]:8100' 2>&1); rc=$?
 refused "runner in a worktree with the primary port in an IPv6 URL fails and starts no runner" "$primary"
 out=$(w runner WATCHTOWER_API_PORT= 2>&1); rc=$?
 refused "runner in a worktree with an empty port on the command line fails and says why" "has no WATCHTOWER_API_PORT"
+# A port with leading zeros is the same port: http://localhost:08100 connects to 8100.
+out=$(WPORT=08100 w runner 2>&1); rc=$?
+refused "runner in a worktree with the primary port and leading zeros fails and starts no runner" "$primary"
+out=$(WPORT=8200 PPORT=08200 w runner 2>&1); rc=$?
+refused "runner in a worktree with the port of a primary .env with leading zeros fails" "port 8200 is the port of the primary api"
 out=$(PRIMARY_ENV="$tmp/no-such-env" WPORT=8100 w runner 2>&1); rc=$?
 refused "runner in a worktree with port 8100 and no primary .env fails and starts no runner" "$primary"
 : > "$tmp/calls"

@@ -78,10 +78,14 @@ URL_HOST := $(lastword $(subst @, ,$(word 2,$(subst /, ,$(WATCHTOWER_API_URL))))
 # $(call digits,x) is x when x is all digits, else empty.
 digits = $(if $(strip $(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 4,,$(subst 5,,$(subst 6,,$(subst 7,,$(subst 8,,$(subst 9,,$(1)))))))))))),,$(1))
 URL_PORT := $(if $(findstring :,$(URL_HOST)),$(call digits,$(lastword $(subst :, ,$(URL_HOST)))))
+# $(call nozeros,x) removes the leading zeros of each word of x: 08100 and 8100 are the same port.
+# A word of zeros only becomes 0.
+nozero = $(if $(filter 0%,$(1)),$(if $(filter 0,$(1)),0,$(call nozero,$(patsubst 0%,%,$(1)))),$(1))
+nozeros = $(foreach w,$(1),$(call nozero,$(w)))
 ifneq ($(WORKTREE),)
-PRIMARY_PORT := $(or $(shell sed -n 's/^WATCHTOWER_API_PORT=//p' '$(PRIMARY_ENV_FILE)' 2>/dev/null),8100)
+PRIMARY_PORT := $(call nozeros,$(or $(shell sed -n 's/^WATCHTOWER_API_PORT=//p' '$(PRIMARY_ENV_FILE)' 2>/dev/null),8100))
 NO_RUNNER_PORT := $(if $(and $(SET_PORT),$(URL_PORT)),,1)
-PRIMARY_RUNNER_PORT := $(if $(NO_RUNNER_PORT),,$(filter $(PRIMARY_PORT),$(URL_PORT)))
+PRIMARY_RUNNER_PORT := $(if $(NO_RUNNER_PORT),,$(filter $(PRIMARY_PORT),$(call nozeros,$(URL_PORT))))
 endif
 
 # watchtower-db runs as the user of make, so the files of .data/pg belong to that user and not to
