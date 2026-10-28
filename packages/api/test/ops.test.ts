@@ -73,11 +73,13 @@ describe("ops", () => {
     await client.runs.update(a.id, { sdkSessionId: "s1" });
     await client.runs.update(a.id, { status: "done" });
     const { run: b } = await client.ops.start({ action: "up" });
+    // The 409 names the active ops run in its error, also when that run has an error of its own.
+    await client.runs.update(b.id, { error: "The supervisor restarted." });
+    const busy = `another ops run is active: ${b.id}`;
     for (const status of ["running", "queued", "waiting"]) {
-      const res = await call("PATCH", `/runs/${a.id}`, { status });
-      expect(res.status, status).toBe(409);
-      expect(Run.parse(res.body)).toEqual(await client.runs.get(b.id));
+      expect(await call("PATCH", `/runs/${a.id}`, { status }), status).toMatchObject({ status: 409, body: { error: busy } });
     }
+    await expect(client.runs.update(a.id, { status: "running" })).rejects.toThrow(busy);
     expect((await client.runs.get(a.id)).status).toBe("done");
     // A change that does not make the run active is not stopped.
     expect((await call("PATCH", `/runs/${a.id}`, { status: "failed", error: "gone" })).status).toBe(200);
