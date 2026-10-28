@@ -51,9 +51,13 @@ async function main() {
   });
   front.listen(PORT, "0.0.0.0", () => console.log(`Listening on ws://0.0.0.0:${PORT}/`));
 
-  // If Chromium stops, exit, so that compose restarts the service.
-  server.on("close", () => process.exit(1));
-  const close = () => server.close().then(() => process.exit(0));
+  // If Chromium stops, exit 1, so that compose restarts the service. A stop on a signal exits 0.
+  let stopping = false;
+  server.on("close", () => process.exit(stopping ? 0 : 1));
+  const close = () => {
+    stopping = true;
+    server.close();
+  };
   process.on("SIGTERM", close);
   process.on("SIGINT", close);
 }
