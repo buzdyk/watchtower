@@ -181,6 +181,13 @@ check "--github: skips files of another type and files that do not exist" \
 check "--github: no file is no hit" 'scripts/prose-lint --github'
 check "--github: a directory gives its prose and code files, as in file mode" \
   '[ "$(scripts/prose-lint --github "$tmp/dir" | grep "^::warning" | sed -E "s|^::warning file=$tmp/dir/([^,]+),.*|\1|" | sort | tr "\n" " ")" = "Makefile a.md sub/b.ts sub/c.sh sub/tool " ]'
+mkdir -p "$tmp/link/docs/skills/x" "$tmp/link/.claude/skills"
+printf 'a guard\n' >"$tmp/link/docs/skills/x/SKILL.md"
+ln -s ../../docs/skills/x "$tmp/link/.claude/skills/x"
+check "--github: a symlink to a directory gives no files, so its target file gives one warning" \
+  '[ "$(cd "$tmp/link" && "$OLDPWD/scripts/prose-lint" --github docs/skills/x/SKILL.md .claude/skills/x | grep -c "^::warning")" = 1 ]'
+check "file mode: a directory walk does not follow a symlink to a directory" \
+  '[ "$(lint "$tmp/link")" = "1: guard" ]'
 for i in $(seq 12); do echo "a guard"; done >"$tmp/src/many.md"
 check "--github: a notice gives the number of all hits" \
   '[ "$(scripts/prose-lint --github "$tmp/src/many.md" | tail -n 1)" = "::notice::prose-lint: 12 hits" ]'
