@@ -923,7 +923,7 @@ export const Extraction = z.object({
 export const EXTRACTION_PAGE_MAX = 50;
 
 // The order of GET /extractions: unfiled, then fixing, then the filed, dropped and fixed ones. Newest first in
-// each: by createdAt for unfiled and fixing, by decidedAt for the others. Then by the order of the inserts.
+// each: by createdAt for unfiled and fixing, by decidedAt for the others. Then the newest seq first.
 // status: a comma list, for example "unfiled,fixing". No status gives all statuses. No limit gives all the rows
 // after the cursor. cursor: the next of the previous page.
 export const ExtractionListQuery = z.object({

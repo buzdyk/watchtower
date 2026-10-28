@@ -201,9 +201,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     },
     extractions: {
       // The extractions of all the watches, in the order of ExtractionListQuery. With a limit, a page of at most
-      // limit rows. Its next is the cursor of the page after it.
-      list: ({ status, ...params }: { status?: s.ExtractionStatus[]; limit?: number; cursor?: string } = {}) =>
-        call("GET", `/extractions${query({ ...params, status: status?.join(",") })}`, s.ExtractionPage),
+      // limit rows. Its next is the cursor of the page after it. An empty status sends no status, as no status
+      // does: the api gives all statuses.
+      list: ({ status = [], ...params }: { status?: s.ExtractionStatus[]; limit?: number; cursor?: string } = {}) =>
+        call("GET", `/extractions${query({ ...params, status: status.join(",") || undefined })}`, s.ExtractionPage),
       // An unfiled extraction on the watch of the run.
       record: (input: s.RecordExtraction) => call("POST", "/extractions", s.Extraction, input),
       get: (extractionId: string) => call("GET", `/extractions/${id(extractionId)}`, s.Extraction),
