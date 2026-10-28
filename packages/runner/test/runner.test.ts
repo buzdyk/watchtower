@@ -715,7 +715,9 @@ describe("wakeups", () => {
       await gate.promise;
       yield result();
     });
-    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "w1" }), wakeup({ id: "w2" })]);
+    // Two reviews: the answers of two questions of a run go to one turn.
+    const answered = { reason: "review-answered" as const, refId: "r1" };
+    fake.wakeups.pending.mockResolvedValue([wakeup({ id: "w1", ...answered }), wakeup({ id: "w2", ...answered })]);
     await runner.poll();
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     await runner.poll();
@@ -922,6 +924,7 @@ describe("wakeups", () => {
     expect(fake.drafts.complete).not.toHaveBeenCalled();
 
     // The answer resumes the run, and its text goes to the same run.
+    fake.questions.list.mockResolvedValue([]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w2" })]);
     await runner.poll();
     await runner.idle();
@@ -947,6 +950,7 @@ describe("wakeups", () => {
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
 
     // The answer resumes the same run.
+    fake.questions.list.mockResolvedValue([]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w2" })]);
     await runner.poll();
     await runner.idle();
@@ -1568,6 +1572,163 @@ const untilAborted = (options: { abortController?: AbortController }) =>
   );
 
 const STOPPED = "The runner stopped before the turn ended.";
+
+// WT-449: the agent asked more than one question in one turn. A fake API holds the questions and the
+// wakeups of run1. The answers wait until the run has no open question, and then go to one turn.
+describe("answers to more than one question", () => {
+  const asked = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      question({
+        id: `q${i + 1}`,
+        question: `Question ${i + 1}?`,
+        status: "open",
+        answer: null,
+        createdAt: `2026-10-23T10:00:0${i}.000Z`,
+      }),
+    );
+
+  function api(over: Parameters<typeof stored>[0] = {}, questions = asked(3)) {
+    const t = setup(async function* () {
+      yield init("sdk-1");
+      yield result();
+    });
+    const { fake } = t;
+    let current = stored(over);
+    const pending: ReturnType<typeof wakeup>[] = [];
+    fake.runs.get.mockImplementation(async () => current);
+    fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
+      const change = input as Partial<ReturnType<typeof stored>>;
+      if (change.status === "running" && current.status === "running") {
+        throw new ApiRequestError(409, { error: RUN_IS_RUNNING });
+      }
+      return (current = { ...current, ...change });
+    });
+    fake.questions.list.mockImplementation(async (params) =>
+      questions.filter((q) => q.runId === params?.runId && (!params?.status || q.status === params.status)),
+    );
+    fake.questions.get.mockImplementation(async (id: string) => questions.find((q) => q.id === id)!);
+    fake.wakeups.pending.mockImplementation(async () => [...pending]);
+    fake.wakeups.ack.mockImplementation(async (id: string) => pending.splice(pending.findIndex((w) => w.id === id), 1)[0]!);
+    // The user answers a question: the API closes it and makes its wakeup.
+    const answer = (id: string, optionKey = "a", text = "") => {
+      const i = questions.findIndex((q) => q.id === id);
+      questions[i] = { ...questions[i]!, status: "answered", answer: { optionKey, text, answeredBy: "greg", answeredAt: claimed.createdAt } };
+      pending.push(wakeup({ id: `w-${id}`, refId: id }));
+    };
+    const poll = async () => {
+      await t.runner.poll();
+      await t.runner.idle();
+    };
+    return { ...t, pending, answer, poll, run: () => current, questions };
+  }
+
+  it("starts no turn on an answer while the run has another open question, and logs it once", async () => {
+    const { calls, pending, answer, poll, logs, fake } = api();
+    answer("q1");
+    await poll();
+    await poll();
+    expect(calls).toHaveLength(0);
+    expect(pending.map((w) => w.id)).toEqual(["w-q1"]);
+    expect(fake.runs.update).not.toHaveBeenCalled();
+    expect(logs).toEqual(["question-answered q1: run run1 has an open question. It resumes with all the answers."]);
+  });
+
+  it("starts no turn on an answer when the read of the open questions fails", async () => {
+    const { calls, pending, answer, poll, logs, fake } = api({}, asked(1));
+    answer("q1");
+    fake.questions.list.mockRejectedValueOnce(new Error("api is down"));
+    await poll();
+    expect(calls).toHaveLength(0);
+    expect(pending.map((w) => w.id)).toEqual(["w-q1"]);
+    expect(logs).toEqual(["read the open questions of run run1: Error: api is down"]);
+    await poll();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("starts one turn with each pending answer when the run has no open question, and acks and logs each", async () => {
+    const { calls, pending, answer, poll, linear, fake } = api({}, asked(2));
+    // The user answers the second question first.
+    answer("q2", "b", "Scale later.");
+    answer("q1", "a");
+    await poll();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.resume).toBe("sdk-1");
+    expect(calls[0]!.prompt).toBe(
+      [
+        "Your questions have answers. Continue the work.",
+        "",
+        "Question: Question 1?",
+        "Chosen option: a (SQLite)",
+        "",
+        "Question: Question 2?",
+        "Chosen option: b (Postgres)",
+        "Answer text: Scale later.",
+      ].join("\n"),
+    );
+    expect(pending).toEqual([]);
+    expect(fake.wakeups.ack.mock.calls.map(([id]) => id).sort()).toEqual(["w-q1", "w-q2"]);
+    expect(linear.comment.mock.calls.map(([, body]) => body.split("\n")[0]).sort()).toEqual([
+      "**Answered:** Question 1?",
+      "**Answered:** Question 2?",
+    ]);
+    await poll();
+    expect(calls).toHaveLength(1);
+    expect(linear.comment).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts one turn after the third of three answers", async () => {
+    const { calls, answer, poll, run } = api();
+    answer("q1");
+    await poll();
+    answer("q2");
+    await poll();
+    expect(calls).toHaveLength(0);
+    answer("q3");
+    await poll();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.prompt.match(/^Question: /gm)).toHaveLength(3);
+    expect(run().status).toBe("done");
+  });
+
+  it("resumes a pending runner-restarted wakeup first, and tells the agent that a question is open", async () => {
+    const { calls, pending, answer, poll } = api({ status: "interrupted" });
+    answer("q1");
+    pending.unshift(wakeup({ id: "wr", reason: "runner-restarted", refId: "run1" }));
+    await poll();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.prompt).toMatch(/^The runner restarted before your last turn ended\./);
+    expect(calls[0]!.prompt).toContain("Your question to the user is still open.");
+    expect(pending.map((w) => w.id)).toEqual(["w-q1"]);
+  });
+
+  it("gives a chat reply a chat turn while a question is open, and the run stays waiting", async () => {
+    const { calls, pending, answer, poll, fake, run } = api();
+    answer("q1");
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
+    pending.push(wakeup({ id: "wm", reason: "chat-reply", refId: "m1" }));
+    await poll();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.prompt).toContain("Why do you wait?");
+    expect(calls[0]!.prompt).toContain("Your question to the user is still open.");
+    expect(run().status).toBe("waiting");
+    expect(pending.map((w) => w.id)).toEqual(["w-q1"]);
+  });
+
+  it("starts no turn when the change to running of the batch gets 409, and keeps each wakeup pending", async () => {
+    const { calls, pending, answer, poll, logs, fake } = api({ status: "running" }, asked(2));
+    answer("q1");
+    answer("q2");
+    await poll();
+    await poll();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    expect(pending.map((w) => w.id)).toEqual(["w-q1", "w-q2"]);
+    expect(logs).toEqual([
+      `question-answered q1: ${RUN_IS_RUNNING}. Run run1 resumes when it stops running.`,
+      `question-answered q2: ${RUN_IS_RUNNING}. Run run1 resumes when it stops running.`,
+    ]);
+  });
+});
 
 describe("restarts", () => {
   it("stop aborts a running query and interrupts the run", async () => {

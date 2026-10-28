@@ -39,6 +39,7 @@ import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import { changedIssues, changedSection, epicMember, PublishError, publishDraft, readEpic } from "./publish.ts";
 import {
+  answersPrompt,
   chatPrompt,
   chatReplyPrompt,
   handoffPrompt,
@@ -293,6 +294,8 @@ export function createRunner({
   // IDs of the answer and chat-reply wakeups whose run cannot run now: the run is running, or another run
   // is active. The runner logged them.
   const blocked = new Set<string>();
+  // IDs of the answer wakeups whose run has an open question. The runner logged them.
+  const answersWait = new Set<string>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();
   // Set when a claimed run has no readable ID: the runner cannot fail it, so it stops claiming. Else each claim
@@ -653,6 +656,15 @@ export function createRunner({
   // Resumes the run of the wakeup with its Agent SDK session ID. A done or failed run runs again: the
   // same run, not a new one.
   async function resume(wakeup: Wakeup): Promise<Outcome> {
+    // The poll starts an answer only on a run with no open question. One turn gets all the answers of the
+    // run. The pending list comes after the check of the poll: a later answer is to a question of a later turn.
+    let wakeups = [wakeup];
+    if (wakeup.reason === "question-answered") {
+      const answered = (await client.wakeups.pending()).filter(
+        (w) => w.runId === wakeup.runId && w.reason === "question-answered",
+      );
+      wakeups = answered.some((w) => w.id === wakeup.id) ? answered : [wakeup];
+    }
     const found = await client.runs.get(wakeup.runId);
     // A run from before the kind was stored: an implementation run has a branch.
     const r = { ...found, kind: found.kind ?? (found.branch ? "implementation" : "scoping") } satisfies Run;
@@ -673,7 +685,7 @@ export function createRunner({
       // The update comes before the ack. When the update fails, the wakeup stays pending, and the next poll
       // tries again: an interrupted run with no wakeup blocks its watch.
       await client.runs.update(r.id, { status: "failed", error: "No Agent SDK session to resume." });
-      await client.wakeups.ack(wakeup.id);
+      for (const w of wakeups) await client.wakeups.ack(w.id);
       return "failed";
     }
     // A chat message to a run that waits for an answer: after the turn, the run waits for the answer
@@ -694,6 +706,8 @@ export function createRunner({
       const text = (await client.watches.messages(r.watchId)).find((m) => m.id === wakeup.refId)?.text;
       if (text === undefined) throw new Error(`No message ${wakeup.refId} in watch ${r.watchId}.`);
       prompt = chatReplyPrompt(text, questionOpen);
+    } else if (wakeup.reason === "question-answered") {
+      prompt = answersPrompt(await Promise.all(wakeups.map((w) => client.questions.get(w.refId))));
     } else {
       prompt = await resumePrompt(client, wakeup, questionOpen);
     }
@@ -713,23 +727,26 @@ export function createRunner({
       const chat = wakeup.reason === "chat-reply";
       const later = chat && (watch.runs.at(-1)?.id ?? r.id) !== r.id;
       if (watch.doneAt !== null || later) {
-        log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} does not resume.`);
-        await (chat ? client.wakeups.ack(wakeup.id, { delivered: false }) : client.wakeups.ack(wakeup.id));
-        blocked.delete(wakeup.id);
+        for (const w of wakeups) {
+          log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} does not resume.`);
+          await (chat ? client.wakeups.ack(w.id, { delivered: false }) : client.wakeups.ack(w.id));
+          blocked.delete(w.id);
+        }
         return "done";
       }
       // The run is running, or another run is active. The wakeup stays pending, and a later poll resumes the
       // run. A running run with no turn gets no heartbeat: the heartbeat check interrupts it, and its
       // runner-restarted wakeup goes first. The error of the 409 gives the case, as the watch can change
       // after the update. One log line for each wakeup, not one for each poll.
-      if (!blocked.has(wakeup.id)) {
-        blocked.add(wakeup.id);
-        const until = err.message === RUN_IS_RUNNING ? "it stops running" : "the other run ends";
-        log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} resumes when ${until}.`);
+      const until = err.message === RUN_IS_RUNNING ? "it stops running" : "the other run ends";
+      for (const w of wakeups) {
+        if (blocked.has(w.id)) continue;
+        blocked.add(w.id);
+        log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} resumes when ${until}.`);
       }
       return "done";
     }
-    blocked.delete(wakeup.id);
+    for (const w of wakeups) blocked.delete(w.id);
     // The change to running set the heartbeat. The beats start now, not at the turn: the Linear calls below
     // and the PR check of the turn have no time limit, and the heartbeat check of another runner must not
     // find the run stale. The turn stops the beats at its end. The stop below is for an error before that.
@@ -744,9 +761,11 @@ export function createRunner({
       const failed = wakeup.reason === "chat-reply" && r.status === "failed" ? { error: r.error } : undefined;
       const cwd = r.worktree ?? worktrees.root;
       const onStart = async () => {
-        await client.wakeups.ack(wakeup.id);
-        // After the ack, so that a resume that runs again does not log the answer again.
-        if (wakeup.reason === "question-answered") await logAnswer(wakeup.refId);
+        for (const w of wakeups) {
+          await client.wakeups.ack(w.id);
+          // After the ack, so that a resume that runs again does not log the answer again.
+          if (w.reason === "question-answered") await logAnswer(w.refId);
+        }
       };
       // A chat run whose watch got its issue by a link: the first turn on the issue gets the key, and the
       // note marks the line as given for the run. The note posts at the init of the turn, so a turn that
@@ -1292,6 +1311,29 @@ export function createRunner({
     return running;
   }
 
+  // True when the run of the answer has an open question, or the check fails. The agent can ask more than
+  // one question in a turn: the answer waits, and the last answer resumes the run with all the answers. The
+  // check is in the poll, so that a chat reply to the run does not wait behind the answer. One log line for
+  // each wakeup, not one for each poll.
+  async function asking(wakeup: Wakeup): Promise<boolean> {
+    let open: number;
+    try {
+      open = (await client.questions.list({ runId: wakeup.runId, status: "open" })).length;
+    } catch (err) {
+      log(`read the open questions of run ${wakeup.runId}: ${err}`);
+      return true;
+    }
+    if (open === 0) {
+      answersWait.delete(wakeup.id);
+      return false;
+    }
+    if (!answersWait.has(wakeup.id)) {
+      answersWait.add(wakeup.id);
+      log(`question-answered ${wakeup.refId}: run ${wakeup.runId} has an open question. It resumes with all the answers.`);
+    }
+    return true;
+  }
+
   async function poll(): Promise<void> {
     // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
     // poll, and the check skips a run that a resume holds. The interrupt then makes a runner-restarted
@@ -1303,6 +1345,7 @@ export function createRunner({
     const ids = new Set(pending.map((w) => w.id));
     for (const id of fileFailures.keys()) if (!ids.has(id) && !filing.has(id)) fileFailures.delete(id);
     for (const id of blocked) if (!ids.has(id)) blocked.delete(id);
+    for (const id of answersWait) if (!ids.has(id)) answersWait.delete(id);
     // A runner-restarted wakeup goes before the other wakeups of its run. Its turn completes the turn that
     // the stop cut, and a later wakeup then resumes the run. Else a chat turn ends the run, and the restart
     // turn then resumes a run that has no work to continue.
@@ -1326,6 +1369,8 @@ export function createRunner({
         continue;
       }
       if (held || active.has(wakeup.runId)) continue;
+      // The check awaits: a poll that runs at the same time can start the run before it ends.
+      if (wakeup.reason === "question-answered" && ((await asking(wakeup)) || active.has(wakeup.runId))) continue;
       exclusive(wakeup.runId, () => resume(wakeup)).catch((err) => log(`resume ${wakeup.runId}: ${err}`));
     }
   }

@@ -291,13 +291,20 @@ export function chatReplyPrompt(text: string, questionOpen = false): string {
   ].join("\n");
 }
 
+// The answers of the questions of a run, in one turn: one block for each answer, in the order of the
+// questions.
+export function answersPrompt(questions: Question[]): string {
+  const ordered = [...questions].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const head = ordered.length === 1 ? "Your question has an answer." : "Your questions have answers.";
+  return [`${head} Continue the work.`, ...ordered.map(answerBlock)].join("\n\n");
+}
+
 function questionPrompt(q: Question): string {
-  const lines = [
-    "Your question has an answer. Continue the work.",
-    "",
-    `Question: ${q.question}`,
-    `Chosen option: ${chosenOption(q)}`,
-  ];
+  return answersPrompt([q]);
+}
+
+function answerBlock(q: Question): string {
+  const lines = [`Question: ${q.question}`, `Chosen option: ${chosenOption(q)}`];
   if (q.answer?.text) lines.push(`Answer text: ${q.answer.text}`);
   return lines.join("\n");
 }
