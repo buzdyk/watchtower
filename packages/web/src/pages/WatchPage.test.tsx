@@ -1061,7 +1061,8 @@ describe("watch extractions", () => {
     expect(client.extractions.drop).toHaveBeenCalledWith("e1");
     await waitFor(() => expect(tab(/^Extractions/)).toHaveAccessibleName(/^Extractions\s*1\s*unfiled$/));
     expect(within(card).getByText("dropped")).toBeInTheDocument();
-    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    // File undoes the drop: it is the only action of a dropped extraction.
+    expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["File"]);
     expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus();
     expect(within(card).getByRole("status")).toHaveTextContent("The extraction is dropped.");
   });

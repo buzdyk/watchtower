@@ -34,6 +34,16 @@ describe("the label of a stored extraction", () => {
   it("is none for an unfiled extraction: it is not a case", () => {
     expect(labelOf({ status: "unfiled", startedWatchId: null }, null)).toBeNull();
   });
+
+  // WT-397: only the actions of the user are labels. An api older than decidedBy sends none: the user decided.
+  it("is none for an action of Jev, and the action for an action of the user or of an older api", () => {
+    expect(labelOf({ status: "dropped", startedWatchId: null, decidedBy: "jev" }, null)).toBeNull();
+    expect(labelOf({ status: "fixing", startedWatchId: null, decidedBy: "jev" }, null)).toBeNull();
+    expect(labelOf({ status: "filed", startedWatchId: null, decidedBy: "jev" }, null)).toBeNull();
+    expect(labelOf({ status: "filed", startedWatchId: null, decidedBy: null }, null)).toBeNull();
+    expect(labelOf({ status: "dropped", startedWatchId: null, decidedBy: "user" }, null)).toBe("drop");
+    expect(labelOf({ status: "dropped", startedWatchId: null }, null)).toBe("drop");
+  });
 });
 
 describe("a stored extraction from before Scope and Dev", () => {
@@ -153,7 +163,7 @@ describe("the stored extractions", () => {
   });
 
   it("parse from an api that does not send hint, such as an api before WT-440", async () => {
-    const { hint: _, ...older } = extraction({ status: "dropped" });
+    const { hint: _, decidedBy: _d, ...older } = extraction({ status: "dropped" });
     const rows = await storedExtractions(api(200, [older]));
     expect(rows).toEqual([
       {
@@ -168,6 +178,11 @@ describe("the stored extractions", () => {
         createdAt: older.createdAt,
       },
     ]);
+  });
+
+  it("keep decidedBy from an api that sends it", async () => {
+    const rows = await storedExtractions(api(200, [extraction({ status: "dropped", decidedBy: "jev" })]));
+    expect(rows[0]?.decidedBy).toBe("jev");
   });
 
   it("stop the export on an error of the api", async () => {

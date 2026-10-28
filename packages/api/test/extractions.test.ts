@@ -119,7 +119,7 @@ describe("extractions", () => {
   it("files without changes", async () => {
     const { client, run } = await running();
     const e = await client.extractions.record({ runId: run.id, ...extraction });
-    expect(await client.extractions.file(e.id)).toEqual({ ...e, filing: true });
+    expect(await client.extractions.file(e.id)).toEqual({ ...e, filing: true, decidedBy: "user" });
   });
 
   it("shows a filed extraction as filing until the runner links the Linear issue", async () => {
@@ -217,7 +217,6 @@ describe("extractions", () => {
       status: 409,
       body: { error: "extraction is already dropped" },
     });
-    expect((await call("POST", `/extractions/${e.id}/file`, {})).status).toBe(409);
     expect(await client.wakeups.pending()).toEqual([]);
   });
 

@@ -79,6 +79,40 @@ describe("extractions page", () => {
     expect(await within(page()).findByRole("heading", { name: "Second" })).toBeInTheDocument();
   });
 
+  // WT-397: File on a dropped extraction undoes the drop.
+  it("files a dropped extraction of an open watch, and shows no File on a dropped extraction of a done watch", async () => {
+    const user = userEvent.setup();
+    const e = extraction({ status: "dropped" });
+    const client = fakeClient({
+      allExtractions: async () => [e, extraction({ id: "e2", watchId: "w2", title: "Done watch", status: "dropped" })],
+      watches: async () => [watch(), watch({ id: "w2", issue: "WT-13", doneAt: "2026-10-21T10:00:00.000Z" })],
+      fileExtraction: async () => ({ ...e, status: "unfiled", filing: true, decidedBy: "user" }),
+    });
+    renderApp(client, "/inbox/extractions");
+    const [open, done] = await within(page()).findAllByRole("article");
+    await user.click(await within(open!).findByRole("button", { name: "File" }));
+    expect(within(done!).queryByRole("button", { name: "File" })).toBeNull();
+    await user.click(within(open!).getByRole("button", { name: "File to Linear" }));
+    expect(client.extractions.file).toHaveBeenCalledWith("e1", { title: e.title, body: e.body, team: e.team });
+    expect(await within(open!).findByText("filing")).toBeInTheDocument();
+  });
+
+  it("shows Jev and the probability of the action on an extraction that Jev decided, and nothing for the user", async () => {
+    renderApp(
+      fakeClient({
+        allExtractions: async () => [
+          extraction({ id: "e1", status: "dropped", decidedBy: "jev", hint: extractionHint() }),
+          extraction({ id: "e2", title: "Second", status: "dropped", decidedBy: "user", hint: extractionHint() }),
+        ],
+        watches: async () => [watch()],
+      }),
+      "/inbox/extractions",
+    );
+    const [jev, mine] = await within(page()).findAllByRole("article");
+    expect(within(jev!).getByText(/^Decided by/).parentElement?.textContent).toBe("Decided by Jev, Jev hint 94%");
+    expect(within(mine!).queryByText(/^Decided by/)).toBeNull();
+  });
+
   it("shows the empty state", async () => {
     renderApp(fakeClient(), "/inbox/extractions");
     expect(await within(page()).findByText("No extractions yet.")).toBeInTheDocument();

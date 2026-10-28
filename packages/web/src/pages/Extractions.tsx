@@ -86,7 +86,8 @@ type ListProps = {
 // issue. It has no action while the runner files it. When a filing failed for good, the card shows the
 // error with the actions. A filed one shows its issue, and a link to the watch that Scope or Dev started.
 // A fixing one in an open watch has "Back to unfiled" for a fix that does not come. A fixed one has no
-// action and shows the short sha of its commit.
+// action and shows the short sha of its commit. A dropped one in an open watch has "File": it undoes the drop.
+// When Jev decided the extraction, the card shows "Jev" and the probability of the action.
 export function ExtractionList({ extractions, fixable, open, onChange }: ListProps) {
   if (extractions.length === 0) return <p className="state">No extractions yet.</p>;
   return (
@@ -135,6 +136,16 @@ function HintPercent({ hint, action }: { hint: ExtractionHint | null; action: Ex
   );
 }
 
+// "Jev" and the probability that Jev gave the action that the API took on its answer.
+function DecidedByJev({ hint }: { hint: ExtractionHint | null }) {
+  return (
+    <span className="decided-by">
+      <span className="visually-hidden">Decided by </span>Jev
+      {hint?.answer && <HintPercent hint={hint} action={hint.answer} />}
+    </span>
+  );
+}
+
 function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardProps) {
   const client = useClient();
   const id = useId();
@@ -172,15 +183,18 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
   const primary: ExtractionAction = answer ?? "file";
   const kind = (action: ExtractionAction) => (action === primary ? "primary" : "secondary");
   const fileable = e.status === "unfiled" && !e.filing;
+  // File on a dropped extraction undoes the drop. The api files only in a watch that is not done.
+  const refileable = e.status === "dropped" && open;
+  const canFile = fileable || refileable;
   // A load can show that another tab filed or dropped the extraction. Then the form closes, the
   // status element announces the new state, and the heading gets the focus. While this tab sends,
   // send does these steps.
   useEffect(() => {
-    if (!editing || fileable || sending) return;
+    if (!editing || canFile || sending) return;
     setEditing(null);
     setAnnouncement(`The extraction is ${status} in another tab.`);
     heading.current?.focus();
-  }, [editing, fileable, sending, status]);
+  }, [editing, canFile, sending, status]);
   // A load can show that the runner stopped the filing. The status element announces the error.
   const wasFiling = useRef(e.filing);
   useEffect(() => {
@@ -192,6 +206,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
       <p className="card-meta">
         <span className={`badge badge-${status}`}>{status}</span>
         <span>{e.team}</span>
+        {e.decidedBy === "jev" && <DecidedByJev hint={e.hint} />}
         {e.issue && <IssueLink issue={e.issue} withTitle cardTitle={e.title} />}
         {e.status === "filed" && e.startedWatchId && (
           <Link to={`/watches/${encodeURIComponent(e.startedWatchId)}`}>Open the watch of {e.issue}</Link>
@@ -205,7 +220,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
       <p className="visually-hidden" role="status">
         {announcement}
       </p>
-      {editing && fileable ? (
+      {editing && canFile ? (
         <FileForm
           extraction={e}
           action={editing}
@@ -257,6 +272,24 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
                   <HintPercent hint={e.hint} action={action} />
                 </button>
               ))}
+            </div>
+          )}
+          {refileable && (
+            <div className="actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={sending}
+                onClick={() => setEditing("file")}
+                ref={(button) => {
+                  if (button && focusFile.current === "file") {
+                    focusFile.current = null;
+                    button.focus();
+                  }
+                }}
+              >
+                File
+              </button>
             </div>
           )}
           {e.status === "fixing" && open && (

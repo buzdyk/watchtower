@@ -521,4 +521,44 @@ describe("migrations", { timeout: 60_000 }, () => {
     expect(await rows(db, sql`SELECT indexname FROM pg_indexes WHERE indexname = 'runs_active_watch_unique'`)).toHaveLength(1);
     expect(await rows(db, sql`SELECT id FROM runs ORDER BY id`)).toEqual([{ id: "run1" }, { id: "run2" }]);
   });
+
+  // Before 20261028170016_extraction_decided_by, only the user took an action on an extraction.
+  it("mark each extraction that is not unfiled, and each filing one, as decided by the user", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261028081934_extraction_hints");
+    dirs.push(before);
+    await migrate(db, before, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${at})`);
+    await db.execute(
+      sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES ('run1', 'w1', 'WT-1', 'implementation', '', 'running', ${at}, ${at})`,
+    );
+    for (const [id, status] of [
+      ["unfiled", "unfiled"],
+      ["filing", "unfiled"],
+      ["failed", "unfiled"],
+      ["dropped", "dropped"],
+      ["filed", "filed"],
+      ["fixing", "fixing"],
+      ["fixed", "fixed"],
+    ] as const) {
+      await db.execute(
+        sql`INSERT INTO extractions (id, watch_id, run_id, title, body, team, status, created_at) VALUES (${id}, 'w1', 'run1', 'T', '', 'WT', ${status}, ${at})`,
+      );
+    }
+    // filing waits for the runner. The filing of failed ended: its wakeup is acked.
+    await db.execute(
+      sql`INSERT INTO wakeups (id, run_id, reason, ref_id, created_at, acked_at) VALUES ('k1', 'run1', 'file-extraction', 'filing', ${at}, NULL), ('k2', 'run1', 'file-extraction', 'failed', ${at}, ${at})`,
+    );
+    await migrate(db, migrationsFolder, silent);
+    expect(await rows(db, sql`SELECT id, decided_by FROM extractions ORDER BY id`)).toEqual([
+      { id: "dropped", decided_by: "user" },
+      { id: "failed", decided_by: null },
+      { id: "filed", decided_by: "user" },
+      { id: "filing", decided_by: "user" },
+      { id: "fixed", decided_by: "user" },
+      { id: "fixing", decided_by: "user" },
+      { id: "unfiled", decided_by: null },
+    ]);
+  });
 });

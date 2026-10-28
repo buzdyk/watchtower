@@ -818,11 +818,16 @@ export const DoneQuery = z.object({ limit: z.coerce.number().int().min(1).max(DO
 // When the fix does not come, the user sets a fixing extraction back to unfiled.
 export const ExtractionStatus = z.enum(["unfiled", "filed", "dropped", "fixing", "fixed"]);
 
+// Who took the last action of an extraction: the user, or the API on the answer of the Jev hint
+// (WATCHTOWER_EXTRACTION_AUTO). Only the actions of the user are labels of the extraction question.
+export const ExtractionDecider = z.enum(["user", "jev"]);
+
 // --- Extraction hints --------------------------------------------------------
 
 // Jev reads an unfiled extraction and gives a probability for each action of the user: File, Drop, Fix here,
-// Scope and Dev. The hint is advice for the user. Nothing acts on it. Each hint stays, so the hints and the
-// actions of the user are the data to calibrate the question.
+// Scope and Dev. The hint is advice for the user. With WATCHTOWER_EXTRACTION_AUTO=1, the API does the action of
+// the answer File, Drop or Fix here when it stores the hint. Each hint stays, so the hints and the actions of the
+// user are the data to calibrate the question.
 export const ExtractionAction = z.enum(["file", "drop", "fix", "scope", "dev"]);
 
 // The question of the current hints: the decision and the variant of packages/runner/src/jev-extraction.json.
@@ -915,6 +920,8 @@ export const Extraction = z.object({
   startedWatchId: Id.nullable(),
   // The hint for EXTRACTION_QUESTION. Null until Jev answers.
   hint: ExtractionHint.nullable(),
+  // Who took the last action: File, Drop or Fix here. Null while unfiled and not filing.
+  decidedBy: ExtractionDecider.nullable(),
 });
 
 // The API finds the watch from the run.
@@ -1275,6 +1282,7 @@ export type DoneIssue = z.infer<typeof DoneIssue>;
 export type DoneRow = z.infer<typeof DoneRow>;
 export type Extraction = z.infer<typeof Extraction>;
 export type ExtractionStatus = z.infer<typeof ExtractionStatus>;
+export type ExtractionDecider = z.infer<typeof ExtractionDecider>;
 export type RecordExtraction = z.input<typeof RecordExtraction>;
 export type FileExtraction = z.input<typeof FileExtraction>;
 export type FileThen = z.infer<typeof FileThen>;
