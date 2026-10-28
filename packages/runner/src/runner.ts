@@ -37,12 +37,14 @@ import {
   chatPrompt,
   chatReplyPrompt,
   handoffPrompt,
+  issueLinkNote,
   issuePrompt,
   mergePrompt,
   prNumber,
   resumePrompt,
   samePr,
   systemAppend,
+  withIssueLine,
   withUserMessage,
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./session-env.ts";
@@ -666,6 +668,11 @@ export function createRunner({
         // After the ack, so that a resume that runs again does not log the answer again.
         if (wakeup.reason === "question-answered") await logAnswer(wakeup.refId);
       };
+      // A chat run whose watch got its issue by a link: the first turn on the issue gets the key, and the
+      // note marks the line as given for the run. A failed read or post gives the line again next turn.
+      if (r.kind === "chat" && r.issue) {
+        if (!(await noteOnce(r.id, r.watchId, issueLinkNote(r.issue)))) prompt = withIssueLine(r.issue, prompt);
+      }
       const chat = wakeup.reason === "chat-reply";
       return await run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, chat, failed, afterTurn, stopBeats);
     } finally {
@@ -1063,15 +1070,17 @@ export function createRunner({
 
   // Posts the note in the messages of the watch, once for each run: no message of the run is one of
   // `same`. The agent replies of the run have the same author, so only the exact text of a note
-  // matches. A failed read or post logs, and the turn goes on.
-  async function noteOnce(runId: string, watchId: string, text: string, same: readonly string[] = [text]): Promise<void> {
+  // matches. A failed read or post logs, and the turn goes on. True when the messages had the note
+  // before the call.
+  async function noteOnce(runId: string, watchId: string, text: string, same: readonly string[] = [text]): Promise<boolean> {
     try {
       const messages = await client.watches.messages(watchId);
-      if (messages.some((m) => m.runId === runId && m.author === "agent" && same.includes(m.text))) return;
+      if (messages.some((m) => m.runId === runId && m.author === "agent" && same.includes(m.text))) return true;
       await client.runs.addMessage(runId, { text });
     } catch (err) {
       log(`note ${runId}: ${err}`);
     }
+    return false;
   }
 
   // The sentence of the chat after a failed chat turn of a scoping run with no open question. An answer

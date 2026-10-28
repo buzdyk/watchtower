@@ -250,6 +250,16 @@ export async function resumePrompt(client: Client, wakeup: Wakeup, questionOpen 
   return reviewPrompt(await client.reviews.get(wakeup.refId));
 }
 
+// The note and the first prompt line of a chat run after its watch got its issue by a link (WT-231).
+export function issueLinkNote(key: string): string {
+  return `This watch is now on ${key}.`;
+}
+
+// The prompt with the issue line first, then a blank line.
+export function withIssueLine(key: string, prompt: string): string {
+  return [issueLinkNote(key), "", prompt].join("\n");
+}
+
 // The user wrote in the chat of the watch. The agent answers in one turn, and the run waits again.
 // questionOpen: the run waits for the answer to a question of the agent.
 export function chatReplyPrompt(text: string, questionOpen = false): string {
