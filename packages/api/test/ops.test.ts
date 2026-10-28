@@ -1,8 +1,12 @@
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type OpsState, Run, type SupervisorReport } from "@watchtower/contract";
 import { runs } from "../src/db/schema.ts";
 import { setup } from "./helpers.ts";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("ops", () => {
   it("makes a new watch without an issue and its queued ops run", async () => {
@@ -122,23 +126,18 @@ describe("ops", () => {
 
 describe("supervisor", () => {
   it("stores the last report with the time of the API, and replaces it on the next", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-28T09:00:00.000Z"));
     const { call, client } = await setup();
-    const before = Date.now();
     // A reportedAt in the body gives 400: the API sets the time.
     expect((await call("PUT", "/supervisor", { pid: 42, reportedAt: "2000-01-01T00:00:00.000Z" })).status).toBe(400);
-    const put = await call("PUT", "/supervisor", { pid: 42 });
-    const after = Date.now();
-    expect(put.status).toBe(200);
-    const first = put.body as SupervisorReport;
-    expect(first).toEqual({ pid: 42, reportedAt: expect.any(String) });
-    expect(Date.parse(first.reportedAt)).toBeGreaterThanOrEqual(before);
-    expect(Date.parse(first.reportedAt)).toBeLessThanOrEqual(after);
+    const first = { pid: 42, reportedAt: "2026-10-28T09:00:00.000Z" } satisfies SupervisorReport;
+    expect(await call("PUT", "/supervisor", { pid: 42 })).toEqual({ status: 200, body: first });
     expect((await client.ops.get()).supervisor).toEqual(first);
 
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    const second = await client.supervisor.report({ pid: 43 });
-    expect(second.pid).toBe(43);
-    expect(second.reportedAt > first.reportedAt).toBe(true);
+    vi.setSystemTime(new Date("2026-10-28T09:01:00.000Z"));
+    const second = { pid: 43, reportedAt: "2026-10-28T09:01:00.000Z" } satisfies SupervisorReport;
+    expect(await client.supervisor.report({ pid: 43 })).toEqual(second);
     expect((await client.ops.get()).supervisor).toEqual(second);
   });
 
