@@ -18,6 +18,7 @@ const run = {
   stack: null,
   heldBy: [],
   error: null,
+  failedBefore: null,
   sdkSessionId: null,
   lastHeartbeatAt: null,
   createdAt: "2026-10-26T10:00:00.000Z",

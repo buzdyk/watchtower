@@ -41,6 +41,10 @@ A disk that the runner cannot read does not hold the runs. When the statfs of a 
 
 When a claimed run has no readable ID, the runner stops the claims and tries again after 1 minute. Each stop in a row doubles the wait, up to 1 hour. The Dashboard shows the stop, its cause and the next try.
 
+## The usage-limit pause
+
+When a turn stops at a Claude usage limit, the run is interrupted with a usage-limit wakeup. The wakeup is due at the reset: the `resetsAt` of the Agent SDK, or 15 minutes from now when the SDK gives none or one less than 1 minute ahead. Until then, the runner claims no run and resumes no run. A publish and the filing of an extraction go on. A restart of the runner keeps the pause, because the runner reads it from the pending wakeups. The Dashboard shows the reset time.
+
 ## Merge runs and handoff runs
 
 Once each minute, the runner queues a merge run for each watch whose open PR has the base `main` and is behind `origin/main`. It queues a maximum of one run for each commit of `origin/main`, and a maximum of 2 at a time.

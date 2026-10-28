@@ -257,14 +257,19 @@ function issueHeader(issue: LinearIssue): string[] {
 export const RESTART_PROMPT =
   "The runner restarted before your last turn ended. Check the state of the worktree, then continue the work.";
 
+// The first message of a resume after a Claude usage limit stopped the turn, and the limit is reset.
+export const USAGE_LIMIT_PROMPT =
+  "The work stopped at a Claude usage limit, and the limit is reset. Check the state of the worktree, then continue the work.";
+
 // The run waits for the answer to a question of the agent.
 const QUESTION_OPEN = "Your question to the user is still open. Do not ask it again. Its answer comes in a later turn.";
 
-// A review-answered or runner-restarted wakeup. questionOpen: the restart turn is on a run that waits for the
-// answer to a question.
+// A review-answered, runner-restarted or usage-limit wakeup. questionOpen: the restart turn is on a run that
+// waits for the answer to a question.
 export async function resumePrompt(client: Client, wakeup: Wakeup, questionOpen = false): Promise<string> {
-  if (wakeup.reason === "runner-restarted") {
-    return [RESTART_PROMPT, ...(questionOpen ? [QUESTION_OPEN] : [])].join("\n");
+  if (wakeup.reason === "runner-restarted" || wakeup.reason === "usage-limit") {
+    const first = wakeup.reason === "usage-limit" ? USAGE_LIMIT_PROMPT : RESTART_PROMPT;
+    return [first, ...(questionOpen ? [QUESTION_OPEN] : [])].join("\n");
   }
   return reviewPrompt(await client.reviews.get(wakeup.refId));
 }

@@ -198,6 +198,8 @@ export const wakeups = pgTable(
     delivered: boolean("delivered").notNull().default(true),
     // file-extraction: what starts after the filing. THEN is a keyword of SQL, so the column has another name.
     then: text("then_start").$type<FileThen>(),
+    // When the runner can resume the run. Null: due at once. Only a usage-limit wakeup sets it.
+    dueAt: timestamptz("due_at"),
   },
   (t) => [index("wakeups_acked_idx").on(t.ackedAt)],
 );
@@ -227,7 +229,7 @@ export const watches = pgTable(
 );
 
 // The statuses of an active run. A waiting run is active: the answer to its question resumes it. An
-// interrupted run is active: its runner-restarted wakeup resumes it. The routes check them, and the two
+// interrupted run is active: its runner-restarted or usage-limit wakeup resumes it. The routes check them, and the two
 // unique indexes of runs back the checks.
 export const activeRunStatuses: RunStatus[] = ["queued", "running", "waiting", "interrupted"];
 
@@ -257,6 +259,8 @@ export const runs = pgTable(
     // In a dev run: the branch on origin that its worktree started from, and that its PR goes into.
     base: text("base"),
     error: text("error"),
+    // The error of the run before a chat turn on the failed run. Only a change to running sets it.
+    failedBefore: jsonb("failed_before").$type<{ error: string | null }>(),
     summary: text("summary"),
     sdkSessionId: text("sdk_session_id"),
     // Null until the runner starts the agent.
@@ -493,6 +497,10 @@ export const runnerReport = pgTable("runner_report", {
   claimStopReason: text("claim_stop_reason"),
   claimStopSince: timestamptz("claim_stop_since"),
   claimRetryAt: timestamptz("claim_retry_at"),
+  // The pause of the runner at a Claude usage limit. Null when the runner is not paused.
+  usageLimitSince: timestamptz("usage_limit_since"),
+  usageLimitResetsAt: timestamptz("usage_limit_resets_at"),
+  usageLimitType: text("usage_limit_type"),
   reportedAt: timestamptz("reported_at"),
   leaseRunner: text("lease_runner"),
   leasePid: integer("lease_pid"),

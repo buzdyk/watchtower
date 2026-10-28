@@ -530,3 +530,22 @@ describe("the active run indexes", () => {
     }
   });
 });
+
+describe("failedBefore of a run", () => {
+  const EARLIER = "push_branch failed: the gate found a secret.";
+
+  it("is set by a change to running, kept by a change to another status, and cleared by a change to running without it", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    expect(run.failedBefore).toBeNull();
+    await client.runs.update(run.id, { status: "failed", error: EARLIER });
+    const chat = await client.runs.update(run.id, { status: "running", error: null, failedBefore: { error: EARLIER } });
+    expect(chat).toMatchObject({ status: "running", error: null, failedBefore: { error: EARLIER } });
+    // Only a change to running sets it.
+    const ended = await client.runs.update(run.id, { status: "failed", error: EARLIER, failedBefore: null });
+    expect(ended.failedBefore).toEqual({ error: EARLIER });
+    await client.runs.update(run.id, { status: "done" });
+    const next = await client.runs.update(run.id, { status: "running", error: null });
+    expect(next.failedBefore).toBeNull();
+  });
+});
