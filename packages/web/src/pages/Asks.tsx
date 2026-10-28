@@ -107,7 +107,7 @@ function AskCard({ ask, onChange, links }: CardProps) {
       <p className="visually-hidden" role="status">
         {announcement}
       </p>
-      {/* The body is the steps of the action, in Markdown. The title stays plain text. */}
+      {/* The body is the steps of the action, in Markdown. */}
       {ask.body && <Markdown text={ask.body} />}
       {ask.status === "open" && (
         <div className="actions">
