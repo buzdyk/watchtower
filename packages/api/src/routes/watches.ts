@@ -132,13 +132,8 @@ export async function reopenForRun(store: Store, run: { watchId: string }) {
   await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id));
 }
 
-// The check of Mark done that keeps the watch open, with the text of its 409. Null when all the checks pass.
-// A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An
-// open question blocks, because its answer resumes the run. A message that waits for the agent blocks, because
-// it resumes the run. An answer that waits for its run blocks, because the resume of a done watch fails. An
-// extraction that the runner files is still unfiled.
 // True while an answer to a question or to the findings of a review waits for its run: the runner did not
-// give it to the agent yet. Done would make the resume fail, and the agent never reads the answer.
+// give it to the agent yet.
 export async function answerWaits(store: Reader, watchId: string): Promise<boolean> {
   const answer = await first(
     store
@@ -157,6 +152,11 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
   return answer !== undefined;
 }
 
+// The check of Mark done that keeps the watch open, with the text of its 409. Null when all the checks pass.
+// A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An
+// open question blocks, because its answer resumes the run. A message that waits for the agent blocks, because
+// it resumes the run. An answer that waits for its run blocks, because the resume of a done watch fails. An
+// extraction that the runner files is still unfiled.
 async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
   const run = await first(
     store
