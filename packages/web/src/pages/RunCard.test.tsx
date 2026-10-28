@@ -10,12 +10,12 @@ import { RunCard } from "./RunCard.tsx";
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
-function card(r: Run, chatLink?: boolean) {
+function card(r: Run) {
   render(
     <ClientProvider client={fakeClient()}>
       <IssueTitlesProvider>
         <MemoryRouter>
-          <RunCard run={r} chatLink={chatLink} />
+          <RunCard run={r} />
         </MemoryRouter>
       </IssueTitlesProvider>
     </ClientProvider>,
@@ -24,14 +24,13 @@ function card(r: Run, chatLink?: boolean) {
 }
 
 describe("run card", () => {
-  it("shows a queued run with its time and the links", () => {
+  it("shows a queued run with its time and only the issue link: the card is on the watch page", () => {
     const queued = card(run({ id: "q", issue: "WT-1", createdAt: minutesAgo(2) }));
     expect(queued).toHaveAttribute("aria-label", "WT-1 scoping");
     expect(within(queued).getByText("queued")).toBeInTheDocument();
     expect(within(queued).getByText(/^Queued for 2m/)).toBeInTheDocument();
     expect(within(queued).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
-    expect(within(queued).getByRole("link", { name: "Open watch" })).toHaveAttribute("href", "/watches/w1");
-    expect(within(queued).queryByRole("link", { name: "Open chat" })).not.toBeInTheDocument();
+    expect(within(queued).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/issues/WT-1"]);
   });
 
   it("shows no PR link on a run with a PR: the PR belongs to the watch", () => {
@@ -50,7 +49,7 @@ describe("run card", () => {
     expect(within(running).getByText(/^Running for 3m/)).toBeInTheDocument();
   });
 
-  it("shows a done run with no links on the watch page", () => {
+  it("shows a done run with only the issue link", () => {
     const done = card(
       run({
         kind: null,
@@ -59,7 +58,6 @@ describe("run card", () => {
         updatedAt: "2026-10-20T10:42:00.000Z",
         prUrl: "https://github.com/buzdyk/watchtower/pull/9",
       }),
-      false,
     );
     expect(done).toHaveAttribute("aria-label", "WT-12 from status");
     expect(within(done).getByText("Ran for 42m 0s")).toBeInTheDocument();
