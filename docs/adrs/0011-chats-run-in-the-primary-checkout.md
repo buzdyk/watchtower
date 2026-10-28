@@ -89,10 +89,11 @@ Rejected:
 - A scoping run of an issue can read changes of a chat that are not committed or not pushed.
 - The runner clone is at `/workspace/repos/watchtower`, in the devcontainer checkout. Claude Code
   reads up from the cwd, so the `CLAUDE.md` and `AGENTS.md` of `/workspace` load into a chat.
-  The `.mcp.json` of `/workspace` can also load. The worktrees of the runner are in the clone, so
-  the `CLAUDE.md` of `/workspace` and the `AGENTS.md` that it imports also load into the other
-  runs. `strictMcpConfig` keeps the `.mcp.json` of `/workspace` out of them. These files are a second copy of the same instructions, at
-  the commit of the devcontainer checkout. That commit can be different from `main` of the
+  The `.mcp.json` of `/workspace` can also load. The other runs work in the clone or in its
+  worktrees (`.worktrees/<name>` in the clone), so the `CLAUDE.md` of `/workspace` and the
+  `AGENTS.md` that it imports also load into them. `strictMcpConfig` keeps the `.mcp.json` of
+  `/workspace` out of them. These files are a second copy of the same instructions, at the commit
+  of the devcontainer checkout. That commit can be different from `main` of the
   clone. The fix is to move the runner clone out of `/workspace`, for example to a named Docker
   volume. That change needs a new ADR.
 - A person who leaves a chat open blocks the next chat. Uncommitted changes of a chat that is
