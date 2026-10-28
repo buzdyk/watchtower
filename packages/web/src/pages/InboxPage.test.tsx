@@ -1104,8 +1104,13 @@ describe("the disk hold on the questions page", () => {
   });
 
   it("shows the line in a status that is in the page before the hold starts", async () => {
+    // Every load gets the same report, so the resolve reaches the load that is live, and the test resolves
+    // only after the page has started a load.
     let resolve: (value: ReturnType<typeof held>) => void = () => {};
-    await page({ disk: () => new Promise((r) => (resolve = r)) });
+    const report = new Promise<ReturnType<typeof held>>((r) => (resolve = r));
+    const disk = vi.fn(() => report);
+    await page({ disk });
+    await waitFor(() => expect(disk).toHaveBeenCalled());
     const before = screen.queryAllByRole("status");
     await act(async () => resolve(held()));
     const line = (await screen.findByText(/Disk space is low/)).closest("p")!;
