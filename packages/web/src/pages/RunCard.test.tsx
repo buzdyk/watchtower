@@ -33,6 +33,18 @@ describe("run card", () => {
     expect(within(queued).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/issues/WT-1"]);
   });
 
+  it("shows the blockers that hold a queued dev run, each with its link (WT-120)", () => {
+    const held = card(run({ kind: "implementation", issue: "WT-12", heldBy: ["WT-7", "WT-8"], createdAt: minutesAgo(2) }));
+    expect(held).toHaveTextContent("Waiting for WT-7, WT-8");
+    expect(within(held).getByRole("link", { name: "WT-7" })).toHaveAttribute("href", "/issues/WT-7");
+    expect(within(held).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/issues/WT-8");
+    expect(within(held).getByText(/^Queued for 2m/)).toBeInTheDocument();
+  });
+
+  it("shows no wait on a queued run that is not held", () => {
+    expect(card(run({ kind: "implementation" }))).not.toHaveTextContent("Waiting for");
+  });
+
   it("shows no PR link on a run with a PR: the PR belongs to the watch", () => {
     const handoff = card(run({ kind: "handoff", status: "running", claimedAt: minutesAgo(1), prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
     expect(handoff).toHaveAttribute("aria-label", "WT-12 handoff");

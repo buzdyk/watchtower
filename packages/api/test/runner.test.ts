@@ -9,6 +9,12 @@ const stopped = {
     since: "2026-10-26T09:00:00.000Z",
     retryAt: "2026-10-26T09:01:00.000Z",
   },
+  usageLimit: null,
+};
+
+const paused = {
+  claimStop: null,
+  usageLimit: { since: "2026-10-26T09:00:00.000Z", resetsAt: "2026-10-26T14:00:00.000Z", limit: "five_hour" },
 };
 
 describe("runner", () => {
@@ -33,8 +39,8 @@ describe("runner", () => {
 
     // The wait makes the time of the next report later than the first.
     await new Promise((resolve) => setTimeout(resolve, 5));
-    const second = await client.runner.report({ claimStop: null });
-    expect(second.report).toEqual({ claimStop: null, reportedAt: expect.any(String) });
+    const second = await client.runner.report({ claimStop: null, usageLimit: null });
+    expect(second.report).toEqual({ claimStop: null, usageLimit: null, reportedAt: expect.any(String) });
     expect(second.report!.reportedAt > first.report!.reportedAt).toBe(true);
     expect(await client.runner.get()).toEqual(second);
   });
@@ -47,11 +53,27 @@ describe("runner", () => {
       { claimStop: { ...stop, reason: "" } },
       { claimStop: { ...stop, retryAt: "soon" } },
       { claimStop: { reason: stop.reason } },
+      { claimStop: null },
+      { claimStop: null, usageLimit: { ...paused.usageLimit, resetsAt: "later" } },
+      { claimStop: null, usageLimit: { since: paused.usageLimit.since, limit: null } },
       {},
     ]) {
       expect((await call("PUT", "/runner", body)).status).toBe(400);
     }
     expect(await client.runner.get()).toEqual(first);
+  });
+
+  it("stores the pause at a usage limit, with or without the limit, and clears it on a report with none", async () => {
+    const { client } = await setup();
+    const first = await client.runner.report(paused);
+    expect(first.report).toEqual({ ...paused, reportedAt: expect.any(String) });
+    expect(await client.runner.get()).toEqual(first);
+    const unknown = { ...paused, usageLimit: { ...paused.usageLimit, limit: null } };
+    expect((await client.runner.report(unknown)).report).toEqual({ ...unknown, reportedAt: expect.any(String) });
+    const both = { ...stopped, usageLimit: paused.usageLimit };
+    expect((await client.runner.report(both)).report).toEqual({ ...both, reportedAt: expect.any(String) });
+    const cleared = await client.runner.report({ claimStop: null, usageLimit: null });
+    expect(cleared.report).toEqual({ claimStop: null, usageLimit: null, reportedAt: expect.any(String) });
   });
 
   it("needs the token", async () => {

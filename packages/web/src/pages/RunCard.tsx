@@ -25,8 +25,26 @@ export function RunCard({ run }: RunCardProps) {
         <RunHeartbeat run={run} />
       </p>
       <p className="run-time">{elapsed(run)}</p>
+      <HeldBy run={run} />
       {run.error && <p className={run.status === "interrupted" ? "run-reason" : "run-error"}>{run.error}</p>}
     </article>
+  );
+}
+
+// The blockers that hold a queued dev run. The runner claims the run when fewer than two of them are open
+// with a branch. Null for a run that is not held.
+export function HeldBy({ run }: { run: Run }) {
+  if (run.status !== "queued" || run.heldBy.length === 0) return null;
+  return (
+    <p className="run-held">
+      Waiting for{" "}
+      {run.heldBy.map((key, i) => (
+        <span key={key}>
+          {i > 0 && ", "}
+          <IssueLink issue={key} />
+        </span>
+      ))}
+    </p>
   );
 }
 

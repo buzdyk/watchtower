@@ -178,6 +178,8 @@ describe("questions", () => {
     );
     expect(within(open).getByRole("radio", { name: "Linear agent sessions" })).toBeInTheDocument();
     expect(within(open).getByRole("radio", { name: "Write my own answer" })).toBeInTheDocument();
+    // The eye button of the chat boxes is not on the cards of the inbox.
+    expect(within(open).queryByRole("button", { name: /^(Minimize|Show)$/ })).not.toBeInTheDocument();
     expect(within(open).getByRole("button", { name: "Confirm answer" })).toBeDisabled();
     expect(within(open).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w1");
   });

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiRequestError, type AnswerQuestion, type Question } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { BoxToggle, useBoxOpen, type Box } from "../components/ChatBox.tsx";
 import { QuestionLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
 import type { Focus } from "./SightingCard.tsx";
@@ -21,9 +22,31 @@ type Props = {
   focus?: Focus | null;
   // Links at the bottom of the card.
   links?: ReactNode;
+  // With a box, the card has the eye button and the user can minimize it to one line. The card starts open.
+  box?: Box;
 };
 
-export function QuestionCard({ question, onAnswered, onGone, headingLevel = 2, withTime = false, focus, links }: Props) {
+export function QuestionCard(props: Props) {
+  return props.box ? <BoxedCard {...props} box={props.box} /> : <Card {...props} open />;
+}
+
+function BoxedCard(props: Props & { box: Box }) {
+  const { open, toggle, show } = useBoxOpen(props.box, true);
+  return <Card {...props} open={open} onToggle={toggle} onShow={show} />;
+}
+
+function Card({
+  question,
+  onAnswered,
+  onGone,
+  headingLevel = 2,
+  withTime = false,
+  focus,
+  links,
+  open,
+  onToggle,
+  onShow,
+}: Props & { open: boolean; onToggle?: () => void; onShow?: () => void }) {
   const Heading = `h${headingLevel}` as const;
   const client = useClient();
   const id = useId();
@@ -53,80 +76,105 @@ export function QuestionCard({ question, onAnswered, onGone, headingLevel = 2, w
       }
       setError(err instanceof Error ? err.message : String(err));
       setSending(false);
+      // The user can minimize the box while the answer is in flight. The box opens, so the error shows.
+      onShow?.();
     }
   };
 
+  const meta = (
+    <p className="card-meta">
+      <QuestionLink question={question} withTitle />
+      {withTime && <time dateTime={question.createdAt}>{formatDate(question.createdAt)}</time>}
+    </p>
+  );
+
   return (
     <article ref={ref} className="card" aria-labelledby={`${id}-q`} tabIndex={focus === undefined ? undefined : -1}>
-      <p className="card-meta">
-        <QuestionLink question={question} withTitle />
-        {withTime && <time dateTime={question.createdAt}>{formatDate(question.createdAt)}</time>}
-      </p>
-      <Heading id={`${id}-q`} className="card-title">
-        {question.question}
-      </Heading>
-      {question.context && <p className="context">{question.context}</p>}
-      <form onSubmit={submit}>
-        <fieldset className="options" disabled={sending}>
-          <legend className="visually-hidden">Your answer</legend>
-          {question.options.map((option) => (
-            <label key={option.key} className="option">
+      {!onToggle ? (
+        meta
+      ) : (
+        <div className="box-head">
+          {open ? (
+            meta
+          ) : (
+            <p className="card-meta box-line">
+              <QuestionLink question={question} />
+              <span id={`${id}-q`} className="box-line-text">
+                {question.question}
+              </span>
+            </p>
+          )}
+          <BoxToggle open={open} controls={`${id}-body`} describedBy={`${id}-q`} onToggle={onToggle} />
+        </div>
+      )}
+      {/* The body stays in the page when the box is minimized, so a chosen option is still there when it opens. */}
+      <div id={`${id}-body`} hidden={!open}>
+        <Heading id={open ? `${id}-q` : undefined} className="card-title">
+          {question.question}
+        </Heading>
+        {question.context && <p className="context">{question.context}</p>}
+        <form onSubmit={submit}>
+          <fieldset className="options" disabled={sending}>
+            <legend className="visually-hidden">Your answer</legend>
+            {question.options.map((option) => (
+              <label key={option.key} className="option">
+                <input
+                  type="radio"
+                  name={id}
+                  checked={choice?.kind === "option" && choice.key === option.key}
+                  onChange={() => setChoice({ kind: "option", key: option.key })}
+                  aria-labelledby={`${id}-${option.key}-label`}
+                  aria-describedby={option.description ? `${id}-${option.key}` : undefined}
+                />
+                <span className="option-body">
+                  <span id={`${id}-${option.key}-label`} className="option-label">
+                    {option.label}
+                    {option.key === question.recommendation && (
+                      <>
+                        {" "}
+                        <span className="badge badge-accent">Recommended</span>
+                      </>
+                    )}
+                  </span>
+                  {option.description && (
+                    <span id={`${id}-${option.key}`} className="option-description">
+                      {option.description}
+                    </span>
+                  )}
+                </span>
+              </label>
+            ))}
+            <label className="option">
               <input
                 type="radio"
                 name={id}
-                checked={choice?.kind === "option" && choice.key === option.key}
-                onChange={() => setChoice({ kind: "option", key: option.key })}
-                aria-labelledby={`${id}-${option.key}-label`}
-                aria-describedby={option.description ? `${id}-${option.key}` : undefined}
+                checked={choice?.kind === "text"}
+                onChange={() => setChoice({ kind: "text" })}
               />
               <span className="option-body">
-                <span id={`${id}-${option.key}-label`} className="option-label">
-                  {option.label}
-                  {option.key === question.recommendation && (
-                    <>
-                      {" "}
-                      <span className="badge badge-accent">Recommended</span>
-                    </>
-                  )}
-                </span>
-                {option.description && (
-                  <span id={`${id}-${option.key}`} className="option-description">
-                    {option.description}
-                  </span>
-                )}
+                <span className="option-label">Write my own answer</span>
               </span>
             </label>
-          ))}
-          <label className="option">
-            <input
-              type="radio"
-              name={id}
-              checked={choice?.kind === "text"}
-              onChange={() => setChoice({ kind: "text" })}
-            />
-            <span className="option-body">
-              <span className="option-label">Write my own answer</span>
-            </span>
-          </label>
-          {choice?.kind === "text" && (
-            <label className="free-text">
-              <span className="visually-hidden">Free-text answer</span>
-              <textarea value={text} rows={3} onChange={(e) => setText(e.target.value)} autoFocus />
-            </label>
+            {choice?.kind === "text" && (
+              <label className="free-text">
+                <span className="visually-hidden">Free-text answer</span>
+                <textarea value={text} rows={3} onChange={(e) => setText(e.target.value)} autoFocus />
+              </label>
+            )}
+          </fieldset>
+          {error && (
+            <p className="state-error" role="alert">
+              Could not send the answer: {error}
+            </p>
           )}
-        </fieldset>
-        {error && (
-          <p className="state-error" role="alert">
-            Could not send the answer: {error}
-          </p>
-        )}
-        <div className="actions">
-          <button type="submit" className="primary" disabled={!answer || sending}>
-            {sending ? "Sending…" : "Confirm answer"}
-          </button>
-        </div>
-      </form>
-      {links && <p className="run-links">{links}</p>}
+          <div className="actions">
+            <button type="submit" className="primary" disabled={!answer || sending}>
+              {sending ? "Sending…" : "Confirm answer"}
+            </button>
+          </div>
+        </form>
+        {links && <p className="run-links">{links}</p>}
+      </div>
     </article>
   );
 }

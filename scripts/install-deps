@@ -4,9 +4,11 @@
 # Usage: scripts/install-deps [DIR]. DIR: default the top level of the current checkout.
 #   INSTALL_DEPS_NAME  the prefix of the error lines. Default: scripts/install-deps.
 #
-# The install lock: the worktrees of /workspace and of the runner clone repos/watchtower share
-# one pnpm store. Two installs at the same time can fail in the store. So the script holds a
-# flock on <dir of `pnpm store path`>/worktree-install.lock around pnpm install. When another
+# The install lock: the worktrees on one filesystem share one pnpm store. Two installs at the
+# same time can fail in the store. So the script holds a flock on
+# <dir of `pnpm store path`>/worktree-install.lock around pnpm install. Each filesystem has its
+# own store and its own lock: repos/ is a Docker volume, so the runner clone repos/watchtower
+# and its worktrees have a store apart from /workspace. When another
 # install holds the lock, the script logs one line and waits, with no time limit. The script
 # releases the lock after the install, also when the install fails.
 #

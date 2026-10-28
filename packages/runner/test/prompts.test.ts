@@ -53,7 +53,7 @@ describe("decisions in the prompts", () => {
   const decide = (append: string) => append.split("\n").filter((line) => /ask_question|record_decision/.test(line));
 
   it("gives a run in a watch without an issue the same decide lines as a run on an issue", () => {
-    expect(decide(systemAppend(true, true))).toHaveLength(4);
+    expect(decide(systemAppend(true, true))).toHaveLength(5);
     expect(decide(systemAppend(true, false))).toEqual(decide(systemAppend(true, true)));
     expect(decide(systemAppend(false, false))).toEqual(decide(systemAppend(false, true)));
   });
@@ -62,6 +62,47 @@ describe("decisions in the prompts", () => {
     for (const append of [systemAppend(true, false), systemAppend(false, false)]) {
       expect(append).not.toContain("This watch has no Linear issue");
       expect(append).not.toContain("in your reply, with options");
+    }
+  });
+});
+
+describe("record_ask in the prompts", () => {
+  const appends = [
+    systemAppend(false, true),
+    systemAppend(false, false),
+    systemAppend(true, true),
+    systemAppend(true, false),
+    systemAppend(true, false, undefined, true),
+    systemAppend(true, true, undefined, true, "WT-1"),
+    systemAppend(true, true, { pr: 12 }),
+    systemAppend(true, true, { pr: 12, merge: true }),
+  ];
+
+  it("tells each run to call record_ask for an action that only the user can do while the run goes on", () => {
+    for (const append of appends) {
+      expect(append).toMatch(
+        /^When an action that only the user can do comes up, and the run can go on without it, call record_ask with a short title and the steps\. For example: merge a PR, set a token, log in to a service, or check a proof by hand\. Do not only write it in a message\.$/m,
+      );
+    }
+  });
+
+  it("tells each run to call ask_question, not record_ask, when the run cannot go on without the user", () => {
+    for (const append of appends) {
+      expect(append).toMatch(/^When the run cannot go on without a decision or an action of the user, call ask_question, not record_ask\.$/m);
+    }
+  });
+
+  it("tells each run to write the action in the reply when record_ask fails", () => {
+    for (const append of appends) {
+      expect(append).toMatch(/^If record_ask fails, write the action and its steps in your reply\.$/m);
+    }
+  });
+
+  it("keeps ENOSPC on ask_question", () => {
+    for (const append of appends) {
+      const enospc = append.split("\n").find((line) => line.startsWith("On ENOSPC"));
+      expect(enospc).toContain("call ask_question with its output");
+      expect(enospc).not.toContain("record_ask");
     }
   });
 });
@@ -201,6 +242,14 @@ describe("merge prompts", () => {
     expect(reply).toContain(
       "Say what `make down` stopped: the stack of the worktree. In a run, `make down` does not stop a runner of the worktree: say when one still runs. Or say that the repo has no `make down`.",
     );
+  });
+
+  it("send the steps after a merge to docs/migrations.md, not to README.md", () => {
+    const prompt = mergePrompt(42, "main");
+    expect(prompt).toContain(
+      "4. Follow docs/migrations.md of the repo for the steps after a merge of the base",
+    );
+    expect(prompt).not.toContain("README.md");
   });
 
   it("abort a merge that fails with an error that is not a conflict, then try again once", () => {

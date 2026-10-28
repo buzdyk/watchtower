@@ -5,6 +5,9 @@ RunsOn runner or on the self-hosted runner on the Mac mini. [RunsOn](https://run
 CloudFormation stack in our own AWS account and a GitHub App. It starts one EC2 runner for each
 job, so the job uses no GitHub-hosted minutes.
 
+The check runs on each PR and on each push to `main`. It runs `pnpm install --frozen-lockfile`,
+`pnpm -r typecheck` and `pnpm test`, with Node 22 and pnpm 12. A failed test makes the check red.
+
 The repo variable `CI_RUNNER` selects the runner. A change of the variable needs no commit.
 The case of the value does not matter.
 
