@@ -41,8 +41,8 @@ export function IssuePage({ issue }: { issue: string }) {
       client.watches.list({ issue }),
     ]);
     // When an issue moves to a new key, its questions move, but a busy run stays on the old key. The
-    // page gets such a run by its ID, for the link to its watch. A run that is not found gets no link. Another
-    // failure fails the load.
+    // page gets such a run by its ID, for the link to its watch. A run that is not found gets no
+    // link. Another failure fails the load.
     const listed = new Set(runs.map((r) => r.id));
     const missing = [...new Set([...open, ...answered].map((q) => q.runId))].filter(
       (id) => !listed.has(id) && !known.current.watchOf.has(id) && !known.current.gone.has(id),
@@ -186,7 +186,8 @@ function WatchLink({ watchId, children }: { watchId: string | null; children: Re
   return <Link to={`/watches/${encodeURIComponent(watchId)}`}>{children}</Link>;
 }
 
-// The user answers the question on the page of its watch. A question without a watch gets no link. The page shows no answer form.
+// The user answers the question on the page of its watch. A question without a watch gets no link.
+// The page shows no answer form.
 function OpenQuestion({ question, watchId }: { question: Question; watchId: string | null }) {
   return (
     <article className="card" aria-label={question.question}>
