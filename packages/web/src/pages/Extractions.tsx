@@ -147,13 +147,21 @@ function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) 
   const next = state.data?.next ?? null;
   // The element of the page that has the focus. A load can take it out: a card that left the tab, or Older
   // when the page has no next now. The focus then goes to the page title, not to the body. A blur with no
-  // new target keeps the element, because a removed element can blur so.
+  // new target comes from a removed element or from a click on empty space. Only after the click is the
+  // element still in the page without the focus, so only then the page forgets it.
   const focused = useRef<Element | null>(null);
   const onFocus = (event: FocusEvent) => {
     focused.current = event.target;
   };
   const onBlur = (event: FocusEvent<HTMLDivElement>) => {
-    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) focused.current = null;
+    const left = event.target;
+    if (event.relatedTarget) {
+      if (!event.currentTarget.contains(event.relatedTarget)) focused.current = null;
+      return;
+    }
+    queueMicrotask(() => {
+      if (focused.current === left && left.isConnected && document.activeElement !== left) focused.current = null;
+    });
   };
   useLayoutEffect(() => {
     const was = focused.current;

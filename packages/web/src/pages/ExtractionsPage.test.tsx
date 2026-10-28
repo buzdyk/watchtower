@@ -257,6 +257,28 @@ describe("extractions page", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Extractions" })).toHaveFocus();
   });
 
+  it("does not move the focus to the page title when the user left the dropped card before the load took it out", async () => {
+    const user = userEvent.setup();
+    let list = [extraction(), extraction({ id: "e2", title: "Second" })];
+    const client = fakeClient({
+      allExtractions: async () => list,
+      watches: async () => [watch()],
+      dropExtraction: async () => ({ ...list[0]!, status: "dropped" }),
+    });
+    renderApp(client, "/inbox/extractions");
+    const [first] = await within(page()).findAllByRole("article");
+    await user.click(within(first!).getByRole("button", { name: "Drop" }));
+    const heading = within(first!).getByRole("heading");
+    await waitFor(() => expect(heading).toHaveFocus());
+    // A click on empty space: the focus goes to the body, with no new target.
+    await act(async () => heading.blur());
+    list = [list[1]!];
+    await act(async () => changes.change("extractions"));
+    await waitFor(() => expect(within(page()).getAllByRole("article")).toHaveLength(1));
+    expect(screen.getByRole("heading", { level: 1, name: "Extractions" })).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+  });
+
   describe("an action on a card", () => {
     const cardTitles = () => within(page()).getAllByRole("article").map((c) => within(c).getByRole("heading").textContent);
     const worktree = { watches: async () => [watch()], runs: async () => [run({ watchId: "w1", worktree: "/repos/wt-12" })] };
