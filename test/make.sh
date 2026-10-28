@@ -281,7 +281,7 @@ docker volume prune -f
 docker builder prune -f --filter until=72h" ]'
 check "prune removes no named volume and no build cache in use: no -a, no --all" '! grep -E -- " (-a|--all)( |$)" "$ds/calls"'
 check "prune touches no image, network, running container or bind mount" '! grep -E "docker (image|network|system|rm|stop|kill|compose)" "$ds/calls" && grep -qx other_default "$ds/networks" && [ "$(cat "$tmp/pg/PG_VERSION")" = keep ]'
-check "prune prints the space that each step freed" '[ "$(grep -c "Total reclaimed space" <<<"$out")" -eq 3 ] && [[ $out == *"(container)"* && $out == *"(volume)"* && $out == *"(builder)"* ]]'
+check "prune prints the space that each step freed" '[ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 3 ] && [[ $out == *"(container)"* && $out == *"(volume)"* && $out == *"(builder)"* ]]'
 reset other_default
 out=$(d prune PRUNE_AGE=24h 2>&1); rc=$?
 check "prune PRUNE_AGE=24h gives the age to the container and build cache prunes" '[ $rc -eq 0 ] && grep -qx "docker container prune -f --filter until=24h" "$ds/calls" && grep -qx "docker builder prune -f --filter until=24h" "$ds/calls"'
@@ -289,7 +289,7 @@ for step in container volume builder; do
   reset other_default; echo "$step" > "$ds/prune-fails"
   name=$step; [ "$step" = builder ] && name="build cache"
   out=$(d prune 2>&1); rc=$?
-  check "a failed $step prune warns, the other steps run, prune exits non-zero" '[ $rc -ne 0 ] && [[ $out == *"prune: warning, the $name prune failed"* ]] && [ "$(grep -c " prune -f" "$ds/calls")" -eq 3 ] && [ "$(grep -c "Total reclaimed space" <<<"$out")" -eq 2 ]'
+  check "a failed $step prune warns, the other steps run, prune exits non-zero" '[ $rc -ne 0 ] && [[ $out == *"prune: warning, the $name prune failed"* ]] && [ "$(grep -c " prune -f" "$ds/calls")" -eq 3 ] && [ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 2 ]'
 done
 rm -f "$ds/prune-fails"
 reset; rm -f "$ds/networks"

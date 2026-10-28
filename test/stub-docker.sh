@@ -27,6 +27,7 @@ case "$1 $2" in
   "container prune"|"volume prune"|"builder prune")
     [ -e "$dir/networks" ] || unreachable
     grep -qx "$1" "$dir/prune-fails" 2>/dev/null && { echo "error: $1 prune failed" >&2; exit 1; }
-    echo "Total reclaimed space: 1.5GB ($1)" ;;
+    # As the real docker: builder prune prints "Total:", the other prunes "Total reclaimed space:".
+    if [ "$1" = builder ]; then printf 'Total:\t1.5GB (%s)\n' "$1"; else echo "Total reclaimed space: 1.5GB ($1)"; fi ;;
   compose*) [ -e "$dir/networks" ] || unreachable ;;
 esac
