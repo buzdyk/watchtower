@@ -1,0 +1,145 @@
+#!/bin/bash
+# Checks scripts/prose-lint: the comment text of code files in file mode, in hook mode and in
+# --github mode, and the rules for history and for an issue key at the start of a comment.
+set -u
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export TMPDIR="$tmp/state"
+mkdir -p "$TMPDIR"
+fails=0
+
+check() {
+  if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
+}
+
+# lint FILE... prints the hits as "line: label", one for each line, without the file name.
+lint() { scripts/prose-lint "$@" | sed -E 's/^[^:]+:([0-9]+): ([^:]+): .*/\1: \2/'; }
+
+# hook TOOL PATH TEXT prints the reason of the refusal, or nothing.
+hook() {
+  local input
+  if [ "$1" = Write ]; then
+    input=$(jq -n --arg p "$2" --arg t "$3" '{tool_name: "Write", session_id: "s", tool_input: {file_path: $p, content: $t}}')
+  else
+    input=$(jq -n --arg p "$2" --arg t "$3" '{tool_name: "Edit", session_id: "s", tool_input: {file_path: $p, old_string: "x", new_string: $t}}')
+  fi
+  rm -rf "$TMPDIR/prose-lint"
+  scripts/prose-lint --hook <<<"$input" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty'
+}
+
+mkdir -p "$tmp/src" "$tmp/dir/sub" "$tmp/dir/node_modules"
+
+cat >"$tmp/src/comments.ts" <<'EOF'
+const a = 1; // a seam here
+/* the guard of the run */
+/**
+ * Leverage the cache.
+ */
+export function f() {
+  return <div>{/* delve into it */}</div>;
+}
+EOF
+check "a .ts file: hits on //, /* */, /** */ and {/* */}, with the line of the source" \
+  '[ "$(lint "$tmp/src/comments.ts")" = "$(printf "1: seam\n2: guard\n4: leverage-verb\n7: delve")" ]'
+
+cat >"$tmp/src/code.ts" <<'EOF'
+const url = "http://x guard";
+const s = 'a seam';
+const t = `// the guard ${guard()} // seam`;
+const re = /\/\/ guard/g;
+guard();
+const half = a / b; const seams = 2;
+EOF
+check "a .ts file: strings, template literals, regex literals and identifiers give no hit" \
+  '[ -z "$(lint "$tmp/src/code.ts")" ] && scripts/prose-lint "$tmp/src/code.ts" >/dev/null'
+
+cat >"$tmp/src/key.ts" <<'EOF'
+// WT-444: the question takes the issue of the watch.
+f(); // NS-9 has no sighting.
+// The decision comes from WT-444.
+// sha-256 of the body, in lower case: no key.
+EOF
+check "a .ts file: an issue key at the start of a comment is a hit, elsewhere not" \
+  '[ "$(lint "$tmp/src/key.ts")" = "$(printf "1: issue-key\n2: issue-key")" ]'
+
+printf 'WT-19 (review answers), WT-20 (Agent SDK tools).\n' >"$tmp/src/refs.md"
+check "a .md file: an issue key at the start of a line is no hit" '[ -z "$(lint "$tmp/src/refs.md")" ]'
+
+cat >"$tmp/src/history.ts" <<'EOF'
+// previously the api sent the row.
+// The runner used to poll.
+/* The watch no longer waits. */
+// After the refactor, the store is Postgres.
+// The api sends the row.
+EOF
+check "a .ts file: previously, used to, no longer and after the refactor are history" \
+  '[ "$(lint "$tmp/src/history.ts")" = "$(printf "1: history\n2: history\n3: history\n4: history")" ]'
+printf 'The runner used to poll.\n' >"$tmp/src/history.md"
+check "a .md file: history is a hit" '[ "$(lint "$tmp/src/history.md")" = "1: history" ]'
+
+cat >"$tmp/src/log.ts" <<'EOF'
+console.log("[runner] the guard no longer waits");
+log(`[api] previously a seam`);
+EOF
+check "a .ts file: a log prefix in a string gives no hit" '[ -z "$(lint "$tmp/src/log.ts")" ]'
+
+cat >"$tmp/src/run.sh" <<'EOF'
+#!/bin/bash guard
+echo $# ${#x} "a # guard" 'b # seam'
+# the guard of the run
+x=1  # a seam
+y='a
+# guard in quotes
+'
+cat <<'END'
+# guard in a here-document
+END
+EOF
+check "a .sh file: hits on the # comments only" '[ "$(lint "$tmp/src/run.sh")" = "$(printf "3: guard\n4: seam")" ]'
+
+printf 'X := a guard\n# the seam of the build\nall:\n\techo "#guard" $$# # no longer\n' >"$tmp/src/Makefile"
+check "a Makefile: hits on the # comments only" '[ "$(lint "$tmp/src/Makefile")" = "$(printf "2: seam\n4: history")" ]'
+
+printf '#!/usr/bin/env bash\necho "guard"\n# the guard\n' >"$tmp/src/tool"
+printf '#!/usr/bin/env python3\n# the guard\n' >"$tmp/src/pytool"
+check "a file with a bash shebang and no extension: hits on the # comments only" '[ "$(lint "$tmp/src/tool")" = "3: guard" ]'
+
+printf '# the guard\n' >"$tmp/dir/a.md"
+printf '// the guard\n' >"$tmp/dir/sub/b.ts"
+printf '# the guard\n' >"$tmp/dir/sub/c.sh"
+printf '# the guard\n' >"$tmp/dir/Makefile"
+cp "$tmp/src/tool" "$tmp/dir/sub/tool"
+cp "$tmp/src/pytool" "$tmp/dir/pytool"
+printf '# the guard\n' >"$tmp/dir/d.yml"
+printf '// the guard\n' >"$tmp/dir/e.js"
+printf '# the guard\n' >"$tmp/dir/node_modules/f.md"
+check "a directory: finds the prose files and the code files, and no other files" \
+  '[ "$(scripts/prose-lint "$tmp/dir" | cut -d: -f1 | sed "s|^$tmp/dir/||" | sort | tr "\n" " ")" = "Makefile a.md sub/b.ts sub/c.sh sub/tool " ]'
+
+check "file mode: the output format does not change" \
+  '[ "$(scripts/prose-lint "$tmp/dir/a.md")" = "$tmp/dir/a.md:1: guard: \"guard\"  -> check, precondition, gate, rejects X, protects Y" ]'
+check "file mode: exit 1 on a hit, 0 when clean" \
+  '! scripts/prose-lint "$tmp/dir/a.md" >/dev/null && scripts/prose-lint "$tmp/src/code.ts"'
+check "file mode: a file of another type, given by name, is linted whole" '[ "$(lint "$tmp/dir/d.yml")" = "1: guard" ]'
+
+check "hook: a Write of a .ts file checks the comments, with the line of the new text" \
+  '[ "$(hook Write /x/a.ts "$(printf "const a = \"guard\";\n// a seam")" | sed -n 2p)" = "  L2: \"seam\" (seam: boundary, interface, join, handoff, cut point)" ]'
+check "hook: an Edit of a .ts file checks the comments of the new text" \
+  'hook Edit /x/a.ts "$(printf "guard();\n\n// WT-1: the guard")" | grep -q "^  L3: \"guard\" .* · \"WT-1\" (issue-key"'
+check "hook: a Write of a .ts file with no comment hit is not refused" \
+  '[ -z "$(hook Write /x/a.ts "const guard = 1; // the check")" ]'
+check "hook: a Write of a .sh file checks the comments" 'hook Write /x/a.sh "$(printf "echo guard\n# the guard")" | grep -q "^  L2: \"guard\""'
+check "hook: a Write of a Makefile checks the comments" 'hook Write /x/Makefile "# the guard" | grep -q "^  L1: \"guard\""'
+check "hook: a Write of a shell script with no extension checks the comments" \
+  'hook Write /x/tool "$(printf "#!/bin/sh\necho guard\n# the guard")" | grep -q "^  L3: \"guard\""'
+check "hook: a Write of a .md file still checks the whole text" 'hook Write /x/a.md "a guard" | grep -q "^  L1: \"guard\""'
+check "hook: a Write of a .yml file is not checked" '[ -z "$(hook Write /x/a.yml "# the guard")" ]'
+
+check "--github: a ::warning for each hit, and exit 1" \
+  'out=$(scripts/prose-lint --github "$tmp/src/run.sh"); [ $? = 1 ] && [ "$out" = "$(printf "::warning file=%s,line=3::guard: check, precondition, gate, rejects X, protects Y\n::warning file=%s,line=4::seam: boundary, interface, join, handoff, cut point" "$tmp/src/run.sh" "$tmp/src/run.sh")" ]'
+check "--github: skips files of another type and files that do not exist" \
+  'scripts/prose-lint --github "$tmp/dir/d.yml" "$tmp/dir/e.js" "$tmp/src/pytool" "$tmp/gone.md"'
+check "--github: no file is no hit" 'scripts/prose-lint --github'
+
+[ "$fails" = 0 ] || { echo "$fails failed"; exit 1; }

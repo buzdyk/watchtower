@@ -1,16 +1,25 @@
 #!/usr/bin/env bash
-# scripts/prose-lint : flag Claude-flavoured prose in docs.
+# scripts/prose-lint : flag Claude-flavoured prose in docs and in code comments.
 #
 # Rules live in scripts/prose-lint.d/patterns (one label + regex per line); add to
-# that file as new tics show up. Two modes: lint files by hand, or gate Claude's
-# writes before they reach disk (refusing a flagged file at most twice).
+# that file as new tics show up. Three modes: lint files by hand, gate Claude's
+# writes before they reach disk (refusing a flagged file at most twice), or lint
+# the changed files of a PR in CI.
 #
 # Usage:
 #   scripts/prose-lint PATH...        # lint files/dirs; prints file:line: label: text
 #   scripts/prose-lint --hook         # Claude Code PreToolUse hook (Write|Edit); reads the
 #                                     # tool call JSON on stdin and checks the text BEFORE
 #                                     # it reaches disk
+#   scripts/prose-lint --github PATH... # lint the prose and code files of PATH, skip the
+#                                     # other files; prints a GitHub ::warning for each hit
 #   scripts/prose-lint --help
+#
+# Prose files (.md, .mdx, .txt) are linted whole. For code files (.ts, .tsx, .sh,
+# Makefile, and a file with a sh or bash shebang and no extension) only the comment
+# text is linted, with the line number of the source file. The extractors are
+# scripts/prose-lint.d/comments-*.awk. A file of another type, given by name, is
+# linted whole.
 #
 # Hook behaviour: a flagged write is refused with the hits fed back to Claude so it
 # rewrites. The same file is refused at most PROSE_LINT_MAX_REFUSALS times (default 2)
@@ -18,35 +27,97 @@
 # so the usual prompt still applies), with the remaining hits shown to the user, so
 # prose can never stall the flow indefinitely. A clean write resets the counter. State lives under ${TMPDIR:-/tmp}/prose-lint/<session_id>/.
 #
-# File mode exits 1 if anything was flagged, so it can serve as a soft CI signal.
+# File mode and --github exit 1 if anything was flagged.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 patterns="$here/prose-lint.d/patterns"
 
-# Prose files only. Source files are out: the rules run over whole lines, so an
-# identifier such as `guard` or a test name such as "two rows, not three" is flagged
-# as if it were prose. Code comments come back when the linter can extract them
-# per language.
-lintable='\.(md|mdx|txt)$'
+# kind_of PATH [FIRST_LINE] → prose | ts | sh | make, or nothing for a file of another
+# type. FIRST_LINE is the first line of a file with no extension; without it, the file
+# on disk gives it.
+kind_of() {
+  local base=${1##*/} first
+  case "$base" in
+    *.md|*.mdx|*.txt) echo prose ;;
+    *.ts|*.tsx) echo ts ;;
+    *.sh|*.bash) echo sh ;;
+    Makefile|makefile|GNUmakefile|*.mk) echo make ;;
+    *.*) ;;
+    *)
+      if [ $# -ge 2 ]; then first=$2; else first=$(head -n 1 -- "$1" 2>/dev/null); fi
+      [[ "$first" =~ ^\#!.*[/[:space:]](ba)?sh([[:space:]]|$) ]] && echo sh ;;
+  esac
+}
 
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
+# extract KIND < source → the text to lint, with one output line for each source line.
+extract() {
+  case "$1" in
+    ts) awk -f "$here/prose-lint.d/comments-ts.awk" ;;
+    sh) awk -f "$here/prose-lint.d/comments-sh.awk" ;;
+    make) awk -v make=1 -f "$here/prose-lint.d/comments-sh.awk" ;;
+    *) cat ;;
+  esac
+}
 
-# lint_text  (reads the text from $tmp) → TSV "line<TAB>label<TAB>fragment<TAB>hint"
+# targets PATH... → one file for each line. A directory gives its prose and code files.
+targets() {
+  local target f
+  for target in "$@"; do
+    if [ -d "$target" ]; then
+      find -H "$target" -type f -not -path '*/node_modules/*' -not -path '*/.git/*' \
+        | while IFS= read -r f; do [ -n "$(kind_of "$f")" ] && printf '%s\n' "$f"; done
+    else
+      printf '%s\n' "$target"
+    fi
+  done | sort -u
+}
+
+# lint_files PATH... → TSV "file<TAB>line<TAB>label<TAB>fragment<TAB>hint"
+# The text of file number N goes to $work/N, so that each rule runs one grep for all
+# the files.
+lint_files() {
+  local f kind n=0 prose=() code=()
+  : > "$work/names"
+  while IFS= read -r f; do
+    [ -r "$f" ] || continue
+    n=$((n + 1))
+    kind=$(kind_of "$f")
+    extract "$kind" < "$f" > "$work/$n"
+    printf '%s\n' "$f" >> "$work/names"
+    case "$kind" in ts|sh|make) code+=("$n") ;; *) prose+=("$n") ;; esac
+  done < <(targets "$@")
+  { [ ${#prose[@]} -eq 0 ] || lint_text 0 "${prose[@]}"
+    [ ${#code[@]} -eq 0 ] || lint_text 1 "${code[@]}"
+  } | awk -F'\t' -v OFS='\t' 'NR == FNR { name[FNR] = $0; next } { $1 = name[$1]; print }' "$work/names" - \
+    | sort -t"$(printf '\t')" -k1,1 -k2,2n -s
+}
+
+# lint_text CODE N...  (reads the text from $work/N; CODE=1 for the comments of code files)
+#   → TSV "N<TAB>line<TAB>label<TAB>fragment<TAB>hint", in the order of the rules
 lint_text() {
-  local line label rest regex hint
+  local code=$1 line label flags rest regex hint case_flag
+  shift
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in ''|'#'*) continue ;; esac
     label=${line%%[[:space:]]*}
     rest=${line#"$label"}
+    flags=""
+    case "$label" in *:*) flags=",${label#*:},"; label=${label%%:*} ;; esac
+    case "$flags" in *,code,*) [ "$code" = 1 ] || continue ;; esac
+    case_flag=-i
+    case "$flags" in *,case,*) case_flag= ;; esac
     hint=""
     case "$rest" in *' ## '*) hint=${rest##*' ## '}; rest=${rest%' ## '*} ;; esac
     regex=${rest#"${rest%%[![:space:]]*}"}
     regex=${regex%"${regex##*[![:space:]]}"}
     [ -z "$regex" ] && continue
-    grep -onE -i -e "$regex" -- "$tmp" 2>/dev/null \
-      | sed -E "s/^([0-9]+):(.*)$/\1\t$label\t\2\t$hint/"
-  done < "$patterns" | sort -t"$(printf '\t')" -k1,1n -s
+    (cd "$work" && grep -HonE $case_flag -e "$regex" -- "$@" 2>/dev/null) \
+      | awk -v label="$label" -v hint="$hint" '{
+          i = index($0, ":"); f = substr($0, 1, i - 1); r = substr($0, i + 1)
+          j = index(r, ":"); frag = substr(r, j + 1); sub(/^[ \t]+/, "", frag)
+          printf "%s\t%s\t%s\t%s\t%s\n", f, substr(r, 1, j - 1), label, frag, hint }'
+  done < "$patterns"
 }
 
 # group_by_line < TSV → one line per source line:
@@ -68,8 +139,8 @@ group_by_line() {
     END { flush() }'
 }
 
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 
 case "${1:-}" in
   --help|-h) usage; exit 0 ;;
@@ -80,16 +151,19 @@ case "${1:-}" in
     path=$(jq -r '.tool_input.file_path // ""' <<<"$input")
     session=$(jq -r '.session_id // "nosession"' <<<"$input")
     case "$tool" in Write|Edit|MultiEdit) ;; *) exit 0 ;; esac
-    [[ "$path" =~ $lintable ]] || exit 0
 
     # Write carries the whole file; Edit only the replacement text, so its line
     # numbers are relative to the snippet.
     if [ "$tool" = Write ]; then
-      jq -r '.tool_input.content // ""' <<<"$input" > "$tmp"; where=$path
+      text=$(jq -r '.tool_input.content // ""' <<<"$input"; echo .)
+      kind=$(kind_of "$path" "${text%%$'\n'*}")
     else
-      jq -r '[.tool_input.new_string // empty] + [.tool_input.edits[]?.new_string] | join("\n")' <<<"$input" > "$tmp"
-      where="$path (edited text)"
+      text=$(jq -r '[.tool_input.new_string // empty] + [.tool_input.edits[]?.new_string] | join("\n")' <<<"$input"; echo .)
+      kind=$(kind_of "$path")
     fi
+    [ -n "$kind" ] || exit 0
+    printf '%s' "${text%.}" | extract "$kind" > "$work/1"
+    code=0; case "$kind" in ts|sh|make) code=1 ;; esac
 
     state_dir="${TMPDIR:-/tmp}/prose-lint/$session"
     mkdir -p "$state_dir"
@@ -97,7 +171,7 @@ case "${1:-}" in
     max=${PROSE_LINT_MAX_REFUSALS:-2}
 
     rel=${path#"$PWD/"}
-    hits=$(lint_text | group_by_line | head -12)
+    hits=$(lint_text "$code" 1 | cut -f2- | sort -t"$(printf '\t')" -k1,1n -s | group_by_line | head -12)
     if [ -z "$hits" ]; then
       rm -f "$counter"
       exit 0
@@ -131,18 +205,24 @@ case "${1:-}" in
 
   '') usage >&2; exit 2 ;;
 
+  --github)
+    shift
+    # Only the prose and code files: a changed lockfile or YAML file is not prose.
+    files=()
+    for f in "$@"; do [ -f "$f" ] && [ -n "$(kind_of "$f")" ] && files+=("$f"); done
+    [ ${#files[@]} -gt 0 ] || exit 0
+    out=$(lint_files "${files[@]}")
+    [ -z "$out" ] && exit 0
+    # A GitHub annotation: "%", CR and LF in the message, and also "," and ":" in a
+    # property, are escaped.
+    awk -F'\t' '
+      function esc(s) { gsub(/%/, "%25", s); gsub(/\r/, "%0D", s); return s }
+      function prop(s) { s = esc(s); gsub(/:/, "%3A", s); gsub(/,/, "%2C", s); return s }
+      { printf "::warning file=%s,line=%s::%s: %s\n", prop($1), $2, esc($3), esc($5 != "" ? $5 : "\"" $4 "\"") }' <<<"$out"
+    exit 1 ;;
+
   *)
-    out=$(for target in "$@"; do
-      if [ -d "$target" ]; then
-        find -H "$target" -type f -not -path '*/node_modules/*' -not -path '*/.git/*' | grep -E "$lintable"
-      else
-        printf '%s\n' "$target"
-      fi
-    done | sort -u | while IFS= read -r f; do
-      [ -r "$f" ] || continue
-      cp -- "$f" "$tmp"
-      lint_text | awk -F'\t' -v f="$f" '{ printf "%s:%s: %s: \"%s\"%s\n", f, $1, $2, $3, ($4 != "" ? "  -> " $4 : "") }'
-    done)
+    out=$(lint_files "$@" | awk -F'\t' '{ printf "%s:%s: %s: \"%s\"%s\n", $1, $2, $3, $4, ($5 != "" ? "  -> " $5 : "") }')
     [ -z "$out" ] && exit 0
     printf '%s\n' "$out"
     exit 1 ;;

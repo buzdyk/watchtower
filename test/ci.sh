@@ -47,4 +47,13 @@ check "the job ends after 30 minutes" '[ "$(grep -c "^ *timeout-minutes:" .githu
 # The version of the image is free to change (WT-494): only the service and its image stay.
 check "the Postgres service stays" 'grep -qx "      postgres:" .github/workflows/ci.yml && grep -qE "^        image: postgres:[^ ]+$" .github/workflows/ci.yml'
 
+# The prose-lint step: from its "- name:" line to the next step.
+prose_step=$(awk '/^      - name: Prose lint$/ { on = 1; print; next } on && /^      - / { exit } on' .github/workflows/ci.yml)
+check "one prose-lint step in the workflow" '[ "$(grep -c "^      - name: Prose lint$" .github/workflows/ci.yml)" = 1 ]'
+check "the prose-lint step runs on a PR only" "grep -qx \"        if: github.event_name == 'pull_request'\" <<<\"\$prose_step\""
+check "the prose-lint step lints the changed files with GitHub annotations" \
+  'grep -q "git diff --name-only --diff-filter=d \"\$BASE_SHA\" HEAD" <<<"$prose_step" && grep -q "scripts/prose-lint --github " <<<"$prose_step"'
+check "the prose-lint step cannot fail the job" 'grep -qx "        continue-on-error: true" <<<"$prose_step"'
+check "the prose-lint step keeps its exit code in the log: no || true" '! grep -q "|| *true" <<<"$prose_step"'
+
 [ "$fails" = 0 ] || { echo "$fails failed"; exit 1; }
