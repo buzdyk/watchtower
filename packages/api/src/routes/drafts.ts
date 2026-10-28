@@ -351,16 +351,24 @@ export function draftRoutes(db: Db) {
     .post("/:root/docs/:ref/publish", async (c) => {
       const root = rootParam(c.req.param("root"));
       const ref = c.req.param("ref");
-      const { runId, step, linearKey, linearUpdatedAt } = await readBody(c, MarkDraftDoc);
+      const { runId, step, linearKey, linearUpdatedAt, textHash } = await readBody(c, MarkDraftDoc);
       const draft = await db.transaction(async (tx) => {
-        await requireOwnDraft(tx, root, runId);
+        const row = await requireOwnDraft(tx, root, runId);
         const value = step === "create" ? linearKey! : now();
         const [doc] = await tx
           .update(draftDocs)
           .set({ [STEP_COLUMN[step]]: value, ...(linearUpdatedAt ? { linearUpdatedAt } : {}) })
           .where(and(eq(draftDocs.root, root), eq(draftDocs.ref, ref)))
-          .returning({ ref: draftDocs.ref });
+          .returning({ ref: draftDocs.ref, linearKey: draftDocs.linearKey });
         if (!doc) throw notFound("draft doc");
+        // The text of the write is the text in Linear now: the drift check of the next publish compares
+        // against it, also after a save of the doc sets writtenAt to null. The member of a "new-" doc is the
+        // issue that the publish made for it. A draft that has no member for the issue keeps its members.
+        const key = NewRef.safeParse(doc.ref).success ? doc.linearKey : doc.ref;
+        if (textHash && row.members.some((m) => m.key === key)) {
+          const members = row.members.map((m) => (m.key === key ? { ...m, textHash } : m));
+          await tx.update(drafts).set({ members }).where(eq(drafts.root, root));
+        }
         return toDraft(tx, (await findDraft(tx, root))!);
       });
       return c.json(draft satisfies ScopingDraft);
