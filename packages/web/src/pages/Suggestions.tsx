@@ -74,7 +74,7 @@ type CardProps = {
   // Null when the store has no row for the key.
   issue: Issue | null;
   openWatch: Watch | null;
-  // Each load of the facts gives a new loadId. A start or a link on a card copies the facts with the same loadId.
+  // The facts of the last load.
   facts: PickFacts | null;
   // The watch of the chat. A card of its own issue tells so and gets no link to the page that shows it.
   chatWatchId: string;
@@ -117,7 +117,7 @@ function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onS
   }, [watch]);
   // A load without a watch of the issue means that the watch of the 409 is done, so a much later watch does not get
   // the focus. A layout effect too, so the clear does not drop a wait of a 409 that lands after the commit of the load.
-  // The id of the load, not the object: a start on the card of another issue copies the facts, and is not a load.
+  // The effect runs on a new load id, not on a copy of the facts.
   const loadId = facts?.loadId;
   useLayoutEffect(() => {
     if (!watchNow.current) setFocusLinkAfter409(false);
