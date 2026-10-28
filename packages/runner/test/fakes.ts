@@ -139,6 +139,7 @@ export function run(over: Partial<Run> = {}): Run {
     updatedAt: now,
     claimedAt: now,
     stack: null,
+    opsAction: null,
     ...over,
   };
 }

@@ -15,6 +15,7 @@ const run = {
   prUrl: null,
   baseSha: null,
   stack: null,
+  opsAction: null,
   error: null,
   sdkSessionId: null,
   lastHeartbeatAt: null,
@@ -33,6 +34,15 @@ function client(status: number, body?: unknown) {
 describe("runs.claim", () => {
   it("returns the claimed run", async () => {
     expect(await client(200, run).api.runs.claim()).toEqual(run);
+  });
+
+  it("claims without a kind for the runner, and with kind=ops for the supervisor", async () => {
+    const runner = client(204);
+    await runner.api.runs.claim();
+    expect(runner.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim");
+    const supervisor = client(200, { ...run, kind: "ops", opsAction: "up" });
+    expect(await supervisor.api.runs.claim({ kind: "ops" })).toMatchObject({ kind: "ops", opsAction: "up" });
+    expect(supervisor.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim?kind=ops");
   });
 
   it("returns null when no run is queued", async () => {

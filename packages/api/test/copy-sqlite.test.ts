@@ -42,6 +42,7 @@ INSERT INTO issue_sync_status (id, last_sync_at) VALUES (1, '2026-01-01T00:00:01
 INSERT INTO checkout_report (id, status, base, reported_at) VALUES (1, 'ok', 'main', '2026-01-01T00:00:01.000Z');
 INSERT INTO disk_report (id, min_free, disks, held, reported_at) VALUES (1, 6000000000000, '[{"path":"/","free":1}]', 0, '2026-01-01T00:00:01.000Z');
 INSERT INTO runner_report (id, reported_at) VALUES (1, '2026-01-01T00:00:01.000Z');
+INSERT INTO supervisor_report (id, pid, reported_at) VALUES (1, 42, '2026-01-01T00:00:01.000Z');
 INSERT INTO sightings (id, issue, status, watch_id, created_at) VALUES ('si-1', 'WT-2', 'open', 'w-1', '2026-01-01T00:00:01.000Z');
 INSERT INTO sighting_hints (id, sighting_id, for_updated_at, model, p_dev, answer, created_at) VALUES ('h-1', 'si-1', '2026-01-01T00:00:01.000Z', 'm', 0.25, 'dev', '2026-01-01T00:00:01.000Z');
 INSERT INTO drafts (root, run_id, members, updated_at, publish_failure) VALUES ('d-1', 'r-1', '[]', '2026-01-01T00:00:01.000Z', '{"error":"x"}');
@@ -92,7 +93,7 @@ describe("copy-sqlite", () => {
     const db = await freshDb();
     const counts = await copySqlite(sqliteFile(), db, quiet);
 
-    expect(counts).toHaveLength(24);
+    expect(counts).toHaveLength(25);
     expect(await pgCounts(db)).toEqual(Object.fromEntries(counts.map((c) => [c.table, c.sqlite])));
     for (const c of counts) expect(c.sqlite, c.table).toBeGreaterThan(0);
     expect((await rows(db, sql`SELECT id FROM runs`)).map((r) => r.id)).toEqual(["r-1"]);
@@ -240,7 +241,7 @@ describe("copy-sqlite", () => {
     await copySqlite(sqliteFile(), db, (line) => lines.push(line));
 
     expect(lines[0]).toMatch(/^table\s+sqlite\s+postgres$/);
-    expect(lines).toHaveLength(1 + 24);
+    expect(lines).toHaveLength(1 + 25);
     expect(lines).toContainEqual(expect.stringMatching(/^messages\s+2\s+2$/));
     expect(lines).toContainEqual(expect.stringMatching(/^wakeups\s+2\s+2$/));
   });

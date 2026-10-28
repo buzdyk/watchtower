@@ -399,14 +399,19 @@ export const Watch = z.object({
 
 // --- Runs --------------------------------------------------------------------
 
+// The fixed ops actions (ADR 0017). Each has one fixed command, which the supervisor runs.
+export const OpsAction = z.enum(["runner", "pull", "up"]);
+
 // A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
 // handoff: /handoff-pr on the PR of the watch, which must be the open PR of the branch of the issue (ADR 0009).
 // merge: merges the base into the PR of the watch, and pushes it (ADR 0013).
 // chat: a session that a person leads in the primary checkout of the runner (ADR 0011). A watch with a chat
 // run is a chat: it takes only chat runs, also after it gets an issue.
-export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "chat"]);
-// The kinds that the web app, the CLI and the runner start.
+// ops: one of the fixed ops actions, in a new watch without an issue (ADR 0017). Only POST /ops makes it, and
+// only the supervisor claims it and its wakeups.
+export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "chat", "ops"]);
+// The kinds that the web app, the CLI and the runner start. Not ops: only POST /ops makes an ops run.
 export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "chat"]);
 // A full git commit hash.
 export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
@@ -479,6 +484,8 @@ export const Run = z.object({
   claimedAt: Timestamp.nullable(),
   // The last stack report of the run. Null: no report yet.
   stack: RunStack.nullable(),
+  // The action of an ops run. Null for the other kinds.
+  opsAction: OpsAction.nullable(),
 });
 
 export const CreateRun = z
@@ -765,6 +772,28 @@ export const ReleaseLease = TakeLease.pick({ runner: true });
 
 // The holder of the lease. The API sets expiresAt with its own clock: the time of the take plus LEASE_TTL_MS.
 export const RunnerLease = TakeLease.extend({ expiresAt: Timestamp });
+
+// --- Ops ---------------------------------------------------------------------
+
+// The query of POST /runs/claim and GET /wakeups. kind=ops: only ops runs and their wakeups, for the
+// supervisor. Without kind: no ops run and no wakeup of an ops run, for the runner.
+export const ClaimQuery = z.object({ kind: z.literal("ops").optional() });
+
+// The body of POST /ops: only the action. Strict: any other field gives 400.
+export const StartOps = z.object({ action: OpsAction }).strict();
+
+// The body of PUT /supervisor. The supervisor reports each minute.
+export const PutSupervisor = z.object({ pid: z.number().int().positive().max(INT4_MAX) }).strict();
+
+// The last report of the supervisor. The API sets reportedAt with its own clock.
+export const SupervisorReport = PutSupervisor.extend({ reportedAt: Timestamp });
+
+export const OpsState = z.object({
+  // Null before the first report of the supervisor.
+  supervisor: SupervisorReport.nullable(),
+  // The newest ops run of each action. Null when the action has no run.
+  last: z.record(OpsAction, Run.nullable()),
+});
 
 // --- In progress -------------------------------------------------------------
 
@@ -1240,6 +1269,12 @@ export type RunStack = z.infer<typeof RunStack>;
 export type PutRunStack = z.input<typeof PutRunStack>;
 export type RunKind = z.infer<typeof RunKind>;
 export type StartKind = z.infer<typeof StartKind>;
+export type OpsAction = z.infer<typeof OpsAction>;
+export type ClaimQuery = z.input<typeof ClaimQuery>;
+export type StartOps = z.input<typeof StartOps>;
+export type PutSupervisor = z.input<typeof PutSupervisor>;
+export type SupervisorReport = z.infer<typeof SupervisorReport>;
+export type OpsState = z.infer<typeof OpsState>;
 export type RunStatus = z.infer<typeof RunStatus>;
 export type CreateRun = z.input<typeof CreateRun>;
 export type StartWatchRun = z.input<typeof StartWatchRun>;

@@ -1418,9 +1418,10 @@ export function createRunner({
   // The last sign of life is the last heartbeat, else the claim: a crash before the first heartbeat of
   // startRun leaves a run with no heartbeat. Its resume fails it with no Agent SDK session. The runner that
   // claimed a run beats from the claim, so a slow start in another runner does not go stale.
+  // The supervisor checks the ops runs, so the runner skips them (ADR 0017).
   async function interruptStale(): Promise<void> {
     for (const r of await client.runs.list({ status: "running" })) {
-      if (active.has(r.id) || claimedIds.has(r.id)) continue;
+      if (r.kind === "ops" || active.has(r.id) || claimedIds.has(r.id)) continue;
       const alive = r.lastHeartbeatAt ?? r.claimedAt;
       if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
       try {

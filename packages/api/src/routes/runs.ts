@@ -4,6 +4,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
+  ClaimQuery,
   CreateActivity,
   CreateAgentMessage,
   CreateRun,
@@ -107,6 +108,11 @@ async function interruptsInARow(store: Reader, runId: string): Promise<number> {
   return other === -1 ? reasons.length : other;
 }
 
+// The runs of the claimer: only ops runs for kind ops (the supervisor), else all the other runs (the runner).
+// A run from before watches has no kind, and the runner claims it.
+export const ofClaimer = (kind: "ops" | undefined) =>
+  kind === "ops" ? eq(runs.kind, "ops") : sql`${runs.kind} is distinct from 'ops'`;
+
 const badKind = (error: string) => new HttpError(400, { error, issues: [{ path: "kind", message: error }] });
 
 // The watch has a run.
@@ -190,13 +196,15 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     })
     // The write lock comes before the select of the oldest queued run, so two claims never get the same run.
     // The WHERE also checks that the run is still queued, as a second check on the claim.
+    // kind=ops: the supervisor claims only ops runs. Without kind: the runner never gets an ops run (ADR 0017).
     .post("/claim", async (c) => {
+      const { kind } = validate(ClaimQuery, c.req.query());
       const run = await db.write(async (tx) => {
         const at = now();
         const oldest = tx
           .select({ id: runs.id })
           .from(runs)
-          .where(eq(runs.status, "queued"))
+          .where(and(eq(runs.status, "queued"), ofClaimer(kind)))
           .orderBy(asc(runs.createdAt), asc(runs.seq))
           .limit(1);
         const [row] = await tx

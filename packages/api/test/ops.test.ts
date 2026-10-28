@@ -1,0 +1,182 @@
+import { eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+import { ApiRequestError, type OpsState, Run, type SupervisorReport } from "@watchtower/contract";
+import { runs } from "../src/db/schema.ts";
+import { setup } from "./helpers.ts";
+
+describe("ops", () => {
+  it("makes a new watch without an issue and its queued ops run", async () => {
+    const { call, client } = await setup();
+    const res = await call("POST", "/ops", { action: "pull" });
+    expect(res.status).toBe(201);
+    const run = Run.parse(res.body);
+    expect(run).toMatchObject({ kind: "ops", opsAction: "pull", status: "queued", issue: null, prompt: "", stack: null });
+    const watch = await client.watches.get(run.watchId);
+    expect(watch).toMatchObject({ issue: null, doneAt: null });
+    expect(watch.runs).toEqual([run]);
+    expect(await client.runs.get(run.id)).toEqual(run);
+  });
+
+  it("gives 400 for any other body, and makes no run", async () => {
+    const { call, client } = await setup();
+    for (const body of [{}, { action: "down" }, { action: "make up" }, { action: "up", prompt: "rm -rf /" }, { action: null }, "up", []]) {
+      expect((await call("POST", "/ops", body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect((await call("POST", "/ops", "{not json")).status).toBe(400);
+    expect(await client.runs.list()).toEqual([]);
+    expect(await client.watches.list()).toEqual([]);
+  });
+
+  it("gives 409 with the active ops run while one is queued, running, waiting or interrupted", async () => {
+    const { call, client } = await setup();
+    const first = await client.ops.start({ action: "runner" });
+    const busy = async () => {
+      const res = await call("POST", "/ops", { action: "up" });
+      expect(res.status).toBe(409);
+      expect(Run.parse(res.body)).toEqual(await client.runs.get(first.id));
+    };
+    await busy();
+    await client.runs.claim({ kind: "ops" });
+    await busy();
+    await client.runs.update(first.id, { status: "waiting" });
+    await busy();
+    await client.runs.update(first.id, { status: "running" });
+    await client.runs.interrupt(first.id, "The supervisor restarted.");
+    expect((await client.runs.get(first.id)).status).toBe("interrupted");
+    await busy();
+    // The client throws, and the raw body is the active run.
+    const err = await client.ops.start({ action: "up" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiRequestError);
+    expect((err as ApiRequestError).raw).toMatchObject({ id: first.id, status: "interrupted" });
+    expect((await client.runs.list()).map((r) => r.id)).toEqual([first.id]);
+
+    await client.runs.update(first.id, { status: "done" });
+    expect(await client.ops.start({ action: "up" })).toMatchObject({ opsAction: "up", status: "queued" });
+  });
+
+  it("does not take an ops run in POST /runs, POST /watches/:id/runs or POST /watches", async () => {
+    const { call, client } = await setup();
+    const { watch } = await client.watches.create({ prompt: "Look into the logs" });
+    const opsRun = await client.ops.start({ action: "pull" });
+    for (const watchId of [watch.id, opsRun.watchId]) {
+      expect((await call("POST", "/runs", { watchId, kind: "ops" })).status).toBe(400);
+      expect((await call("POST", `/watches/${watchId}/runs`, { kind: "ops", prompt: "go" })).status).toBe(400);
+    }
+    expect((await call("POST", "/watches", { prompt: "go", kind: "ops" })).status).toBe(400);
+    expect((await client.runs.list()).filter((r) => r.kind === "ops")).toEqual([opsRun]);
+  });
+
+  it("gives supervisor null before the first report, and the newest run of each action", async () => {
+    const { client } = await setup();
+    expect(await client.ops.get()).toEqual({ supervisor: null, last: { runner: null, pull: null, up: null } } satisfies OpsState);
+
+    const pull1 = await client.ops.start({ action: "pull" });
+    await client.runs.update(pull1.id, { status: "done" });
+    const pull2 = await client.ops.start({ action: "pull" });
+    await client.runs.update(pull2.id, { status: "failed", error: "not on main" });
+    const up = await client.ops.start({ action: "up" });
+    const state = await client.ops.get();
+    expect(state.supervisor).toBeNull();
+    expect(state.last).toEqual({ runner: null, pull: await client.runs.get(pull2.id), up: await client.runs.get(up.id) });
+  });
+
+  it("does not show other runs in the last ops runs", async () => {
+    const { client } = await setup();
+    await client.watches.create({ prompt: "Look into the logs" });
+    expect((await client.ops.get()).last).toEqual({ runner: null, pull: null, up: null });
+  });
+});
+
+describe("supervisor", () => {
+  it("stores the last report with the time of the API, and replaces it on the next", async () => {
+    const { call, client } = await setup();
+    const before = Date.now();
+    // A reportedAt in the body gives 400: the API sets the time.
+    expect((await call("PUT", "/supervisor", { pid: 42, reportedAt: "2000-01-01T00:00:00.000Z" })).status).toBe(400);
+    const put = await call("PUT", "/supervisor", { pid: 42 });
+    const after = Date.now();
+    expect(put.status).toBe(200);
+    const first = put.body as SupervisorReport;
+    expect(first).toEqual({ pid: 42, reportedAt: expect.any(String) });
+    expect(Date.parse(first.reportedAt)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(first.reportedAt)).toBeLessThanOrEqual(after);
+    expect((await client.ops.get()).supervisor).toEqual(first);
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const second = await client.supervisor.report({ pid: 43 });
+    expect(second.pid).toBe(43);
+    expect(second.reportedAt > first.reportedAt).toBe(true);
+    expect((await client.ops.get()).supervisor).toEqual(second);
+  });
+
+  it("rejects a report that is not valid, and keeps the last one", async () => {
+    const { call, client } = await setup();
+    const first = await client.supervisor.report({ pid: 42 });
+    for (const body of [{}, { pid: 0 }, { pid: -1 }, { pid: 1.5 }, { pid: "42" }, { pid: 2 ** 31 }]) {
+      expect((await call("PUT", "/supervisor", body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect((await client.ops.get()).supervisor).toEqual(first);
+  });
+
+  it("needs the token", async () => {
+    const { call } = await setup();
+    expect((await call("GET", "/ops", undefined, null)).status).toBe(401);
+    expect((await call("POST", "/ops", { action: "up" }, null)).status).toBe(401);
+    expect((await call("PUT", "/supervisor", { pid: 42 }, null)).status).toBe(401);
+  });
+});
+
+describe("the claim and the wakeups of ops runs", () => {
+  it("gives the runner the oldest queued run that is not ops, and the supervisor the oldest queued ops run", async () => {
+    const { call, client } = await setup();
+    const ops = await client.ops.start({ action: "runner" });
+    const { run: scoping } = await client.watches.create({ prompt: "Look into the logs", kind: "chat" });
+    const { run: dev } = await client.watches.create({ issue: "WT-1" });
+
+    expect(await client.runs.claim()).toMatchObject({ id: scoping.id, status: "running" });
+    expect(await client.runs.claim()).toMatchObject({ id: dev.id, status: "running" });
+    // Only the ops run is queued, and the runner does not get it.
+    expect(await call("POST", "/runs/claim")).toEqual({ status: 204, body: null });
+    expect((await client.runs.get(ops.id)).status).toBe("queued");
+
+    expect(await client.runs.claim({ kind: "ops" })).toMatchObject({ id: ops.id, status: "running", opsAction: "runner" });
+    expect(await call("POST", "/runs/claim?kind=ops")).toEqual({ status: 204, body: null });
+  });
+
+  it("gives the supervisor no run that is not ops", async () => {
+    const { call, client } = await setup();
+    await client.watches.create({ issue: "WT-1" });
+    expect(await call("POST", "/runs/claim?kind=ops")).toEqual({ status: 204, body: null });
+    expect(await client.runs.claim()).not.toBeNull();
+  });
+
+  it("gives the runner a queued run from before watches, which has no kind", async () => {
+    const { client, db } = await setup();
+    const { run } = await client.watches.create({ issue: "WT-1" });
+    await db.update(runs).set({ kind: null }).where(eq(runs.id, run.id));
+    expect(await client.runs.claim()).toMatchObject({ id: run.id, kind: null });
+  });
+
+  it("gives 400 for a kind other than ops", async () => {
+    const { call } = await setup();
+    for (const kind of ["chat", "scoping", ""]) {
+      expect((await call("POST", `/runs/claim?kind=${kind}`)).status).toBe(400);
+      expect((await call("GET", `/wakeups?kind=${kind}`)).status).toBe(400);
+    }
+  });
+
+  it("lists the wakeups of ops runs only with kind ops, and the other wakeups only without kind", async () => {
+    const { client } = await setup();
+    const ops = await client.ops.start({ action: "up" });
+    await client.runs.claim({ kind: "ops" });
+    const { run: dev } = await client.watches.create({ issue: "WT-1" });
+    await client.runs.claim();
+    await client.runs.interrupt(ops.id, "The supervisor restarted.");
+    await client.runs.interrupt(dev.id, "The runner restarted.");
+
+    const runner = await client.wakeups.pending();
+    expect(runner.map((w) => w.runId)).toEqual([dev.id]);
+    const supervisor = await client.wakeups.pending({ kind: "ops" });
+    expect(supervisor).toEqual([expect.objectContaining({ runId: ops.id, reason: "runner-restarted", refId: ops.id })]);
+  });
+});

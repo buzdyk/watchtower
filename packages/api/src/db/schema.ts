@@ -28,6 +28,7 @@ import type {
   HintAnswer,
   IssuePr,
   MessageAuthor,
+  OpsAction,
   PublishFailure,
   QuestionOption,
   QuestionStatus,
@@ -252,6 +253,8 @@ export const runs = pgTable(
     // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
     // the run, and again when the run starts.
     baseSha: text("base_sha"),
+    // The action of an ops run (ADR 0017). Null for the other kinds.
+    opsAction: text("ops_action").$type<OpsAction>(),
     error: text("error"),
     summary: text("summary"),
     sdkSessionId: text("sdk_session_id"),
@@ -465,6 +468,14 @@ export const runnerReport = pgTable("runner_report", {
   leaseRunner: text("lease_runner"),
   leasePid: integer("lease_pid"),
   leaseExpiresAt: timestamptz("lease_expires_at"),
+});
+
+// One row: the last report of the supervisor (ADR 0017). No row before the first report. A new report
+// replaces it.
+export const supervisorReport = pgTable("supervisor_report", {
+  id: integer("id").primaryKey(),
+  pid: integer("pid").notNull(),
+  reportedAt: timestamptz("reported_at").notNull(),
 });
 
 // One sighting for each issue at most. A decided sighting stays, so the issue does not come back.

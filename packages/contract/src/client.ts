@@ -239,9 +239,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       list: (params: { issue?: string; status?: s.RunStatus } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
       get: (runId: string) => call("GET", `/runs/${id(runId)}`, s.Run),
       // The oldest queued run, now running. Null on a 204: no run is queued. UnreadableRunError when the run does
-      // not parse. UnreadableBodyError when the body is not JSON.
-      claim: async (): Promise<s.Run | null> => {
-        const json = await request("POST", "/runs/claim");
+      // not parse. UnreadableBodyError when the body is not JSON. Without kind: never an ops run (the runner).
+      // kind ops: only an ops run (the supervisor).
+      claim: async (params: s.ClaimQuery = {}): Promise<s.Run | null> => {
+        const json = await request("POST", `/runs/claim${query(params)}`);
         if (json === undefined) return null;
         const parsed = s.Run.safeParse(json);
         if (parsed.success) return parsed.data;
@@ -329,6 +330,17 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         await request("DELETE", "/runner/lease", input, options);
       },
     },
+    ops: {
+      // A new watch without an issue and its queued ops run. 409 while another ops run is queued, running,
+      // waiting or interrupted: the raw body of the ApiRequestError is that run.
+      start: (input: s.StartOps) => call("POST", "/ops", s.Run, input),
+      // The last report of the supervisor, and the newest ops run of each action.
+      get: () => call("GET", "/ops", s.OpsState),
+    },
+    supervisor: {
+      // The supervisor reports each minute. The API keeps only the last report, and stamps the time.
+      report: (input: s.PutSupervisor) => call("PUT", "/supervisor", s.SupervisorReport, input),
+    },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.
       list: () => call("GET", "/in-progress", z.array(s.InProgressWatch)),
@@ -376,7 +388,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("POST", `/drafts/${id(root)}/publish/done`, s.ScopingDraft, input),
     },
     wakeups: {
-      pending: () => call("GET", "/wakeups", z.array(s.Wakeup)),
+      // Without kind: no wakeup of an ops run (the runner). kind ops: only the wakeups of ops runs (the supervisor).
+      pending: (params: s.ClaimQuery = {}) => call("GET", `/wakeups${query(params)}`, z.array(s.Wakeup)),
       ack: (wakeupId: string, input?: s.AckWakeup) => call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup, input),
     },
   };

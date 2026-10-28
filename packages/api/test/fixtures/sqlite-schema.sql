@@ -1,8 +1,8 @@
 -- The schema of the SQLite store at the cutover, from sqlite_master of the primary database. The tests of copy-sqlite
 -- build their SQLite files from it. It follows the Postgres schema: it also has the columns that the Postgres store
 -- got after the cutover (extractions.sha, extractions.started_watch_id, wakeups.then_start, the lease columns
--- of runner_report, watches.pr_merged_at, watches.merge_done_at) and the tables that it got after the cutover
--- (extraction_hints). The real SQLite store does not have them.
+-- of runner_report, watches.pr_merged_at, watches.merge_done_at, runs.ops_action) and the tables that it got
+-- after the cutover (extraction_hints, supervisor_report). The real SQLite store does not have them.
 CREATE TABLE "__drizzle_migrations" (
 				id SERIAL PRIMARY KEY,
 				hash text NOT NULL,
@@ -213,7 +213,7 @@ CREATE TABLE `runs` (
 	`last_heartbeat_at` text,
 	`created_at` text NOT NULL,
 	`updated_at` text NOT NULL,
-	`claimed_at` text, `base_sha` text,
+	`claimed_at` text, `base_sha` text, `ops_action` text,
 	FOREIGN KEY (`watch_id`) REFERENCES `watches`(`id`) ON UPDATE no action ON DELETE no action
 );
 CREATE TABLE `sighting_hints` (
@@ -245,6 +245,11 @@ CREATE TABLE `suggestions` (
 	`created_at` text NOT NULL,
 	FOREIGN KEY (`watch_id`) REFERENCES `watches`(`id`) ON UPDATE no action ON DELETE no action,
 	FOREIGN KEY (`run_id`) REFERENCES `runs`(`id`) ON UPDATE no action ON DELETE no action
+);
+CREATE TABLE `supervisor_report` (
+	`id` integer PRIMARY KEY NOT NULL,
+	`pid` integer NOT NULL,
+	`reported_at` text NOT NULL
 );
 CREATE TABLE "wakeups" (
 	`id` text PRIMARY KEY NOT NULL,
