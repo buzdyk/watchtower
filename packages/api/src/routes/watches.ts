@@ -46,9 +46,9 @@ export async function requireWatch(store: Reader, id: string): Promise<Watch> {
 }
 
 // requireWatch with a row lock (`for update`) until the commit. A link of an issue and a create of a question
-// in the watch take it before they read the issue, so a create does not keep a null issue during a link. Each
-// request takes it before it writes a run of the watch, so two requests do not deadlock. db.write first takes
-// the global write lock (ADR 0014) on any pool or api process: the row lock is a second protection.
+// in the watch take it before they read the issue or write a run: a create does not keep a null issue during a
+// link, and the two do not deadlock. Each write runs in db.write, which first takes the global write lock
+// (ADR 0014), so the writes run one at a time on any pool or api process: the row lock is a second protection.
 export async function lockWatch(store: Store, id: string): Promise<Watch> {
   const row = await first(store.select(fields(watches)).from(watches).where(eq(watches.id, id)).limit(1).for("update"));
   if (!row) throw notFound("watch");
