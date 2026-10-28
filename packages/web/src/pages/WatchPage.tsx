@@ -22,9 +22,10 @@ import { DiskHold } from "../components/DiskHold.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
 import { Markdown } from "../components/Markdown.tsx";
-import { PrLink } from "../components/PrLink.tsx";
+import { PrIconLink } from "../components/IconLinks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
+import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { REFRESH_MS, usePolling, type Polled } from "../usePolling.ts";
 import { ActivityList } from "./Activity.tsx";
 import { DraftPanel, loadDraft } from "./Draft.tsx";
@@ -91,6 +92,7 @@ type Tab = "chat" | "runs" | "extractions" | "activity" | "draft";
 function WatchChat({ watchId }: { watchId: string }) {
   const client = useClient();
   const openQuestions = useOpenQuestions();
+  const unfiledExtractions = useUnfiledExtractions();
   const id = useId();
   // The facts on the page. A load reads them when it ends, so loads that overlap keep the newest facts.
   const facts = useRef<PickFacts | null>(null);
@@ -122,6 +124,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   // after a sent message.
   const changed = (extraction: Extraction) => {
     extractions.update((list) => list.map((e) => (e.id === extraction.id ? extraction : e)));
+    unfiledExtractions.update((list) => withChange(list, extraction));
     if (extraction.status !== "fixing") return;
     client.watches.get(watchId).then(
       (watch) => state.update((chat) => ({ ...chat, watch })),
@@ -234,7 +237,7 @@ function WatchChat({ watchId }: { watchId: string }) {
       () => {},
     );
   };
-  // The PR of the watch shows in the header, not on its run cards.
+  // The PR of the watch shows in the header as an icon link, not on its run cards.
   const prUrl = state.data?.watch.prUrl ?? null;
   // The new PR shows in the header at once.
   const setPr = async (url: string) => {
@@ -254,12 +257,15 @@ function WatchChat({ watchId }: { watchId: string }) {
     <section className="page" aria-labelledby="page-title">
       {/* A new header for each key, so the data of an old key does not show. */}
       {issue ? (
-        <IssueHeader key={issue} issue={issue}>
+        <IssueHeader key={issue} issue={issue} titleLine prUrl={prUrl}>
           {prControl}
         </IssueHeader>
       ) : (
         <header className="watch-header">
-          <h1 id="page-title">Watch</h1>
+          <div className="title-line">
+            <h1 id="page-title">Watch</h1>
+            {prUrl && <PrIconLink url={prUrl} />}
+          </div>
           {state.data && (
             <p className="card-meta">
               <span>
@@ -444,9 +450,9 @@ function LinkIssueForm({ onLink }: { onLink: (issue: string) => Promise<void> })
   );
 }
 
-// The PR link of the watch, and the Set PR or Change PR button that opens an inline form for it. A done
-// watch has no button (onSet is null). The form checks the URL with the schema of the API before it sends,
-// and shows the error of the API as it is.
+// The Set PR or Change PR button that opens an inline form for the PR of the watch. A done watch has no
+// button (onSet is null). The form checks the URL with the schema of the API before it sends, and shows
+// the error of the API as it is.
 function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: ((url: string) => Promise<void>) | null }) {
   const id = useId();
   const [editing, setEditing] = useState(false);
@@ -523,12 +529,7 @@ function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: ((url: string)
 
   return (
     <>
-      {(prUrl || button) && (
-        <p className="run-links">
-          {prUrl && <PrLink url={prUrl} />}
-          {button}
-        </p>
-      )}
+      {button && <p className="run-links">{button}</p>}
       {onSet && editing && (
         <form className="pr-form" aria-label="Set the PR" onSubmit={submit} onKeyDown={onKeyDown} noValidate>
           <div className="field">
