@@ -71,6 +71,11 @@ describe("toolSummary", () => {
     expect(toolSummary("Bash", { command: "echo $'a\\'b' <<EOF\nKEY=v" }, mask)).toBe("echo $'a\\'b'");
   });
 
+  it("does not cut at a << in ${…}", () => {
+    expect(toolSummary("Bash", { command: "echo ${a/<<b/c} && rm -rf x" }, mask)).toBe("echo ${a/<<b/c} && rm -rf x");
+    expect(toolSummary("Bash", { command: "echo ${a:-${b}} <<EOF\nKEY=v" }, mask)).toBe("echo ${a:-${b}}");
+  });
+
   it("cuts a command after its leading whitespace", () => {
     expect(toolSummary("Bash", { command: "\ncat f" }, mask)).toBe("cat f");
     expect(toolSummary("Bash", { command: "  \n cat <<EOF\nKEY=v" }, mask)).toBe("cat");
