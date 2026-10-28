@@ -88,6 +88,9 @@ describe("toolSummary", () => {
 
   it("shows only the scheme of a data: URL", () => {
     expect(toolSummary("WebFetch", { url: "data:text/plain;base64,SGVsbG8=" }, mask)).toBe("data:");
+    for (const url of [" data:text/plain,X", "\tdata:text/plain,X", "da\nta:text/plain,X"]) {
+      expect(toolSummary("WebFetch", { url }, mask)).toBe("data:");
+    }
   });
 
   it("drops the credentials, the query and the fragment of a URL", () => {

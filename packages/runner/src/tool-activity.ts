@@ -97,11 +97,14 @@ function heredocOrNewline(text: string): number {
 }
 
 // The URL without its credentials, its query and its fragment. They can hold a token. A data: URL shows
-// only its scheme: the rest is its payload.
+// only its scheme: the rest is its payload. The parser removes leading whitespace and each tab and
+// newline, so the check of the scheme comes after the parse. The check before the parse is for text that
+// does not parse.
 function bareUrl(url: string): string {
-  if (/^data:/i.test(url)) return "data:";
+  if (/^\s*data:/i.test(url)) return "data:";
   try {
     const u = new URL(url);
+    if (u.protocol === "data:") return "data:";
     if (u.host) return `${u.protocol}//${u.host}${u.pathname}`;
   } catch {
     // The text below cuts a URL that does not parse.
