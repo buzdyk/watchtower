@@ -6,11 +6,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
 import { api, type Db, migrationsFolder, openDb, WRITE_LOCK } from "../src/db/index.ts";
 import { LOCK_KEY, migrate } from "../src/db/migrate.ts";
+import { uniqueConflict } from "../src/http.ts";
 import * as schema from "../src/db/schema.ts";
 import { activity } from "../src/db/schema.ts";
 import { insertRun } from "../src/routes/runs.ts";
 import { requireWatch } from "../src/routes/watches.ts";
-import { questionInput } from "./helpers.ts";
 
 // The api on a real Postgres, with two connections or more. PGlite has one connection, so it cannot show a
 // race. TEST_DATABASE_URL is a Postgres URL with the right to create a database. The tests create a database
@@ -191,13 +191,12 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
 
   it("gives 409, not 500, for a write that breaks a unique index", async () => {
     const issue = "WT-1";
-    const { body } = await call(apps.one, "POST", "/watches", { issue });
-    const runId = body.run.id;
-    await call(apps.one, "PATCH", `/runs/${runId}`, { status: "done" });
-    expect((await call(apps.one, "POST", `/watches/${body.watch.id}/done`)).status).toBe(200);
-    expect((await call(apps.two, "POST", "/watches", { issue })).status).toBe(201);
-    // The question opens the done watch again, so the issue would have two watches that are not done.
-    expect(await call(apps.two, "POST", "/questions", questionInput(runId))).toEqual({
+    expect((await call(apps.one, "POST", "/watches", { issue })).status).toBe(201);
+    // No route breaks the index under the write lock, so a raw insert of a second open watch breaks it.
+    const err = await api(two)
+      .write((tx) => tx.insert(schema.watches).values({ id: randomUUID(), issue, createdAt: new Date().toISOString() }))
+      .catch((e: unknown) => e);
+    expect(uniqueConflict(err)).toMatchObject({
       status: 409,
       body: { error: "the issue already has a watch that is not done" },
     });

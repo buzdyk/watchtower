@@ -43,15 +43,20 @@ export function requireNotDone(watch: Watch) {
   if (watch.doneAt) throw conflict("the watch is done");
 }
 
-// Throws 409 when another watch on the issue is not done. An issue has one watch that is not done at most.
-async function requireNoOpenWatch(store: Reader, issue: string) {
-  const other = await first(
+// The watch on the issue that is not done, if there is one.
+async function openWatchOf(store: Reader, issue: string): Promise<{ id: string } | undefined> {
+  return first(
     store
       .select({ id: watches.id })
       .from(watches)
       .where(and(eq(watches.issue, issue), isNull(watches.doneAt)))
       .limit(1),
   );
+}
+
+// Throws 409 when another watch on the issue is not done. An issue has one watch that is not done at most.
+async function requireNoOpenWatch(store: Reader, issue: string) {
+  const other = await openWatchOf(store, issue);
   if (other) throw conflict(`issue ${issue} already has a watch that is not done: ${other.id}`);
 }
 
@@ -78,9 +83,14 @@ export async function startWatch(
 }
 
 // A run of a done watch asked a question, so the watch is open again: the run waits for the answer,
-// and the page shows the question and Mark done.
+// and the page shows the question and Mark done. When another watch on the issue is not done, the watch
+// stays done, because an issue has one watch that is not done at most. The question is still stored and
+// shows on its watch and its issue.
 export async function reopenForRun(store: Store, run: { watchId: string }) {
-  await store.update(watches).set({ doneAt: null }).where(eq(watches.id, run.watchId));
+  const watch = await requireWatch(store, run.watchId);
+  if (!watch.doneAt) return;
+  if (watch.issue && (await openWatchOf(store, watch.issue))) return;
+  await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id));
 }
 
 // The user ends the watch. A queued run would start after the end, so it blocks the same as a running,

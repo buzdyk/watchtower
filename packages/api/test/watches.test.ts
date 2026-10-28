@@ -366,17 +366,16 @@ describe("mark a watch done", () => {
     });
   });
 
-  // The unique index backs the check of the routes: a write that breaks it gets 409, not 500.
-  it("returns 409 when a run of a done watch asks a question while another watch on the issue is not done", async () => {
+  it("stores the question of a run of a done watch and keeps the watch done while another watch on the issue is not done", async () => {
     const { client, watch, run } = await withRun();
     await client.runs.update(run.id, { status: "done" });
     await client.watches.done(watch.id);
-    await client.watches.create({ issue: "WT-1" });
-    expect(await errorOf(client.questions.create(questionInput(run.id)))).toMatchObject({
-      status: 409,
-      body: { error: "the issue already has a watch that is not done" },
-    });
+    const other = await client.watches.create({ issue: "WT-1" });
+    const question = await client.questions.create(questionInput(run.id));
+    expect(question).toMatchObject({ status: "open", issue: "WT-1", watchId: watch.id });
     expect((await client.watches.get(watch.id)).doneAt).not.toBeNull();
+    expect((await client.watches.get(other.watch.id)).doneAt).toBeNull();
+    expect((await client.questions.list({ issue: "WT-1", status: "open" })).map((q) => q.id)).toEqual([question.id]);
   });
 
   it("keeps an open watch as it is on reopen", async () => {
