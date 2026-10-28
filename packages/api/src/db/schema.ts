@@ -254,6 +254,8 @@ export const runs = pgTable(
     // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
     // the run, and again when the run starts.
     baseSha: text("base_sha"),
+    // In a dev run: the branch on origin that its worktree started from, and that its PR goes into.
+    base: text("base"),
     error: text("error"),
     summary: text("summary"),
     sdkSessionId: text("sdk_session_id"),
@@ -262,6 +264,8 @@ export const runs = pgTable(
     createdAt: timestamptz("created_at").notNull(),
     updatedAt: timestamptz("updated_at").notNull(),
     claimedAt: timestamptz("claimed_at"),
+    // The open blockers that hold a queued dev run. Empty when the run is not held.
+    heldBy: jsonb("held_by").$type<string[]>().notNull().default([]),
   },
   (t) => [
     index("runs_status_idx").on(t.status),

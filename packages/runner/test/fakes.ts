@@ -12,6 +12,7 @@ import type {
   FinishPublish,
   InProgressWatch,
   Issue,
+  IssueBlocker,
   IssueBlocking,
   IssueCursor,
   IssueSyncStatus,
@@ -133,6 +134,7 @@ export function run(over: Partial<Run> = {}): Run {
     branch: null,
     prUrl: null,
     baseSha: null,
+    base: null,
     error: null,
     sdkSessionId: null,
     lastHeartbeatAt: null,
@@ -140,6 +142,7 @@ export function run(over: Partial<Run> = {}): Run {
     updatedAt: now,
     claimedAt: now,
     stack: null,
+    heldBy: [],
     ...over,
   };
 }
@@ -199,6 +202,7 @@ export function fakeLinear(found: LinearIssue = issue()) {
     listIssues: vi.fn(async (_input: ListIssuesInput): Promise<IssuePage> => ({ issues: [], next: null })),
     listBlockings: vi.fn(async (_input: ListBlockingsInput): Promise<BlockingPage> => ({ blockings: [], next: null })),
     getIssue: vi.fn(async (_key: string) => found),
+    blockers: vi.fn(async (_key: string): Promise<Omit<IssueBlocker, "title">[]> => []),
     children: vi.fn(async (_key: string): Promise<LinearIssue[]> => []),
     setStatus: vi.fn(async (_key: string, _state: string) => now),
     comment: vi.fn(async (_key: string, _body: string) => {}),
@@ -229,6 +233,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     ahead: vi.fn(async (_input: { cwd: string; base: string }) => 2),
     push: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
     fetch: vi.fn(async (_input: { cwd: string }) => {}),
+    remoteBranches: vi.fn(async (_input: { cwd: string }): Promise<string[]> => []),
     head: vi.fn(async (_input: { cwd: string; ref: string }): Promise<string | null> => MAIN_SHA),
     behind: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => 0),
     conflicts: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => false),
@@ -249,7 +254,10 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
 }
 
 export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
-  return { root: "/repo", ensureWorktree: vi.fn(async (_input: { key: string; branch: string }) => path) };
+  return {
+    root: "/repo",
+    ensureWorktree: vi.fn(async (_input: { key: string; branch: string; base?: string }) => path),
+  };
 }
 
 // A primary checkout that is current. A check gives a skip with its reason, 2 commits behind origin.
@@ -347,7 +355,7 @@ export function fakeClient() {
       answer: vi.fn(async () => review().findings[0]!),
     },
     runs: {
-      list: vi.fn(async (_params?: { status?: string }): Promise<Run[]> => []),
+      list: vi.fn(async (_params?: { issue?: string; status?: string }): Promise<Run[]> => []),
       get: vi.fn(async (id: string) => run({ id })),
       claim: vi.fn(async (): Promise<Run | null> => null),
       create: vi.fn(async (input: { watchId: string; kind: string; baseSha?: string | null }) =>
@@ -416,8 +424,24 @@ export function fakeClient() {
         issues.map(({ previousKeys: _previousKeys, ...i }) => ({ ...i, syncedAt: now, blockers: [] })),
       ),
       setBlockers: vi.fn(async (blockings: IssueBlocking[]): Promise<IssueBlocking[]> => blockings),
+      // The synced issue, with no blockers by default.
+      get: vi.fn(async (key: string): Promise<Issue> => ({
+        key,
+        team: "WT",
+        title: "Store the runs",
+        status: "Todo",
+        parent: null,
+        labels: [],
+        description: "",
+        prs: [],
+        closedAt: null,
+        updatedAt: now,
+        syncedAt: now,
+        blockers: [],
+      })),
       cursor: vi.fn(async (): Promise<IssueCursor> => ({ at: null, keys: [] })),
       synced: vi.fn(async (): Promise<IssueSyncStatus> => ({ lastSyncAt: now })),
+      syncStatus: vi.fn(async (): Promise<IssueSyncStatus> => ({ lastSyncAt: now })),
     },
     checkout: {
       report: vi.fn(async (input: ReportCheckout) => ({ report: { ...input, reportedAt: now } })),

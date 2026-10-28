@@ -196,7 +196,7 @@ describe("extraction hints", () => {
     await createHints({ client, jev, branchFiles }).hint();
 
     expect(fake.extractions.pendingHints).toHaveBeenCalledWith("extraction@v1");
-    expect(branchFiles.mock.calls).toEqual([["/wt/wt-440"], [null]]);
+    expect(branchFiles.mock.calls).toEqual([["/wt/wt-440", "WT-440"], [null, null]]);
     expect(jev.extraction.mock.calls.map(([i]) => i)).toEqual([
       input({ files: ["a.ts"] }),
       input({ issue: null, dialog: [], files: [] }),
@@ -247,8 +247,8 @@ describe("extraction hints", () => {
       throw Object.assign(new Error("git"), { stderr: "fatal: bad revision" });
     });
     const logs: string[] = [];
-    const branchFiles = createBranchFiles({ base: "origin/main", exec, exists: () => true, log: (m) => logs.push(m) });
-    const hints = createHints({ client, jev, branchFiles, log: (m) => logs.push(m) });
+    const files = createBranchFiles({ base: "origin/main", exec, exists: () => true, log: (m) => logs.push(m) });
+    const hints = createHints({ client, jev, branchFiles: (worktree) => files(worktree), log: (m) => logs.push(m) });
 
     await hints.hint();
     expect(jev.extraction).not.toHaveBeenCalled();
@@ -269,8 +269,8 @@ describe("extraction hints", () => {
       throw Object.assign(new Error("git"), { stderr: "fatal: bad revision" });
     });
     const logs: string[] = [];
-    const branchFiles = createBranchFiles({ base: "origin/main", exec, exists: () => true, log: (m) => logs.push(m) });
-    const hints = createHints({ client, jev, branchFiles, log: (m) => logs.push(m) });
+    const files = createBranchFiles({ base: "origin/main", exec, exists: () => true, log: (m) => logs.push(m) });
+    const hints = createHints({ client, jev, branchFiles: (worktree) => files(worktree), log: (m) => logs.push(m) });
 
     await hints.hint();
     await hints.hint();

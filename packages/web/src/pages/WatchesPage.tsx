@@ -9,7 +9,7 @@ import { PrLink } from "../components/PrLink.tsx";
 import { formatDate } from "../time.ts";
 import { useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
-import { RunHeartbeat } from "./RunCard.tsx";
+import { HeldBy, RunHeartbeat } from "./RunCard.tsx";
 import { isChatWatch } from "./StartWatchForm.tsx";
 
 type WatchRow = { kind: "watch"; watch: DoneWatch };
@@ -335,6 +335,7 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
       </p>
       <TitleLine watch={watch} />
       {run?.status === "failed" && run.error && <p className="run-error">{run.error}</p>}
+      {run && <HeldBy run={run} />}
     </article>
   );
 }

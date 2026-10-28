@@ -6,7 +6,7 @@ import {
   LinearGraphQLClient,
   UsageLimitExceededLinearError,
 } from "@linear/sdk";
-import { BlockerKey, type IssueBlocking, IssueKey, Team, type UpsertIssue } from "@watchtower/contract";
+import { BlockerKey, type IssueBlocker, type IssueBlocking, IssueKey, Team, type UpsertIssue } from "@watchtower/contract";
 
 // An error that a retry does not fix: the token has no access, Linear rejects the input or has no
 // team or status for it, the workspace has no issues left on its plan, or the issue with the id is deleted.
@@ -102,6 +102,9 @@ export type LinearPort = {
   // All the "blocks" relations to the issues of the teams. The blocker can be in any team.
   listBlockings: (input: ListBlockingsInput) => Promise<BlockingPage>;
   getIssue: (key: string) => Promise<LinearIssue>;
+  // The issues that block the issue now: its "blocks" relations, read from Linear, not from the sync copy.
+  // A deleted blocker is left out.
+  blockers: (key: string) => Promise<Omit<IssueBlocker, "title">[]>;
   // The sub-issues of the issue, one level, without archived and deleted ones.
   children: (key: string) => Promise<LinearIssue[]>;
   // Moves the issue to the workflow state of its team with this name. Returns the updatedAt of the issue
@@ -332,7 +335,7 @@ const BLOCKERS_QUERY = `
       id
       updatedAt
       inverseRelations(first: 250, after: $after) {
-        nodes { type issue { identifier } }
+        nodes { type issue { identifier completedAt canceledAt trashed state { name } } }
         pageInfo { hasNextPage endCursor }
       }
     }
@@ -344,7 +347,7 @@ type BlockersData = {
     id: string;
     updatedAt: string;
     inverseRelations: {
-      nodes: { type: string; issue: { identifier: string } }[];
+      nodes: { type: string; issue: NonNullable<RelationNode["issue"]> }[];
       pageInfo: { hasNextPage: boolean; endCursor: string | null };
     };
   } | null;
@@ -576,6 +579,26 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       const created = res?.issueCreate.success ? res.issueCreate.issue : null;
       if (!created) throw new Error(`Linear did not create the issue "${title}" in ${teamKey}.`);
       return created.identifier;
+    },
+
+    async blockers(key) {
+      const found: Omit<IssueBlocker, "title">[] = [];
+      let after: string | null = null;
+      do {
+        const data: BlockersData | undefined = await request<BlockersData>(
+          BLOCKERS_QUERY,
+          { key, after },
+          `get the blockers of ${key}`,
+        );
+        if (!data?.issue) throw new Error(`Linear sent no issue ${key}.`);
+        for (const { type, issue: from } of data.issue.inverseRelations.nodes) {
+          if (type !== "blocks" || from.trashed || !BlockerKey.safeParse(from.identifier).success) continue;
+          found.push({ key: from.identifier, status: from.state?.name ?? "", closedAt: from.completedAt ?? from.canceledAt ?? null });
+        }
+        const next: { hasNextPage: boolean; endCursor: string | null } = data.issue.inverseRelations.pageInfo;
+        after = next.hasNextPage ? next.endCursor : null;
+      } while (after);
+      return found;
     },
 
     async setBlockedBy(key, blockers) {
