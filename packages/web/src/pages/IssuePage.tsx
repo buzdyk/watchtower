@@ -6,7 +6,8 @@ import { Count } from "../components/Count.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
 import { issueUrl } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
-import { REFRESH_MS, usePolling } from "../usePolling.ts";
+import { useLive } from "../useLive.ts";
+import { topicsOf } from "../topics.ts";
 import { Decision, newestFirst } from "./Decision.tsx";
 import { NotFoundPage } from "./NotFoundPage.tsx";
 
@@ -29,10 +30,10 @@ export function IssuePage({ issue }: { issue: string }) {
   const client = useClient();
   const id = useId();
   // The watch of a run does not change. So the page keeps the watch of each run that it got by ID,
-  // and the IDs of the runs that are not found, and gets only the other runs on the next poll.
+  // and the IDs of the runs that are not found, and gets only the other runs on the next load.
   // IssueRoute keys the page by the issue, so a new issue starts with no runs.
   const known = useRef({ watchOf: new Map<string, string>(), gone: new Set<string>() });
-  const state = usePolling(async (): Promise<IssueData> => {
+  const state = useLive(async (): Promise<IssueData> => {
     const [open, answered, runs, watches] = await Promise.all([
       client.questions.list({ status: "open", issue }),
       client.questions.list({ status: "answered", issue }),
@@ -58,9 +59,9 @@ export function IssuePage({ issue }: { issue: string }) {
     );
     const watchOf = new Map([...known.current.watchOf, ...runs.map((r) => [r.id, r.watchId] as const)]);
     return { open, answered: newestFirst(answered), runs, watches, watchOf };
-  }, REFRESH_MS);
+  }, topicsOf("questions", "runs", "watches"));
   const { data, error, loading } = state;
-  // The first load selects the tab: Questions when the issue has an open question. A later poll does
+  // The first load selects the tab: Questions when the issue has an open question. A later load does
   // not change the tab.
   const [tab, setTab] = useState<Tab | null>(null);
   if (tab === null && data) setTab(data.open.length > 0 ? "questions" : "watches");
@@ -151,7 +152,7 @@ export function IssuePage({ issue }: { issue: string }) {
               <Decision
                 question={q}
                 onUpdated={(updated) =>
-                  // The new ADR shows now, before the next poll.
+                  // The new ADR shows now, before the next load.
                   state.update((d) => ({ ...d, answered: d.answered.map((a) => (a.id === updated.id ? updated : a)) }))
                 }
                 links={watchOf(data, q) && <ChatLink watchId={watchOf(data, q)}>Open chat</ChatLink>}
@@ -250,7 +251,7 @@ function StartDevRun({ issue }: { issue: string }) {
 // the link, so a screen reader that moves from link to link still hears the run status and "done".
 // The run badge shows "run" before the status, so a done run and a done watch do not show the same badge.
 // run: the latest run of the watch. Every watch has a run, but the page reads the runs and the watches
-// at the same time, so the runs can be from before a new watch. Then run is null, and the next poll
+// at the same time, so the runs can be from before a new watch. Then run is null, and the next load
 // shows the run.
 function WatchItem({ watch, run }: { watch: Watch; run: Run | null }) {
   const id = useId();

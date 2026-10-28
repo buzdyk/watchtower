@@ -1,10 +1,42 @@
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
-import { ApiRequestError, type Extraction, type Question, type Run, type Sighting } from "@watchtower/contract";
+import { ApiRequestError, type ChangeTopic, type Extraction, type Question, type Run, type Sighting } from "@watchtower/contract";
 import { App } from "../App.tsx";
+import { type ChangeSignal, type ChangeSource, ChangesProvider } from "../changes.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
+import { CLOCK_MS } from "../useLive.ts";
+
+// A stream of GET /events that the test drives.
+export function fakeChanges() {
+  const listeners = new Set<(signal: ChangeSignal) => void>();
+  const emit = (signal: ChangeSignal) => {
+    for (const listener of [...listeners]) listener(signal);
+  };
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    ready: () => emit({ kind: "ready" }),
+    lost: () => emit({ kind: "lost" }),
+    change: (...topics: ChangeTopic[]) => emit({ kind: "change", topics: new Set(topics) }),
+    get listeners() {
+      return listeners.size;
+    },
+  } satisfies ChangeSource & Record<string, unknown>;
+}
+
+// The stream of each renderApp.
+export const changes = fakeChanges();
+
+// The clock goes on by ms, then the stream sends ready: each view loads again. Needs fake timers.
+export const reload = (ms = CLOCK_MS) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+    changes.ready();
+  });
 
 export function fakeClient(overrides: {
   open?: () => Promise<Question[]>;
@@ -183,9 +215,11 @@ export function fakeClient(overrides: {
 export function renderApp(client: WebClient, path = "/") {
   return render(
     <ClientProvider client={client}>
-      <MemoryRouter initialEntries={[path]}>
-        <App />
-      </MemoryRouter>
+      <ChangesProvider source={changes}>
+        <MemoryRouter initialEntries={[path]}>
+          <App />
+        </MemoryRouter>
+      </ChangesProvider>
     </ClientProvider>,
   );
 }

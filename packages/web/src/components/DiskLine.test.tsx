@@ -1,8 +1,7 @@
 import { act, screen } from "@testing-library/react";
 import type { DiskReport, DiskState } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fakeClient, renderApp } from "../test/render.tsx";
-import { REFRESH_MS } from "../usePolling.ts";
+import { fakeClient, renderApp, reload } from "../test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -47,7 +46,7 @@ describe("the disks of the runner on the Dashboard", () => {
     expect(await line()).toHaveTextContent("40.0 of 100.0 GiB free");
     const before = (await status()).textContent;
     free = 39 * GIB;
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(await line()).toHaveTextContent("39.0 of 100.0 GiB free");
     expect((await status()).textContent).toBe(before);
   });
@@ -103,7 +102,7 @@ describe("the disks of the runner on the Dashboard", () => {
     render(() => load());
     expect(await line()).toHaveTextContent("40.0 of 100.0 GiB free");
     load = down;
-    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+    await reload(5 * 60_000);
     const p = (await screen.findByText("Could not refresh the free space of the disks.")).closest("p")!;
     expect(p).toHaveTextContent("Last report: 7 minutes ago.");
     expect(screen.queryByText(/No disk report/)).not.toBeInTheDocument();
@@ -115,7 +114,7 @@ describe("the disks of the runner on the Dashboard", () => {
     const { unmount } = render(() => load());
     expect(await line()).toHaveTextContent("40.0 of 100.0 GiB free");
     load = down;
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(await line()).toHaveTextContent("40.0 of 100.0 GiB free");
     unmount();
 

@@ -5,8 +5,9 @@ import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { formatDate } from "../time.ts";
+import { topicsOf } from "../topics.ts";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
-import { REFRESH_MS, usePolling } from "../usePolling.ts";
+import { useLive } from "../useLive.ts";
 
 export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status === "unfiled").length;
 
@@ -18,14 +19,14 @@ type WatchedExtraction = { extraction: Extraction; fixable: boolean; open: boole
 export function ExtractionsPage() {
   const client = useClient();
   const shared = useUnfiledExtractions();
-  const state = usePolling(async (): Promise<WatchedExtraction[]> => {
+  const state = useLive(async (): Promise<WatchedExtraction[]> => {
     const [extractions, watches, runs] = await Promise.all([client.extractions.list(), client.watches.list(), client.runs.list()]);
     const done = new Map(watches.map((w) => [w.id, w.doneAt !== null] as const));
     // The runs are newest first, so the first run of a watch is its latest run.
     const latest = new Map<string, string | null>();
     for (const r of runs) if (!latest.has(r.watchId)) latest.set(r.watchId, r.worktree);
     return toWatched(extractions, done, latest);
-  }, REFRESH_MS);
+  }, topicsOf("allExtractions", "watches", "runs"));
   const changed = (extraction: Extraction) => {
     state.update((list) => list.map((w) => (w.extraction.id === extraction.id ? { ...w, extraction } : w)));
     shared.update((list) => withChange(list, extraction));
@@ -148,7 +149,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
 
   const status = e.filing ? "filing" : e.status;
   const fileable = e.status === "unfiled" && !e.filing;
-  // A poll can show that another tab filed or dropped the extraction. Then the form closes, the
+  // A load can show that another tab filed or dropped the extraction. Then the form closes, the
   // status element announces the new state, and the heading gets the focus. While this tab sends,
   // send does these steps.
   useEffect(() => {
@@ -157,7 +158,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
     setAnnouncement(`The extraction is ${status} in another tab.`);
     heading.current?.focus();
   }, [editing, fileable, sending, status]);
-  // A poll can show that the runner stopped the filing. The status element announces the error.
+  // A load can show that the runner stopped the filing. The status element announces the error.
   const wasFiling = useRef(e.filing);
   useEffect(() => {
     if (wasFiling.current && fileable && e.error) setAnnouncement(`The filing failed: ${e.error}`);
