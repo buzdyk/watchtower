@@ -877,14 +877,14 @@ export function createRunner({
     }
     if (!asked) {
       const update = outcome === "failed" ? { status: outcome, error } : { status: outcome };
-      const ended = await client.runs.update(r.id, update).then(
+      const stored = await client.runs.update(r.id, update).then(
         () => true,
         (err) => {
           log(`end run ${r.id}: ${err}`);
           return false;
         },
       );
-      if (ended && outcome === "done" && r.kind === "implementation" && handoffAfterDev === "auto") {
+      if (stored && outcome === "done" && r.kind === "implementation" && handoffAfterDev === "auto") {
         await queueHandoff(r, prUrl);
       }
     }
