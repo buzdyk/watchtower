@@ -53,7 +53,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          git -c core.quotePath=false diff -z --name-only --diff-filter=d "$BASE_SHA" HEAD > "$RUNNER_TEMP/files" || exit 2
+          git diff -z --name-only --diff-filter=d "$BASE_SHA" HEAD > "$RUNNER_TEMP/files" || exit 2
           mapfile -d '' -t files < "$RUNNER_TEMP/files"
           scripts/prose-lint --github "${files[@]}"
       - uses: pnpm/action-setup@v4
