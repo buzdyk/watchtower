@@ -22,7 +22,10 @@ make runner   # restart the runner only
 make install  # locked pnpm install --frozen-lockfile in this checkout
 make down     # stop the runner, then remove the containers, their anonymous volumes and the network of the stack
 make prune    # remove the stopped containers created more than PRUNE_AGE ago (default 72h), the older build cache and the unused anonymous volumes
+make host-check  # for each host model service (WHISPER_URL, LLM_URL): reachable, unreachable or not set
 ```
+
+The models (Whisper, the local LLM) run on the host, not in compose. See `docs/agents/host-services.md`.
 
 On the host:
 
