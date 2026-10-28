@@ -22,11 +22,11 @@ in a container with no Docker access.
 The web app has one button for each of three fixed actions. Each action has one fixed command.
 The cwd is the checkout that runs the runner. The env has no `WATCHTOWER_RUN`.
 
-| Action   | Command                                              |
-| -------- | ---------------------------------------------------- |
-| `runner` | `make runner`                                        |
-| `pull`   | `git fetch origin main && git merge --ff-only origin/main` |
-| `up`     | `make up`                                            |
+| Action   | Command                                                                     |
+| -------- | --------------------------------------------------------------------------- |
+| `runner` | `make runner`                                                               |
+| `pull`   | `git fetch origin main && git merge --ff-only origin/main && make install` |
+| `up`     | `make up`                                                                   |
 
 Each button press makes a run of the kind `ops`, in a new watch without an issue. Only
 `POST /ops` makes an ops run, and its body has only the action. At most one ops run is active at
@@ -39,8 +39,9 @@ runner never claims an ops run or its wakeups, and its stale-heartbeat check ski
 supervisor runs the stale-heartbeat check for ops runs, as the runner does for the other runs.
 
 `make up`, `make down` and `make runner` do not stop the supervisor. `make up` starts it when it
-does not run, with the conditions under which it starts the runner. Only `make supervisor` restarts it. The supervisor reports to the api
-each minute. When no current report exists, the web app disables the buttons.
+does not run, with the conditions under which it starts the runner. Only `make supervisor`
+restarts it. The supervisor reports to the api each minute. When no current report exists, the
+web app disables the buttons.
 
 The agent of an ops run has only fixed tools:
 
@@ -55,7 +56,9 @@ The agent of an ops run has only fixed tools:
 The agent has no Bash, `Read`, `Edit`, `Write`, `Agent`, `Skill`, Linear or GitHub tools. So no
 route and no chat message can run a command that is not on the list.
 
-The pull uses `git merge --ff-only` only. It never merges, resets, stashes or forces.
+The pull uses `git merge --ff-only` only. It never merges, resets, stashes or forces. After the
+fast-forward, `make install` installs the dependencies of the checkout. The runner and the
+supervisor run in the devcontainer, and no other action installs their dependencies.
 `op_execute` refuses the pull when the checkout is not on `main`, has changes to tracked files,
 or has commits that `origin/main` does not have.
 
@@ -92,8 +95,10 @@ Rejected:
   `make supervisor` or `make up` in a console.
 - A pull that changes the code of the api or of the web app takes effect at once: `tsx watch` and
   the dev server reload it. A change to the runner takes effect after the `runner` action. A
-  change to a `package.json`, the lockfile, `drizzle/`, `compose.yaml` or a Dockerfile takes
-  effect after the `up` action. A change to the supervisor takes effect only after `make supervisor`.
+  change to a `package.json`, the lockfile, `pnpm-workspace.yaml`, `drizzle/`, `compose.yaml` or
+  a Dockerfile takes effect after the `up` action. The pull installs the dependencies of the
+  runner, and they take effect after the `runner` or the `up` action. A change to the supervisor
+  takes effect only after `make supervisor`.
 - A new action, or a change to the tools of the ops agent, needs a new ADR.
 
 ## Related
