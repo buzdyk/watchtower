@@ -1104,8 +1104,7 @@ describe("the disk hold on the questions page", () => {
   });
 
   it("shows the line in a status that is in the page before the hold starts", async () => {
-    // Every load gets the same report, so the resolve reaches the load that is live, and the test resolves
-    // only after the page has started a load.
+    // Every load gets the same report, so the resolve reaches the load that is live.
     let resolve: (value: ReturnType<typeof held>) => void = () => {};
     const report = new Promise<ReturnType<typeof held>>((r) => (resolve = r));
     const disk = vi.fn(() => report);

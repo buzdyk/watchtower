@@ -504,7 +504,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit 
         />
       ) : (
         <>
-          {/* The body is the body of the Linear issue, in Markdown. */}
+          {/* The body is Markdown. Filing makes it the description of the Linear issue. */}
           {e.body && <Markdown text={e.body} />}
           {fileable && e.error && <p className="state-error">The runner could not file it: {e.error}</p>}
           {fileable && (
