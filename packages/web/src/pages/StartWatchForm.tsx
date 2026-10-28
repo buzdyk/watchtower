@@ -100,7 +100,8 @@ export function StartWatchForm({
       else if (chat && err instanceof ApiRequestError && err.status === 409) {
         conflictList.current = latestList.current;
         // An empty change drops the loads that started before the refusal. The chat can be newer than them.
-        watches.update((list) => list);
+        // The change gets the list of a load that ended but did not render yet.
+        watches.update((list) => (conflictList.current = list));
         onChatConflictChange(true);
         // The chat can be newer than the last poll.
         void client.inProgress.list().then(
