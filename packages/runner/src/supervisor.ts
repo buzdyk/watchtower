@@ -77,11 +77,20 @@ export function createSupervisor({
   const mask = (text: string) => masked(text, env);
   // The claimed runs that the supervisor cannot read and did not fail yet: the ID and the error.
   const unfailed = new Map<string, string>();
+  // The log line of the last failed stale check, until a check succeeds. The same failure at each poll logs once.
+  let staleError: string | null = null;
 
   // One tick: the heartbeat check, then one wakeup or one claim when no run is in progress.
   // An error of the heartbeat check does not stop the wakeups and the claim.
   async function tick(): Promise<void> {
-    await interruptStale().catch((err) => log(`interrupt stale: ${err}`));
+    try {
+      await interruptStale();
+      staleError = null;
+    } catch (err) {
+      const line = `interrupt stale: ${err}`;
+      if (line !== staleError) log(line);
+      staleError = line;
+    }
     await failUnfailed();
     if (busy || stopped) return;
     const next = await nextWakeup();

@@ -383,6 +383,23 @@ describe("the supervisor", () => {
     expect(s.log).toHaveBeenCalledWith(expect.stringContaining("runs do not parse"));
   });
 
+  it("logs a failed stale check once while the error stays the same, and again after a success", async () => {
+    const s = await setup([]);
+    const lines = () => s.log.mock.calls.map(([l]) => l as string).filter((l) => l.startsWith("interrupt stale:"));
+    s.fake.runs.list.mockRejectedValue(new Error("runs do not parse"));
+    await s.supervisor.tick();
+    await s.supervisor.tick();
+    expect(lines()).toEqual(["interrupt stale: Error: runs do not parse"]);
+    s.fake.runs.list.mockRejectedValue(new Error("the api is down"));
+    await s.supervisor.tick();
+    expect(lines()).toHaveLength(2);
+    s.fake.runs.list.mockResolvedValue([]);
+    await s.supervisor.tick();
+    s.fake.runs.list.mockRejectedValue(new Error("the api is down"));
+    await s.supervisor.tick();
+    expect(lines()).toEqual(["interrupt stale: Error: runs do not parse", "interrupt stale: Error: the api is down", "interrupt stale: Error: the api is down"]);
+  });
+
   it("resumes an interrupted ops run from its runner-restarted wakeup, and op_execute does not run again", async () => {
     const s = await setup([
       async function* ({ call, prompt, options }) {
