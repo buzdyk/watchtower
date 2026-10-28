@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type OpsState, Run, type SupervisorReport } from "@watchtower/contract";
-import { runs } from "../src/db/schema.ts";
+import { type Client, INTERRUPT_LIMIT, type OpsState, Run, type SupervisorReport } from "@watchtower/contract";
+import { runs, watches } from "../src/db/schema.ts";
 import { issueInput, setup } from "./helpers.ts";
 
 afterEach(() => {
@@ -66,12 +66,14 @@ describe("ops", () => {
   });
 
   // Each ops run has its own watch and no issue, so the check of the watch and of the issue does not see B.
+  // The done run ends its watch, so the test opens the watch again, as a watch from before WT-556.
   it("does not resume a done ops run while another ops run is active", async () => {
-    const { call, client } = await setup();
+    const { call, client, db } = await setup();
     const { run: a } = await client.ops.start({ action: "pull" });
     await client.runs.claim({ kind: "ops" });
     await client.runs.update(a.id, { sdkSessionId: "s1" });
     await client.runs.update(a.id, { status: "done" });
+    await db.update(watches).set({ doneAt: null }).where(eq(watches.id, a.watchId));
     const { run: b } = await client.ops.start({ action: "up" });
     // The 409 names the active ops run in its error, also when that run has an error of its own.
     await client.runs.update(b.id, { error: "The supervisor restarted." });
@@ -83,6 +85,7 @@ describe("ops", () => {
     expect((await client.runs.get(a.id)).status).toBe("done");
     // A change that does not make the run active is not stopped.
     expect((await call("PATCH", `/runs/${a.id}`, { status: "failed", error: "gone" })).status).toBe(200);
+    await db.update(watches).set({ doneAt: null }).where(eq(watches.id, a.watchId));
 
     await client.runs.update(b.id, { status: "done" });
     expect(await client.runs.update(a.id, { status: "running" })).toMatchObject({ id: a.id, status: "running" });
@@ -105,12 +108,15 @@ describe("ops", () => {
     expect((await client.runs.list()).filter((r) => r.kind === "ops")).toEqual([opsRun]);
   });
 
+  // The done run ends its watch, so the test opens the watch again, as a watch from before WT-556: only the ops
+  // check stops the run.
   it("does not give an ops watch another run or an issue, also after the ops run is done", async () => {
-    const { call, client } = await setup();
+    const { call, client, db } = await setup();
     // A synced open issue: only the ops check stops the link.
     await client.issues.upsert([issueInput()]);
     const { run: opsRun } = await client.ops.start({ action: "pull" });
     await client.runs.update(opsRun.id, { status: "done" });
+    await db.update(watches).set({ doneAt: null }).where(eq(watches.id, opsRun.watchId));
     for (const kind of ["scoping", "chat", "handoff"]) {
       const notFit = { status: 400, body: { error: `an ops watch takes no other run, not a ${kind} run` } };
       expect(await call("POST", "/runs", { watchId: opsRun.watchId, kind, prompt: "go" }), kind).toMatchObject(notFit);
@@ -142,6 +148,80 @@ describe("ops", () => {
     const { client } = await setup();
     await client.watches.create({ prompt: "Look into the logs" });
     expect((await client.ops.get()).last).toEqual({ runner: null, pull: null, up: null });
+  });
+});
+
+describe("the watch of an ops run", () => {
+  const inProgress = async (client: Client) => (await client.inProgress.list()).map((w) => w.id);
+  const done = async (client: Client) => (await client.done.list()).flatMap((r) => (r.kind === "watch" ? [r.watch.id] : []));
+
+  for (const status of ["done", "failed"] as const) {
+    it(`is done in the write that sets the ops run ${status}`, async () => {
+      const { client } = await setup();
+      const { run } = await client.ops.start({ action: "pull" });
+      await client.runs.claim({ kind: "ops" });
+      expect(await inProgress(client)).toEqual([run.watchId]);
+      const ended = await client.runs.update(run.id, { status, error: status === "failed" ? "not on main" : null });
+      const watch = await client.watches.get(run.watchId);
+      expect(watch.doneAt).toEqual(ended.updatedAt);
+      expect(await inProgress(client)).toEqual([]);
+      expect(await done(client)).toEqual([run.watchId]);
+    });
+  }
+
+  it("is done when the interrupt limit fails the ops run", async () => {
+    const { client } = await setup();
+    const { run } = await client.ops.start({ action: "up" });
+    await client.runs.claim({ kind: "ops" });
+    for (let i = 0; i < INTERRUPT_LIMIT; i++) {
+      expect(await client.runs.interrupt(run.id, "The supervisor restarted.")).toMatchObject({ status: "interrupted" });
+      expect(await inProgress(client)).toEqual([run.watchId]);
+      for (const w of await client.wakeups.pending({ kind: "ops" })) await client.wakeups.ack(w.id);
+      await client.runs.update(run.id, { status: "running", error: null });
+    }
+    const failed = await client.runs.interrupt(run.id, "The supervisor restarted.");
+    expect(failed).toMatchObject({ status: "failed" });
+    expect((await client.watches.get(run.watchId)).doneAt).toEqual(failed.updatedAt);
+    expect(await inProgress(client)).toEqual([]);
+    expect(await done(client)).toEqual([run.watchId]);
+  });
+
+  it("stays open while the ops run is queued, running, waiting or interrupted", async () => {
+    const { client } = await setup();
+    const { run } = await client.ops.start({ action: "runner" });
+    expect(await inProgress(client)).toEqual([run.watchId]);
+    await client.runs.claim({ kind: "ops" });
+    expect(await inProgress(client)).toEqual([run.watchId]);
+    await client.runs.update(run.id, { status: "waiting" });
+    expect(await inProgress(client)).toEqual([run.watchId]);
+    await client.runs.update(run.id, { status: "running" });
+    await client.runs.interrupt(run.id, "The supervisor restarted.");
+    expect(await inProgress(client)).toEqual([run.watchId]);
+    await client.runs.update(run.id, { status: "queued" });
+    expect(await inProgress(client)).toEqual([run.watchId]);
+    expect((await client.watches.get(run.watchId)).doneAt).toBeNull();
+    expect(await done(client)).toEqual([]);
+  });
+
+  it("does not end the watch of a run of another kind", async () => {
+    const { client } = await setup();
+    const { run: chat } = await client.watches.create({ prompt: "Look into the logs", kind: "chat" });
+    const { run: dev } = await client.watches.create({ issue: "WT-1" });
+    await client.runs.update(chat.id, { status: "done" });
+    await client.runs.update(dev.id, { status: "failed", error: "gone" });
+    expect((await inProgress(client)).sort()).toEqual([chat.watchId, dev.watchId].sort());
+    expect(await done(client)).toEqual([]);
+  });
+
+  it("keeps the doneAt of a done watch", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-28T09:00:00.000Z"));
+    const { client } = await setup();
+    const { run } = await client.ops.start({ action: "pull" });
+    await client.runs.update(run.id, { status: "done" });
+    vi.setSystemTime(new Date("2026-10-28T09:05:00.000Z"));
+    await client.runs.update(run.id, { status: "failed", error: "gone" });
+    expect((await client.watches.get(run.watchId)).doneAt).toBe("2026-10-28T09:00:00.000Z");
   });
 });
 

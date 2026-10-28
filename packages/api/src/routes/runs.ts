@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, isNotNull, ne, notExists, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import {
@@ -42,6 +42,14 @@ export async function requireRun(store: Reader, id: string): Promise<RunRow> {
 }
 
 type StackRow = typeof runStacks.$inferSelect;
+
+// An ops run ends its watch in the write that ends the run: each ops run has its own watch, and nothing else
+// ends it (WT-556). The watch is done at the time of the end of the run. A done watch keeps its doneAt. An
+// interrupted ops run is not ended: its watch stays open.
+async function endOpsWatch(tx: Store, row: RunRow) {
+  if (row.kind !== "ops" || (row.status !== "done" && row.status !== "failed")) return;
+  await tx.update(watches).set({ doneAt: row.updatedAt }).where(and(eq(watches.id, row.watchId), isNull(watches.doneAt)));
+}
 
 // The run with its last stack report, or with null when the run has no report.
 export function toRun({ run, stack }: { run: RunRow; stack: StackRow | null }): Run {
@@ -273,6 +281,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // The global write lock of db.write (ADR 0014, WT-419) runs the writes one after the other on any pool
         // size, so the read check above stops a second change to running. The WHERE is a second protection.
         if (!row) throw conflict(RUN_IS_RUNNING);
+        if (input.status) await endOpsWatch(tx, row);
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
         // watch that waits then gets a chat-reply wakeup for the run.
         if (!run.sdkSessionId && row.sdkSessionId) await wakeForWaitingMessages(tx, row);
@@ -297,6 +306,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .set({ status: "failed", error, updatedAt: now() })
             .where(eq(runs.id, run.id))
             .returning(fields(runs));
+          await endOpsWatch(tx, row!);
           return withStack(tx, row!);
         }
         const wakeup = resumeAt
