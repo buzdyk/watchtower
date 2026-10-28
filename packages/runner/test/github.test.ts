@@ -145,11 +145,17 @@ describe("createGitHub", () => {
       state: "OPEN",
       mergedAt: null,
     });
-    expect(await setup({ stdout: '{"state":"CLOSED","mergedAt":""}' }).github.prState({ cwd: "/repo", url })).toEqual({
+    expect(await setup({ stdout: '{"state":"CLOSED","mergedAt":null}' }).github.prState({ cwd: "/repo", url })).toEqual({
       state: "CLOSED",
       mergedAt: null,
     });
     await expect(setup({ stdout: '{"state":"DRAFT"}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow('the state "DRAFT"');
+    await expect(setup({ stdout: '{"state":"MERGED","mergedAt":null}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow(
+      `gh pr view gave the merge time null for the merged PR ${url}`,
+    );
+    await expect(setup({ stdout: '{"state":"MERGED","mergedAt":""}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow(
+      'the merge time ""',
+    );
     const failed = Object.assign(new Error("exit 1"), { stderr: "HTTP 401: Bad credentials\n" });
     await expect(setup(failed).github.prState({ cwd: "/repo", url })).rejects.toThrow("gh pr failed: HTTP 401");
   });

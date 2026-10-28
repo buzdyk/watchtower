@@ -1402,7 +1402,7 @@ export function createRunner({
     if (!mergedAt) {
       const pr = await github.prState({ cwd: worktrees.root, url: prUrl });
       if (pr.state !== "MERGED") return null;
-      mergedAt = pr.mergedAt ?? new Date(now()).toISOString();
+      mergedAt = pr.mergedAt;
     }
     const { watch, blocked } = await client.watches.merged(w.id, { prUrl, mergedAt });
     if (blocked) return `merged check ${name}: ${prUrl} merged, but the watch stays open: ${blocked}`;
