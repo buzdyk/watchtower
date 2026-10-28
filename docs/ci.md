@@ -44,8 +44,9 @@ Delete the repo variable `CI_RUNNER`, or set it to `github`. The next run goes t
 `ubuntu-latest`. Set `CI_RUNNER=runs-on` again to go back to RunsOn.
 
 If the stack or the App is down, a job with `CI_RUNNER=runs-on` stays in the queue and the check
-stays pending. GitHub cancels it after 24 hours. A change of the variable does not move a job
-that is in the queue: do the fallback, then cancel the run and re-run it.
+stays pending. After 24 hours in the queue, GitHub ends the job and the check fails. A change of
+the variable does not move a job that is in the queue: do the fallback, then cancel the run and
+re-run it.
 
 If the job is slower on RunsOn than on `ubuntu-latest`, change `2cpu-linux-x64` to
 `4cpu-linux-x64` in the workflow and in `test/ci.sh`.
@@ -55,7 +56,8 @@ If the job is slower on RunsOn than on `ubuntu-latest`, change `2cpu-linux-x64` 
 The runner is a GitHub Actions self-hosted runner in a Linux VM on the Mac mini. Colima runs
 the VM in the profile `ci`, apart from the default profile. Do these steps on the Mac mini.
 
-1. VM: start the profile with 4 vCPU, 8 GB of memory and 100 GB of disk:
+1. VM: use Colima 0.10.0 or later. An earlier Colima reads `--mount none` as a directory with
+   the name `none`. Start the profile with 4 vCPU, 8 GB of memory and 100 GB of disk:
    `colima start ci --cpus 4 --memory 8 --disk 100 --mount none`. The VM is Linux on arm64 and
    has Docker. The job uses this Docker for the Postgres service. The VM mounts no directory of
    the Mac: a job of a PR must not get to the files of the Mac, for example `~/.ssh`, `~/.aws` or
@@ -71,10 +73,11 @@ the VM in the profile `ci`, apart from the default profile. Do these steps on th
    `sudo apt-get update && sudo apt-get install -y make git python3`. `pnpm test` runs
    `test/make.sh`, which calls `make` and `python3`, and the shell tests call `git`.
 3. Login: add a LaunchAgent in `~/Library/LaunchAgents` that runs Colima at login. Set
-   `ProgramArguments` to `/opt/homebrew/bin/colima start ci` and `RunAtLoad` to `true`. launchd
-   gives an agent the PATH `/usr/bin:/bin:/usr/sbin:/sbin`, and Colima finds `limactl` through
-   the PATH. Thus, set `EnvironmentVariables` with the PATH
-   `/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`. Load the agent with `launchctl load`.
+   `ProgramArguments` to the array `/opt/homebrew/bin/colima`, `start`, `ci` and `RunAtLoad` to
+   `true`. launchd gives an agent the PATH `/usr/bin:/bin:/usr/sbin:/sbin`, and Colima finds
+   `limactl` through the PATH. Thus, set `EnvironmentVariables` with the PATH
+   `/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`. Load the agent with
+   `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<name>.plist`.
    A LaunchAgent runs only after the user logs in. Turn on automatic login for the user (System
    Settings > Users & Groups). FileVault turns automatic login off. Without automatic login,
    the profile and the runner start only at the next login. With automatic login, after a
@@ -105,8 +108,8 @@ each job, and the tests make a database of their own.
 ### Fall back from the self-hosted runner
 
 If the Mac mini, the VM or the runner is down, a job with `CI_RUNNER=self-hosted` stays in the
-queue and the check stays pending. GitHub cancels it after 24 hours. Settings > Actions >
-Runners shows the runner as offline.
+queue and the check stays pending. After 24 hours in the queue, GitHub ends the job and the
+check fails. Settings > Actions > Runners shows the runner as offline.
 
 Delete the repo variable `CI_RUNNER`, or set it to `github` or `runs-on`. A change of the
 variable does not move a job that is in the queue: do the fallback, then cancel the run and
