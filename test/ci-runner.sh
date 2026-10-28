@@ -244,6 +244,11 @@ touch "$STATE/sshfail"
 run remove rtok
 check "remove, colima ssh fails: exits non-zero and does not delete the profile" \
   '[ $rc -ne 0 ] && ! called "colima delete"'
+reset
+touch "$STATE/running" "$STATE/sshfail"
+run setup tok
+check "setup with a token, colima ssh fails: says that colima ssh fails and does not load the LaunchAgent" \
+  '[ $rc -ne 0 ] && [[ $out == *"colima ssh --profile ci fails"* ]] && ! called "launchctl bootstrap"'
 
 # colima ssh -- true passes, and each other colima ssh fails.
 reset
