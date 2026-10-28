@@ -94,7 +94,7 @@ describe("suggestion cards", () => {
         ],
       },
     );
-    const log = await screen.findByRole("log", { name: "Chat" });
+    const log = await screen.findByRole("log", { name: "Messages" });
     const list = await within(log).findByRole("region", { name: /^Suggested issues/ });
     const entries = within(log).getAllByRole("listitem").filter((li) => li.parentElement?.parentElement === log);
     expect(entries.map((li) => li.textContent)).toEqual([
@@ -421,7 +421,7 @@ describe("suggestion cards", () => {
         return [issue({ key: "WT-20", title: "Prove runs", status: "Todo" })];
       },
     });
-    const log = await screen.findByRole("log", { name: "Chat" });
+    const log = await screen.findByRole("log", { name: "Messages" });
     await screen.findAllByRole("region", { name: /^Suggested issues/ });
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Could not load the issues. The cards show the key and the summary only.");
@@ -436,7 +436,7 @@ describe("suggestion cards", () => {
 
   it("shows no note for a watch without a suggestion when the issues do not load", async () => {
     page([], { issues: () => Promise.reject(new Error("down")) });
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(factsNotes()).toEqual([]);
   });
@@ -457,7 +457,7 @@ describe("suggestion cards", () => {
 
   it("does not load the issues for a watch without a suggestion", async () => {
     const client = page([]);
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     expect(screen.queryByRole("region", { name: /^Suggested issues/ })).not.toBeInTheDocument();
     // The issue titles of the app read the issues too. Only the facts of the cards read the watches.
     expect(client.watches.list).not.toHaveBeenCalled();

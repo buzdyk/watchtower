@@ -54,7 +54,7 @@ describe("watch chat", () => {
 
   it("marks the recommended option", async () => {
     chat(async () => [question({ recommendation: "linear" })]);
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     expect(screen.getByRole("radio", { name: "Linear agent sessions Recommended" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "SQLite file" })).toBeInTheDocument();
   });
@@ -68,7 +68,7 @@ describe("watch chat", () => {
           answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
         }),
     });
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     const confirm = within(card()).getByRole("button", { name: "Confirm answer" });
     expect(confirm).toBeDisabled();
 
@@ -95,7 +95,7 @@ describe("watch chat", () => {
     });
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(await within(nav).findByRole("link", { name: /^Questions\s*1\s*open$/ })).toBeInTheDocument();
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     await user.click(screen.getByRole("radio", { name: /SQLite file/ }));
     await user.click(screen.getByRole("button", { name: "Confirm answer" }));
     await waitFor(() => expect(within(card()).queryByRole("radio")).not.toBeInTheDocument());
@@ -109,7 +109,7 @@ describe("watch chat", () => {
         answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
       }),
     ]);
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     expect(card()).not.toHaveFocus();
   });
 
@@ -122,7 +122,7 @@ describe("watch chat", () => {
           answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
         }),
     });
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     await user.click(screen.getByRole("radio", { name: "Write my own answer" }));
     const confirm = screen.getByRole("button", { name: "Confirm answer" });
     expect(confirm).toBeDisabled();
@@ -137,7 +137,7 @@ describe("watch chat", () => {
     const client = chat(async () => [question()], {
       answer: () => Promise.reject(new ApiRequestError(500, { error: "database is locked" })),
     });
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     await user.click(screen.getByRole("radio", { name: /SQLite file/ }));
     await user.click(screen.getByRole("button", { name: "Confirm answer" }));
     expect(await within(card()).findByRole("alert")).toHaveTextContent("database is locked");
@@ -159,7 +159,7 @@ describe("watch chat", () => {
     });
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(await within(nav).findByRole("link", { name: /^Questions\s*1\s*open$/ })).toBeInTheDocument();
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     await user.click(screen.getByRole("radio", { name: /SQLite file/ }));
     await user.click(screen.getByRole("button", { name: "Confirm answer" }));
     await waitFor(() => expect(within(card()).queryByRole("radio")).not.toBeInTheDocument());
@@ -179,7 +179,7 @@ describe("watch chat", () => {
       answer: () => Promise.reject(new ApiRequestError(409, { error: "question is already answered" })),
       getQuestion: () => Promise.reject(new Error("network down")),
     });
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     await user.click(screen.getByRole("radio", { name: /SQLite file/ }));
     await user.click(screen.getByRole("button", { name: "Confirm answer" }));
     await waitFor(() => expect(client.questions.get).toHaveBeenCalledWith("q1"));
@@ -210,7 +210,7 @@ describe("watch chat", () => {
     });
     expect(await screen.findByRole("heading", { level: 1, name: "WT-12" })).toBeInTheDocument();
     expect(client.watches.get).toHaveBeenCalledWith("w1");
-    const log = await screen.findByRole("log", { name: "Chat" });
+    const log = await screen.findByRole("log", { name: "Messages" });
     expect(within(log).getByRole("list")).toBeInTheDocument();
     const items = within(log).getAllByRole("article");
     const names = items.map((a) => a.getAttribute("aria-label") ?? a.querySelector("h2")?.textContent);
@@ -233,7 +233,7 @@ describe("watch chat", () => {
         answer: { optionKey: "sqlite", text: "Keep it local.", answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
       }),
     ]);
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     expect(within(card()).queryByRole("button")).not.toBeInTheDocument();
     expect(within(card()).getByText("SQLite file")).toBeInTheDocument();
     expect(within(card()).getByText("Keep it local.")).toBeInTheDocument();
@@ -283,13 +283,13 @@ describe("watch chat", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let messages: ReturnType<typeof message>[] = [];
     chat(async () => [], { messages: async () => messages });
-    const log = await screen.findByRole("log", { name: "Chat" });
+    const log = await screen.findByRole("log", { name: "Messages" });
     expect(log).toHaveTextContent("No messages yet.");
 
     messages = [message({ text: "Reading the API routes." })];
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(within(log).getByRole("article", { name: "Agent message" })).toHaveTextContent("Reading the API routes.");
-    expect(screen.getByRole("log", { name: "Chat" })).toBe(log);
+    expect(screen.getByRole("log", { name: "Messages" })).toBe(log);
   });
 
   it("shows the error state", async () => {
@@ -312,7 +312,7 @@ describe("watch chat", () => {
     });
     renderApp(client, "/watches/w1");
     expect(await screen.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
-    const log = await screen.findByRole("log", { name: "Chat" });
+    const log = await screen.findByRole("log", { name: "Messages" });
     const items = within(log).getAllByRole("article");
     expect(items.map((a) => a.getAttribute("aria-label"))).toEqual(["Agent message", "Your message"]);
     expect(items[1]).toHaveTextContent("Look into the runner logs.");
@@ -359,7 +359,7 @@ describe("watch chat", () => {
       ],
     });
     renderApp(client, "/watches/w1");
-    const log = await screen.findByRole("log", { name: "Chat" });
+    const log = await screen.findByRole("log", { name: "Messages" });
     const asked = await within(log).findByRole("article", { name: "Which **store**?" });
     expect(asked).toHaveTextContent("Use **SQLite**.");
     expect(within(log).getByRole("article", { name: "Your message" })).toHaveTextContent("Read **the logs**.");
@@ -371,7 +371,7 @@ describe("watch chat", () => {
     chat(async () => [], {
       messages: async () => [message({ id: "m1", text: "A **bold** word.", subagent: { id: "a1", label: "Grill: State" } })],
     });
-    const log = await screen.findByRole("log", { name: "Chat" });
+    const log = await screen.findByRole("log", { name: "Messages" });
     await user.click(await within(log).findByText("Grill: State · 1 message"));
     const sub = within(log).getByRole("article", { name: "Subagent message" });
     expect(within(sub).getByText("bold").tagName).toBe("STRONG");
@@ -389,7 +389,7 @@ describe("watch chat", () => {
       ],
     });
     renderApp(client, "/watches/w1");
-    const log = await screen.findByRole("log", { name: "Chat" });
+    const log = await screen.findByRole("log", { name: "Messages" });
     await within(log).findByText("Second run.");
     const items = within(log).getAllByRole("article");
     expect(items.map((a) => [a.getAttribute("aria-label"), a.querySelector(".message-text, .message-markdown")?.textContent])).toEqual([
@@ -413,7 +413,7 @@ describe("watch chat", () => {
         message({ id: "m6", author: "user", runId: null, text: "Thanks.", createdAt: at(6) }),
       ],
     });
-    const log = await screen.findByRole("log", { name: "Chat" });
+    const log = await screen.findByRole("log", { name: "Messages" });
     await within(log).findByText("Thanks.");
 
     // The items of the chat list, not the items of the list in a group.
@@ -455,7 +455,7 @@ describe("watch chat", () => {
       message({ id: "m2", text: "Naming 1.", subagent: naming, createdAt: at(2) }),
     ];
     chat(async () => [], { messages: async () => messages });
-    const log = await screen.findByRole("log", { name: "Chat" });
+    const log = await screen.findByRole("log", { name: "Messages" });
     await user.click(await within(log).findByText("Grill: State · 1 message"));
     // Newest first: Naming (10:02), then State (10:01).
     const [closed, opened] = within(log).getAllByRole("group");
@@ -489,7 +489,7 @@ describe("watch chat", () => {
     await user.type(box, "Use SQLite.");
     await user.click(screen.getByRole("button", { name: "Send" }));
     expect(client.watches.addMessage).toHaveBeenCalledWith("w1", { text: "Use SQLite." });
-    const log = screen.getByRole("log", { name: "Chat" });
+    const log = screen.getByRole("log", { name: "Messages" });
     expect(await within(log).findByRole("article", { name: "Your message" })).toHaveTextContent("Use SQLite.");
     expect(box).toHaveValue("");
     await waitFor(() => expect(box).toHaveFocus());
@@ -503,7 +503,7 @@ describe("watch chat", () => {
       addMessage: async () => sent,
     });
     const box = await screen.findByRole("textbox", { name: "Message" });
-    const log = screen.getByRole("log", { name: "Chat" });
+    const log = screen.getByRole("log", { name: "Messages" });
     expect(box.compareDocumentPosition(log) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await within(log).findByText("Which store?");
     await user.type(box, "Use SQLite.");
@@ -609,16 +609,16 @@ describe("watch extractions", () => {
     return client;
   }
 
-  it("shows the Chat tab first, and no count when the watch has no unfiled extractions", async () => {
+  it("shows the Messages tab first, and no count when the watch has no unfiled extractions", async () => {
     const client = extractions(async () => [
       extraction({ id: "e1", status: "filed", issue: "WT-200" }),
       extraction({ id: "e2", status: "dropped" }),
     ]);
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     await waitFor(() => expect(client.watches.extractions).toHaveBeenCalledWith("w1"));
-    expect(screen.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Messages" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Extractions" })).toHaveAttribute("aria-selected", "false");
-    expect(screen.getByRole("tabpanel", { name: "Chat" })).toBeVisible();
+    expect(screen.getByRole("tabpanel", { name: "Messages" })).toBeVisible();
   });
 
   it("counts the unfiled extractions, and the count goes up when the agent records one", async () => {
@@ -646,8 +646,8 @@ describe("watch extractions", () => {
     ]);
     await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
     expect(tab(/^Extractions/)).toHaveAttribute("aria-selected", "true");
-    expect(screen.queryByRole("tabpanel", { name: "Chat" })).not.toBeInTheDocument();
-    expect(screen.getByRole("log", { name: "Chat", hidden: true })).not.toBeVisible();
+    expect(screen.queryByRole("tabpanel", { name: "Messages" })).not.toBeInTheDocument();
+    expect(screen.getByRole("log", { name: "Messages", hidden: true })).not.toBeVisible();
     const list = within(screen.getByRole("tabpanel", { name: /^Extractions/ })).getByRole("list", { name: "Extractions" });
     const [unfiled, filed] = within(list).getAllByRole("article");
     expect(unfiled).toHaveAccessibleName("Retry the Linear sync");
@@ -872,7 +872,7 @@ describe("watch extractions", () => {
       await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
       const card = screen.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
-      await screen.findByRole("log", { name: "Chat", hidden: true });
+      await screen.findByRole("log", { name: "Messages", hidden: true });
       expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
     });
 
@@ -931,7 +931,7 @@ describe("watch extractions", () => {
       await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
       const card = screen.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
-      await screen.findByRole("log", { name: "Chat", hidden: true });
+      await screen.findByRole("log", { name: "Messages", hidden: true });
       expect(within(card).getByText("fixing")).toHaveClass("badge-fixing");
       expect(buttons(card)).toEqual(["Back to unfiled"]);
     });
@@ -957,7 +957,7 @@ describe("watch extractions", () => {
       await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
       const card = screen.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
-      await screen.findByRole("log", { name: "Chat", hidden: true });
+      await screen.findByRole("log", { name: "Messages", hidden: true });
       await user.click(within(card).getByRole("button", { name: "Back to unfiled" }));
       expect(client.extractions.unfix).toHaveBeenCalledWith("e1");
       expect(await within(card).findByText("unfiled")).toHaveClass("badge-unfiled");
@@ -987,7 +987,7 @@ describe("watch extractions", () => {
       await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
       const card = screen.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
-      await screen.findByRole("log", { name: "Chat", hidden: true });
+      await screen.findByRole("log", { name: "Messages", hidden: true });
       expect(within(card).getByText("fixed")).toHaveClass("badge-fixed");
       expect(within(card).getByText("0123456")).toHaveAttribute("title", sha);
       expect(buttons(card)).toEqual([]);
@@ -1080,8 +1080,8 @@ describe("watch extractions", () => {
   it("moves between the tabs with the arrow keys", async () => {
     const user = userEvent.setup();
     extractions(async () => []);
-    await screen.findByRole("log", { name: "Chat" });
-    await user.click(screen.getByRole("tab", { name: "Chat" }));
+    await screen.findByRole("log", { name: "Messages" });
+    await user.click(screen.getByRole("tab", { name: "Messages" }));
     await user.keyboard("{ArrowRight}");
     expect(tab("Runs")).toHaveFocus();
     await user.keyboard("{ArrowRight}");
@@ -1097,7 +1097,7 @@ describe("watch extractions", () => {
     expect(tab("Actions")).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tabpanel", { name: "Actions" })).toBeVisible();
     await user.keyboard("{ArrowRight}");
-    expect(tab("Chat")).toHaveFocus();
+    expect(tab("Messages")).toHaveFocus();
     await user.keyboard("{ArrowLeft}");
     expect(tab("Actions")).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowLeft}");
@@ -1665,6 +1665,18 @@ describe("watch draft", () => {
     expect(tab("Draft")).toHaveAccessibleName("Draft");
   });
 
+  it("shows the tabs Messages, Runs, Extractions, Activity, Draft and Actions, with Messages selected, and no tab, panel or log named Chat", async () => {
+    drafted();
+    await screen.findByRole("tab", { name: "Draft" });
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Messages", "Runs", "Extractions", "Activity", "Draft", "Actions"]);
+    expect(tab("Messages")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: "Messages" })).toBeVisible();
+    expect(screen.getByRole("log", { name: "Messages" })).toBeVisible();
+    for (const role of ["tab", "tabpanel", "log"]) {
+      expect(screen.queryByRole(role, { name: "Chat", hidden: true })).not.toBeInTheDocument();
+    }
+  });
+
   it("says when the issue has no draft yet", async () => {
     const user = userEvent.setup();
     drafted();
@@ -1675,17 +1687,17 @@ describe("watch draft", () => {
   it("has no Draft tab in a watch without an issue", async () => {
     const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [started] }) });
     renderApp(client, "/watches/w1");
-    await screen.findByRole("log", { name: "Chat" });
-    expect(tab("Chat")).toBeInTheDocument();
+    await screen.findByRole("log", { name: "Messages" });
+    expect(tab("Messages")).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Draft" })).not.toBeInTheDocument();
     expect(client.drafts.get).not.toHaveBeenCalled();
   });
 
-  it("moves between Chat, Runs, Extractions, Activity and Actions with the arrow keys in a watch without an issue", async () => {
+  it("moves between Messages, Runs, Extractions, Activity and Actions with the arrow keys in a watch without an issue", async () => {
     const user = userEvent.setup();
     renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [started] }) }), "/watches/w1");
-    await screen.findByRole("log", { name: "Chat" });
-    await user.click(tab("Chat"));
+    await screen.findByRole("log", { name: "Messages" });
+    await user.click(tab("Messages"));
     await user.keyboard("{ArrowRight}");
     expect(tab("Runs")).toHaveFocus();
     await user.keyboard("{ArrowRight}");
@@ -1695,7 +1707,7 @@ describe("watch draft", () => {
     await user.keyboard("{ArrowRight}");
     expect(tab("Actions")).toHaveFocus();
     await user.keyboard("{ArrowRight}");
-    expect(tab("Chat")).toHaveFocus();
+    expect(tab("Messages")).toHaveFocus();
     await user.keyboard("{ArrowLeft}");
     expect(tab("Actions")).toHaveAttribute("aria-selected", "true");
   });
@@ -1934,7 +1946,7 @@ describe("watch header", () => {
   ] as const)("shows in the header of a watch %s that it is done, with the date, on every tab", async (_, base) => {
     const doneAt = "2026-10-21T12:00:00.000Z";
     renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(run({ status: "done" })), ...base, doneAt }) }), "/watches/w1");
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     await waitFor(() => expect(headerDone()).toHaveTextContent(`Watch done ${formatDate(doneAt)}`));
     expect(within(headerDone() as HTMLElement).getByText(formatDate(doneAt))).toHaveAttribute("dateTime", doneAt);
     for (const tab of screen.getAllByRole("tab")) {
@@ -1987,7 +1999,7 @@ describe("watch header", () => {
 
   it("shows no run card in the header", async () => {
     renderApp(fakeClient({ getWatch: async () => withRuns(started) }), "/watches/w1");
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     expect(screen.queryByRole("article", { name: /^WT-12 / })).not.toBeInTheDocument();
   });
 
@@ -1998,7 +2010,7 @@ describe("watch header", () => {
       run({ id: "r3", kind: "handoff", status: "running", createdAt: "2026-10-20T10:10:00.000Z" }),
     ];
     renderApp(fakeClient({ getWatch: async () => withRuns(...runs) }), "/watches/w1");
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     await openRuns();
     const list = await screen.findByRole("list", { name: "Runs" });
     const names = within(list).getAllByRole("article").map((a) => a.getAttribute("aria-label"));
@@ -2023,7 +2035,7 @@ describe("the Actions tab", () => {
       fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "scoping", status: "done" })), issueStatus: "Todo" }) }),
       "/watches/w1",
     );
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     for (const name of controls) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
     expect(screen.queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument();
 
@@ -2031,13 +2043,13 @@ describe("the Actions tab", () => {
     expect(screen.getByRole("tab", { name: "Actions" })).toHaveAttribute("aria-selected", "true");
     for (const name of controls) expect(actions().getByRole("button", { name })).toBeInTheDocument();
     expect(actions().getByRole("form", { name: "Start dev run" })).toBeInTheDocument();
-    expect(screen.queryByRole("log", { name: "Chat" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("log", { name: "Messages" })).not.toBeInTheDocument();
   });
 
   it("shows Link issue only in the Actions panel of a watch without an issue", async () => {
     const user = userEvent.setup();
     renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null })), issue: null }) }), "/watches/w1");
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
     expect(screen.queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Actions" }));
     expect(actions().getByRole("form", { name: "Link an issue" })).toBeInTheDocument();
@@ -2235,7 +2247,7 @@ describe("mark a watch done", () => {
     expect(actions().getAllByText(/^Mark done waits for/)).toHaveLength(1);
 
     await user.click(actions().getByRole("link", { name: "Open the question" }));
-    expect(screen.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Messages" })).toHaveAttribute("aria-selected", "true");
     expect(card().closest("li")).toHaveFocus();
   });
 
@@ -2269,7 +2281,7 @@ describe("mark a watch done", () => {
     await waitFor(() => expect(markDone()).toHaveAccessibleDescription(reason));
     expect(markDone()).toBeDisabled();
 
-    await user.click(screen.getByRole("tab", { name: "Chat" }));
+    await user.click(screen.getByRole("tab", { name: "Messages" }));
     await user.click(within(card()).getByRole("radio", { name: "Linear agent sessions" }));
     await user.click(within(card()).getByRole("button", { name: "Confirm answer" }));
     await openActions();
@@ -2447,7 +2459,7 @@ describe("mark a watch done", () => {
     });
     await openActions();
     await waitFor(() => expect(markDone()).toBeEnabled());
-    await user.click(screen.getByRole("tab", { name: "Chat" }));
+    await user.click(screen.getByRole("tab", { name: "Messages" }));
     await user.type(screen.getByRole("textbox", { name: "Message" }), "Use SQLite.");
     await user.click(screen.getByRole("button", { name: "Send" }));
     await openActions();
@@ -2544,7 +2556,7 @@ describe("mark a watch done", () => {
       "Mark done waits for an answer to the open question.",
     );
     expect(screen.queryByText(isDoneLine)).toBeNull();
-    await userEvent.click(screen.getByRole("tab", { name: "Chat" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Messages" }));
     expect(card()).toBeInTheDocument();
   });
 
@@ -2569,7 +2581,7 @@ describe("mark a watch done", () => {
     expect(actions().queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
     expect(actions().getByRole("button", { name: /^Hand off/ })).toBeInTheDocument();
     expect(screen.queryByText(isDoneLine)).toBeNull();
-    await user.click(screen.getByRole("tab", { name: "Chat" }));
+    await user.click(screen.getByRole("tab", { name: "Messages" }));
     expect(screen.getByRole("textbox", { name: "Message" })).toBeInTheDocument();
   });
 
@@ -2653,7 +2665,7 @@ describe("mark a watch done", () => {
     await openActions();
     expect(await findDoneLine()).toHaveTextContent(`Watch done ${formatDate(doneAt)}`);
     expect(actions().queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("tab", { name: "Chat" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Messages" }));
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 });
@@ -2738,7 +2750,7 @@ describe("start dev run", () => {
     renderApp(fakeClient({ getWatch: async () => scoped({ doneAt: "2026-10-21T12:00:00.000Z" }) }), "/watches/w1");
     await openActions();
     // The watch has loaded.
-    await screen.findByRole("log", { name: "Chat", hidden: true });
+    await screen.findByRole("log", { name: "Messages", hidden: true });
     expect(actions().queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument();
   });
 
@@ -2818,13 +2830,13 @@ describe("merge main", () => {
     const { unmount } = renderApp(noIssue, "/watches/w1");
     await openActions();
     // The watch has loaded.
-    await screen.findByRole("log", { name: "Chat", hidden: true });
+    await screen.findByRole("log", { name: "Messages", hidden: true });
     expect(actions().queryByRole("button", { name: /^Merge main/ })).not.toBeInTheDocument();
     unmount();
     renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(ended), doneAt: "2026-10-21T12:00:00.000Z" }) }), "/watches/w1");
     await openActions();
     // The watch has loaded.
-    await screen.findByRole("log", { name: "Chat", hidden: true });
+    await screen.findByRole("log", { name: "Messages", hidden: true });
     expect(actions().queryByRole("button", { name: /^Merge main/ })).not.toBeInTheDocument();
   });
 });
@@ -2904,13 +2916,13 @@ describe("hand off", () => {
     const { unmount } = renderApp(noIssue, "/watches/w1");
     await openActions();
     // The watch has loaded.
-    await screen.findByRole("log", { name: "Chat", hidden: true });
+    await screen.findByRole("log", { name: "Messages", hidden: true });
     expect(actions().queryByRole("button", { name: /^Hand off/ })).not.toBeInTheDocument();
     unmount();
     renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(ended), doneAt: "2026-10-21T12:00:00.000Z" }) }), "/watches/w1");
     await openActions();
     // The watch has loaded.
-    await screen.findByRole("log", { name: "Chat", hidden: true });
+    await screen.findByRole("log", { name: "Messages", hidden: true });
     expect(actions().queryByRole("button", { name: /^Hand off/ })).not.toBeInTheDocument();
   });
 });
@@ -2997,7 +3009,7 @@ describe("link an issue to the watch", () => {
     expect(await within(f).findByRole("alert")).toHaveTextContent(
       "Could not link the issue: issue WT-7 is not synced or does not exist",
     );
-    expect(screen.getByRole("log", { name: "Chat", hidden: true })).toBeInTheDocument();
+    expect(screen.getByRole("log", { name: "Messages", hidden: true })).toBeInTheDocument();
     await waitFor(() => expect(within(f).getByLabelText("Issue key")).toHaveFocus());
   });
 
@@ -3005,13 +3017,13 @@ describe("link an issue to the watch", () => {
     renderApp(fakeClient({ getWatch: async () => withRuns(started) }), "/watches/w1");
     await openActions();
     // The watch has loaded.
-    await screen.findByRole("log", { name: "Chat", hidden: true });
+    await screen.findByRole("log", { name: "Messages", hidden: true });
     expect(actions().queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
     cleanup();
     renderApp(fakeClient({ getWatch: async () => unlinked({ doneAt: "2026-10-20T11:00:00.000Z" }) }), "/watches/w1");
     await openActions();
     // The watch has loaded.
-    await screen.findByRole("log", { name: "Chat", hidden: true });
+    await screen.findByRole("log", { name: "Messages", hidden: true });
     expect(actions().queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
   });
 });
@@ -3188,7 +3200,7 @@ describe("the disk hold on the watch page", () => {
     renderApp(fakeClient({ getWatch: async () => withRuns(started), ofRun: async () => [], ...more }), "/watches/w1");
   const page = async (more: Parameters<typeof fakeClient>[0]) => {
     render(more);
-    await screen.findByRole("log", { name: "Chat" });
+    await screen.findByRole("log", { name: "Messages" });
   };
 
   it("names the low disks and the limit, says that the runs wait, and links to the Dashboard", async () => {

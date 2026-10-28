@@ -7,8 +7,13 @@
   "workspaceFolder": "/workspace",
 
   "features": {
+    // The runner clone, the user checkout and all their worktrees share this daemon, and each
+    // compose stack makes one <project>_default network. The default pools give about 30
+    // networks; this pool gives 256 networks of /24. The feature passes it to dockerd as
+    // --default-address-pool on a container rebuild. Networks that exist keep their subnets.
     "ghcr.io/devcontainers/features/docker-in-docker:2": {
-      "dockerDashComposeVersion": "v2"
+      "dockerDashComposeVersion": "v2",
+      "dockerDefaultAddressPool": "base=10.200.0.0/16,size=24"
     },
     "ghcr.io/devcontainers/features/node:1": {
       "version": "22",

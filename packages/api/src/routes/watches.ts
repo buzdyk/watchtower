@@ -23,7 +23,7 @@ import {
 } from "@watchtower/contract";
 import { type Db, first, type Store } from "../db/index.ts";
 import { extractions, fields, issues, questions, runs, sightings, watches } from "../db/schema.ts";
-import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
@@ -193,7 +193,7 @@ async function linkIssue(store: Store, id: string, issue: string): Promise<Watch
       .where(and(eq(runs.issue, issue), inArray(runs.status, active)))
       .limit(1),
   );
-  if (run) throw conflict(`issue ${issue} already has a queued, running, waiting or interrupted run`);
+  if (run) throw issueHasActiveRun(issue);
   const at = now();
   await store.update(runs).set({ issue, updatedAt: at }).where(eq(runs.watchId, watch.id));
   const runIds = store.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watch.id));
