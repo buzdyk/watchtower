@@ -8,15 +8,15 @@
 # changes nothing, and a run after the loss of the VM makes the runner again:
 #   1. The Colima profile $PROFILE: colima start with the resources below and no mounts, when it
 #      does not exist. colima start when it exists and does not run.
-#   2. The LaunchAgent $AGENT_LABEL: it starts the profile at login.
+#   2. The LaunchAgent $AGENT_LABEL: at login, it starts the profile with the same flags as step 1.
+#      When the VM is lost, the profile then comes back with these resources and no mounts.
 #   3. The runner in the VM, in $RUNNER_DIR: download of the pinned version with a SHA-256 check,
 #      registration with config.sh, the VM user in the group docker, the systemd service.
 #      A VM with a local registration (the file .runner) does not register again and needs no
 #      token. config.sh --replace replaces a registration with the same name on GitHub.
 #   4. A weekly systemd timer in the VM: docker system prune -af --filter until=168h.
 # Each step prints a line that starts with "ok" (no change) or "do" (a change).
-# No mounts: the VM cannot read or write the files of the Mac. colima keeps this setting in the
-# profile, and the LaunchAgent starts the profile with it.
+# No mounts: the VM cannot read or write the files of the Mac.
 #
 # The token: on $TOKEN_PAGE, the command "config.sh ... --token <token>". It is valid for one hour.
 # The variables below and in lib.sh are the defaults. The env can set each of them.
@@ -38,6 +38,8 @@ RUNNER_SHA256=${RUNNER_SHA256:-670adb2f268fe21dcbb58b3db0e0aa9d5b3bddfe2c6514813
 TOKEN_PAGE="$REPO_URL/settings/actions/runners/new?arch=arm64&os=linux"
 RUNNER_URL="https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/actions-runner-linux-arm64-$RUNNER_VERSION.tar.gz"
 token=${1:-}
+# The flags that make the profile. Step 1 and the LaunchAgent use them.
+make_flags=(--arch "$ARCH" --cpu "$CPU" --memory "$MEMORY" --disk "$DISK" --mount none)
 
 need_colima
 
@@ -56,8 +58,7 @@ stopped)
   colima start --profile "$PROFILE" ;;
 *)
   say do "make and start the profile $PROFILE"
-  colima start --profile "$PROFILE" --arch "$ARCH" --cpu "$CPU" --memory "$MEMORY" --disk "$DISK" \
-    --mount none ;;
+  colima start --profile "$PROFILE" "${make_flags[@]}" ;;
 esac
 need_vm
 # Without a token, the runner must be registered. Find that out before the LaunchAgent and the runner.
@@ -70,6 +71,11 @@ colima_bin=$(command -v colima)
 agent_path="$(dirname "$colima_bin"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 plist="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
 domain="gui/$(id -u)"
+agent_args=""
+for a in "$colima_bin" start --profile "$PROFILE" "${make_flags[@]}"; do
+  agent_args="$agent_args
+    <string>$a</string>"
+done
 content=$(cat <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -78,11 +84,7 @@ content=$(cat <<EOF
   <key>Label</key>
   <string>$AGENT_LABEL</string>
   <key>ProgramArguments</key>
-  <array>
-    <string>$colima_bin</string>
-    <string>start</string>
-    <string>--profile</string>
-    <string>$PROFILE</string>
+  <array>$agent_args
   </array>
   <key>EnvironmentVariables</key>
   <dict>

@@ -153,9 +153,9 @@ run setup tok
 check "setup: exits 0" '[ $rc -eq 0 ]'
 check "setup with no profile: starts it with the resources and no mounts" \
   'grep -qx "colima start --profile ci --arch aarch64 --cpu 4 --memory 8 --disk 100 --mount none" "$STATE/calls"'
-check "setup, LaunchAgent: the plist runs colima start --profile ci at login" \
+check "setup, LaunchAgent: the plist runs colima start --profile ci with the resources and no mounts at login" \
   'grep -q "<string>$label</string>" "$plist" && tr -d " \n" <"$plist" | grep -qF "<key>RunAtLoad</key><true/>" &&
-   tr -d " \n" <"$plist" | grep -qF "<string>$tmp/bin/colima</string><string>start</string><string>--profile</string><string>ci</string></array>"'
+   tr -d " \n" <"$plist" | grep -qF "<string>$tmp/bin/colima</string><string>start</string><string>--profile</string><string>ci</string><string>--arch</string><string>aarch64</string><string>--cpu</string><string>4</string><string>--memory</string><string>8</string><string>--disk</string><string>100</string><string>--mount</string><string>none</string></array>"'
 check "setup, LaunchAgent: loaded" "called \"launchctl bootstrap gui/$(id -u) $plist\""
 check "setup, runner: downloads the pinned linux-arm64 runner and checks its SHA-256" \
   'called "actions-runner-linux-arm64-2.338.2.tar.gz $sha" && called "sha256sum -c"'
