@@ -304,7 +304,7 @@ endef
 # The supervisor starts as the runner does: detached in a session of its own, with no state of make in
 # its env, and only against the api of this checkout. A command of an ops action runs in that session.
 # A runner that make up or make runner starts there leads its own session, so a stop of the supervisor
-# leaves it alive.
+# leaves it alive. In a worktree, the supervisor gets WORKTREE_RUNNER=1: its make up then starts a runner.
 define start_supervisor
 if [ -n "$(NO_RUNNER_PORT)" ]; then \
 	echo "supervisor: not started, $(ENV_FILE) has no WATCHTOWER_API_PORT. A worktree supervisor needs the port of the worktree api." >&2; \
@@ -316,7 +316,7 @@ if [ -n "$(PRIMARY_RUNNER_PORT)" ]; then \
 fi; \
 mkdir -p $(DATA); rm -f $(SUPERVISOR_PID); \
 env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -u ENV_FILE -u PRIMARY_ENV_FILE \
-	setsid sh -c 'echo $$$$ > $(SUPERVISOR_PID); exec nohup $(SUPERVISOR)' </dev/null >>$(SUPERVISOR_LOG) 2>&1 & \
+	$(if $(WORKTREE),WORKTREE_RUNNER=1) setsid sh -c 'echo $$$$ > $(SUPERVISOR_PID); exec nohup $(SUPERVISOR)' </dev/null >>$(SUPERVISOR_LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(SUPERVISOR_PID) ] && break; sleep 0.1; done; \
 echo "supervisor: $$(cat $(SUPERVISOR_PID)), log in $(SUPERVISOR_LOG)"
 endef

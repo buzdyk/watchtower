@@ -48,8 +48,9 @@ export type ExecuteResult = {
 export type OpsPort = ReturnType<typeof createOps>;
 
 // The env of a command has no WATCHTOWER_RUN: with it, make up starts no runner and make runner fails. The
-// state of make goes too, as in the start of the runner by the Makefile.
-const NOT_IN_COMMAND_ENV = ["WATCHTOWER_RUN", "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "WORKTREE", "WORKTREE_RUNNER", "DATA", "ENV_FILE", "PRIMARY_ENV_FILE"];
+// state of make goes too, as in the start of the runner by the Makefile. WORKTREE_RUNNER stays: the Makefile
+// gives it to a supervisor in a worktree, so that make up there starts a runner again.
+const NOT_IN_COMMAND_ENV = ["WATCHTOWER_RUN", "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "WORKTREE", "DATA", "ENV_FILE", "PRIMARY_ENV_FILE"];
 
 export function commandEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out = { ...env };

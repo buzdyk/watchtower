@@ -18,7 +18,7 @@ The supervisor reports `PUT /supervisor` with its pid each minute. The web app d
 | `pull` | `git fetch origin main && git merge --ff-only origin/main && make install` |
 | `up` | `make up` |
 
-The command runs in the checkout of the supervisor. Its env has no `WATCHTOWER_RUN`.
+The command runs in the checkout of the supervisor. Its env has no `WATCHTOWER_RUN`. In a worktree, the Makefile gives `WORKTREE_RUNNER=1` to the supervisor, and the command keeps it: `make up` there starts a runner again.
 
 ## The ops agent
 

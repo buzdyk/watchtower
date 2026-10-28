@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { OPS_COMMANDS, parseComposePs, pullFollowUp } from "../src/ops.ts";
+import { commandEnv, OPS_COMMANDS, parseComposePs, pullFollowUp } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, run } from "./fakes.ts";
 import { callTool, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
@@ -44,6 +44,14 @@ describe("the ops tools", () => {
     expect(make.cwd).toBe(cwd);
     expect(make.env).not.toHaveProperty("WATCHTOWER_RUN");
     expect(make.env).toMatchObject({ PATH: "/usr/bin", HOME: "/home/x" });
+  });
+});
+
+describe("commandEnv", () => {
+  // A supervisor in a worktree has WORKTREE_RUNNER=1. Its make up must start the worktree runner again.
+  it("keeps WORKTREE_RUNNER, and drops WATCHTOWER_RUN and the state of make", () => {
+    const env = commandEnv({ PATH: "/usr/bin", WORKTREE_RUNNER: "1", WATCHTOWER_RUN: "1", MAKELEVEL: "1", WORKTREE: "1", DATA: "/x" });
+    expect(env).toEqual({ PATH: "/usr/bin", WORKTREE_RUNNER: "1" });
   });
 });
 

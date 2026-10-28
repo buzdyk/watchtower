@@ -667,8 +667,14 @@ out=$(WATCHTOWER_RUN=1 m COMPOSE=true up 2>&1)
 check "up with the run marker starts no supervisor" '[ "$(sups)" -eq 0 ]'
 out=$(w up 2>&1)
 check "up in a worktree starts no supervisor" '[ "$(sups)" -eq 0 ]'
+: > "$tmp/supervisor.log"
 out=$(w up WORKTREE_RUNNER=1 2>&1)
 check "up WORKTREE_RUNNER=1 in a worktree starts a supervisor" '[ "$(sups)" -eq 1 ] && alive "$(cat "$tmp/supervisor.pid")"'
+for _ in $(seq 30); do grep -q "^stub supervisor " "$tmp/supervisor.log" && break; sleep 0.1; done
+check "the supervisor of a worktree gets WORKTREE_RUNNER=1 and no state of make in its env" '[ "$(grep "^stub env " "$tmp/supervisor.log")" = "stub env WORKTREE_RUNNER=1" ]'
+# The up action of that supervisor: make up with WORKTREE_RUNNER=1 in the env, not on the command line.
+out=$(WORKTREE_RUNNER=1 w up 2>&1)
+check "make up as the supervisor of a worktree runs it keeps a runner alive" 'alive "$(cat "$tmp/runner.pid")" && [ "$(stubs)" -eq 1 ]'
 m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
 
 
