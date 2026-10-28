@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# scripts/mode-repro <dir>...: finds where an exec bit drops (WT-535).
+#
+# Runs each candidate in a temp dir under each <dir>, for example a runner worktree and mktemp -d:
+#   fs      the type of the filesystem (stat -f).
+#   sed -i  rewrites a 755 file. GNU sed copies the mode with the ACL xattr, not with fchmod.
+#   chmod   makes 4 files and runs one chmod +x on them, as a test makes its stubs, CHMOD_LOOPS
+#           times (default 300). It counts the failed calls and the files that are not 755.
+#   edit    the write path of the Write and Edit tools of the agent, EDIT_LOOPS times (default
+#           300): a temp file with the mode of the target, fchmod, then a rename over the target.
+# Then the watcher check: the worktrees of the runner clone with a 100755 => 100644 change.
+# Exit 1 when a candidate drops a bit in a <dir>.
+set -u
+[ $# -gt 0 ] || { echo "usage: scripts/mode-repro <dir>..." >&2; exit 2; }
+loops=${CHMOD_LOOPS:-300}
+drops=0
+
+for base in "$@"; do
+  d=$(mktemp -d "$base/mode-repro.XXXXXX") || exit 2
+  echo "== $base"
+  echo "fs      $(stat -f -c %T "$d")"
+
+  printf '#!/bin/sh\necho one\n' >"$d/sed"
+  chmod 755 "$d/sed"
+  sed -i 's/one/two/' "$d/sed"
+  mode=$(stat -c %a "$d/sed")
+  echo "sed -i  755 -> $mode"
+  [ "$mode" = 755 ] || drops=$((drops + 1))
+
+  failed=0 bad=0 errors=0
+  for i in $(seq 1 "$loops"); do
+    mkdir "$d/c$i"
+    for f in a b c d; do printf '#!/bin/sh\n' 2>/dev/null >"$d/c$i/$f" || errors=$((errors + 1)); done
+    chmod +x "$d/c$i"/* 2>/dev/null || failed=$((failed + 1))
+    bad=$((bad + $(stat -c %a "$d/c$i"/* | grep -cv '^755$')))
+  done
+  echo "chmod   failed calls $failed/$loops, files not 755 $bad/$((loops * 4)), failed creates $errors"
+  [ "$bad" -eq 0 ] || drops=$((drops + 1))
+
+  edit=$(node - "$d" "${EDIT_LOOPS:-300}" <<'EOF'
+const fs = require("node:fs");
+const [dir, n] = [process.argv[2], Number(process.argv[3])];
+let bad = 0, errors = 0;
+for (let i = 0; i < n; i++) {
+  const f = `${dir}/e${i}`;
+  try {
+    fs.writeFileSync(f, "#!/bin/sh\n");
+    // The start must be 755. A failed chmod here is the chmod candidate, not this one: try again.
+    try { fs.chmodSync(f, 0o755); } catch {}
+    if ((fs.statSync(f).mode & 0o777) !== 0o755) { fs.rmSync(f, { force: true }); i--; continue; }
+    const mode = fs.lstatSync(f).mode;
+    const tmp = `${f}.tmp`;
+    const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, mode & 0o7777);
+    fs.writeSync(fd, "#!/bin/sh\necho two\n");
+    try { fs.fchmodSync(fd, mode); } catch {} // The tool goes on when fchmod fails.
+    fs.closeSync(fd);
+    fs.renameSync(tmp, f);
+    if ((fs.statSync(f).mode & 0o777) !== 0o755) bad++;
+  } catch { errors++; } // An EACCES of the mount on open or rename: the tool then writes in place.
+}
+process.stdout.write(`${bad}/${n}, failed calls ${errors}`);
+EOF
+)
+  echo "edit    not 755 after rewrite $edit"
+  [ "${edit%%/*}" = 0 ] || drops=$((drops + 1))
+  rm -rf "$d"
+done
+
+clone=${WATCHTOWER_REPO:-/workspace/repos/watchtower}
+if [ -d "$clone/.worktrees" ]; then
+  n=0 hit=0
+  for w in "$clone"/.worktrees/*/; do
+    n=$((n + 1))
+    git -C "$w" diff --summary 2>/dev/null | grep -q "mode change 100755 => 100644" && { hit=$((hit + 1)); echo "watcher $w"; }
+  done
+  echo "== watcher: worktrees with a 100755 => 100644 change: $hit/$n"
+fi
+
+[ $drops -eq 0 ] && echo "no drop" || { echo "$drops candidate(s) dropped a bit"; exit 1; }
