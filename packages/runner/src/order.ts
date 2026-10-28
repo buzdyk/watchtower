@@ -2,12 +2,10 @@ import { ApiRequestError, isClosed, type Client, type Run } from "@watchtower/co
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 
-// The declared order of the dev runs (WT-120). A Linear "blocked by" relation decides the order: the runner
-// stacks a dev run on the branch of its blocker, or holds the run while two or more blockers have a branch.
-// At the claim, the blockers come from Linear: the copy that the sync keeps in the API (WT-106) can be one sync
-// old, or not have the issue yet. The check of the queue on each poll reads the copy, so that a held run does not
-// send a Linear request on each poll. The check does not free a held run while the last sync is older than the
-// hold, or while the copy does not have the issue: the copy cannot show the blockers that held the run.
+// The declared order of the dev runs (ADR 0018). A Linear "blocked by" relation stacks a dev run on the branch
+// of its blocker, or holds the run while two or more blockers have a branch. The claim reads the blockers from
+// Linear. The check of the queue reads the sync copy in the API, so that a held run sends no Linear request on
+// each poll.
 
 // base: the branch on origin that a new worktree starts from. Null: the default base of the runner.
 // heldBy: the open blockers with a branch that hold the run. Empty when the run is not held.
