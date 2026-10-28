@@ -504,7 +504,10 @@ describe("suggestion cards", () => {
     expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveFocus();
   });
 
-  it("ends the wait of a 409 on a new start on the card", async () => {
+  it.each([
+    ["Start dev", "createWatch"],
+    ["Link this watch", "linkWatch"],
+  ] as const)("ends the wait of a 409 on a new %s on the card", async (name, route) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const first = heldFailure();
@@ -512,21 +515,21 @@ describe("suggestion cards", () => {
     let calls = 0;
     let open: Watch[] = [];
     page([suggestion()], {
-      issues: async () => [issue({ key: "WT-20", status: "Todo" })],
+      issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
       watches: async () => open,
-      createWatch: () => (++calls === 1 ? first.call() : second.call()),
+      [route]: () => (++calls === 1 ? first.call() : second.call()),
     });
     const c = await card("WT-20");
-    const button = await within(c).findByRole("button", { name: "Start dev" });
+    const button = await within(c).findByRole("button", { name });
     button.focus();
     await user.keyboard("{Enter}");
     await blurWhenDisabled(button);
-    act(() => first.held.reject(new ApiRequestError(409, { error: "the issue has an active run" })));
-    await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
+    act(() => first.held.reject(new ApiRequestError(409, { error: "the issue has an active watch" })));
+    await waitFor(() => expect(within(c).getByRole("button", { name })).toHaveFocus());
     await user.keyboard("{Enter}");
     await blurWhenDisabled(button);
     act(() => second.held.reject(new ApiRequestError(500, { error: "down" })));
-    await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
+    await waitFor(() => expect(within(c).getByRole("button", { name })).toHaveFocus());
     act(() => button.blur());
     expect(document.body).toHaveFocus();
     open = [watch({ id: "w5", issue: "WT-20" })];
