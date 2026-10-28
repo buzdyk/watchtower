@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Db, migrationsFolder } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
-import { pgliteDb } from "./helpers.ts";
+import { pgliteDb } from "./pglite.ts";
 
 // A copy of the migrations folder that stops after the migration with the tag `last`.
 function migrationsUpTo(last: string): string {
@@ -132,6 +132,7 @@ describe("migrations", () => {
     expect(await applied(db)).toHaveLength(journalTags(dir).length);
   });
 
+  // The test builds two migrated stores: about 10 s on CI.
   it("apply a migration that merged after a migration with a later `when`", async () => {
     const db = emptyDb();
     const dir = withMigrations([{ tag: "20990102000000_later", when: 4_100_000_000_000, sql: `CREATE TABLE "later" ("id" text);` }]);
@@ -148,7 +149,7 @@ describe("migrations", () => {
     addMigrations(before, [{ tag: "20990101000000_earlier", when: 4_000_000_000_000, sql: `CREATE TABLE "earlier" ("id" text);` }]);
     await drizzleMigrate(stock, { migrationsFolder: before });
     expect(await tables(stock)).not.toContain("earlier");
-  });
+  }, 30_000);
 
   it("apply nothing again to a store that the migrator of drizzle-orm migrated", async () => {
     const db = emptyDb();
