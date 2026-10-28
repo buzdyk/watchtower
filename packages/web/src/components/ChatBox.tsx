@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 
 // An action box of the chat: a suggestion list or a question. The user minimizes it to one line or opens it.
@@ -53,7 +53,9 @@ export function useChatBoxes() {
 }
 
 // Open or not: the state of the box, else its default. show opens a minimized box, also from a callback that ends
-// after a later render.
+// after a later render. show gives no page state to an open box, so a question that a load then shows as answered
+// starts in its default. After the unmount, show does nothing: a box of the same key can show in its place, and the
+// error of the old box does not show in it.
 export function useBoxOpen(box: Box, defaultOpen: boolean, { opensLater = false } = {}) {
   // The default is the default at the start, so a change of the facts does not close a box under the user.
   // With opensLater, a default that becomes true opens the box when the user did not choose a state.
@@ -64,11 +66,18 @@ export function useBoxOpen(box: Box, defaultOpen: boolean, { opensLater = false 
   useLayoutEffect(() => {
     openNow.current = open;
   }, [open]);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   return {
     open,
     toggle: () => box.set(open ? "min" : "open"),
     show: () => {
-      if (!openNow.current) box.show();
+      if (mounted.current && !openNow.current) box.show();
     },
   };
 }
