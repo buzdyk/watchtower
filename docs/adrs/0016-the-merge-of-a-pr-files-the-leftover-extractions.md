@@ -15,25 +15,38 @@ the watch open, so the user files the leftover extractions by hand after each me
 
 ## Decision
 
-The user files, drops or fixes each extraction. One exception: the merge of the PR of a watch
-files its leftover extractions.
+The user files, drops or fixes each extraction. Two exceptions:
+
+- With `WATCHTOWER_EXTRACTION_AUTO=1`, the API files, drops or fixes an extraction when the
+  Jev hint answers File, Drop or Fix here. The user can undo a drop or a fix.
+- The merge of the PR of a watch files its leftover extractions.
+
+Each extraction records who took its last action in `decidedBy`: `user`, `jev` or
+`watchtower`. Only the actions of the user are labels of the extraction question.
+
+The merge filing works as follows:
 
 - The merged-PR check of the runner files an extraction only when the unfiled extractions are
   the only check of Mark done that fails.
 - It files each unfiled extraction that is not filing and has no error, through
-  `POST /extractions/:id/file` with no `then`. The issue is in Backlog, in the team of the
-  extraction, and no watch starts.
+  `POST /extractions/:id/file` with `leftover` and no `then`. The issue is in Backlog, in the
+  team of the extraction, and no watch starts. The API records `decidedBy` `watchtower`.
 - The body of the issue is the body of the extraction and the line
   `Filed by Watch Tower when <prUrl> merged.`
-- An extraction whose filing failed stays unfiled. The user files or drops it. The file route
-  stores the body on the extraction, so the body keeps the line. Before the user files the
-  extraction, the user removes the line or keeps it.
-- A 409 from the file route skips the extraction: the user filed, dropped or fixed it. Another
-  error logs a line, and the runner goes on to the next extraction. The next check tries the
-  extraction again.
+- An extraction whose filing failed stays unfiled. The user files or drops it. A Jev hint
+  takes no action on it. The file route stores the body on the extraction, so the body keeps
+  the line. Before the user files the extraction, the user removes the line or keeps it.
+- With `leftover`, the file route files only an unfiled extraction that is not filing. It
+  returns 409 for a dropped extraction, so a drop by Jev or the user since the list of the
+  runner stays. Without `leftover`, File also undoes a drop.
+- A 409 from the file route skips the extraction: Jev or the user filed, dropped or fixed it.
+  Another error logs a line, and the runner goes on to the next extraction. The next check
+  tries the extraction again.
 - A later check calls the merged route again. When the runner has linked all the issues, the
   route closes the watch.
 - A watch with `mergeDoneAt` gets no filing, also after a reopen.
+- After the merge, Fix here is not available, to the user or to Jev: the fix goes to a merged
+  branch. The fix-here route returns 409, and the web shows no Fix here.
 
 The runner does not drop or fix an extraction on a merge. Drop loses work that the agent found,
 and Fix here needs a new run on a merged branch.
@@ -45,5 +58,5 @@ and Fix here needs a new run on a merged branch.
 - The runner finds the case from the text of the block that the merged route returns. The
   contract holds the text (`unfiledBlock`) and its matcher (`isUnfiledBlock`). The unfiled check
   stays the last check of Mark done in the API.
-- Watch Tower stores no marker for a filing on merge. The body line of the Linear issue is the
+- `decidedBy` `watchtower` marks a filing on merge. The body line of the Linear issue is also a
   record. After a failed filing, the line can also be on an issue that the user filed.
