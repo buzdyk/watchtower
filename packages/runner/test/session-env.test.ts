@@ -21,10 +21,22 @@ describe("sessionEnv", () => {
   });
 
   it("gives a chat no GH_TOKEN or LINEAR_TOKEN when the runner env has none", () => {
-    expect(sessionEnv({ PATH: "/bin" }, "chat")).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1" });
+    expect(sessionEnv({ PATH: "/bin" }, "chat")).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
   });
 
   it("still masks GH_TOKEN and LINEAR_TOKEN", () => {
     expect(masked("token GH_TOKEN-value LINEAR_TOKEN-value", env)).toBe("token [redacted] [redacted]");
+  });
+
+  it("disables the background tasks when the runner env does not set it", () => {
+    expect(sessionEnv({ PATH: "/bin" }, "implementation")).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
+  });
+
+  it.each(["0", ""])("disables the background tasks when the runner env sets it to %j", (value) => {
+    expect(sessionEnv({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: value }, "implementation").CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe("1");
+  });
+
+  it("keeps a runner env var that has the name of an Object method", () => {
+    expect(sessionEnv({ constructor: "x", toString: "y" }, "implementation")).toMatchObject({ constructor: "x", toString: "y" });
   });
 });

@@ -16,12 +16,17 @@ const SESSION_SECRETS: Partial<Record<RunKind, string[]>> = { chat: ["GH_TOKEN",
 // Claude Code keeps its login in ~/.claude, so HOME is enough for it.
 // WATCHTOWER_RUN marks the env of a run: with it, the Makefile starts no runner. A chat runs in the
 // primary checkout of the runner, where the worktree check of the Makefile finds nothing.
+// CLAUDE_CODE_DISABLE_BACKGROUND_TASKS keeps each Agent and Bash call in the foreground. The runner
+// gives a string prompt, so the CLI kills the background tasks when the main turn ends: after about
+// 10 minutes it cancels the tool calls of a background subagent, and the agent reads that as a no.
+const RUN_ENV: Record<string, string> = { WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" };
+
 // kind: the kind of the run. Null: a run from before the kind was stored, with no secret.
 export function sessionEnv(env: NodeJS.ProcessEnv, kind: RunKind | null): Record<string, string> {
   const given = (kind && SESSION_SECRETS[kind]) ?? [];
-  const out: Record<string, string> = { WATCHTOWER_RUN: "1" };
+  const out: Record<string, string> = { ...RUN_ENV };
   for (const [key, value] of Object.entries(env)) {
-    if (value === undefined || key === "WATCHTOWER_RUN" || RUNNER_ONLY.includes(key)) continue;
+    if (value === undefined || Object.hasOwn(RUN_ENV, key) || RUNNER_ONLY.includes(key)) continue;
     if (!SECRETS.includes(key) || given.includes(key)) out[key] = value;
   }
   return out;

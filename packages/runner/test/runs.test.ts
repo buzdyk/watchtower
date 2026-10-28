@@ -539,7 +539,7 @@ describe("implementation runs", () => {
     );
     expect(options.permissionMode).toBe("bypassPermissions");
     expect(options.allowDangerouslySkipPermissions).toBe(true);
-    expect(options.env).toEqual({ PATH: "/bin", HOME: "/home/greg", WATCHTOWER_RUN: "1" });
+    expect(options.env).toEqual({ PATH: "/bin", HOME: "/home/greg", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
     const gate = options.hooks!.PreToolUse![0]!;
     expect(gate.matcher).toBeUndefined();
     const decision = await gate.hooks[0]!(
@@ -845,7 +845,7 @@ describe("implementation runs", () => {
   });
 
   it("end done on a chat turn that does not call open_pr, so a run that handed back stays done", async () => {
-    const { fake, runner, runUpdates, stored } = setup({
+    const { fake, runner, runUpdates, stored, calls } = setup({
       queue: [],
       script: async function* () {
         yield init("sdk-1");
@@ -860,6 +860,7 @@ describe("implementation runs", () => {
     // Only the read of the run to resume. No read of its PR.
     expect(fake.runs.get).toHaveBeenCalledTimes(1);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
   });
 
   it("leave a failed run failed, with its earlier error, after a chat turn that opens no PR", async () => {
@@ -954,6 +955,8 @@ describe("handoff runs", () => {
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
     expect(calls[0]!.prompt).toBe("/handoff-pr 9");
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
+    // A subagent of the handoff runs in the foreground, so the end of the main turn does not cancel it.
+    expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
     expect(runUpdates()[0]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }]);
     // The agent ends: the run is done, and the issue stays In Review.
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
@@ -1336,6 +1339,7 @@ describe("merge runs", () => {
     expect(calls[0]!.prompt).toContain("call push_branch");
     expect(calls[0]!.prompt).toContain("Message from the user:\n\nKeep the new route of main.");
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
+    expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
     expect(runUpdates()[0]).toEqual([
       "run1",
       { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", baseSha: MAIN_SHA },
@@ -2198,8 +2202,8 @@ describe("the primary checkout", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     const update = runner.updateCheckout(true);
     await runner.poll();
-    // The turn has started: a resume beats at once. Its agent waits for the update.
-    await vi.waitFor(() => expect(fake.runs.heartbeat).toHaveBeenCalled());
+    // The turn starts after the change to running. Its agent waits for the update.
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null }));
     await settled();
     expect(order).toEqual([]);
     pending.resolve();
@@ -2234,7 +2238,7 @@ describe("the primary checkout", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     const update = runner.updateCheckout(true);
     await runner.poll();
-    await vi.waitFor(() => expect(fake.runs.heartbeat).toHaveBeenCalled());
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null }));
     await settled();
     expect(order).toEqual([]);
     hung.resolve();
@@ -2539,7 +2543,7 @@ describe("scoping runs", () => {
     ]) {
       expect(options.allowedTools).not.toContain(name);
     }
-    expect(options.env).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1" });
+    expect(options.env).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
   });
 
   it("get the scoping prompt with the steps and the template", async () => {
@@ -2944,7 +2948,7 @@ describe("Linear access", () => {
     const sent = Object.fromEntries(Object.entries(mcpServers!).filter(([, c]) => !("instance" in c)));
     expect(JSON.stringify({ ...rest, mcpServers: sent })).not.toContain("lin-secret");
     expect(options.allowedTools).toContain("mcp__linear");
-    expect(options.env).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1" });
+    expect(options.env).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
     expect(append(options)).toContain("Linear is read-only for you.");
     expect(await read(options, "mcp__linear__get_issue")).toEqual({});
     expect(await read(options, "mcp__linear__save_issue")).toMatchObject({
