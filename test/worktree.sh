@@ -1,6 +1,7 @@
 #!/bin/bash
 # Checks make worktree and scripts/worktree in temp repos: a bare origin and a clone of it.
-# The clone has the Makefile and the script of this checkout. pnpm install is skipped.
+# The clone has the Makefile and the script of this checkout. WORKTREE_SKIP_INSTALL=1 skips
+# pnpm install. The checks of an install use a fake pnpm on PATH.
 set -u
 cd "$(dirname "$0")/.."
 src=$(pwd)
