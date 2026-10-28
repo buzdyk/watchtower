@@ -1,8 +1,8 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { extraction, run, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp } from "../test/render.tsx";
+import { changes, fakeClient, renderApp } from "../test/render.tsx";
 
 const page = () => screen.getByRole("region", { name: "Extractions" });
 
@@ -64,6 +64,18 @@ describe("extractions page", () => {
     expect(client.extractions.drop).toHaveBeenCalledWith("e1");
     expect(await within(page()).findByText("dropped")).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Extractions" })).toBeInTheDocument();
+  });
+
+  it("loads the page and the nav count again on a change of the extractions", async () => {
+    let list = [extraction()];
+    renderApp(fakeClient({ allExtractions: async () => list, watches: async () => [watch()] }), "/inbox/extractions");
+    const side = screen.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("link", { name: /^Extractions\s*1\s*open$/ })).toBeInTheDocument();
+    expect(await within(page()).findAllByRole("article")).toHaveLength(1);
+    list = [extraction({ id: "e2", title: "Second" }), ...list];
+    await act(async () => changes.change("extractions"));
+    expect(await within(side).findByRole("link", { name: /^Extractions\s*2\s*open$/ })).toBeInTheDocument();
+    expect(await within(page()).findByRole("heading", { name: "Second" })).toBeInTheDocument();
   });
 
   it("shows the empty state", async () => {

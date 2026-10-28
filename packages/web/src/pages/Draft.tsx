@@ -165,7 +165,7 @@ function Publish({
   ].filter((r): r is string => Boolean(r));
   const blocked = reasons.length > 0;
   const failure = draft.publishing ? null : draft.publishFailure;
-  // A poll that shows new reasons or a new publish makes the error of the last click old.
+  // A load that shows new reasons or a new publish makes the error of the last click old.
   const key = `${reasons.join("|")}|${draft.publishing}`;
   useEffect(() => setError(null), [key]);
 
@@ -196,7 +196,7 @@ function Publish({
           Scoping complete waits: {reasons.join("; ")}.
         </p>
       )}
-      {/* One live region for the publish, so that a screen reader also reads the failure that a poll shows. */}
+      {/* One live region for the publish, so that a screen reader also reads the failure that a load shows. */}
       <p className={failure ? "state-error" : "visually-hidden"} role="status">
         {draft.publishing ? "The runner publishes the epic to Linear." : failure ? failureText(failure) : ""}
       </p>
