@@ -204,6 +204,31 @@ for i in $(seq 12); do echo "a guard"; done >"$tmp/src/many.md"
 check "--github: a notice gives the number of all hits" \
   '[ "$(scripts/prose-lint --github "$tmp/src/many.md" | tail -n 1)" = "::notice::prose-lint: 12 hits" ]'
 
+# A repo where a.md has a hit on line 1 before the PR, and the PR adds a hit on line 3 and a
+# file b.md with a hit. c.md has a hit and no change.
+g() { git -C "$tmp/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@" >/dev/null; }
+mkdir -p "$tmp/repo"
+g init -q
+printf 'an old guard\nplain\n' >"$tmp/repo/a.md"
+printf 'a guard\n' >"$tmp/repo/c.md"
+g add . && g commit -q -m base
+printf 'an old guard\nplain\na new guard\n' >"$tmp/repo/a.md"
+printf 'plain\nthe seam\n' >"$tmp/repo/b.md"
+g add . && g commit -q -m pr
+gh_base() { (cd "$tmp/repo" && "$OLDPWD/scripts/prose-lint" --github --base HEAD~1 "$@"); }
+check "--github --base: a hit on an unchanged line gives no warning, a hit on a changed line gives one" \
+  'out=$(gh_base a.md); [ $? = 1 ] && [ "$(grep "^::warning" <<<"$out" | sed -E "s/::warning file=([^,]+),line=([0-9]+)::.*/\1:\2/")" = "a.md:3" ]'
+check "--github --base: all the lines of a new file are changed lines" \
+  '[ "$(gh_base b.md | grep -c "^::warning file=b.md,line=2::")" = 1 ]'
+check "--github --base: the notice gives the number of the hits on changed lines" \
+  '[ "$(gh_base a.md b.md | tail -n 1)" = "::notice::prose-lint: 2 hits" ]'
+check "--github --base: a file with hits on unchanged lines only gives no output and exit 0" \
+  'out=$(gh_base c.md); [ $? = 0 ] && [ -z "$out" ]'
+check "--github --base: a failed git diff gives exit 2 and a message" \
+  '(cd "$tmp/repo" && "$OLDPWD/scripts/prose-lint" --github --base nosuchsha a.md) >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -qF "prose-lint: git diff nosuchsha HEAD -- a.md failed" "$tmp/err"'
+check "--github --base: no SHA prints the usage and exits 2" \
+  'scripts/prose-lint --github --base >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -q "Usage:" "$tmp/err"'
+
 # A copy of the script with a rule that has no hint, so the message is the fragment.
 mkdir -p "$tmp/esc/scripts/prose-lint.d"
 cp scripts/prose-lint "$tmp/esc/scripts/"
@@ -226,7 +251,7 @@ check "hook: a write that cannot be checked is not refused, and the user sees th
   'out=$(jq -n "{tool_name: \"Write\", session_id: \"s\", tool_input: {file_path: \"/x/a.ts\", content: \"// the guard\"}}" | "$tmp/broken/scripts/prose-lint" --hook 2>/dev/null); [ $? = 0 ] && [ "$(jq -r .systemMessage <<<"$out")" = "prose-lint: cannot extract the comments of /x/a.ts, not checked" ] && [ "$(jq -r ".hookSpecificOutput // empty" <<<"$out")" = "" ]'
 
 check "--help: prints the usage on stdout and exits 0" \
-  'scripts/prose-lint --help >"$tmp/out" 2>"$tmp/err" && grep -qF -- "--github PATH..." "$tmp/out" && [ ! -s "$tmp/err" ]'
+  'scripts/prose-lint --help >"$tmp/out" 2>"$tmp/err" && grep -qF -- "--github [--base SHA] PATH..." "$tmp/out" && [ ! -s "$tmp/err" ]'
 check "no argument: prints the usage on stderr and exits 2" \
   'scripts/prose-lint >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -q "Usage:" "$tmp/err" && ! grep -q "command not found" "$tmp/err"'
 

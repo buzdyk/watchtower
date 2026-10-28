@@ -53,6 +53,8 @@ check "one prose-lint step in the workflow" '[ "$(grep -c "^      - name: Prose 
 check "the prose-lint step runs on a PR only" "grep -qx \"        if: github.event_name == 'pull_request'\" <<<\"\$prose_step\""
 check "the prose-lint step lints the changed files with GitHub annotations" \
   'grep -qF "git diff -z --name-only --diff-filter=d \"\$BASE_SHA\" HEAD" <<<"$prose_step" && grep -q "scripts/prose-lint --github " <<<"$prose_step"'
+check "the prose-lint step annotates only the changed lines (--base \$BASE_SHA)" \
+  'grep -qF "scripts/prose-lint --github --base \"\$BASE_SHA\" " <<<"$prose_step"'
 check "the prose-lint step reads the NUL-separated names with mapfile -d ''" \
   'grep -qF "mapfile -d '"''"' -t files" <<<"$prose_step"'
 check "the prose-lint step fetches the base before the diff" \
