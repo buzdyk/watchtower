@@ -1091,6 +1091,25 @@ describe("handoff runs that the runner queues", () => {
     expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
   });
 
+  it("queue a handoff run on the PR of the turn when the write to a run with an earlier PR fails", async () => {
+    const { fake, runner } = setup({ queue: [run({ kind: "implementation" })] });
+    // The run keeps its earlier PR: the write of the new PR failed. The watch holds the new PR.
+    fake.watches.get.mockResolvedValue(
+      watchWithRuns({
+        prUrl,
+        prOpenedAt: at,
+        runs: [run({ kind: "implementation", status: "done", prUrl: "https://github.com/buzdyk/watchtower/pull/1" })],
+      }),
+    );
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as { prUrl?: string }).prUrl) throw new Error("HTTP 500");
+      return run({ id });
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
+  });
+
   it("queue no handoff run after a merge run that ends done", async () => {
     const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "merge" })], found: issue({ status: "In Review" }) });
     afterDev(fake);

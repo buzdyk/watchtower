@@ -891,21 +891,14 @@ export function createRunner({
     return outcome;
   }
 
-  // Queues a handoff run on the watch of an implementation run that ended done with a PR (WT-181). The caller
-  // queues no handoff run after a hand back in the turn, also when the turn opened a PR before the hand back: the
-  // issue is in Scoping. The watch gets one handoff run for each PR: a handoff run that was active at or after the
-  // time that the watch got its PR, in any status, is for that PR. Its updatedAt gives that time: a handoff run
-  // that started before the PR, for example the run that gave the watch its PR, counts. A link of an issue also
-  // moves the updatedAt of each run of the watch: a handoff run of an earlier PR then counts, and the user starts
-  // the handoff run. A failed queue logs one line, and the dev run stays done. A PR that merged gets no handoff
-  // run: the handoff run finds no open PR and fails. A chat turn can end the dev run done after the merge, while
-  // the watch is open: the checks of Mark done failed, or the user reopened the watch.
-  // turnPrUrl: the PR that open_pr gave in the turn. The write of the PR to the run can fail after the watch
-  // holds it.
+  // Queues one handoff run for each PR of the watch (WT-181). A handoff run active at or after prOpenedAt (its
+  // updatedAt) is for that PR, in any status. An update of an earlier handoff run, or a link of an issue, moves
+  // updatedAt: the user then starts the handoff run. A merged PR gets none. A failed queue logs one line, and the
+  // dev run stays done. turnPrUrl: the PR that open_pr gave in the turn, also when the write to the run failed.
   async function queueHandoff(r: Working, turnPrUrl: string | undefined): Promise<void> {
     try {
       const watch = await client.watches.get(r.watchId);
-      const prUrl = watch.runs.find((x) => x.id === r.id)?.prUrl ?? turnPrUrl;
+      const prUrl = turnPrUrl ?? watch.runs.find((x) => x.id === r.id)?.prUrl;
       if (!prUrl || !watch.prUrl || !watch.prOpenedAt || watch.prMergedAt || !samePr(prUrl, watch.prUrl)) return;
       const opened = Date.parse(watch.prOpenedAt);
       if (watch.runs.some((x) => x.kind === "handoff" && Date.parse(x.updatedAt) >= opened)) return;
