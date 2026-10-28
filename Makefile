@@ -50,29 +50,23 @@ DEVCONTAINER ?= npx --yes @devcontainers/cli@0.89.0
 WORKTREE := $(shell { grep -qs '^gitdir: .*/worktrees/[^/]*$$' .git || \
 	[ "$$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" != \
 	"$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; } && echo 1)
-# make up in a worktree starts no runner: the agent of a run does make up in its worktree.
-# WORKTREE_RUNNER=1 asks for one. make runner starts one.
-# The runner sets WATCHTOWER_RUN in the env of each run. A chat runs in the primary checkout of the
-# runner, where the worktree check finds nothing. With the marker, make up starts no runner, also
-# with WORKTREE_RUNNER=1, and make runner fails. make up and make down do not stop the runner
-# either: the chat shares .data/runner.pid with the live runner, the stop ends the chat too, and
-# with the marker nothing starts the runner again. In a worktree, a run then also keeps a runner
-# that a person started there, and that runner talks to the new api of the make up.
+# make up in a worktree starts no runner unless WORKTREE_RUNNER=1: the agent of a run does make up
+# in its worktree. The runner sets WATCHTOWER_RUN in the env of each run. With it, make up starts no
+# runner, make up and make down do not stop the runner, and make runner fails. This also applies in
+# the primary checkout, where a chat shares .data/runner.pid with the live runner. See
+# docs/worktrees.md.
 UP_RUNNER := $(if $(WATCHTOWER_RUN),,$(if $(WORKTREE),$(filter 1,$(WORKTREE_RUNNER)),1))
 
-# The runner reads the API URL and the token from its env. The port of .env wins over the
-# shell, as the project name does. The token of the shell wins, as it does for compose.
-# In a worktree, the API URL of the worktree also wins over the shell: a runner of a worktree
-# never claims work from the primary api. The command line wins over .env.
-# The port of the primary api is WATCHTOWER_API_PORT of the .env of the primary checkout, else
-# 8100. That .env is next to the common git dir. When git gives no common dir, for example for a
-# broken .git link, PRIMARY_ENV_FILE is empty and the port is 8100. Without the check, the file is
-# .env, the .env of the worktree. The test points PRIMARY_ENV_FILE at a temp file.
-# In a worktree, no runner starts when the port of the runner URL is empty or is the port of the
-# primary api: a worktree .env without WATCHTOWER_API_PORT, a copy of the primary .env, or a
-# WATCHTOWER_API_PORT of the primary api on the command line.
+# The runner reads the API URL and the token from its env. The port of .env wins over the shell,
+# and the command line wins over .env. The token of the shell wins, as it does for compose. In a
+# worktree, the API URL of the worktree wins over the shell, and no runner starts when the port of
+# the runner URL is empty or is the port of the primary api: a runner of a worktree never claims
+# work from the primary api. See docs/worktrees.md.
 ENV_PORT := $(call env,WATCHTOWER_API_PORT)
 WATCHTOWER_API_PORT := $(or $(ENV_PORT),8100)
+# The port of the primary api is WATCHTOWER_API_PORT of the .env next to the common git dir, else
+# 8100. With no common git dir (a broken .git link), PRIMARY_ENV_FILE is empty, so it is not the
+# .env of the worktree. The test points PRIMARY_ENV_FILE at a temp file.
 GIT_COMMON := $(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
 PRIMARY_ENV_FILE ?= $(if $(GIT_COMMON),$(dir $(GIT_COMMON)).env)
 SET_PORT := $(if $(filter command line,$(origin WATCHTOWER_API_PORT)),$(WATCHTOWER_API_PORT),$(ENV_PORT))
@@ -110,23 +104,11 @@ export WATCHTOWER_UID WATCHTOWER_GID
 
 .PHONY: up down runner logs status worktree install prune host-check rebuild shell
 
-## Start or restart the stack: stop the runner (without WATCHTOWER_RUN), prune the watchtower-*
-## networks, make .data/pg, compose up (db, api, web, browser), then start the runner.
-## In a worktree, no runner starts unless WORKTREE_RUNNER=1. With WATCHTOWER_RUN, no runner starts.
-## With WATCHTOWER_RUN, the runner does not stop: a run of the runner never stops the runner (see
-## UP_RUNNER).
-## Without WATCHTOWER_RUN, the runner stops first: an old runner must not claim a run from a new
-## api that it cannot read.
-## Without WATCHTOWER_RUN, if compose fails, no runner runs until the next make up or make runner.
-## --renew-anon-volumes gives each container the node_modules of the new image. Without it, a
-## recreated container keeps the old anonymous node_modules volumes and misses a new package.
-## The prune removes each watchtower-* network with no container, running or stopped. Each network
-## holds a subnet of the Docker address pools: leftover networks use up the pools, and compose up
-## fails. A stopped container needs its network to start again, so its network stays. A network
-## younger than NET_GRACE seconds (default 300) stays too: it can belong to the compose up of
-## another worktree that has not yet made its containers.
-## The mkdir comes before compose up: else Docker makes .data/pg as root for the bind mount, and
-## watchtower-db cannot write to it.
+## Start or restart the stack: stop the runner, prune the watchtower-* networks, make .data/pg,
+## compose up (db, api, web, browser), then start the runner. The old runner stops first, so that it
+## does not claim a run from a new api that it cannot read. With WATCHTOWER_RUN, the runner does not
+## stop or start. In a worktree, no runner starts unless WORKTREE_RUNNER=1. See docs/stack.md for
+## the network prune, --renew-anon-volumes and the mkdir.
 up:
 ifneq ($(WATCHTOWER_RUN),)
 	@echo "runner: not stopped, WATCHTOWER_RUN is set: a run of the runner made this call."
@@ -195,12 +177,8 @@ install:
 ## Free the space of the docker-in-docker: remove the containers that stopped more than PRUNE_AGE
 ## ago (default 72h), the build cache older than PRUNE_AGE, and the anonymous volumes that no
 ## container uses. [PRUNE_AGE=<N>h|<N>m|<N>s]
-## A person runs it. No running container, named volume, image, network or bind mount is touched.
-## A container that never started is removed when it was created more than PRUNE_AGE ago.
-## The container step prints the name of each container that it removes and their number. The other
-## steps print the space that Docker freed. A failed step warns and the next step runs; make prune
-## then exits non-zero. With WATCHTOWER_RUN, it fails and no step runs: an agent must not remove the
-## data of other stacks.
+## A person runs it. With WATCHTOWER_RUN, it fails: an agent must not remove the data of other
+## stacks. See docs/stack.md.
 prune:
 	@if [ -n "$(WATCHTOWER_RUN)" ]; then \
 		echo "prune: not run, WATCHTOWER_RUN is set: a run of the runner never removes the data of other stacks." >&2; \
@@ -340,36 +318,11 @@ for p in /proc/[0-9]*; do \
 done
 endef
 
-# Stop the runner of the pid file and each runner process of the checkout (runner_pids), with their
-# sessions. SIGTERM goes to the leader of each session, then the stop waits until each session exits.
-# After STOP_TIMEOUT it sends SIGKILL to the session, and waits up to 1 s more for it to go. pnpm runs
-# the script in a process group of its own, so the wait and the SIGKILL go by session, not by group.
-# Only the leader gets SIGTERM: pnpm gives it to the runner, and a second SIGTERM would kill the runner
-# before it interrupts its runs.
-# The script of pnpm ("sh -c"), tsx and node have "cli.ts serve" in their command line. pnpm does not.
-# Only the top one of each tree counts. The session of the pid file, and a session whose leader is the
-# top runner process or its parent (pnpm), holds only the runner: setsid started it for the runner. A
-# session whose leader exited can hold other processes: the stop does that as for a terminal. It sends
-# SIGTERM to the process group of each top runner process, and SIGKILL only to the top process and its
-# children, not to the session. A runner that started in a terminal has the session of the shell of the
-# terminal. The stop does not kill that shell: it sends SIGTERM to the process group of the top runner
-# process, then waits, and then sends SIGKILL to the top process and its children. The script of pnpm
-# does not give a SIGTERM to tsx, so SIGTERM to the script only does not stop the runner (WT-436). pnpm
-# starts the script in a process group of its own, and tsx gives a SIGTERM to node only when node did
-# not get it. When the top process does not lead its group, or the group is the group of the make
-# shell, only the top process gets SIGTERM.
-# A session without a terminal whose leader is alive and is not the top runner process or its parent
-# (pnpm) is the session of another process: for example a shell that started the runner in the
-# background. The stop does that as for a terminal, so that it does not give SIGTERM to that leader or
-# SIGKILL to the other processes of its session.
-# On SIGTERM, the runner interrupts its running runs, and a runner resumes them later (WT-32). The
-# stop lists the running runs before it sends SIGTERM. jq keeps only the running runs, also from an
-# api that ignores the status filter.
-# A pid can go to a new process after the runner exits (WT-495). The stop records the start time
-# (field 22 of /proc/<pid>/stat) of each pid when it first finds it, and signals a pid only when the
-# start time is the same. The process of the pid file is the runner only when it started at or before
-# the mtime of the file, plus 1 s for the 1 s resolution of btime and the mtime. STOP_HOOK, when it is
-# on the command line of make, is a shell file that the stop sources after the scan.
+# Stop each runner of the checkout (the pid file and runner_pids) and its session. SIGTERM goes to a
+# session leader or a process group, so the runner interrupts its runs (WT-32), then SIGKILL after
+# STOP_TIMEOUT. A shell that started the runner stays. The stop lists the running runs first, and
+# signals a pid only while its start time is the same (WT-495). STOP_HOOK, on the command line, is a
+# shell file that the stop sources after the scan. See docs/runner.md.
 define stop_runner
 pid=$$(cat $(PID) 2>/dev/null); sids=""; tops=""; procs=""; others=""; exited=""; starts=""; \
 st() { sed 's/^.*) //' "/proc/$$1/stat" 2>/dev/null | cut -d' ' -f20; }; \

@@ -3,7 +3,7 @@
 #
 # Puts the worktree on its branch, copies the gitignored env files that a fresh checkout does
 # not have, gives the worktree its own compose project and host ports, and installs the
-# dependencies. The runner calls it through `make worktree` (packages/runner/src/worktree.ts).
+# dependencies.
 #
 # Inputs, from the env:
 #   NAME    required. The worktree is .worktrees/$NAME.
@@ -175,11 +175,10 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
     if [[ "$local_tip" == "$remote_tip" ]] || git merge-base --is-ancestor "$remote_tip" "$local_tip"; then
       :
     elif git merge-base --is-ancestor "$local_tip" "$remote_tip"; then
-      # git can refuse the fast-forward (an untracked file in the way, a hook), or fail in the
-      # middle of the checkout. The reset puts the tracked files back on the local tip. The new
-      # files of origin stay untracked, and a `git add -A` in a run commits them. So the script
-      # removes the ones that were not on disk before the merge. The runner log keeps only the
-      # WARN: lines, so git's reason goes into the WARN line. --no-renames: a rename is not A.
+      # When git refuses the fast-forward or fails in the middle of it, the reset puts the tracked
+      # files back on the local tip. The script then removes the new files of origin that were not
+      # on disk before, so that a `git add -A` in a run does not commit them. --no-renames: a
+      # rename is not an added file. See docs/worktrees.md.
       mapfile -d '' -t origin_added < <(git diff --no-renames --name-only -z --diff-filter=A "$local_tip" "$remote_tip")
       wait $! || fail "git diff of $local_tip and $remote_tip failed."
       # The added paths and their directories that are on disk before the merge.
@@ -227,6 +226,7 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
             parent_dir "$REPLY"
           done
         done
+        # The runner log keeps only the WARN lines, so the reason of git goes in this line.
         echo "WARN: the fast-forward of $BRANCH to origin/$BRANCH failed${reason:+ ($reason)}; the worktree uses the local branch." >&2
       fi
     else
@@ -255,12 +255,11 @@ for f in .env .devcontainer/.env; do
   fi
 done
 
-# Own compose project and host ports, so `make up` in the worktree runs beside the primary
-# stack and does not take it over. The ports are explicit, not 0: the Makefile builds
-# WATCHTOWER_API_URL from WATCHTOWER_API_PORT.
-# Avoid the ports of the primary .env and of the other worktrees: a stack that is not up does
-# not hold its ports, so the free-port check does not see them.
-# NAME can have slashes, so a worktree .env can be at any depth under .worktrees/.
+# Own compose project and host ports, so `make up` in the worktree runs beside the primary stack.
+# The ports are explicit, not 0: the Makefile builds WATCHTOWER_API_URL from WATCHTOWER_API_PORT.
+# The ports of the primary .env and of the other worktrees are taken: a stack that is down does not
+# hold its ports, and the free-port check does not see them. NAME can have slashes, so a worktree
+# .env can be at any depth under .worktrees/.
 taken_ports() {
   local f
   while IFS= read -r f; do

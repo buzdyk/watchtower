@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # scripts/prose-lint : flag Claude-flavoured prose in docs and in code comments.
 #
-# Rules live in scripts/prose-lint.d/patterns (one label + regex per line); add to
-# that file as new tics show up. Three modes: lint files by hand, check Claude's
+# Rules live in scripts/prose-lint.d/patterns (one label + regex per line). Three modes: lint files by hand, check Claude's
 # writes before they reach disk (a flagged file is refused at most twice), or lint
 # the changed files of a PR in CI.
 #
@@ -22,11 +21,11 @@
 # The extractors are scripts/prose-lint.d/comments-*.awk. A file of another type,
 # given by name, is linted whole.
 #
-# Hook behaviour: a flagged write is refused with the hits fed back to Claude so it
+# Hook behaviour: a flagged write is refused, and the hits go back to Claude so that it
 # rewrites. The same file is refused at most PROSE_LINT_MAX_REFUSALS times (default 2)
-# per session; the next attempt is not refused (the hook makes no permission decision,
-# so the usual prompt still applies), with the remaining hits shown to the user, so
-# prose can never stall the flow indefinitely. A clean write resets the counter. State lives under ${TMPDIR:-/tmp}/prose-lint/<session_id>/.
+# per session. The next write is not refused: the hits go to the user, and the usual
+# permission prompt applies. A clean write resets the counter. State lives under
+# ${TMPDIR:-/tmp}/prose-lint/<session_id>/.
 #
 # File mode and --github exit 1 if anything was flagged, and exit 2 if the comments of
 # a file cannot be extracted or a file cannot be read. For each file that it cannot read,
@@ -199,12 +198,10 @@ case "${1:-}" in
     session=$(jq -r '.session_id // "nosession"' <<<"$input")
     case "$tool" in Write|Edit|MultiEdit) ;; *) exit 0 ;; esac
 
-    # Write carries the whole file. An edit is checked in the file around it, so that a
-    # new line in a here-document, a template literal or a block comment is read as such:
-    # the edits are applied to the file on disk, and only the lines that they change are
-    # reported, with their line numbers in the file. When the file cannot be read or an
-    # old_string is not in it, the new text is checked on its own, and its line numbers
-    # count from the start of the new text.
+    # Write carries the whole file. An edit is applied to the file on disk and checked there,
+    # so that a line in a here-document, a template literal or a block comment is read as
+    # such. Only the lines that it changes are reported. When the file cannot be read or an
+    # old_string is not in it, the new text is checked alone, with lines from its start.
     edited=""
     if [ "$tool" = Write ]; then
       text=$(jq -r '.tool_input.content // ""' <<<"$input"; echo .)
