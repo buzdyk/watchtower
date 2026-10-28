@@ -1071,6 +1071,7 @@ describe("wakeups", () => {
       mergeDoneAt: null,
       runs: [],
       messageWaits: false,
+      answerWaits: false,
       latestRunUnstarted: false,
       issueStatus: null,
       suggestions: [],
@@ -1127,6 +1128,7 @@ describe("wakeups", () => {
       mergeDoneAt: null,
       runs: [run({ id: "run1", status: "done", sdkSessionId: "sdk-1" }), run({ id: "run2", status: "queued" })],
       messageWaits: true,
+      answerWaits: false,
       latestRunUnstarted: false,
       issueStatus: null,
       suggestions: [],
@@ -1193,6 +1195,7 @@ describe("wakeups", () => {
       runs: [],
       suggestions: [],
       messageWaits: false,
+      answerWaits: false,
       latestRunUnstarted: false,
       issueStatus: null,
     }));

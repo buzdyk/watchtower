@@ -348,7 +348,7 @@ describe("start dev run", () => {
     const user = userEvent.setup();
     const client = issueClient();
     client.runs.create.mockResolvedValue(run({ id: "r9", watchId: "w2", issue: "WT-86", kind: "implementation" }));
-    client.watches.get.mockResolvedValue({ ...watch({ id: "w2", issue: "WT-86" }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [] });
+    client.watches.get.mockResolvedValue({ ...watch({ id: "w2", issue: "WT-86" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [] });
     renderApp(client, "/issues/WT-86");
     await screen.findByRole("tablist");
     await user.click(screen.getByRole("button", { name: "Start dev run" }));
@@ -365,7 +365,7 @@ describe("start dev run", () => {
         watch: watch({ id: "w9", issue: "WT-86" }),
         run: run({ id: "r9", watchId: "w9", issue: "WT-86", kind: "implementation" }),
       }),
-      getWatch: async () => ({ ...watch({ id: "w9", issue: "WT-86" }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [] }),
+      getWatch: async () => ({ ...watch({ id: "w9", issue: "WT-86" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [] }),
     });
     renderApp(client, "/issues/WT-86");
     await screen.findByText("No watches on this issue.");
@@ -384,7 +384,7 @@ describe("start dev run", () => {
         watch: watch({ id: "w9", issue: "WT-86" }),
         run: run({ id: "r9", watchId: "w9", issue: "WT-86", kind: "implementation" }),
       }),
-      getWatch: async () => ({ ...watch({ id: "w9", issue: "WT-86" }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [] }),
+      getWatch: async () => ({ ...watch({ id: "w9", issue: "WT-86" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [] }),
     });
     renderApp(client, "/issues/WT-86");
     await screen.findByRole("tablist");
@@ -403,7 +403,7 @@ describe("start dev run", () => {
         watch: watch({ id: "w9", issue: "WT-86" }),
         run: run({ id: "r9", watchId: "w9", issue: "WT-86", kind: "implementation" }),
       }),
-      getWatch: async () => ({ ...watch({ id: "w9", issue: "WT-86" }), messageWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [] }),
+      getWatch: async () => ({ ...watch({ id: "w9", issue: "WT-86" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [] }),
     });
     client.runs.create.mockRejectedValue(new ApiRequestError(409, { error: "the watch is done" }));
     renderApp(client, "/issues/WT-86");
