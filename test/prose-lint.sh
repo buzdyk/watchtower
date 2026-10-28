@@ -169,6 +169,10 @@ check "file mode: a missing path gives exit 2 and a message" \
   'scripts/prose-lint "$tmp/gone.md" >"$tmp/out" 2>"$tmp/err"; [ $? = 2 ] && [ ! -s "$tmp/out" ] && grep -qx "prose-lint: $tmp/gone.md: not readable" "$tmp/err"'
 check "file mode: a missing path next to a file with a hit still reports the hit, and gives exit 2" \
   'scripts/prose-lint "$tmp/gone.md" "$tmp/dir/a.md" >"$tmp/out" 2>"$tmp/err"; [ $? = 2 ] && [ "$(cut -d: -f1-3 "$tmp/out")" = "$tmp/dir/a.md:1: guard" ] && grep -qx "prose-lint: $tmp/gone.md: not readable" "$tmp/err"'
+check "file mode: \"--\" ends the options, and the paths after it are linted" \
+  'out=$(scripts/prose-lint -- "$tmp/dir/a.md" 2>"$tmp/err"); [ $? = 1 ] && [ ! -s "$tmp/err" ] && [ "$(cut -d: -f1-3 <<<"$out")" = "$tmp/dir/a.md:1: guard" ]'
+check "file mode: \"--\" and no path prints the usage and exits 2" \
+  'scripts/prose-lint -- >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -q "Usage:" "$tmp/err"'
 check "file mode: a file of another type, given by name, is linted whole" '[ "$(lint "$tmp/dir/d.yml")" = "1: guard" ]'
 
 check "hook: a Write of a .ts file checks the comments, with the line of the new text" \

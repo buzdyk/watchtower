@@ -316,6 +316,11 @@ case "${1:-}" in
     exit 1 ;;
 
   *)
+    # "--" ends the options: a path after it can start with "-".
+    if [ "$1" = -- ]; then
+      shift
+      [ $# -gt 0 ] || { usage >&2; exit 2; }
+    fi
     out=$(lint_files "$@" | awk -F'\t' '{ printf "%s:%s: %s: \"%s\"%s\n", $1, $2, $3, $4, ($5 != "" ? "  -> " $5 : "") }')
     [ ! -e "$work/failed" ] || exit 2
     [ -z "$out" ] || printf '%s\n' "$out"
