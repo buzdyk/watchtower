@@ -211,8 +211,8 @@ describe("the watch of an ops run", () => {
     expect(await done(client)).toEqual([run.watchId]);
   });
 
-  // A chat-reply wakeup that waits stops the count of the interrupts. So at the interrupt limit, the message
-  // that waits is a message that the supervisor gave back. The next message of the user wakes the run with both.
+  // A chat-reply wakeup after the interrupts starts the count again. So at the interrupt limit, the message that
+  // waits is a message that the supervisor gave back. The next message of the user wakes the run with both.
   it("keeps the watch open while a message waits when the interrupt limit fails the ops run", async () => {
     const { client } = await setup();
     const { run } = await client.ops.start({ action: "up" });
