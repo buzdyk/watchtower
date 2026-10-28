@@ -2291,15 +2291,52 @@ describe("mark a watch done", () => {
 
   it("loads the watch after the user answers, so Mark done waits for the run to read the answer", async () => {
     const user = userEvent.setup();
-    // The first load is before the answer. Each load after it has the answer that waits.
-    let loads = 0;
+    // Each load after the answer has the answer that waits.
+    let answered = false;
     page({
       getWatch: async () => ({
         ...withRuns(run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),
-        answerWaits: loads++ > 0,
+        answerWaits: answered,
       }),
       ofRun: async () => [question()],
-      answer: async () =>
+      answer: async () => {
+        answered = true;
+        return question({
+          status: "answered",
+          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+        });
+      },
+    });
+    await openActions();
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription("Mark done waits for a run to end and an answer to the open question."),
+    );
+
+    await user.click(screen.getByRole("tab", { name: "Messages" }));
+    await user.click(within(card()).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(card()).getByRole("button", { name: "Confirm answer" }));
+    await openActions();
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription("Mark done waits for a run to end and the run to read the answer."),
+    );
+    expect(markDone()).toBeDisabled();
+  });
+
+  it("loads the watch after the answer gets a 409, so Mark done waits for the run to read the answer", async () => {
+    const user = userEvent.setup();
+    // The answer of another place is in the api before the 409. Each load after the 409 has the answer that waits.
+    let answered = false;
+    page({
+      getWatch: async () => ({
+        ...withRuns(run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),
+        answerWaits: answered,
+      }),
+      ofRun: async () => [question()],
+      answer: () => {
+        answered = true;
+        return Promise.reject(new ApiRequestError(409, { error: "question is already answered" }));
+      },
+      getQuestion: async () =>
         question({
           status: "answered",
           answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
