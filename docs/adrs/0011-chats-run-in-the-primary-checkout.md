@@ -77,8 +77,9 @@ Rejected:
 
 ## Consequences
 
-- A chat writes to the user's GitHub and Linear accounts with the logins of the devcontainer.
-  When a login is missing, the chat has no access of that kind.
+- A chat writes to the user's GitHub account with the `gh` login of the devcontainer, and to
+  Linear with `LINEAR_TOKEN`. When the login or the token is missing, the chat has no access of
+  that kind.
 - A chat writes to Linear with the Linear API key of the runner. The token reaches each `Bash`
   command of a chat, so a chat can do in Linear all that the token allows.
 - When the `linear` server of a chat fails, the runner posts a note. A new `LINEAR_TOKEN` in
