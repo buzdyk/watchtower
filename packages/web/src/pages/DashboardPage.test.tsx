@@ -271,6 +271,15 @@ describe("the claim of the runner", () => {
     expect(screen.queryByText(/stopped claiming runs/)).toBeNull();
   });
 
+  it("says that the limit was due to reset, and not that the runner is paused, when the reset time has passed", async () => {
+    const usageLimit = { since: at(-60 * 60_000), resetsAt: at(-2 * 60_000), limit: "five_hour" };
+    renderApp(fakeClient({ runner: async () => ({ report: { claimStop: null, usageLimit, reportedAt: at(-60 * 60_000) } }) }));
+    const status = await screen.findByText(/usage limit/);
+    expect(status).toHaveTextContent(/^The Claude usage limit was due to reset .+\.$/);
+    expect(within(status).getByText(formatDate(usageLimit.resetsAt))).toHaveAttribute("dateTime", usageLimit.resetsAt);
+    expect(screen.queryByText(/paused|wait/)).toBeNull();
+  });
+
   it("shows the pause and the stop together, and the refresh failure once", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const usageLimit = { since: at(-60 * 60_000), resetsAt: at(4 * 60 * 60_000), limit: null };
