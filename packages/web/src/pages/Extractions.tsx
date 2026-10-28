@@ -189,14 +189,15 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
     openedOn.current = status;
     setEditing(action);
   };
-  // A load can show that Jev or another tab changed the status of the extraction. Then the form closes, the
-  // status element announces the new state, and the heading gets the focus. While this tab sends, send does
-  // these steps.
+  // A load can show that Jev, the merge filing or another tab changed the status of the extraction. Then the
+  // form closes, the status element announces the new state, and the heading gets the focus. While this tab
+  // sends, send does these steps.
   const decidedBy = e.decidedBy;
   useEffect(() => {
     if (!editing || sending || (canFile && status === openedOn.current)) return;
     setEditing(null);
-    setAnnouncement(`The extraction is ${status} ${decidedBy === "jev" ? "by Jev" : "in another tab"}.`);
+    const by = decidedBy === "jev" ? "by Jev" : decidedBy === "watchtower" ? "by Watch Tower" : "in another tab";
+    setAnnouncement(`The extraction is ${status} ${by}.`);
     heading.current?.focus();
   }, [editing, canFile, sending, status, decidedBy]);
   // A load can show that the runner stopped the filing. The status element announces the error.

@@ -1054,6 +1054,21 @@ describe("watch extractions", () => {
     }
   });
 
+  // The runner files a leftover extraction when the PR merges (ADR 0016). No other tab filed it.
+  it("closes the file form when the next load shows the merge filing, and names Watch Tower", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let list = [extraction({ id: "e1" })];
+    extractions(async () => list);
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+    await user.click(within(card).getByRole("button", { name: "File" }));
+    list = [extraction({ id: "e1", filing: true, decidedBy: "watchtower" })];
+    await reload();
+    expect(within(card).queryByRole("textbox", { name: "Title" })).not.toBeInTheDocument();
+    expect(within(card).getByRole("status")).toHaveTextContent("The extraction is filing by Watch Tower.");
+  });
+
   it("keeps the file form open on a dropped extraction when no load changes it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
