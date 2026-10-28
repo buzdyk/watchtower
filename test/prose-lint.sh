@@ -10,6 +10,11 @@ export TMPDIR="$tmp/state"
 mkdir -p "$TMPDIR"
 fails=0
 
+# Git config of the test only: no user config, no global hooks, no commit signing.
+export GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
+git config --global user.name test
+git config --global user.email test@example.com
+
 check() {
   if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
 }
@@ -169,6 +174,10 @@ check "file mode: a missing path gives exit 2 and a message" \
   'scripts/prose-lint "$tmp/gone.md" >"$tmp/out" 2>"$tmp/err"; [ $? = 2 ] && [ ! -s "$tmp/out" ] && grep -qx "prose-lint: $tmp/gone.md: not readable" "$tmp/err"'
 check "file mode: a missing path next to a file with a hit still reports the hit, and gives exit 2" \
   'scripts/prose-lint "$tmp/gone.md" "$tmp/dir/a.md" >"$tmp/out" 2>"$tmp/err"; [ $? = 2 ] && [ "$(cut -d: -f1-3 "$tmp/out")" = "$tmp/dir/a.md:1: guard" ] && grep -qx "prose-lint: $tmp/gone.md: not readable" "$tmp/err"'
+check "file mode: \"--\" ends the options, and the paths after it are linted" \
+  'out=$(scripts/prose-lint -- "$tmp/dir/a.md" 2>"$tmp/err"); [ $? = 1 ] && [ ! -s "$tmp/err" ] && [ "$(cut -d: -f1-3 <<<"$out")" = "$tmp/dir/a.md:1: guard" ]'
+check "file mode: \"--\" and no path prints the usage and exits 2" \
+  'scripts/prose-lint -- >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -q "Usage:" "$tmp/err"'
 check "file mode: a file of another type, given by name, is linted whole" '[ "$(lint "$tmp/dir/d.yml")" = "1: guard" ]'
 
 check "hook: a Write of a .ts file checks the comments, with the line of the new text" \
@@ -237,6 +246,113 @@ for i in $(seq 12); do echo "a guard"; done >"$tmp/src/many.md"
 check "--github: a notice gives the number of all hits" \
   '[ "$(scripts/prose-lint --github "$tmp/src/many.md" | tail -n 1)" = "::notice::prose-lint: 12 hits" ]'
 
+# A repo where a.md has a hit on line 1 before the PR, and the PR adds a hit on line 3 and a
+# file b.md with a hit. c.md has a hit and no change.
+g() { git -C "$tmp/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@" >/dev/null; }
+mkdir -p "$tmp/repo"
+g init -q
+printf 'an old guard\nplain\n' >"$tmp/repo/a.md"
+printf 'a guard\n' >"$tmp/repo/c.md"
+g add . && g commit -q -m base
+printf 'an old guard\nplain\na new guard\n' >"$tmp/repo/a.md"
+printf 'plain\nthe seam\n' >"$tmp/repo/b.md"
+g add . && g commit -q -m pr
+gh_base() { (cd "$tmp/repo" && "$OLDPWD/scripts/prose-lint" --github --base HEAD~1 "$@"); }
+check "--github --base: a hit on an unchanged line gives no warning, a hit on a changed line gives one" \
+  'out=$(gh_base a.md); [ $? = 1 ] && [ "$(grep "^::warning" <<<"$out" | sed -E "s/::warning file=([^,]+),line=([0-9]+)::.*/\1:\2/")" = "a.md:3" ]'
+check "--github --base: all the lines of a new file are changed lines" \
+  '[ "$(gh_base b.md | grep -c "^::warning file=b.md,line=2::")" = 1 ]'
+check "--github --base: the notice gives the number of the hits on changed lines" \
+  '[ "$(gh_base a.md b.md | tail -n 1)" = "::notice::prose-lint: 2 hits" ]'
+check "--github --base: a file with hits on unchanged lines only gives no output and exit 0" \
+  'out=$(gh_base c.md); [ $? = 0 ] && [ -z "$out" ]'
+check "--github --base: a SHA that is not a commit gives exit 2 and a message" \
+  '(cd "$tmp/repo" && "$OLDPWD/scripts/prose-lint" --github --base nosuchsha a.md) >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -qx "prose-lint: --base nosuchsha: not a commit" "$tmp/err"'
+check "--github --base: a SHA that is not a commit gives exit 2 also when there is no hit" \
+  '(cd "$tmp/repo" && "$OLDPWD/scripts/prose-lint" --github --base nosuchsha --) >/dev/null 2>&1; [ $? = 2 ]'
+check "--github --base: an empty SHA gives exit 2" \
+  '(cd "$tmp/repo" && "$OLDPWD/scripts/prose-lint" --github --base "" a.md) >/dev/null 2>&1; [ $? = 2 ]'
+check "--github --base: a SHA that starts with \"-\" is not an option of git" \
+  '(cd "$tmp/repo" && "$OLDPWD/scripts/prose-lint" --github --base "--output=$tmp/inj" a.md) >/dev/null 2>&1; [ $? = 2 ] && [ ! -e "$tmp/inj" ]'
+printf 'a guard\n' >"$tmp/outside.md"
+check "--github --base: a failed git diff gives exit 2 and a message" \
+  'gh_base "$tmp/outside.md" >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -qE "^prose-lint: git diff [0-9a-f]{40} -- .*/outside.md failed$" "$tmp/err"'
+check "--github --base: no SHA prints the usage and exits 2" \
+  'scripts/prose-lint --github --base >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -q "Usage:" "$tmp/err"'
+check "--github: an option after a path prints the usage and exits 2" \
+  '(cd "$tmp/repo" && "$OLDPWD/scripts/prose-lint" --github a.md --base HEAD~1) >"$tmp/out" 2>"$tmp/err"; [ $? = 2 ] && grep -q "Usage:" "$tmp/err" && [ ! -s "$tmp/out" ]'
+check "--github --base: \"--\" ends the options, and the paths after it are linted" \
+  'out=$(gh_base -- a.md); [ $? = 1 ] && [ "$(grep "^::warning" <<<"$out" | sed -E "s/::warning file=([^,]+),line=([0-9]+)::.*/\1:\2/")" = "a.md:3" ]'
+
+# A git that fails for some calls and gives the other calls to the real git. git 2.29 and
+# earlier have no rev-parse --end-of-options; the rename list is the call with --name-status.
+mkdir -p "$tmp/oldgit" "$tmp/norenames"
+printf '#!/bin/bash\nfor a in "$@"; do [ "$a" = --end-of-options ] && { echo "fatal: Needed a single revision" >&2; exit 128; }; done\nexec %q "$@"\n' "$(command -v git)" >"$tmp/oldgit/git"
+printf '#!/bin/bash\nfor a in "$@"; do [ "$a" = --name-status ] && exit 128; done\nexec %q "$@"\n' "$(command -v git)" >"$tmp/norenames/git"
+chmod +x "$tmp/oldgit/git" "$tmp/norenames/git"
+check "--github --base: a git that has no rev-parse --end-of-options still gets the commit" \
+  'out=$(PATH="$tmp/oldgit:$PATH" gh_base a.md 2>"$tmp/err"); [ $? = 1 ] && [ "$(grep "^::warning" <<<"$out" | sed -E "s/::warning file=([^,]+),line=([0-9]+)::.*/\1:\2/")" = "a.md:3" ]'
+check "--github --base: a failed list of the renamed files gives exit 2 and a message" \
+  'PATH="$tmp/norenames:$PATH" gh_base a.md >"$tmp/out" 2>"$tmp/err"; [ $? = 2 ] && [ ! -s "$tmp/out" ] && grep -qE "^prose-lint: git diff -M [0-9a-f]{40} failed$" "$tmp/err"'
+
+# A repo where line 3 of w.md has a hit in the base commit, and line 1 gets a hit in the working
+# tree, with no commit. new.md is a new file that git does not track.
+mkdir -p "$tmp/wt"
+git -C "$tmp/wt" init -q
+printf 'plain\nplain\nan old guard\n' >"$tmp/wt/w.md"
+git -C "$tmp/wt" add . && git -C "$tmp/wt" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m base
+printf 'a new guard\nplain\nan old guard\n' >"$tmp/wt/w.md"
+printf 'a guard\n' >"$tmp/wt/new.md"
+gh_wt() { (cd "$tmp/wt" && "$OLDPWD/scripts/prose-lint" --github --base HEAD "$@"); }
+check "--github --base: the changed lines come from the working tree, not from HEAD" \
+  'out=$(gh_wt w.md); [ $? = 1 ] && [ "$(grep "^::warning" <<<"$out" | sed -E "s/::warning file=([^,]+),line=([0-9]+)::.*/\1:\2/")" = "w.md:1" ]'
+check "--github --base: a file that git does not track has no changed line, so no warning" \
+  'out=$(gh_wt new.md); [ $? = 0 ] && [ -z "$out" ]'
+
+# gr REPO ARG... runs git in $tmp/REPO. gh_in REPO PATH... runs --github --base HEAD~1 in it.
+gr() { local r=$1; shift; git -C "$tmp/$r" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@" >/dev/null; }
+gh_in() { local r=$1; shift; (cd "$tmp/$r" && "$OLDPWD/scripts/prose-lint" --github --base HEAD~1 "$@"); }
+
+# A repo where the PR renames old.md, which has a hit on line 1, and changes no line. The PR
+# also renames old2.md to sub/new2.md and adds a hit on line 12.
+mkdir -p "$tmp/rn"
+gr rn init -q
+{ echo "an old guard"; for i in $(seq 10); do echo "plain $i"; done; } >"$tmp/rn/old.md"
+cp "$tmp/rn/old.md" "$tmp/rn/old2.md"
+gr rn add . && gr rn commit -q -m base
+mkdir -p "$tmp/rn/sub"
+gr rn mv old.md new.md && gr rn mv old2.md sub/new2.md
+echo "a new guard" >>"$tmp/rn/sub/new2.md"
+gr rn add . && gr rn commit -q -m pr
+check "--github --base: a renamed file with no changed line gives no output and exit 0" \
+  'out=$(gh_in rn new.md); [ $? = 0 ] && [ -z "$out" ]'
+check "--github --base: a renamed file keeps only the hit on its changed line" \
+  'out=$(gh_in rn sub/new2.md); [ $? = 1 ] && [ "$(grep "^::warning" <<<"$out" | sed -E "s/::warning file=([^,]+),line=([0-9]+)::.*/\1:\2/")" = "sub/new2.md:12" ]'
+
+check "--github --base: a path outside the repo gives one fatal line of git diff and the message" \
+  'gh_in rn "$tmp/outside.md" >/dev/null 2>"$tmp/err"; [ $? = 2 ] && [ "$(grep -c "^fatal:" "$tmp/err")" = 1 ] && grep -qE "^prose-lint: git diff [0-9a-f]{40} -- .*/outside.md failed$" "$tmp/err"'
+
+# A repo where the PR adds a hit on line 2 of a file whose name has a backslash.
+mkdir -p "$tmp/bs"
+gr bs init -q
+printf 'plain\n' >"$tmp/bs/"'x\tb.md'
+gr bs add . && gr bs commit -q -m base
+printf 'plain\na guard\n' >"$tmp/bs/"'x\tb.md'
+gr bs add . && gr bs commit -q -m pr
+check "--github --base: a backslash in the file name keeps the hits of the file" \
+  'out=$(gh_in bs '"'"'x\tb.md'"'"'); [ $? = 1 ] && grep -qF "::warning file=x\tb.md,line=2::" <<<"$out"'
+
+# A repo where a[1].md has a hit and no change, and the PR changes line 1 of a1.md.
+mkdir -p "$tmp/gl"
+gr gl init -q
+printf 'a guard\n' >"$tmp/gl/a[1].md"
+printf 'plain\n' >"$tmp/gl/a1.md"
+gr gl add . && gr gl commit -q -m base
+printf 'changed\n' >"$tmp/gl/a1.md"
+gr gl add . && gr gl commit -q -m pr
+check "--github --base: a path is not a glob: a[1].md does not get the changed lines of a1.md" \
+  'out=$(gh_in gl "a[1].md"); [ $? = 0 ] && [ -z "$out" ]'
+
 # A copy of the script with a rule that has no hint, so the message is the fragment.
 mkdir -p "$tmp/esc/scripts/prose-lint.d"
 cp scripts/prose-lint "$tmp/esc/scripts/"
@@ -259,7 +375,7 @@ check "hook: a write that cannot be checked is not refused, and the user sees th
   'out=$(jq -n "{tool_name: \"Write\", session_id: \"s\", tool_input: {file_path: \"/x/a.ts\", content: \"// the guard\"}}" | "$tmp/broken/scripts/prose-lint" --hook 2>/dev/null); [ $? = 0 ] && [ "$(jq -r .systemMessage <<<"$out")" = "prose-lint: cannot extract the comments of /x/a.ts, not checked" ] && [ "$(jq -r ".hookSpecificOutput // empty" <<<"$out")" = "" ]'
 
 check "--help: prints the usage on stdout and exits 0" \
-  'scripts/prose-lint --help >"$tmp/out" 2>"$tmp/err" && grep -qF -- "--github PATH..." "$tmp/out" && [ ! -s "$tmp/err" ]'
+  'scripts/prose-lint --help >"$tmp/out" 2>"$tmp/err" && grep -qF -- "--github [--base SHA] [--] PATH..." "$tmp/out" && [ ! -s "$tmp/err" ]'
 check "no argument: prints the usage on stderr and exits 2" \
   'scripts/prose-lint >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -q "Usage:" "$tmp/err" && ! grep -q "command not found" "$tmp/err"'
 
