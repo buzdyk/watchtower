@@ -64,21 +64,35 @@ export function eventSourceChanges(url: string, { batchMs = CHANGE_BATCH_MS, ret
 }
 
 // The stream of the shared worker, through the port of the tab. The tab sends stop when it hides, and
-// start when it shows again from the cache of the browser: the worker then sends ready.
-function workerStream(worker: SharedWorker): Stream {
+// start when it shows again from the cache of the browser: the worker then sends ready. When the worker
+// fails, for example when its script does not load, the tab opens the stream itself.
+function workerStream(worker: SharedWorker, url: string): Stream {
   const listeners = new Set<(event: StreamEvent) => void>();
-  const post = (message: PortMessage) => worker.port.postMessage(message);
-  worker.port.onmessage = ({ data }: MessageEvent<StreamEvent>) => {
-    for (const listener of [...listeners]) listener(data);
+  let inTab: { stream: Stream; unsubscribe?: () => void } | undefined;
+  const emit = (event: StreamEvent) => {
+    for (const listener of [...listeners]) listener(event);
   };
+  const post = (message: PortMessage) => !inTab && worker.port.postMessage(message);
+  worker.port.onmessage = ({ data }: MessageEvent<StreamEvent>) => emit(data);
+  worker.addEventListener("error", () => {
+    if (inTab) return;
+    inTab = { stream: eventSourceStream(url) };
+    if (listeners.size) inTab.unsubscribe = inTab.stream.subscribe(emit);
+  });
   addEventListener("pagehide", () => listeners.size && post("stop"));
   addEventListener("pageshow", (event) => event.persisted && listeners.size && post("start"));
   return {
     subscribe(listener) {
       listeners.add(listener);
-      if (listeners.size === 1) post("start");
+      if (listeners.size === 1) {
+        if (inTab) inTab.unsubscribe = inTab.stream.subscribe(emit);
+        else post("start");
+      }
       return () => {
-        if (listeners.delete(listener) && !listeners.size) post("stop");
+        if (!listeners.delete(listener) || listeners.size) return;
+        post("stop");
+        inTab?.unsubscribe?.();
+        if (inTab) inTab.unsubscribe = undefined;
       };
     },
   };
@@ -91,7 +105,7 @@ function workerStream(worker: SharedWorker): Stream {
 export function pageChanges(): ChangeSource {
   if (typeof SharedWorker === "undefined") return eventSourceChanges(EVENTS_URL);
   const worker = new SharedWorker(new URL("./changesWorker.ts", import.meta.url), { type: "module", name: "watchtower-changes" });
-  return batchChanges(workerStream(worker));
+  return batchChanges(workerStream(worker, EVENTS_URL));
 }
 
 // No signal: a view with topics loads on mount, then after each FALLBACK_LOAD_MS with no load. The app

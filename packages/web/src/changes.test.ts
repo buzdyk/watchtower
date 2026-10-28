@@ -241,10 +241,12 @@ describe("pageChanges", () => {
   function stubSharedWorker() {
     const hub = streamHub(eventSourceStream("/api/events"));
     const made: { url: string; options?: WorkerOptions }[] = [];
+    const errors: (() => void)[] = [];
     vi.stubGlobal(
       "SharedWorker",
       class {
         readonly port: FakePort;
+        readonly addEventListener = (type: string, listener: () => void) => type === "error" && errors.push(listener);
         constructor(url: URL, options?: WorkerOptions) {
           made.push({ url: url.href, options });
           const { tab, worker } = FakePort.pair();
@@ -253,7 +255,7 @@ describe("pageChanges", () => {
         }
       },
     );
-    return made;
+    return Object.assign(made, { fail: () => errors.forEach((listener) => listener()) });
   }
 
   it("shares one stream of the worker between two tabs, and each tab batches the changes", () => {
@@ -293,6 +295,19 @@ describe("pageChanges", () => {
     expect(FakeEventSource.all).toHaveLength(2);
     FakeEventSource.all[1]!.send("ready");
     expect(topics()).toEqual(["ready", "ready"]);
+  });
+
+  it("opens the stream in the tab when the worker fails, and closes it after the last view goes", () => {
+    const worker = stubSharedWorker();
+    const { topics, unsubscribe } = listen(pageChanges());
+    expect(FakeEventSource.all).toHaveLength(1);
+    FakeEventSource.all[0]!.close();
+    worker.fail();
+    expect(FakeEventSource.all).toHaveLength(2);
+    FakeEventSource.all[1]!.send("ready");
+    expect(topics()).toEqual(["ready"]);
+    unsubscribe();
+    expect(FakeEventSource.all[1]!.readyState).toBe(FakeEventSource.CLOSED);
   });
 
   it("opens the stream in each tab when the browser has no SharedWorker", () => {
