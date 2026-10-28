@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 # The prune checks use the default NET_GRACE of 300 s and PRUNE_AGE of 72h, not the values of the shell.
 unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE PRUNE_AGE
 tmp=$(mktemp -d)
-mkdir -p "$tmp/docker/ps" "$tmp/docker/created" && : > "$tmp/docker/networks"
+mkdir -p "$tmp/docker/ps" "$tmp/docker/created" "$tmp/docker/containers" && : > "$tmp/docker/networks"
 fails=0
 
 # The fake API returns three running runs: one without an issue, and one without a kind. It also
@@ -391,7 +391,11 @@ check "the healthcheck of watchtower-db waits for TCP, not only the unix socket"
 m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
 d() { m ENV_FILE="$tmp/env" WORKTREE=1 "$@"; }
 ds="$tmp/docker"
-reset() { : > "$ds/calls"; rm -f "$ds/rm-fails" "$ds/inspect-fails" "$ds"/ps/* "$ds"/created/*; printf '%s\n' "$@" > "$ds/networks"; }
+reset() {
+  : > "$ds/calls"
+  rm -f "$ds/rm-fails" "$ds/inspect-fails" "$ds/ps-stale" "$ds/container-fails" "$ds"/ps/* "$ds"/created/* "$ds"/containers/*
+  printf '%s\n' "$@" > "$ds/networks"
+}
 reset watchtower-wt-1_default watchtower-wt-2_default watchtower-wt-3_default other_default bridge
 echo c-stopped > "$ds/ps/watchtower-wt-2_default"
 echo c-running > "$ds/ps/watchtower-wt-3_default"
@@ -463,33 +467,88 @@ start=$(date +%s)
 hc WHISPER_URL=http://10.255.255.1 >/dev/null
 check "host-check stops at the timeout" '[ $(( $(date +%s) - start )) -le 3 ]'
 
-# make prune. Docker applies the filters, so the checks below check the calls: a running container,
-# a younger stopped container, a named volume, the anonymous volume of a kept container and younger
-# build cache stay because the calls have the until filters and no -a or --all. Images, networks
+# make prune. The container step selects the containers itself, by the time that they stopped, and
+# removes them with docker rm. The volume and build cache prunes have no -a or --all, so a named
+# volume, the anonymous volume of a kept container and build cache in use stay. Images, networks
 # and the bind mounts stay because make prune makes no other docker call and touches no file.
-reset other_default
+# ago <seconds> gives the RFC 3339 time of that many seconds ago, as docker inspect gives it.
+ago() { date -u -d "@$(( $(date +%s) - $1 ))" +%Y-%m-%dT%H:%M:%S.123456789Z; }
+zero=0001-01-01T00:00:00Z
+# ctr <name> <status> <Created> <FinishedAt>: a container with the id id-<name>.
+ctr() { echo "$2 $3 $4 /$1" > "$ds/containers/id-$1"; }
+day=86400
+prune_set() {
+  reset other_default
+  ctr bad-date exited "$(ago $((5 * day)))" not-a-time
+  ctr zero-finished dead "$(ago $((5 * day)))" $zero
+  ctr created-old created "$(ago $((4 * day)))" $zero
+  ctr created-young created "$(ago 3600)" $zero
+  ctr exited-old exited "$(ago $((5 * day)))" "$(ago $((4 * day)))"
+  ctr pin exited "$(ago $((5 * day)))" "$(ago 600)"
+  ctr running running "$(ago $((5 * day)))" $zero
+  ctr running-stale running "$(ago $((5 * day)))" "$(ago $((4 * day)))"
+  echo id-running-stale > "$ds/ps-stale"
+}
+has() { [ -e "$ds/containers/id-$1" ]; }
+prune_set
 mkdir -p "$tmp/pg" && echo keep > "$tmp/pg/PG_VERSION"
 out=$(d prune 2>&1); rc=$?
-check "prune runs the three prunes in order, with the until filter of 72h" '[ $rc -eq 0 ] && [ "$(cat "$ds/calls")" = "docker info
-docker container prune -f --filter until=72h
+check "prune lists the stopped containers, inspects them in one call, removes the old ones, then runs the two prunes" '[ $rc -eq 0 ] && [ "$(cat "$ds/calls")" = "docker info
+docker ps -aq --filter status=exited --filter status=created --filter status=dead
+docker inspect -f {{.Id}} {{.State.Status}} {{.Created}} {{.State.FinishedAt}} {{.Name}} id-bad-date id-created-old id-created-young id-exited-old id-pin id-running-stale id-zero-finished
+docker rm id-created-old id-exited-old
 docker volume prune -f
 docker builder prune -f --filter until=72h" ]'
+check "prune keeps an exited container created 5 days ago and stopped 10 minutes ago" 'has pin && [[ $out != *"removed pin"* ]]'
+check "prune removes an exited container that stopped more than PRUNE_AGE ago and prints its name" '! has exited-old && [[ $out == *"prune: removed exited-old"* ]]'
+check "prune removes a container that never started, created more than PRUNE_AGE ago" '! has created-old && [[ $out == *"prune: removed created-old"* ]]'
+check "prune keeps a container that never started, created less than PRUNE_AGE ago" 'has created-young && [[ $out != *"removed created-young"* ]]'
+check "prune keeps a running container, also one that started after the ps, and calls rm without -f or -v" 'has running && has running-stale && ! grep -E "^docker rm .*(-f|-v|--force|--volumes)" "$ds/calls"'
+check "prune keeps a container whose time date cannot read and warns" 'has bad-date && [[ $out == *"prune: kept id-bad-date, the age check failed"* ]]'
+check "prune keeps an exited or dead container with the zero FinishedAt of Docker and warns" 'has zero-finished && [[ $out == *"prune: kept id-zero-finished, the age check failed"* ]]'
+check "prune prints the number of removed containers in place of the Docker total of the container step" '[[ $out == *"prune: containers removed: 2"* ]] && [[ $out != *"(container)"* ]]'
 check "prune removes no named volume and no build cache in use: no -a, no --all" '! grep -E -- " (-a|--all)( |$)" "$ds/calls"'
-check "prune touches no image, network, running container or bind mount" '! grep -E "docker (image|network|system|rm|stop|kill|compose)" "$ds/calls" && grep -qx other_default "$ds/networks" && [ "$(cat "$tmp/pg/PG_VERSION")" = keep ]'
-check "prune prints the space that each step freed" '[ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 3 ] && [[ $out == *"(container)"* && $out == *"(volume)"* && $out == *"(builder)"* ]]'
+check "prune touches no image, network, other container or bind mount" '! grep -E "docker (image|network|system|container|stop|kill|compose)" "$ds/calls" && [ "$(grep "^docker rm" "$ds/calls")" = "docker rm id-created-old id-exited-old" ] && grep -qx other_default "$ds/networks" && [ "$(cat "$tmp/pg/PG_VERSION")" = keep ]'
+check "prune prints the space that the volume and build cache steps freed" '[ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 2 ] && [[ $out == *"(volume)"* && $out == *"(builder)"* ]]'
+
 reset other_default
-out=$(d prune PRUNE_AGE=24h 2>&1); rc=$?
-check "prune PRUNE_AGE=24h gives the age to the container and build cache prunes" '[ $rc -eq 0 ] && grep -qx "docker container prune -f --filter until=24h" "$ds/calls" && grep -qx "docker builder prune -f --filter until=24h" "$ds/calls"'
-for step in container volume builder; do
+ctr pin exited "$(ago $((5 * day)))" "$(ago 600)"
+out=$(d prune 2>&1); rc=$?
+check "prune with no stopped container past PRUNE_AGE makes no rm call and removes 0 containers" '[ $rc -eq 0 ] && has pin && ! grep -q "^docker rm" "$ds/calls" && [[ $out == *"prune: containers removed: 0"* ]]'
+reset other_default
+out=$(d prune 2>&1); rc=$?
+check "prune with no stopped container makes no inspect and no rm call" '[ $rc -eq 0 ] && ! grep -qE "^docker (inspect|rm)" "$ds/calls" && [[ $out == *"prune: containers removed: 0"* ]]'
+
+for age in 24h 30m 90s; do
+  case $age in 24h) s=$((24 * 3600)) ;; 30m) s=1800 ;; 90s) s=90 ;; esac
+  reset other_default
+  ctr young exited "$(ago $((5 * day)))" "$(ago $((s - 30)))"
+  ctr old exited "$(ago $((5 * day)))" "$(ago $((s + 30)))"
+  out=$(d prune PRUNE_AGE=$age 2>&1); rc=$?
+  check "prune PRUNE_AGE=$age removes a container stopped more than $age ago, keeps a younger one, and gives the age to the build cache prune" '[ $rc -eq 0 ] && has young && ! has old && grep -qx "docker builder prune -f --filter until=$age" "$ds/calls"'
+done
+for age in 72 72d 1.5h 1h30m h -1h "" "72h x"; do
+  reset other_default
+  out=$(d prune PRUNE_AGE="$age" 2>&1); rc=$?
+  check "prune PRUNE_AGE=\"$age\" fails, says why and makes no docker call" '[ $rc -ne 0 ] && [[ $out == *"prune: PRUNE_AGE must be a whole number of h, m or s"* ]] && [ ! -s "$ds/calls" ]'
+done
+
+for call in ps inspect rm; do
+  prune_set; echo "$call" > "$ds/container-fails"
+  out=$(d prune 2>&1); rc=$?
+  check "a failed docker $call warns, the volume and build cache steps run, prune exits non-zero" '[ $rc -ne 0 ] && [[ $out == *"prune: warning, the container prune failed"* ]] && [ "$(grep -c " prune -f" "$ds/calls")" -eq 2 ] && [ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 2 ]'
+done
+check "a failed docker rm still reports the containers that it removed" '! has exited-old && has created-old && [[ $out == *"prune: containers removed: 1"* ]]'
+for step in volume builder; do
   reset other_default; echo "$step" > "$ds/prune-fails"
   name=$step; [ "$step" = builder ] && name="build cache"
   out=$(d prune 2>&1); rc=$?
-  check "a failed $step prune warns, the other steps run, prune exits non-zero" '[ $rc -ne 0 ] && [[ $out == *"prune: warning, the $name prune failed"* ]] && [ "$(grep -c " prune -f" "$ds/calls")" -eq 3 ] && [ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 2 ]'
+  check "a failed $step prune warns, the other steps run, prune exits non-zero" '[ $rc -ne 0 ] && [[ $out == *"prune: warning, the $name prune failed"* ]] && [ "$(grep -c " prune -f" "$ds/calls")" -eq 2 ] && [[ $out == *"prune: containers removed: 0"* ]] && [ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 1 ]'
 done
 rm -f "$ds/prune-fails"
 reset; rm -f "$ds/networks"
 out=$(d prune 2>&1); rc=$?
-check "prune without docker fails, says why and runs no step" '[ $rc -ne 0 ] && [[ $out == *"prune: docker is not reachable"* ]] && ! grep -q " prune" "$ds/calls"'
+check "prune without docker fails, says why and runs no step" '[ $rc -ne 0 ] && [[ $out == *"prune: docker is not reachable"* ]] && [ "$(cat "$ds/calls")" = "docker info" ]'
 reset other_default
 out=$(WATCHTOWER_RUN=1 d prune 2>&1); rc=$?
 check "prune with the run marker fails, says why and makes no docker call" '[ $rc -ne 0 ] && [[ $out == *"prune: not run, WATCHTOWER_RUN is set"* ]] && [ ! -s "$ds/calls" ]'
