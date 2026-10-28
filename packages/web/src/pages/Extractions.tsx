@@ -22,10 +22,11 @@ export function ExtractionsPage() {
   const state = useLive(async (): Promise<WatchedExtraction[]> => {
     const [extractions, watches, runs] = await Promise.all([client.extractions.list(), client.watches.list(), client.runs.list()]);
     const done = new Map(watches.map((w) => [w.id, w.doneAt !== null] as const));
+    const merged = new Set(watches.filter((w) => w.prMergedAt).map((w) => w.id));
     // The runs are newest first, so the first run of a watch is its latest run.
     const latest = new Map<string, string | null>();
     for (const r of runs) if (!latest.has(r.watchId)) latest.set(r.watchId, r.worktree);
-    return toWatched(extractions, done, latest);
+    return toWatched(extractions, done, latest, merged);
   }, topicsOf("allExtractions", "watches", "runs"));
   const changed = (extraction: Extraction) => {
     state.update((list) => list.map((w) => (w.extraction.id === extraction.id ? { ...w, extraction } : w)));
@@ -52,18 +53,20 @@ export function ExtractionsPage() {
   );
 }
 
-// done: true for a done watch. latest: the worktree of the latest run of each watch. The list keeps its
-// order on a change: a filed card stays where it is until the next load.
+// done: true for a done watch. latest: the worktree of the latest run of each watch. merged: the watches whose PR
+// merged, with no Fix here (ADR 0016). The list keeps its order on a change: a filed card stays where it is until
+// the next load.
 export function toWatched(
   extractions: Extraction[],
   done: Map<string, boolean>,
   latest: Map<string, string | null>,
+  merged: Set<string>,
 ): WatchedExtraction[] {
   return extractions
     .map((extraction) => {
       // A watch that is not in the list has not loaded: it gets no action that needs an open watch.
       const open = done.get(extraction.watchId) === false;
-      return { extraction, open, fixable: open && Boolean(latest.get(extraction.watchId)) };
+      return { extraction, open, fixable: open && !merged.has(extraction.watchId) && Boolean(latest.get(extraction.watchId)) };
     })
     .toSorted(
       (a, b) =>

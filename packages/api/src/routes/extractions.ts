@@ -140,10 +140,13 @@ async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: Extr
   await tx.update(extractions).set({ status: "dropped", error: null, decidedBy }).where(eq(extractions.id, extraction.id));
 }
 
-// Why Fix here is not available on the extraction, or null. A done watch has no unfiled extraction, and Fix here
-// starts no run, so the latest run of the watch needs a worktree.
+// Why Fix here is not available on the extraction, or null. A done watch has no unfiled extraction. After the
+// merge of the PR, a fix goes to a merged branch (ADR 0016). Fix here starts no run, so the latest run of the
+// watch needs a worktree.
 async function fixHereBlock(tx: Reader, extraction: Extraction): Promise<string | null> {
-  if ((await requireWatch(tx, extraction.watchId)).doneAt) return "the watch is done";
+  const watch = await requireWatch(tx, extraction.watchId);
+  if (watch.doneAt) return "the watch is done";
+  if (watch.prMergedAt) return "the PR of the watch merged";
   if (!(await latestRun(tx, extraction.watchId))?.worktree) return "the latest run of the watch has no worktree";
   return null;
 }
@@ -158,21 +161,14 @@ async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionD
   await addUserMessage(tx, extraction.watchId, fixHereMessage(row!));
 }
 
-// True when Jev can pick Fix here. After the merge of the PR, a fix goes to a merged branch (ADR 0016), so Jev
-// does not pick it.
-async function jevCanFix(tx: Reader, extraction: Extraction): Promise<boolean> {
-  if ((await requireWatch(tx, extraction.watchId)).prMergedAt) return false;
-  return (await fixHereBlock(tx, extraction)) === null;
-}
-
-// With auto, the action of the answer of the hint: File with no changes, Drop, or Fix here when Jev can pick it.
+// With auto, the action of the answer of the hint: File with no changes, Drop, or Fix here when it is available.
 // Scope, Dev and no answer leave the extraction unfiled for the user. After a failed filing (error), the user
 // decides (ADR 0016), so no action.
 async function actOnHint(tx: Store, extraction: Extraction, answer: ExtractionHint["answer"]) {
   if (extraction.error) return;
   if (answer === "file") await fileExtraction(tx, extraction, {}, "jev");
   else if (answer === "drop") await dropExtraction(tx, extraction, "jev");
-  else if (answer === "fix" && (await jevCanFix(tx, extraction))) await fixHere(tx, extraction, "jev");
+  else if (answer === "fix" && (await fixHereBlock(tx, extraction)) === null) await fixHere(tx, extraction, "jev");
 }
 
 // A filed extraction is work of a watch, not a new issue for the inbox. The Linear issue gets a
@@ -369,7 +365,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
       return c.json(row satisfies Extraction);
     })
     // The latest run of the watch fixes the extraction in its worktree: a user message to the watch resumes
-    // it through a chat-reply wakeup. No new run starts, so a watch whose latest run has no worktree gets 409.
+    // it through a chat-reply wakeup. 409 when Fix here is not available (fixHereBlock).
     .post("/:id/fix-here", async (c) => {
       const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
