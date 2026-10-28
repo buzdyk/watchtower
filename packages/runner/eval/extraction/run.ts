@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { ApiRequestError, createClient, extractionDialog, type Client, type Extraction, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, createClient, DIALOG_MESSAGES, type Client, type Extraction, type WatchWithRuns } from "@watchtower/contract";
 import { createJev, EXTRACTION_HINT_QUESTION, JevError } from "../../src/jev.ts";
 import { type Case, caseInput, judge, labelOf, readCases, type Result } from "./cases.ts";
 
@@ -72,9 +72,12 @@ export async function parentIssue(client: Pick<Client, "issues">, key: string | 
 async function text(client: Client, e: Extraction, w: WatchWithRuns, base: string) {
   const issue = await parentIssue(client, w.issue);
   const messages = await client.watches.messages(w.id);
-  const dialog = extractionDialog(
-    messages.filter((m) => m.subagent === null && m.createdAt < e.createdAt).map(({ author, text }) => ({ author, text })),
-  );
+  // The dialog of the pending route: the last DIALOG_MESSAGES messages, whole. jev.extraction cuts it after the
+  // secret filter.
+  const dialog = messages
+    .filter((m) => m.subagent === null && m.createdAt < e.createdAt)
+    .slice(-DIALOG_MESSAGES)
+    .map(({ author, text }) => ({ author, text }));
   const worktree = w.runs.find((r) => r.id === e.runId)?.worktree ?? null;
   return {
     issue: issue && { key: issue.key, title: issue.title, description: issue.description },
