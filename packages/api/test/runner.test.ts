@@ -115,18 +115,19 @@ describe("the runner lease", () => {
     expect(await client.runner.lease(B, { timeoutMs: 2_000 })).toEqual({ held: true, lease: { ...B, expiresAt: expect.any(String) } });
   });
 
-  it("takes the lease again when it expires between the take and the read of the holder", async () => {
+  it("takes the lease again when it expires between the write of the take and the check of the holder", async () => {
     const { call, client, db } = await setup();
     const { lease } = await client.runner.lease(A);
     const expiresAt = Date.parse(lease.expiresAt);
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(expiresAt - 1_000);
-    const select = db.select.bind(db);
-    // The lease of A expires after the take of B, and before the read of the holder.
-    vi.spyOn(db, "select").mockImplementationOnce(((...args: Parameters<typeof db.select>) => {
+    const transaction = db.transaction.bind(db);
+    // The lease of A expires after the write of the take of B, and before the check of the holder.
+    vi.spyOn(db, "transaction").mockImplementationOnce((async (...args: Parameters<typeof db.transaction>) => {
+      const result = await transaction(...args);
       vi.setSystemTime(expiresAt + 1);
-      return select(...args);
-    }) as typeof db.select);
+      return result;
+    }) as typeof db.transaction);
     const res = await call("PUT", "/runner/lease", B);
     expect(res).toEqual({ status: 200, body: { ...B, expiresAt: new Date(expiresAt + 1 + LEASE_TTL_MS).toISOString() } });
   });
