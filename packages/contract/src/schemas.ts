@@ -972,7 +972,8 @@ export const Ask = z.object({
 export const RecordAsk = z.object({
   runId: Id,
   title: z.string().trim().min(1),
-  body: z.string().default(""),
+  // The steps of the action. An ask without steps does not tell the user what to do.
+  body: z.string().trim().min(1),
   // As in CreateQuestion.
   toolCallId: z.string().min(1).optional(),
 });

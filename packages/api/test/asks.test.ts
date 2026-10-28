@@ -25,8 +25,7 @@ describe("asks", () => {
       closedAt: null,
     });
     expect((await client.runs.get(run.id)).status).toBe("running");
-    const second = await client.asks.record({ runId: run.id, title: "Set LINEAR_TOKEN" });
-    expect(second.body).toBe("");
+    const second = await client.asks.record({ runId: run.id, title: "Set LINEAR_TOKEN", body: "Put the token in .env." });
     expect((await client.watches.asks(run.watchId)).map((a) => a.id)).toEqual([body.id, second.id]);
   });
 
@@ -75,13 +74,15 @@ describe("asks", () => {
     expect(await client.watches.asks(run.watchId)).toEqual([]);
   });
 
-  it("returns 404 for an unknown run, ask or watch, and 400 for an empty title", async () => {
+  it("returns 404 for an unknown run, ask or watch, and 400 for an empty title or no steps", async () => {
     const { call, run } = await running();
     expect(await call("POST", "/asks", { runId: "missing", ...ask })).toEqual({ status: 404, body: { error: "run not found" } });
     expect(await call("POST", "/asks/missing/done")).toEqual({ status: 404, body: { error: "ask not found" } });
     expect(await call("POST", "/asks/missing/dismiss")).toEqual({ status: 404, body: { error: "ask not found" } });
     expect((await call("GET", "/watches/missing/asks")).status).toBe(404);
-    expect((await call("POST", "/asks", { runId: run.id, title: "  " })).status).toBe(400);
+    expect((await call("POST", "/asks", { runId: run.id, title: "  ", body: ask.body })).status).toBe(400);
+    expect((await call("POST", "/asks", { runId: run.id, title: ask.title })).status).toBe(400);
+    expect((await call("POST", "/asks", { runId: run.id, title: ask.title, body: "  " })).status).toBe(400);
   });
 
   it("marks an ask done with closedAt, and it leaves the open list", async () => {

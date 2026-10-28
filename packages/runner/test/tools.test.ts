@@ -71,15 +71,24 @@ describe("watchtower tools", () => {
 
   it("record_ask rejects an empty title without a request", async () => {
     const { fake, call } = setup();
-    const res = await call("record_ask", { title: " ", body: "" });
+    const res = await call("record_ask", { title: " ", body: "The checks pass." });
     expect(res.isError).toBe(true);
+    expect(fake.asks.record).not.toHaveBeenCalled();
+  });
+
+  it("record_ask rejects an ask without steps without a request", async () => {
+    const { fake, call } = setup();
+    for (const args of [{ title: "Merge PR #12" }, { title: "Merge PR #12", body: " " }]) {
+      const res = await call("record_ask", args);
+      expect(res.isError).toBe(true);
+    }
     expect(fake.asks.record).not.toHaveBeenCalled();
   });
 
   it("record_ask gives a 409 of the api back to the agent as a tool error", async () => {
     const { fake, call } = setup();
     fake.asks.record.mockRejectedValueOnce(new ApiRequestError(409, { error: "the watch is done" }));
-    const res = await call("record_ask", { title: "Merge PR #12", body: "" });
+    const res = await call("record_ask", { title: "Merge PR #12", body: "The checks pass." });
     expect(res.isError).toBe(true);
     expect((res.content[0] as { text: string }).text).toContain("the watch is done");
   });
