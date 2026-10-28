@@ -144,6 +144,15 @@ describe("merge prompts", () => {
     expect(clean).toBeLessThan(prompt.indexOf("then try again."));
   });
 
+  it("remove the old files that a merge with an unlink warning left", () => {
+    const prompt = mergePrompt(42, "main");
+    const warn = prompt.indexOf(
+      "When the merge succeeds but warns `unable to unlink`, the old files stay as untracked files. Run `git clean -fd`, then check that `git status` shows no untracked files. When it shows some, call ask_question.",
+    );
+    expect(warn).toBeGreaterThan(prompt.indexOf("2. Run `git merge origin/main`."));
+    expect(warn).toBeLessThan(prompt.indexOf("3. Resolve each conflict."));
+  });
+
   it("skip make down in a target repo that has no make down", () => {
     const prompt = mergePrompt(42, "main");
     const skip = prompt.indexOf("When the repo has no `make down`, skip it.");
