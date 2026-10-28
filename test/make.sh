@@ -267,6 +267,9 @@ check "a child of the scan with a new start time gets no SIGKILL, the runner get
 standin
 out=$(hooked "starts=\"\$starts $q:1\"; for c in \$(pgrep -P $q); do starts=\"\$starts \$c:1\"; done; add $q")
 check "a pid of the scan that add finds again keeps its first start time, and gets no signal" 'intact'
+printf 'touch "%s"\n' "$tmp/hook-ran" > "$tmp/hook"
+STOP_HOOK="$tmp/hook" m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+check "the stop does not source a STOP_HOOK of the environment" '[ ! -e "$tmp/hook-ran" ]'
 m runner >/dev/null
 
 STUB=ignore-term m runner >/dev/null
