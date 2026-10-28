@@ -51,7 +51,8 @@ If the job is slower on RunsOn than on `ubuntu-latest`, change `2cpu-linux-x64` 
 
 The self-hosted runner is a GitHub Actions runner in a Linux VM on the Mac mini (WT-523). The VM
 is the Colima profile `ci`. It has 4 vCPU, 8 GB of memory and 100 GB of disk. The runner is a
-systemd service in the VM, with the labels `self-hosted`, `linux`, `arm64`.
+systemd service in the VM, with the labels `self-hosted`, `linux`, `arm64`. The VM has no
+mounts: a CI job cannot read or write the files of the Mac.
 
 Two scripts do the setup. Run them on the Mac mini, not in the devcontainer. They need
 `colima` (`brew install colima`).
@@ -61,30 +62,37 @@ Two scripts do the setup. Run them on the Mac mini, not in the devcontainer. The
 2. Run `scripts/ci-runner/setup <registration-token>`.
 3. Check: the runner is Idle on Settings > Actions > Runners.
 
-The script does each step only when its result is not there. Each line of its output starts with
-`ok` (no change) or `do` (a change). A second run changes nothing. A registered runner needs no
-token: `scripts/ci-runner/setup` with no argument makes sure that the service runs. When the VM
-is lost, run the script again with a new token. The resources are variables at the start of
-the script.
+The script does each step only when its result is not there. Each step prints a line that
+starts with `ok` (no change) or `do` (a change). A second run changes nothing. A VM with a local
+registration (the file `.runner`) needs no token: `scripts/ci-runner/setup` with no argument
+starts the profile and makes sure that the service runs. When the VM is lost, run the script
+again with a new token. `config.sh --replace` replaces the old registration with the same name.
+The resources are variables at the start of the script.
 
 To remove the runner, get a removal token: on Settings > Actions > Runners, open the runner and
-select Remove. Run `scripts/ci-runner/remove <removal-token>`. It stops the service, removes the
-registration and the LaunchAgent, and deletes the profile `ci`.
+select Remove. Run `scripts/ci-runner/remove <removal-token>`. It starts the profile when it
+does not run, stops the service, removes the registration and the LaunchAgent, and deletes the
+profile `ci` with its container data. When no profile exists, the script cannot remove the
+registration: a line that starts with `you` tells you to remove the runner on the page by hand.
 
 ### The manual steps
 
 The script does these steps. Use them as a reference, or when the script fails.
 
-1. Start the profile: `colima start --profile ci --arch aarch64 --cpu 4 --memory 8 --disk 100`.
+1. Start the profile with no mounts:
+   `colima start --profile ci --arch aarch64 --cpu 4 --memory 8 --disk 100 --mount none`.
+   The profile keeps the setting: a later `colima start --profile ci` mounts nothing.
 2. Write `~/Library/LaunchAgents/com.buzdyk.watchtower.colima-ci.plist`. It runs
    `colima start --profile ci` at login (`RunAtLoad`). Its `PATH` has the dir of `colima`.
    Load it: `launchctl bootstrap gui/$(id -u) <plist>`.
-3. In the VM (`colima ssh --profile ci`), download the runner for `linux-arm64` to
-   `/opt/actions-runner`. Check its SHA-256 with the value on the release page. Run
-   `sudo ./bin/installdependencies.sh`.
-4. Register the runner: `./config.sh --unattended --url https://github.com/buzdyk/watchtower
-   --token <token> --labels self-hosted,linux,arm64 --name <name>`.
+3. In the VM (`colima ssh --profile ci`), make the dir of the runner:
+   `sudo install -d -o $USER /opt/actions-runner`. Download the runner for `linux-arm64` to it.
+   Check its SHA-256 with the value on the release page. Run `sudo ./bin/installdependencies.sh`.
+4. Register the runner: `./config.sh --unattended --replace --url
+   https://github.com/buzdyk/watchtower --token <token> --labels self-hosted,linux,arm64
+   --name <name>`.
 5. Add the VM user to the group `docker`: `sudo usermod -aG docker $USER`.
 6. Install and start the service: `sudo ./svc.sh install $USER`, then `sudo ./svc.sh start`.
 7. Install a weekly systemd timer that runs `docker system prune -af --filter until=168h`. The
-   script writes `/etc/systemd/system/docker-prune.service` and `docker-prune.timer`.
+   script writes `/etc/systemd/system/docker-prune.service` and `docker-prune.timer`. Then run
+   `sudo systemctl daemon-reload && sudo systemctl enable --now docker-prune.timer`.
