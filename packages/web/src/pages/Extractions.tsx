@@ -126,7 +126,7 @@ const EMPTY_LATER_PAGE = "No more extractions on this page.";
 function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) {
   const client = useClient();
   const shared = useUnfiledExtractions();
-  const state = useLive(async (): Promise<{ list: WatchedExtraction[]; next: string | null }> => {
+  const state = useLive(async (): Promise<{ list: WatchedExtraction[]; next: string | null; load: object }> => {
     const [page, watches, runs] = await Promise.all([
       client.extractions.list({ status, limit: EXTRACTION_PAGE_MAX, cursor }),
       client.watches.list(),
@@ -137,27 +137,70 @@ function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) 
     // The runs are newest first, so the first run of a watch is its latest run.
     const latest = new Map<string, string | null>();
     for (const r of runs) if (!latest.has(r.watchId)) latest.set(r.watchId, r.worktree);
-    return { list: toWatched(page.items, done, latest, merged), next: page.next };
+    // load: a new object for each load. A change of one card keeps it.
+    return { list: toWatched(page.items, done, latest, merged), next: page.next, load: {} };
   }, topicsOf("allExtractions", "watches", "runs"));
   // The cards with an open form, each with its last known row. A load can push such a card off the page, for
   // example when a new row comes on page 1. The page then keeps the card at the end of the list until the
   // form closes, so the form keeps its text. The key of the card does not change, so React keeps its state.
   const held = useRef(new Map<string, WatchedExtraction>());
+  // The held cards that another tab filed, dropped or fixed. The form of such a card closes, and the card stays
+  // until the next load, with the announcement of its new state. Each row has the load that it stays in.
+  const changedElsewhere = useRef(new Set<string>());
+  const released = useRef(new Map<string, { row: WatchedExtraction; load: object | undefined }>());
   const loaded = state.data?.list;
+  const load = state.data?.load;
   const list = loaded && [
     ...loaded,
-    ...[...held.current.values()].filter((w) => !loaded.some((l) => l.extraction.id === w.extraction.id)),
+    ...[...held.current.values(), ...[...released.current.values()].filter((r) => r.load === load).map((r) => r.row)].filter(
+      (w) => !loaded.some((l) => l.extraction.id === w.extraction.id),
+    ),
   ];
   const shownList = useRef<WatchedExtraction[]>([]);
   shownList.current = list ?? [];
-  // The number of closed forms of held cards. A close renders the page, so a held card that left the page goes
-  // at once, and the focus effect runs.
-  const [closes, setCloses] = useState(0);
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  // The number of changes of the held cards. A change renders the page: a held card that left the page goes at
+  // once, and the focus effect runs.
+  const [heldChanges, setHeldChanges] = useState(0);
   const onEdit = useCallback((extraction: string, open: boolean) => {
     const row = shownList.current.find((w) => w.extraction.id === extraction);
-    if (open && row) held.current.set(extraction, row);
-    else if (held.current.delete(extraction)) setCloses((n) => n + 1);
+    if (open && row) {
+      held.current.set(extraction, row);
+      return;
+    }
+    const was = held.current.get(extraction);
+    if (!was) return;
+    held.current.delete(extraction);
+    if (changedElsewhere.current.delete(extraction)) released.current.set(extraction, { row: was, load: loadRef.current });
+    setHeldChanges((n) => n + 1);
   }, []);
+  // The shared unfiled list covers all the pages. A held card that is unfiled here, and filing or not in that
+  // list, changed in another tab. The page gives the card its new row, so the card closes its form. When the
+  // read of the row fails, the page stops holding the card.
+  useEffect(() => {
+    const unfiled = shared.data;
+    if (!unfiled) return;
+    const give = (row: Extraction) => {
+      const was = held.current.get(row.id);
+      if (!was) return;
+      held.current.set(row.id, { ...was, extraction: row });
+      setHeldChanges((n) => n + 1);
+    };
+    for (const [id, w] of held.current) {
+      if (w.extraction.status !== "unfiled" || w.extraction.filing || changedElsewhere.current.has(id)) continue;
+      if (loaded?.some((l) => l.extraction.id === id)) continue;
+      const now = unfiled.find((e) => e.id === id);
+      if (now && !now.filing) continue;
+      changedElsewhere.current.add(id);
+      if (now) give(now);
+      else
+        client.extractions.get(id).then(give, () => {
+          changedElsewhere.current.delete(id);
+          if (held.current.delete(id)) setHeldChanges((n) => n + 1);
+        });
+    }
+  }, [shared.data, loaded, client]);
   const changed = (extraction: Extraction) => {
     state.update((page) => ({
       ...page,
@@ -195,6 +238,7 @@ function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) 
     const ids = shownList.current.map((w) => w.extraction.id);
     shownIds.current = ids;
     for (const w of loaded ?? []) if (held.current.has(w.extraction.id)) held.current.set(w.extraction.id, w);
+    for (const [id, r] of released.current) if (r.load !== load) released.current.delete(id);
     const was = focused.current;
     if (!was || was.element.isConnected) return;
     focused.current = null;
@@ -210,7 +254,7 @@ function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) 
       (c) => c.dataset.extraction === target,
     );
     (card?.querySelector<HTMLElement>(".card-title") ?? document.getElementById("page-title"))?.focus();
-  }, [state.data, closes]);
+  }, [state.data, heldChanges]);
   return (
     <div ref={container} onFocus={onFocus} onBlur={onBlur}>
       <PageState state={{ ...state, data: list }} empty={cursor === undefined ? empty : EMPTY_LATER_PAGE}>

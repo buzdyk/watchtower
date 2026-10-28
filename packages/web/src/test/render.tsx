@@ -68,6 +68,8 @@ export function fakeClient(overrides: {
   dropExtraction?: WebClient["extractions"]["drop"];
   fixHere?: WebClient["extractions"]["fixHere"];
   unfix?: WebClient["extractions"]["unfix"];
+  // One extraction. Without it, the row of allExtractions with the ID.
+  getExtraction?: WebClient["extractions"]["get"];
   // The asks of a watch.
   asks?: () => Promise<Ask[]>;
   // The asks of all the watches. The list with a status gives the ones with that status.
@@ -168,6 +170,14 @@ export function fakeClient(overrides: {
           (async ({ status } = {}) => {
             const all = await (overrides.allExtractions ?? (() => Promise.resolve([])))();
             return { items: status ? all.filter((e) => status.includes(e.status)) : all, next: null };
+          }),
+      ),
+      get: vi.fn<WebClient["extractions"]["get"]>(
+        overrides.getExtraction ??
+          (async (id) => {
+            const row = (await (overrides.allExtractions ?? (() => Promise.resolve([])))()).find((e) => e.id === id);
+            if (!row) throw new Error("not stubbed");
+            return row;
           }),
       ),
       file: vi.fn<WebClient["extractions"]["file"]>(

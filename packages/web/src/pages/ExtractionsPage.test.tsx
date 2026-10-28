@@ -302,7 +302,11 @@ describe("extractions page", () => {
     const user = userEvent.setup();
     let ids = ["e1", "e2"];
     const client = fakeClient({
-      listExtractions: async () => ({ items: ids.map((id) => extraction({ id, title: id })), next: "c1" }),
+      // The shared unfiled list has no limit, and e2 stays in it: e2 stays unfiled.
+      listExtractions: async ({ limit } = {}) => ({
+        items: (limit === undefined ? ["e0", "e1", "e2"] : ids).map((id) => extraction({ id, title: id })),
+        next: limit === undefined ? null : "c1",
+      }),
       watches: async () => [watch()],
     });
     renderApp(client, "/inbox/extractions");
@@ -324,6 +328,47 @@ describe("extractions page", () => {
     expect(titles()).toEqual(["e0", "e1"]);
     expect(client.extractions.list).toHaveBeenCalledTimes(loads);
     expect(within(page()).getByRole("heading", { name: "e1" })).toHaveFocus();
+  });
+
+  it("closes the form of a held card when another tab files it, and keeps the card until the next load", async () => {
+    const user = userEvent.setup();
+    let ids = ["e1", "e2"];
+    let filed = false;
+    const row = (id: string) =>
+      id === "e2" && filed
+        ? extraction({ id, title: id, status: "filed", issue: "WT-40", decidedBy: "user", decidedAt: "2026-10-21T10:00:00.000Z" })
+        : extraction({ id, title: id });
+    const client = fakeClient({
+      // The shared unfiled list has no limit. The Open tab has pages of 2 rows.
+      listExtractions: async ({ status, limit } = {}) => {
+        const rows = (limit === undefined ? ["e0", "e1", "e2"] : ids).map(row);
+        return { items: rows.filter((e) => !status || status.includes(e.status)), next: limit === undefined ? null : "c1" };
+      },
+      getExtraction: async (id) => row(id),
+      watches: async () => [watch()],
+    });
+    renderApp(client, "/inbox/extractions");
+    const card = (await within(page()).findByRole("heading", { name: "e2" })).closest("article") as HTMLElement;
+    await user.click(within(card).getByRole("button", { name: "File" }));
+    // A new row comes on page 1: the page holds e2.
+    ids = ["e0", "e1"];
+    await act(async () => changes.change("extractions"));
+    await within(page()).findByRole("heading", { name: "e0" });
+    const titles = () => within(page()).getAllByRole("article").map((c) => within(c).getByRole("heading").textContent);
+    expect(titles()).toEqual(["e0", "e1", "e2"]);
+    expect(within(page()).getByLabelText("Title")).toBeInTheDocument();
+    // Another tab files e2. It leaves the shared unfiled list.
+    filed = true;
+    await act(async () => changes.change("extractions"));
+    await waitFor(() => expect(within(page()).queryByLabelText("Title")).toBeNull());
+    expect(client.extractions.get).toHaveBeenCalledWith("e2");
+    expect(titles()).toEqual(["e0", "e1", "e2"]);
+    const held = within(page()).getByRole("heading", { name: "e2" });
+    expect(held).toHaveFocus();
+    expect(within(held.closest("article") as HTMLElement).getByRole("status")).toHaveTextContent("The extraction is filed in another tab.");
+    // The next load takes the card out.
+    await act(async () => changes.change("extractions"));
+    await waitFor(() => expect(titles()).toEqual(["e0", "e1"]));
   });
 
   it("shows the time of the decision on a decided card, and the time of the creation on an open card", async () => {
