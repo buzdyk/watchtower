@@ -619,14 +619,48 @@ describe("sighting hints", () => {
     expect(await db.select().from(sightingHints)).toEqual([]);
   });
 
+  // Two requests at the same time both see no hint before the insert. PGlite runs one transaction at a time,
+  // so the test makes a read of the hints see no row, as the second request of a race does.
+  it("returns 409, not 500, when the hint for the updatedAt comes in after the check", async () => {
+    const { client, db, call, sighting } = await sighted();
+    const input = { forUpdatedAt: after(1), model: MODEL, pDev: 0.5 };
+    await client.sightings.addHint(sighting.id, input);
+    const transaction = db.transaction.bind(db);
+    vi.spyOn(db, "transaction").mockImplementation(((fn: (tx: unknown) => unknown) =>
+      transaction((tx) =>
+        fn(
+          new Proxy(tx, {
+            get(target, key, receiver) {
+              if (key !== "select") return Reflect.get(target, key, receiver);
+              return (selection?: Record<string, unknown>) =>
+                selection?.id === sightingHints.id
+                  ? { from: () => ({ where: () => ({ limit: () => Promise.resolve([]) }) }) }
+                  : target.select(selection as never);
+            },
+          }),
+        ) as never,
+      )) as never);
+    expect(await call("POST", `/sightings/${sighting.id}/hints`, input)).toEqual({
+      status: 409,
+      body: { error: "the sighting has a hint for this updatedAt" },
+    });
+    expect(await db.select().from(sightingHints)).toHaveLength(1);
+  });
+
   it("returns 409 on a second hint for the same updatedAt or on a decided sighting, 404 on an unknown one", async () => {
     const { client, call, sighting } = await sighted();
     const input = { forUpdatedAt: after(1), model: MODEL, pDev: 0.5 };
     await client.sightings.addHint(sighting.id, input);
-    expect((await call("POST", `/sightings/${sighting.id}/hints`, input)).status).toBe(409);
+    expect(await call("POST", `/sightings/${sighting.id}/hints`, input)).toEqual({
+      status: 409,
+      body: { error: "the sighting has a hint for this updatedAt" },
+    });
 
     await client.sightings.decide(sighting.id, { action: "dismiss", message: null });
-    expect((await call("POST", `/sightings/${sighting.id}/hints`, { ...input, forUpdatedAt: after(2) })).status).toBe(409);
+    expect(await call("POST", `/sightings/${sighting.id}/hints`, { ...input, forUpdatedAt: after(2) })).toEqual({
+      status: 409,
+      body: { error: "the sighting is dismissed" },
+    });
     expect((await call("POST", "/sightings/nope/hints", input)).status).toBe(404);
     expect((await call("POST", `/sightings/${sighting.id}/hints`, { ...input, pDev: 1.2 })).status).toBe(400);
   });
