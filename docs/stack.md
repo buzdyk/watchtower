@@ -2,6 +2,22 @@
 
 `make up` starts the database, the api, the web app and the browser in compose, then the runner. A worktree and a run of the runner are exceptions for the runner: see [worktrees.md](worktrees.md).
 
+## make up
+
+`make up` does these steps in order:
+
+1. It stops the runner, so that an old runner does not claim a run from a new api that it cannot read. A run of the runner skips this step: see [worktrees.md](worktrees.md).
+2. It removes each `watchtower-*` network that no container uses, running or stopped. Each network holds a subnet of the Docker address pools. Networks that stay use up the pools, and then compose up fails. A stopped container needs its network to start again, so its network stays. A network younger than `NET_GRACE` seconds (default 300) also stays: it can belong to the compose up of another worktree that has not made its containers yet.
+3. It makes `.data/pg`. Else Docker makes it as root for the bind mount, and `watchtower-db` cannot write to it.
+4. It runs `docker compose up` with `--renew-anon-volumes`, so each container gets the `node_modules` of the new image. Without it, a new container keeps the old anonymous `node_modules` volumes and does not have a new package.
+5. It starts the runner. When compose fails, no runner runs until the next `make up` or `make runner`.
+
+## make prune
+
+`make prune [PRUNE_AGE=<N>h|<N>m|<N>s]` frees the space of the docker-in-docker. It removes the containers that stopped more than `PRUNE_AGE` ago (default 72h), the build cache older than `PRUNE_AGE`, and the anonymous volumes that no container uses. It removes a container that never started when it was made more than `PRUNE_AGE` ago. It does not touch a running container, a named volume, an image, a network or a bind mount.
+
+The container step prints the name of each container that it removes, and their number. The other steps print the space that Docker freed. When a step fails, it warns and the next step runs, and then `make prune` exits with a non-zero code. A person runs it. In a run of the runner (`WATCHTOWER_RUN` is set), it fails and does no step: an agent must not remove the data of other stacks.
+
 ## Browser
 
 The browser service, `watchtower-browser`, is a Playwright browser server for screenshots and e2e specs. Its port on the host is random, so each stack gets its own. `make status` or `docker compose port watchtower-browser 3000` prints the port.
