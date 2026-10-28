@@ -168,7 +168,7 @@ function trimEnd(nodes: Node[]) {
 // remark-breaks shows a single line break as a line break.
 // A single tilde does not strike through text, so a path such as ~/repo stays as it is.
 // The footnotes of a message have ids with the prefix of the message. The footnote label is not a heading.
-// The chat shows again at each poll. A message with the same text is not parsed again.
+// The chat shows again at each load. A message with the same text is not parsed again.
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const prefix = `${useId()}-`;
   return (
