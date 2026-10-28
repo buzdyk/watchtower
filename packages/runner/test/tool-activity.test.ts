@@ -93,6 +93,39 @@ describe("toolSummary", () => {
     expect(toolSummary("Bash", { command: 'echo "a \\" << b" && rm -rf x' }, mask)).toBe('echo "a \\" << b" && rm -rf x');
   });
 
+  describe("keeps a stack of contexts", () => {
+    const bash = (command: string) => toolSummary("Bash", { command }, mask);
+
+    it("does not close a double quote at a quote in a $(…) in it", () => {
+      expect(bash('echo "$(echo "a << b")" && rm -rf x')).toBe('echo "$(echo "a << b")" && rm -rf x');
+    });
+
+    it("does not close a double quote at a quote in a backtick in it", () => {
+      expect(bash('echo "`echo "a << b"`" && rm -rf x')).toBe('echo "`echo "a << b"`" && rm -rf x');
+    });
+
+    it("cuts at a heredoc marker in a $(…) in a double quote", () => {
+      expect(bash('echo "$(cat <<EOF\nKEY=v\nEOF\n)"')).toBe('echo "$(cat');
+    });
+
+    it("does not close a ${…} at a } in a quote in it", () => {
+      expect(bash('echo ${a:-"}"} <<EOF\nKEY=v')).toBe('echo ${a:-"}"}');
+    });
+
+    it("does not cut at a << after a quote in arithmetic", () => {
+      expect(bash('echo $(( "1" << 2 )) && rm -rf x')).toBe('echo $(( "1" << 2 )) && rm -rf x');
+    });
+
+    it("reads a (( that does not close as )) as two subshells", () => {
+      expect(bash("((cd a) <<x\nKEY=v")).toBe("((cd a)");
+    });
+
+    it("reads a subshell in a $(…) with plain parentheses counted", () => {
+      expect(bash("echo $( (cd a) <<x\nKEY=v")).toBe("echo $( (cd a)");
+      expect(bash("echo $((cd a) <<x\nKEY=v")).toBe("echo $((cd a)");
+    });
+  });
+
   it("drops the credentials of a URL that does not parse before the cut at the query or the fragment", () => {
     for (const url of ["https://u:pa?ss@h/x", "https://u:pa#ss@h/x"]) {
       const summary = toolSummary("WebFetch", { url }, mask);
