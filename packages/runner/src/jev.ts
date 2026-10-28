@@ -57,7 +57,7 @@ const PATTERNS: RegExp[] = [
   /(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{16,}/g,
   /(?<![A-Za-z0-9])lin_api_[A-Za-z0-9]{16,}/g,
   /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}/g,
-  /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}\b/g,
+  /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])/g,
   /(?<![A-Za-z0-9])xox[a-z]-[A-Za-z0-9-]{10,}/g,
   /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
 ];

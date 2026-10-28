@@ -42,6 +42,10 @@ describe("jevState", () => {
     expect(jevState([`see ${token} here`], {})).toEqual({ state: ["see [redacted] here"], redactions: 1 });
   });
 
+  it("takes out an AWS access key with an underscore after it", () => {
+    expect(jevState(["AKIA" + "ABCDEFGH23456789_old"], {})).toEqual({ state: ["[redacted]_old"], redactions: 1 });
+  });
+
   it("takes out a token after an underscore", () => {
     expect(jevState(["value_ghp_" + fill(36), "key_AKIA" + "ABCDEFGH23456789"], {})).toEqual({ state: ["value_[redacted]", "key_[redacted]"], redactions: 2 });
   });
