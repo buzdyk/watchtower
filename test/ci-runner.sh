@@ -134,6 +134,10 @@ in_order() {
 }
 reset() { rm -rf "$STATE" "$HOME" && mkdir -p "$STATE" "$HOME"; }
 
+# docs/ci.md runs the scripts as commands, not with bash: each one must be executable in git.
+check "setup and remove: executable in git" \
+  '[ "$(git ls-files -s scripts/ci-runner/setup scripts/ci-runner/remove | cut -c1-6 | sort -u)" = 100755 ]'
+
 : >"$STATE/calls"
 out=$(PATH="$tmp/nocolima:/usr/bin:/bin" bash scripts/ci-runner/setup tok 2>&1); rc=$?
 check "setup, colima not on PATH: fails with brew install colima" '[ $rc -ne 0 ] && [[ $out == *"brew install colima"* ]]'
