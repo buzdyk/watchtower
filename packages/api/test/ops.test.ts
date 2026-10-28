@@ -287,6 +287,19 @@ describe("the watch of an ops run", () => {
     await client.runs.update(run.id, { status: "failed", error: "gone" });
     expect((await client.watches.get(run.watchId)).doneAt).toBe("2026-10-28T09:00:00.000Z");
   });
+
+  // The API does not make a done watch with an active ops run, so the test writes the doneAt in the store. The
+  // run changes from running to done: only the check of doneAt keeps the time.
+  it("keeps the doneAt of a done watch when its active ops run ends", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-28T09:05:00.000Z"));
+    const { client, db } = await setup();
+    const { run } = await client.ops.start({ action: "pull" });
+    await client.runs.claim({ kind: "ops" });
+    await db.update(watches).set({ doneAt: "2026-10-28T09:00:00.000Z" }).where(eq(watches.id, run.watchId));
+    expect(await client.runs.update(run.id, { status: "done" })).toMatchObject({ status: "done" });
+    expect((await client.watches.get(run.watchId)).doneAt).toBe("2026-10-28T09:00:00.000Z");
+  });
 });
 
 describe("supervisor", () => {
