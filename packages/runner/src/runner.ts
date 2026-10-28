@@ -1089,9 +1089,10 @@ export function createRunner({
     let stopped = false;
     // The last rate_limit_event of the query when it rejected a request, and whether the last assistant message
     // of the agent had the rate_limit error. With an error at the end, the turn stopped at a usage limit. A later
-    // event that does not reject clears the rejected event, and a later message of the agent with no error
-    // clears the rate_limit error. A rejected event on overage does not stop the query, and the rate_limit
-    // error of a subagent message does not stop the agent, so neither is a hit.
+    // event that does not reject clears the rejected event. A later message of the agent with no error clears
+    // both: the API accepted a request after the event. A rejected event on overage does not stop the query,
+    // so it is not a hit, but it is a hit when the overage is also rejected. The rate_limit error of a
+    // subagent message does not stop the agent, so it is not a hit.
     let rejected: SDKRateLimitInfo | null = null;
     let rateLimited = false;
     try {
@@ -1212,9 +1213,13 @@ export function createRunner({
           await onInit?.();
         } else if (message.type === "rate_limit_event") {
           const info = message.rate_limit_info;
-          rejected = info.status === "rejected" && info.isUsingOverage !== true ? info : null;
+          const hit = info.isUsingOverage !== true || info.overageStatus === "rejected";
+          rejected = info.status === "rejected" && hit ? info : null;
         } else if (message.type === "assistant") {
-          if (message.parent_tool_use_id === null) rateLimited = message.error === "rate_limit";
+          if (message.parent_tool_use_id === null) {
+            rateLimited = message.error === "rate_limit";
+            if (!message.error) rejected = null;
+          }
           addSubagents(subagents, message, (text) => masked(text, env));
           const text = masked(assistantText(message), env);
           const subagent = subagentOf(subagents, message);

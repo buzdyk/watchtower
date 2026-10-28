@@ -169,6 +169,22 @@ describe("a usage limit", () => {
     expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), { resumeAt: iso(T0 + 15 * 60_000) });
   });
 
+  it("keeps a rejected event on overage when the overage is also rejected", async () => {
+    const resetsAt = T0 + 2 * 60 * 60_000;
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      yield rejected({ isUsingOverage: true, overageStatus: "rejected", resetsAt: resetsAt / 1000, rateLimitType: "five_hour" });
+      yield failed();
+    });
+    expect(await runner.startRun(claimed, start)).toBe("interrupted");
+    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), { resumeAt: iso(resetsAt) });
+    await runner.claim();
+    expect(fake.runner.report).toHaveBeenLastCalledWith({
+      claimStop: null,
+      usageLimit: { since: iso(T0), resetsAt: iso(resetsAt), limit: "five_hour" },
+    });
+  });
+
   it("keeps a resetsAt that is 1 minute ahead", async () => {
     const { fake, runner } = setup(async function* () {
       yield init("sdk-1");
@@ -211,7 +227,8 @@ describe("a usage limit", () => {
       "an assistant message with the rate_limit error, then a reply of the agent",
       () => [limitError(), assistant([{ type: "text", text: "Done with the step." }])],
     ],
-  ])("fails the run as today on a later error after %s", async (_case, messages) => {
+    ["a rejected event, then a reply of the agent", () => [rejected(), assistant([{ type: "text", text: "Done with the step." }])]],
+  ])("fails the run on a later error after %s", async (_case, messages) => {
     const { fake, runner } = setup(endsWithError(...messages()));
     expect(await runner.startRun(claimed, start)).toBe("failed");
     expect(fake.runs.interrupt).not.toHaveBeenCalled();
@@ -221,7 +238,7 @@ describe("a usage limit", () => {
     expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
   });
 
-  it("fails the run as today on any other error", async () => {
+  it("fails the run on any other error", async () => {
     const { fake, runner } = setup(async function* () {
       yield init("sdk-1");
       yield { ...assistant([{ type: "text", text: "API Error: overloaded" }]), error: "overloaded" } as SDKMessage;
@@ -579,7 +596,7 @@ describe("a usage limit", () => {
     });
   });
 
-  it("claims and resumes as today when no usage-limit wakeup is pending", async () => {
+  it("claims and resumes when no usage-limit wakeup is pending", async () => {
     const { fake, runner, calls, store } = setup(async function* () {
       yield init("sdk-1");
       yield result();
