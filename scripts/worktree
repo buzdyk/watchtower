@@ -14,11 +14,13 @@
 #
 # The install lock: the worktrees of /workspace and of the runner clone repos/watchtower share
 # one pnpm store. Two installs at the same time can fail in the store. So the script holds a
-# flock on <dir of `pnpm store path`>/worktree-install.lock around pnpm install. When pnpm store
-# path fails or does not give an absolute path, or the script cannot write the lock file there,
-# the lock is in the common git dir. When another install holds the lock, the script logs one
-# line and waits, with no time limit. The script releases the lock after the install, also when
-# the install fails.
+# flock on <dir of `pnpm store path`>/worktree-install.lock around pnpm install. When another
+# install holds the lock, the script logs one line and waits, with no time limit. The script
+# releases the lock after the install, also when the install fails.
+#
+# The fallback lock is in the common git dir. The script uses it when pnpm store path fails or
+# gives no absolute path. It also uses it when it cannot read the dir of the store or write the
+# lock file there. When it cannot write the fallback lock either, it fails.
 #
 # The branch:
 #   - a local branch $BRANCH: the worktree uses it. When origin/$BRANCH is ahead of it, the
