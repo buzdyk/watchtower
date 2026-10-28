@@ -267,6 +267,9 @@ check "a pid of the scan that add finds again keeps its first start time, and ge
 printf 'touch "%s"\n' "$tmp/hook-ran" > "$tmp/hook"
 STOP_HOOK="$tmp/hook" m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
 check "the stop does not source a STOP_HOOK of the environment" '[ ! -e "$tmp/hook-ran" ]'
+mkdir -p "$tmp/spaced hook"; printf 'touch "%s"\n' "$tmp/hook-ran" > "$tmp/spaced hook/hook"
+m STOP_HOOK="$tmp/spaced hook/hook" -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+check "the stop sources a STOP_HOOK whose path has a space" '[ -e "$tmp/hook-ran" ]'
 m runner >/dev/null
 
 STUB=ignore-term m runner >/dev/null

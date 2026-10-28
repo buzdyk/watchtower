@@ -324,7 +324,7 @@ for p in $$found; do \
 		others="$$others $$p"; add "$$p"; \
 	else sids="$$sids $$sid"; rec "$$sid"; fi; \
 done; \
-$(if $(filter command line,$(origin STOP_HOOK)),. $(STOP_HOOK);) \
+$(if $(filter command line,$(origin STOP_HOOK)),. "$(STOP_HOOK)";) \
 if [ -n "$$sids$$procs" ]; then \
 	running=$$(curl -fsS --max-time 5 $${WATCHTOWER_TOKEN:+-H "Authorization: Bearer $$WATCHTOWER_TOKEN"} \
 		"$$WATCHTOWER_API_URL/runs?status=running" 2>/dev/null \
