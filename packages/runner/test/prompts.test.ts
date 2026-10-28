@@ -117,10 +117,10 @@ describe("ENOSPC in the prompts", () => {
 
   it("gives the subagent form only to a handoff run", () => {
     const subagent =
-      /^Tell each subagent that builds, tests or starts the stack: on ENOSPC, stop with `QUESTIONS — PR #42 <step>` and put the output of `df -h \/var\/lib\/docker \/` in the report\. Do not copy files from other runs, worktrees or \/tmp\.$/m;
+      /^Tell each subagent that builds, installs, tests or starts the stack: on ENOSPC, stop with `QUESTIONS — PR #42 <step>` and put the output of `df -h \/var\/lib\/docker \/` in its report\. Do not copy files from other runs, worktrees or \/tmp\.$/m;
     expect(runs.handoff).toMatch(subagent);
     for (const [kind, append] of Object.entries(runs)) {
-      if (kind !== "handoff") expect(append).not.toContain("Tell each subagent that builds, tests or starts the stack");
+      if (kind !== "handoff") expect(append).not.toContain("Tell each subagent that builds, installs, tests or starts the stack");
     }
   });
 });
