@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiTimeoutError, type Client } from "@watchtower/contract";
+import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import { createRunner, serveUntilStop } from "../src/runner.ts";
 import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, result, run, settled, type Script } from "./fakes.ts";
 
@@ -18,7 +19,12 @@ const untilAborted: Script = async function* ({ options }) {
 };
 
 // One runner process on the shared fake API.
-function runnerOn(client: Client, lease: { runner: string; pid: number }, script: Script = done) {
+function runnerOn(
+  client: Client,
+  lease: { runner: string; pid: number },
+  script: Script = done,
+  { pollMs = 5, changes }: { pollMs?: number; changes?: ChangeStream } = {},
+) {
   const logs: string[] = [];
   const linear = fakeLinear();
   const runner = createRunner({
@@ -27,11 +33,24 @@ function runnerOn(client: Client, lease: { runner: string; pid: number }, script
     linear,
     github: fakeGitHub(),
     worktrees: fakeWorktrees(),
-    pollMs: 5,
+    pollMs,
+    changes,
     lease,
     log: (line) => logs.push(line),
   });
   return { runner, logs, linear };
+}
+
+// A stream of GET /events that the test drives. It ends only when its signal aborts.
+function fakeChanges() {
+  let send: (event: StreamEvent) => void = () => {};
+  let signal: AbortSignal | undefined;
+  const changes: ChangeStream = (onEvent, s) => {
+    send = onEvent;
+    signal = s;
+    return new Promise((resolve) => s.addEventListener("abort", () => resolve(), { once: true }));
+  };
+  return { changes, send: (event: StreamEvent) => send(event), signal: () => signal };
 }
 
 // The calls of the work of a tick: the poll, the claim, the sync, the report of the claim and the merge check.
@@ -46,6 +65,10 @@ const leaseCalls = (fake: ReturnType<typeof fakeClient>["fake"], who: { runner: 
   fake.runner.lease.mock.calls.filter(([input]) => input.runner === who.runner).length;
 
 describe("the runner lease", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("takes the lease before the work of each tick", async () => {
     const { fake, client, lease } = fakeClient();
     const a = runnerOn(client, A);
@@ -180,6 +203,102 @@ describe("the runner lease", () => {
     expect(leaseCalls(fake, B)).toBe(1);
     stopB.abort();
     await servingB;
+    await b.runner.stop();
+  });
+
+  it("renews the lease each 10 s, so one take that times out does not let it expire, and works only each pollMs", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { fake, client, lease } = fakeClient();
+    const a = runnerOn(client, A, done, { pollMs: 30_000 });
+    const b = runnerOn(client, B, done, { pollMs: 30_000 });
+    const stop = new AbortController();
+    const servingA = a.runner.serve(stop.signal);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lease.holder?.runner).toBe(A.runner);
+    const servingB = b.runner.serve(stop.signal);
+    await vi.advanceTimersByTimeAsync(500);
+
+    // The next take of A times out after 10 s.
+    fake.runner.lease.mockImplementationOnce(
+      () => new Promise((_, reject) => setTimeout(() => reject(new ApiTimeoutError(10_000)), 10_000)),
+    );
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(lease.holder?.runner).toBe(A.runner);
+    expect(b.logs.filter((l) => l.includes("pid 202) holds"))).toEqual([]);
+    expect(leaseCalls(fake, A)).toBeGreaterThanOrEqual(8);
+    // Work at 0 s, 30 s, 60 s and 90 s: not on each renew.
+    expect(fake.runs.claim.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(fake.wakeups.pending.mock.calls.length).toBeLessThanOrEqual(4);
+
+    stop.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await servingA).toBe("stopped");
+    expect(await servingB).toBe("stopped");
+    await a.runner.stop();
+    await b.runner.stop();
+  });
+
+  it("does not claim after a poll that took longer than the lease", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { fake, client, lease } = fakeClient();
+    const a = runnerOn(client, A, done, { pollMs: 30_000 });
+    fake.wakeups.pending.mockImplementationOnce(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(() => {
+            // The lease of A expired during the poll, and B took it.
+            lease.holder = { ...B, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+            resolve([]);
+          }, 61_000),
+        ),
+    );
+    const stop = new AbortController();
+    const serving = a.runner.serve(stop.signal);
+    await vi.advanceTimersByTimeAsync(75_000);
+    expect(await serving).toBe("lost");
+    expect(fake.runs.claim).not.toHaveBeenCalled();
+    await a.runner.stop();
+  });
+
+  it("ends the change stream, not the stop signal, when another runner took the lease", async () => {
+    const { fake, client, lease } = fakeClient();
+    fake.runs.claim.mockResolvedValueOnce(run());
+    const stream = fakeChanges();
+    const a = runnerOn(client, A, untilAborted, { changes: stream.changes });
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" }));
+    expect(stream.signal()?.aborted).toBe(false);
+
+    lease.holder = { ...B, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    const timeout = new Promise((resolve) => setTimeout(() => resolve("timeout"), 2_000));
+    expect(await Promise.race([exit, timeout])).toBe(1);
+    expect(stream.signal()?.aborted).toBe(true);
+    expect(stop.signal.aborted).toBe(false);
+    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", "The runner stopped before the turn ended.");
+  });
+
+  it("takes the lease at once on a change of the runner report while it waits for the lease", async () => {
+    const { fake, client, lease } = fakeClient();
+    const stream = fakeChanges();
+    const a = runnerOn(client, A, done, { pollMs: 30_000 });
+    const b = runnerOn(client, B, done, { pollMs: 30_000, changes: stream.changes });
+    const stopA = new AbortController();
+    const exitA = serveUntilStop(a.runner, stopA.signal);
+    await vi.waitFor(() => expect(lease.holder?.runner).toBe(A.runner));
+    const stopB = new AbortController();
+    const servingB = b.runner.serve(stopB.signal);
+    await vi.waitFor(() => expect(leaseCalls(fake, B)).toBe(1));
+    await settled();
+
+    stopA.abort();
+    expect(await exitA).toBe(0);
+    expect(lease.holder).toBeNull();
+    // The DELETE of the lease changes the runner report.
+    stream.send({ kind: "change", topic: "runner_report" });
+    await vi.waitFor(() => expect(lease.holder?.runner).toBe(B.runner), { timeout: 2_000 });
+    stopB.abort();
+    expect(await servingB).toBe("stopped");
     await b.runner.stop();
   });
 });
