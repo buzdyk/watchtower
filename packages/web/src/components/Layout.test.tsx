@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { extraction, question, sighting } from "../test/fixtures.ts";
+import { extraction, question, run, sighting } from "../test/fixtures.ts";
 import { fakeClient, renderApp, reload } from "../test/render.tsx";
 
 afterEach(() => {
@@ -155,6 +155,46 @@ describe("layout", () => {
     expect(await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ })).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Dismiss" }));
     expect(await within(side).findByRole("link", { name: "Routing" })).toBeInTheDocument();
+  });
+
+  it("takes an answered question out of the Questions page and the Questions count at once", async () => {
+    const user = userEvent.setup();
+    // Only the first load gives the question. A page with a load of its own gets a list that is not the list of the count.
+    let loads = 0;
+    renderApp(
+      fakeClient({
+        runs: async () => [run()],
+        open: async () => (++loads === 1 ? [question()] : []),
+        answer: async () => question({ status: "answered" }),
+      }),
+      "/inbox/questions",
+    );
+    const side = screen.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("link", { name: /^Questions\s*1\s*open$/ })).toBeInTheDocument();
+    const card = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    await user.click(within(card).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(card).getByRole("button", { name: "Confirm answer" }));
+    expect(await screen.findByText("No open questions.")).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: "Questions" })).toBeInTheDocument();
+  });
+
+  it("shows the error on the Questions page and marks Questions when the open questions could not load", async () => {
+    // Only the first load fails. A page with a load of its own gets a result that is not the result of the count.
+    let loads = 0;
+    renderApp(
+      fakeClient({
+        runs: async () => [run()],
+        open: async () => {
+          if (++loads === 1) throw new Error("down");
+          return [question()];
+        },
+      }),
+      "/inbox/questions",
+    );
+    const side = screen.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("link", { name: /^Questions\s*could not load$/ })).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: down");
+    expect(screen.queryByRole("article")).toBeNull();
   });
 });
 

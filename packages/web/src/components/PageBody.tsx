@@ -3,7 +3,8 @@ import type { Live } from "../useLive.ts";
 
 type Props<T> = {
   title: string;
-  state: Live<T[]>;
+  // The page shows the state. It does not change it.
+  state: Omit<Live<T[]>, "update">;
   empty: string;
   // Shown under the title in every state, for example a form.
   intro?: ReactNode;
