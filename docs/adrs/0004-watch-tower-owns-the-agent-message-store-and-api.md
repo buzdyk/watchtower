@@ -26,8 +26,9 @@ resume an agent run.
   Agents do not call the API through raw HTTP. The runner, not the model, supplies the run ID.
 - PR review findings and answers will live in Watch Tower. A round will reach GitHub only when it
   is posted as one review.
-- An answer to a question and a complete set of answers to a review round resume the waiting run
-  through one resume signal.
+- The answers to the questions of a waiting run resume it through one resume signal, when each of
+  its questions has an answer. The run gets all the answers in one message. A complete set of
+  answers to a review round resumes the waiting run through the same resume signal.
 - A chat message from the user resumes the latest run of the watch through the same resume
   signal. A done or failed run that has an Agent SDK session ID runs again: the same run, not a new
   one. A run that waits for an answer keeps its open question and waits again after the reply.
