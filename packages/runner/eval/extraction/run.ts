@@ -9,9 +9,9 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { createClient, extractionDialog, type Client, type Extraction, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, createClient, extractionDialog, type Client, type Extraction, type WatchWithRuns } from "@watchtower/contract";
 import { createJev, EXTRACTION_HINT_QUESTION, JevError } from "../../src/jev.ts";
 import { type Case, caseInput, judge, labelOf, readCases, type Result } from "./cases.ts";
 
@@ -24,14 +24,18 @@ const STORED = join(OUT, "stored.jsonl");
 const jsonl = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
 
 // The paths that the branch of the worktree changed up to at: the commits before at, since the merge base with
-// base. A later commit, such as the fix of the extraction, is not in the case.
-async function branchFilesAt(worktree: string | null, at: string, base: string): Promise<string[]> {
+// base as base was at at. A later commit, such as the fix of the extraction, is not in the case. The base of now
+// is not correct: after the merge of the branch, the merge base is the head of the branch, and the diff is empty.
+export async function branchFilesAt(worktree: string | null, at: string, base: string): Promise<string[]> {
   if (!worktree || !existsSync(worktree)) return [];
   const git = async (args: string[]) => (await exec("git", args, { cwd: worktree })).stdout.trim();
   try {
     const head = await git(["rev-list", "-1", `--before=${at}`, "HEAD"]);
     if (!head) return [];
-    const mergeBase = await git(["merge-base", head, base]);
+    // --first-parent: the commits of a merged branch are not commits of the base.
+    const baseAt = await git(["rev-list", "-1", "--first-parent", `--before=${at}`, base]);
+    if (!baseAt) return [];
+    const mergeBase = await git(["merge-base", head, baseAt]);
     const out = await git(["diff", "--name-only", mergeBase, head]);
     return out ? out.split("\n") : [];
   } catch {
@@ -55,8 +59,18 @@ async function exportStored(client: Client, base: string): Promise<Case[]> {
   return cases;
 }
 
+// The issue of the watch, or null when the watch has no issue or the api does not know the issue. An other
+// error stops the export.
+export async function parentIssue(client: Pick<Client, "issues">, key: string | null) {
+  if (!key) return null;
+  return client.issues.get(key).catch((err: unknown) => {
+    if (err instanceof ApiRequestError && err.status === 404) return null;
+    throw err;
+  });
+}
+
 async function text(client: Client, e: Extraction, w: WatchWithRuns, base: string) {
-  const issue = w.issue ? await client.issues.get(w.issue).catch(() => null) : null;
+  const issue = await parentIssue(client, w.issue);
   const messages = await client.watches.messages(w.id);
   const dialog = extractionDialog(
     messages.filter((m) => m.subagent === null && m.createdAt < e.createdAt).map(({ author, text }) => ({ author, text })),
@@ -103,6 +117,8 @@ async function main(command: string | undefined) {
     mkdirSync(OUT, { recursive: true });
     writeFileSync(STORED, jsonl(cases));
     console.log(`${cases.length} stored cases in ${STORED}`);
+    // A case with no files has no worktree, or the worktree is gone, or the diff of the branch is empty.
+    console.log(`${cases.filter((c) => c.files.length === 0).length} stored cases with no worktree or no files`);
     return;
   }
   if (command === "run") {
@@ -124,7 +140,10 @@ async function main(command: string | undefined) {
   throw new Error("Usage: run.ts export | run");
 }
 
-main(process.argv[2]).catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
-  process.exit(2);
-});
+// The test imports this file: main runs only when tsx runs the file.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main(process.argv[2]).catch((err) => {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(2);
+  });
+}

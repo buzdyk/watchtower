@@ -1,6 +1,15 @@
+import { execFile } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
+import { ApiRequestError, type Client } from "@watchtower/contract";
 import { judge, labelOf, readCases } from "../eval/extraction/cases.ts";
+import { branchFilesAt, parentIssue } from "../eval/extraction/run.ts";
+
+const exec = promisify(execFile);
 
 const p = (over: Partial<Record<"file" | "drop" | "fix" | "scope" | "dev", number>>) => ({
   file: 0,
@@ -49,5 +58,50 @@ describe("the decision rule of WT-22", () => {
 
   it("passes a set with no unsafe answer", () => {
     expect(judge([{ id: "a", label: "scope", probabilities: p({ file: 0.95, scope: 0.05 }) }]).pass).toBe(true);
+  });
+});
+
+describe("the files of a stored case", () => {
+  // A repo with a commit on main, a branch commit that changes a.ts, and a merge of the branch into main later.
+  async function merged() {
+    const dir = mkdtempSync(join(tmpdir(), "eval-extraction-"));
+    const git = (args: string[], date: string) =>
+      exec("git", args, {
+        cwd: dir,
+        env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+      });
+    await git(["init", "-q", "-b", "main"], "2026-10-01T10:00:00Z");
+    writeFileSync(join(dir, "base.ts"), "base\n");
+    await git(["add", "."], "2026-10-01T10:00:00Z");
+    await git(["commit", "-q", "-m", "base"], "2026-10-01T10:00:00Z");
+    await git(["checkout", "-q", "-b", "branch"], "2026-10-02T10:00:00Z");
+    writeFileSync(join(dir, "a.ts"), "a\n");
+    await git(["add", "."], "2026-10-02T10:00:00Z");
+    await git(["commit", "-q", "-m", "a"], "2026-10-02T10:00:00Z");
+    await git(["checkout", "-q", "main"], "2026-10-04T10:00:00Z");
+    await git(["merge", "-q", "--no-ff", "-m", "merge", "branch"], "2026-10-04T10:00:00Z");
+    await git(["checkout", "-q", "branch"], "2026-10-04T10:00:00Z");
+    return dir;
+  }
+
+  it("are the files of the branch at the extraction, also after the merge of the branch into the base", async () => {
+    const dir = await merged();
+    try {
+      expect(await branchFilesAt(dir, "2026-10-03T10:00:00Z", "main")).toEqual(["a.ts"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the parent issue of a stored case", () => {
+  const client = (err: Error) => ({ issues: { get: () => Promise.reject(err) } }) as unknown as Pick<Client, "issues">;
+
+  it("is null when the api does not know the issue", async () => {
+    expect(await parentIssue(client(new ApiRequestError(404, { error: "not found" })), "WT-1")).toBeNull();
+  });
+
+  it("stops the export on an other error", async () => {
+    await expect(parentIssue(client(new ApiRequestError(500, { error: "boom" })), "WT-1")).rejects.toThrow("boom");
   });
 });
