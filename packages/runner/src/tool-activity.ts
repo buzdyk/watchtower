@@ -82,6 +82,9 @@ function heredocOrNewline(text: string): number {
     } else if (depth > 0) {
       if (c === open) depth++;
       else if (c === close) depth--;
+    } else if (text.startsWith("$$", i)) {
+      // $$ is the process ID: a ' after it opens a single quote, not a $'…'.
+      i += 1;
     } else if (text.startsWith("$'", i)) {
       quote = "$'";
       i += 1;

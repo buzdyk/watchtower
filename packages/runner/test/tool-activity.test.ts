@@ -71,6 +71,11 @@ describe("toolSummary", () => {
     expect(toolSummary("Bash", { command: "echo $'a\\'b' <<EOF\nKEY=v" }, mask)).toBe("echo $'a\\'b'");
   });
 
+  it("reads a quote after $$ as a single quote, not as $'…'", () => {
+    // $$ is the process ID. In the single quote, the backslash does not escape, so the << is in the next quote.
+    expect(toolSummary("Bash", { command: "echo $$'\\'' <<x' && rm -rf y" }, mask)).toBe("echo $$'\\'' <<x' && rm -rf y");
+  });
+
   it("does not cut at a << in ${…}", () => {
     expect(toolSummary("Bash", { command: "echo ${a/<<b/c} && rm -rf x" }, mask)).toBe("echo ${a/<<b/c} && rm -rf x");
     expect(toolSummary("Bash", { command: "echo ${a:-${b}} <<EOF\nKEY=v" }, mask)).toBe("echo ${a:-${b}}");
