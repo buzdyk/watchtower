@@ -67,6 +67,22 @@ case "$1 $2" in
   "container prune"|"volume prune"|"builder prune")
     [ -e "$dir/networks" ] || unreachable
     grep -qx "$1" "$dir/prune-fails" 2>/dev/null && { echo "error: $1 prune failed" >&2; exit 1; }
+    # As the real docker: container prune --filter until=<d> removes each container that is not
+    # running and whose Created is more than <d> ago. Without the filter, it removes all of them.
+    if [ "$1" = container ]; then
+      until=$(printf '%s\n' "$@" | sed -n 's/^until=//p')
+      case $until in
+        *h) s=$(( ${until%h} * 3600 )) ;; *m) s=$(( ${until%m} * 60 )) ;; *s) s=${until%s} ;; *) s=${until:-0} ;;
+      esac
+      cutoff=$(( $(date +%s) - s ))
+      for f in "$dir"/containers/*; do
+        [ -e "$f" ] || continue
+        read -r status created _ < "$f"
+        [ "$status" = running ] && continue
+        t=$(date -d "$created" +%s 2>/dev/null) || continue
+        [ "$t" -lt "$cutoff" ] && rm "$f"
+      done
+    fi
     # As the real docker: builder prune prints "Total:", the other prunes "Total reclaimed space:".
     if [ "$1" = builder ]; then printf 'Total:\t1.5GB (%s)\n' "$1"; else echo "Total reclaimed space: 1.5GB ($1)"; fi ;;
   compose*) [ -e "$dir/networks" ] || unreachable ;;
