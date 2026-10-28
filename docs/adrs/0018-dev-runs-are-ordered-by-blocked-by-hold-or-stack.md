@@ -12,8 +12,8 @@ has a "blocked by" relation that declares the order of two issues.
 ## Decision
 
 The "blocked by" relations of the issue of a dev run (kind `implementation`) set the order of
-the run. A blocker is open when its status is not Done or Canceled. The branch of a blocker is
-the `branch` of its last dev run, when `origin` has that branch.
+the run. A blocker is open when Linear has not completed or canceled it. The branch of a blocker
+is the `branch` of its last dev run, when `origin` has that branch.
 
 - No open blocker with a branch: the worktree starts off `origin/main`, as before.
 - One open blocker with a branch: the run is stacked. Its worktree starts off the branch of the
@@ -33,9 +33,9 @@ The base is kept on the run (`Run.base`). The runner writes it before `make work
 branch. A resume, and a later dev run of the issue, use the base of the newest dev run of the
 issue. `make worktree` does not move an existing branch to a new base.
 
-The base falls back to `main` when `origin` does not have the branch of the blocker. The repo
-deletes the branch of a merged PR, and a fetch does not prune. The check is at `open_pr`, at the
-claim of a later dev run of the issue, and for the branch files that Jev gets.
+The base falls back to `main` when `origin` does not have the branch of the blocker. The check
+reads `origin` with `git ls-remote`, not the fetched refs. It is at `open_pr`, at the claim of a
+later dev run of the issue, and for the branch files that Jev gets.
 
 Rejected:
 
@@ -50,6 +50,9 @@ Rejected:
 - A held run waits until all but one of its blockers with a branch close. The web app shows
   "Waiting for" and the blockers.
 - A run that is held from Linear at the claim can wait one sync more before the check frees it.
+- A sync can read the blockers before a claim holds the run, and end after the hold. Then the next
+  check frees the run once, and the next claim holds it again from Linear. This is accepted: it
+  corrects itself after one cycle.
 
 ## Related
 
