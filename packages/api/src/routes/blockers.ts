@@ -8,6 +8,9 @@ export const byKey = (key: SQLWrapper) => [
   sql`cast(substr(${key}, strpos(${key}, '-') + 1) as numeric)`,
 ];
 
+// A timestamptz as the ISO text of toISOString(). jsonb takes a timestamptz in another form.
+const isoText = (at: SQLWrapper) => sql`to_char(${at} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+
 // The blockers of the issue, sorted by key, as one JSON array. The title is null for a blocker that the store
 // has no row for, for example a blocker of a team that Watch Tower does not store. The title comes from a
 // subquery with its own alias: in a select from one table, drizzle does not qualify the columns, so a join of
@@ -18,7 +21,7 @@ export const blockersOf = (key: SQLWrapper) =>
       'key', b.blocker,
       'title', (select t.title from ${issues} t where t.key = b.blocker),
       'status', b.status,
-      'closedAt', b.closed_at
+      'closedAt', ${isoText(sql`b.closed_at`)}
     ) order by ${sql.join(byKey(sql`b.blocker`), sql`, `)}), '[]'::jsonb)
     from ${issueBlockers} b where b.issue = ${key}
   )`.mapWith((json: unknown) => (typeof json === "string" ? JSON.parse(json) : json) as IssueBlocker[]);

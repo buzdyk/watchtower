@@ -3,6 +3,7 @@ import {
   type AnyPgColumn,
   bigint,
   boolean,
+  customType,
   doublePrecision,
   index,
   integer,
@@ -40,6 +41,39 @@ import type {
   WakeupReason,
 } from "@watchtower/contract";
 
+// A timestamp column. The row types keep the ISO string of toISOString(): Postgres takes the string as a
+// time, and a read gives the string back in that form, not in the text form of Postgres.
+const timestamptz = customType<{ data: string; driverData: string | Date }>({
+  dataType: () => "timestamp with time zone",
+  fromDriver: (v) => isoFromDriver(v),
+});
+
+// The text form of a timestamptz with DateStyle ISO: "2026-10-27 05:43:33.43+00". The offset can have
+// minutes and seconds ("+05:30", "+05:21:10"), and a year before 1 has " BC".
+const pgText = /^(\d{4,})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)(?:\.(\d{1,6}))?([+-])(\d\d)(?::(\d\d))?(?::(\d\d))?( BC)?$/;
+
+// The form of toISOString(): "2026-10-27T05:43:33.430Z".
+const isoText = /^[+-]?\d{4,6}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+
+// The ISO string of toISOString() for a value that the driver reads from a timestamptz column. The parser of
+// Date does not read the text form of Postgres correctly: it reads the year 0050 as 1950, and it refuses an
+// offset with seconds. The milliseconds keep the first three digits of the fraction. openDb sets DateStyle
+// ISO on each connection. A text in a different form is an error, because a different DateStyle can put the
+// day before the month.
+export function isoFromDriver(v: string | Date): string {
+  if (v instanceof Date) return v.toISOString();
+  if (isoText.test(v)) return v;
+  const m = pgText.exec(v);
+  if (!m) throw new Error(`store: a timestamptz in a text form that is not DateStyle ISO: "${v}"`);
+  const [, year, month, day, hour, minute, second, fraction = "", sign, offsetHours, offsetMinutes = "0", offsetSeconds = "0", bc] = m;
+  // Date.UTC reads the years 0 to 99 as 1900 to 1999, but setUTCFullYear does not.
+  const time = new Date(0);
+  time.setUTCFullYear(bc ? 1 - Number(year) : Number(year), Number(month) - 1, Number(day));
+  time.setUTCHours(Number(hour), Number(minute), Number(second), Number(fraction.padEnd(3, "0").slice(0, 3)));
+  const offset = (Number(offsetHours) * 3600 + Number(offsetMinutes) * 60 + Number(offsetSeconds)) * 1000;
+  return new Date(time.getTime() - (sign === "-" ? -offset : offset)).toISOString();
+}
+
 // The order of the rows: the routes order by it and compare it. An upsert keeps the seq of the row. The
 // API leaves it out of its responses: see fields.
 const seq = bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity();
@@ -71,11 +105,11 @@ export const questions = pgTable(
     answerOptionKey: text("answer_option_key"),
     answerText: text("answer_text"),
     answeredBy: text("answered_by"),
-    answeredAt: text("answered_at"),
+    answeredAt: timestamptz("answered_at"),
     adr: text("adr"),
     // The agent tool call that made the row. Null for a question from the web or the API.
     toolCallId: text("tool_call_id"),
-    createdAt: text("created_at").notNull(),
+    createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [
     uniqueIndex("questions_tool_call_idx").on(t.toolCallId),
@@ -96,7 +130,7 @@ export const reviews = pgTable(
     reviewerRunId: text("reviewer_run_id")
       .notNull()
       .references((): AnyPgColumn => runs.id),
-    createdAt: text("created_at").notNull(),
+    createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [index("reviews_repo_pr_idx").on(t.repo, t.pr)],
 );
@@ -118,7 +152,7 @@ export const findings = pgTable(
     scenario: text("scenario").notNull(),
     fix: text("fix").notNull(),
     pinningTest: text("pinning_test"),
-    createdAt: text("created_at").notNull(),
+    createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [unique("findings_review_label_unique").on(t.reviewId, t.label)],
 );
@@ -139,7 +173,7 @@ export const findingAnswers = pgTable(
     authorRunId: text("author_run_id")
       .notNull()
       .references((): AnyPgColumn => runs.id),
-    createdAt: text("created_at").notNull(),
+    createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [index("finding_answers_finding_idx").on(t.findingId)],
 );
@@ -154,8 +188,8 @@ export const wakeups = pgTable(
       .references((): AnyPgColumn => runs.id),
     reason: text("reason").$type<WakeupReason>().notNull(),
     refId: text("ref_id").notNull(),
-    createdAt: text("created_at").notNull(),
-    ackedAt: text("acked_at"),
+    createdAt: timestamptz("created_at").notNull(),
+    ackedAt: timestamptz("acked_at"),
     // False when the runner acked a chat-reply wakeup and did not give the message to the agent. The
     // message then waits for a run again.
     delivered: boolean("delivered").notNull().default(true),
@@ -171,12 +205,12 @@ export const watches = pgTable(
     seq,
     id: text("id").primaryKey(),
     issue: text("issue"),
-    createdAt: text("created_at").notNull(),
+    createdAt: timestamptz("created_at").notNull(),
     // Set when the user marks the watch done.
-    doneAt: text("done_at"),
+    doneAt: timestamptz("done_at"),
     // The pull request of the watch, and when the watch got it.
     prUrl: text("pr_url"),
-    prOpenedAt: text("pr_opened_at"),
+    prOpenedAt: timestamptz("pr_opened_at"),
   },
   (t) => [index("watches_issue_idx").on(t.issue)],
 );
@@ -205,10 +239,10 @@ export const runs = pgTable(
     summary: text("summary"),
     sdkSessionId: text("sdk_session_id"),
     // Null until the runner starts the agent.
-    lastHeartbeatAt: text("last_heartbeat_at"),
-    createdAt: text("created_at").notNull(),
-    updatedAt: text("updated_at").notNull(),
-    claimedAt: text("claimed_at"),
+    lastHeartbeatAt: timestamptz("last_heartbeat_at"),
+    createdAt: timestamptz("created_at").notNull(),
+    updatedAt: timestamptz("updated_at").notNull(),
+    claimedAt: timestamptz("claimed_at"),
   },
   (t) => [
     index("runs_status_idx").on(t.status),
@@ -232,7 +266,7 @@ export const runStacks = pgTable("run_stacks", {
   services: jsonb("services").$type<RunStackService[]>(),
   worktreeRunnerPid: integer("worktree_runner_pid"),
   error: text("error"),
-  reportedAt: text("reported_at").notNull(),
+  reportedAt: timestamptz("reported_at").notNull(),
 });
 
 // The chat of a watch: the messages of the user and the text of the agent in each run of the watch.
@@ -252,7 +286,7 @@ export const messages = pgTable(
     // message and for the main agent.
     subagentId: text("subagent_id"),
     subagentLabel: text("subagent_label"),
-    createdAt: text("created_at").notNull(),
+    createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [index("messages_watch_idx").on(t.watchId)],
 );
@@ -278,8 +312,8 @@ export const activity = pgTable(
     // The subagent of the activity. Null for the main agent.
     agentId: text("agent_id"),
     agentType: text("agent_type"),
-    at: text("at").notNull(),
-    createdAt: text("created_at").notNull(),
+    at: timestamptz("at").notNull(),
+    createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [index("activity_run_idx").on(t.runId), index("activity_created_idx").on(t.createdAt)],
 );
@@ -296,9 +330,9 @@ export const issues = pgTable(
     labels: jsonb("labels").$type<string[]>().notNull(),
     description: text("description").notNull(),
     prs: jsonb("prs").$type<IssuePr[]>().notNull(),
-    closedAt: text("closed_at"),
-    updatedAt: text("updated_at").notNull(),
-    syncedAt: text("synced_at").notNull(),
+    closedAt: timestamptz("closed_at"),
+    updatedAt: timestamptz("updated_at").notNull(),
+    syncedAt: timestamptz("synced_at").notNull(),
     // True: the issue came after the first sync, so it can become a sighting.
     sightable: boolean("sightable").notNull().default(false),
   },
@@ -313,7 +347,7 @@ export const issueBlockers = pgTable(
     issue: text("issue").notNull(),
     blocker: text("blocker").notNull(),
     status: text("status").notNull(),
-    closedAt: text("closed_at"),
+    closedAt: timestamptz("closed_at"),
   },
   (t) => [primaryKey({ columns: [t.issue, t.blocker] })],
 );
@@ -343,7 +377,7 @@ export const extractions = pgTable(
     startedWatchId: text("started_watch_id").references(() => watches.id),
     // The agent tool call that made the row.
     toolCallId: text("tool_call_id"),
-    createdAt: text("created_at").notNull(),
+    createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [index("extractions_watch_idx").on(t.watchId), uniqueIndex("extractions_tool_call_idx").on(t.toolCallId)],
 );
@@ -364,7 +398,7 @@ export const suggestions = pgTable(
     items: jsonb("items").$type<SuggestionItem[]>().notNull(),
     // The agent tool call that made the row.
     toolCallId: text("tool_call_id"),
-    createdAt: text("created_at").notNull(),
+    createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [index("suggestions_watch_idx").on(t.watchId), uniqueIndex("suggestions_tool_call_idx").on(t.toolCallId)],
 );
@@ -372,13 +406,13 @@ export const suggestions = pgTable(
 // One row: when the API stored the first issues. Issues that come after it can become sightings.
 export const issueSync = pgTable("issue_sync", {
   id: integer("id").primaryKey(),
-  firstSyncAt: text("first_sync_at").notNull(),
+  firstSyncAt: timestamptz("first_sync_at").notNull(),
 });
 
 // One row: when the last issue sync ended with no error. No row before the first such sync.
 export const issueSyncStatus = pgTable("issue_sync_status", {
   id: integer("id").primaryKey(),
-  lastSyncAt: text("last_sync_at").notNull(),
+  lastSyncAt: timestamptz("last_sync_at").notNull(),
 });
 
 // One row: the last report of the update of the primary checkout of the runner. No row before the first report.
@@ -389,7 +423,7 @@ export const checkoutReport = pgTable("checkout_report", {
   commit: text("commit"),
   behind: integer("behind"),
   reason: text("reason"),
-  reportedAt: text("reported_at").notNull(),
+  reportedAt: timestamptz("reported_at").notNull(),
 });
 
 // The last check of the disks of the runner, in one row, as the checkout report.
@@ -398,7 +432,7 @@ export const diskReport = pgTable("disk_report", {
   minFree: bigint("min_free", { mode: "number" }).notNull(),
   disks: jsonb("disks").$type<DiskSpace[]>().notNull(),
   held: boolean("held").notNull(),
-  reportedAt: text("reported_at").notNull(),
+  reportedAt: timestamptz("reported_at").notNull(),
 });
 
 // One row: the last report of the state of the claim of the runner. No row before the first report. The
@@ -406,9 +440,9 @@ export const diskReport = pgTable("disk_report", {
 export const runnerReport = pgTable("runner_report", {
   id: integer("id").primaryKey(),
   claimStopReason: text("claim_stop_reason"),
-  claimStopSince: text("claim_stop_since"),
-  claimRetryAt: text("claim_retry_at"),
-  reportedAt: text("reported_at").notNull(),
+  claimStopSince: timestamptz("claim_stop_since"),
+  claimRetryAt: timestamptz("claim_retry_at"),
+  reportedAt: timestamptz("reported_at").notNull(),
 });
 
 // One sighting for each issue at most. A decided sighting stays, so the issue does not come back.
@@ -421,8 +455,8 @@ export const sightings = pgTable(
     status: text("status").$type<SightingStatus>().notNull(),
     message: text("message"),
     watchId: text("watch_id").references(() => watches.id),
-    createdAt: text("created_at").notNull(),
-    decidedAt: text("decided_at"),
+    createdAt: timestamptz("created_at").notNull(),
+    decidedAt: timestamptz("decided_at"),
   },
   (t) => [uniqueIndex("sightings_issue_unique").on(t.issue), index("sightings_status_idx").on(t.status)],
 );
@@ -436,11 +470,11 @@ export const sightingHints = pgTable(
     sightingId: text("sighting_id")
       .notNull()
       .references(() => sightings.id, { onDelete: "cascade" }),
-    forUpdatedAt: text("for_updated_at").notNull(),
+    forUpdatedAt: timestamptz("for_updated_at").notNull(),
     model: text("model").notNull(),
     pDev: doublePrecision("p_dev").notNull(),
     answer: text("answer").$type<HintAnswer>().notNull(),
-    createdAt: text("created_at").notNull(),
+    createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [uniqueIndex("sighting_hints_sighting_updated_at_unique").on(t.sightingId, t.forUpdatedAt)],
 );
@@ -454,8 +488,8 @@ export const drafts = pgTable("drafts", {
     .references((): AnyPgColumn => runs.id),
   // The root first, then its children.
   members: jsonb("members").$type<EpicMember[]>().notNull(),
-  completedAt: text("completed_at"),
-  updatedAt: text("updated_at").notNull(),
+  completedAt: timestamptz("completed_at"),
+  updatedAt: timestamptz("updated_at").notNull(),
   // Why the last publish stopped. A new publish and the open of a new run clear it. The changes of a check
   // stay until a turn of the run reads them.
   publishFailure: jsonb("publish_failure").$type<PublishFailure>(),
@@ -476,11 +510,11 @@ export const draftDocs = pgTable(
     blockedBy: jsonb("blocked_by").$type<string[]>().notNull(),
     problems: jsonb("problems").$type<string[]>().notNull(),
     linearKey: text("linear_key"),
-    writtenAt: text("written_at"),
-    relatedAt: text("related_at"),
-    publishedAt: text("published_at"),
+    writtenAt: timestamptz("written_at"),
+    relatedAt: timestamptz("related_at"),
+    publishedAt: timestamptz("published_at"),
     previous: text("previous"),
-    linearUpdatedAt: text("linear_updated_at"),
+    linearUpdatedAt: timestamptz("linear_updated_at"),
     // The turn of the last save. The first save of a new turn sets previous.
     turn: text("turn").notNull(),
   },
