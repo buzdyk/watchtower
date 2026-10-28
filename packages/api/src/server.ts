@@ -4,6 +4,7 @@ import { createApp } from "./app.ts";
 import { ChangeFeed, pgListen } from "./changes.ts";
 import { openDb, storeLabel } from "./db/index.ts";
 import { parseRetentionDays } from "./routes/activity.ts";
+import { closeServer } from "./shutdown.ts";
 
 const token = process.env.WATCHTOWER_TOKEN || undefined;
 
@@ -32,17 +33,9 @@ const server = serve({ fetch: createApp({ db, changes, token, activityRetentionD
   );
 }) as Server;
 
-// server.close closes the idle sockets, but the socket of an open /events stream is not idle. When the
-// stream ends, the client can send a new request on the kept-alive socket. That request is the last one
-// on its socket. The listener goes first, because Hono can send the response in its own listener.
 function shutdown(signal: string) {
   console.log(`${signal}: shutting down`);
-  server.prependListener("request", (_req, res) => res.setHeader("connection", "close"));
-  server.close(() => {
-    db.$client.end().finally(() => process.exit(0));
-  });
-  // The close of the feed ends each open /events stream. Then the sockets of the streams are idle.
-  void changes.close().then(() => setImmediate(() => server.closeIdleConnections()));
+  void closeServer(server, changes).then(() => db.$client.end().finally(() => process.exit(0)));
 }
 
 process.once("SIGTERM", () => shutdown("SIGTERM"));
