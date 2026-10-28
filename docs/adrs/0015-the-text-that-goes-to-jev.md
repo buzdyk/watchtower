@@ -20,18 +20,23 @@ in a file of a target repo that an agent quotes in a message, or a token in the 
 ## Decision
 
 The runner sends to Jev the issue text, the extraction text, the watch messages and the paths of
-the branch files as is, apart from one filter. Jev is hosted and can keep this text. File
-contents and diffs do not go to Jev.
+the branch files as is, apart from one filter. Jev is hosted and can keep this text. The runner
+sends no file and no diff to Jev. A watch message can quote a part of a file. That text goes to
+Jev as part of the message, through the filter.
 
 Each Jev call goes through one request path in `createJev` (`packages/runner/src/jev.ts`). The
 request path builds the state with `jevState`, the filter. The filter puts `[redacted]` in place
 of:
 
 - The value of a runner secret, through `masked()`.
-- A private key block, from its `-----BEGIN ... PRIVATE KEY-----` line to its `END` line.
+- A private key block, from its `-----BEGIN ... PRIVATE KEY-----` line to its `END` line. A block
+  with no `END` line goes to the end of the text.
 - A token of a known format: GitHub, Linear, Anthropic, OpenAI, an AWS access key, Slack, a JWT.
 - The value after a name that contains `password`, `secret`, `token` or `api_key`, then `=` or
-  `:`. The value has 8 or more characters and no space. The name stays.
+  `:` on the same line. The value has 8 or more characters and no space. The name stays.
+
+The filter runs before the request and before its timeout. Each pattern takes a time that is
+linear in the length of the text, and a test keeps it so.
 
 When the filter changes the state, the request path logs the kind of the call and the count of
 redactions, with no values.
@@ -55,5 +60,6 @@ separate work.
 
 ## Related
 
+- ADRs: [0012](0012-handoff-runs-and-chats-get-the-github-token.md).
 - Issues: WT-441 (the filter), WT-108 (routing hints), WT-440 (extraction checks), WT-400
   (evals), WT-47 (checks), WT-89 (the mask of the runner secrets).
