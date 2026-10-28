@@ -24,6 +24,7 @@ import {
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
+import { Markdown } from "../components/Markdown.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { formatDate } from "../time.ts";
 import { topicsOf } from "../topics.ts";
@@ -594,7 +595,8 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
         />
       ) : (
         <>
-          {e.body && <p className="message-text">{e.body}</p>}
+          {/* The body is Markdown. Filing makes it the description of the Linear issue. */}
+          {e.body && <Markdown text={e.body} />}
           {fileable && e.error && <p className="state-error">The runner could not file it: {e.error}</p>}
           {fileable && (
             <div className="actions extraction-actions">

@@ -941,13 +941,13 @@ describe("watch extractions", () => {
     expect(within(filed).queryByText(formatDate(createdAt))).toBeNull();
   });
 
-  it("shows the body of an extraction as plain text", async () => {
+  it("shows the body of an extraction as Markdown", async () => {
     const user = userEvent.setup();
     extractions(async () => [extraction({ body: "It stops after **one** error." })]);
     await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
     const card = screen.getByRole("article", { name: "Retry the Linear sync" });
-    expect(card).toHaveTextContent("It stops after **one** error.");
-    expect(card.querySelector("strong")).toBeNull();
+    expect(card).toHaveTextContent("It stops after one error.");
+    expect(card.querySelector(".message-markdown strong")).toHaveTextContent(/^one$/);
   });
 
   it("files with the title, body and team that the user changed, and shows it as filing", async () => {
@@ -2502,6 +2502,16 @@ describe("watch asks", () => {
     expect(within(open!).getAllByRole("button").map((b) => b.textContent)).toEqual(["Dismiss", "Done"]);
     expect(within(closed!).getByText("dismissed")).toBeInTheDocument();
     expect(within(closed!).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it.each(["done", "dismissed"] as const)("shows the body of a %s ask as Markdown", async (status) => {
+    const user = userEvent.setup();
+    asks(async () => [ask({ status, closedAt: "2026-10-20T11:00:00.000Z", body: "1. **Merge** the PR.\n2. Run `make up`." })]);
+    await user.click(await screen.findByRole("tab", { name: /^Asks/ }));
+    const card = await panel().findByRole("article", { name: "Merge PR #12" });
+    expect(within(card).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Merge the PR.", "Run make up."]);
+    expect(card.querySelector("ol strong")).toHaveTextContent(/^Merge$/);
+    expect(card.querySelector("ol code")).toHaveTextContent(/^make up$/);
   });
 
   it("marks an ask done: the card shows it, and the tab count and the nav count go down at once", async () => {
