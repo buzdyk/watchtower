@@ -50,6 +50,18 @@ export function createCheckout({
   // An update and a check give the same text for a base with commits that origin/<base> does not have.
   const unpushed = `${base} has commits that origin/${base} does not have`;
 
+  // Gives the blocker of a base with commits that origin/<base> does not have, or null. Only exit 1 of
+  // git says that HEAD is not an ancestor; another error throws, so it is not shown as such commits.
+  async function ahead(head: string, origin: string): Promise<string | null> {
+    try {
+      await git(["merge-base", "--is-ancestor", head, origin]);
+      return null;
+    } catch (err) {
+      if ((err as { code?: unknown }).code === 1) return unpushed;
+      throw err;
+    }
+  }
+
   // The api of a compose stack of this checkout runs `tsx watch` on a bind mount, so new files would
   // restart it. A restart of a stack stays manual.
   async function stackUp(): Promise<boolean> {
@@ -99,11 +111,8 @@ export function createCheckout({
       // A checkout at origin/<base> needs no new files, so a stack that runs leaves it current.
       if (from === to) return { status: "current", commit: from };
       if (await stackUp()) return await skip(STACK_UP);
-      try {
-        await git(["merge-base", "--is-ancestor", from, to]);
-      } catch {
-        return await skipped(unpushed, true);
-      }
+      const blockedAhead = await ahead(from, to);
+      if (blockedAhead !== null) return await skipped(blockedAhead, true);
       await git(["merge", "--ff-only", "--quiet", `origin/${base}`]);
       return { status: "updated", from, to };
     } catch (err) {
@@ -134,10 +143,7 @@ export function createCheckout({
         const origin = await git(["rev-parse", `origin/${base}`]);
         if (head === origin) return { status: "current", commit: head };
         // A base with commits that origin/<base> does not have also stops an update after the turn.
-        blocked = await git(["merge-base", "--is-ancestor", head, origin]).then(
-          () => null,
-          () => unpushed,
-        );
+        blocked = await ahead(head, origin);
       }
     } catch {
       // A read that fails gives no current checkout, and the skip keeps the reason of the check.

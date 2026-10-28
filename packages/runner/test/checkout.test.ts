@@ -17,6 +17,8 @@ type Answers = {
   head?: string;
   origin?: string;
   ancestor?: boolean;
+  // An error of git merge-base other than exit 1, which says that HEAD is not an ancestor.
+  mergeBase?: Error;
   fetch?: Error;
   merge?: Error;
   // The output of git rev-list --count, or the error of git.
@@ -41,7 +43,8 @@ function setup(answers: Answers = {}) {
         if (answers.fetch) throw answers.fetch;
         return out("");
       case "merge-base":
-        if (!ancestor) throw Object.assign(new Error("exit 1"), { stderr: "" });
+        if (answers.mergeBase) throw answers.mergeBase;
+        if (!ancestor) throw Object.assign(new Error("exit 1"), { code: 1, stderr: "" });
         return out("");
       case "merge":
         if (answers.merge) throw answers.merge;
@@ -168,6 +171,12 @@ describe("createCheckout", () => {
   it("skips when main has commits that origin/main does not have, and merges nothing", async () => {
     const { checkout, gitCalls } = setup({ ancestor: false });
     expect(await checkout.update()).toMatchObject({ status: "skipped", reason: "main has commits that origin/main does not have" });
+    expect(gitCalls().map((a) => a[0])).not.toContain("merge");
+  });
+
+  it("skips with the error of git, not commits that origin/main does not have, when merge-base fails with another exit", async () => {
+    const { checkout, gitCalls } = setup({ mergeBase: Object.assign(new Error("exit 128"), { code: 128, stderr: "fatal: bad object" }) });
+    expect(await checkout.update()).toEqual({ status: "skipped", reason: "fatal: bad object", commit: OLD, behind: 5 });
     expect(gitCalls().map((a) => a[0])).not.toContain("merge");
   });
 
@@ -338,6 +347,16 @@ describe("createCheckout", () => {
     const { checkout, gitCalls } = setup({ behind: "3" });
     expect(await checkout.check("a turn runs in the checkout")).toMatchObject({ reason: "a turn runs in the checkout", behind: 3 });
     expect(gitCalls().map((a) => a[0])).toContain("merge-base");
+  });
+
+  it("keeps only the reason of the check, not commits that origin/main does not have, when merge-base fails with another exit", async () => {
+    const { checkout } = setup({ mergeBase: Object.assign(new Error("exit 128"), { code: 128, stderr: "fatal: bad object" }) });
+    expect(await checkout.check("a turn runs in the checkout")).toEqual({
+      status: "skipped",
+      reason: "a turn runs in the checkout",
+      commit: OLD,
+      behind: 5,
+    });
   });
 
   it("runs no merge-base in a check after a failed fetch", async () => {
