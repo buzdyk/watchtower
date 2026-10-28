@@ -251,9 +251,8 @@ export const RESTART_PROMPT =
 // The run waits for the answer to a question of the agent.
 const QUESTION_OPEN = "Your question to the user is still open. Do not ask it again. Its answer comes in a later turn.";
 
-// A review-answered or runner-restarted wakeup. The runner builds the chat-reply prompt from the message, and
-// the question-answered prompt with answersPrompt. questionOpen: the restart turn is on a run that waits for
-// the answer to a question.
+// A review-answered or runner-restarted wakeup. questionOpen: the restart turn is on a run that waits for the
+// answer to a question.
 export async function resumePrompt(client: Client, wakeup: Wakeup, questionOpen = false): Promise<string> {
   if (wakeup.reason === "runner-restarted") {
     return [RESTART_PROMPT, ...(questionOpen ? [QUESTION_OPEN] : [])].join("\n");
@@ -289,8 +288,7 @@ export function chatReplyPrompt(text: string, questionOpen = false): string {
   ].join("\n");
 }
 
-// The answers of the questions of a run, in one turn: one block for each answer, in the given order. The
-// caller gives the questions in their order: the time of two questions can be the same.
+// The answers of the questions of a run, in one turn: one block for each answer, in the given order.
 export function answersPrompt(questions: Question[]): string {
   const head = questions.length === 1 ? "Your question has an answer." : "Your questions have answers.";
   return [`${head} Continue the work.`, ...questions.map(answerBlock)].join("\n\n");
