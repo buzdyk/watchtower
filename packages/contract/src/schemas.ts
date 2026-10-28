@@ -477,9 +477,9 @@ export const Run = z.object({
   // the run, and again when the run starts.
   baseSha: Sha.nullable(),
   error: z.string().nullable(),
-  // The turn that runs, or that a stop, a crash or a usage limit cut, is a chat turn on a failed run: the
-  // error of the run before that turn. The turn that completes it leaves the run failed with this error when
-  // it does not fix the run. Null for the other turns.
+  // The error of a failed run before a chat turn on it. A stop, a crash or a usage limit in that turn keeps
+  // it. The turn that completes the chat turn leaves the run failed with it when the turn does not fix the
+  // run. Null for the other turns.
   failedBefore: FailedBefore.nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
   sdkSessionId: z.string().nullable(),
@@ -610,8 +610,8 @@ export const UpdateRun = z
 // counted in the INTERRUPT_LIMIT count, and it does not reset that count.
 export const InterruptRun = z.object({ reason: z.string().trim().min(1), resumeAt: Timestamp.optional() });
 
-// The most runner-restarted wakeups in a row for one run. The next interrupt fails the run. A usage-limit
-// wakeup is not counted.
+// The most runner-restarted wakeups in a row for one run. The next interrupt without resumeAt fails the run.
+// A usage-limit wakeup is not counted.
 export const INTERRUPT_LIMIT = 3;
 
 // The error of the 409 of a change to running on a run that is running.
@@ -760,9 +760,11 @@ export const ClaimStop = z.object({
 // The runner is paused at a Claude usage limit: it claims no run and resumes no run until resetsAt.
 // Publishes and filings go on.
 export const UsageLimit = z.object({
-  // The start of the pause, by the clock of the runner.
+  // The start of the pause: the time of the oldest pending usage-limit wakeup, or of the limit that this
+  // runner hit.
   since: Timestamp,
-  // The end of the pause: the latest dueAt of the pending usage-limit wakeups, by the clock of the runner.
+  // The end of the pause: the latest dueAt of the pending usage-limit wakeups, or the end of a limit that
+  // this runner hit and could not store.
   resetsAt: Timestamp,
   // The rateLimitType of the Agent SDK, for example five_hour or seven_day. Null when the runner does not
   // know it, for example after a restart.
