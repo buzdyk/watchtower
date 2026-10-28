@@ -164,8 +164,11 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
           expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
           const taken = results.find((r) => r.status === 200)!.body;
           expect(results.find((r) => r.status === 409)!.body).toEqual(taken);
-          // The holder releases the lease, so the next round starts with no lease.
+          // The holder releases the lease, so the next round starts with no lease. DELETE gives 204 also when it
+          // clears nothing, so the row shows that the release cleared the lease.
           expect((await call(first, "DELETE", "/runner/lease", { runner: taken.runner })).status).toBe(204);
+          const { rows } = await one.$client.query("SELECT lease_runner, lease_pid, lease_expires_at FROM runner_report");
+          expect(rows).toEqual([{ lease_runner: null, lease_pid: null, lease_expires_at: null }]);
         }
       });
 
