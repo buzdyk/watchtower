@@ -3,6 +3,7 @@ import { bearerAuth } from "./auth.ts";
 import type { ChangeFeed } from "./changes.ts";
 import { api, type Db } from "./db/index.ts";
 import { HttpError, uniqueConflict } from "./http.ts";
+import { askRoutes } from "./routes/asks.ts";
 import { checkoutRoutes } from "./routes/checkout.ts";
 import { diskRoutes } from "./routes/disk.ts";
 import { doneRoutes } from "./routes/done.ts";
@@ -24,9 +25,17 @@ import { watchRoutes } from "./routes/watches.ts";
 // activityRetentionDays: the API lists an activity row for this many days. The next activity that comes
 // in after that deletes the row.
 // changes: the feed of GET /events. eventPingMs: the interval of its ping comment.
-export type AppOptions = { db: Db; changes: ChangeFeed; token?: string; activityRetentionDays?: number; eventPingMs?: number };
+// extractionAuto: the API does the action of the answer of each hint for EXTRACTION_QUESTION (WATCHTOWER_EXTRACTION_AUTO).
+export type AppOptions = {
+  db: Db;
+  changes: ChangeFeed;
+  token?: string;
+  activityRetentionDays?: number;
+  eventPingMs?: number;
+  extractionAuto?: boolean;
+};
 
-export function createApp({ db: store, changes, token, activityRetentionDays, eventPingMs }: AppOptions) {
+export function createApp({ db: store, changes, token, activityRetentionDays, eventPingMs, extractionAuto }: AppOptions) {
   const app = new Hono();
   // The routes write only through db.write.
   const db = api(store);
@@ -50,7 +59,8 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/watches", watchRoutes(db, { activityRetentionDays }));
   app.route("/runs", runRoutes(db, { activityRetentionDays }));
   app.route("/issues", issueRoutes(db));
-  app.route("/extractions", extractionRoutes(db));
+  app.route("/extractions", extractionRoutes(db, { auto: extractionAuto }));
+  app.route("/asks", askRoutes(db));
   app.route("/sightings", sightingRoutes(db));
   app.route("/drafts", draftRoutes(db));
   app.route("/in-progress", inProgressRoutes(db));

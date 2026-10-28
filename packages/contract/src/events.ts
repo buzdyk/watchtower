@@ -2,6 +2,7 @@
 // transaction changed, not its rows. The client loads the data through the routes it uses.
 export const CHANGE_TOPICS = [
   "activity",
+  "asks",
   "checkout_report",
   "disk_report",
   "draft_docs",

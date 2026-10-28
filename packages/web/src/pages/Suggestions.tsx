@@ -1,13 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { ApiRequestError, isClosed, type Issue, type StartKind, type Suggestion, type SuggestionItem, type Watch } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
+import { BoxToggle, useBoxOpen, type Box } from "../components/ChatBox.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
 
-// What the cards need besides the list: the synced issues, and the watch that is not done of each issue. loadId:
-// each load gives a new id. A copy of the facts, for example after a start on a card, keeps the id.
-export type PickFacts = { issues: Map<string, Issue>; openWatches: Map<string, Watch>; loadId: number };
+// What the cards need besides the list: the synced issues, the watch that is not done of each issue, and the issues
+// with a watch in any state. loadId: each load gives a new id. A copy of the facts, for example after a start on a
+// card, keeps the id.
+export type PickFacts = {
+  issues: Map<string, Issue>;
+  openWatches: Map<string, Watch>;
+  watchedIssues: Set<string>;
+  loadId: number;
+};
 
 let lastLoadId = 0;
 
@@ -16,9 +23,14 @@ export async function loadPickFacts(client: WebClient): Promise<PickFacts> {
   const loadId = ++lastLoadId;
   const [issues, watches] = await Promise.all([client.issues.list(), client.watches.list()]);
   const openWatches = new Map<string, Watch>();
+  const watchedIssues = new Set<string>();
   // Newest first, so the first watch of an issue is its newest.
-  for (const w of watches) if (w.issue && !w.doneAt && !openWatches.has(w.issue)) openWatches.set(w.issue, w);
-  return { issues: new Map(issues.map((i) => [i.key, i])), openWatches, loadId };
+  for (const w of watches) {
+    if (!w.issue) continue;
+    watchedIssues.add(w.issue);
+    if (!w.doneAt && !openWatches.has(w.issue)) openWatches.set(w.issue, w);
+  }
+  return { issues: new Map(issues.map((i) => [i.key, i])), openWatches, watchedIssues, loadId };
 }
 
 // The Linear status of an issue that waits for work, and the kind of the watch that starts it.
@@ -39,18 +51,42 @@ type ListProps = {
   onStarted: (watch: Watch) => void;
   // Links the issue to the watch of the chat. Null when that watch has an issue or is done.
   onLink: ((issue: string) => Promise<void>) | null;
+  // The minimized or open state of the list.
+  box: Box;
 };
 
-// An issue list of the agent, one card for each item, in the order of the agent.
-export function SuggestionList({ suggestion, watchId, facts, onStarted, onLink }: ListProps) {
+// An issue list of the agent, one card for each item, in the order of the agent. A list in which each card has a
+// watch in any state starts minimized to one line: a done watch also tells that the user acted on the card. Without
+// facts, the list starts open.
+export function SuggestionList({ suggestion, watchId, facts, onStarted, onLink, box }: ListProps) {
+  const bodyId = useId();
+  const { open, toggle, show } = useBoxOpen(
+    box,
+    !facts || !suggestion.items.every((item) => facts.watchedIssues.has(item.issue)),
+  );
+  const count = suggestion.items.length;
   return (
     <section className="card suggestions" aria-label={`Suggested issues, ${formatDate(suggestion.createdAt)}`}>
-      <p className="card-meta">
-        <span>Agent</span>
-        <time dateTime={suggestion.createdAt}>{formatDate(suggestion.createdAt)}</time>
-        <span>Suggested issues</span>
-      </p>
-      <ol className="stack">
+      <div className="box-head">
+        {open ? (
+          <p className="card-meta">
+            <span>Agent</span>
+            <time dateTime={suggestion.createdAt}>{formatDate(suggestion.createdAt)}</time>
+            <span id={`${bodyId}-title`}>Suggested issues</span>
+          </p>
+        ) : (
+          <p className="card-meta box-line">
+            <span id={`${bodyId}-title`}>Suggested issues</span>
+            {/* On a narrow screen the time shrinks, so the title and the count stay whole. */}
+            <time dateTime={suggestion.createdAt} className="box-line-time">
+              {formatDate(suggestion.createdAt)}
+            </time>
+            <span>{count === 1 ? "1 issue" : `${count} issues`}</span>
+          </p>
+        )}
+        <BoxToggle open={open} controls={bodyId} describedBy={`${bodyId}-title`} onToggle={toggle} />
+      </div>
+      <ol id={bodyId} className="stack" hidden={!open}>
         {suggestion.items.map((item, i) => (
           <li key={`${i}-${item.issue}`}>
             <SuggestionCard
@@ -61,6 +97,7 @@ export function SuggestionList({ suggestion, watchId, facts, onStarted, onLink }
               chatWatchId={watchId}
               onStarted={onStarted}
               onLink={onLink}
+              onFailed={show}
             />
           </li>
         ))}
@@ -80,6 +117,9 @@ type CardProps = {
   chatWatchId: string;
   onStarted: (watch: Watch) => void;
   onLink: ((issue: string) => Promise<void>) | null;
+  // A start or a link failed. The user can minimize the list while the call is in flight, so the list opens. Then
+  // the error shows and the focus can move to the elements of the card.
+  onFailed: () => void;
 };
 
 // A watch of the issue that is not done gets a link or a line, not a button. onStarted shows a started watch on each
@@ -87,7 +127,7 @@ type CardProps = {
 // chat. A 409 on Start dev (or a start of scoping) or on Link this watch means that another watch of the issue is not
 // done. The next load that finds that watch gives its link the focus when no other element has the focus. A watch that
 // the card showed at the 409 starts no wait. The next start or link, or a load without a watch of the issue, ends it.
-function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onStarted, onLink }: CardProps) {
+function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onStarted, onLink, onFailed }: CardProps) {
   const client = useClient();
   const link = useRef<HTMLAnchorElement>(null);
   const startButton = useRef<HTMLButtonElement>(null);
@@ -153,6 +193,7 @@ function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onS
       setFocusLink(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      onFailed();
       setRefocus("start");
       if (err instanceof ApiRequestError && err.status === 409 && !watchNow.current) setFocusLinkAfter409(true);
     } finally {
@@ -168,6 +209,7 @@ function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onS
       await linkIssue(item.issue);
     } catch (err) {
       setLinkError(err instanceof Error ? err.message : String(err));
+      onFailed();
       setRefocus("link");
       if (err instanceof ApiRequestError && err.status === 409 && !watchNow.current) setFocusLinkAfter409(true);
     } finally {

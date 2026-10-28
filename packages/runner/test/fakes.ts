@@ -1,5 +1,6 @@
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
+  Ask,
   Activity,
   Client,
   CreateExtractionHint,
@@ -296,6 +297,7 @@ export function extraction(over: Partial<Extraction> = {}): Extraction {
     sha: null,
     startedWatchId: null,
     hint: null,
+    decidedBy: null,
     ...over,
   };
 }
@@ -461,10 +463,24 @@ export function fakeClient() {
         if (lease.holder?.runner === input.runner) lease.holder = null;
       }),
     },
+    asks: {
+      record: vi.fn(async (input: { runId: string; title: string; body?: string }): Promise<Ask> => ({
+        id: "k1",
+        watchId: "w1",
+        runId: input.runId,
+        title: input.title,
+        body: input.body ?? "",
+        status: "open",
+        createdAt: now,
+        closedAt: null,
+      })),
+    },
     extractions: {
       record: vi.fn(async (_input: unknown) => extraction()),
       get: vi.fn(async (_id: string) => extraction()),
-      file: vi.fn(async (id: string, input: { body?: string } = {}) => extraction({ id, ...input, filing: true })),
+      file: vi.fn(async (id: string, { leftover, ...input }: { body?: string; leftover?: true } = {}) =>
+        extraction({ id, ...input, filing: true, decidedBy: leftover ? "watchtower" : "user" }),
+      ),
       link: vi.fn(async (_id: string, input: { issue: string }) => extraction({ status: "filed", issue: input.issue })),
       fail: vi.fn(async (_id: string, input: { wakeupId: string; error: string }) => extraction({ error: input.error })),
       fixed: vi.fn(async (id: string, input: { runId: string; sha: string }) => extraction({ id, status: "fixed", sha: input.sha })),

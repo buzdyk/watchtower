@@ -17,11 +17,13 @@ import {
 import type {
   ActivityKind,
   ActivityStatus,
+  AskStatus,
   CheckoutUpdateStatus,
   DiskSpace,
   DraftAction,
   EpicMember,
   ExtractionAction,
+  ExtractionDecider,
   ExtractionStatus,
   FileThen,
   Finding,
@@ -396,11 +398,37 @@ export const extractions = pgTable(
     sha: text("sha"),
     // The watch that the link started after Scope or Dev.
     startedWatchId: text("started_watch_id").references(() => watches.id),
+    // Who took the last action. Null while unfiled and not filing.
+    decidedBy: text("decided_by").$type<ExtractionDecider>(),
     // The agent tool call that made the row.
     toolCallId: text("tool_call_id"),
     createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [index("extractions_watch_idx").on(t.watchId), uniqueIndex("extractions_tool_call_idx").on(t.toolCallId)],
+);
+
+// An action that only the user can do, which the agent of a run recorded with record_ask.
+export const asks = pgTable(
+  "asks",
+  {
+    seq,
+    id: text("id").primaryKey(),
+    watchId: text("watch_id")
+      .notNull()
+      .references(() => watches.id),
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    status: text("status").$type<AskStatus>().notNull(),
+    // The agent tool call that made the row.
+    toolCallId: text("tool_call_id"),
+    createdAt: timestamptz("created_at").notNull(),
+    // When the user marked the ask done or dismissed it.
+    closedAt: timestamptz("closed_at"),
+  },
+  (t) => [index("asks_watch_idx").on(t.watchId), index("asks_status_idx").on(t.status), uniqueIndex("asks_tool_call_idx").on(t.toolCallId)],
 );
 
 // An issue list that the agent of a watch without an issue sent with suggest_issues.

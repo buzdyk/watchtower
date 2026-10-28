@@ -7,8 +7,7 @@
     "start": "tsx src/server.ts",
     "test": "vitest run",
     "typecheck": "tsc -p .",
-    "db:generate": "drizzle-kit generate",
-    "copy-sqlite": "tsx src/copy-sqlite.ts"
+    "db:generate": "drizzle-kit generate"
   },
   "devDependencies": {
     "@electric-sql/pglite": "~0.5.11",

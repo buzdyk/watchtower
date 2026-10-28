@@ -55,6 +55,44 @@ describe("watchtower tools", () => {
     expect(JSON.parse((res.content[0] as { text: string }).text)).toEqual({ extractionId: "e1", status: "recorded" });
   });
 
+  it("record_ask records an open ask with the run ID and the tool call ID of the runner, and the run does not pause", async () => {
+    const { fake, toolset } = setup();
+    const recordAsk = toolset.tools.find((t) => t.name === "record_ask")!;
+    expect(Object.keys(recordAsk.inputSchema)).toEqual(["title", "body"]);
+    const res = await recordAsk.handler(
+      { title: "Merge PR #12", body: "The checks pass.", runId: "evil", toolCallId: "evil" },
+      { _meta: { "claudecode/toolUseId": "toolu_7" } },
+    );
+    expect(res.isError).toBeUndefined();
+    expect(fake.asks.record).toHaveBeenCalledWith({ runId: "run1", title: "Merge PR #12", body: "The checks pass.", toolCallId: "toolu_7" });
+    expect(JSON.parse((res.content[0] as { text: string }).text)).toEqual({ askId: "k1", status: "recorded" });
+    expect(toolset.asked()).toBe(false);
+  });
+
+  it("record_ask rejects an empty title without a request", async () => {
+    const { fake, call } = setup();
+    const res = await call("record_ask", { title: " ", body: "The checks pass." });
+    expect(res.isError).toBe(true);
+    expect(fake.asks.record).not.toHaveBeenCalled();
+  });
+
+  it("record_ask rejects an ask without steps without a request", async () => {
+    const { fake, call } = setup();
+    for (const args of [{ title: "Merge PR #12" }, { title: "Merge PR #12", body: " " }]) {
+      const res = await call("record_ask", args);
+      expect(res.isError).toBe(true);
+    }
+    expect(fake.asks.record).not.toHaveBeenCalled();
+  });
+
+  it("record_ask gives a 409 of the api back to the agent as a tool error", async () => {
+    const { fake, call } = setup();
+    fake.asks.record.mockRejectedValueOnce(new ApiRequestError(409, { error: "the watch is done" }));
+    const res = await call("record_ask", { title: "Merge PR #12", body: "The checks pass." });
+    expect(res.isError).toBe(true);
+    expect((res.content[0] as { text: string }).text).toContain("the watch is done");
+  });
+
   it("record_extraction rejects a team other than NS and WT", async () => {
     const { fake, call } = setup();
     const res = await call("record_extraction", { title: "X", body: "", team: "AB" });
@@ -95,6 +133,7 @@ describe("watchtower tools", () => {
     const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null });
     expect(toolset.tools.map((t) => t.name)).toContain("record_extraction");
     expect(toolset.tools.map((t) => t.name)).toContain("fix_extraction");
+    expect(toolset.tools.map((t) => t.name)).toContain("record_ask");
   });
 
   it("gives suggest_issues only to a run in a watch without an issue that has the Linear tools", () => {
@@ -541,7 +580,7 @@ describe("scoping tools", () => {
       scoping: { turn: "t1" },
     });
     const names = toolset.tools.map((t) => t.name);
-    expect(names).toEqual(["ask_question", "record_decision", "suggest_issues", "record_extraction", "fix_extraction", "link_adr", "open_review", "post_finding", "get_review", "answer_finding"]);
+    expect(names).toEqual(["ask_question", "record_decision", "suggest_issues", "record_extraction", "record_ask", "fix_extraction", "link_adr", "open_review", "post_finding", "get_review", "answer_finding"]);
   });
 
   it("give the draft tools and record_extraction only to a scoping toolset, and no write_spec", () => {

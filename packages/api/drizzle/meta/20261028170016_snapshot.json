@@ -1,5 +1,5 @@
 {
-  "id": "c845340d-9636-47cf-b92a-be337e1a6a06",
+  "id": "bf43b5c2-a55b-46fc-9db7-b36d3bf87ac0",
   "prevId": "14c9581b-9f58-4806-8ccd-2e9af1706847",
   "version": "7",
   "dialect": "postgresql",
@@ -634,6 +634,12 @@
         },
         "started_watch_id": {
           "name": "started_watch_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decided_by": {
+          "name": "decided_by",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -1859,13 +1865,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
-        },
-        "held_by": {
-          "name": "held_by",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
         }
       },
       "indexes": {

@@ -1842,9 +1842,11 @@ export function createRunner({
       // An extraction with no body gets only the line, with no empty lines before it.
       const line = `Filed by Watch Tower when ${prUrl} merged.`;
       try {
-        await client.extractions.file(e.id, { body: e.body.trim() ? `${e.body}\n\n${line}` : line });
+        // leftover: the API files only an unfiled extraction, so a drop since the list stays, and it records
+        // the action as of "watchtower", not of the user.
+        await client.extractions.file(e.id, { body: e.body.trim() ? `${e.body}\n\n${line}` : line, leftover: true });
       } catch (err) {
-        // 409: the user filed, dropped or fixed the extraction since the list. Another error logs, and the
+        // 409: the user or Jev filed, dropped or fixed the extraction since the list. Another error logs, and the
         // runner goes on to the next extraction. The next check tries this extraction again. The same error
         // line logs once.
         if (err instanceof ApiRequestError && err.status === 409) {

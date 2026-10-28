@@ -1,5 +1,6 @@
 import {
   Activity,
+  Ask,
   DraftDoc,
   Extraction,
   ExtractionHint,
@@ -107,6 +108,21 @@ export function extraction(overrides: Partial<Extraction> = {}): Extraction {
     sha: null,
     startedWatchId: null,
     hint: null,
+    decidedBy: null,
+    ...overrides,
+  });
+}
+
+export function ask(overrides: Partial<Ask> = {}): Ask {
+  return Ask.parse({
+    id: "k1",
+    watchId: "w1",
+    runId: "r1",
+    title: "Merge PR #12",
+    body: "The checks pass. Only you can merge it.",
+    status: "open",
+    createdAt: "2026-10-20T10:04:00.000Z",
+    closedAt: null,
     ...overrides,
   });
 }
