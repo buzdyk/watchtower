@@ -83,6 +83,33 @@ targets() {
   done | sort -u
 }
 
+# apply_edits PATH < tool call JSON → the file on disk with the edits of the Edit or
+# MultiEdit call applied, in order, then a ".". Fails when the file cannot be read or an
+# old_string is not in the text.
+apply_edits() {
+  local input content old new all n i pre
+  input=$(cat)
+  [ -f "$1" ] && [ -r "$1" ] || return 1
+  content=$(cat -- "$1"; echo .); content=${content%.}
+  n=$(jq '[.tool_input | if .edits then .edits[] else . end] | length' <<<"$input") || return 1
+  for ((i = 0; i < n; i++)); do
+    old=$(jq -r --argjson i "$i" '[.tool_input | if .edits then .edits[] else . end][$i].old_string // ""' <<<"$input"; echo .)
+    old=${old%$'\n.'}
+    new=$(jq -r --argjson i "$i" '[.tool_input | if .edits then .edits[] else . end][$i].new_string // ""' <<<"$input"; echo .)
+    new=${new%$'\n.'}
+    all=$(jq -r --argjson i "$i" '[.tool_input | if .edits then .edits[] else . end][$i].replace_all // false' <<<"$input")
+    [ -n "$old" ] && [[ "$content" == *"$old"* ]] || return 1
+    pre=""
+    while [[ "$content" == *"$old"* ]]; do
+      pre+=${content%%"$old"*}$new
+      content=${content#*"$old"}
+      [ "$all" = true ] || break
+    done
+    content=$pre$content
+  done
+  printf '%s.' "$content"
+}
+
 # lint_files PATH... → TSV "file<TAB>line<TAB>label<TAB>fragment<TAB>hint"
 # The text of file number N goes to $work/N, so that each rule runs one grep for all
 # the files. If the comments of a file cannot be extracted, lint_files creates
@@ -172,14 +199,24 @@ case "${1:-}" in
     session=$(jq -r '.session_id // "nosession"' <<<"$input")
     case "$tool" in Write|Edit|MultiEdit) ;; *) exit 0 ;; esac
 
-    # Write carries the whole file; Edit only the replacement text, so its line
-    # numbers are relative to the snippet.
+    # Write carries the whole file. An edit is checked in the file around it, so that a
+    # new line in a here-document, a template literal or a block comment is read as such:
+    # the edits are applied to the file on disk, and only the lines that they change are
+    # reported, with their line numbers in the file. When the file cannot be read or an
+    # old_string is not in it, the new text is checked on its own, and its line numbers
+    # count from the start of the new text.
+    edited=""
     if [ "$tool" = Write ]; then
       text=$(jq -r '.tool_input.content // ""' <<<"$input"; echo .)
       kind=$(kind_of "$path" "${text%%$'\n'*}")
     else
       text=$(jq -r '[.tool_input.new_string // empty] + [.tool_input.edits[]?.new_string] | join("\n")' <<<"$input"; echo .)
       kind=$(kind_of "$path")
+      if [ -n "$kind" ] && whole=$(apply_edits "$path" <<<"$input"); then
+        printf '%s' "${whole%.}" > "$work/edited"
+        diff --old-line-format= --unchanged-line-format= --new-line-format=$'%dn\n' -- "$path" "$work/edited" > "$work/changed"
+        if [ $? -le 1 ]; then text=$whole; edited=1; fi
+      fi
     fi
     [ -n "$kind" ] || exit 0
     rel=${path#"$PWD/"}
@@ -195,13 +232,16 @@ case "${1:-}" in
     counter="$state_dir/$(cksum <<<"$path" | cut -d' ' -f1)"
     max=${PROSE_LINT_MAX_REFUSALS:-2}
 
-    hits=$(lint_text "$code" 1 | cut -f2- | sort -t"$(printf '\t')" -k1,1n -s | group_by_line | head -12)
+    hits=$(lint_text "$code" 1 | cut -f2- \
+      | if [ -n "$edited" ]; then awk -F'\t' 'NR == FNR { changed[$1]; next } $1 in changed' "$work/changed" -; else cat; fi \
+      | sort -t"$(printf '\t')" -k1,1n -s | group_by_line | head -12)
     if [ -z "$hits" ]; then
       rm -f "$counter"
       exit 0
     fi
     n=$(wc -l <<<"$hits")
-    [ "$tool" = Write ] || hits="$hits"$'\n'"  (line numbers count from the start of the edited text)"
+    if [ -n "$edited" ]; then hits="$hits"$'\n'"  (line numbers are the lines of the file after the edit)"
+    elif [ "$tool" != Write ]; then hits="$hits"$'\n'"  (line numbers count from the start of the edited text)"; fi
     refusals=$(cat "$counter" 2>/dev/null || echo 0)
 
     if [ "$refusals" -ge "$max" ]; then

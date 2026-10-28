@@ -184,6 +184,39 @@ check "hook: a Write of a shell script with no extension checks the comments" \
 check "hook: a Write of a .md file still checks the whole text" 'hook Write /x/a.md "a guard" | grep -q "^  L1: \"guard\""'
 check "hook: a Write of a .yml file is not checked" '[ -z "$(hook Write /x/a.yml "# the guard")" ]'
 
+# edit PATH OLD NEW [OLD NEW]... prints the reason of the refusal of an Edit (one pair) or a
+# MultiEdit (more pairs) of the file PATH on disk, or nothing.
+edit() {
+  local path=$1 input
+  shift
+  input=$(jq -n --arg p "$path" '$ARGS.positional | [range(0; length; 2) as $i | {old_string: .[$i], new_string: .[$i + 1]}]
+    | if length == 1 then {tool_name: "Edit", session_id: "s", tool_input: (.[0] + {file_path: $p})}
+      else {tool_name: "MultiEdit", session_id: "s", tool_input: {file_path: $p, edits: .}} end' --args "$@")
+  rm -rf "$TMPDIR/prose-lint"
+  scripts/prose-lint --hook <<<"$input" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty'
+}
+mkdir -p "$tmp/edit"
+printf 'cat <<EOF\nline one\nEOF\n' >"$tmp/edit/heredoc.sh"
+printf 'const s = `\n  a\n`;\n' >"$tmp/edit/template.ts"
+printf '// a seam\nconst a = 1;\n/**\n * The cache.\n */\n' >"$tmp/edit/block.ts"
+printf '// a seam\n// one\n// two\n// three\n' >"$tmp/edit/all.ts"
+check "hook: an Edit in a here-document of the file is not refused" \
+  '[ -z "$(edit "$tmp/edit/heredoc.sh" "line one" "# the guard of the run")" ]'
+check "hook: the same text in a file that is not on disk is checked on its own, and is refused" \
+  'edit "$tmp/edit/gone.sh" "line one" "# the guard of the run" | grep -q "^  L1: \"guard\""'
+check "hook: an Edit with an old_string that is not in the file is checked on its own" \
+  'edit "$tmp/edit/heredoc.sh" "no such text" "# the guard of the run" | grep -q "count from the start of the edited text"'
+check "hook: an Edit with a URL in a template literal of the file is not refused" \
+  '[ -z "$(edit "$tmp/edit/template.ts" "  a" "  See https://example.com/x for the guard")" ]'
+check "hook: an Edit of a line in a block comment of the file is refused, with the line of the file" \
+  'out=$(edit "$tmp/edit/block.ts" " * The cache." " * Leverage the cache."); grep -q "^  L4: \"Leverage\"" <<<"$out" && grep -q "the lines of the file after the edit" <<<"$out"'
+check "hook: an Edit does not report a hit on a line that it does not change" \
+  '[ -z "$(edit "$tmp/edit/block.ts" " * The cache." " * The cache of the run.")" ]'
+check "hook: a MultiEdit is checked in the file, with the lines of the file after all the edits" \
+  'out=$(edit "$tmp/edit/heredoc.sh" "line one" "$(printf "# a guard\n# a seam\nline one")" "$(printf "line one\nEOF")" "$(printf "line one\nEOF\n# the guard")"); [ "$(grep -c "^  L" <<<"$out")" = 1 ] && grep -q "^  L6: \"guard\"" <<<"$out"'
+check "hook: an Edit with replace_all reports each line that it changes" \
+  'out=$(jq -n --arg p "$tmp/edit/all.ts" "{tool_name: \"Edit\", session_id: \"s\", tool_input: {file_path: \$p, old_string: \"// t\", new_string: \"// the guard t\", replace_all: true}}" | scripts/prose-lint --hook | jq -r ".hookSpecificOutput.permissionDecisionReason // empty"); [ "$(grep "^  L" <<<"$out" | cut -d: -f1 | tr -d " " | paste -sd,)" = "L3,L4" ]'
+
 check "--github: a ::warning for each hit, a notice with the number of hits, and exit 1" \
   'out=$(scripts/prose-lint --github "$tmp/src/run.sh"); [ $? = 1 ] && [ "$out" = "$(printf "::warning file=%s,line=3::guard: check, precondition, gate, rejects X, protects Y\n::warning file=%s,line=4::seam: boundary, interface, join, handoff, cut point\n::notice::prose-lint: 2 hits" "$tmp/src/run.sh" "$tmp/src/run.sh")" ]'
 check "--github: skips files of another type and files that do not exist" \
