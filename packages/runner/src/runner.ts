@@ -374,8 +374,9 @@ export function createRunner({
   const mergeBranches = new Map<string, string>();
   // The commits of origin/<branch> and origin/<prBase> of each issue that got no merge run at the last
   // check: its branch had no open PR, another open PR, or a PR whose base is not prBase. GitHub gets no
-  // new question, and the log no new line, until one of the two commits moves.
-  const noOpenPr = new Map<string, string>();
+  // new question, and the log no new line, until one of the two commits moves. base: the base of the PR of the
+  // watch at that check, null when the branch had no open PR or another open PR.
+  const noOpenPr = new Map<string, { commits: string; base: string | null }>();
   // The count of retargets. A merge check that a retarget passed keeps no entry in noOpenPr: gh can give it the
   // base from before the retarget.
   let retargets = 0;
@@ -1756,7 +1757,7 @@ export function createRunner({
     if ((await github.behind({ cwd: root, branch, base: prBase })) === 0) return false;
     // The fetch does not prune, so the branch of a merged or closed PR stays on origin.
     const commits = `${head} ${baseSha}`;
-    if (noOpenPr.get(issue) === commits || noConflicts.get(issue) === commits) return false;
+    if (noOpenPr.get(issue)?.commits === commits || noConflicts.get(issue) === commits) return false;
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
     // A merge with no conflicts can wait for the user: "Merge main" on the watch page, or a handoff run.
@@ -1769,12 +1770,13 @@ export function createRunner({
     const open = await github.findOpenPr({ cwd: root, branch });
     if (!open || !w.prUrl || !samePr(open.url, w.prUrl)) {
       if (open) log(`merge check ${issue}: the open PR of ${branch} is ${open.url}, not the PR of the watch ${w.prUrl}`);
-      if (retargets === retargetsAtStart) noOpenPr.set(issue, commits);
+      // A retarget changes the base of the PR, not which PR is open.
+      noOpenPr.set(issue, { commits, base: null });
       return false;
     }
     if (open.base !== prBase) {
       log(`merge check ${issue}: the base of ${open.url} is ${open.base}, not ${prBase}`);
-      if (retargets === retargetsAtStart) noOpenPr.set(issue, commits);
+      if (retargets === retargetsAtStart) noOpenPr.set(issue, { commits, base: open.base });
       return false;
     }
     noOpenPr.delete(issue);
@@ -1825,13 +1827,21 @@ export function createRunner({
   // The line to log when the watch stays open after the merge of its PR, else null. A watch whose merge the
   // API stored (prMergedAt) gets no new question to GitHub: only the checks of Mark done can still fail.
   // A stacked PR has the branch of another PR as its base (WT-120). Its merge ends the watch only when its
-  // code is on prBase: each base PR of the chain merged after the PR above it merged into its branch, and the
+  // code is on prBase: each base PR of the chain merged at or after the PR above it merged into its branch, and the
   // lowest base PR merged into prBase (WT-555). An open stacked PR whose base PR landed gets the base prBase.
   async function endMergedWatch(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
     let mergedAt = w.prMergedAt;
     if (!mergedAt) {
       const pr = await github.prState({ cwd: worktrees.root, url: prUrl });
-      if (pr.state === "CLOSED" || (pr.state === "OPEN" && pr.base === prBase)) return null;
+      if (pr.state === "CLOSED") return null;
+      if (pr.state === "OPEN" && pr.base === prBase) {
+        // GitHub can retarget a stacked PR when it deletes the branch of the merged base PR. The entry of a merge
+        // check that saw the old base then stays, because the commits do not move. Without the entry, the next
+        // merge check asks GitHub again. An entry of no open PR, or of another open PR, stays.
+        const entry = w.issue ? noOpenPr.get(w.issue) : undefined;
+        if (w.issue && entry?.base && entry.base !== prBase) noOpenPr.delete(w.issue);
+        return null;
+      }
       if (pr.state === "MERGED" && pr.base === prBase) {
         mergedAt = pr.mergedAt;
       } else {

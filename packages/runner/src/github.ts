@@ -54,7 +54,9 @@ function parsePr(pr: GhPr, url: string, cmd: string): PrState & { base: string }
   // gh gives null for a PR that did not merge.
   if (pr.state !== "MERGED") return { state: pr.state, mergedAt: null, base };
   // The merge time goes into the API for good, so a merged PR with no time is an error, as an unknown state is.
-  if (typeof pr.mergedAt !== "string" || !pr.mergedAt) {
+  // The order of the merges in a chain of stacked PRs compares the times, so a time that Date.parse cannot read is
+  // an error too.
+  if (typeof pr.mergedAt !== "string" || Number.isNaN(Date.parse(pr.mergedAt))) {
     throw new Error(`${cmd} gave the merge time ${JSON.stringify(pr.mergedAt)} for the merged PR ${url}`);
   }
   return { state: pr.state, mergedAt: pr.mergedAt, base };
