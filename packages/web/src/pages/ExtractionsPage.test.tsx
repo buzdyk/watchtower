@@ -192,13 +192,22 @@ describe("extractions page", () => {
     });
   });
 
-  it("shows Fix here only when the latest run of the open watch has a worktree", async () => {
+  it("shows Fix here only when the latest run of the open watch has a worktree and its PR has not merged", async () => {
     renderApp(
       fakeClient({
-        allExtractions: async () => [extraction({ id: "e1" }), extraction({ id: "e2", watchId: "w2", title: "Second" })],
-        watches: async () => [watch(), watch({ id: "w2", issue: "WT-13" })],
-        // Newest first: the latest run of w1 has a worktree, the latest run of w2 has none.
+        allExtractions: async () => [
+          extraction({ id: "e1" }),
+          extraction({ id: "e2", watchId: "w2", title: "Second" }),
+          extraction({ id: "e3", watchId: "w3", title: "Third" }),
+        ],
+        watches: async () => [
+          watch(),
+          watch({ id: "w2", issue: "WT-13" }),
+          watch({ id: "w3", issue: "WT-14", prMergedAt: "2026-10-20T11:00:00.000Z" }),
+        ],
+        // Newest first: the latest run of w1 has a worktree, the latest run of w2 has none. The PR of w3 merged.
         runs: async () => [
+          run({ id: "r4", watchId: "w3", worktree: "/repos/wt-14" }),
           run({ id: "r3", watchId: "w2", worktree: null }),
           run({ id: "r2", watchId: "w1", worktree: "/repos/wt-12" }),
           run({ id: "r1", watchId: "w2", worktree: "/repos/wt-13" }),
@@ -207,9 +216,10 @@ describe("extractions page", () => {
       "/inbox/extractions",
     );
     await waitFor(() => expect(within(page()).getAllByRole("button", { name: "Fix here" })).toHaveLength(1));
-    const [first, second] = within(page()).getAllByRole("article");
+    const [first, second, third] = within(page()).getAllByRole("article");
     expect(within(first!).getByRole("button", { name: "Fix here" })).toBeInTheDocument();
     expect(within(second!).queryByRole("button", { name: "Fix here" })).toBeNull();
+    expect(within(third!).queryByRole("button", { name: "Fix here" })).toBeNull();
   });
 
   it("drops an extraction: the card stays in its place until the next load, and the nav count goes down at once", async () => {
@@ -403,6 +413,53 @@ describe("extractions page", () => {
     await act(async () => changes.change("extractions"));
     expect(await within(side).findByRole("link", { name: /^Extractions\s*2\s*open$/ })).toBeInTheDocument();
     expect(await within(page()).findByRole("heading", { name: "Second" })).toBeInTheDocument();
+  });
+
+  it("files a dropped extraction of an open watch, and shows no File on a dropped extraction of a done watch", async () => {
+    const user = userEvent.setup();
+    const e = extraction({ status: "dropped" });
+    const client = fakeClient({
+      allExtractions: async () => [e, extraction({ id: "e2", watchId: "w2", title: "Done watch", status: "dropped" })],
+      watches: async () => [watch(), watch({ id: "w2", issue: "WT-13", doneAt: "2026-10-21T10:00:00.000Z" })],
+      fileExtraction: async () => ({ ...e, status: "unfiled", filing: true, decidedBy: "user" }),
+    });
+    renderApp(client, "/inbox/extractions");
+    const [open, done] = await within(page()).findAllByRole("article");
+    await user.click(await within(open!).findByRole("button", { name: "File" }));
+    expect(within(done!).queryByRole("button", { name: "File" })).toBeNull();
+    await user.click(within(open!).getByRole("button", { name: "File to Linear" }));
+    expect(client.extractions.file).toHaveBeenCalledWith("e1", { title: e.title, body: e.body, team: e.team });
+    expect(await within(open!).findByText("filing")).toBeInTheDocument();
+  });
+
+  it("shows Jev and the probability of the action on an extraction that Jev decided, and nothing for the user", async () => {
+    renderApp(
+      fakeClient({
+        allExtractions: async () => [
+          extraction({ id: "e1", status: "dropped", decidedBy: "jev", hint: extractionHint() }),
+          extraction({ id: "e2", title: "Second", status: "dropped", decidedBy: "user", hint: extractionHint() }),
+        ],
+        watches: async () => [watch()],
+      }),
+      "/inbox/extractions",
+    );
+    const [jev, mine] = await within(page()).findAllByRole("article");
+    expect(within(jev!).getByText(/^Decided by/).parentElement?.textContent).toBe("Decided by Jev, Jev hint 94%");
+    expect(within(mine!).queryByText(/^Decided by/)).toBeNull();
+  });
+
+  it("shows Watch Tower on an extraction that the merge filed", async () => {
+    renderApp(
+      fakeClient({
+        allExtractions: async () => [
+          extraction({ id: "e1", status: "filed", issue: "WT-50", decidedBy: "watchtower", hint: extractionHint() }),
+        ],
+        watches: async () => [watch()],
+      }),
+      "/inbox/extractions",
+    );
+    const [card] = await within(page()).findAllByRole("article");
+    expect(within(card!).getByText(/^Decided by/).parentElement?.textContent).toBe("Decided by Watch Tower");
   });
 
   it("shows the empty state of each tab", async () => {

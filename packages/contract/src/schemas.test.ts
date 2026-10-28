@@ -8,7 +8,11 @@ import {
   CreateFindingAnswer,
   CreateQuestion,
   CreateSightingHint,
+  CreateRun,
   CreateWatch,
+  OpsState,
+  StartOps,
+  StartWatchRun,
   DoneRow,
   InProgressWatch,
   DecideSighting,
@@ -466,5 +470,26 @@ describe("unfiledBlock", () => {
     ]) {
       expect(isUnfiledBlock(blocked)).toBe(false);
     }
+  });
+});
+
+describe("ops", () => {
+  it("takes only an action of the list in StartOps", () => {
+    for (const action of ["runner", "pull", "up"]) expect(StartOps.parse({ action })).toEqual({ action });
+    for (const body of [{}, { action: "down" }, { action: "up", command: "make down" }]) {
+      expect(StartOps.safeParse(body).success, JSON.stringify(body)).toBe(false);
+    }
+  });
+
+  it("does not start an ops run through CreateRun, StartWatchRun or CreateWatch", () => {
+    expect(CreateRun.safeParse({ watchId: "w1", kind: "ops" }).success).toBe(false);
+    expect(StartWatchRun.safeParse({ kind: "ops" }).success).toBe(false);
+    // With an issue, the refine on kind passes for each kind but chat: only the enum stops ops.
+    expect(CreateWatch.safeParse({ issue: "WT-1", kind: "ops" }).success).toBe(false);
+  });
+
+  it("needs each action in the last ops runs of OpsState", () => {
+    expect(OpsState.safeParse({ supervisor: null, last: { runner: null, pull: null, up: null } }).success).toBe(true);
+    expect(OpsState.safeParse({ supervisor: null, last: { runner: null, pull: null } }).success).toBe(false);
   });
 });

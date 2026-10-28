@@ -10,6 +10,8 @@ export type GitHubPort = {
   push: (input: { cwd: string; branch: string }) => Promise<void>;
   // Fetches origin, so that origin/<base> is current. A merge run merges it.
   fetch: (input: { cwd: string }) => Promise<void>;
+  // The branches that origin has now, from git ls-remote, not from the fetched refs.
+  remoteBranches: (input: { cwd: string }) => Promise<string[]>;
   // The commit of the ref, for example origin/main. Null when the ref does not exist.
   head: (input: { cwd: string; ref: string }) => Promise<string | null>;
   // The number of commits on origin/<base> that origin/<branch> does not have.
@@ -97,6 +99,19 @@ export function createGitHub({
         env: { ...env, GIT_TERMINAL_PROMPT: "0" },
         timeout: FETCH_TIMEOUT_MS,
       });
+    },
+
+    async remoteBranches({ cwd }) {
+      // No password prompt, and a time limit, as in a fetch.
+      const out = await run("git", ["ls-remote", "--heads", "origin"], cwd, {
+        env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+        timeout: FETCH_TIMEOUT_MS,
+      });
+      return out
+        .split("\n")
+        .map((line) => line.split("\t")[1]?.trim())
+        .filter((ref): ref is string => Boolean(ref?.startsWith("refs/heads/")))
+        .map((ref) => ref.slice("refs/heads/".length));
     },
 
     async head({ cwd, ref }) {

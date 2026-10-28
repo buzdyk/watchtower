@@ -128,6 +128,7 @@ describe("claim", () => {
     expect(calls[0]!.prompt).toContain("WT-12 Store the runs");
     expect(calls[0]!.prompt).toContain("Keep each run in SQLite.");
     expect(runUpdates()).toEqual([
+      ["run1", { branch: "greg/wt-12-store-the-runs", base: null }],
       ["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }],
       ["run1", { sdkSessionId: "sdk-1" }],
       ["run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" }],
@@ -188,6 +189,7 @@ describe("claim", () => {
     expect(fake.runs.heartbeat).not.toHaveBeenCalled();
     expect(linear.setStatus).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
+      ["run1", { branch: "greg/wt-12-store-the-runs", base: null }],
       ["run1", { status: "failed", error: "make worktree NAME=wt-12 failed: no slot" }],
     ]);
   });
@@ -199,6 +201,7 @@ describe("claim", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(runUpdates()).toEqual([
+      ["run1", { branch: "greg/wt-12-store-the-runs", base: null }],
       ["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }],
       ["run1", { status: "failed", error: "HTTP 500" }],
     ]);
@@ -316,6 +319,7 @@ describe("claim", () => {
     // The API set the run waiting when it stored the question.
     expect(first.fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1" }));
     expect(first.runUpdates().map(([, update]) => update)).toEqual([
+      { branch: "greg/wt-12-store-the-runs", base: null },
       { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" },
       { sdkSessionId: "sdk-1" },
     ]);
@@ -451,7 +455,7 @@ describe("claim", () => {
     );
     // The first claim reports that the runner claims. The stop reports again, with the cause on one line.
     expect(fake.runner.report.mock.calls).toEqual([
-      [{ claimStop: null }],
+      [{ claimStop: null, usageLimit: null }],
       [
         {
           claimStop: {
@@ -459,6 +463,7 @@ describe("claim", () => {
             since: "2026-10-26T09:00:00.000Z",
             retryAt: "2026-10-26T09:01:00.000Z",
           },
+          usageLimit: null,
         },
       ],
     ]);
@@ -480,6 +485,7 @@ describe("claim", () => {
     expect(fake.runs.claim).toHaveBeenCalledTimes(2);
     expect(fake.runner.report).toHaveBeenLastCalledWith({
       claimStop: expect.objectContaining({ since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:03:00.000Z" }),
+      usageLimit: null,
     });
     clock += 119_999;
     await runner.claim();
@@ -490,7 +496,7 @@ describe("claim", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.runs.update).toHaveBeenCalledWith("run2", { status: "done" });
-    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null });
+    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
     expect(log).toHaveBeenCalledWith(expect.stringContaining("The runner claims runs again."));
 
     // A new stop starts from the first wait, with a new since.
@@ -498,7 +504,7 @@ describe("claim", () => {
     await runner.claim();
     const since = new Date(clock).toISOString();
     const retryAt = new Date(clock + 60_000).toISOString();
-    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: expect.objectContaining({ since, retryAt }) });
+    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: expect.objectContaining({ since, retryAt }), usageLimit: null });
   });
 
   it("stops on an UnreadableBodyError with the body reason, backs off and reports the stop", async () => {
@@ -512,6 +518,7 @@ describe("claim", () => {
     expect(log).toHaveBeenCalledWith(`claim: ${reason}. The runner stops claiming runs until 2026-10-26T09:01:00.000Z.`);
     expect(fake.runner.report).toHaveBeenLastCalledWith({
       claimStop: { reason, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:01:00.000Z" },
+      usageLimit: null,
     });
     expect(fake.runs.failUnreadable).not.toHaveBeenCalled();
 
@@ -524,6 +531,7 @@ describe("claim", () => {
     expect(fake.runs.claim).toHaveBeenCalledTimes(2);
     expect(fake.runner.report).toHaveBeenLastCalledWith({
       claimStop: { reason, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:03:00.000Z" },
+      usageLimit: null,
     });
   });
 
@@ -536,6 +544,7 @@ describe("claim", () => {
     expect(log).not.toHaveBeenCalledWith(expect.stringContaining("cannot be read as JSON"));
     expect(fake.runner.report).toHaveBeenLastCalledWith({
       claimStop: expect.objectContaining({ reason: expect.stringMatching(/^The claimed run without an ID does not parse: /) }),
+      usageLimit: null,
     });
   });
 
@@ -546,7 +555,7 @@ describe("claim", () => {
     await runner.claim();
     clock = 60_000;
     await runner.claim();
-    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null });
+    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
     await runner.claim();
     expect(fake.runs.claim).toHaveBeenCalledTimes(3);
   });
@@ -574,14 +583,14 @@ describe("claim", () => {
     expect(fake.runs.claim).toHaveBeenCalledTimes(1);
     await runner.claim();
     await runner.claim();
-    expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null }], [{ claimStop: null }]]);
+    expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }], [{ claimStop: null, usageLimit: null }]]);
   });
 
   it("sends the stop again on the next claim when its report fails, inside the wait", async () => {
     let clock = Date.parse("2026-10-26T09:00:00.000Z");
     const { fake, runner } = setup({ queue: [], now: () => clock });
     // The runner does not read the answer of a report that succeeds.
-    const ok = { report: { claimStop: null, reportedAt: "2026-10-26T09:00:00.000Z" } };
+    const ok = { report: { claimStop: null, usageLimit: null, reportedAt: "2026-10-26T09:00:00.000Z" } };
     fake.runner.report.mockResolvedValueOnce(ok).mockRejectedValueOnce(new Error("503"));
     fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
     await runner.claim();
@@ -589,15 +598,16 @@ describe("claim", () => {
     await runner.claim();
     const stop = {
       claimStop: expect.objectContaining({ since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:01:00.000Z" }),
+      usageLimit: null,
     };
-    expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null }], [stop], [stop]]);
+    expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }], [stop], [stop]]);
     expect(fake.runs.claim).toHaveBeenCalledTimes(1);
   });
 
   it("sends the clear again on the next claim when its report fails", async () => {
     let clock = 0;
     const { fake, runner } = setup({ queue: [], now: () => clock });
-    const ok = { report: { claimStop: null, reportedAt: "1970-01-01T00:00:00.000Z" } };
+    const ok = { report: { claimStop: null, usageLimit: null, reportedAt: "1970-01-01T00:00:00.000Z" } };
     fake.runner.report.mockResolvedValueOnce(ok).mockResolvedValueOnce(ok).mockRejectedValueOnce(new Error("503"));
     fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
     await runner.claim();
@@ -605,10 +615,10 @@ describe("claim", () => {
     await runner.claim();
     await runner.claim();
     expect(fake.runner.report.mock.calls).toEqual([
-      [{ claimStop: null }],
-      [{ claimStop: expect.objectContaining({ retryAt: new Date(60_000).toISOString() }) }],
-      [{ claimStop: null }],
-      [{ claimStop: null }],
+      [{ claimStop: null, usageLimit: null }],
+      [{ claimStop: expect.objectContaining({ retryAt: new Date(60_000).toISOString() }), usageLimit: null }],
+      [{ claimStop: null, usageLimit: null }],
+      [{ claimStop: null, usageLimit: null }],
     ]);
     expect(fake.runs.claim).toHaveBeenCalledTimes(3);
   });
@@ -982,7 +992,10 @@ describe("implementation runs", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(runUpdates()[0]).toEqual(["run1", { status: "running", error: null }]);
+    expect(runUpdates()[0]).toEqual([
+      "run1",
+      { status: "running", error: null, failedBefore: { error: "The agent ended without a PR." } },
+    ]);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
   });
 
@@ -2596,7 +2609,8 @@ describe("watches that the merge of their PR ends", () => {
     }
   });
 
-  it("file each unfiled extraction to Backlog with the body line, and log one line for each filing", async () => {
+  // WT-397: leftover tells the API that the filing is of the merge, not of the user, and keeps a drop since the list.
+  it("file each unfiled extraction to Backlog with the body line and leftover, and log one line for each filing", async () => {
     const { fake, runner, lines } = leftovers(
       [watchRow()],
       [extraction(), extraction({ id: "e2", team: "NS", body: "Cap the retries." })],
@@ -2605,8 +2619,8 @@ describe("watches that the merge of their PR ends", () => {
     await runner.checkMergedPrs();
     expect(fake.watches.extractions).toHaveBeenCalledWith("w1");
     expect(fake.extractions.file.mock.calls).toEqual([
-      ["e1", { body: filedBody("It stops after one error.") }],
-      ["e2", { body: filedBody("Cap the retries.") }],
+      ["e1", { body: filedBody("It stops after one error."), leftover: true }],
+      ["e2", { body: filedBody("Cap the retries."), leftover: true }],
     ]);
     expect(lines).toEqual([
       `merged check WT-12: ${prUrl} merged, so the runner files extraction e1 to Backlog`,
@@ -2623,8 +2637,8 @@ describe("watches that the merge of their PR ends", () => {
     );
     await runner.checkMergedPrs();
     expect(fake.extractions.file.mock.calls).toEqual([
-      ["e1", { body: `Filed by Watch Tower when ${prUrl} merged.` }],
-      ["e2", { body: `Filed by Watch Tower when ${prUrl} merged.` }],
+      ["e1", { body: `Filed by Watch Tower when ${prUrl} merged.`, leftover: true }],
+      ["e2", { body: `Filed by Watch Tower when ${prUrl} merged.`, leftover: true }],
     ]);
   });
 

@@ -34,6 +34,23 @@ describe("the label of a stored extraction", () => {
   it("is none for an unfiled extraction: it is not a case", () => {
     expect(labelOf({ status: "unfiled", startedWatchId: null }, null)).toBeNull();
   });
+
+  // WT-397: only the actions of the user are labels. An api older than decidedBy sends none: the label takes the
+  // action as of the user.
+  it("is none for an action of Jev, and the action for an action of the user or of an older api", () => {
+    expect(labelOf({ status: "dropped", startedWatchId: null, decidedBy: "jev" }, null)).toBeNull();
+    expect(labelOf({ status: "fixing", startedWatchId: null, decidedBy: "jev" }, null)).toBeNull();
+    expect(labelOf({ status: "filed", startedWatchId: null, decidedBy: "jev" }, null)).toBeNull();
+    expect(labelOf({ status: "filed", startedWatchId: null, decidedBy: null }, null)).toBeNull();
+    expect(labelOf({ status: "dropped", startedWatchId: null, decidedBy: "user" }, null)).toBe("drop");
+    expect(labelOf({ status: "dropped", startedWatchId: null }, null)).toBe("drop");
+  });
+
+  // WT-397: the runner files each leftover extraction when the PR merges (ADR 0016). The user did not pick File.
+  it("is none for the filing of the merge (watchtower)", () => {
+    expect(labelOf({ status: "filed", startedWatchId: null, decidedBy: "watchtower" }, null)).toBeNull();
+    expect(labelOf({ status: "filed", startedWatchId: null, decidedBy: "user" }, null)).toBe("file");
+  });
 });
 
 describe("a stored extraction from before Scope and Dev", () => {
@@ -153,7 +170,7 @@ describe("the stored extractions", () => {
   });
 
   it("parse from an api that does not send hint, such as an api before WT-440", async () => {
-    const { hint: _, ...older } = extraction({ status: "dropped" });
+    const { hint: _, decidedBy: _d, ...older } = extraction({ status: "dropped" });
     const rows = await storedExtractions(api(200, [older]));
     expect(rows).toEqual([
       {
@@ -177,6 +194,11 @@ describe("the stored extractions", () => {
     const newer = extraction({ id: "e2", status: "filed", issue: "WT-9", createdAt: "2026-10-02T10:00:00.000Z" });
     const rows = await storedExtractions(api(200, { items: [unfiled, older, newer], next: null }));
     expect(rows.map((r) => r.id)).toEqual(["e1", "e2", "e3"]);
+  });
+
+  it("keep decidedBy from an api that sends it", async () => {
+    const rows = await storedExtractions(api(200, [extraction({ status: "dropped", decidedBy: "jev" })]));
+    expect(rows[0]?.decidedBy).toBe("jev");
   });
 
   it("stop the export on an error of the api", async () => {

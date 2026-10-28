@@ -5,6 +5,9 @@ RunsOn runner or on the self-hosted runner on the Mac mini. [RunsOn](https://run
 CloudFormation stack in our own AWS account and a GitHub App. It starts one EC2 runner for each
 job, so the job uses no GitHub-hosted minutes.
 
+The check runs on each PR and on each push to `main`. It runs `pnpm install --frozen-lockfile`,
+`pnpm -r typecheck` and `pnpm test`, with Node 22 and pnpm 12. A failed test makes the check red.
+
 The repo variable `CI_RUNNER` selects the runner. A change of the variable needs no commit.
 The case of the value does not matter.
 
@@ -67,8 +70,9 @@ directory with the name `none`.
 2. Run `scripts/ci-runner/setup <registration-token>`.
 3. Tools: the VM image is a minimal Ubuntu image without the apt package lists. The script does
    not install the tools that the job uses. In the VM (`colima ssh --profile ci`), run
-   `sudo apt-get update && sudo apt-get install -y make git python3`. `pnpm test` runs
-   `test/make.sh`, which calls `make` and `python3`, and the shell tests call `git`.
+   `sudo apt-get update && sudo apt-get install -y make git python3 jq`. `pnpm test` runs
+   `test/make.sh`, which calls `make` and `python3`, and `test/prose-lint.sh`, which calls `jq`.
+   The shell tests call `git`.
 4. Login: the LaunchAgent runs only after the user logs in. Turn on automatic login for the user
    (System Settings > Users & Groups). FileVault turns automatic login off. Without automatic
    login, the profile and the runner start only at the next login.

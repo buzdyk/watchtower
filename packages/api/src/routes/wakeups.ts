@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { Hono } from "hono";
-import { AckWakeup, type FileThen, type Wakeup, type WakeupReason } from "@watchtower/contract";
+import { AckWakeup, ClaimQuery, type FileThen, type Wakeup, type WakeupReason } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { fields, wakeups } from "../db/schema.ts";
+import { fields, runs, wakeups } from "../db/schema.ts";
 import { notFound, now, parseJson, validate } from "../http.ts";
 import { giveBackMessage } from "./messages.ts";
+import { ofClaimer } from "./runs.ts";
 
 const columns = {
   id: wakeups.id,
@@ -13,24 +14,30 @@ const columns = {
   reason: wakeups.reason,
   refId: wakeups.refId,
   then: wakeups.then,
+  dueAt: wakeups.dueAt,
   createdAt: wakeups.createdAt,
 };
 
-// then: only a file-extraction wakeup has it.
+// then: only a file-extraction wakeup has it. dueAt: only a usage-limit wakeup has it.
 export async function addWakeup(
   store: Store,
-  wakeup: { reason: WakeupReason; runId: string; refId: string; then?: FileThen | null },
+  wakeup: { reason: WakeupReason; runId: string; refId: string; then?: FileThen | null; dueAt?: string | null },
 ) {
-  await store.insert(wakeups).values({ id: randomUUID(), then: null, ...wakeup, createdAt: now() });
+  await store.insert(wakeups).values({ id: randomUUID(), then: null, dueAt: null, ...wakeup, createdAt: now() });
 }
 
 export function wakeupRoutes(db: Api) {
   return new Hono()
+    // Each pending wakeup, also one that is not due yet: the runner reads its pause from them. kind=ops: only
+    // the wakeups of ops runs, for the supervisor. Without kind: no wakeup of an ops run, for the runner
+    // (ADR 0017).
     .get("/", async (c) => {
+      const { kind } = validate(ClaimQuery, c.req.query());
       const rows = await db
         .select(columns)
         .from(wakeups)
-        .where(isNull(wakeups.ackedAt))
+        .innerJoin(runs, eq(runs.id, wakeups.runId))
+        .where(and(isNull(wakeups.ackedAt), ofClaimer(kind)))
         .orderBy(asc(wakeups.createdAt), asc(wakeups.seq));
       return c.json(rows satisfies Wakeup[]);
     })

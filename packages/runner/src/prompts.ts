@@ -33,6 +33,14 @@ const SUGGEST_LINE = [
   "If suggest_issues fails, list the issues in your reply.",
 ].join("\n");
 
+// record_ask does not stop the run. ask_question does: the run waits for the answer. A full disk needs an
+// action of the user before the step can go on, so ENOSPC stays ask_question.
+const ASK_LINES = [
+  "When an action that only the user can do comes up, and the run can go on without it, call record_ask with a short title and the steps. For example: merge a PR, set a token, log in to a service, or check a proof by hand. Do not only write it in a message.",
+  "When the run cannot go on without a decision or an action of the user, call ask_question, not record_ask.",
+  "If record_ask fails, write the action and its steps in your reply.",
+];
+
 // A full disk stops the step. The agent does not work around it with files of other runs (WT-248).
 const DF_COMMAND = `df -h ${DISK_PATHS.join(" ")}`;
 const ENOSPC_LINE = `On ENOSPC ("no space left on device"), stop the step. Do not copy files from other runs, worktrees or /tmp. Run \`${DF_COMMAND}\` and call ask_question with its output. After the answer, do the step again from the start.`;
@@ -81,6 +89,7 @@ export function systemAppend(
     "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
     "The run pauses after ask_question. It resumes when each of its questions has an answer, with all the answers in one message.",
     RECORD_BAR,
+    ...ASK_LINES,
     ENOSPC_LINE,
     ...(!issue && linear ? [SUGGEST_LINE] : []),
   ];
@@ -119,7 +128,7 @@ export function mergePrompt(pr: number, base: string): string {
     "   Check that `git status` shows no changes from the failed try, then try again. When the error comes back, call ask_question.",
     "   When the merge succeeds but warns `unable to unlink`, the old files stay as untracked files. Run `git clean -fd`, then check that `git status` shows no untracked files. When it shows some, call ask_question.",
     "3. Resolve each conflict. Keep the intent of both sides. When a conflict needs a decision of the user, call ask_question.",
-    "4. Follow the instructions of the repo (AGENTS.md, README.md) for the steps after a merge of the base, for example new migrations on the base.",
+    "4. Follow docs/migrations.md of the repo for the steps after a merge of the base, for example new migrations on the base.",
     "5. Run the checks of the repo. Fix what the merge broke, in a separate commit. A failure that the base also has is not yours: call record_extraction for it.",
     "6. Commit the merge, then call push_branch.",
     "7. Reply with each conflict and how you resolved it, the results of the checks, and the pushed commit. Say what `make down` stopped: the stack of the worktree. In a run, `make down` does not stop a runner of the worktree: say when one still runs. Or say that the repo has no `make down`.",
@@ -248,14 +257,19 @@ function issueHeader(issue: LinearIssue): string[] {
 export const RESTART_PROMPT =
   "The runner restarted before your last turn ended. Check the state of the worktree, then continue the work.";
 
+// The first message of a resume after a Claude usage limit stopped the turn, and the limit is reset.
+export const USAGE_LIMIT_PROMPT =
+  "The work stopped at a Claude usage limit, and the limit is reset. Check the state of the worktree, then continue the work.";
+
 // The run waits for the answer to a question of the agent.
 const QUESTION_OPEN = "Your question to the user is still open. Do not ask it again. Its answer comes in a later turn.";
 
-// A review-answered or runner-restarted wakeup. questionOpen: the restart turn is on a run that waits for the
-// answer to a question.
+// A review-answered, runner-restarted or usage-limit wakeup. questionOpen: the restart turn is on a run that
+// waits for the answer to a question.
 export async function resumePrompt(client: Client, wakeup: Wakeup, questionOpen = false): Promise<string> {
-  if (wakeup.reason === "runner-restarted") {
-    return [RESTART_PROMPT, ...(questionOpen ? [QUESTION_OPEN] : [])].join("\n");
+  if (wakeup.reason === "runner-restarted" || wakeup.reason === "usage-limit") {
+    const first = wakeup.reason === "usage-limit" ? USAGE_LIMIT_PROMPT : RESTART_PROMPT;
+    return [first, ...(questionOpen ? [QUESTION_OPEN] : [])].join("\n");
   }
   return reviewPrompt(await client.reviews.get(wakeup.refId));
 }

@@ -168,8 +168,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // is not done.
       reopen: (watchId: string) => call("POST", `/watches/${id(watchId)}/reopen`, s.Watch),
       // Links the Linear issue to a watch that started without one. Its runs take the issue. 404 when the
-      // issue store has no row for the key. 409 when the watch is done or has another issue, or when the
-      // issue is closed or has a watch that is not done or an active run.
+      // issue store has no row for the key. 409 when the watch is done, has another issue or is an ops watch,
+      // or when the issue is closed or has a watch that is not done or an active run.
       link: (watchId: string, input: s.LinkWatch) => call("POST", `/watches/${id(watchId)}/issue`, s.Watch, input),
       // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt. A new PR also sets
       // prMergedAt and mergeDoneAt back to null. A new URL of the same PR, and the same URL again, keep them.
@@ -180,7 +180,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       merged: (watchId: string, input: s.MergedWatch) =>
         call("POST", `/watches/${id(watchId)}/merged`, s.MergedWatchResult, input),
       // A new run in the watch. 409 when the watch is done or has an active run, and for an implementation
-      // run when the watch has no issue or its issue is not in Todo: it has not passed scoping.
+      // run when the watch has no issue or its issue is not in Todo: it has not passed scoping. 400 when the
+      // watch is an ops watch.
       startRun: (watchId: string, input: s.StartWatchRun) =>
         call("POST", `/watches/${id(watchId)}/runs`, s.Run, input),
       // The chat of the watch: the messages of the user and of all its runs. Oldest first.
@@ -198,6 +199,16 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Oldest first.
       extractions: (watchId: string) =>
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),
+      // Oldest first.
+      asks: (watchId: string) => call("GET", `/watches/${id(watchId)}/asks`, z.array(s.Ask)),
+    },
+    asks: {
+      // The asks of all the watches. Newest first.
+      list: (params: { status?: s.AskStatus } = {}) => call("GET", `/asks${query(params)}`, z.array(s.Ask)),
+      // An open ask on the watch of the run.
+      record: (input: s.RecordAsk) => call("POST", "/asks", s.Ask, input),
+      done: (askId: string) => call("POST", `/asks/${id(askId)}/done`, s.Ask),
+      dismiss: (askId: string) => call("POST", `/asks/${id(askId)}/dismiss`, s.Ask),
     },
     extractions: {
       // The extractions of all the watches, in the order of ExtractionListQuery. With a limit, a page of at most
@@ -241,9 +252,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       list: (params: { issue?: string; status?: s.RunStatus } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
       get: (runId: string) => call("GET", `/runs/${id(runId)}`, s.Run),
       // The oldest queued run, now running. Null on a 204: no run is queued. UnreadableRunError when the run does
-      // not parse. UnreadableBodyError when the body is not JSON.
-      claim: async (): Promise<s.Run | null> => {
-        const json = await request("POST", "/runs/claim");
+      // not parse. UnreadableBodyError when the body is not JSON. Without kind: never an ops run (the runner).
+      // kind ops: only an ops run (the supervisor).
+      claim: async (params: s.ClaimQuery = {}): Promise<s.Run | null> => {
+        const json = await request("POST", `/runs/claim${query(params)}`);
         if (json === undefined) return null;
         const parsed = s.Run.safeParse(json);
         if (parsed.success) return parsed.data;
@@ -258,13 +270,15 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       },
       // A change to running also sets the heartbeat. 409 when the input sets a running run running, or when
       // it sets the run active and the watch is done or another run of the watch or of its issue is active.
+      // For an ops run, also 409 when another ops run is active.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
-      // runner-restarted wakeup, or is failed after INTERRUPT_LIMIT of them in a row. 409 when the run is
-      // not running.
-      interrupt: (runId: string, reason: string) =>
-        call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason } satisfies s.InterruptRun),
+      // runner-restarted wakeup, or is failed after INTERRUPT_LIMIT of them in a row. With resumeAt, the turn
+      // ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the run does not fail.
+      // 409 when the run is not running.
+      interrupt: (runId: string, reason: string, more: Omit<s.InterruptRun, "reason"> = {}) =>
+        call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason, ...more } satisfies s.InterruptRun),
       // The runner starts the agent of the run, and then beats while the agent works.
       heartbeat: (runId: string) => call("POST", `/runs/${id(runId)}/heartbeat`, s.Run),
       // The text the agent writes in the run. It goes into the chat of the watch of the run.
@@ -331,6 +345,25 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         await request("DELETE", "/runner/lease", input, options);
       },
     },
+    ops: {
+      // A new watch without an issue and its queued ops run. A 409 is no error: the result has started false and
+      // the ops run that is queued, running, waiting or interrupted.
+      start: async (input: s.StartOps): Promise<s.OpsStartResult> => {
+        try {
+          return { started: true, run: await call("POST", "/ops", s.Run, input) };
+        } catch (err) {
+          const busy = err instanceof ApiRequestError && err.status === 409 ? s.Run.safeParse(err.raw) : null;
+          if (busy?.success) return { started: false, run: busy.data };
+          throw err;
+        }
+      },
+      // The last report of the supervisor, and the newest ops run of each action.
+      get: () => call("GET", "/ops", s.OpsState),
+    },
+    supervisor: {
+      // The API keeps only the last report of the supervisor, and stamps the time.
+      report: (input: s.PutSupervisor) => call("PUT", "/supervisor", s.SupervisorReport, input),
+    },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.
       list: () => call("GET", "/in-progress", z.array(s.InProgressWatch)),
@@ -378,7 +411,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("POST", `/drafts/${id(root)}/publish/done`, s.ScopingDraft, input),
     },
     wakeups: {
-      pending: () => call("GET", "/wakeups", z.array(s.Wakeup)),
+      // Also the wakeups that are not due yet, each with its dueAt. Without kind: no wakeup of an ops run (the
+      // runner). kind ops: only the wakeups of ops runs (the supervisor).
+      pending: (params: s.ClaimQuery = {}) => call("GET", `/wakeups${query(params)}`, z.array(s.Wakeup)),
       ack: (wakeupId: string, input?: s.AckWakeup) => call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup, input),
     },
   };

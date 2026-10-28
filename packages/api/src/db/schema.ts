@@ -17,17 +17,20 @@ import {
 import type {
   ActivityKind,
   ActivityStatus,
+  AskStatus,
   CheckoutUpdateStatus,
   DiskSpace,
   DraftAction,
   EpicMember,
   ExtractionAction,
+  ExtractionDecider,
   ExtractionStatus,
   FileThen,
   Finding,
   HintAnswer,
   IssuePr,
   MessageAuthor,
+  OpsAction,
   PublishFailure,
   QuestionOption,
   QuestionStatus,
@@ -196,6 +199,8 @@ export const wakeups = pgTable(
     delivered: boolean("delivered").notNull().default(true),
     // file-extraction: what starts after the filing. THEN is a keyword of SQL, so the column has another name.
     then: text("then_start").$type<FileThen>(),
+    // When the runner can resume the run. Null: due at once. Only a usage-limit wakeup sets it.
+    dueAt: timestamptz("due_at"),
   },
   (t) => [index("wakeups_acked_idx").on(t.ackedAt)],
 );
@@ -225,7 +230,7 @@ export const watches = pgTable(
 );
 
 // The statuses of an active run. A waiting run is active: the answer to its question resumes it. An
-// interrupted run is active: its runner-restarted wakeup resumes it. The routes check them, and the two
+// interrupted run is active: its runner-restarted or usage-limit wakeup resumes it. The routes check them, and the two
 // unique indexes of runs back the checks.
 export const activeRunStatuses: RunStatus[] = ["queued", "running", "waiting", "interrupted"];
 
@@ -252,7 +257,13 @@ export const runs = pgTable(
     // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
     // the run, and again when the run starts.
     baseSha: text("base_sha"),
+    // The action of an ops run (ADR 0017). Null for the other kinds.
+    opsAction: text("ops_action").$type<OpsAction>(),
+    // In a dev run: the branch on origin that its worktree started from, and that its PR goes into.
+    base: text("base"),
     error: text("error"),
+    // The error of the run before a chat turn on the failed run. Only a change to running sets it.
+    failedBefore: jsonb("failed_before").$type<{ error: string | null }>(),
     summary: text("summary"),
     sdkSessionId: text("sdk_session_id"),
     // Null until the runner starts the agent.
@@ -260,6 +271,8 @@ export const runs = pgTable(
     createdAt: timestamptz("created_at").notNull(),
     updatedAt: timestamptz("updated_at").notNull(),
     claimedAt: timestamptz("claimed_at"),
+    // The open blockers that hold a queued dev run. Empty when the run is not held.
+    heldBy: jsonb("held_by").$type<string[]>().notNull().default([]),
   },
   (t) => [
     index("runs_status_idx").on(t.status),
@@ -392,6 +405,8 @@ export const extractions = pgTable(
     sha: text("sha"),
     // The watch that the link started after Scope or Dev.
     startedWatchId: text("started_watch_id").references(() => watches.id),
+    // Who took the last action. Null while unfiled and not filing.
+    decidedBy: text("decided_by").$type<ExtractionDecider>(),
     // The agent tool call that made the row.
     toolCallId: text("tool_call_id"),
     createdAt: timestamptz("created_at").notNull(),
@@ -399,6 +414,30 @@ export const extractions = pgTable(
     decidedAt: timestamptz("decided_at"),
   },
   (t) => [index("extractions_watch_idx").on(t.watchId), uniqueIndex("extractions_tool_call_idx").on(t.toolCallId)],
+);
+
+// An action that only the user can do, which the agent of a run recorded with record_ask.
+export const asks = pgTable(
+  "asks",
+  {
+    seq,
+    id: text("id").primaryKey(),
+    watchId: text("watch_id")
+      .notNull()
+      .references(() => watches.id),
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    status: text("status").$type<AskStatus>().notNull(),
+    // The agent tool call that made the row.
+    toolCallId: text("tool_call_id"),
+    createdAt: timestamptz("created_at").notNull(),
+    // When the user marked the ask done or dismissed it.
+    closedAt: timestamptz("closed_at"),
+  },
+  (t) => [index("asks_watch_idx").on(t.watchId), index("asks_status_idx").on(t.status), uniqueIndex("asks_tool_call_idx").on(t.toolCallId)],
 );
 
 // An issue list that the agent of a watch without an issue sent with suggest_issues.
@@ -463,10 +502,22 @@ export const runnerReport = pgTable("runner_report", {
   claimStopReason: text("claim_stop_reason"),
   claimStopSince: timestamptz("claim_stop_since"),
   claimRetryAt: timestamptz("claim_retry_at"),
+  // The pause of the runner at a Claude usage limit. Null when the runner is not paused.
+  usageLimitSince: timestamptz("usage_limit_since"),
+  usageLimitResetsAt: timestamptz("usage_limit_resets_at"),
+  usageLimitType: text("usage_limit_type"),
   reportedAt: timestamptz("reported_at"),
   leaseRunner: text("lease_runner"),
   leasePid: integer("lease_pid"),
   leaseExpiresAt: timestamptz("lease_expires_at"),
+});
+
+// One row: the last report of the supervisor (ADR 0017). No row before the first report. A new report
+// replaces it.
+export const supervisorReport = pgTable("supervisor_report", {
+  id: integer("id").primaryKey(),
+  pid: integer("pid").notNull(),
+  reportedAt: timestamptz("reported_at").notNull(),
 });
 
 // One sighting for each issue at most. A decided sighting stays, so the issue does not come back.

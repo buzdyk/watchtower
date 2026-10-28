@@ -30,6 +30,12 @@ describe("ensureWorktree", () => {
     expect(options.env).toMatchObject({ NAME: "wt-12", BRANCH: "greg/wt-12-store", BASE: "origin/main" });
   });
 
+  it("passes the base of the run to make, for a run stacked on its blocker", async () => {
+    const { make, worktrees } = setup();
+    await worktrees.ensureWorktree({ key: "WT-12", branch: "b", base: "origin/greg/wt-7" });
+    expect(make.mock.calls[0]![2].env).toMatchObject({ NAME: "wt-12", BRANCH: "b", BASE: "origin/greg/wt-7" });
+  });
+
   it("runs make once for a worktree that exists, and logs its WARN lines", async () => {
     const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
     const path = join(repo, ".worktrees", "wt-12");

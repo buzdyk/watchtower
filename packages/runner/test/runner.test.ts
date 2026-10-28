@@ -274,8 +274,8 @@ describe("startRun", () => {
   it("does not post an API error from the SDK as an agent message", async () => {
     const { fake, runner } = setup(async function* () {
       yield init("sdk-1");
-      yield { ...assistant([{ type: "text", text: "API Error: rate limit" }]), error: "rate_limit" } as SDKMessage;
-      yield result({ is_error: true, result: "rate limit" });
+      yield { ...assistant([{ type: "text", text: "API Error: overloaded" }]), error: "overloaded" } as SDKMessage;
+      yield result({ is_error: true, result: "overloaded" });
     });
     expect(await runner.startRun(claimed, start)).toBe("failed");
     expect(fake.runs.addMessage).not.toHaveBeenCalled();
@@ -805,7 +805,12 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(1);
-    expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", { status: "running", error: null });
+    // The change to running keeps the error of the failed run as failedBefore of the turn.
+    expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", {
+      status: "running",
+      error: null,
+      failedBefore: { error: "boom" },
+    });
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "Retried.", subagent: null });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
     expect(fake.runs.update).toHaveBeenCalledTimes(2);
@@ -2132,6 +2137,25 @@ describe("restarts", () => {
       ["stale", "No heartbeat. The runner stopped without a clean shutdown."],
       ["crashed", "No heartbeat. The runner stopped without a clean shutdown."],
     ]);
+  });
+
+  it("does not claim, resume or interrupt an ops run: the claim and the wakeups have no kind, and the check skips ops runs", async () => {
+    const { fake, runner, clock } = setup(async function* () {
+      yield result();
+    }, 1_000);
+    const at = new Date(0).toISOString();
+    // The supervisor runs the ops run, so the run beats in the supervisor, not here.
+    fake.runs.list.mockResolvedValue([
+      run({ id: "ops", kind: "ops", opsAction: "up", issue: null, lastHeartbeatAt: at, claimedAt: at }),
+      run({ id: "stale", lastHeartbeatAt: at, claimedAt: at }),
+    ]);
+    clock.now = 60_000;
+    await runner.poll();
+    await runner.claim();
+    expect(fake.runs.interrupt.mock.calls).toEqual([["stale", "No heartbeat. The runner stopped without a clean shutdown."]]);
+    // Without kind, the API gives no ops run and no wakeup of an ops run.
+    expect(fake.wakeups.pending.mock.calls).toEqual([[]]);
+    expect(fake.runs.claim.mock.calls).toEqual([[]]);
   });
 
   it("does not interrupt a run that this process runs, and goes on after a 409", async () => {

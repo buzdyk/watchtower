@@ -7,13 +7,13 @@
 # Local Claude settings, per user.
 .claude/settings.local.json
 
-# Target repos of the runner, cloned by .devcontainer/post-create.sh.
+# Target repos of the runner, cloned by .devcontainer/repos.sh (post-create.sh runs it).
 /repos/
 
 # Worktrees from make worktree.
 /.worktrees/
 
-# Local data: the Postgres of the stack (.data/pg), the runner log and pid, and the old SQLite store.
+# Local data: the Postgres of the stack (.data/pg) and the runner log and pid.
 .data/
 
 # Proof files from /proof-pr. They go to Linear, never into git.

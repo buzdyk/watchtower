@@ -5,6 +5,7 @@ import {
   CreateExtractionHint,
   EXTRACTION_QUESTION,
   Extraction,
+  type ExtractionDecider,
   DIALOG_MESSAGES,
   ExtractionHint,
   extractionHintAnswer,
@@ -168,6 +169,60 @@ function requireUnfiled(extraction: Extraction) {
   if (extraction.filing) throw conflict("extraction is already being filed");
 }
 
+// Throws 409 when File cannot start: the extraction is not unfiled or dropped, or waits for the runner to file it.
+// File on a dropped extraction undoes the drop.
+function requireFileable(extraction: Extraction) {
+  if (extraction.status !== "unfiled" && extraction.status !== "dropped") throw conflict(`extraction is already ${extraction.status}`);
+  if (extraction.filing) throw conflict("extraction is already being filed");
+}
+
+// The action of File: stores the changes and makes a file-extraction wakeup. The new filing clears the error of
+// the last one.
+async function fileExtraction(
+  tx: Store,
+  extraction: Extraction,
+  { then, leftover: _leftover, ...input }: FileExtraction,
+  decidedBy: ExtractionDecider,
+) {
+  await tx.update(extractions).set({ ...input, status: "unfiled", error: null, decidedBy }).where(eq(extractions.id, extraction.id));
+  await addWakeup(tx, { reason: "file-extraction", runId: extraction.runId, refId: extraction.id, then: then ?? null });
+}
+
+async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: ExtractionDecider) {
+  await tx.update(extractions).set({ status: "dropped", error: null, decidedBy, decidedAt: now() }).where(eq(extractions.id, extraction.id));
+}
+
+// Why Fix here is not available on the extraction, or null. A done watch has no unfiled extraction. After the
+// merge of the PR, a fix goes to a merged branch (ADR 0016). Fix here starts no run, so the latest run of the
+// watch needs a worktree.
+async function fixHereBlock(tx: Reader, extraction: Extraction): Promise<string | null> {
+  const watch = await requireWatch(tx, extraction.watchId);
+  if (watch.doneAt) return "the watch is done";
+  if (watch.prMergedAt) return "the PR of the watch merged";
+  if (!(await latestRun(tx, extraction.watchId))?.worktree) return "the latest run of the watch has no worktree";
+  return null;
+}
+
+// The action of Fix here: a user message to the watch resumes the latest run.
+async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionDecider) {
+  const [row] = await tx
+    .update(extractions)
+    .set({ status: "fixing", error: null, decidedBy })
+    .where(eq(extractions.id, extraction.id))
+    .returning(fields(extractions));
+  await addUserMessage(tx, extraction.watchId, fixHereMessage(row!));
+}
+
+// With auto, the action of the answer of the hint: File with no changes, Drop, or Fix here when it is available.
+// Scope, Dev and no answer leave the extraction unfiled for the user. After a failed filing (error), the user
+// decides (ADR 0016), so no action.
+async function actOnHint(tx: Store, extraction: Extraction, answer: ExtractionHint["answer"]) {
+  if (extraction.error) return;
+  if (answer === "file") await fileExtraction(tx, extraction, {}, "jev");
+  else if (answer === "drop") await dropExtraction(tx, extraction, "jev");
+  else if (answer === "fix" && (await fixHereBlock(tx, extraction)) === null) await fixHere(tx, extraction, "jev");
+}
+
 // A filed extraction is work of a watch, not a new issue for the inbox. The Linear issue gets a
 // dismissed sighting, so the sync does not open a sighting for it. An open sighting from a sync
 // before the link is dismissed. A decided sighting stays as it is.
@@ -234,7 +289,16 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
   } satisfies PendingExtractionHint;
 }
 
-export function extractionRoutes(db: Api) {
+// Parses WATCHTOWER_EXTRACTION_AUTO. Off when the value is not set, empty or 0. Each value other than 1 or 0 stops
+// the start: thus a typo such as "true" does not leave the setting off with no message.
+export function parseExtractionAuto(value: string | undefined): boolean {
+  if (value === undefined || value === "" || value === "0") return false;
+  if (value === "1") return true;
+  throw new Error(`WATCHTOWER_EXTRACTION_AUTO must be 1 or 0, not "${value}".`);
+}
+
+// auto: the API does the action of the answer of each hint for EXTRACTION_QUESTION (WATCHTOWER_EXTRACTION_AUTO).
+export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } = {}) {
   return new Hono()
     // The extractions of all the watches, in pages: see ExtractionListQuery. The page reads one row more than
     // the limit, to know if a next page comes.
@@ -279,7 +343,8 @@ export function extractionRoutes(db: Api) {
       return c.json(out);
     })
     // Only an unfiled extraction that is not filing gets a hint, one for each question. The answer follows
-    // from the probabilities.
+    // from the probabilities. With auto, the action of the answer for EXTRACTION_QUESTION is in the same
+    // transaction, decided by Jev.
     .post("/:id/hints", async (c) => {
       const input = await readBody(c, CreateExtractionHint);
       const row = await db.write(async (tx) => {
@@ -293,6 +358,7 @@ export function extractionRoutes(db: Api) {
           .onConflictDoNothing({ target: [extractionHints.extractionId, extractionHints.question] })
           .returning({ id: extractionHints.id });
         if (inserted.length === 0) throw conflict("the extraction has a hint for this question");
+        if (auto && hint.question === EXTRACTION_QUESTION) await actOnHint(tx, extraction, hint.answer);
         return hint;
       });
       return c.json(row satisfies ExtractionHint, 201);
@@ -332,17 +398,17 @@ export function extractionRoutes(db: Api) {
     // Stores the changes of the user and makes a file-extraction wakeup. No run starts:
     // the runner creates the Linear issue and links it. The wakeup keeps then (Scope or Dev), so the
     // runner picks the Linear status from it, and the link starts the watch. A new filing has a new wakeup,
-    // so a plain File after a failed Scope starts no watch.
+    // so a plain File after a failed Scope starts no watch. File on a dropped extraction undoes the drop.
+    // leftover: the runner files the extraction after the merge of the PR (ADR 0016). Only an unfiled extraction
+    // that is not filing, so a drop since the list of the runner stays, and the action is of "watchtower".
     .post("/:id/file", async (c) => {
-      const { then, ...input } = await readBody(c, FileExtraction);
+      const input = await readBody(c, FileExtraction);
       const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
-        requireUnfiled(extraction);
+        if (input.leftover) requireUnfiled(extraction);
+        else requireFileable(extraction);
         requireNotDone(await requireWatch(tx, extraction.watchId));
-        // The new filing clears the error of the last one.
-        await tx.update(extractions).set({ ...input, error: null }).where(eq(extractions.id, extraction.id));
-        const wakeup = { reason: "file-extraction", runId: extraction.runId, refId: extraction.id, then: then ?? null } as const;
-        await addWakeup(tx, wakeup);
+        await fileExtraction(tx, extraction, input, input.leftover ? "watchtower" : "user");
         return requireExtraction(tx, extraction.id);
       });
       return c.json(row satisfies Extraction);
@@ -351,30 +417,21 @@ export function extractionRoutes(db: Api) {
       const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         requireUnfiled(extraction);
-        const [row] = await tx
-          .update(extractions)
-          .set({ status: "dropped", error: null, decidedAt: now() })
-          .where(eq(extractions.id, extraction.id))
-          .returning(fields(extractions));
-        return toExtraction(tx, row!);
+        await dropExtraction(tx, extraction, "user");
+        return requireExtraction(tx, extraction.id);
       });
       return c.json(row satisfies Extraction);
     })
     // The latest run of the watch fixes the extraction in its worktree: a user message to the watch resumes
-    // it through a chat-reply wakeup. No new run starts, so a watch whose latest run has no worktree gets 409.
+    // it through a chat-reply wakeup. 409 when Fix here is not available (fixHereBlock).
     .post("/:id/fix-here", async (c) => {
       const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         requireUnfiled(extraction);
-        requireNotDone(await requireWatch(tx, extraction.watchId));
-        if (!(await latestRun(tx, extraction.watchId))?.worktree) throw conflict("the latest run of the watch has no worktree");
-        const [row] = await tx
-          .update(extractions)
-          .set({ status: "fixing", error: null })
-          .where(eq(extractions.id, extraction.id))
-          .returning(fields(extractions));
-        await addUserMessage(tx, extraction.watchId, fixHereMessage(row!));
-        return toExtraction(tx, row!);
+        const block = await fixHereBlock(tx, extraction);
+        if (block) throw conflict(block);
+        await fixHere(tx, extraction, "user");
+        return requireExtraction(tx, extraction.id);
       });
       return c.json(row satisfies Extraction);
     })
@@ -388,7 +445,7 @@ export function extractionRoutes(db: Api) {
         requireNotDone(await requireWatch(tx, extraction.watchId));
         const [row] = await tx
           .update(extractions)
-          .set({ status: "unfiled", error: null })
+          .set({ status: "unfiled", error: null, decidedBy: null })
           .where(eq(extractions.id, extraction.id))
           .returning(fields(extractions));
         return toExtraction(tx, row!);
@@ -465,7 +522,7 @@ export function extractionRoutes(db: Api) {
           )
           .returning({ id: wakeups.id });
         if (!acked) throw conflict("the filing of the wakeup already ended");
-        const [row] = await tx.update(extractions).set({ error }).where(eq(extractions.id, extraction.id)).returning(fields(extractions));
+        const [row] = await tx.update(extractions).set({ error, decidedBy: null }).where(eq(extractions.id, extraction.id)).returning(fields(extractions));
         return toExtraction(tx, row!);
       });
       return c.json(row satisfies Extraction);

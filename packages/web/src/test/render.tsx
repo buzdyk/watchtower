@@ -2,7 +2,7 @@ import { act, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
-import { ApiRequestError, type ChangeTopic, type Extraction, type Question, type Run, type Sighting } from "@watchtower/contract";
+import { ApiRequestError, type Ask, type ChangeTopic, type Extraction, type Question, type Run, type Sighting } from "@watchtower/contract";
 import { App } from "../App.tsx";
 import { type ChangeSignal, type ChangeSource, ChangesProvider } from "../changes.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
@@ -68,6 +68,12 @@ export function fakeClient(overrides: {
   dropExtraction?: WebClient["extractions"]["drop"];
   fixHere?: WebClient["extractions"]["fixHere"];
   unfix?: WebClient["extractions"]["unfix"];
+  // The asks of a watch.
+  asks?: () => Promise<Ask[]>;
+  // The asks of all the watches. The list with a status gives the ones with that status.
+  allAsks?: () => Promise<Ask[]>;
+  doneAsk?: WebClient["asks"]["done"];
+  dismissAsk?: WebClient["asks"]["dismiss"];
   // Every question, for a list without a status. Defaults to the open and the answered ones.
   all?: () => Promise<Question[]>;
   // The questions of a list with a run ID.
@@ -134,6 +140,7 @@ export function fakeClient(overrides: {
         overrides.createWatch ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
       extractions: vi.fn<WebClient["watches"]["extractions"]>(overrides.extractions ?? (() => Promise.resolve([]))),
+      asks: vi.fn<WebClient["watches"]["asks"]>(overrides.asks ?? (() => Promise.resolve([]))),
       done: vi.fn<WebClient["watches"]["done"]>(
         overrides.doneWatch ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
@@ -175,6 +182,14 @@ export function fakeClient(overrides: {
       unfix: vi.fn<WebClient["extractions"]["unfix"]>(
         overrides.unfix ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
+    },
+    asks: {
+      list: vi.fn<WebClient["asks"]["list"]>(async (params = {}) => {
+        const all = await (overrides.allAsks ?? (() => Promise.resolve([])))();
+        return params.status ? all.filter((a) => a.status === params.status) : all;
+      }),
+      done: vi.fn<WebClient["asks"]["done"]>(overrides.doneAsk ?? (() => Promise.reject(new Error("not stubbed")))),
+      dismiss: vi.fn<WebClient["asks"]["dismiss"]>(overrides.dismissAsk ?? (() => Promise.reject(new Error("not stubbed")))),
     },
     sightings: {
       list: vi.fn<WebClient["sightings"]["list"]>(overrides.sightings ?? (() => Promise.resolve([]))),

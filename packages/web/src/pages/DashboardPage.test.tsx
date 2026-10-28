@@ -1,7 +1,7 @@
 import { act, screen, within } from "@testing-library/react";
 import type { CheckoutReport, RunnerReport } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { question, sighting } from "../test/fixtures.ts";
+import { ask, question, sighting } from "../test/fixtures.ts";
 import { fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
@@ -19,21 +19,24 @@ describe("dashboard", () => {
       fakeClient({
         sightings: async () => [sighting(), sighting({ id: "si2", issue: "WT-31" })],
         open: async () => [question()],
+        allAsks: async () => [ask(), ask({ id: "k2" }), ask({ id: "k3" })],
       }),
     );
     const page = screen.getByRole("region", { name: "Dashboard" });
     expect(within(page).getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
     const lines = within(page).getAllByRole("listitem");
-    expect(lines).toHaveLength(4);
+    expect(lines).toHaveLength(5);
     expect(await within(lines[0]!).findByText("2 open")).toBeInTheDocument();
     expect(await within(lines[1]!).findByText("1 open")).toBeInTheDocument();
+    expect(await within(lines[3]!).findByText("3 open")).toBeInTheDocument();
     expect(lines.map((l) => within(l).getByRole("link").getAttribute("href"))).toEqual([
       "/inbox/routing",
       "/inbox/questions",
       "/inbox/extractions",
+      "/inbox/asks",
       "/events",
     ]);
-    expect(lines.map((l) => within(l).getByRole("link").textContent)).toEqual(["Routing", "Questions", "Extractions", "Events"]);
+    expect(lines.map((l) => within(l).getByRole("link").textContent)).toEqual(["Routing", "Questions", "Extractions", "Asks", "Events"]);
   });
 
   it("shows a zero count when nothing is open", async () => {
@@ -41,15 +44,18 @@ describe("dashboard", () => {
     const lines = screen.getAllByRole("listitem").filter((l) => l.closest("main"));
     expect(await within(lines[0]!).findByText("0 open")).toBeInTheDocument();
     expect(within(lines[1]!).getByText("0 open")).toBeInTheDocument();
+    expect(await within(lines[3]!).findByText("0 open")).toBeInTheDocument();
   });
 
   it("shows could not load, and no count, when a list fails to load", async () => {
-    renderApp(fakeClient({ sightings: down, open: down }));
+    renderApp(fakeClient({ sightings: down, open: down, allAsks: down }));
     const lines = screen.getAllByRole("listitem").filter((l) => l.closest("main"));
     expect(await within(lines[0]!).findByRole("status")).toHaveTextContent("Could not load.");
     expect(await within(lines[1]!).findByRole("status")).toHaveTextContent("Could not load.");
+    expect(await within(lines[3]!).findByRole("status")).toHaveTextContent("Could not load.");
     expect(lines[0]).not.toHaveTextContent("open");
     expect(lines[1]).not.toHaveTextContent("open");
+    expect(lines[3]).not.toHaveTextContent("open");
   });
 
   it("marks the last count as old when a refresh fails", async () => {
@@ -222,6 +228,7 @@ describe("the claim of the runner", () => {
   const reason = "The claimed run without an ID does not parse: id: Invalid input: expected string, received number";
   const stopped = (retryIn: number): RunnerReport => ({
     claimStop: { reason, since: at(-5 * 60_000), retryAt: at(retryIn) },
+    usageLimit: null,
     reportedAt: at(-5 * 60_000),
   });
 
@@ -245,7 +252,7 @@ describe("the claim of the runner", () => {
 
   it("shows nothing while the runner claims runs, or before the first report", async () => {
     for (const runner of [
-      async () => ({ report: { claimStop: null, reportedAt: at(0) } }),
+      async () => ({ report: { claimStop: null, usageLimit: null, reportedAt: at(0) } }),
       async () => ({ report: null }),
     ]) {
       const client = fakeClient({ runner });
@@ -253,9 +260,43 @@ describe("the claim of the runner", () => {
       await vi.waitFor(() => expect(client.runner.get).toHaveBeenCalled());
       await act(async () => {});
       expect(screen.queryByText(/stopped claiming runs/)).toBeNull();
+      expect(screen.queryByText(/usage limit/)).toBeNull();
       expect(screen.queryByText(/state of the claim/)).toBeNull();
       unmount();
     }
+  });
+
+  it("says that the runner is paused at a usage limit until the reset time", async () => {
+    const usageLimit = { since: at(-60 * 60_000), resetsAt: at(4 * 60 * 60_000), limit: "five_hour" };
+    renderApp(fakeClient({ runner: async () => ({ report: { claimStop: null, usageLimit, reportedAt: at(0) } }) }));
+    const status = await screen.findByText(/paused at a Claude usage limit/);
+    expect(status).toHaveTextContent(
+      `The runner is paused at a Claude usage limit until ${formatDate(usageLimit.resetsAt)}. Queued runs and answers wait.`,
+    );
+    expect(within(status).getByText(formatDate(usageLimit.resetsAt))).toHaveAttribute("dateTime", usageLimit.resetsAt);
+    expect(screen.queryByText(/stopped claiming runs/)).toBeNull();
+  });
+
+  it("says that the limit was due to reset, and not that the runner is paused, when the reset time has passed", async () => {
+    const usageLimit = { since: at(-60 * 60_000), resetsAt: at(-2 * 60_000), limit: "five_hour" };
+    renderApp(fakeClient({ runner: async () => ({ report: { claimStop: null, usageLimit, reportedAt: at(-60 * 60_000) } }) }));
+    const status = await screen.findByText(/usage limit/);
+    expect(status).toHaveTextContent(/^The Claude usage limit was due to reset .+\.$/);
+    expect(within(status).getByText(formatDate(usageLimit.resetsAt))).toHaveAttribute("dateTime", usageLimit.resetsAt);
+    expect(screen.queryByText(/paused|wait/)).toBeNull();
+  });
+
+  it("shows the pause and the stop together, and the refresh failure once", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const usageLimit = { since: at(-60 * 60_000), resetsAt: at(4 * 60 * 60_000), limit: null };
+    let load: () => Promise<{ report: RunnerReport }> = async () => ({ report: { ...stopped(3 * 60_000), usageLimit } });
+    renderApp(fakeClient({ runner: () => load() }));
+    expect(await screen.findByText(/paused at a Claude usage limit/)).toBeInTheDocument();
+    expect(screen.getByText(/stopped claiming runs/)).toBeInTheDocument();
+    load = down;
+    await reload();
+    expect(screen.getAllByText("Could not refresh.")).toHaveLength(1);
+    expect(screen.getByText(/stopped claiming runs/).closest("p")).toHaveTextContent(/Could not refresh\.$/);
   });
 
   it("warns when the state of the claim does not load", async () => {
@@ -290,7 +331,7 @@ describe("the claim of the runner", () => {
 
   it("says that it could not refresh when a refresh fails after a report with no stop", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let load: () => Promise<{ report: RunnerReport }> = async () => ({ report: { claimStop: null, reportedAt: at(0) } });
+    let load: () => Promise<{ report: RunnerReport }> = async () => ({ report: { claimStop: null, usageLimit: null, reportedAt: at(0) } });
     const client = fakeClient({ runner: () => load() });
     renderApp(client);
     await vi.waitFor(() => expect(client.runner.get).toHaveBeenCalled());

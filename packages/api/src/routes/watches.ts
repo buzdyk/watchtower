@@ -17,6 +17,7 @@ import {
   samePr,
   unfiledBlock,
   type Activity,
+  type Ask,
   type Extraction,
   type MergedWatchResult,
   type Message,
@@ -30,6 +31,7 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { extractions, fields, issues, questions, runs, sightings, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
+import { listAsks } from "./asks.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { active, insertRun, requireChatFits, selectRuns, toRun } from "./runs.ts";
@@ -56,7 +58,7 @@ export async function lockWatch(store: Store, id: string): Promise<Watch> {
   return row;
 }
 
-// Throws 409 when the user marked the watch done. A done watch gets no new run and no new extraction.
+// Throws 409 when the user marked the watch done. A done watch gets no new run, no new extraction and no new ask.
 export function requireNotDone(watch: Watch) {
   if (watch.doneAt) throw conflict("the watch is done");
 }
@@ -80,11 +82,20 @@ async function requireNoOpenWatch(store: Reader, issue: string) {
 
 // A watch with a chat run is a chat (ADR 0011).
 export async function isChat(store: Reader, watchId: string): Promise<boolean> {
+  return hasRunOfKind(store, watchId, "chat");
+}
+
+// An ops watch holds one ops run: it takes no other run and no issue (ADR 0017).
+export async function isOps(store: Reader, watchId: string): Promise<boolean> {
+  return hasRunOfKind(store, watchId, "ops");
+}
+
+async function hasRunOfKind(store: Reader, watchId: string, kind: "chat" | "ops"): Promise<boolean> {
   const row = await first(
     store
       .select({ id: runs.id })
       .from(runs)
-      .where(and(eq(runs.watchId, watchId), eq(runs.kind, "chat")))
+      .where(and(eq(runs.watchId, watchId), eq(runs.kind, kind)))
       .limit(1),
   );
   return Boolean(row);
@@ -273,6 +284,7 @@ async function linkIssue(store: Store, id: string, issue: string): Promise<Watch
   const watch = await lockWatch(store, id);
   if (watch.issue === issue) return watch;
   if (watch.issue) throw conflict(`the watch already has issue ${watch.issue}`);
+  if (await isOps(store, watch.id)) throw conflict("an ops watch takes no issue");
   requireNotDone(watch);
   const row = await first(store.select().from(issues).where(eq(issues.key, issue)).limit(1));
   if (!row) throw new HttpError(404, { error: `issue ${issue} is not synced or does not exist` });
@@ -388,6 +400,10 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     .get("/:id/extractions", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));
       return c.json((await listExtractions(db, watch.id)) satisfies Extraction[]);
+    })
+    .get("/:id/asks", async (c) => {
+      const watch = await requireWatch(db, c.req.param("id"));
+      return c.json((await listAsks(db, watch.id)) satisfies Ask[]);
     })
     .post("/:id/done", async (c) => {
       const watch = await db.write((tx) => markDone(tx, c.req.param("id")));
