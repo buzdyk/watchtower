@@ -14,6 +14,7 @@ The command makes `.worktrees/<name>` on its branch, with a copy of the `.env` f
 
 - When the local branch is behind `origin/<branch>`, the command fast-forwards it.
 - When the branch has diverged from `origin/<branch>`, or git refuses the fast-forward, the command warns and uses the local branch.
+- When the fast-forward fails, the command resets the worktree to the local branch. It removes the files that the merge added for the commits of origin, so that a `git add -A` in a run does not commit them. It does not remove a file through a symlink. The WARN line gives the reason of git, because the runner log keeps only the WARN lines.
 - When the branch is checked out in another worktree under `.worktrees/`, the command uses that worktree and changes nothing.
 - When the branch is checked out in the primary checkout or outside `.worktrees/`, the command fails.
 
@@ -22,6 +23,8 @@ When an entry of `node_modules/.bin` at the root of the worktree or in a `packag
 ## The stack of a worktree
 
 `make up` in the worktree runs beside the primary stack, with no runner. `make up WORKTREE_RUNNER=1` or `make runner` starts one. That runner uses the api of the worktree, also when the shell has another `WATCHTOWER_API_URL`. Each worktree has its own database: see [stack.md](stack.md).
+
+The port of the primary api is `WATCHTOWER_API_PORT` of the `.env` of the primary checkout, else 8100. In a worktree, no runner starts when the port of the runner URL is empty or is the port of the primary api. Examples: a worktree `.env` without `WATCHTOWER_API_PORT`, a copy of the primary `.env`, or the port of the primary api in `WATCHTOWER_API_PORT` on the command line.
 
 ## A run of the runner
 
