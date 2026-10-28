@@ -81,6 +81,21 @@ export function toolCallId(extra: unknown): string | undefined {
   return typeof id === "string" && id !== "" ? id : undefined;
 }
 
+// ask_question. onAsked runs after the API stored the question: the turn must then end.
+export function askQuestionTool(client: Client, runId: string, onAsked: () => void): SdkMcpToolDefinition<any> {
+  return tool(
+    ASK_QUESTION,
+    "Ask the user a decision question with options and your recommendation. The run pauses after this call. It resumes when each of its questions has an answer, with all the answers in one message.",
+    questionShape,
+    (args, extra) =>
+      call(CreateQuestion, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
+        const question = await client.questions.create(input);
+        onAsked();
+        return { questionId: question.id, status: "waiting for an answer" };
+      }),
+  );
+}
+
 export function createToolset({
   client,
   runId,
@@ -97,17 +112,7 @@ export function createToolset({
 
   // The API takes the issue of the watch, so a run without an issue asks too.
   const questionTools = (): SdkMcpToolDefinition<any>[] => {
-    const askQuestion = tool(
-      ASK_QUESTION,
-      "Ask the user a decision question with options and your recommendation. The run pauses after this call. It resumes when each of its questions has an answer, with all the answers in one message.",
-      questionShape,
-      (args, extra) =>
-        call(CreateQuestion, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
-          const question = await client.questions.create(input);
-          asked = true;
-          return { questionId: question.id, status: "waiting for an answer" };
-        }),
-    );
+    const askQuestion = askQuestionTool(client, runId, () => (asked = true));
 
     const recordDecision = tool(
       RECORD_DECISION,

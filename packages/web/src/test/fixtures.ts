@@ -62,6 +62,8 @@ export function run(overrides: Partial<Run> = {}): Run {
     claimedAt: null,
     stack: null,
     opsAction: null,
+    summary: null,
+    opsFollowUp: null,
     heldBy: [],
     ...overrides,
   });

@@ -1,4 +1,4 @@
-import type { Client, Finding, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
+import type { Client, Finding, OpsAction, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
 import { DISK_PATHS } from "./disk.ts";
 import type { LinearIssue } from "./linear.ts";
 
@@ -343,3 +343,66 @@ function findingText(f: Finding): string {
   }
   return lines.join("\n");
 }
+
+// The system prompt of the ops agent (ADR 0017). It replaces the prompt of Claude Code: the agent has only the
+// ops tools, and no shell or file tools.
+export function opsSystemPrompt(): string {
+  return [
+    "You are the ops agent of Watch Tower. You run one fixed ops action in the checkout of the stack.",
+    "You have only these tools: op_check, op_execute, op_health, ask_question and op_finish.",
+    "You have no shell, no file tools and no other tools. You cannot run a command that is not the command of the action.",
+    "op_execute runs the command of the action once in a run. It refuses a second call.",
+    "When a tool refuses, do not try to go around it. Call op_finish with status failed and the reason.",
+    "Write each summary in one to three short sentences. Say what ran, what the result was, and what the user must do next.",
+    "The supervisor adds the facts of the run to your summary: the failed step, the end of the output and the follow-up.",
+  ].join("\n");
+}
+
+const OPS_STEPS: Record<OpsAction, string[]> = {
+  runner: [
+    "The action is runner. The command is `make runner`. It restarts the runner of this checkout.",
+    ...stopsRunsSteps("The restart stops the turns of these runs. They resume after the restart."),
+    "4. Call op_health. It waits up to 1 minute for the new runner to take the runner lease.",
+    "5. Call op_finish. Use status done when op_execute gave exit code 0 and op_health gave healthy true. Else use status failed with the reason.",
+  ],
+  up: [
+    "The action is up. The command is `make up`. It builds and starts the compose stack, and restarts the runner.",
+    ...stopsRunsSteps("make up stops the turns of these runs. They resume after the restart."),
+    "4. Call op_health. It waits up to 3 minutes for each service to be healthy.",
+    "5. Call op_finish. Use status done when op_execute gave exit code 0 and op_health gave healthy true. Else use status failed, and name the service and its state.",
+  ],
+  pull: [
+    "The action is pull. The command is `git fetch origin main && git merge --ff-only origin/main && make install`.",
+    "It fast-forwards main in this checkout to origin/main, then installs the dependencies.",
+    "1. Call op_check.",
+    "2. When op_check gives pullBlockers, call op_finish with status failed and the blockers as the reason. Do not ask. Do not call op_execute.",
+    "3. Call op_execute.",
+    "4. When op_execute gives an exit code that is not 0, call op_finish with status failed. Say which step failed. When fastForwarded is true, say that the fast-forward happened and make install failed.",
+    "   Do not ask the user to reset, stash or force. The pull never does that.",
+    "5. When op_execute gives exit code 0, call op_finish with status done and the followUp of op_execute.",
+  ],
+};
+
+function stopsRunsSteps(why: string): string[] {
+  return [
+    "1. Call op_check.",
+    `2. When op_check lists running runs, call ask_question. Put the list of the runs in the context. ${why}`,
+    '   Give two options: key "go-on" with the label "Go on", and key "stop" with the label "Stop". Recommend "stop".',
+    "   When op_check lists no running runs, do not ask.",
+    '3. On the answer "go-on", or with no running runs, call op_execute.',
+    '   On the answer "stop", call op_finish with status failed and the summary "Stopped by the user." Do not call op_execute.',
+  ];
+}
+
+// The first message of an ops run.
+export function opsPrompt(action: OpsAction): string {
+  return [...OPS_STEPS[action], "Do the steps in this order."].join("\n");
+}
+
+// The first message of a resume after the supervisor stopped before the turn of the ops run ended.
+export const OPS_RESTART_PROMPT = [
+  "The supervisor restarted before your last turn ended.",
+  "Call op_check and op_health to read the state. When op_execute ran in the last turn, it does not run again.",
+  "A command that ran in the last turn has no result now. Then call op_finish with status failed, and give the state that op_health reads.",
+  "When op_execute did not run, continue the steps of the action.",
+].join("\n");

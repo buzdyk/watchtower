@@ -264,7 +264,10 @@ export const runs = pgTable(
     error: text("error"),
     // The error of the run before a chat turn on the failed run. Only a change to running sets it.
     failedBefore: jsonb("failed_before").$type<{ error: string | null }>(),
+    // The report of an ops run (ADR 0017). Only an ops run sets it.
     summary: text("summary"),
+    // The follow-up action of an ops run. Null for no follow-up and for the other kinds.
+    opsFollowUp: text("ops_follow_up").$type<OpsAction>(),
     sdkSessionId: text("sdk_session_id"),
     // Null until the runner starts the agent.
     lastHeartbeatAt: timestamptz("last_heartbeat_at"),

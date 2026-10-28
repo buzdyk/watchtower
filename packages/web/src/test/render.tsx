@@ -222,7 +222,7 @@ export function fakeClient(overrides: {
       get: vi.fn<WebClient["disk"]["get"]>(overrides.disk ?? (() => new Promise(() => {}))),
     },
     runner: {
-      get: vi.fn<WebClient["runner"]["get"]>(overrides.runner ?? (() => Promise.resolve({ report: null }))),
+      get: vi.fn<WebClient["runner"]["get"]>(overrides.runner ?? (() => Promise.resolve({ report: null, lease: null }))),
     },
   } satisfies WebClient;
 }

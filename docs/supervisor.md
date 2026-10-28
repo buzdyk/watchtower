@@ -1,0 +1,59 @@
+# Supervisor
+
+The supervisor runs the ops runs: the three fixed actions of the web app ([ADR 0017](adrs/0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). It runs `cli.ts supervise` in the checkout of the stack, outside the runner and outside compose.
+
+## Start and stop
+
+`make up` starts the supervisor when no supervisor of the checkout runs. The conditions are the same as for the runner: no start with `WATCHTOWER_RUN`, and in a worktree only with `WORKTREE_RUNNER=1`. `make supervisor` restarts it. No other target stops it: `make up`, `make down` and `make runner` leave it alive, because the supervisor runs `make up` and `make runner` itself.
+
+Its pid is in `.data/supervisor.pid`, and its log is `.data/supervisor.log`. `make status` shows it. A change to the code of the supervisor takes effect only after `make supervisor`.
+
+The supervisor reports `PUT /supervisor` with its pid each minute. The web app disables the ops buttons when it has no current report.
+
+## The actions
+
+| Action | Command |
+| -- | -- |
+| `runner` | `make runner` |
+| `pull` | `git fetch origin main && git merge --ff-only origin/main && make install` |
+| `up` | `make up` |
+
+The command runs in the checkout of the supervisor. Its env has no `WATCHTOWER_RUN`.
+
+## The ops agent
+
+The supervisor claims the ops runs and their wakeups, one run at a time. For each run it starts an Agent SDK session with only these tools:
+
+- `op_check` reads the running runs, the branch, the changed tracked files, the commits ahead of and behind `origin/main`, the compose services and the runner pid.
+- `op_execute` runs the command of the action once in a run. Before it runs, it posts "The supervisor runs `<command>`." in the chat of the watch. A later turn finds that message, so the command does not run again after a restart of the supervisor.
+- `op_health` reads the compose services, `GET /health` of the api and the runner lease. After `up` it waits up to 3 minutes for each service to be healthy. After `runner` it waits up to 1 minute for a new runner lease.
+- `ask_question` asks the user, as in the other runs.
+- `op_finish` ends the run with a status, a summary and a follow-up action.
+
+The session has no built-in tools and no settings, and a hook denies each other tool.
+
+`op_execute` refuses:
+
+- `runner` and `up` while other runs are running, unless the user answered `go-on` to a question of this run.
+- `pull` when the checkout is on another branch, has changes to tracked files, or has commits that `origin/main` does not have.
+- a second call in a run.
+
+`op_finish` refuses `done` when the command did not exit 0, and for `runner` and `up` when `op_health` did not give a healthy result. The supervisor adds the facts to the summary: the failed step, the end of the output, the end of `.data/runner.log`, and the follow-up. The run gets the summary in `summary`, the follow-up in `opsFollowUp`, and on a failure the summary in `error`. The summary also goes in the chat of the watch.
+
+## The follow-up of a pull
+
+| The pull changed | Follow-up |
+| -- | -- |
+| A `package.json` outside `packages/runner`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, a `drizzle/` directory, `compose.yaml` or a Dockerfile | `up` |
+| Only `packages/runner` or `packages/contract`, a `package.json` there too | `runner` |
+| Other files: the api and the web app reload them | none |
+
+The pull never resets, stashes or forces. When the fast-forward succeeds and `make install` fails, the run fails and says that the fast-forward happened. A new pull then runs the install again.
+
+## Restarts and the api
+
+When the api does not answer, the supervisor tries each api call again every 2 seconds until the api answers. `make up` recreates the api, and `tsx watch` restarts it after a pull.
+
+When the supervisor stops, it interrupts the run of its turn. When it crashes, its run stays running with no heartbeat. The next supervisor interrupts an ops run after 3 missed heartbeats (90 seconds). The `runner-restarted` wakeup of the interrupt resumes the run. A command that ran in the cut turn has no result in the new turn, so the run then fails with the state that `op_health` reads.
+
+A message in the chat of an ops watch does not go to the agent. The agent reads only the answers to its questions.

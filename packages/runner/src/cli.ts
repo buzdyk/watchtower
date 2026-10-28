@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createClient, CreateWatch } from "@watchtower/contract";
@@ -8,11 +9,14 @@ import { sseChanges } from "./events.ts";
 import { createGitHub } from "./github.ts";
 import { jevFromEnv } from "./jev.ts";
 import { createLinear } from "./linear.ts";
+import { createOps, spawnExec } from "./ops.ts";
 import { createRunner, serveUntilStop } from "./runner.ts";
+import { createSupervisor, patientClient } from "./supervisor.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
   cli serve [--max-runs 8]
+  cli supervise
   cli run [WT-12] [--kind scoping|implementation|handoff|merge|chat] [--prompt "text"]
   A run without an issue starts a chat.`;
 
@@ -38,6 +42,9 @@ const { positionals, values } = parseArgs({
 switch (positionals[0]) {
   case "serve":
     await serve();
+    break;
+  case "supervise":
+    await supervise();
     break;
   case "run": {
     const input = CreateWatch.safeParse({ issue: positionals[1] ?? null, prompt: values.prompt, kind: values.kind });
@@ -103,6 +110,27 @@ async function serve(): Promise<void> {
   }
   // A runner that lost the lease exits 1. A clean stop releases the lease after stop() ends.
   if ((await serveUntilStop(runner, shutdown.signal)) !== 0) process.exit(1);
+}
+
+// The supervisor runs the ops runs in the checkout of this cli, outside the runner and outside compose (ADR 0017).
+// It needs no Linear token: the ops agent has only the ops tools.
+async function supervise(): Promise<void> {
+  const checkout = fileURLToPath(new URL("../../../", import.meta.url)).replace(/\/$/, "");
+  const shutdown = new AbortController();
+  const supervisor = createSupervisor({
+    client: patientClient(client, { signal: shutdown.signal }),
+    probe: client,
+    query,
+    ops: createOps({ exec: spawnExec, cwd: checkout }),
+    cwd: checkout,
+  });
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, () => {
+      void supervisor.stop().then(() => shutdown.abort());
+    });
+  }
+  console.error(`supervisor: pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
+  await supervisor.serve(shutdown.signal);
 }
 
 function fail(message: string): never {

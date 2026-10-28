@@ -41,6 +41,9 @@ cleanup() {
   pid=$(cat "$tmp/runner.pid" 2>/dev/null) && pkill -KILL -s "$pid" 2>/dev/null
   # The stubs that the test started outside make lead their own sessions.
   for pid in $(pgrep -f "^sh test/stub-runner.sh $tmp( |$)"); do pkill -KILL -s "$pid" 2>/dev/null; done
+  for pid in $(pgrep -f "^sh test/stub-supervisor.sh $tmp( |$)"); do
+    pkill -KILL -s "$(ps -o sid= -p "$pid" | tr -d ' ')" 2>/dev/null; kill -KILL "$pid" 2>/dev/null
+  done
   kill -KILL "$(cat "$tmp/sibling" 2>/dev/null)" 2>/dev/null
   for pid in $(cat "$tmp/standins" 2>/dev/null); do pkill -KILL -s "$pid" 2>/dev/null; done
   kill "$api" 2>/dev/null
@@ -57,7 +60,8 @@ export STUB_CWD="$checkout/packages/runner"
 # The checkout of the test can be a worktree. m runs as the primary checkout unless WORKTREE=1.
 m() {
   make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" WATCHTOWER_API_URL="http://localhost:$port" WORKTREE= \
-    DOCKER="sh test/stub-docker.sh $tmp/docker" RUNNER="sh test/stub-runner.sh $tmp ${STUB:-}" STOP_TIMEOUT=1 "$@"
+    DOCKER="sh test/stub-docker.sh $tmp/docker" RUNNER="sh test/stub-runner.sh $tmp ${STUB:-}" SUPERVISOR="sh test/stub-supervisor.sh $tmp" \
+    STOP_TIMEOUT=1 "$@"
 }
 check() {
   if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
@@ -332,7 +336,8 @@ w() {
   printf 'WATCHTOWER_API_PORT=%s\n' "${PPORT:-8100}" > "$tmp/primary-env"
   WATCHTOWER_API_URL=http://localhost:8100 make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" ENV_FILE="$tmp/wt-env" \
     PRIMARY_ENV_FILE="${PRIMARY_ENV:-$tmp/primary-env}" \
-    WORKTREE=1 DOCKER="sh test/stub-docker.sh $tmp/docker" COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh $tmp" STOP_TIMEOUT=1 "$@"
+    WORKTREE=1 DOCKER="sh test/stub-docker.sh $tmp/docker" COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh $tmp" \
+    SUPERVISOR="sh test/stub-supervisor.sh $tmp" STOP_TIMEOUT=1 "$@"
 }
 out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE=1 print <<<'print: ; @echo $$WATCHTOWER_API_URL')
 check "in a worktree, the URL of the worktree wins over the shell" '[ "$out" = "http://localhost:10100" ]'
@@ -626,5 +631,45 @@ check "prune without docker fails, says why and runs no step" '[ $rc -ne 0 ] && 
 reset other_default
 out=$(WATCHTOWER_RUN=1 d prune 2>&1); rc=$?
 check "prune with the run marker fails, says why and makes no docker call" '[ $rc -ne 0 ] && [[ $out == *"prune: not run, WATCHTOWER_RUN is set"* ]] && [ ! -s "$ds/calls" ]'
+
+# The supervisor (ADR 0017): only make supervisor stops it. make up starts it when it does not run.
+sups() { pgrep -f "^sh test/stub-supervisor.sh $tmp( |$)" | wc -l; }
+m supervisor >/dev/null
+out=$(m supervisor)
+sup=$(cat "$tmp/supervisor.pid")
+check "supervisor starts, writes its pid and leads a new session" 'alive "$sup" && [[ $out == *"supervisor: $sup, log in $tmp/supervisor.log"* ]] && [ "$(ps -o sid= -p "$sup" | tr -d " ")" = "$sup" ] && [ "$(sups)" -eq 1 ]'
+check "the supervisor gets no state of make and no WATCHTOWER_RUN in its env" '! grep "^stub env " "$tmp/supervisor.log"'
+out=$(m COMPOSE=true up)
+check "up leaves the supervisor alive, and starts no second one" 'alive "$sup" && [ "$(cat "$tmp/supervisor.pid")" = "$sup" ] && [ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: $sup runs, not restarted"* ]]'
+m COMPOSE=true down >/dev/null
+check "down leaves the supervisor alive" 'alive "$sup" && [ "$(sups)" -eq 1 ]'
+m runner >/dev/null
+check "runner leaves the supervisor alive" 'alive "$sup" && [ "$(sups)" -eq 1 ] && alive "$(cat "$tmp/runner.pid")"'
+out=$(m status 2>/dev/null)
+check "status shows the supervisor and its process" '[[ $out == *"supervisor: $sup (pid file)"* ]] && [ "$(grep -c "^supervisor process: .* cli.ts supervise $" <<<"$out")" -eq 1 ]'
+rm -f "$tmp/supervisor-stop"
+out=$(m supervisor)
+new=$(cat "$tmp/supervisor.pid")
+check "supervisor restarts it: a clean stop of the old session, and one new supervisor" '[ "$(session_count "$sup")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && alive "$new" && [ "$new" != "$sup" ] && [ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: stopping $sup"* ]]'
+pkill -KILL -s "$new"; for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
+out=$(m COMPOSE=true up)
+check "up starts the supervisor when it does not run" 'alive "$(cat "$tmp/supervisor.pid")" && [ "$(cat "$tmp/supervisor.pid")" != "$new" ] && [ "$(sups)" -eq 1 ]'
+lost=$(cat "$tmp/supervisor.pid"); rm -f "$tmp/supervisor.pid"
+out=$(m COMPOSE=true up)
+check "up starts no second supervisor when one runs outside the pid file" '[ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: runs outside the pid file"* ]]'
+out=$(m supervisor)
+check "supervisor stops a supervisor outside the pid file, and starts one" '[ "$(session_count "$lost")" -eq 0 ] && [ "$(sups)" -eq 1 ] && alive "$(cat "$tmp/supervisor.pid")"'
+cur=$(cat "$tmp/supervisor.pid")
+out=$(WATCHTOWER_RUN=1 m supervisor 2>&1); rc=$?
+check "supervisor with the run marker fails, and stops and starts nothing" '[ $rc -ne 0 ] && [[ $out == *"supervisor: not started, WATCHTOWER_RUN is set"* ]] && alive "$cur" && [ "$(cat "$tmp/supervisor.pid")" = "$cur" ]'
+pkill -KILL -s "$cur"; for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
+out=$(WATCHTOWER_RUN=1 m COMPOSE=true up 2>&1)
+check "up with the run marker starts no supervisor" '[ "$(sups)" -eq 0 ]'
+out=$(w up 2>&1)
+check "up in a worktree starts no supervisor" '[ "$(sups)" -eq 0 ]'
+out=$(w up WORKTREE_RUNNER=1 2>&1)
+check "up WORKTREE_RUNNER=1 in a worktree starts a supervisor" '[ "$(sups)" -eq 1 ] && alive "$(cat "$tmp/supervisor.pid")"'
+m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
+
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

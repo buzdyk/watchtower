@@ -1,0 +1,208 @@
+import { spawn } from "node:child_process";
+import { open, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { OpsAction, RunStackService } from "@watchtower/contract";
+
+// The result of a command: its exit code, and its stdout and stderr in the order that they came.
+export type ExecResult = { exitCode: number; output: string };
+export type Exec = (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<ExecResult>;
+
+// The fixed command of each ops action (ADR 0017), as steps. A step runs only when the step before it exits 0, as
+// with && in a shell. No input of the agent or of a route goes into a step.
+export const OPS_COMMANDS: Record<OpsAction, readonly (readonly [string, ...string[]])[]> = {
+  runner: [["make", "runner"]],
+  pull: [
+    ["git", "fetch", "origin", "main"],
+    ["git", "merge", "--ff-only", "origin/main"],
+    ["make", "install"],
+  ],
+  up: [["make", "up"]],
+};
+
+// The command of the action as one line, for the prompt and the messages.
+export function commandText(action: OpsAction): string {
+  return OPS_COMMANDS[action].map((step) => step.join(" ")).join(" && ");
+}
+
+// The services of the stack, as SERVICES of the Makefile.
+export const SERVICES = ["watchtower-db", "watchtower-api", "watchtower-web", "watchtower-browser"] as const;
+
+// The most characters of output that a result keeps: the end of the output.
+export const OUTPUT_TAIL = 4000;
+// The most lines of .data/runner.log that a result keeps.
+const LOG_LINES = 40;
+
+export type CheckoutFacts = { branch: string; changedFiles: string[]; ahead: number; behind: number };
+
+export type ExecuteResult = {
+  exitCode: number;
+  outputTail: string;
+  // The step that failed, as one line. Null when each step exited 0.
+  failedStep: string | null;
+  // pull: the files that the fast-forward changed. Empty for a fast-forward that was a no-op.
+  changedFiles?: string[];
+  // pull: true when the merge moved HEAD.
+  fastForwarded?: boolean;
+};
+
+export type OpsPort = ReturnType<typeof createOps>;
+
+// The env of a command has no WATCHTOWER_RUN: with it, make up starts no runner and make runner fails. The
+// state of make goes too, as in the start of the runner by the Makefile.
+const NOT_IN_COMMAND_ENV = ["WATCHTOWER_RUN", "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "WORKTREE", "WORKTREE_RUNNER", "DATA", "ENV_FILE", "PRIMARY_ENV_FILE"];
+
+export function commandEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out = { ...env };
+  for (const key of NOT_IN_COMMAND_ENV) delete out[key];
+  return out;
+}
+
+// The reads and the fixed commands of the supervisor, in the checkout at cwd. Each call runs exec with a
+// fixed file and fixed arguments.
+export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: string; env?: NodeJS.ProcessEnv }) {
+  const options = { cwd, env: commandEnv(env) };
+  const run = (file: string, ...args: string[]) => exec(file, args, options);
+
+  // The output of a git read, trimmed. Throws with the output when git fails. raw keeps the leading spaces of
+  // git status --porcelain.
+  async function git(...args: string[]): Promise<string> {
+    return (await gitRaw(...args)).trim();
+  }
+
+  async function gitRaw(...args: string[]): Promise<string> {
+    const { exitCode, output } = await run("git", ...args);
+    if (exitCode !== 0) throw new Error(`git ${args.join(" ")} exited with ${exitCode}: ${tail(output, 500)}`);
+    return output;
+  }
+
+  async function checkout(): Promise<CheckoutFacts> {
+    const branch = await git("rev-parse", "--abbrev-ref", "HEAD");
+    const changedFiles = lines(await gitRaw("status", "--porcelain", "--untracked-files=no")).map((l) => l.slice(3));
+    const [ahead = 0, behind = 0] = (await git("rev-list", "--left-right", "--count", "HEAD...origin/main")).split(/\s+/).map(Number);
+    return { branch, changedFiles, ahead, behind };
+  }
+
+  // The project name of .env wins over the shell, as in the Makefile.
+  async function project(): Promise<string | null> {
+    const text = await readFile(join(cwd, ".env"), "utf8").catch(() => "");
+    const values = lines(text).flatMap((l) => (l.startsWith("COMPOSE_PROJECT_NAME=") ? [l.slice("COMPOSE_PROJECT_NAME=".length)] : []));
+    return values.at(-1) || null;
+  }
+
+  // The services of the stack, with a missing service as state "missing".
+  async function services(): Promise<RunStackService[]> {
+    const name = await project();
+    const args = ["compose", ...(name ? ["-p", name] : []), "ps", "--all", "--format", "json", ...SERVICES];
+    const { exitCode, output } = await run("docker", ...args);
+    if (exitCode !== 0) throw new Error(`docker compose ps exited with ${exitCode}: ${tail(output, 500)}`);
+    const found = parseComposePs(output);
+    return SERVICES.map((s) => found.find((f) => f.name === s) ?? { name: s, state: "missing", health: null });
+  }
+
+  // The pid of .data/runner.pid when that process is alive, else null.
+  async function runnerPid(): Promise<number | null> {
+    const pid = Number((await readFile(join(cwd, ".data", "runner.pid"), "utf8").catch(() => "")).trim());
+    if (!Number.isInteger(pid) || pid <= 0) return null;
+    try {
+      process.kill(pid, 0);
+      return pid;
+    } catch (err) {
+      return (err as { code?: string }).code === "EPERM" ? pid : null;
+    }
+  }
+
+  async function runnerLogTail(): Promise<string> {
+    const file = await open(join(cwd, ".data", "runner.log")).catch(() => null);
+    if (!file) return "";
+    try {
+      const { size } = await file.stat();
+      const length = Math.min(size, 16_384);
+      const { buffer } = await file.read(Buffer.alloc(length), 0, length, size - length);
+      return lines(buffer.toString("utf8")).slice(-LOG_LINES).join("\n");
+    } finally {
+      await file.close();
+    }
+  }
+
+  // Runs the fixed command of the action, step by step. Only pull reads git around its steps.
+  async function execute(action: OpsAction): Promise<ExecuteResult> {
+    const before = action === "pull" ? await git("rev-parse", "HEAD") : null;
+    let output = "";
+    let after: string | null = null;
+    for (const [file, ...args] of OPS_COMMANDS[action]) {
+      const step = [file, ...args].join(" ");
+      const result = await run(file, ...args);
+      output += `$ ${step}\n${result.output}`;
+      if (action === "pull" && step === "git merge --ff-only origin/main" && result.exitCode === 0) after = await git("rev-parse", "HEAD");
+      if (result.exitCode !== 0) return { exitCode: result.exitCode, outputTail: tail(output), failedStep: step, ...(await pulled()) };
+    }
+    return { exitCode: 0, outputTail: tail(output), failedStep: null, ...(await pulled()) };
+
+    async function pulled(): Promise<Pick<ExecuteResult, "changedFiles" | "fastForwarded">> {
+      if (before === null || after === null) return before === null ? {} : { changedFiles: [], fastForwarded: false };
+      const changedFiles = before === after ? [] : lines(await git("diff", "--name-only", before, after));
+      return { changedFiles, fastForwarded: before !== after };
+    }
+  }
+
+  return { checkout, services, runnerPid, runnerLogTail, execute };
+}
+
+// The follow-up of a pull from the files that it changed (ADR 0017). A change to the image or the
+// dependencies of the stack takes effect after up. A change to the runner (and the contract that it loads)
+// takes effect after runner: the pull installed the dependencies of the runner. The api and the web app reload
+// the rest on their own.
+export function pullFollowUp(files: string[]): OpsAction | null {
+  const up = (f: string) => {
+    const base = f.split("/").at(-1)!;
+    if (base === "package.json") return !f.startsWith("packages/runner/");
+    if (base === "Dockerfile" || base.startsWith("Dockerfile.") || base.endsWith(".Dockerfile")) return true;
+    return ["pnpm-lock.yaml", "pnpm-workspace.yaml", "compose.yaml"].includes(f) || f.split("/").includes("drizzle");
+  };
+  if (files.some(up)) return "up";
+  if (files.some((f) => f.startsWith("packages/runner/") || f.startsWith("packages/contract/"))) return "runner";
+  return null;
+}
+
+// The services of docker compose ps --format json: a JSON array, or one JSON object for each line.
+export function parseComposePs(output: string): RunStackService[] {
+  const text = output.trim();
+  if (text === "") return [];
+  const rows: unknown[] = text.startsWith("[") ? JSON.parse(text) : lines(text).map((l) => JSON.parse(l));
+  return rows.map((row) => {
+    const { Service, State, Health } = row as { Service?: unknown; State?: unknown; Health?: unknown };
+    return {
+      name: String(Service ?? ""),
+      state: String(State || "unknown"),
+      health: typeof Health === "string" && Health !== "" ? Health : null,
+    };
+  });
+}
+
+// The problem of a service, or null when it is running and healthy, or running with no healthcheck.
+export function serviceProblem(s: RunStackService): string | null {
+  if (s.state === "running" && (s.health === null || s.health === "healthy")) return null;
+  return `${s.name} is ${s.state}${s.health ? ` (${s.health})` : ""}`;
+}
+
+export function tail(text: string, max = OUTPUT_TAIL): string {
+  return text.length > max ? `…${text.slice(-(max - 1))}` : text;
+}
+
+function lines(text: string): string[] {
+  return text.split("\n").map((l) => l.trimEnd()).filter((l) => l !== "");
+}
+
+// Runs a command with no shell, and keeps the end of its output. A command that does not start exits 127.
+export const spawnExec: Exec = (file, args, { cwd, env }) =>
+  new Promise((resolve) => {
+    let output = "";
+    const keep = (chunk: Buffer) => {
+      output = (output + chunk.toString("utf8")).slice(-4 * OUTPUT_TAIL);
+    };
+    const child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    child.stdout.on("data", keep);
+    child.stderr.on("data", keep);
+    child.on("error", (err) => resolve({ exitCode: 127, output: `${output}${err.message}\n` }));
+    child.on("close", (code, signal) => resolve({ exitCode: code ?? (signal ? 128 : 1), output }));
+  });

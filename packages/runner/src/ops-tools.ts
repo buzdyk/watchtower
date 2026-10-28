@@ -1,0 +1,290 @@
+import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
+import { type Client, OpsAction, type Run, type RunnerLease, type RunStackService } from "@watchtower/contract";
+import { z } from "zod";
+import { commandText, type CheckoutFacts, type ExecuteResult, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
+import { maskStrings } from "./session-env.ts";
+import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
+
+export const OP_CHECK = "op_check";
+export const OP_EXECUTE = "op_execute";
+export const OP_HEALTH = "op_health";
+export const OP_FINISH = "op_finish";
+// The only tools of the ops agent (ADR 0017).
+export const OPS_TOOLS = [OP_CHECK, OP_EXECUTE, OP_HEALTH, ASK_QUESTION, OP_FINISH] as const;
+
+// The option keys of the question before runner or up while runs are running. Only an answer with GO_ON lets
+// op_execute run.
+export const GO_ON = "go-on";
+export const STOP = "stop";
+
+// The longest wait of op_health for a healthy stack after up, and for a new runner lease after runner. The wait
+// starts at the first op_health call after op_execute.
+export const HEALTH_WAIT_MS: Record<OpsAction, number> = { up: 3 * 60_000, runner: 60_000, pull: 0 };
+// The time between two reads of op_health while it waits.
+export const HEALTH_POLL_MS = 5_000;
+// The longest wait for an answer of the api in op_health. A read that does not answer is a fact, not an error.
+const PROBE_TIMEOUT_MS = 5_000;
+
+// The start of the message that the supervisor posts before it runs the command. A later turn of the run finds it,
+// so the command runs at most once in a run, also after a restart of the supervisor.
+export const EXECUTE_NOTE = "The supervisor runs";
+export const executeNote = (action: OpsAction) => `${EXECUTE_NOTE} \`${commandText(action)}\`.`;
+
+export type OpsFinish = { status: "done" | "failed"; summary: string; followUp: OpsAction | null };
+
+export type OpsHealth = {
+  // null for pull: the pull has no health condition.
+  healthy: boolean | null;
+  problem: string | null;
+  services: RunStackService[] | { error: string };
+  api: "answers" | "does not answer";
+  lease: RunnerLease | null;
+  runnerPid: number | null;
+  runnerLogTail?: string;
+};
+
+export type OpsToolContext = {
+  // Retries each call until the api answers.
+  client: Client;
+  // The same api with no retry: op_health reports an api that does not answer.
+  probe: Client;
+  run: Run & { opsAction: OpsAction };
+  ops: OpsPort;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  mask?: (text: string) => string;
+  healthWaitMs?: Record<OpsAction, number>;
+  healthPollMs?: number;
+};
+
+export type OpsToolset = {
+  tools: SdkMcpToolDefinition<any>[];
+  asked: () => boolean;
+  // The input of op_finish, with the facts of the run in the summary. Null until the agent calls it.
+  finished: () => OpsFinish | null;
+};
+
+type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
+
+const FinishInput = z.object({
+  status: z.enum(["done", "failed"]),
+  summary: z.string().trim().min(1).max(2000),
+  followUp: OpsAction.nullable().optional(),
+});
+
+export function createOpsTools({
+  client,
+  probe,
+  run: r,
+  ops,
+  now = Date.now,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  mask = (text) => text,
+  healthWaitMs = HEALTH_WAIT_MS,
+  healthPollMs = HEALTH_POLL_MS,
+}: OpsToolContext): OpsToolset {
+  const action = r.opsAction;
+  let asked = false;
+  let finished: OpsFinish | null = null;
+  let lastCheck: { blockers: string[] } | null = null;
+  // The result of op_execute in this process. A restart of the supervisor loses it: the command then has no
+  // result that the agent can report as done.
+  let executed: ExecuteResult | null = null;
+  let executing = false;
+  let leaseBefore: RunnerLease | null = null;
+  let healthSince: number | null = null;
+  let lastHealth: OpsHealth | null = null;
+
+  const ok = (value: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(maskStrings(value, mask)) }] });
+  const refuse = (text: string): CallToolResult => ({ content: [{ type: "text", text: mask(text) }], isError: true });
+
+  // The running runs other than this one.
+  const runningRuns = async () =>
+    (await client.runs.list({ status: "running" })).filter((x) => x.id !== r.id && x.status === "running");
+
+  // Why the pull must not run: another branch, changed tracked files, or commits that origin/main does not have.
+  const pullBlockers = (c: CheckoutFacts): string[] => [
+    ...(c.branch !== "main" ? [`The checkout is on ${c.branch}, not on main.`] : []),
+    ...(c.changedFiles.length ? [`The checkout has changes to tracked files: ${c.changedFiles.join(", ")}.`] : []),
+    ...(c.ahead > 0 ? [`The checkout has ${c.ahead} commits that origin/main does not have.`] : []),
+  ];
+
+  // True when the user answered GO_ON to a question of this run.
+  const approved = async () =>
+    (await client.questions.list({ runId: r.id, status: "answered" })).some((q) => q.runId === r.id && q.answer?.optionKey === GO_ON);
+
+  // True when a turn of this run posted the note of the command.
+  const ranBefore = async () =>
+    (await client.watches.messages(r.watchId)).some((m) => m.runId === r.id && m.text.startsWith(EXECUTE_NOTE));
+
+  const check = tool(
+    OP_CHECK,
+    `Read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes nothing.`,
+    {},
+    async () => {
+      const running = (await runningRuns()).map((x) => ({ id: x.id, kind: x.kind, issue: x.issue, watchId: x.watchId }));
+      const checkout = await ops.checkout().catch((err: Error) => ({ error: err.message }));
+      const services = await ops.services().catch((err: Error) => ({ error: err.message }));
+      const blockers = action === "pull" ? ("error" in checkout ? [`git cannot read the checkout: ${checkout.error}`] : pullBlockers(checkout)) : [];
+      lastCheck = { blockers };
+      return ok({
+        action,
+        command: commandText(action),
+        runningRuns: running,
+        checkout,
+        services,
+        runnerPid: await ops.runnerPid(),
+        ...(action === "pull" ? { pullBlockers: blockers } : {}),
+      });
+    },
+  );
+
+  const execute = tool(
+    OP_EXECUTE,
+    `Run the one fixed command of the ${action} action: ${commandText(action)}. It runs once in a run. It checks the conditions of the action again, and refuses when one fails.`,
+    {},
+    async () => {
+      if (executing || executed || (await ranBefore())) return refuse("op_execute already ran in this run. It runs once. Nothing ran.");
+      if (action === "pull") {
+        const checkout = await ops.checkout().catch((err: Error) => err);
+        if (checkout instanceof Error) return refuse(`The pull does not run: git cannot read the checkout: ${checkout.message}. Nothing ran.`);
+        const blockers = pullBlockers(checkout);
+        if (blockers.length) {
+          lastCheck = { blockers };
+          return refuse(`The pull does not run. ${blockers.join(" ")} Nothing ran.`);
+        }
+      } else {
+        const running = await runningRuns();
+        if (running.length && !(await approved())) {
+          const list = running.map((x) => `${x.id} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"})`).join(", ");
+          return refuse(
+            `${commandText(action)} does not run: these runs are running: ${list}. Ask the user with the options ${GO_ON} and ${STOP} first. Nothing ran.`,
+          );
+        }
+        if (action === "runner") leaseBefore = (await client.runner.get()).lease;
+      }
+      executing = true;
+      try {
+        await client.runs.addMessage(r.id, { text: executeNote(action) });
+        executed = await ops.execute(action);
+      } finally {
+        executing = false;
+      }
+      const followUp = action === "pull" && executed.exitCode === 0 ? pullFollowUp(executed.changedFiles ?? []) : undefined;
+      return ok({ ...executed, ...(followUp !== undefined ? { followUp } : {}) });
+    },
+  );
+
+  // One read of the health. healthy is null for pull.
+  async function readHealth(): Promise<OpsHealth> {
+    const services = await ops.services().catch((err: Error) => ({ error: err.message }));
+    const api = await probe.health({ timeoutMs: PROBE_TIMEOUT_MS }).then(
+      () => "answers" as const,
+      () => "does not answer" as const,
+    );
+    const lease = await probe.runner.get({ timeoutMs: PROBE_TIMEOUT_MS }).then(
+      (s) => s.lease,
+      () => null,
+    );
+    const runnerPid = await ops.runnerPid();
+    let problem: string | null = null;
+    if (action === "up") {
+      problem = Array.isArray(services)
+        ? services.map(serviceProblem).find((p) => p !== null) ?? (api === "answers" ? null : "The api does not answer GET /health.")
+        : `docker compose ps failed: ${services.error}`;
+    } else if (action === "runner") {
+      const live = lease && Date.parse(lease.expiresAt) > now() && lease.runner !== leaseBefore?.runner;
+      problem = live ? null : api === "answers" ? "No new runner holds the runner lease." : "The api does not answer, so the runner lease is not known.";
+    }
+    return { healthy: action === "pull" ? null : problem === null, problem, services, api, lease, runnerPid };
+  }
+
+  const health = tool(
+    OP_HEALTH,
+    `Read the health of the compose services, of the api (GET /health) and of the runner (the runner lease). After op_execute of up it waits up to ${healthWaitMs.up / 60_000} minutes for each service to be healthy. After op_execute of runner it waits up to ${healthWaitMs.runner / 60_000} minute for a new runner lease.`,
+    {},
+    async () => {
+      const wait = executed && executed.exitCode === 0 ? healthWaitMs[action] : 0;
+      healthSince ??= now();
+      let read = await readHealth();
+      while (read.healthy === false && now() - healthSince < wait) {
+        await sleep(healthPollMs);
+        read = await readHealth();
+      }
+      if (read.healthy === false && action === "runner") read = { ...read, runnerLogTail: await ops.runnerLogTail() };
+      lastHealth = read;
+      return ok(read);
+    },
+  );
+
+  const finish = tool(
+    OP_FINISH,
+    "End the ops run: the status, a summary for the user, and the follow-up action when one is needed. The run ends after this call.",
+    FinishInput.shape,
+    async (args) => {
+      const parsed = FinishInput.safeParse(args);
+      if (!parsed.success) return refuse(`Invalid input. ${parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ")}`);
+      if (finished) return refuse("op_finish already ran in this run.");
+      const { status, summary } = parsed.data;
+      let followUp = parsed.data.followUp ?? null;
+      if (status === "done") {
+        if (!executed) return refuse("done needs a result of op_execute in this turn. Call op_finish with status failed and the reason.");
+        if (executed.exitCode !== 0) return refuse(`done needs exit code 0. The command exited with ${executed.exitCode}. Use status failed.`);
+        if (action !== "pull" && lastHealth?.healthy !== true) {
+          return refuse(lastHealth ? `done needs a healthy op_health. ${lastHealth.problem} Use status failed.` : "Call op_health before done.");
+        }
+        if (action === "pull") followUp = pullFollowUp(executed.changedFiles ?? []);
+      }
+      finished = { status, summary: mask([summary, ...facts(status, followUp)].join("\n\n")), followUp };
+      return ok({ status, followUp, result: "The run ends now." });
+    },
+  );
+
+  // The facts that the summary of the run always has, also when the text of the agent leaves them out.
+  function facts(status: OpsFinish["status"], followUp: OpsAction | null): string[] {
+    const out: string[] = [];
+    if (status === "done") {
+      if (action === "pull") {
+        const n = executed?.changedFiles?.length ?? 0;
+        out.push(n ? `The fast-forward changed ${n} files.` : "The checkout was at origin/main already.");
+      }
+      if (followUp) out.push(`Follow-up: ${followUp}. ${FOLLOW_UP_WHY[followUp]}`);
+      return out;
+    }
+    if (!executed) {
+      if (action === "pull" && lastCheck?.blockers.length) out.push(`The pull did not run. ${lastCheck.blockers.join(" ")}`);
+      return out;
+    }
+    if (executed.exitCode !== 0) {
+      out.push(`\`${executed.failedStep}\` exited with ${executed.exitCode}.`);
+      if (action === "pull" && executed.fastForwarded) {
+        out.push("The fast-forward to origin/main happened, and make install failed. Nothing was reset. A new pull runs the install again.");
+      } else if (action === "pull") {
+        out.push("Nothing was reset, stashed or forced.");
+      }
+      out.push(block("The end of the output", executed.outputTail));
+      return out;
+    }
+    if (lastHealth?.healthy === false) {
+      out.push(lastHealth.problem!);
+      if (lastHealth.runnerLogTail) out.push(block("The end of .data/runner.log", lastHealth.runnerLogTail));
+    }
+    return out;
+  }
+
+  return {
+    tools: [check, execute, health, askQuestionTool(client, r.id, () => (asked = true)), finish],
+    asked: () => asked,
+    finished: () => finished,
+  };
+}
+
+const FOLLOW_UP_WHY: Record<OpsAction, string> = {
+  up: "The pull changed the dependencies or the image of the stack. They take effect after up.",
+  runner: "The pull changed the runner. The change and the new dependencies of the runner take effect after runner.",
+  pull: "",
+};
+
+function block(title: string, text: string): string {
+  return `${title}:\n\`\`\`\n${text.replaceAll("```", "'''")}\n\`\`\``;
+}

@@ -29,7 +29,7 @@ The runner fast-forwards its primary checkout to `origin/main` once each minute,
 - has a compose stack up
 - has a run in a turn.
 
-`.data/runner.log` says why, once for each reason. The runner also reports each update to the api. The Dashboard, Scoping and Chats pages show the commit of the checkout, or how far it is behind `origin/main` and why the runner did not update it. With no report for 5 minutes, they say so. The update moves only files: it restarts neither the runner nor a stack. A restart stays manual: `make runner`.
+`.data/runner.log` says why, once for each reason. The runner also reports each update to the api. The Dashboard, Scoping and Chats pages show the commit of the checkout, or how far it is behind `origin/main` and why the runner did not update it. With no report for 5 minutes, they say so. The update moves only files: it restarts neither the runner nor a stack. A restart is `make runner`, or the runner action of the supervisor: see [supervisor.md](supervisor.md).
 
 ## The disk hold
 

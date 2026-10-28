@@ -144,6 +144,8 @@ export function run(over: Partial<Run> = {}): Run {
     claimedAt: now,
     stack: null,
     opsAction: null,
+    summary: null,
+    opsFollowUp: null,
     heldBy: [],
     ...over,
   };
@@ -454,8 +456,13 @@ export function fakeClient() {
     disk: {
       report: vi.fn(async (input: ReportDisk) => ({ report: { ...input, reportedAt: now } })),
     },
+    health: vi.fn(async (_options?: unknown) => ({ ok: true as const })),
+    supervisor: {
+      report: vi.fn(async (input: { pid: number }) => ({ ...input, reportedAt: now })),
+    },
     runner: {
-      report: vi.fn(async (input: ReportRunner) => ({ report: { ...input, reportedAt: now } })),
+      report: vi.fn(async (input: ReportRunner) => ({ report: { ...input, reportedAt: now }, lease: lease.holder })),
+      get: vi.fn(async (_options?: unknown) => ({ report: null, lease: lease.holder })),
       lease: vi.fn(async (input: TakeLease, _options?: unknown) => {
         const { holder } = lease;
         if (holder && holder.runner !== input.runner && Date.parse(holder.expiresAt) > Date.now()) {
@@ -541,7 +548,7 @@ export function fakeClient() {
       })),
     },
     wakeups: {
-      pending: vi.fn(async (): Promise<Wakeup[]> => []),
+      pending: vi.fn(async (_params?: { kind?: "ops" }): Promise<Wakeup[]> => []),
       ack: vi.fn(async (_id: string, _input?: { delivered?: boolean }) => ({ ...wakeup() })),
     },
   };
