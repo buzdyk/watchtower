@@ -106,6 +106,14 @@ The VM keeps its state between jobs: the work directory, the Docker images and t
 A job must not depend on files that a previous job left. The workflow does a new checkout for
 each job, and the tests make a database of their own.
 
+A job can also change the VM for the jobs after it. A job can use Docker in the VM, so it has
+root access there: it can change the pnpm store, the tool cache, the Docker images or the
+runner. The jobs of `main` then run on the changed VM. We accept this risk: the repo is private,
+fork PRs do not run workflows (step 4), and only trusted authors and the agents open PRs. The
+warm VM, with its Docker images and its pnpm store, is a goal of the runner, so the runner is not
+ephemeral. If you think that a job changed the VM, reset it: run `colima delete --profile ci`,
+remove the old runner in Settings > Actions > Runners, then do the setup again from step 1.
+
 ### Fall back from the self-hosted runner
 
 If the Mac mini, the VM or the runner is down, a job with `CI_RUNNER=self-hosted` stays in the
