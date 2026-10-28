@@ -7,7 +7,8 @@ cd "$(dirname "$0")/.."
 # below set it only where they test it. pnpm test runs this file with the marker.
 # WORKTREE_RUNNER=1 in the shell starts a runner in a worktree. The checks below set it only where
 # they test it.
-unset WATCHTOWER_RUN WORKTREE_RUNNER
+# The prune checks use the default NET_GRACE of 300 s, not the NET_GRACE of the shell.
+unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE
 tmp=$(mktemp -d)
 mkdir -p "$tmp/docker/ps" "$tmp/docker/created" && : > "$tmp/docker/networks"
 fails=0
