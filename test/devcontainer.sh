@@ -8,16 +8,56 @@ check() {
   if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
 }
 
-# devcontainer.json is JSONC: drop the comment lines before the parse.
-pool=$(node -e '
-  const fs = require("fs");
-  const text = fs.readFileSync(".devcontainer/devcontainer.json", "utf8")
-    .split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
-  const dind = JSON.parse(text).features["ghcr.io/devcontainers/features/docker-in-docker:2"];
-  process.stdout.write(dind.dockerDefaultAddressPool ?? "");
-')
+# pool_of prints the dockerDefaultAddressPool of the docker-in-docker feature in a JSONC file.
+# The scan keeps "..." strings as they are, removes // and /* */ comments, and removes a comma
+# before } or ]. Then JSON.parse reads the text.
+pool_of() {
+  node -e '
+    const src = require("fs").readFileSync(process.argv[1], "utf8");
+    let out = "";
+    for (let i = 0; i < src.length; i++) {
+      const c = src[i];
+      if (c === "\"") {
+        let j = i + 1;
+        while (j < src.length && src[j] !== "\"") j += src[j] === "\\" ? 2 : 1;
+        out += src.slice(i, j + 1);
+        i = j;
+      } else if (c === "/" && src[i + 1] === "/") {
+        while (i + 1 < src.length && src[i + 1] !== "\n") i++;
+      } else if (c === "/" && src[i + 1] === "*") {
+        const end = src.indexOf("*/", i + 2);
+        i = end < 0 ? src.length : end + 1;
+      } else if (c === "}" || c === "]") {
+        out = out.replace(/,(\s*)$/, "$1") + c;
+      } else {
+        out += c;
+      }
+    }
+    const dind = JSON.parse(out).features["ghcr.io/devcontainers/features/docker-in-docker:2"];
+    process.stdout.write(dind.dockerDefaultAddressPool ?? "");
+  ' "$1"
+}
+
+pool=$(pool_of .devcontainer/devcontainer.json)
 check "the devcontainer.json parses" '[ $? -eq 0 ]'
 check "the daemon gets the 10.200.0.0/16 pool in /24 subnets" '[ "$pool" = "base=10.200.0.0/16,size=24" ]'
+
+# The parse must read valid JSONC that has more than whole-line comments. Each case changes a
+# temp copy of devcontainer.json with one sed expression.
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+pool_of_copy() {
+  sed "$1" .devcontainer/devcontainer.json > "$tmp" && pool_of "$tmp"
+}
+trailing=$(pool_of_copy 's|"v2",|"v2", // x|')
+block=$(pool_of_copy 's|"v2",|/* x */ "v2", /* y\n z */|')
+comma=$(pool_of_copy 's|size=24"|size=24",|; s|"redhat.vscode-yaml"|&,|')
+slashes=$(pool_of_copy 's|"dockerDashComposeVersion"|"url": "https://a.b/c", "q": "x\\"//", &|')
+want="base=10.200.0.0/16,size=24"
+check "the parse reads a // comment at the end of a line" '[ "$trailing" = "$want" ]'
+check "the parse reads a /* */ comment" '[ "$block" = "$want" ]'
+check "the parse reads a comma before } and ]" '[ "$comma" = "$want" ]'
+check "the parse keeps // in a string" '[ "$slashes" = "$want" ]'
 
 # Version 2.17.0 of the docker-in-docker feature has the dockerDefaultAddressPool option. The lock
 # must not go below it.
