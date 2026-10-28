@@ -1587,11 +1587,15 @@ describe("answers to more than one question", () => {
       }),
     );
 
-  function api(over: Parameters<typeof stored>[0] = {}, questions = asked(3)) {
-    const t = setup(async function* () {
+  function api(
+    over: Parameters<typeof stored>[0] = {},
+    questions = asked(3),
+    script: Script = async function* () {
       yield init("sdk-1");
       yield result();
-    });
+    },
+  ) {
+    const t = setup(script);
     const { fake } = t;
     const runs = new Map([["run1", stored(over)]]);
     const current = (id: string) => runs.get(id) ?? stored({ id });
@@ -1760,6 +1764,66 @@ describe("answers to more than one question", () => {
     await poll();
     expect(calls).toHaveLength(1);
     expect(pending).toEqual([]);
+  });
+
+  it("gives the turn of a later answer no answer of an earlier turn whose ack fails again, and logs that answer once", async () => {
+    const { calls, pending, answer, poll, fake, linear, questions } = api({}, asked(2));
+    const ack = fake.wakeups.ack.getMockImplementation()!;
+    // The ack of w-q2 fails in the turn of the answers, and again in the next poll.
+    let fails = 2;
+    fake.wakeups.ack.mockImplementation(async (id: string, ...rest) => {
+      if (id === "w-q2" && fails > 0) {
+        fails--;
+        throw new Error("api is down");
+      }
+      return ack(id, ...rest);
+    });
+    answer("q1");
+    answer("q2");
+    await poll();
+    expect(calls).toHaveLength(1);
+    // The agent asks a third question, and the user answers it.
+    questions.push(
+      question({ id: "q3", question: "Question 3?", status: "open", answer: null, createdAt: "2026-10-23T10:00:05.000Z" }),
+    );
+    answer("q3");
+    await poll();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.prompt).toContain("Question: Question 3?");
+    expect(calls[1]!.prompt).not.toContain("Question 2?");
+    const q2Logs = linear.comment.mock.calls.filter(([, body]) => body.startsWith("**Answered:** Question 2?"));
+    expect(q2Logs).toHaveLength(1);
+    expect(pending.map((w) => w.id)).toEqual(["w-q2"]);
+  });
+
+  it("does not tell the user that a delivered answer resumes the run when a chat turn of a draft run fails", async () => {
+    let turns = 0;
+    const { calls, pending, answer, poll, fake } = api({}, asked(2), async function* () {
+      if (++turns > 1) throw new Error("overloaded");
+      yield init("sdk-1");
+      yield result();
+    });
+    const ack = fake.wakeups.ack.getMockImplementation()!;
+    fake.wakeups.ack.mockImplementation(async (id: string, ...rest) => {
+      if (id === "w-q2") throw new Error("api is down");
+      return ack(id, ...rest);
+    });
+    answer("q1");
+    answer("q2");
+    await poll();
+    expect(calls).toHaveLength(1);
+    // The run waits for the publish of its draft. The answer of q2 is in the first turn, and its wakeup is
+    // still pending.
+    fake.drafts.get.mockResolvedValue(draft());
+    await fake.runs.update("run1", { status: "waiting" });
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Split WT-13." })]);
+    pending.push(wakeup({ id: "wm", reason: "chat-reply", refId: "m1" }));
+    await poll();
+    expect(calls).toHaveLength(2);
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
+      text: "The agent could not reply: Error: overloaded. The draft waits for Scoping complete.",
+    });
+    expect(pending.map((w) => w.id)).toEqual(["w-q2"]);
   });
 
   it("publishes the draft after the turn of the answers when the ack of one wakeup fails", async () => {
