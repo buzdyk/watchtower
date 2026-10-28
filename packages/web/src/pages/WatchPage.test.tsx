@@ -728,6 +728,8 @@ describe("chat action boxes", () => {
     expect(screen.getByRole("alert")).toBeVisible();
     expect(toggle()).toHaveAccessibleName("Minimize");
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    // The page opened the question, not the user, so the store keeps the choice of the user.
+    expect(localStorage.getItem(key)).toBe("min");
   });
 
   it("starts a box in its stored state, not in its default", async () => {
@@ -769,8 +771,32 @@ describe("chat action boxes", () => {
     expect(screen.getByRole("tab", { name: "Messages" })).toHaveAttribute("aria-selected", "true");
     expect(toggle()).toHaveAccessibleName("Minimize");
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
-    expect(localStorage.getItem(key)).toBe("open");
     expect(card().closest("li")).toHaveFocus();
+    // The link is not a choice of the user, so the store keeps the choice of the user.
+    expect(localStorage.getItem(key)).toBe("min");
+    cleanup();
+
+    chat(async () => [answeredQuestion()]);
+    await screen.findByRole("log", { name: "Messages" });
+    await waitFor(() => expect(toggle()).toHaveAccessibleName("Show"));
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("does not store an open state for a question that the link of Mark done shows", async () => {
+    const user = userEvent.setup();
+    chat(async () => [question()], {
+      getWatch: async () => withRuns(run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),
+    });
+    await openActions();
+    await user.click(await actions().findByRole("link", { name: "Open the question" }));
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(localStorage.getItem(key)).toBeNull();
+    cleanup();
+
+    chat(async () => [answeredQuestion()]);
+    await screen.findByRole("log", { name: "Messages" });
+    await waitFor(() => expect(toggle()).toHaveAccessibleName("Show"));
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
   });
 
   it("toggles the box for the page with no error when the store throws", async () => {

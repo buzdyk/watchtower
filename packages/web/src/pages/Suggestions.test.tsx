@@ -968,7 +968,8 @@ describe("suggestion list box", () => {
     expect(alert).toBeVisible();
     expect(await toggle()).toHaveAccessibleName("Minimize");
     expect(await toggle()).toHaveAttribute("aria-expanded", "true");
-    expect(localStorage.getItem(key)).toBe("open");
+    // The page opened the list, not the user, so the store keeps the choice of the user.
+    expect(localStorage.getItem(key)).toBe("min");
   });
 
   it("shows the error of a link that fails after the user minimized the list", async () => {
@@ -984,6 +985,7 @@ describe("suggestion list box", () => {
     expect(alert).toHaveTextContent("Could not link the watch: the watch already has issue WT-3");
     expect(alert).toBeVisible();
     expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(localStorage.getItem(key)).toBe("min");
   });
 
   it("starts a list in its stored state, not in its default", async () => {

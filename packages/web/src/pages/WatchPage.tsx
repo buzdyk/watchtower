@@ -199,11 +199,12 @@ function WatchChat({ watchId }: { watchId: string }) {
     document.getElementById(`${id}-${next}-tab`)?.focus();
   };
   // The Messages panel shows before the focus moves, because a hidden element cannot take the focus. The question
-  // opens, so the user sees the full question.
+  // opens, so the user sees the full question. It opens for this page only: the link is not a choice of the user for
+  // the box, so an answered question does not start open after a reload.
   const showQuestion = (questionId: string) => {
     flushSync(() => {
       setTab("chat");
-      boxes.set(boxKey("question", questionId), "open");
+      boxes.show(boxKey("question", questionId));
     });
     document.getElementById(`${id}-question-${questionId}`)?.focus();
   };

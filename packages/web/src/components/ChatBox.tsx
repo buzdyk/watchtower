@@ -28,24 +28,34 @@ function writeBox(key: string, state: BoxState) {
   }
 }
 
-// The box of one key: its state when the user chose one on this page or before, and a write of a new state.
-export type Box = { state: BoxState | null; set: (state: BoxState) => void };
+// The box of one key: its state on this page or from the store, a write of a state that the user chose, and an open
+// for this page only.
+export type Box = { state: BoxState | null; set: (state: BoxState) => void; show: () => void };
 
-// The states that the user chose on this page win over the store, so a store that throws does not stop a toggle.
+// The states of this page win over the store, so a store that throws does not stop a toggle. set writes the choice of
+// the user to the store. show opens the box for this page only: the page opens it, not the user, so the store keeps
+// the last choice of the user. A box that the page opens then starts in that choice after a reload.
 export function useChatBoxes() {
   const [chosen, setChosen] = useState<ReadonlyMap<string, BoxState>>(new Map());
   const set = (key: string, state: BoxState) => {
     writeBox(key, state);
     setChosen((map) => new Map(map).set(key, state));
   };
+  const show = (key: string) => setChosen((map) => new Map(map).set(key, "open"));
   return {
-    box: (key: string): Box => ({ state: chosen.get(key) ?? readBox(key), set: (state) => set(key, state) }),
+    box: (key: string): Box => ({
+      state: chosen.get(key) ?? readBox(key),
+      set: (state) => set(key, state),
+      show: () => show(key),
+    }),
     set,
+    show,
   };
 }
 
 // Open or not: the state of the user, else the default of the box. show opens a minimized box, also from a
-// callback that ends after a later render. show writes "open", so the store keeps the state that the page shows.
+// callback that ends after a later render. show opens the box for this page only, so the store keeps the choice of
+// the user.
 export function useBoxOpen(box: Box, defaultOpen: boolean, { opensLater = false } = {}) {
   // The default is the default at the start, so a change of the facts does not close a box under the user.
   // With opensLater, a default that becomes true opens the box when the user did not choose a state.
@@ -60,7 +70,7 @@ export function useBoxOpen(box: Box, defaultOpen: boolean, { opensLater = false 
     open,
     toggle: () => box.set(open ? "min" : "open"),
     show: () => {
-      if (!openNow.current) box.set("open");
+      if (!openNow.current) box.show();
     },
   };
 }
