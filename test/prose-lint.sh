@@ -157,11 +157,15 @@ check "hook: a Write of a shell script with no extension checks the comments" \
 check "hook: a Write of a .md file still checks the whole text" 'hook Write /x/a.md "a guard" | grep -q "^  L1: \"guard\""'
 check "hook: a Write of a .yml file is not checked" '[ -z "$(hook Write /x/a.yml "# the guard")" ]'
 
-check "--github: a ::warning for each hit, and exit 1" \
-  'out=$(scripts/prose-lint --github "$tmp/src/run.sh"); [ $? = 1 ] && [ "$out" = "$(printf "::warning file=%s,line=3::guard: check, precondition, gate, rejects X, protects Y\n::warning file=%s,line=4::seam: boundary, interface, join, handoff, cut point" "$tmp/src/run.sh" "$tmp/src/run.sh")" ]'
+check "--github: a ::warning for each hit, a notice with the number of hits, and exit 1" \
+  'out=$(scripts/prose-lint --github "$tmp/src/run.sh"); [ $? = 1 ] && [ "$out" = "$(printf "::warning file=%s,line=3::guard: check, precondition, gate, rejects X, protects Y\n::warning file=%s,line=4::seam: boundary, interface, join, handoff, cut point\n::notice::prose-lint: 2 hits" "$tmp/src/run.sh" "$tmp/src/run.sh")" ]'
 check "--github: skips files of another type and files that do not exist" \
   'scripts/prose-lint --github "$tmp/dir/d.yml" "$tmp/dir/e.js" "$tmp/src/pytool" "$tmp/gone.md"'
 check "--github: no file is no hit" 'scripts/prose-lint --github'
+for i in $(seq 12); do echo "a guard"; done >"$tmp/src/many.md"
+check "--github: a notice gives the number of all hits" \
+  '[ "$(scripts/prose-lint --github "$tmp/src/many.md" | tail -n 1)" = "::notice::prose-lint: 12 hits" ]'
+
 # A copy of the script without comments-ts.awk: the comments of a .ts file cannot be extracted.
 mkdir -p "$tmp/broken/scripts/prose-lint.d"
 cp scripts/prose-lint "$tmp/broken/scripts/"

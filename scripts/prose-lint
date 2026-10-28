@@ -12,7 +12,8 @@
 #                                     # tool call JSON on stdin and checks the text BEFORE
 #                                     # it reaches disk
 #   scripts/prose-lint --github PATH... # lint the prose and code files of PATH, skip the
-#                                     # other files; prints a GitHub ::warning for each hit
+#                                     # other files; prints a GitHub ::warning for each hit,
+#                                     # then a ::notice with the number of hits
 #   scripts/prose-lint --help
 #
 # Prose files (.md, .mdx, .txt) are linted whole. For code files (.ts, .tsx, .sh,
@@ -229,12 +230,14 @@ case "${1:-}" in
     out=$(lint_files "${files[@]}")
     [ ! -e "$work/failed" ] || exit 2
     [ -z "$out" ] && exit 0
-    # A GitHub annotation: "%", CR and LF in the message, and also "," and ":" in a
-    # property, are escaped.
+    # A GitHub annotation: "%" and CR in the message, and also "," and ":" in a
+    # property, are escaped. GitHub shows at most 10 warnings for each step, so a
+    # notice gives the number of all hits.
     awk -F'\t' '
       function esc(s) { gsub(/%/, "%25", s); gsub(/\r/, "%0D", s); return s }
       function prop(s) { s = esc(s); gsub(/:/, "%3A", s); gsub(/,/, "%2C", s); return s }
-      { printf "::warning file=%s,line=%s::%s: %s\n", prop($1), $2, esc($3), esc($5 != "" ? $5 : "\"" $4 "\"") }' <<<"$out"
+      { printf "::warning file=%s,line=%s::%s: %s\n", prop($1), $2, esc($3), esc($5 != "" ? $5 : "\"" $4 "\"") }
+      END { printf "::notice::prose-lint: %d hits\n", NR }' <<<"$out"
     exit 1 ;;
 
   *)
