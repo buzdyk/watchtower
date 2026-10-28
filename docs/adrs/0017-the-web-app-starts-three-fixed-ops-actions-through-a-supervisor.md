@@ -38,9 +38,9 @@ the runner and outside compose. It claims ops runs and their wakeups, one run at
 runner never claims an ops run or its wakeups, and its stale-heartbeat check skips ops runs. The
 supervisor runs the stale-heartbeat check for ops runs, as the runner does for the other runs.
 
-`make up` and `make runner` do not stop the supervisor. Only `make supervisor` restarts it. The
-supervisor reports to the api each minute. When no current report exists, the web app disables
-the buttons.
+`make up` and `make runner` do not stop the supervisor. `make up` starts it when it does not run,
+as it starts the runner. Only `make supervisor` restarts it. The supervisor reports to the api
+each minute. When no current report exists, the web app disables the buttons.
 
 The agent of an ops run has only fixed tools:
 
@@ -77,13 +77,17 @@ Rejected:
   health of the compose services, and `make up` recreates the stack and removes the unused
   `watchtower-*` networks. This changes ADR 0010: the runner is not the only part that calls
   Docker.
-- `make up` recreates the api and the web app. During an `up` action, the supervisor tries its
-  api calls again until the api answers.
+- `make up` recreates the api and the web app. The api runs `tsx watch` on a bind mount, so a
+  pull that changes the code of the api restarts it. When the api does not answer, the supervisor
+  tries its api calls again until the api answers.
 - `make runner` and `make up` stop the runs in a turn. The runs resume as WT-32 says. The agent
   asks the user before it executes when `op_check` finds running runs.
 - When the supervisor does not run, the web app disables the buttons. The user runs
-  `make supervisor` in a console.
-- A pull that changes code takes effect only after the follow-up action.
+  `make supervisor` or `make up` in a console.
+- A pull that changes the code of the api or of the web app takes effect at once: `tsx watch` and
+  the dev server reload it. A change to the runner takes effect after the `runner` action. A
+  change to the packages, the lockfile, `compose.yaml` or a Dockerfile takes effect after the `up`
+  action. A change to the supervisor takes effect only after `make supervisor`.
 - A new action, or a change to the tools of the ops agent, needs a new ADR.
 
 ## Related
