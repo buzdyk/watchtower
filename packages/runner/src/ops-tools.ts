@@ -147,7 +147,7 @@ export function createOpsTools({
     `Run the one fixed command of the ${action} action: ${commandText(action)}. It runs once in a run. It checks the conditions of the action again, and refuses when one fails.`,
     {},
     async () => {
-      // The guard is set before the first await, so a concurrent call refuses too.
+      // The flag is set before the first await, so a concurrent call refuses too.
       if (executing) return refuse(IN_PROGRESS);
       if (executed) return refuse(ONCE);
       executing = true;

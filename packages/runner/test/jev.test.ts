@@ -82,7 +82,7 @@ describe("jevState", () => {
     expect(jevState(["token=ab[redacted][redacted]", "lin_api_" + fill(40)], {})).toEqual({ state: ["token=[redacted]", "[redacted]"], redactions: 2 });
   });
 
-  // A long run used to take seconds to minutes (WT-441): the filter runs before the Jev timeout and blocks the runner.
+  // The filter runs before the Jev timeout, so a slow filter on a long run blocks the runner.
   it.each([
     ["a run of 200k name characters", () => fill(200_000)],
     ["a long run of the word token", () => "token".repeat(4_000)],

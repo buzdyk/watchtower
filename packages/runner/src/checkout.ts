@@ -26,12 +26,12 @@ export type CheckoutPort = {
 
 const execFileAsync: ExecFn = promisify(execFile);
 const FETCH_TIMEOUT_MS = 60_000;
-// A docker daemon that hangs must not hold the update, and with it the queue of the fetches (WT-239).
+// A docker daemon that hangs must not hold the update, and with it the queue of the fetches.
 const COMPOSE_LS_TIMEOUT_MS = 15_000;
 const STACK_UP = "a compose stack of the checkout is up, and new files would restart it";
 
 // The primary checkout of the runner (WATCHTOWER_REPO) stays on its base branch, and nothing else
-// pulls it (WT-113). The update only moves the files with a fast-forward. It never merges, resets or
+// pulls it. The update only moves the files with a fast-forward. It never merges, resets or
 // stashes, and it starts or stops nothing: the runner and the compose stacks stay as they are.
 export function createCheckout({
   repo,

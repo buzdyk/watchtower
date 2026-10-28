@@ -129,7 +129,7 @@ export function jevState(parts: string[], env: NodeJS.ProcessEnv): { state: stri
 export type JevOptions = { env: NodeJS.ProcessEnv; log?: (message: string) => void; fetch?: typeof fetch; timeoutMs?: number };
 
 export function createJev(token: string, { env, log = console.error, fetch: doFetch = fetch, timeoutMs = 10_000 }: JevOptions): JevPort {
-  // One request path for each Jev call. kind: "routing", "extraction" (WT-440), "eval" (WT-400).
+  // One request path for each Jev call. kind: "routing", "extraction", "eval".
   // A new call names its text in ADR 0015.
   // earlier: the redactions that the caller made before, for the log.
   const request = async (kind: string, parts: string[], questions: unknown, signal?: AbortSignal, earlier = 0): Promise<unknown> => {
