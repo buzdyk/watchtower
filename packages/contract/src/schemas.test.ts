@@ -484,7 +484,8 @@ describe("ops", () => {
   it("does not start an ops run through CreateRun, StartWatchRun or CreateWatch", () => {
     expect(CreateRun.safeParse({ watchId: "w1", kind: "ops" }).success).toBe(false);
     expect(StartWatchRun.safeParse({ kind: "ops" }).success).toBe(false);
-    expect(CreateWatch.safeParse({ prompt: "go", kind: "ops" }).success).toBe(false);
+    // With an issue, the refine on kind passes for each kind but chat: only the enum stops ops.
+    expect(CreateWatch.safeParse({ issue: "WT-1", kind: "ops" }).success).toBe(false);
   });
 
   it("needs each action in the last ops runs of OpsState", () => {

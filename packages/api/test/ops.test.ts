@@ -78,12 +78,17 @@ describe("ops", () => {
   it("does not take an ops run in POST /runs, POST /watches/:id/runs or POST /watches", async () => {
     const { call, client } = await setup();
     const { watch } = await client.watches.create({ prompt: "Look into the logs" });
+    // A watch with an issue and no active run takes a new run of each start kind: only the schema stops ops.
+    const { watch: idle, run } = await client.watches.create({ issue: "WT-1" });
+    await client.runs.update(run.id, { status: "done" });
     const opsRun = await client.ops.start({ action: "pull" });
-    for (const watchId of [watch.id, opsRun.watchId]) {
-      expect((await call("POST", "/runs", { watchId, kind: "ops" })).status).toBe(400);
-      expect((await call("POST", `/watches/${watchId}/runs`, { kind: "ops", prompt: "go" })).status).toBe(400);
+    // The schema error on kind, not the 400 of a check after the schema.
+    const badKind = { status: 400, body: { error: "validation failed", issues: [expect.objectContaining({ path: "kind" })] } };
+    for (const watchId of [watch.id, idle.id, opsRun.watchId]) {
+      expect(await call("POST", "/runs", { watchId, kind: "ops", prompt: "go" }), watchId).toMatchObject(badKind);
+      expect(await call("POST", `/watches/${watchId}/runs`, { kind: "ops", prompt: "go" }), watchId).toMatchObject(badKind);
     }
-    expect((await call("POST", "/watches", { prompt: "go", kind: "ops" })).status).toBe(400);
+    expect(await call("POST", "/watches", { issue: "WT-2", kind: "ops" })).toMatchObject(badKind);
     expect((await client.runs.list()).filter((r) => r.kind === "ops")).toEqual([opsRun]);
   });
 
