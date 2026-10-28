@@ -982,7 +982,25 @@ describe("wakeups", () => {
       ["run1", { status: "running", error: null }],
     ]);
     expect(fake.wakeups.ack).not.toHaveBeenCalled();
-    expect(logs).toEqual(["chat-reply m1: the run is running. Run run1 resumes when its turn ends."]);
+    expect(logs).toEqual(["chat-reply m1: the run is running. Run run1 resumes when it stops running."]);
+  });
+
+  // The 409 gives the reason, not a second read of the watch: the turn can end between the two reads.
+  it("logs the case of the run on a 409 for a running run, also when the watch shows it waiting", async () => {
+    const { fake, runner, calls, logs } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "running" }));
+    fake.watches.get.mockImplementation(async (id: string) => ({
+      ...(await fakeClient().client.watches.get(id)),
+      runs: [stored({ status: "waiting" })],
+    }));
+    fake.runs.update.mockRejectedValue(new ApiRequestError(409, { error: "the run is running" }));
+    fake.wakeups.pending.mockResolvedValue([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(logs).toEqual(["question-answered q1: the run is running. Run run1 resumes when it stops running."]);
   });
 
   it("keeps a waiting run waiting after a chat turn while the answer to its question waits", async () => {
@@ -1931,7 +1949,7 @@ describe("restarts", () => {
       await r.idle();
       expect(calls).toHaveLength(0);
       expect(pending.map((w) => w.id)).toEqual(["wa"]);
-      expect(logs).toEqual(["question-answered q1: the run is running. Run run1 resumes when its turn ends."]);
+      expect(logs).toEqual(["question-answered q1: the run is running. Run run1 resumes when it stops running."]);
 
       // The heartbeat check interrupts the run, and the same poll resumes it with the restart turn. The
       // answer waits for the next poll.

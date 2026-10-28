@@ -131,6 +131,8 @@ export type Outcome = "done" | "waiting" | "interrupted" | "failed";
 
 const STOPPED = "The runner stopped before the turn ended.";
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
+// The error of the API on a change to running of a run that is running (RUNNING in the api routes).
+const RUN_IS_RUNNING = "the run is running";
 // The missed heartbeats after which a running run that no runner process runs is interrupted.
 const STALE_BEATS = 3;
 // The longest time that the end of a turn waits for the activity posts. An API that does not answer does
@@ -585,15 +587,15 @@ export function createRunner({
         blocked.delete(wakeup.id);
         return "done";
       }
-      // The run has a turn in progress, or another run is active. The wakeup of an answer or a chat message
-      // stays pending: a later poll resumes the run when the turn or the other run ends. A run that is
+      // The run is running, or another run is active. The wakeup of an answer or a chat message stays
+      // pending: a later poll resumes the run when it stops running or the other run ends. A run that is
       // running with no turn, since its runner stopped before the ack, gets no heartbeat: the heartbeat
-      // check interrupts it, and its runner-restarted wakeup goes first. One log line for each wakeup, not
-      // one for each poll.
+      // check interrupts it, and its runner-restarted wakeup goes first. The error of the 409 gives the
+      // case: the watch can change between the update and the read. One log line for each wakeup, not one
+      // for each poll.
       if (!blocked.has(wakeup.id)) {
         blocked.add(wakeup.id);
-        const running = watch.runs.find((each) => each.id === r.id)?.status === "running";
-        const until = running ? "its turn ends" : "the other run ends";
+        const until = err.message === RUN_IS_RUNNING ? "it stops running" : "the other run ends";
         log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} resumes when ${until}.`);
       }
       return "done";
