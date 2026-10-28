@@ -8,8 +8,9 @@
 #           times (default 300). It counts the failed calls and the files that are not 755.
 #   edit    the write path of the Write and Edit tools of the agent, EDIT_LOOPS times (default
 #           300): a temp file with the mode of the target, fchmod, then a rename over the target.
-# Then the watcher check: the worktrees of the runner clone with a 100755 => 100644 change. A
-# worktree where git diff fails is counted apart, not as a worktree with no change.
+# Then the watcher check: the worktrees of the runner clone with a 100755 => 100644 change. A dir
+# in .worktrees with no .git of its own is not a worktree. A worktree where git diff fails, for
+# example a .git file to a gitdir that is gone, is counted apart, not as a worktree with no change.
 #
 # sed -i and edit need a 755 file at the start. When chmod 755 does not give 755, they try again
 # with a new file: sed -i 10 times, edit 10 x EDIT_LOOPS times in all. A file that is not 755 at
@@ -105,7 +106,9 @@ clone=${WATCHTOWER_REPO:-/workspace/repos/watchtower}
 if [ -d "$clone/.worktrees" ]; then
   n=0 hit=0 unread=0
   for w in "$clone"/.worktrees/*/; do
-    [ -d "$w" ] || continue # No worktree: the glob stays as it is.
+    # A dir with no .git of its own is not a worktree: git -C would read the clone around it.
+    # This also skips the glob when there is no dir.
+    [ -e "$w/.git" ] || continue
     summary=$(git -C "$w" diff --summary 2>/dev/null) || { unread=$((unread + 1)); echo "watcher $w: git diff failed"; continue; }
     n=$((n + 1))
     [[ $summary == *"mode change 100755 => 100644"* ]] && { hit=$((hit + 1)); echo "watcher $w"; }

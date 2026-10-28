@@ -59,18 +59,20 @@ check "an edit candidate without node is an error, exit 2" '[ $rc -eq 2 ] && [[ 
 check "an edit candidate without node is not a drop" '[[ $out != *dropped* ]]'
 check "the temp dir is gone after the error" '[ "$left" -eq 0 ]'
 
-# The watcher check in a clone: no worktree, then a worktree with a mode change and a dir that is
-# not a git repo.
-mkdir -p "$tmp/clone/.worktrees"
+# The watcher check in a clone: no worktree, then a worktree with a mode change, a stale dir with
+# no .git, and a worktree whose .git file points to a gitdir that is gone. As in the real layout,
+# .worktrees is in the clone: git -C in the stale dir reads the clone.
+git init -q "$tmp/clone" && mkdir "$tmp/clone/.worktrees"
 WATCHTOWER_REPO="$tmp/clone" repro
 check "the watcher counts no worktree when .worktrees is empty" \
   '[[ $out == *"change: 0/0, git diff failed 0"* ]]'
 w="$tmp/clone/.worktrees/w"
 git init -q "$w" && printf '#!/bin/sh\n' >"$w/run" && chmod 755 "$w/run" &&
   git -C "$w" add run && git -C "$w" -c user.name=t -c user.email=t@t commit -qm run && chmod 644 "$w/run"
-mkdir "$tmp/clone/.worktrees/not-git"
+mkdir "$tmp/clone/.worktrees/stale" "$tmp/clone/.worktrees/gone"
+echo "gitdir: $tmp/clone/.git/worktrees/gone" >"$tmp/clone/.worktrees/gone/.git"
 WATCHTOWER_REPO="$tmp/clone" repro
-check "the watcher finds a 100755 => 100644 change, and counts a failed git diff apart" \
-  '[[ $out == *"change: 1/1, git diff failed 1"* ]]'
+check "the watcher finds a 100755 => 100644 change, skips a dir with no .git, and counts a failed git diff apart" \
+  '[[ $out == *"change: 1/1, git diff failed 1"* ]] && [[ $out != *stale* ]]'
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
