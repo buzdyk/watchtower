@@ -3,6 +3,7 @@ import { NavLink } from "react-router";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { STAGES, type Stage } from "../pages/WatchesPage.tsx";
+import { useUnfiledExtractions } from "../unfiledExtractions.tsx";
 import { Count } from "./Count.tsx";
 import { FailedMark } from "./FailedMark.tsx";
 import { StartWatchDialog } from "./StartWatchDialog.tsx";
@@ -10,6 +11,7 @@ import { StartWatchDialog } from "./StartWatchDialog.tsx";
 export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const sightings = useOpenSightings();
   const questions = useOpenQuestions();
+  const extractions = useUnfiledExtractions();
   // The side menu and the mobile menu both have the nav, so the id of the title is unique to each.
   const id = useId();
   return (
@@ -40,8 +42,10 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             </NavLink>
           </li>
           <li>
-            <NavLink to="/inbox/events" onClick={onNavigate}>
-              Events
+            <NavLink to="/inbox/extractions" onClick={onNavigate}>
+              Extractions
+              <Count value={extractions.data?.length ?? 0} />
+              {extractions.error && <FailedMark />}
             </NavLink>
           </li>
         </ul>
@@ -61,9 +65,19 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
               </NavLink>
             </li>
           ))}
+        </ul>
+      </li>
+      {/* The pages for a look back, not for work: they go last, in a quieter color. */}
+      <li className="nav-minor">
+        <ul className="nav-links">
           <li>
             <NavLink to="/watches/done" onClick={onNavigate}>
               Done
+            </NavLink>
+          </li>
+          <li>
+            <NavLink to="/events" onClick={onNavigate}>
+              Events
             </NavLink>
           </li>
         </ul>

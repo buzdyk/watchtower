@@ -5,12 +5,14 @@ import { DiskLine } from "../components/DiskLine.tsx";
 import type { Polled } from "../usePolling.ts";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
+import { useUnfiledExtractions } from "../unfiledExtractions.tsx";
 
-// A basic start page: one line for each inbox page, the state of the primary checkout of the runner, the
+// A basic start page: one line for each inbox page and the events, the state of the primary checkout of the runner, the
 // free space of its disks, and a warning when the runner stopped claiming runs.
 export function DashboardPage() {
   const sightings = useOpenSightings();
   const questions = useOpenQuestions();
+  const extractions = useUnfiledExtractions();
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title" tabIndex={-1}>
@@ -26,7 +28,11 @@ export function DashboardPage() {
           <OpenCount state={questions} />
         </li>
         <li>
-          <Link to="/inbox/events">Events</Link>
+          <Link to="/inbox/extractions">Extractions</Link>
+          <OpenCount state={extractions} />
+        </li>
+        <li>
+          <Link to="/events">Events</Link>
         </li>
       </ul>
       <CheckoutLine />
