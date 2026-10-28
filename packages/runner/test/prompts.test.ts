@@ -203,10 +203,10 @@ describe("merge prompts", () => {
     );
   });
 
-  it("send the steps after a merge to AGENTS.md and the docs it links, not to README.md", () => {
+  it("send the steps after a merge to docs/migrations.md, not to README.md", () => {
     const prompt = mergePrompt(42, "main");
     expect(prompt).toContain(
-      "4. Follow the instructions of the repo (AGENTS.md and the docs it links) for the steps after a merge of the base",
+      "4. Follow docs/migrations.md of the repo for the steps after a merge of the base",
     );
     expect(prompt).not.toContain("README.md");
   });
