@@ -673,6 +673,31 @@ describe("chat action boxes", () => {
     expect(card()).toHaveFocus();
   });
 
+  it("opens a question that the user answers on the page when a load shows the answer before the answer returns", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let questions = [question()];
+    const held = { resolve: () => {} };
+    chat(async () => questions, {
+      answer: () =>
+        new Promise((done) => {
+          held.resolve = () => done(answeredQuestion());
+        }),
+    });
+    await user.click(await screen.findByRole("radio", { name: /Linear agent sessions/ }));
+    await user.click(screen.getByRole("button", { name: "Confirm answer" }));
+
+    questions = [answeredQuestion()];
+    await reload();
+    expect(within(card()).getByText("answered")).toBeInTheDocument();
+
+    await act(async () => held.resolve());
+    await waitFor(() => expect(toggle()).toHaveAccessibleName("Minimize"));
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(within(card()).getByRole("heading", { name: "Which store holds agent messages?" })).toBeVisible();
+    expect(card()).toHaveFocus();
+  });
+
   it("starts a box in its stored state, not in its default", async () => {
     localStorage.setItem(key, "open");
     chat(async () => [answeredQuestion()]);

@@ -45,9 +45,11 @@ export function useChatBoxes() {
 }
 
 // Open or not: the state of the user, else the default of the box.
-export function useBoxOpen(box: Box, defaultOpen: boolean) {
+export function useBoxOpen(box: Box, defaultOpen: boolean, { opensLater = false } = {}) {
   // The default is the default at the start, so a change of the facts does not close a box under the user.
-  const [start] = useState(defaultOpen);
+  // With opensLater, a default that becomes true opens the box when the user did not choose a state.
+  const [start, setStart] = useState(defaultOpen);
+  if (opensLater && defaultOpen && !start) setStart(true);
   const open = box.state ? box.state === "open" : start;
   return { open, toggle: () => box.set(open ? "min" : "open") };
 }

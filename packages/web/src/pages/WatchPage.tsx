@@ -1393,15 +1393,16 @@ function AgentMessage({ message }: { message: Message }) {
   );
 }
 
-// An answered question starts minimized to one line. A question that the user answers on this page starts open, so
-// the focus lands on the full card.
+// An answered question starts minimized to one line. A question that the user answers on this page opens, so the
+// focus lands on the full card. A load can show the answer before the answer of the user returns, so the box opens
+// also when the focus comes after the start.
 function AnsweredQuestion({ question, focus, box }: { question: Question; focus: boolean; box: Box }) {
   const { answer } = question;
   const option = question.options.find((o) => o.key === answer?.optionKey);
   const answerText = option?.label ?? answer?.text ?? "No answer recorded";
   const ref = useRef<HTMLElement>(null);
   const bodyId = useId();
-  const { open, toggle } = useBoxOpen(box, focus);
+  const { open, toggle } = useBoxOpen(box, focus, { opensLater: true });
   // The form goes away with the answer. The focus goes to the answered card, not to the body.
   useEffect(() => {
     if (focus) ref.current?.focus();
