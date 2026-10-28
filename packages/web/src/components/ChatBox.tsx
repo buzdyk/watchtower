@@ -1,0 +1,70 @@
+import { useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
+
+// An action box of the chat: a suggestion list or a question. The user minimizes it to one line or opens it.
+export type BoxState = "min" | "open";
+
+// The ids are global, so the key has no watch id.
+export function boxKey(kind: "suggestion" | "question", id: string): string {
+  return `wt.chat.box.${kind}.${id}`;
+}
+
+// Null when the store has no state for the key, or when the store throws (blocked).
+function readBox(key: string): BoxState | null {
+  try {
+    const value = localStorage.getItem(key);
+    return value === "min" || value === "open" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+// A store that throws (blocked or full) keeps the state for the page only.
+function writeBox(key: string, state: BoxState) {
+  try {
+    localStorage.setItem(key, state);
+  } catch {
+    // The page state holds the choice.
+  }
+}
+
+// The box of one key: its state when the user chose one on this page or before, and a write of a new state.
+export type Box = { state: BoxState | null; set: (state: BoxState) => void };
+
+// The states that the user chose on this page win over the store, so a store that throws does not stop a toggle.
+export function useChatBoxes() {
+  const [chosen, setChosen] = useState<ReadonlyMap<string, BoxState>>(new Map());
+  const set = (key: string, state: BoxState) => {
+    writeBox(key, state);
+    setChosen((map) => new Map(map).set(key, state));
+  };
+  return {
+    box: (key: string): Box => ({ state: chosen.get(key) ?? readBox(key), set: (state) => set(key, state) }),
+    set,
+  };
+}
+
+// Open or not: the state of the user, else the default of the box.
+export function useBoxOpen(box: Box, defaultOpen: boolean) {
+  // The default is the default at the start, so a change of the facts does not close a box under the user.
+  const [start] = useState(defaultOpen);
+  const open = box.state ? box.state === "open" : start;
+  return { open, toggle: () => box.set(open ? "min" : "open") };
+}
+
+// The eye button in the top right of a box. The icon is decoration, so the button names the action.
+export function BoxToggle({ open, controls, onToggle }: { open: boolean; controls: string; onToggle: () => void }) {
+  const Icon = open ? Eye : EyeOff;
+  return (
+    <button
+      type="button"
+      className="box-toggle"
+      aria-expanded={open}
+      aria-controls={controls}
+      aria-label={open ? "Minimize" : "Show"}
+      onClick={onToggle}
+    >
+      <Icon className="icon" size={16} aria-hidden="true" focusable="false" />
+    </button>
+  );
+}

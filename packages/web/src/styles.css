@@ -832,6 +832,63 @@ button.primary:disabled {
   display: block;
 }
 
+/* An action box of the chat: its head line with the eye button at the right. A minimized box shows the head only,
+   on one line, and a long text ends with an ellipsis. */
+.box-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.box-head .card-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.box-head:has(+ [hidden]) .card-meta {
+  margin-bottom: 0;
+}
+
+.box-line {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.box-line > * {
+  flex-shrink: 0;
+}
+
+.box-line > .box-line-text {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+
+.box-line > .box-line-answer {
+  flex-shrink: 1;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button.box-toggle {
+  flex-shrink: 0;
+  padding: var(--space-1);
+  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) 0 0;
+  color: var(--muted);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+}
+
+button.box-toggle:hover,
+button.box-toggle:focus-visible {
+  color: var(--text);
+}
+
 /* The Actions tab: the PR control, the link form and the run row, one under the other. */
 .watch-controls {
   display: grid;

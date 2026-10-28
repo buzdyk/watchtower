@@ -178,6 +178,8 @@ describe("suggestion cards", () => {
         watch({ id: "w4", issue: "WT-20", doneAt: "2026-10-19T10:00:00.000Z" }),
       ],
     });
+    // Each card has a watch, so the list starts minimized.
+    await userEvent.click(await screen.findByRole("button", { name: "Show" }));
     const c = await card("WT-20");
     expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute(
       "href",
@@ -880,5 +882,70 @@ describe("suggestion cards", () => {
     const c = await card("WT-20");
     expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
     expect(within(c).queryByRole("button", { name: "Link this watch" })).not.toBeInTheDocument();
+  });
+});
+
+describe("suggestion list box", () => {
+  const key = "wt.chat.box.suggestion.s1";
+  const twoItems = suggestion({
+    items: [
+      { issue: "WT-20", summary: "It unblocks the proofs in runs." },
+      { issue: "WT-21", summary: "It is the next step." },
+    ],
+  });
+  const list = () => screen.findByRole("region", { name: `Suggested issues, ${formatDate("2026-10-20T10:01:00.000Z")}` });
+  const toggle = async () => within(await list()).getByRole("button", { name: /^(Minimize|Show)$/ });
+
+  it("has one eye button for the list, and minimizes it to the title, the time and the count of cards", async () => {
+    const user = userEvent.setup();
+    page([twoItems], { issues: async () => [issue({ key: "WT-20", status: "Todo" }), issue({ key: "WT-21", status: "Todo" })] });
+    await card("WT-21");
+    expect(within(await list()).getAllByRole("button", { name: /^(Minimize|Show)$/ })).toHaveLength(1);
+    expect(await toggle()).toHaveAccessibleName("Minimize");
+    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(await toggle());
+    expect(await toggle()).toHaveAccessibleName("Show");
+    expect(await toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(document.getElementById((await toggle()).getAttribute("aria-controls")!)).not.toBeVisible();
+    expect(within(await list()).queryByRole("article")).not.toBeInTheDocument();
+    const line = within(await list()).getByText("Suggested issues").closest("p")!;
+    expect(line).toBeVisible();
+    expect(line).toHaveTextContent(`Suggested issues${formatDate("2026-10-20T10:01:00.000Z")}2 issues`);
+    expect(localStorage.getItem(key)).toBe("min");
+
+    await user.click(await toggle());
+    expect(await toggle()).toHaveAccessibleName("Minimize");
+    expect(await card("WT-20")).toBeVisible();
+    expect(localStorage.getItem(key)).toBe("open");
+  });
+
+  it("starts a list in which each card has a watch minimized, with the count of one card", async () => {
+    page([suggestion()], { watches: async () => [watch({ id: "w5", issue: "WT-20" })] });
+    await waitFor(async () => expect(await toggle()).toHaveAccessibleName("Show"));
+    expect(await toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(within(await list()).getByText("1 issue")).toBeVisible();
+  });
+
+  it("starts a list with a card without a watch open", async () => {
+    page([twoItems], { watches: async () => [watch({ id: "w5", issue: "WT-20" })] });
+    await card("WT-21");
+    expect(await toggle()).toHaveAccessibleName("Minimize");
+    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("starts a list open when no facts loaded", async () => {
+    page([suggestion()], { issues: () => Promise.reject(new Error("network down")) });
+    await screen.findByRole("alert");
+    expect(await toggle()).toHaveAccessibleName("Minimize");
+    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("starts a list in its stored state, not in its default", async () => {
+    localStorage.setItem(key, "open");
+    page([suggestion()], { watches: async () => [watch({ id: "w5", issue: "WT-20" })] });
+    expect(await within(await card("WT-20")).findByRole("link", { name: "Go to the watch of WT-20" })).toBeVisible();
+    expect(await toggle()).toHaveAccessibleName("Minimize");
+    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
   });
 });

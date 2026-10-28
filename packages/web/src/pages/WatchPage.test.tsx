@@ -195,8 +195,10 @@ describe("watch chat", () => {
     ];
     await reload();
     expect(within(card()).queryByRole("radio")).not.toBeInTheDocument();
-    expect(within(card()).getByText("answered")).toBeInTheDocument();
-    expect(within(card()).getByText("Linear agent sessions")).toBeInTheDocument();
+    // An answer from another place: the question starts minimized, with the answer on its line.
+    expect(within(card()).getByRole("button", { name: "Show" })).toHaveAttribute("aria-expanded", "false");
+    expect(within(card()).getByText("answered")).toBeVisible();
+    expect(within(card()).getByText("Linear agent sessions", { selector: ".box-line-answer" })).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -233,9 +235,11 @@ describe("watch chat", () => {
       }),
     ]);
     await screen.findByRole("log", { name: "Messages" });
-    expect(within(card()).queryByRole("button")).not.toBeInTheDocument();
-    expect(within(card()).getByText("SQLite file")).toBeInTheDocument();
-    expect(within(card()).getByText("Keep it local.")).toBeInTheDocument();
+    await userEvent.click(within(card()).getByRole("button", { name: "Show" }));
+    expect(within(card()).queryByRole("radio")).not.toBeInTheDocument();
+    expect(within(card()).queryByRole("button", { name: "Confirm answer" })).not.toBeInTheDocument();
+    expect(within(card()).getByText("SQLite file", { selector: "dd" })).toBeVisible();
+    expect(within(card()).getByText("Keep it local.")).toBeVisible();
   });
 
   it("shows the run and the empty state when the agent of the run has not started", async () => {
@@ -596,6 +600,145 @@ describe("watch chat", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Could not load: HTTP 500");
     expect(within(alert).getByRole("link", { name: "Go to the watches" })).toHaveAttribute("href", "/watches");
+  });
+});
+
+describe("chat action boxes", () => {
+  const key = "wt.chat.box.question.q1";
+  const answeredQuestion = () =>
+    question({
+      status: "answered",
+      answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+    });
+  const toggle = () => within(card()).getByRole("button", { name: /^(Minimize|Show)$/ });
+  // The element that the button controls.
+  const body = () => document.getElementById(toggle().getAttribute("aria-controls")!)!;
+
+  it("starts an open question open, and the eye button minimizes it to the link and the text, then opens it again", async () => {
+    const user = userEvent.setup();
+    chat(async () => [question()]);
+    await screen.findByRole("radio", { name: /SQLite file/ });
+    expect(toggle()).toHaveAccessibleName("Minimize");
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(body()).toContainElement(within(card()).getByRole("button", { name: "Confirm answer" }));
+    expect(toggle().querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+
+    await user.click(toggle());
+    expect(toggle()).toHaveAccessibleName("Show");
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(body()).not.toBeVisible();
+    expect(within(card()).queryByRole("radio")).not.toBeInTheDocument();
+    expect(within(card()).getByRole("link", { name: "WT-12" })).toBeVisible();
+    expect(within(card()).getByText("Which store holds agent messages?", { selector: ".box-line-text" })).toBeVisible();
+    expect(card()).toHaveAccessibleName("Which store holds agent messages?");
+    expect(localStorage.getItem(key)).toBe("min");
+
+    await user.click(toggle());
+    expect(toggle()).toHaveAccessibleName("Minimize");
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(within(card()).getByRole("radio", { name: /SQLite file/ })).toBeVisible();
+    expect(localStorage.getItem(key)).toBe("open");
+  });
+
+  it("keeps the chosen option of a question that the user minimizes and opens", async () => {
+    const user = userEvent.setup();
+    chat(async () => [question()]);
+    await user.click(await screen.findByRole("radio", { name: /SQLite file/ }));
+    await user.click(toggle());
+    await user.click(toggle());
+    expect(within(card()).getByRole("radio", { name: /SQLite file/ })).toBeChecked();
+  });
+
+  it("starts an answered question minimized, with the badge, the text and the answer label", async () => {
+    chat(async () => [answeredQuestion()]);
+    await screen.findByRole("log", { name: "Messages" });
+    await waitFor(() => expect(toggle()).toHaveAccessibleName("Show"));
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(body()).not.toBeVisible();
+    expect(within(card()).getByText("answered")).toBeVisible();
+    expect(within(card()).getByText("Which store holds agent messages?", { selector: ".box-line-text" })).toBeVisible();
+    expect(within(card()).getByText("Linear agent sessions", { selector: ".box-line-answer" })).toBeVisible();
+    expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it("keeps a question that the user answers on the page open, with the focus on it", async () => {
+    const user = userEvent.setup();
+    chat(async () => [question()], { answer: async () => answeredQuestion() });
+    await user.click(await screen.findByRole("radio", { name: /Linear agent sessions/ }));
+    await user.click(screen.getByRole("button", { name: "Confirm answer" }));
+    await waitFor(() => expect(within(card()).getByText("answered")).toBeInTheDocument());
+    expect(toggle()).toHaveAccessibleName("Minimize");
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(within(card()).getByRole("heading", { name: "Which store holds agent messages?" })).toBeVisible();
+    expect(card()).toHaveFocus();
+  });
+
+  it("starts a box in its stored state, not in its default", async () => {
+    localStorage.setItem(key, "open");
+    chat(async () => [answeredQuestion()]);
+    await screen.findByRole("log", { name: "Messages" });
+    await waitFor(() => expect(toggle()).toHaveAccessibleName("Minimize"));
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    cleanup();
+
+    localStorage.setItem(key, "min");
+    chat(async () => [question()]);
+    await screen.findByRole("log", { name: "Messages" });
+    await waitFor(() => expect(toggle()).toHaveAccessibleName("Show"));
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("keeps a box that the user minimized after a reload of the page", async () => {
+    const user = userEvent.setup();
+    chat(async () => [question()]);
+    await screen.findByRole("radio", { name: /SQLite file/ });
+    await user.click(toggle());
+    cleanup();
+
+    chat(async () => [question()]);
+    await screen.findByRole("log", { name: "Messages" });
+    await waitFor(() => expect(toggle()).toHaveAccessibleName("Show"));
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("opens a minimized question and moves the focus to it from the link of Mark done", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem(key, "min");
+    chat(async () => [question()], {
+      getWatch: async () => withRuns(run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),
+    });
+    await openActions();
+    await user.click(await actions().findByRole("link", { name: "Open the question" }));
+    expect(screen.getByRole("tab", { name: "Messages" })).toHaveAttribute("aria-selected", "true");
+    expect(toggle()).toHaveAccessibleName("Minimize");
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(localStorage.getItem(key)).toBe("open");
+    expect(card().closest("li")).toHaveFocus();
+  });
+
+  it("toggles the box for the page with no error when the store throws", async () => {
+    const user = userEvent.setup();
+    const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("full");
+    });
+    try {
+      chat(async () => [question()]);
+      await screen.findByRole("radio", { name: /SQLite file/ });
+      await user.click(toggle());
+      expect(toggle()).toHaveAccessibleName("Show");
+      expect(toggle()).toHaveAttribute("aria-expanded", "false");
+      await user.click(toggle());
+      expect(toggle()).toHaveAccessibleName("Minimize");
+      expect(toggle()).toHaveAttribute("aria-expanded", "true");
+      expect(set).toHaveBeenCalled();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    } finally {
+      get.mockRestore();
+      set.mockRestore();
+    }
   });
 });
 

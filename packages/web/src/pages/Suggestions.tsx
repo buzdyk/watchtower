@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { ApiRequestError, isClosed, type Issue, type StartKind, type Suggestion, type SuggestionItem, type Watch } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
+import { BoxToggle, useBoxOpen, type Box } from "../components/ChatBox.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
 
@@ -39,18 +40,38 @@ type ListProps = {
   onStarted: (watch: Watch) => void;
   // Links the issue to the watch of the chat. Null when that watch has an issue or is done.
   onLink: ((issue: string) => Promise<void>) | null;
+  // The minimized or open state of the list.
+  box: Box;
 };
 
-// An issue list of the agent, one card for each item, in the order of the agent.
-export function SuggestionList({ suggestion, watchId, facts, onStarted, onLink }: ListProps) {
+// An issue list of the agent, one card for each item, in the order of the agent. A list in which each card has a
+// watch starts minimized to one line. Without facts, the list starts open.
+export function SuggestionList({ suggestion, watchId, facts, onStarted, onLink, box }: ListProps) {
+  const bodyId = useId();
+  const { open, toggle } = useBoxOpen(
+    box,
+    !facts || !suggestion.items.every((item) => facts.openWatches.has(item.issue)),
+  );
+  const count = suggestion.items.length;
   return (
     <section className="card suggestions" aria-label={`Suggested issues, ${formatDate(suggestion.createdAt)}`}>
-      <p className="card-meta">
-        <span>Agent</span>
-        <time dateTime={suggestion.createdAt}>{formatDate(suggestion.createdAt)}</time>
-        <span>Suggested issues</span>
-      </p>
-      <ol className="stack">
+      <div className="box-head">
+        {open ? (
+          <p className="card-meta">
+            <span>Agent</span>
+            <time dateTime={suggestion.createdAt}>{formatDate(suggestion.createdAt)}</time>
+            <span>Suggested issues</span>
+          </p>
+        ) : (
+          <p className="card-meta box-line">
+            <span>Suggested issues</span>
+            <time dateTime={suggestion.createdAt}>{formatDate(suggestion.createdAt)}</time>
+            <span>{count === 1 ? "1 issue" : `${count} issues`}</span>
+          </p>
+        )}
+        <BoxToggle open={open} controls={bodyId} onToggle={toggle} />
+      </div>
+      <ol id={bodyId} className="stack" hidden={!open}>
         {suggestion.items.map((item, i) => (
           <li key={`${i}-${item.issue}`}>
             <SuggestionCard

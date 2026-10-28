@@ -19,6 +19,7 @@ import {
   type WatchWithRuns,
 } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
+import { BoxToggle, boxKey, useBoxOpen, useChatBoxes, type Box } from "../components/ChatBox.tsx";
 import { DiskHold } from "../components/DiskHold.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
@@ -122,6 +123,8 @@ function WatchChat({ watchId }: { watchId: string }) {
   const [draftFailed, setDraftFailed] = useState(false);
   // The question that the user answered last. Its card gets the focus.
   const [focusId, setFocusId] = useState<string | null>(null);
+  // The minimized or open state of each action box of the chat.
+  const boxes = useChatBoxes();
   // An answer can make Mark done wait for the run. The watch tells if it does, as after a sent message.
   const answered = (q: Question) => {
     state.update((chat) => ({
@@ -195,9 +198,13 @@ function WatchChat({ watchId }: { watchId: string }) {
     setTab(next);
     document.getElementById(`${id}-${next}-tab`)?.focus();
   };
-  // The Messages panel shows before the focus moves, because a hidden element cannot take the focus.
+  // The Messages panel and the full question show before the focus moves, because a hidden element cannot take the
+  // focus.
   const showQuestion = (questionId: string) => {
-    flushSync(() => setTab("chat"));
+    flushSync(() => {
+      setTab("chat");
+      boxes.set(boxKey("question", questionId), "open");
+    });
     document.getElementById(`${id}-question-${questionId}`)?.focus();
   };
   const openQuestion =
@@ -327,6 +334,7 @@ function WatchChat({ watchId }: { watchId: string }) {
             entries={state.data.entries}
             facts={state.data.facts}
             focusId={focusId}
+            box={boxes.box}
             onAnswered={answered}
             onGone={gone}
             onStarted={started}
@@ -1096,13 +1104,15 @@ type ChatLogProps = {
   entries: Entry[];
   facts: PickFacts | null;
   focusId: string | null;
+  // The minimized or open state of a box, by its key.
+  box: (key: string) => Box;
   onAnswered: (q: Question) => void;
   onGone: (q: Question) => void;
   onStarted: (watch: Watch) => void;
   onLink: ((issue: string) => Promise<void>) | null;
 };
 
-function ChatLog({ idPrefix, watchId, entries, facts, focusId, onAnswered, onGone, onStarted, onLink }: ChatLogProps) {
+function ChatLog({ idPrefix, watchId, entries, facts, focusId, box, onAnswered, onGone, onStarted, onLink }: ChatLogProps) {
   return (
     <div role="log" aria-label="Messages">
       {entries.length === 0 ? (
@@ -1121,7 +1131,14 @@ function ChatLog({ idPrefix, watchId, entries, facts, focusId, onAnswered, onGon
               ) : e.kind === "prompt" ? (
                 <UserMessage text={e.run.prompt} createdAt={e.run.createdAt} />
               ) : e.kind === "suggestion" ? (
-                <SuggestionList suggestion={e.suggestion} watchId={watchId} facts={facts} onStarted={onStarted} onLink={onLink} />
+                <SuggestionList
+                  suggestion={e.suggestion}
+                  watchId={watchId}
+                  facts={facts}
+                  onStarted={onStarted}
+                  onLink={onLink}
+                  box={box(boxKey("suggestion", e.suggestion.id))}
+                />
               ) : e.kind === "message" ? (
                 e.message.author === "user" ? (
                   <UserMessage text={e.message.text} createdAt={e.message.createdAt} />
@@ -1129,9 +1146,18 @@ function ChatLog({ idPrefix, watchId, entries, facts, focusId, onAnswered, onGon
                   <AgentMessage message={e.message} />
                 )
               ) : e.question.status === "open" ? (
-                <QuestionCard question={e.question} onAnswered={onAnswered} onGone={onGone} />
+                <QuestionCard
+                  question={e.question}
+                  onAnswered={onAnswered}
+                  onGone={onGone}
+                  box={box(boxKey("question", e.question.id))}
+                />
               ) : (
-                <AnsweredQuestion question={e.question} focus={e.question.id === focusId} />
+                <AnsweredQuestion
+                  question={e.question}
+                  focus={e.question.id === focusId}
+                  box={box(boxKey("question", e.question.id))}
+                />
               )}
             </li>
           ))}
@@ -1367,32 +1393,50 @@ function AgentMessage({ message }: { message: Message }) {
   );
 }
 
-function AnsweredQuestion({ question, focus }: { question: Question; focus: boolean }) {
+// An answered question starts minimized to one line. A question that the user answers on this page starts open, so
+// the focus lands on the full card.
+function AnsweredQuestion({ question, focus, box }: { question: Question; focus: boolean; box: Box }) {
   const { answer } = question;
   const option = question.options.find((o) => o.key === answer?.optionKey);
+  const answerText = option?.label ?? answer?.text ?? "No answer recorded";
   const ref = useRef<HTMLElement>(null);
+  const bodyId = useId();
+  const { open, toggle } = useBoxOpen(box, focus);
   // The form goes away with the answer. The focus goes to the answered card, not to the body.
   useEffect(() => {
     if (focus) ref.current?.focus();
   }, [focus]);
   return (
     <article ref={ref} className="card" aria-label={question.question} tabIndex={-1}>
-      <p className="card-meta">
-        <span className="badge badge-done">answered</span>
-        {answer && <time dateTime={answer.answeredAt}>{formatDate(answer.answeredAt)}</time>}
-        {answer?.answeredBy === "agent" && <span>Decided by the agent</span>}
-      </p>
-      <h2 className="card-title">{question.question}</h2>
-      <dl className="facts">
-        <dt>Answer</dt>
-        <dd>{option?.label ?? answer?.text ?? "No answer recorded"}</dd>
-        {option && answer?.text && (
-          <>
-            <dt>Note</dt>
-            <dd>{answer.text}</dd>
-          </>
+      <div className="box-head">
+        {open ? (
+          <p className="card-meta">
+            <span className="badge badge-done">answered</span>
+            {answer && <time dateTime={answer.answeredAt}>{formatDate(answer.answeredAt)}</time>}
+            {answer?.answeredBy === "agent" && <span>Decided by the agent</span>}
+          </p>
+        ) : (
+          <p className="card-meta box-line">
+            <span className="badge badge-done">answered</span>
+            <span className="box-line-text">{question.question}</span>
+            <span className="box-line-answer">{answerText}</span>
+          </p>
         )}
-      </dl>
+        <BoxToggle open={open} controls={bodyId} onToggle={toggle} />
+      </div>
+      <div id={bodyId} hidden={!open}>
+        <h2 className="card-title">{question.question}</h2>
+        <dl className="facts">
+          <dt>Answer</dt>
+          <dd>{answerText}</dd>
+          {option && answer?.text && (
+            <>
+              <dt>Note</dt>
+              <dd>{answer.text}</dd>
+            </>
+          )}
+        </dl>
+      </div>
     </article>
   );
 }
