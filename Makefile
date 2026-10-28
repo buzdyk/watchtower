@@ -53,13 +53,16 @@ UP_RUNNER := $(if $(WATCHTOWER_RUN),,$(if $(WORKTREE),$(filter 1,$(WORKTREE_RUNN
 # In a worktree, the API URL of the worktree also wins over the shell: a runner of a worktree
 # never claims work from the primary api. The command line wins over .env.
 # The port of the primary api is WATCHTOWER_API_PORT of the .env of the primary checkout, else
-# 8100. That .env is next to the common git dir. The test points PRIMARY_ENV_FILE at a temp file.
+# 8100. That .env is next to the common git dir. When git gives no common dir, for example for a
+# broken .git link, PRIMARY_ENV_FILE is empty and the port is 8100. Without the check, the file is
+# .env, the .env of the worktree. The test points PRIMARY_ENV_FILE at a temp file.
 # In a worktree, no runner starts when the port of the runner URL is empty or is the port of the
 # primary api: a worktree .env without WATCHTOWER_API_PORT, a copy of the primary .env, or a
 # WATCHTOWER_API_PORT of the primary api on the command line.
 ENV_PORT := $(call env,WATCHTOWER_API_PORT)
 WATCHTOWER_API_PORT := $(or $(ENV_PORT),8100)
-PRIMARY_ENV_FILE ?= $(dir $(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)).env
+GIT_COMMON := $(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+PRIMARY_ENV_FILE ?= $(if $(GIT_COMMON),$(dir $(GIT_COMMON)).env)
 SET_PORT := $(if $(filter command line,$(origin WATCHTOWER_API_PORT)),$(WATCHTOWER_API_PORT),$(ENV_PORT))
 WATCHTOWER_TOKEN ?= $(call env,WATCHTOWER_TOKEN)
 ifneq ($(WORKTREE),)
@@ -68,8 +71,13 @@ else
 WATCHTOWER_API_URL ?= http://localhost:$(WATCHTOWER_API_PORT)
 endif
 export WATCHTOWER_API_URL WATCHTOWER_TOKEN
-# The port of http://host:port/path, empty when the URL has none.
-URL_PORT := $(word 2,$(subst :, ,$(word 2,$(subst /, ,$(WATCHTOWER_API_URL)))))
+# The port of http://user:password@host:port/path, empty when the URL has none. The userinfo is
+# before the last @. The port is after the last : of the host part, also for an IPv6 host
+# ([::1]:8100). A port that is not all digits is empty.
+URL_HOST := $(lastword $(subst @, ,$(word 2,$(subst /, ,$(WATCHTOWER_API_URL)))))
+# $(call digits,x) is x when x is all digits, else empty.
+digits = $(if $(strip $(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 4,,$(subst 5,,$(subst 6,,$(subst 7,,$(subst 8,,$(subst 9,,$(1)))))))))))),,$(1))
+URL_PORT := $(if $(findstring :,$(URL_HOST)),$(call digits,$(lastword $(subst :, ,$(URL_HOST)))))
 ifneq ($(WORKTREE),)
 PRIMARY_PORT := $(or $(shell sed -n 's/^WATCHTOWER_API_PORT=//p' '$(PRIMARY_ENV_FILE)' 2>/dev/null),8100)
 NO_RUNNER_PORT := $(if $(and $(SET_PORT),$(URL_PORT)),,1)
@@ -194,19 +202,19 @@ endef
 # setsid makes the runner the leader of a new session, so a closed terminal does not stop it.
 # The session leader writes its own pid: setsid forks when it is already a process group leader.
 # env -u removes the state of make from the env of the runner. Without it, the runner gives
-# WORKTREE_RUNNER=1, DATA and ENV_FILE to the agent of a run. Then a make up of the agent in its
-# worktree starts a runner, or stops the runner of this checkout.
+# WORKTREE_RUNNER=1, DATA, ENV_FILE and PRIMARY_ENV_FILE to the agent of a run. Then a make up of
+# the agent in its worktree starts a runner, or stops the runner of this checkout.
 define start_runner
 if [ -n "$(NO_RUNNER_PORT)" ]; then \
 	echo "runner: not started, $(ENV_FILE) has no WATCHTOWER_API_PORT. A worktree runner needs the port of the worktree api." >&2; \
 	exit 1; \
 fi; \
 if [ -n "$(PRIMARY_RUNNER_PORT)" ]; then \
-	echo "runner: not started, port $(PRIMARY_RUNNER_PORT) is the port of the primary api ($(PRIMARY_ENV_FILE)). A worktree runner needs the port of the worktree api." >&2; \
+	echo "runner: not started, port $(PRIMARY_RUNNER_PORT) is the port of the primary api ($(or $(PRIMARY_ENV_FILE),no primary .env, the default port)). A worktree runner needs the port of the worktree api." >&2; \
 	exit 1; \
 fi; \
 mkdir -p $(DATA); \
-env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -u ENV_FILE \
+env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -u ENV_FILE -u PRIMARY_ENV_FILE \
 	setsid sh -c 'echo $$$$ > $(PID); exec nohup $(RUNNER)' </dev/null >>$(LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(PID) ] && break; sleep 0.1; done; \
 echo "runner: $$(cat $(PID)), log in $(LOG)"

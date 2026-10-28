@@ -246,6 +246,14 @@ check "a git worktree is a worktree" '[ "$(detect "$tmp/repo-wt")" = "[1]" ]'
 git -C "$tmp/repo" worktree add -q "$tmp/repo-broken" 2>/dev/null
 echo "gitdir: $tmp/moved/.git/worktrees/repo-broken" > "$tmp/repo-broken/.git"
 check "a worktree with a broken .git link is a worktree" '[ "$(detect "$tmp/repo-broken")" = "[1]" ]'
+# git gives no common dir for a broken .git link. Then the primary port is 8100, not the port of
+# the .env of the worktree: the primary .env is not .env.
+printf 'WATCHTOWER_API_PORT=%s\n' "$port" > "$tmp/repo-broken/.env"
+out=$(make -s -C "$tmp/repo-broken" -f "$PWD/Makefile" -f - print <<<'print: ; @echo "[$(PRIMARY_ENV_FILE)] $(PRIMARY_PORT) [$(PRIMARY_RUNNER_PORT)]"')
+check "a worktree with a broken .git link has no primary .env and the primary port 8100" '[ "$out" = "[] 8100 []" ]'
+# The primary .env is next to the common git dir: the .env of the temp repo, for its worktree.
+out=$(make -s -C "$tmp/repo-wt" -f "$PWD/Makefile" -f - print <<<'print: ; @echo "$(PRIMARY_ENV_FILE)"')
+check "the primary .env of a git worktree is the .env of its repo" '[ "$out" = "$(cd "$tmp/repo" && pwd -P)/.env" ]'
 # A submodule or a --separate-git-dir clone also has a .git file. It is not a worktree.
 git init -q --separate-git-dir "$tmp/sep.git" "$tmp/sep"
 check "a checkout with a .git file to a separate git dir is not a worktree" '[ "$(detect "$tmp/sep")" = "[]" ]'
@@ -313,6 +321,11 @@ out=$(PPORT=$port w runner 2>&1); rc=$?
 refused "runner in a worktree with the port of the primary .env fails, names the port and starts no runner" "port $port is the port of the primary api"
 out=$(w runner WATCHTOWER_API_PORT=8100 2>&1); rc=$?
 refused "runner in a worktree with the primary port on the command line fails and starts no runner" "$primary"
+# A URL with userinfo or an IPv6 host on the command line: the port is after the last : of the host.
+out=$(w runner WATCHTOWER_API_URL=http://u:p@localhost:8100 2>&1); rc=$?
+refused "runner in a worktree with the primary port in a URL with userinfo fails and starts no runner" "$primary"
+out=$(w runner 'WATCHTOWER_API_URL=http://[::1]:8100' 2>&1); rc=$?
+refused "runner in a worktree with the primary port in an IPv6 URL fails and starts no runner" "$primary"
 out=$(w runner WATCHTOWER_API_PORT= 2>&1); rc=$?
 refused "runner in a worktree with an empty port on the command line fails and says why" "has no WATCHTOWER_API_PORT"
 out=$(PRIMARY_ENV="$tmp/no-such-env" WPORT=8100 w runner 2>&1); rc=$?
@@ -325,8 +338,6 @@ out=$(PPORT=$((port + 1)) w runner 2>&1); rc=$?
 logged "^stub runner "
 check "runner in a worktree with a port that is not the primary port starts a runner" '[ $rc -eq 0 ] && alive "$(cat "$tmp/runner.pid")" && grep -q "api http://localhost:$port$" "$tmp/runner.log"'
 m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
-out=$(make -s -f Makefile -f - WORKTREE=1 print <<<'print: ; @echo "$(PRIMARY_ENV_FILE)"')
-check "the primary .env is next to the common git dir" '[ "$out" = "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.env" ]'
 
 # A run of the runner has WATCHTOWER_RUN in its env. A chat runs in the primary checkout of the
 # runner, which is not a worktree: with the marker, no runner starts there.
