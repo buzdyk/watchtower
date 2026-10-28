@@ -163,6 +163,8 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
           const results = await Promise.all([first, second].map((app, j) => call(app, "PUT", "/runner/lease", runners[j])));
           expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
           const taken = results.find((r) => r.status === 200)!.body;
+          // The lease of the 200 is the lease of the runner that got the 200.
+          expect(taken).toMatchObject(runners[results.findIndex((r) => r.status === 200)]!);
           expect(results.find((r) => r.status === 409)!.body).toEqual(taken);
           // The holder releases the lease, so the next round starts with no lease. DELETE gives 204 also when it
           // clears nothing, so the row shows that the release cleared the lease.
