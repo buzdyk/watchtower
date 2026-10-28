@@ -146,7 +146,10 @@ function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
             <time dateTime={run.createdAt}>{formatDate(run.createdAt)}</time>
           </p>
           {run.summary && <p>{run.summary}</p>}
-          {run.error && <p className={run.status === "interrupted" ? "run-reason" : "run-error"}>{run.error}</p>}
+          {/* The supervisor gives a failed op the error as its summary too: the card shows that text once. */}
+          {run.error && run.error !== run.summary && (
+            <p className={run.status === "interrupted" ? "run-reason" : "run-error"}>{run.error}</p>
+          )}
         </>
       ) : (
         <p className="state">No op yet.</p>

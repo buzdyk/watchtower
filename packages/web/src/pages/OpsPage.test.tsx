@@ -64,6 +64,13 @@ describe("ops page", () => {
     expect(within(card("Pull main")).getByText("No op yet.")).toBeInTheDocument();
   });
 
+  it("shows the error of a failed op once when the summary is the error", async () => {
+    const error = "git pull failed: the branch diverged.";
+    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "failed", summary: error, error }), up: null } }) }), "/ops");
+    await buttons();
+    expect(within(card("Pull main")).getAllByText(error)).toHaveLength(1);
+  });
+
   it("names the follow-up of the last op, and its button starts that action", async () => {
     const user = userEvent.setup();
     const client = fakeClient({
