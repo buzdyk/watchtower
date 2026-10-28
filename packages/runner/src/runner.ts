@@ -18,6 +18,7 @@ import {
   RunKind,
   RUN_IS_RUNNING,
   SCOPED_STATUS,
+  UnreadableBodyError,
   UnreadableRunError,
   type Wakeup,
 } from "@watchtower/contract";
@@ -428,6 +429,10 @@ export function createRunner({
       try {
         r = await client.runs.claim();
       } catch (err) {
+        if (err instanceof UnreadableBodyError) {
+          await stopClaim(`The claim response body cannot be read as JSON: ${message(err.cause)}`);
+          return;
+        }
         if (!(err instanceof UnreadableRunError)) throw err;
         await unreadable(err);
         return;
@@ -461,11 +466,7 @@ export function createRunner({
   // it does not block its watch and its issue. The next tick claims again.
   async function unreadable(err: UnreadableRunError): Promise<void> {
     if (err.runId === null) {
-      const delay = claimStop ? Math.min(claimStop.delay * 2, CLAIM_RETRY_MAX_MS) : claimRetryMs;
-      const at = now();
-      claimStop = { reason: brief(unparsed(err)), since: claimStop?.since ?? at, retryAt: at + delay, delay };
-      log(`claim: ${claimStop.reason}. The runner stops claiming runs until ${new Date(claimStop.retryAt).toISOString()}.`);
-      await reportClaim();
+      await stopClaim(unparsed(err));
       return;
     }
     const raw = err.raw as { kind?: unknown };
@@ -476,6 +477,16 @@ export function createRunner({
     log(`claim: ${err.message}`);
     unfailed.set(err.runId, error);
     await failUnfailed();
+  }
+
+  // The claim gave no run that the runner can fail by its ID. The runner stops claiming, and backs off
+  // with each stop in a row.
+  async function stopClaim(reason: string): Promise<void> {
+    const delay = claimStop ? Math.min(claimStop.delay * 2, CLAIM_RETRY_MAX_MS) : claimRetryMs;
+    const at = now();
+    claimStop = { reason: brief(reason), since: claimStop?.since ?? at, retryAt: at + delay, delay };
+    log(`claim: ${claimStop.reason}. The runner stops claiming runs until ${new Date(claimStop.retryAt).toISOString()}.`);
+    await reportClaim();
   }
 
   // Tells the API the state of the claim, when the API does not have it yet. A failed report logs, and the
@@ -1727,10 +1738,8 @@ function message(err: unknown): string {
 
 const BRIEF_MAX = 500;
 
-// The parse error of the claimed run on one line, for example "id: Invalid input: expected string". The
-// client gives a null raw for a body that it cannot read, so the parse error "received null" is not the cause.
+// The parse error of the claimed run on one line, for example "id: Invalid input: expected string".
 function unparsed(err: UnreadableRunError): string {
-  if (err.raw === null) return "The claim response has no readable JSON body: it is cut off, not JSON, or null";
   const issues = err.parseError.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message));
   return `The claimed run ${err.runId ?? "without an ID"} does not parse: ${issues.join("; ")}`;
 }
