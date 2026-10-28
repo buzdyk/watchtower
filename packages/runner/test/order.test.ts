@@ -1,5 +1,6 @@
 import { ApiRequestError, type IssueBlocker, type Run } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
+import type { DiskPort } from "../src/disk.ts";
 import { branchFilesOf, createOrder, lastDevBranch, pickOrder } from "../src/order.ts";
 import { createRunner } from "../src/runner.ts";
 import {
@@ -48,6 +49,7 @@ function setup({
   earlier = [] as Run[],
   syncedAt = AFTER_THE_HOLD as string | null,
   maxRuns,
+  disk,
 }: {
   queue?: Run[];
   blockers?: IssueBlocker[];
@@ -57,6 +59,7 @@ function setup({
   earlier?: Run[];
   syncedAt?: string | null;
   maxRuns?: number;
+  disk?: DiskPort;
 } = {}) {
   const { fake, client } = fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
@@ -82,7 +85,16 @@ function setup({
     key === "WT-12" ? (inLinear ?? state.blockers).map(({ title: _title, ...b }) => b) : [],
   );
   const q = fakeQuery(done);
-  const runner = createRunner({ client, query: q.query, toolset: q.toolset, linear, github, worktrees, ...(maxRuns ? { maxRuns } : {}) });
+  const runner = createRunner({
+    client,
+    query: q.query,
+    toolset: q.toolset,
+    linear,
+    github,
+    worktrees,
+    ...(maxRuns ? { maxRuns } : {}),
+    ...(disk ? { disk } : {}),
+  });
   const order = createOrder({ client, linear, github, root: "/repo" });
   return { fake, github, linear, worktrees, runner, order, calls: q.calls, state };
 }
@@ -475,6 +487,21 @@ describe("the order of a dev run (WT-120)", () => {
     expect(fake.runs.update.mock.calls).toContainEqual(["held", { heldBy: [] }]);
     release();
     await runner.idle();
+  });
+
+  it("the check of the queue runs also when a low disk holds the claim", async () => {
+    const disk: DiskPort = { minFree: 10, check: async () => [{ path: "/", free: 1, size: 100, error: null }] };
+    const { fake, runner, worktrees, state } = setup({
+      queue: [],
+      blockers: [blocker("WT-7", "Done"), blocker("WT-8", "Done")],
+      branches: ["WT-7", "WT-8"],
+      disk,
+    });
+    state.queued = [run({ id: "held", kind: "implementation", status: "queued", claimedAt: null, heldBy: ["WT-7", "WT-8"] })];
+    await claimOnce(runner);
+    expect(fake.runs.update.mock.calls).toEqual([["held", { heldBy: [] }]]);
+    expect(fake.runs.claim).not.toHaveBeenCalled();
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
   });
 
   it("one check of the queue reads the branches of origin once", async () => {
