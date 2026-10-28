@@ -45,11 +45,16 @@ UP_RUNNER := $(if $(WATCHTOWER_RUN),,$(if $(WORKTREE),$(filter 1,$(WORKTREE_RUNN
 # The runner reads the API URL and the token from its env. The port of .env wins over the
 # shell, as the project name does. The token of the shell wins, as it does for compose.
 # In a worktree, the API URL of the worktree also wins over the shell: a runner of a worktree
-# never claims work from the primary api. 8100 is the port of the primary api, so a worktree
-# without WATCHTOWER_API_PORT in its .env starts no runner.
+# never claims work from the primary api. The command line wins over .env.
+# The port of the primary api is WATCHTOWER_API_PORT of the .env of the primary checkout, else
+# 8100. That .env is next to the common git dir. The test points PRIMARY_ENV_FILE at a temp file.
+# In a worktree, no runner starts when the port of the runner URL is empty or is the port of the
+# primary api: a worktree .env without WATCHTOWER_API_PORT, a copy of the primary .env, or a
+# WATCHTOWER_API_PORT of the primary api on the command line.
 ENV_PORT := $(call env,WATCHTOWER_API_PORT)
 WATCHTOWER_API_PORT := $(or $(ENV_PORT),8100)
-NO_RUNNER_PORT := $(if $(WORKTREE),$(if $(ENV_PORT),,1))
+PRIMARY_ENV_FILE ?= $(dir $(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)).env
+SET_PORT := $(if $(filter command line,$(origin WATCHTOWER_API_PORT)),$(WATCHTOWER_API_PORT),$(ENV_PORT))
 WATCHTOWER_TOKEN ?= $(call env,WATCHTOWER_TOKEN)
 ifneq ($(WORKTREE),)
 WATCHTOWER_API_URL := http://localhost:$(WATCHTOWER_API_PORT)
@@ -57,6 +62,13 @@ else
 WATCHTOWER_API_URL ?= http://localhost:$(WATCHTOWER_API_PORT)
 endif
 export WATCHTOWER_API_URL WATCHTOWER_TOKEN
+# The port of http://host:port/path, empty when the URL has none.
+URL_PORT := $(word 2,$(subst :, ,$(word 2,$(subst /, ,$(WATCHTOWER_API_URL)))))
+ifneq ($(WORKTREE),)
+PRIMARY_PORT := $(or $(shell sed -n 's/^WATCHTOWER_API_PORT=//p' '$(PRIMARY_ENV_FILE)' 2>/dev/null),8100)
+NO_RUNNER_PORT := $(if $(and $(SET_PORT),$(URL_PORT)),,1)
+PRIMARY_RUNNER_PORT := $(if $(NO_RUNNER_PORT),,$(filter $(PRIMARY_PORT),$(URL_PORT)))
+endif
 
 # watchtower-db runs as the user of make, so the files of .data/pg belong to that user and not to
 # uid 70 of the image. Then a removal of the checkout needs no sudo. The shell sets UID, but not
@@ -150,6 +162,10 @@ endef
 define start_runner
 if [ -n "$(NO_RUNNER_PORT)" ]; then \
 	echo "runner: not started, $(ENV_FILE) has no WATCHTOWER_API_PORT. A worktree runner needs the port of the worktree api." >&2; \
+	exit 1; \
+fi; \
+if [ -n "$(PRIMARY_RUNNER_PORT)" ]; then \
+	echo "runner: not started, port $(PRIMARY_RUNNER_PORT) is the port of the primary api ($(PRIMARY_ENV_FILE)). A worktree runner needs the port of the worktree api." >&2; \
 	exit 1; \
 fi; \
 mkdir -p $(DATA); \
