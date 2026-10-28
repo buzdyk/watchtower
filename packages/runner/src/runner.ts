@@ -1660,8 +1660,10 @@ export function createRunner({
   async function fileLeftovers(watchId: string, prUrl: string, name: string): Promise<void> {
     for (const e of await client.watches.extractions(watchId)) {
       if (e.status !== "unfiled" || e.filing || e.error) continue;
+      // An extraction with no body gets only the line, with no empty lines before it.
+      const line = `Filed by Watch Tower when ${prUrl} merged.`;
       try {
-        await client.extractions.file(e.id, { body: `${e.body}\n\nFiled by Watch Tower when ${prUrl} merged.` });
+        await client.extractions.file(e.id, { body: e.body.trim() ? `${e.body}\n\n${line}` : line });
       } catch (err) {
         // 409: the user filed, dropped or fixed the extraction since the list. Another error logs, and the
         // runner goes on to the next extraction. The next check tries this extraction again.

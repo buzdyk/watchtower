@@ -2275,6 +2275,12 @@ describe("watches that the merge of their PR ends", () => {
     ]);
   });
 
+  it("file an extraction with no body with only the body line", async () => {
+    const { fake, runner } = leftovers([watchRow()], [extraction({ body: "" })], "the watch has 1 unfiled extraction");
+    await runner.checkMergedPrs();
+    expect(fake.extractions.file).toHaveBeenCalledWith("e1", { body: `Filed by Watch Tower when ${prUrl} merged.` });
+  });
+
   it("file no extraction that is filing, failed, fixing, fixed, filed or dropped", async () => {
     const { fake, runner, later } = leftovers(
       [watchRow()],
