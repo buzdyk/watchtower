@@ -58,3 +58,4 @@ CI runs the same checks on each PR and each push to `main`. See [docs/ci.md](doc
 - [docs/stack.md](docs/stack.md), [docs/worktrees.md](docs/worktrees.md), [docs/runner.md](docs/runner.md), [docs/events.md](docs/events.md), [docs/migrations.md](docs/migrations.md), [docs/ci.md](docs/ci.md)
 - [docs/adrs/](docs/adrs/): the decisions.
 - [AGENTS.md](AGENTS.md): the conventions for agents.
+- [GLOSSARY.md](GLOSSARY.md): the names of Watch Tower.

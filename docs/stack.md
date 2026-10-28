@@ -33,6 +33,8 @@ pnpm dev:web      # proxies /api to the API, and adds the token when one is set
 
 Open http://localhost:4800. The web app uses the api of compose (`make up`) by default.
 
+When `make up` runs, the web app of compose holds port 4800, and `pnpm dev:web` fails. Stop the web app of compose first: `docker compose stop watchtower-web`.
+
 `pnpm dev:api` needs a `DATABASE_URL` of its own, because the database of the stack has no host port. Give it a Postgres 18 that the devcontainer can reach, for example `DATABASE_URL=postgres://user:password@host:5432/watchtower pnpm dev:api`. Without `DATABASE_URL`, the api stops with an error. The api applies the migrations to an empty database when it starts: see [migrations.md](migrations.md).
 
 ## API token
