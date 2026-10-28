@@ -511,13 +511,16 @@ check "a quote and a backtick in BRANCH: exit 0, the branch has that name" \
   '[ $rc -eq 0 ] && [ "$(git -C "$repo/.worktrees/quoted" branch --show-current)" = "q\"b\`x" ]'
 
 # The install lock: one pnpm install at a time. A fake pnpm: store path prints a store in a
-# temp dir (or fails with PNPM_STUB_STORE_FAIL=1), install logs its start and end and waits for
+# temp dir (or fails with PNPM_STUB_STORE_FAIL=1, or prints a relative path with
+# PNPM_STUB_STORE_REL=1), install logs its start and end and waits for
 # the gate file (10 s at most).
 mkdir -p "$tmp/pnpmbin" "$tmp/pnpm-store/v11"
 cat >"$tmp/pnpmbin/pnpm" <<STUB
 #!/bin/sh
 case "\$1" in
-  store) [ -n "\${PNPM_STUB_STORE_FAIL:-}" ] && exit 1; echo "$tmp/pnpm-store/v11" ;;
+  store)
+    [ -n "\${PNPM_STUB_STORE_FAIL:-}" ] && exit 1
+    if [ -n "\${PNPM_STUB_STORE_REL:-}" ]; then echo pnpm-store/v11; else echo "$tmp/pnpm-store/v11"; fi ;;
   install)
     echo "start \$(basename "\$PWD")" >>"$tmp/install-log"
     i=0; while [ ! -e "$tmp/install-gate" ] && [ \$i -lt 100 ]; do sleep 0.1; i=\$((i + 1)); done
@@ -637,6 +640,23 @@ out=$(deps "$repo/.worktrees/lock1" 2>&1); rc=$?
 chmod u+w "$tmp/pnpm-store"
 check "install-deps, the dir of the store is not writable: exit 0, the lock is in the common git dir" \
   '[ $rc -eq 0 ] && [ -f "$repo/.git/worktree-install.lock" ] && [ ! -e "$tmp/pnpm-store/worktree-install.lock" ]'
+rm -f "$repo/.git/worktree-install.lock"
+: >"$tmp/install-log"
+out=$(PNPM_STUB_STORE_REL=1 deps "$repo/.worktrees/lock1" 2>&1); rc=$?
+check "install-deps, pnpm store path gives a relative path: exit 0, the lock is in the common git dir" \
+  '[ $rc -eq 0 ] && grep -q "end lock1" "$tmp/install-log" && [ -f "$repo/.git/worktree-install.lock" ] && [ ! -e "$repo/.worktrees/lock1/worktree-install.lock" ] && [ ! -e "$repo/.worktrees/lock1/pnpm-store" ]'
+# The dir of the store is writable but not readable. chmod has no effect for root, so root
+# skips the check.
+rm -f "$repo/.git/worktree-install.lock" "$tmp/pnpm-store/worktree-install.lock"
+chmod a-r "$tmp/pnpm-store"
+out=$(deps "$repo/.worktrees/lock1" 2>&1); rc=$?
+chmod u+r "$tmp/pnpm-store"
+if [ "$(id -u)" -eq 0 ]; then
+  echo "skip install-deps, the dir of the store is not readable: root ignores chmod"
+else
+  check "install-deps, the dir of the store is not readable: exit 0, the lock is in the common git dir" \
+    '[ $rc -eq 0 ] && [ -f "$repo/.git/worktree-install.lock" ] && [ ! -e "$tmp/pnpm-store/worktree-install.lock" ]'
+fi
 # The fallback lock is not writable: exit 1, no install. chmod has no effect for root, so root
 # skips the check.
 chmod a-w "$tmp/pnpm-store" "$repo/.git/worktree-install.lock"
