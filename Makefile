@@ -264,7 +264,7 @@ else \
 		echo "prune: removed $$(printf '%s\n' "$$old" | awk -v id="$$id" '$$1 == id { print $$2 }')"; \
 		count=$$((count + 1)); \
 	done; \
-	echo "prune: removed $$count containers"; \
+	echo "prune: containers removed: $$count"; \
 fi
 endef
 

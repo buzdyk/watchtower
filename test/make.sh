@@ -481,7 +481,7 @@ check "prune keeps a container that never started, created less than PRUNE_AGE a
 check "prune keeps a running container, also one that started after the ps, and calls rm without -f or -v" 'has running && has running-stale && ! grep -E "^docker rm .*(-f|-v|--force|--volumes)" "$ds/calls"'
 check "prune keeps a container whose time date cannot read and warns" 'has bad-date && [[ $out == *"prune: kept id-bad-date, the age check failed"* ]]'
 check "prune keeps an exited or dead container with the zero FinishedAt of Docker and warns" 'has zero-finished && [[ $out == *"prune: kept id-zero-finished, the age check failed"* ]]'
-check "prune prints the number of removed containers in place of the Docker total of the container step" '[[ $out == *"prune: removed 2 containers"* ]] && [[ $out != *"(container)"* ]]'
+check "prune prints the number of removed containers in place of the Docker total of the container step" '[[ $out == *"prune: containers removed: 2"* ]] && [[ $out != *"(container)"* ]]'
 check "prune removes no named volume and no build cache in use: no -a, no --all" '! grep -E -- " (-a|--all)( |$)" "$ds/calls"'
 check "prune touches no image, network, other container or bind mount" '! grep -E "docker (image|network|system|container|stop|kill|compose)" "$ds/calls" && [ "$(grep "^docker rm" "$ds/calls")" = "docker rm id-created-old id-exited-old" ] && grep -qx other_default "$ds/networks" && [ "$(cat "$tmp/pg/PG_VERSION")" = keep ]'
 check "prune prints the space that the volume and build cache steps freed" '[ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 2 ] && [[ $out == *"(volume)"* && $out == *"(builder)"* ]]'
@@ -489,10 +489,10 @@ check "prune prints the space that the volume and build cache steps freed" '[ "$
 reset other_default
 ctr pin exited "$(ago $((5 * day)))" "$(ago 600)"
 out=$(d prune 2>&1); rc=$?
-check "prune with no stopped container past PRUNE_AGE makes no rm call and removes 0 containers" '[ $rc -eq 0 ] && has pin && ! grep -q "^docker rm" "$ds/calls" && [[ $out == *"prune: removed 0 containers"* ]]'
+check "prune with no stopped container past PRUNE_AGE makes no rm call and removes 0 containers" '[ $rc -eq 0 ] && has pin && ! grep -q "^docker rm" "$ds/calls" && [[ $out == *"prune: containers removed: 0"* ]]'
 reset other_default
 out=$(d prune 2>&1); rc=$?
-check "prune with no stopped container makes no inspect and no rm call" '[ $rc -eq 0 ] && ! grep -qE "^docker (inspect|rm)" "$ds/calls" && [[ $out == *"prune: removed 0 containers"* ]]'
+check "prune with no stopped container makes no inspect and no rm call" '[ $rc -eq 0 ] && ! grep -qE "^docker (inspect|rm)" "$ds/calls" && [[ $out == *"prune: containers removed: 0"* ]]'
 
 for age in 24h 30m 90s; do
   case $age in 24h) s=$((24 * 3600)) ;; 30m) s=1800 ;; 90s) s=90 ;; esac
@@ -513,12 +513,12 @@ for call in ps inspect rm; do
   out=$(d prune 2>&1); rc=$?
   check "a failed docker $call warns, the volume and build cache steps run, prune exits non-zero" '[ $rc -ne 0 ] && [[ $out == *"prune: warning, the container prune failed"* ]] && [ "$(grep -c " prune -f" "$ds/calls")" -eq 2 ] && [ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 2 ]'
 done
-check "a failed docker rm still reports the containers that it removed" '! has exited-old && has created-old && [[ $out == *"prune: removed 1 containers"* ]]'
+check "a failed docker rm still reports the containers that it removed" '! has exited-old && has created-old && [[ $out == *"prune: containers removed: 1"* ]]'
 for step in volume builder; do
   reset other_default; echo "$step" > "$ds/prune-fails"
   name=$step; [ "$step" = builder ] && name="build cache"
   out=$(d prune 2>&1); rc=$?
-  check "a failed $step prune warns, the other steps run, prune exits non-zero" '[ $rc -ne 0 ] && [[ $out == *"prune: warning, the $name prune failed"* ]] && [ "$(grep -c " prune -f" "$ds/calls")" -eq 2 ] && [[ $out == *"prune: removed 0 containers"* ]] && [ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 1 ]'
+  check "a failed $step prune warns, the other steps run, prune exits non-zero" '[ $rc -ne 0 ] && [[ $out == *"prune: warning, the $name prune failed"* ]] && [ "$(grep -c " prune -f" "$ds/calls")" -eq 2 ] && [[ $out == *"prune: containers removed: 0"* ]] && [ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 1 ]'
 done
 rm -f "$ds/prune-fails"
 reset; rm -f "$ds/networks"
