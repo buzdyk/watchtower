@@ -391,7 +391,8 @@ describe("ADR link", () => {
 // its issue, so they run one after the other. Both lock the watch before they write a run, so they do not
 // deadlock. PGlite has one connection and cannot run the race, so each test reads pg_locks in the transaction
 // just before the write to questions or runs. A `for update` holds a RowShareLock on watches; a plain select and
-// the update of the watch do not.
+// the update of the watch do not. An insert of a row that refers to the watch (a run, a message) also takes a
+// RowShareLock on watches for the foreign key: no tested transaction does one before the checked write.
 describe("watch row lock", () => {
   // The lock modes on watches that the transaction holds just before each insert into or update of questions.
   const watchLocksBeforeQuestionWrites = (client: PGlite) => watchLocksBefore(client, /^(insert into|update) "questions"/);
