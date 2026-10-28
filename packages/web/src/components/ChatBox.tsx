@@ -65,8 +65,19 @@ export function useBoxOpen(box: Box, defaultOpen: boolean, { opensLater = false 
   };
 }
 
-// The eye button in the top right of a box. The icon is decoration, so the button names the action.
-export function BoxToggle({ open, controls, onToggle }: { open: boolean; controls: string; onToggle: () => void }) {
+// The eye button in the top right of a box. The icon is decoration, so the button names the action. All the buttons
+// have the same name, so the title of the box describes the button.
+export function BoxToggle({
+  open,
+  controls,
+  describedBy,
+  onToggle,
+}: {
+  open: boolean;
+  controls: string;
+  describedBy: string;
+  onToggle: () => void;
+}) {
   const Icon = open ? Eye : EyeOff;
   return (
     <button
@@ -75,6 +86,7 @@ export function BoxToggle({ open, controls, onToggle }: { open: boolean; control
       aria-expanded={open}
       aria-controls={controls}
       aria-label={open ? "Minimize" : "Show"}
+      aria-describedby={describedBy}
       onClick={onToggle}
     >
       <Icon className="icon" size={16} aria-hidden="true" focusable="false" />

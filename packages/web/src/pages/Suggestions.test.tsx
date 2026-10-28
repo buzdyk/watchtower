@@ -902,10 +902,12 @@ describe("suggestion list box", () => {
     await card("WT-21");
     expect(within(await list()).getAllByRole("button", { name: /^(Minimize|Show)$/ })).toHaveLength(1);
     expect(await toggle()).toHaveAccessibleName("Minimize");
+    expect(await toggle()).toHaveAccessibleDescription("Suggested issues");
     expect(await toggle()).toHaveAttribute("aria-expanded", "true");
 
     await user.click(await toggle());
     expect(await toggle()).toHaveAccessibleName("Show");
+    expect(await toggle()).toHaveAccessibleDescription("Suggested issues");
     expect(await toggle()).toHaveAttribute("aria-expanded", "false");
     expect(document.getElementById((await toggle()).getAttribute("aria-controls")!)).not.toBeVisible();
     expect(within(await list()).queryByRole("article")).not.toBeInTheDocument();

@@ -619,12 +619,14 @@ describe("chat action boxes", () => {
     chat(async () => [question()]);
     await screen.findByRole("radio", { name: /SQLite file/ });
     expect(toggle()).toHaveAccessibleName("Minimize");
+    expect(toggle()).toHaveAccessibleDescription("Which store holds agent messages?");
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
     expect(body()).toContainElement(within(card()).getByRole("button", { name: "Confirm answer" }));
     expect(toggle().querySelector("svg")).toHaveAttribute("aria-hidden", "true");
 
     await user.click(toggle());
     expect(toggle()).toHaveAccessibleName("Show");
+    expect(toggle()).toHaveAccessibleDescription("Which store holds agent messages?");
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
     expect(body()).not.toBeVisible();
     expect(within(card()).queryByRole("radio")).not.toBeInTheDocument();
@@ -655,6 +657,7 @@ describe("chat action boxes", () => {
     await waitFor(() => expect(toggle()).toHaveAccessibleName("Show"));
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
     expect(body()).not.toBeVisible();
+    expect(toggle()).toHaveAccessibleDescription("Which store holds agent messages?");
     expect(within(card()).getByText("answered")).toBeVisible();
     expect(within(card()).getByText("Which store holds agent messages?", { selector: ".box-line-text" })).toBeVisible();
     expect(within(card()).getByText("Linear agent sessions", { selector: ".box-line-answer" })).toBeVisible();
@@ -670,6 +673,7 @@ describe("chat action boxes", () => {
     expect(toggle()).toHaveAccessibleName("Minimize");
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
     expect(within(card()).getByRole("heading", { name: "Which store holds agent messages?" })).toBeVisible();
+    expect(toggle()).toHaveAccessibleDescription("Which store holds agent messages?");
     expect(card()).toHaveFocus();
   });
 

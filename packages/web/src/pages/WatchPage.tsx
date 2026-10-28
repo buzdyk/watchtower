@@ -1403,6 +1403,7 @@ function AnsweredQuestion({ question, focus, box }: { question: Question; focus:
   const ref = useRef<HTMLElement>(null);
   const bodyId = useId();
   const { open, toggle } = useBoxOpen(box, focus, { opensLater: true });
+  const titleId = `${bodyId}-q`;
   // The form goes away with the answer. The focus goes to the answered card, not to the body.
   useEffect(() => {
     if (focus) ref.current?.focus();
@@ -1419,14 +1420,18 @@ function AnsweredQuestion({ question, focus, box }: { question: Question; focus:
         ) : (
           <p className="card-meta box-line">
             <span className="badge badge-done">answered</span>
-            <span className="box-line-text">{question.question}</span>
+            <span id={titleId} className="box-line-text">
+              {question.question}
+            </span>
             <span className="box-line-answer">{answerText}</span>
           </p>
         )}
-        <BoxToggle open={open} controls={bodyId} onToggle={toggle} />
+        <BoxToggle open={open} controls={bodyId} describedBy={titleId} onToggle={toggle} />
       </div>
       <div id={bodyId} hidden={!open}>
-        <h2 className="card-title">{question.question}</h2>
+        <h2 id={open ? titleId : undefined} className="card-title">
+          {question.question}
+        </h2>
         <dl className="facts">
           <dt>Answer</dt>
           <dd>{answerText}</dd>

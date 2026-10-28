@@ -104,7 +104,7 @@ function Card({
               </span>
             </p>
           )}
-          <BoxToggle open={open} controls={`${id}-body`} onToggle={onToggle} />
+          <BoxToggle open={open} controls={`${id}-body`} describedBy={`${id}-q`} onToggle={onToggle} />
         </div>
       )}
       {/* The body stays in the page when the box is minimized, so a chosen option is still there when it opens. */}

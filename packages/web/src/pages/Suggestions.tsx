@@ -60,16 +60,16 @@ export function SuggestionList({ suggestion, watchId, facts, onStarted, onLink, 
           <p className="card-meta">
             <span>Agent</span>
             <time dateTime={suggestion.createdAt}>{formatDate(suggestion.createdAt)}</time>
-            <span>Suggested issues</span>
+            <span id={`${bodyId}-title`}>Suggested issues</span>
           </p>
         ) : (
           <p className="card-meta box-line">
-            <span>Suggested issues</span>
+            <span id={`${bodyId}-title`}>Suggested issues</span>
             <time dateTime={suggestion.createdAt}>{formatDate(suggestion.createdAt)}</time>
             <span>{count === 1 ? "1 issue" : `${count} issues`}</span>
           </p>
         )}
-        <BoxToggle open={open} controls={bodyId} onToggle={toggle} />
+        <BoxToggle open={open} controls={bodyId} describedBy={`${bodyId}-title`} onToggle={toggle} />
       </div>
       <ol id={bodyId} className="stack" hidden={!open}>
         {suggestion.items.map((item, i) => (
