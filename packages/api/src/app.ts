@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { bearerAuth } from "./auth.ts";
 import type { Db } from "./db/index.ts";
-import { HttpError } from "./http.ts";
+import { activeRunConflict, HttpError } from "./http.ts";
 import { checkoutRoutes } from "./routes/checkout.ts";
 import { diskRoutes } from "./routes/disk.ts";
 import { doneRoutes } from "./routes/done.ts";
@@ -56,6 +56,8 @@ export function createApp({ db, token, activityRetentionDays }: AppOptions) {
   app.notFound((c) => c.json({ error: "not found" }, 404));
   app.onError((err, c) => {
     if (err instanceof HttpError) return c.json(err.body, err.status);
+    const active = activeRunConflict(err);
+    if (active) return c.json(active.body, active.status);
     console.error(err);
     return c.json({ error: "internal error" }, 500);
   });
