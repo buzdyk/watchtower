@@ -384,7 +384,7 @@ describe("sightings", () => {
   });
 
   describe("an issue that moves to a key with a sighting", () => {
-    // WT-2 and NS-9, each with an open sighting. A dismiss decides the sighting of a key.
+    // Issues WT-2 and NS-9, each with an open sighting. A dismiss decides the sighting of a key.
     async function both(decided: { "WT-2"?: boolean; "NS-9"?: boolean } = {}) {
       const ctx = await synced();
       await ctx.client.issues.upsert([
@@ -463,7 +463,7 @@ describe("sightings", () => {
       expect(await client.sightings.list()).toMatchObject([{ id: sighting!.id, issue: "NS-9", status: "dismissed", message: "WT-2" }]);
     });
 
-    // WT-2 and WT-3, each with an open sighting. NS-9 has no sighting before the move.
+    // Issues WT-2 and WT-3, each with an open sighting. NS-9 has no sighting before the move.
     async function twoPrevious() {
       const ctx = await synced();
       await ctx.client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after(1) }), issueInput({ key: "WT-3", updatedAt: after(1) })]);

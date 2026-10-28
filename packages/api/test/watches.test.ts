@@ -592,7 +592,7 @@ describe("link an issue to a watch", () => {
     expect(await client.runs.create({ watchId: watch.id, kind: "implementation" })).toMatchObject({ issue: "WT-7" });
   });
 
-  // WT-444: a question of a chat has no issue until the link.
+  // A question of a chat has no issue until the link.
   it("gives the issue to each question of the watch without an issue, and to no other question", async () => {
     const { client, db } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-7" })]);

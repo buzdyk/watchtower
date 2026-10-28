@@ -102,7 +102,7 @@ describe("the action of the Jev hint (WATCHTOWER_EXTRACTION_AUTO)", () => {
     expect(await client.extractions.get(e.id)).toMatchObject({ status: "dropped", filing: false, decidedBy: "jev" });
   });
 
-  // WT-397: after a failed filing the user decides (ADR 0016), so a hint after it takes no action.
+  // After a failed filing the user decides (ADR 0016), so a hint after it takes no action.
   it("takes no action on an extraction with the error of a failed filing", async () => {
     const { client, run } = await recorded();
     for (const answer of ["drop", "file", "fix"] as const) {
@@ -184,7 +184,7 @@ describe("the decider of an extraction", () => {
     expect(await call("POST", `/extractions/${e.id}/file`, {})).toEqual({ status: 409, body: { error: "extraction is already being filed" } });
   });
 
-  // WT-397: the runner files the leftover extractions after the merge (ADR 0016). A drop by Jev or the user since
+  // The runner files the leftover extractions after the merge (ADR 0016). A drop by Jev or the user since
   // its list stays, and the filing is of "watchtower", not of the user.
   it("returns 409 for the leftover filing of a dropped extraction, and keeps the drop", async () => {
     const { client, call, run, e } = await recorded();
@@ -225,7 +225,7 @@ describe("the decider of an extraction", () => {
   });
 });
 
-// WT-397: a typo in the setting stops the start, so the API does not run with auto off and no message.
+// A typo in the setting stops the start, so the API does not run with auto off and no message.
 describe("parseExtractionAuto", () => {
   it("is off when the value is not set, empty or 0, and on for 1", () => {
     expect(parseExtractionAuto(undefined)).toBe(false);

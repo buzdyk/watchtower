@@ -150,7 +150,7 @@ export function questionRoutes(db: Api) {
           })
           .where(and(eq(questions.id, question.id), eq(questions.status, "open")))
           .returning(fields(questions));
-        // The global write lock of db.write (ADR 0014, WT-419) runs the writes one after the other on any pool
+        // The global write lock of db.write (ADR 0014) runs the writes one after the other on any pool
         // size, so the read check above stops a second answer. The WHERE is a second protection: when it finds
         // no open question, another answer made the wakeup.
         if (!updated) throw conflict("question is already answered");
