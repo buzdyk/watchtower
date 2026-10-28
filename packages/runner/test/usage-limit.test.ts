@@ -179,10 +179,13 @@ describe("a usage limit", () => {
     expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), { resumeAt: iso(T0 + 60_000) });
   });
 
-  it("does not pause when the query ends with no error after a rejected event, for example on overage", async () => {
+  it.each([
+    ["a rejected event, for example on overage", rejected],
+    ["an assistant message with the rate_limit error", limitError],
+  ])("does not pause when the query ends with no error after %s", async (_case, hit) => {
     const { fake, runner } = setup(async function* () {
       yield init("sdk-1");
-      yield rejected();
+      yield hit();
       yield result();
     });
     expect(await runner.startRun(claimed, start)).toBe("done");
@@ -360,7 +363,8 @@ describe("a usage limit", () => {
     expect(second.fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
   });
 
-  it("resumes the due wakeups oldest first, the usage-limit wakeup of a run before its chat message", async () => {
+  // The API lists the pending wakeups oldest first. The runner does not sort them by createdAt.
+  it("resumes the due usage-limit wakeup of a run before its chat message that the API lists first", async () => {
     const { fake, runner, calls, store } = setup(async function* () {
       yield init("sdk-1");
       yield result();
