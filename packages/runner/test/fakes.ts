@@ -16,6 +16,8 @@ import type {
   ReportCheckout,
   ReportDisk,
   ReportRunner,
+  RunnerLease,
+  TakeLease,
   Message,
   PendingHint,
   Question,
@@ -307,6 +309,8 @@ export function draftDoc(over: Partial<DraftDoc> = {}): DraftDoc {
 }
 
 export function fakeClient() {
+  // The runner lease, as the API keeps it, on the clock of the test process. Two runners on one fake share it.
+  const lease = { holder: null as RunnerLease | null };
   const fake = {
     questions: {
       create: vi.fn(async () => question({ status: "open", answer: null })),
@@ -385,6 +389,17 @@ export function fakeClient() {
     },
     runner: {
       report: vi.fn(async (input: ReportRunner) => ({ report: { ...input, reportedAt: now } })),
+      lease: vi.fn(async (input: TakeLease, _options?: unknown) => {
+        const { holder } = lease;
+        if (holder && holder.runner !== input.runner && Date.parse(holder.expiresAt) > Date.now()) {
+          return { held: false, lease: holder };
+        }
+        lease.holder = { ...input, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+        return { held: true, lease: lease.holder };
+      }),
+      release: vi.fn(async (input: { runner: string }, _options?: unknown) => {
+        if (lease.holder?.runner === input.runner) lease.holder = null;
+      }),
     },
     extractions: {
       record: vi.fn(async (_input: unknown) => extraction()),
@@ -441,7 +456,7 @@ export function fakeClient() {
       ack: vi.fn(async (_id: string, _input?: { delivered?: boolean }) => ({ ...wakeup() })),
     },
   };
-  return { fake, client: fake as unknown as Client };
+  return { fake, client: fake as unknown as Client, lease };
 }
 
 export type Script = (ctx: {

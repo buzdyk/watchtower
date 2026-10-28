@@ -104,7 +104,15 @@ export type RunnerDeps = {
   // The time in milliseconds, as Date.now gives it.
   now?: () => number;
   log?: (message: string) => void;
+  // The ID and the pid of this runner process for the runner lease (WT-436). The ID is new for each process.
+  lease?: { runner: string; pid: number };
 };
+
+// How serve ended: the signal stopped it, or another runner took the lease.
+export type ServeEnd = "stopped" | "lost";
+
+// The longest wait for an answer to a take of the lease. A take that times out skips the tick.
+const LEASE_TIMEOUT_MS = 10_000;
 
 export type StartInput = {
   // The kind of the run. A run without a kind gets it from the Linear status of its issue.
@@ -193,6 +201,7 @@ export function createRunner({
   mergeMain = DEFAULT_CONFIG.mergeMain,
   now = Date.now,
   log = console.error,
+  lease = { runner: randomUUID(), pid: process.pid },
 }: RunnerDeps) {
   const active = new Map<string, Promise<Outcome>>();
   const controllers = new Set<AbortController>();
@@ -1384,16 +1393,67 @@ export function createRunner({
     }
   }
 
-  async function serve(signal: AbortSignal): Promise<void> {
+  // True after the first take of the lease. A 409 after it means that another runner took the lease.
+  let leaseHeld = false;
+  // The ID of the holder of the last wait that the runner logged, and the last error of a take. Each logs once.
+  let leaseWaitLog = "";
+  let leaseErrorLog = "";
+
+  // Takes or renews the lease. held: this runner works on this tick. waiting: another runner holds the lease
+  // and this runner never held it. lost: another runner took the lease from this runner. failed: no answer
+  // from the API, so the tick is skipped. The turns in progress go on in each case.
+  async function takeLease(): Promise<"held" | "waiting" | "lost" | "failed"> {
+    let result;
+    try {
+      result = await client.runner.lease(lease, { timeoutMs: LEASE_TIMEOUT_MS });
+    } catch (err) {
+      const line = `lease: ${err}. The runner skips this tick.`;
+      if (line !== leaseErrorLog) log(line);
+      leaseErrorLog = line;
+      return "failed";
+    }
+    leaseErrorLog = "";
+    const holder = result.lease;
+    if (result.held) {
+      if (!leaseHeld) log(`lease: this runner (pid ${lease.pid}) holds the runner lease.`);
+      leaseHeld = true;
+      leaseWaitLog = "";
+      return "held";
+    }
+    if (leaseHeld) {
+      log(`lease: the runner with pid ${holder.pid} took the runner lease. This runner stops.`);
+      return "lost";
+    }
+    if (holder.runner !== leaseWaitLog) {
+      log(`lease: the runner with pid ${holder.pid} holds the runner lease until ${holder.expiresAt}. This runner waits for it.`);
+    }
+    leaseWaitLog = holder.runner;
+    return "waiting";
+  }
+
+  // Each tick takes or renews the lease first, and works only when this runner holds it. It ends on the signal,
+  // or when another runner took the lease: then the caller stops this runner as on SIGTERM.
+  async function serve(signal: AbortSignal): Promise<ServeEnd> {
     while (!signal.aborted) {
-      syncIssues();
-      hintSightings();
-      void updateCheckout();
-      void queueMerges();
-      await poll().catch((err) => log(`poll: ${err}`));
-      if (!signal.aborted) await claim().catch((err) => log(`claim: ${err}`));
+      const held = await takeLease();
+      if (held === "lost") return "lost";
+      if (held === "held" && !signal.aborted) {
+        syncIssues();
+        hintSightings();
+        void updateCheckout();
+        void queueMerges();
+        await poll().catch((err) => log(`poll: ${err}`));
+        if (!signal.aborted) await claim().catch((err) => log(`claim: ${err}`));
+      }
       await sleep(pollMs, signal);
     }
+    return "stopped";
+  }
+
+  // Removes the lease after stop(), so that the next runner takes it at once. The lease stays when another
+  // runner holds it. A release that fails leaves the lease until it expires.
+  async function release(): Promise<void> {
+    await client.runner.release({ runner: lease.runner }, { timeoutMs: LEASE_TIMEOUT_MS }).catch((err) => log(`lease: release: ${err}`));
   }
 
   async function idle(): Promise<void> {
@@ -1414,7 +1474,20 @@ export function createRunner({
     await Promise.all([reporting, diskReporting]);
   }
 
-  return { startRun, poll, claim, serve, idle, stop, updateCheckout, queueMerges };
+  return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges };
+}
+
+// Serves until the signal or a lost lease, then stops the runner. After a clean stop it releases the lease.
+// Returns the exit code of the process: 1 when another runner took the lease.
+export async function serveUntilStop(
+  runner: Pick<ReturnType<typeof createRunner>, "serve" | "stop" | "release">,
+  signal: AbortSignal,
+): Promise<number> {
+  const end = await runner.serve(signal);
+  await runner.stop();
+  if (end === "lost") return 1;
+  await runner.release();
+  return 0;
 }
 
 function resultError(message: Extract<SDKMessage, { type: "result" }>): string | null {
