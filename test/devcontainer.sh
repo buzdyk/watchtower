@@ -1,5 +1,6 @@
 #!/bin/bash
-# Checks the docker-in-docker options and the mounts in .devcontainer/devcontainer.json.
+# Checks the docker-in-docker options and the mounts in .devcontainer/devcontainer.json, and
+# .devcontainer/repos.sh, which makes repos/.
 set -u
 cd "$(dirname "$0")/.."
 fails=0
@@ -91,10 +92,11 @@ printf '#!/bin/sh\necho 1000\n' >"$ws/bin/id"
 printf '#!/bin/sh\necho "sudo $*" >>"$REPOS_LOG"\n' >"$ws/bin/sudo"
 printf '#!/bin/sh\necho "git $*" >>"$REPOS_LOG"\n[ "$1" = clone ] && mkdir -p "$3/.git"\nexit 0\n' >"$ws/bin/git"
 chmod +x "$ws/bin"/*
+# run_repos runs repos.sh with the owner of repos/ in $1 and GH_TOKEN in $2 (default x).
 run_repos() {
   rm -rf "$ws/repos"
   : >"$ws/log"
-  REPOS_UID=$1 REPOS_LOG="$ws/log" GH_TOKEN=x PATH="$ws/bin:$PATH" \
+  REPOS_UID=$1 REPOS_LOG="$ws/log" GH_TOKEN=${2-x} PATH="$ws/bin:$PATH" \
     bash "$ws/.devcontainer/repos.sh" >/dev/null 2>&1
   rc=$?
   log=$(cat "$ws/log")
@@ -105,6 +107,12 @@ check "repos.sh gives a repos/ of root to the user before the clone" \
   '[ $rc -eq 0 ] && [ "$log" = "$(printf "sudo chown 1000:1000 repos\n%s" "$clone")" ]'
 run_repos 1000
 check "repos.sh does not run chown on a repos/ of the user" '[ $rc -eq 0 ] && [ "$log" = "$clone" ]'
+check "repos.sh gives the clone the compose project watchtower-runner" \
+  '[ "$(cat "$ws/repos/watchtower/.env")" = "COMPOSE_PROJECT_NAME=watchtower-runner" ]'
+run_repos 1000 ""
+check "repos.sh with no GH_TOKEN and no clone stops with exit 1, before git clone" \
+  '[ $rc -eq 1 ] && [[ $log != *"git clone"* ]]'
+check "post-create.sh runs repos.sh" 'grep -qxF "bash .devcontainer/repos.sh" .devcontainer/post-create.sh'
 
 # Version 2.17.0 of the docker-in-docker feature has the dockerDefaultAddressPool option. The lock
 # must not go below it.

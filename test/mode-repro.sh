@@ -43,6 +43,13 @@ check "an edit candidate whose rewrites all fail is an error, exit 2, not a drop
   '[ $rc -eq 2 ] && [[ $out == *"rewrite 0/0, failed calls 30,"* ]] && [[ $out != *dropped* ]] && [[ $out != *"no drop"* ]]'
 check "the temp dir is gone after the failed rewrites" '[ "$left" -eq 0 ]'
 
+# A sed that fails: sed -i is an error, exit 2.
+mkdir "$tmp/no-sed"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/no-sed/sed"
+"$(command -v chmod)" +x "$tmp/no-sed/sed"
+repro "$tmp/no-sed:$PATH"
+check "a sed -i that fails is an error, exit 2" '[ $rc -eq 2 ] && [[ $out == *"sed -i cannot run"* ]]'
+
 # A chmod that changes no mode: the file of sed -i is not 755 at the start.
 mkdir "$tmp/stub"
 printf '#!/bin/sh\nexit 1\n' >"$tmp/stub/chmod"
