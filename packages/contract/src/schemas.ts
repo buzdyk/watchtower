@@ -469,7 +469,7 @@ export const Run = z.object({
   // the run, and again when the run starts.
   baseSha: Sha.nullable(),
   // In a dev run: the branch on origin that its worktree started from, and that its PR goes into. The branch of
-  // its blocker for a stacked run (WT-120). Null: the base of the runner (main).
+  // its blocker for a stacked run. Null: the base of the runner (main).
   base: z.string().nullable(),
   error: z.string().nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.

@@ -190,7 +190,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     })
     // The write lock comes before the select of the oldest queued run, so two claims never get the same run.
     // The WHERE also checks that the run is still queued, as a second check on the claim. A held run waits for
-    // its blockers (WT-120): the claim skips it until the runner clears heldBy.
+    // its blockers: the claim skips it until the runner clears heldBy.
     .post("/claim", async (c) => {
       const run = await db.write(async (tx) => {
         const at = now();
