@@ -49,7 +49,7 @@ type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null; f
 // The messages of one subagent, newest first.
 type SubagentGroup = { kind: "subagent"; subagent: MessageSubagent; messages: Message[] };
 
-// One watch in tabs. Chat: the prompts of its runs, the messages of the user and of the agent,
+// One watch in tabs. Messages: the prompts of its runs, the messages of the user and of the agent,
 // its questions and the issue lists of the agent, newest first, below the message box. A done watch has no message box. Extractions: the work
 // without a ticket that its agents recorded. Activity: the tool calls and the subagents of its runs, newest
 // first. Draft: the spec drafts of the epic of its issue;
@@ -133,7 +133,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   };
   const unfiled = extractions.data ? unfiledCount(extractions.data) : 0;
   const tabs: { key: Tab; label: ReactNode }[] = [
-    { key: "chat", label: "Chat" },
+    { key: "chat", label: "Messages" },
     { key: "runs", label: "Runs" },
     {
       key: "extractions",
@@ -181,7 +181,7 @@ function WatchChat({ watchId }: { watchId: string }) {
     setTab(next);
     document.getElementById(`${id}-${next}-tab`)?.focus();
   };
-  // The Chat panel shows before the focus moves, because a hidden element cannot take the focus.
+  // The Messages panel shows before the focus moves, because a hidden element cannot take the focus.
   const showQuestion = (questionId: string) => {
     flushSync(() => setTab("chat"));
     document.getElementById(`${id}-question-${questionId}`)?.focus();
@@ -1052,7 +1052,7 @@ function LoadState({ state: { data, error, loading } }: { state: Pick<Polled<unk
 type ChatLogProps = {
   // The prefix of the element IDs of the open questions, for links to them.
   idPrefix: string;
-  // The watch of the chat.
+  // The watch of the messages.
   watchId: string;
   entries: Entry[];
   facts: PickFacts | null;
@@ -1065,7 +1065,7 @@ type ChatLogProps = {
 
 function ChatLog({ idPrefix, watchId, entries, facts, focusId, onAnswered, onGone, onStarted, onLink }: ChatLogProps) {
   return (
-    <div role="log" aria-label="Chat">
+    <div role="log" aria-label="Messages">
       {entries.length === 0 ? (
         <p className="state">No messages yet.</p>
       ) : (
@@ -1125,7 +1125,7 @@ function groupSubagents(entries: Entry[]): (Entry | SubagentGroup)[] {
   return items;
 }
 
-// One note above the chat for all the lists, when the last load of the facts failed. Only a watch with a suggestion
+// One note above the messages for all the lists, when the last load of the facts failed. Only a watch with a suggestion
 // loads them. With old facts, the cards may be out of date. Without facts, they show the key and the summary only.
 // A load that succeeds removes the note.
 function FactsNote({ chat }: { chat: Chat }) {
@@ -1192,7 +1192,7 @@ function UserMessage({ text, createdAt }: { text: string; createdAt: string }) {
 
 type MessageBoxProps = { watchId: string; done: boolean; unstarted: boolean; onSent: (message: Message) => void };
 
-// The user writes to the agent of the latest run. The agent answers in the chat after its turn.
+// The user writes to the agent of the latest run. The agent answers in the Messages tab after its turn.
 // A done watch has no box. The text that the user wrote and did not send stays on the page, so that
 // the user can copy it. When the latest run did not start, the box tells the user that no agent
 // reads the message now.
