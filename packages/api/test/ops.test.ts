@@ -363,7 +363,7 @@ describe("messageWaits of an ops watch", () => {
   const waits = async (client: Client, watchId: string) => {
     const watch = await client.watches.get(watchId);
     const listed = (await client.inProgress.list()).find((w) => w.id === watchId);
-    if (listed) expect(listed.messageWaits).toBe(watch.messageWaits);
+    expect(listed).toMatchObject({ messageWaits: watch.messageWaits });
     return watch.messageWaits;
   };
   const blocked = (error: string) => ({ status: 409, body: { error } });
