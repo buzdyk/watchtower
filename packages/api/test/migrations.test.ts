@@ -290,12 +290,17 @@ describe("migrations", () => {
     // WT-3 has one open watch: it stays.
     await addWatch("w6", "WT-3", "2026-01-01T00:00:00.000Z");
     const logged: string[] = [];
+    const start = new Date().toISOString();
     await migrate(db, migrationsFolder, (line) => logged.push(line));
     const open = await rows<{ id: string }>(db, sql`SELECT id FROM watches WHERE done_at IS NULL ORDER BY id`);
     expect(open.map((r) => r.id)).toEqual(["w1", "w5", "w6"]);
-    const done = await rows<{ id: string; done_at: string }>(db, sql`SELECT id, done_at FROM watches WHERE done_at IS NOT NULL ORDER BY id`);
+    const done = await rows<{ id: string; now: boolean }>(
+      db,
+      sql`SELECT id, done_at BETWEEN ${start}::timestamptz AND now() AS now FROM watches WHERE done_at IS NOT NULL ORDER BY id`,
+    );
     expect(done.map((r) => r.id)).toEqual(["w2", "w3", "w4"]);
-    for (const r of done) expect(new Date(r.done_at).toISOString()).toBe(r.done_at);
+    // done_at is the time of the migration.
+    for (const r of done) expect(r.now, r.id).toBe(true);
     expect(logged).toEqual([
       "migration: Watch w2 is not the only open watch of issue WT-1. It is marked done.",
       "migration: Watch w3 is not the only open watch of issue WT-2. It is marked done.",
@@ -351,8 +356,11 @@ describe("migrations", () => {
       expect(columns).toHaveLength(41);
       expect(columns.filter((c) => c.type !== "text")).toEqual([]);
       const indexesBefore = await indexes(db);
+      // The migrations after this one add indexes.
+      const dir = migrationsUpTo("20261027181742_timestamptz");
+      dirs.push(dir);
 
-      await migrate(db, migrationsFolder, silent);
+      await migrate(db, dir, silent);
 
       expect((await timestampColumns(db)).map((c) => c.type)).toEqual(columns.map(() => "timestamp with time zone"));
       expect(await indexes(db)).toEqual(indexesBefore);

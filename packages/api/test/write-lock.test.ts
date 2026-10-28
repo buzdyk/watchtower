@@ -54,7 +54,7 @@ describe("uniqueConflict", () => {
       .write((tx) =>
         tx.execute(
           sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at)
-            VALUES ('second', ${watchId}, ${issue}, 'scoping', '', 'queued', now()::text, now()::text)`,
+            VALUES ('second', ${watchId}, ${issue}, 'scoping', '', 'queued', now(), now())`,
         ),
       )
       .catch((e: unknown) => e);
