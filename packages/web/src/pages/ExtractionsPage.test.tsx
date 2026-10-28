@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { extraction, extractionHint, run, watch } from "../test/fixtures.ts";
 import { percentText } from "./Extractions.tsx";
+import { formatDate } from "../time.ts";
 import { changes, fakeClient, renderApp } from "../test/render.tsx";
 
 const page = () => screen.getByRole("region", { name: "Extractions" });
@@ -255,6 +256,28 @@ describe("extractions page", () => {
     await act(async () => changes.change("extractions"));
     await waitFor(() => expect(within(page()).getAllByRole("article")).toHaveLength(1));
     expect(screen.getByRole("heading", { level: 1, name: "Extractions" })).toHaveFocus();
+  });
+
+  it("shows the time of the decision on a decided card, and the time of the creation on an open card", async () => {
+    const user = userEvent.setup();
+    const createdAt = "2026-10-20T08:00:00.000Z";
+    const decidedAt = "2026-10-22T15:00:00.000Z";
+    renderApp(
+      fakeClient({
+        allExtractions: async () => [
+          extraction({ id: "e1", title: "Open", createdAt }),
+          extraction({ id: "e2", title: "Filed", status: "filed", issue: "WT-40", createdAt, decidedAt }),
+        ],
+        watches: async () => [watch()],
+      }),
+      "/inbox/extractions",
+    );
+    const open = (await within(page()).findByRole("heading", { name: "Open" })).closest("article") as HTMLElement;
+    expect(within(open).getByText(formatDate(createdAt))).toHaveAttribute("dateTime", createdAt);
+    await user.click(within(page()).getByRole("tab", { name: "Processed" }));
+    const filed = (await within(page()).findByRole("heading", { name: "Filed" })).closest("article") as HTMLElement;
+    expect(within(filed).getByText(formatDate(decidedAt))).toHaveAttribute("dateTime", decidedAt);
+    expect(within(filed).queryByText(formatDate(createdAt))).toBeNull();
   });
 
   it("does not move the focus to the page title when the user left the dropped card before the load took it out", async () => {

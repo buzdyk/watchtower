@@ -315,6 +315,9 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
   };
 
   const status = e.filing ? "filing" : e.status;
+  // A decided card shows the time of the decision, the order of the Processed tab. Another card shows the
+  // time of its creation.
+  const at = e.decidedAt ?? e.createdAt;
   // The action that the Jev hint names is the primary one. Without an answer, File is. Fix here is an answer
   // only when the card has it.
   const answer = e.hint?.answer === "fix" && !fixable ? null : (e.hint?.answer ?? null);
@@ -346,7 +349,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
           <Link to={`/watches/${encodeURIComponent(e.startedWatchId)}`}>Open the watch of {e.issue}</Link>
         )}
         {e.status === "fixed" && e.sha && <code title={e.sha}>{e.sha.slice(0, 7)}</code>}
-        <time dateTime={e.createdAt}>{formatDate(e.createdAt)}</time>
+        <time dateTime={at}>{formatDate(at)}</time>
       </p>
       <h2 id={`${id}-title`} ref={heading} className="card-title" tabIndex={-1}>
         {e.title}
