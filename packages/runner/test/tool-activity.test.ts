@@ -51,11 +51,15 @@ describe("toolSummary", () => {
     expect(toolSummary("Bash", { command: "cat <<EOF > f KEY=v" }, mask)).toBe("cat");
   });
 
-  it("cuts a command at a heredoc marker outside quotes and $((…)), not at a <<<", () => {
+  it("cuts a command at a heredoc marker outside quotes and arithmetic, not at a <<<", () => {
     const bash = (command: string) => toolSummary("Bash", { command }, mask);
     expect(bash('echo "a << b" && rm -rf x')).toBe('echo "a << b" && rm -rf x');
     expect(bash("echo 'a << b' && rm -rf x")).toBe("echo 'a << b' && rm -rf x");
     expect(bash("echo $((1 << 2)) && rm -rf x")).toBe("echo $((1 << 2)) && rm -rf x");
+    expect(bash("(( x << 2 )) && rm -rf x")).toBe("(( x << 2 )) && rm -rf x");
+    expect(bash("echo $[1 << 2] && rm -rf x")).toBe("echo $[1 << 2] && rm -rf x");
+    expect(bash("echo $[a[1] << 2] && rm -rf x")).toBe("echo $[a[1] << 2] && rm -rf x");
+    expect(bash("(( x )) && cat <<EOF\nKEY=v")).toBe("(( x )) && cat");
     expect(bash("cat <<< word && rm -rf x")).toBe("cat <<< word && rm -rf x");
     expect(bash("cat <<EOF > f\nKEY=v\nEOF")).toBe("cat");
     expect(bash("cat <<-'EOF' > f\nKEY=v\nEOF")).toBe("cat");
