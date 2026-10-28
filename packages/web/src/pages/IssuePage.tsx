@@ -24,7 +24,7 @@ type IssueData = { open: Question[]; answered: Question[]; runs: Run[]; watches:
 type Tab = "watches" | "questions" | "answers";
 
 // The issue, its current watch and Start dev run in the header. The watches, the open questions and
-// the answered questions in tabs. The user answers a question in the chat of its watch.
+// the answered questions in tabs. The user answers a question on the page of its watch.
 export function IssuePage({ issue }: { issue: string }) {
   const client = useClient();
   const id = useId();
@@ -40,7 +40,7 @@ export function IssuePage({ issue }: { issue: string }) {
       client.watches.list({ issue }),
     ]);
     // When an issue moves to a new key, its questions move, but a busy run stays on the old key. The
-    // page gets such a run by its ID, for the chat link. A run that is not found gets no link. Another
+    // page gets such a run by its ID, for the link to its watch. A run that is not found gets no link. Another
     // failure fails the load.
     const listed = new Set(runs.map((r) => r.id));
     const missing = [...new Set([...open, ...answered].map((q) => q.runId))].filter(
@@ -154,7 +154,7 @@ export function IssuePage({ issue }: { issue: string }) {
                   // The new ADR shows now, before the next poll.
                   state.update((d) => ({ ...d, answered: d.answered.map((a) => (a.id === updated.id ? updated : a)) }))
                 }
-                links={watchOf(data, q) && <ChatLink watchId={watchOf(data, q)}>Open chat</ChatLink>}
+                links={watchOf(data, q) && <WatchLink watchId={watchOf(data, q)}>Open the watch</WatchLink>}
               />
             )}
           </Panel>
@@ -179,21 +179,20 @@ function watchOf(data: IssueData, question: Question): string | null {
   return data.watchOf.get(question.runId) ?? null;
 }
 
-// A question without a watch has no chat, so it gets no chat link.
-function ChatLink({ watchId, children }: { watchId: string | null; children: ReactNode }) {
+// A question without a watch gets no link to the watch page.
+function WatchLink({ watchId, children }: { watchId: string | null; children: ReactNode }) {
   if (!watchId) return null;
   return <Link to={`/watches/${encodeURIComponent(watchId)}`}>{children}</Link>;
 }
 
-// The user answers the question in the chat of its watch. A question without a watch has no chat, so
-// it gets no link. The page shows no answer form.
+// The user answers the question on the page of its watch. A question without a watch gets no link. The page shows no answer form.
 function OpenQuestion({ question, watchId }: { question: Question; watchId: string | null }) {
   return (
     <article className="card" aria-label={question.question}>
       <h2 className="card-title">{question.question}</h2>
       {watchId && (
         <p className="run-links">
-          <ChatLink watchId={watchId}>Answer in the chat</ChatLink>
+          <WatchLink watchId={watchId}>Answer in the watch</WatchLink>
         </p>
       )}
     </article>

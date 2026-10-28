@@ -10,12 +10,12 @@ import { RunCard } from "./RunCard.tsx";
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
-function card(r: Run, chatLink?: boolean) {
+function card(r: Run, watchLink?: boolean) {
   render(
     <ClientProvider client={fakeClient()}>
       <IssueTitlesProvider>
         <MemoryRouter>
-          <RunCard run={r} chatLink={chatLink} />
+          <RunCard run={r} watchLink={watchLink} />
         </MemoryRouter>
       </IssueTitlesProvider>
     </ClientProvider>,
@@ -30,7 +30,13 @@ describe("run card", () => {
     expect(within(queued).getByText("queued")).toBeInTheDocument();
     expect(within(queued).getByText(/^Queued for 2m/)).toBeInTheDocument();
     expect(within(queued).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
-    expect(within(queued).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(queued).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w1");
+  });
+
+  it("links a run in a watch without an issue to its chat", () => {
+    const chat = card(run({ id: "c", issue: null, watchId: "w2" }));
+    expect(within(chat).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w2");
+    expect(within(chat).queryByRole("link", { name: "Open the watch" })).not.toBeInTheDocument();
   });
 
   it("shows no PR link on a run with a PR: the PR belongs to the watch", () => {

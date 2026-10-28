@@ -12,11 +12,12 @@ const HEARTBEAT_LIMIT_MS = 2 * 60_000;
 
 type RunCardProps = {
   run: Run;
-  chatLink?: boolean;
+  watchLink?: boolean;
 };
 
 // The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted.
-export function RunCard({ run, chatLink = true }: RunCardProps) {
+// The link to the watch page says "chat" only for a watch without an issue.
+export function RunCard({ run, watchLink = true }: RunCardProps) {
   const kind = run.kind ?? "from status";
   return (
     <article className="card" aria-label={`${run.issue ?? "No issue"} ${kind}`}>
@@ -28,9 +29,9 @@ export function RunCard({ run, chatLink = true }: RunCardProps) {
       </p>
       <p className="run-time">{elapsed(run)}</p>
       {run.error && <p className={run.status === "interrupted" ? "run-reason" : "run-error"}>{run.error}</p>}
-      {chatLink && (
+      {watchLink && (
         <p className="run-links">
-          <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>Open chat</Link>
+          <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>{run.issue ? "Open the watch" : "Open chat"}</Link>
         </p>
       )}
     </article>
