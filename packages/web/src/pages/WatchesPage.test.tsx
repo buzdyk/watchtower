@@ -2,7 +2,7 @@ import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow } from "@watchtower/contract";
 import { inProgressWatch, issue, run, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp, setupUser } from "../test/render.tsx";
+import { changes, fakeClient, renderApp, setupUser } from "../test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -633,15 +633,18 @@ describe("watches in progress", () => {
     expect(waiting.querySelectorAll("p.card-meta .badge")).toHaveLength(3);
   });
 
-  it("refreshes every 5 seconds", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+  it("loads again on a change of a table it reads, and not on another one", async () => {
     const client = fakeClient({ inProgress: async () => [inProgressWatch()] });
     const v = view(client, "/watches");
     await v.findByRole("article");
     expect(client.inProgress.list).toHaveBeenCalledTimes(1);
 
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await act(async () => changes.change("disk_report", "sightings"));
+    expect(client.inProgress.list).toHaveBeenCalledTimes(1);
+    await act(async () => changes.change("runs"));
     expect(client.inProgress.list).toHaveBeenCalledTimes(2);
+    await act(async () => changes.ready());
+    expect(client.inProgress.list).toHaveBeenCalledTimes(3);
   });
 
   it("shows the error state", async () => {
@@ -812,14 +815,14 @@ describe("done list", () => {
     expect(v.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
   });
 
-  it("keeps the raised limit in the poll", async ({ signal }) => {
+  it("keeps the raised limit in the next load", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     const client = fakeClient({ done: rowsOf(3 * DONE_LIMIT) });
     const v = view(client, "/watches/done");
     await user.click(await v.findByRole("button", { name: "Show more" }));
     expect(await v.findAllByRole("article")).toHaveLength(2 * DONE_LIMIT);
-    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    await act(async () => changes.change("watches"));
     expect(client.done.list).toHaveBeenLastCalledWith({ limit: 2 * DONE_LIMIT });
     expect(v.getAllByRole("article")).toHaveLength(2 * DONE_LIMIT);
   });
@@ -851,17 +854,18 @@ describe("done list", () => {
     expect(v.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
   }, 30_000);
 
-  it("refreshes every 30 seconds", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+  it("loads again on a change of the watches or the issues, and not on a message", async () => {
     const client = fakeClient({ done: async () => [issueRow()] });
     const v = view(client, "/watches/done");
     await v.findByRole("article");
     expect(client.done.list).toHaveBeenCalledTimes(1);
 
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await act(async () => changes.change("messages"));
     expect(client.done.list).toHaveBeenCalledTimes(1);
-    await act(() => vi.advanceTimersByTimeAsync(25_000));
+    await act(async () => changes.change("watches"));
     expect(client.done.list).toHaveBeenCalledTimes(2);
+    await act(async () => changes.change("issues"));
+    expect(client.done.list).toHaveBeenCalledTimes(3);
   });
 
   it("says so when nothing is done", async () => {
