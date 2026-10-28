@@ -55,6 +55,13 @@ describe("ops page", () => {
     expect(within(page()).getByText(/Supervisor not running/)).toHaveAttribute("role", "status");
   });
 
+  it("gives the supervisor line the class that puts space under it, before the cards", async () => {
+    // jsdom applies no CSS: the class is the part that a test can see.
+    renderApp(fakeClient({ ops: async () => ops({ supervisor: null }) }), "/ops");
+    const line = (await within(page()).findByText(/Supervisor not running/)).closest("p");
+    expect(line).toHaveClass("ops-supervisor");
+  });
+
   it("says that the buttons stay off until the report refreshes, and does not blame the supervisor, when the api fails until the report is old", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const state = ops();

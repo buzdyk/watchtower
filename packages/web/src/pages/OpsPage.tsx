@@ -91,7 +91,7 @@ export function OpsPage() {
         </p>
       )}
       {data && !supervisorUp && (
-        <p className="checkout-state checkout-warn">
+        <p className="checkout-state checkout-warn ops-supervisor">
           {/* A report can be old because the api does not answer. Then the page does not blame the supervisor. */}
           <span role="status">
             {state.error ? (

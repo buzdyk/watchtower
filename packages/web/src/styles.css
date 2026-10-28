@@ -427,6 +427,11 @@ a {
   margin-bottom: var(--space-4);
 }
 
+/* The supervisor line of the Ops page has space under it, before the cards. */
+.ops-supervisor {
+  margin-bottom: var(--space-4);
+}
+
 .checkout-state.checkout-warn {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius);
