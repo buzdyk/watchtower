@@ -234,7 +234,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const change = input.status || run.status === "queued" ? input : rest;
         const [row] = await tx
           .update(runs)
-          .set({ ...queue, ...change,...(input.status === "running" ? { lastHeartbeatAt: at } : {}), updatedAt: at })
+          .set({ ...queue, ...change, ...(input.status === "running" ? { lastHeartbeatAt: at } : {}), updatedAt: at })
           .where(and(eq(runs.id, run.id), input.status === "running" ? ne(runs.status, "running") : undefined))
           .returning(fields(runs));
         // The global write lock of db.write (ADR 0014, WT-419) runs the writes one after the other on any pool
