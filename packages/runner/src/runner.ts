@@ -30,7 +30,7 @@ import { createHints } from "./hints.ts";
 import type { JevPort } from "./jev.ts";
 import { HAND_BACK } from "./issue-tools.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
-import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
+import { createLinearMcp, LINEAR_MCP_URL, linearProxy } from "./linear-mcp.ts";
 import { changedIssues, changedSection, PublishError, publishDraft, readEpic } from "./publish.ts";
 import {
   chatPrompt,
@@ -170,7 +170,7 @@ export function linearLoginNote(status: string | null): string {
 const LINEAR_FAILED = new Set<string | null>([null, "failed", "needs-auth", "disabled"]);
 // The linear server of a chat: the server of .mcp.json with no Authorization header. A chat has no
 // LINEAR_TOKEN, so the OAuth login of the devcontainer applies (ADR 0011).
-const CHAT_LINEAR: McpHttpServerConfig = { type: "http", url: "https://mcp.linear.app/mcp" };
+const CHAT_LINEAR: McpHttpServerConfig = { type: "http", url: LINEAR_MCP_URL };
 const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",

@@ -61,7 +61,8 @@ function mergeLines(pr: number): string[] {
 // `issue` is false in a watch without an issue. That run has the same ask_question and record_decision,
 // and also suggest_issues when it reads Linear.
 // `handoff` is the PR of a handoff run, or of a merge run with merge: true.
-// `chat` is true for a chat run. Its Linear server is the server of .mcp.json, not the read proxy.
+// `chat` is true for a chat run. Its linear server is the server of the runner with the Linear login of the
+// devcontainer, not the read proxy.
 export function systemAppend(linear = false, issue = true, handoff?: { pr: number; merge?: boolean }, chat = false): string {
   const decide = [
     "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
