@@ -170,6 +170,15 @@ describe("the stored extractions", () => {
     ]);
   });
 
+  it("parse the page of an api after WT-532, oldest first", async () => {
+    // The api order: the unfiled row first, then the decided rows by decidedAt.
+    const unfiled = extraction({ id: "e3", createdAt: "2026-10-03T10:00:00.000Z" });
+    const older = extraction({ id: "e1", status: "dropped", createdAt: "2026-10-01T10:00:00.000Z" });
+    const newer = extraction({ id: "e2", status: "filed", issue: "WT-9", createdAt: "2026-10-02T10:00:00.000Z" });
+    const rows = await storedExtractions(api(200, { items: [unfiled, older, newer], next: null }));
+    expect(rows.map((r) => r.id)).toEqual(["e1", "e2", "e3"]);
+  });
+
   it("stop the export on an error of the api", async () => {
     await expect(storedExtractions(api(500, { error: "boom" }))).rejects.toThrow("boom");
   });
