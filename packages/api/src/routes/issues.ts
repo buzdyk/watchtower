@@ -18,7 +18,7 @@ import { sight } from "./sightings.ts";
 
 const ListQuery = Issue.pick({ status: true }).partial();
 
-// One format for every stored timestamp, so that Postgres compares them as text in time order.
+// The millisecond precision of toISOString(), so a time that a route reads back is equal to the stored time.
 const iso = (at: string) => new Date(at).toISOString();
 
 // The most rows in one insert into issue_blockers. A row has 4 parameters, and Postgres accepts a maximum of
@@ -138,7 +138,6 @@ export function issueRoutes(db: Db) {
         all.map(({ issue, blocker, status, closedAt }) => ({ issue, blocker: { key: blocker, status, closedAt } })) satisfies IssueBlocking[],
       );
     })
-    // The stored updatedAt values have one format, so the text order is the time order.
     .get("/cursor", async (c) => {
       const at = (await first(db.select({ at: max(issues.updatedAt) }).from(issues)))?.at ?? null;
       const keys = at

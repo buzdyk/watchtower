@@ -4,13 +4,21 @@ import { useClient } from "../client.tsx";
 import { REFRESH_MS, usePolling } from "../usePolling.ts";
 import { Blockers } from "./Blockers.tsx";
 import { FailedMark } from "./FailedMark.tsx";
+import { IssueIconLink, PrIconLink } from "./IconLinks.tsx";
 import { IssueLink } from "./IssueLink.tsx";
 
 // The key, the title and the Linear status of the issue. A 404 tells that the issue is not synced, so
 // the header shows only the key, also after an earlier load gave the issue. A failed load keeps the
-// last answer. With no answer, the key gets the failed mark. The blockers of the issue show below the
-// status, and the children below them.
-export function IssueHeader({ issue, children }: { issue: string; children?: ReactNode }) {
+// last answer. With no answer, the key gets the failed mark. underTitle shows directly below the
+// heading. The blockers show below the status, and the children below them. With titleLine, the heading
+// shows the title, or the key with no title, then an issue icon link and a PR icon link when prUrl is
+// set. The type accepts prUrl only with titleLine.
+type IssueHeaderProps = { issue: string; underTitle?: ReactNode; children?: ReactNode } & (
+  | { titleLine: true; prUrl: string | null }
+  | { titleLine?: false; prUrl?: never }
+);
+
+export function IssueHeader({ issue, titleLine = false, prUrl = null, underTitle, children }: IssueHeaderProps) {
   const client = useClient();
   // Null when the store has no row for the key.
   const { data, error } = usePolling(
@@ -23,11 +31,23 @@ export function IssueHeader({ issue, children }: { issue: string; children?: Rea
   );
   return (
     <header className="watch-header">
-      <h1 id="page-title" tabIndex={-1}>
-        <IssueLink issue={issue} />
-        {data && <> {data.title}</>}
-        {data === undefined && error && <FailedMark />}
-      </h1>
+      {titleLine ? (
+        <div className="title-line">
+          <h1 id="page-title" tabIndex={-1}>
+            {data?.title || issue}
+            {data === undefined && error && <FailedMark />}
+          </h1>
+          <IssueIconLink issue={issue} />
+          {prUrl && <PrIconLink url={prUrl} />}
+        </div>
+      ) : (
+        <h1 id="page-title" tabIndex={-1}>
+          <IssueLink issue={issue} />
+          {data && <> {data.title}</>}
+          {data === undefined && error && <FailedMark />}
+        </h1>
+      )}
+      {underTitle}
       {data && (
         <p className="card-meta">
           <span className="badge">

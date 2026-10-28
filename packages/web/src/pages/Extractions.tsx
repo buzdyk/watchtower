@@ -1,11 +1,75 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Team, type Extraction, type FileThen } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
+import { PageBody } from "../components/PageBody.tsx";
 import { formatDate } from "../time.ts";
+import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
+import { REFRESH_MS, usePolling } from "../usePolling.ts";
 
 export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status === "unfiled").length;
+
+// An extraction with the facts of its watch that the card needs.
+type WatchedExtraction = { extraction: Extraction; fixable: boolean; open: boolean };
+
+// The extractions of all the watches. The unfiled ones wait for the user: they go first. Then newest first.
+// Each card links to its watch. The runs give the latest run of each watch, for "Fix here".
+export function ExtractionsPage() {
+  const client = useClient();
+  const shared = useUnfiledExtractions();
+  const state = usePolling(async (): Promise<WatchedExtraction[]> => {
+    const [extractions, watches, runs] = await Promise.all([client.extractions.list(), client.watches.list(), client.runs.list()]);
+    const done = new Map(watches.map((w) => [w.id, w.doneAt !== null] as const));
+    // The runs are newest first, so the first run of a watch is its latest run.
+    const latest = new Map<string, string | null>();
+    for (const r of runs) if (!latest.has(r.watchId)) latest.set(r.watchId, r.worktree);
+    return toWatched(extractions, done, latest);
+  }, REFRESH_MS);
+  const changed = (extraction: Extraction) => {
+    state.update((list) => list.map((w) => (w.extraction.id === extraction.id ? { ...w, extraction } : w)));
+    shared.update((list) => withChange(list, extraction));
+  };
+  return (
+    <PageBody title="Extractions" state={state} empty="No extractions yet.">
+      {(list) => (
+        <ol className="stack" aria-label="Extractions">
+          {list.map(({ extraction, fixable, open }) => (
+            <li key={extraction.id}>
+              <ExtractionCard
+                extraction={extraction}
+                fixable={fixable}
+                open={open}
+                onChange={changed}
+                links={<Link to={`/watches/${encodeURIComponent(extraction.watchId)}`}>Open the watch</Link>}
+              />
+            </li>
+          ))}
+        </ol>
+      )}
+    </PageBody>
+  );
+}
+
+// done: true for a done watch. latest: the worktree of the latest run of each watch. The list keeps its
+// order on a change: a filed card stays where it is until the next load.
+export function toWatched(
+  extractions: Extraction[],
+  done: Map<string, boolean>,
+  latest: Map<string, string | null>,
+): WatchedExtraction[] {
+  return extractions
+    .map((extraction) => {
+      // A watch that is not in the list has not loaded: it gets no action that needs an open watch.
+      const open = done.get(extraction.watchId) === false;
+      return { extraction, open, fixable: open && Boolean(latest.get(extraction.watchId)) };
+    })
+    .toSorted(
+      (a, b) =>
+        Number(b.extraction.status === "unfiled") - Number(a.extraction.status === "unfiled") ||
+        b.extraction.createdAt.localeCompare(a.extraction.createdAt),
+    );
+}
 
 type ListProps = {
   extractions: Extraction[];
@@ -40,6 +104,8 @@ type CardProps = {
   fixable: boolean;
   open: boolean;
   onChange: (extraction: Extraction) => void;
+  // Links under the card, for example to the watch of the extraction.
+  links?: ReactNode;
 };
 
 // The button that opens the file form, and so the start after the filing.
@@ -50,7 +116,7 @@ const FILE_ACTIONS: { action: FileAction; label: string }[] = [
   { action: "file", label: "File" },
 ];
 
-function ExtractionCard({ extraction: e, fixable, open, onChange }: CardProps) {
+function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardProps) {
   const client = useClient();
   const id = useId();
   // The action whose form is open. Null when no form is open.
@@ -180,6 +246,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange }: CardProps) {
           Could not change the extraction: {error}
         </p>
       )}
+      {links && <p className="run-links">{links}</p>}
     </article>
   );
 }

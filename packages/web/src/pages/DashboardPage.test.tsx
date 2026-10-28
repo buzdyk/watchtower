@@ -25,15 +25,16 @@ describe("dashboard", () => {
     const page = screen.getByRole("region", { name: "Dashboard" });
     expect(within(page).getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
     const lines = within(page).getAllByRole("listitem");
-    expect(lines).toHaveLength(3);
+    expect(lines).toHaveLength(4);
     expect(await within(lines[0]!).findByText("2 open")).toBeInTheDocument();
     expect(await within(lines[1]!).findByText("1 open")).toBeInTheDocument();
     expect(lines.map((l) => within(l).getByRole("link").getAttribute("href"))).toEqual([
       "/inbox/routing",
       "/inbox/questions",
-      "/inbox/events",
+      "/inbox/extractions",
+      "/events",
     ]);
-    expect(lines.map((l) => within(l).getByRole("link").textContent)).toEqual(["Routing", "Questions", "Events"]);
+    expect(lines.map((l) => within(l).getByRole("link").textContent)).toEqual(["Routing", "Questions", "Extractions", "Events"]);
   });
 
   it("shows a zero count when nothing is open", async () => {
