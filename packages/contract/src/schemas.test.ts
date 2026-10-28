@@ -66,7 +66,7 @@ describe("CreateQuestion", () => {
     expect(CreateQuestion.safeParse({ ...question, options }).success).toBe(false);
   });
 
-  // The API takes the issue of the watch of the run (WT-444). An old client can still send one.
+  // The API takes the issue of the watch of the run. An old client can still send one.
   it("drops an issue input", () => {
     const parsed = CreateQuestion.parse({ ...question, issue: "wt12" });
     expect(parsed).not.toHaveProperty("issue");
@@ -97,14 +97,13 @@ describe("Question", () => {
     createdAt: "2026-10-20T10:00:00.000Z",
   };
 
-  // Each question has a run: its answer goes to the chat of the run (WT-257).
+  // Each question has a run: its answer goes to the chat of the run.
   it("has a run", () => {
     expect(Question.safeParse(stored).success).toBe(true);
     expect(Question.safeParse({ ...stored, runId: null }).success).toBe(false);
     expectTypeOf<Question["runId"]>().toEqualTypeOf<string>();
   });
 
-  // A question in a watch without an issue has no issue (WT-444).
   it("has an issue or null", () => {
     expect(Question.safeParse({ ...stored, issue: null }).success).toBe(true);
     expect(Question.safeParse({ ...stored, issue: "wt12" }).success).toBe(false);
