@@ -522,7 +522,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
   }, [draft, editing, e.id, onDraft]);
   // A load can show that Jev, the merge filing or another tab changed the status of the extraction, or that the
   // watch is done. Then the form closes, the status element announces the new state, and the heading gets the
-  // focus. While this tab sends, sent does these steps when the api answers.
+  // focus. While this tab sends, the effect waits: sent closes the form when the api answers.
   const decidedBy = e.decidedBy;
   useEffect(() => {
     if (!editing || sending || (canFile && status === openedOn.current)) return;
