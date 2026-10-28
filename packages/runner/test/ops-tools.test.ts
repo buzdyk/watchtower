@@ -200,7 +200,7 @@ describe("the follow-up of a pull", () => {
       "packages/web/package.json",
       "pnpm-lock.yaml",
       "pnpm-workspace.yaml",
-      "packages/api/drizzle/20261028185950_ops_follow_up.sql",
+      "packages/api/drizzle/20261028192436_ops_follow_up.sql",
       "compose.yaml",
       "Dockerfile",
       "docker/web/Dockerfile",
@@ -209,9 +209,10 @@ describe("the follow-up of a pull", () => {
     }
   });
 
-  it("is runner for changes to packages/runner only, its package.json too", () => {
+  it("is runner when packages/runner changed and no up rule matches", () => {
     expect(pullFollowUp(["packages/runner/package.json", "packages/runner/src/ops.ts"])).toBe("runner");
     expect(pullFollowUp(["packages/runner/test/ops-tools.test.ts", "docs/runner.md"])).toBe("runner");
+    expect(pullFollowUp(["packages/contract/src/schemas.ts"])).toBe("runner");
   });
 
   it("is none for changes that the api and the web app reload", () => {
