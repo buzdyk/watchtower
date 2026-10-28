@@ -48,7 +48,6 @@ export function useChatBoxes() {
       set: (state) => set(key, state),
       show: () => show(key),
     }),
-    set,
     show,
   };
 }
