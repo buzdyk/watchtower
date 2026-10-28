@@ -2004,9 +2004,13 @@ describe("the Actions tab", () => {
     const controls = actions().getByRole("form", { name: "Set the PR" }).parentElement!;
     expect(actions().getByRole("form", { name: "Link an issue" }).parentElement).toBe(controls);
     // jsdom does no layout. A grid that sets justify-items shrinks its forms to the default width of a text field.
-    const rule = new RegExp(`\\.${controls.className}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
-    expect(rule).toMatch(/display:\s*grid/);
-    expect(rule).not.toMatch(/justify-items/);
+    // Every rule whose selector ends at the grid, also in a media query.
+    const own = new RegExp(`\\.${controls.className}(?![\\w-])[^\\s>+~]*$`);
+    const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]*)\{([^{}]*)\}/g)]
+      .filter(([, selectors = ""]) => selectors.split(",").some((s) => own.test(s.trim())))
+      .map(([, , body]) => body);
+    expect(rules.join(";")).toMatch(/display:\s*grid/);
+    for (const rule of rules) expect(rule).not.toMatch(/justify-items/);
   });
 });
 
