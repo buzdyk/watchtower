@@ -6,9 +6,15 @@ import { BoxToggle, useBoxOpen, type Box } from "../components/ChatBox.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
 
-// What the cards need besides the list: the synced issues, and the watch that is not done of each issue. loadId:
-// each load gives a new id. A copy of the facts, for example after a start on a card, keeps the id.
-export type PickFacts = { issues: Map<string, Issue>; openWatches: Map<string, Watch>; loadId: number };
+// What the cards need besides the list: the synced issues, the watch that is not done of each issue, and the issues
+// with a watch in any state. loadId: each load gives a new id. A copy of the facts, for example after a start on a
+// card, keeps the id.
+export type PickFacts = {
+  issues: Map<string, Issue>;
+  openWatches: Map<string, Watch>;
+  watchedIssues: Set<string>;
+  loadId: number;
+};
 
 let lastLoadId = 0;
 
@@ -17,9 +23,14 @@ export async function loadPickFacts(client: WebClient): Promise<PickFacts> {
   const loadId = ++lastLoadId;
   const [issues, watches] = await Promise.all([client.issues.list(), client.watches.list()]);
   const openWatches = new Map<string, Watch>();
+  const watchedIssues = new Set<string>();
   // Newest first, so the first watch of an issue is its newest.
-  for (const w of watches) if (w.issue && !w.doneAt && !openWatches.has(w.issue)) openWatches.set(w.issue, w);
-  return { issues: new Map(issues.map((i) => [i.key, i])), openWatches, loadId };
+  for (const w of watches) {
+    if (!w.issue) continue;
+    watchedIssues.add(w.issue);
+    if (!w.doneAt && !openWatches.has(w.issue)) openWatches.set(w.issue, w);
+  }
+  return { issues: new Map(issues.map((i) => [i.key, i])), openWatches, watchedIssues, loadId };
 }
 
 // The Linear status of an issue that waits for work, and the kind of the watch that starts it.
@@ -45,12 +56,13 @@ type ListProps = {
 };
 
 // An issue list of the agent, one card for each item, in the order of the agent. A list in which each card has a
-// watch starts minimized to one line. Without facts, the list starts open.
+// watch in any state starts minimized to one line: a done watch also tells that the user acted on the card. Without
+// facts, the list starts open.
 export function SuggestionList({ suggestion, watchId, facts, onStarted, onLink, box }: ListProps) {
   const bodyId = useId();
   const { open, toggle, show } = useBoxOpen(
     box,
-    !facts || !suggestion.items.every((item) => facts.openWatches.has(item.issue)),
+    !facts || !suggestion.items.every((item) => facts.watchedIssues.has(item.issue)),
   );
   const count = suggestion.items.length;
   return (

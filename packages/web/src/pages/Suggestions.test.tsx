@@ -193,6 +193,8 @@ describe("suggestion cards", () => {
       issues: async () => [issue({ key: "WT-20", status: "Todo" })],
       watches: async () => [watch({ id: "w4", issue: "WT-20", doneAt: "2026-10-19T10:00:00.000Z" })],
     });
+    // A done watch counts for the default of the list, so the list starts minimized.
+    await userEvent.click(await screen.findByRole("button", { name: "Show" }));
     const c = await card("WT-20");
     expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
     expect(within(c).queryByRole("link", { name: /Go to the watch/ })).not.toBeInTheDocument();
@@ -927,6 +929,15 @@ describe("suggestion list box", () => {
     await waitFor(async () => expect(await toggle()).toHaveAccessibleName("Show"));
     expect(await toggle()).toHaveAttribute("aria-expanded", "false");
     expect(within(await list()).getByText("1 issue")).toBeVisible();
+  });
+
+  it("starts a list in which each card has a done watch minimized", async () => {
+    page([suggestion()], {
+      issues: async () => [issue({ key: "WT-20", status: "Done" })],
+      watches: async () => [watch({ id: "w5", issue: "WT-20", doneAt: "2026-10-20T11:00:00.000Z" })],
+    });
+    await waitFor(async () => expect(await toggle()).toHaveAccessibleName("Show"));
+    expect(await toggle()).toHaveAttribute("aria-expanded", "false");
   });
 
   it("starts a list with a card without a watch open", async () => {

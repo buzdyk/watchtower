@@ -220,7 +220,15 @@ function WatchChat({ watchId }: { watchId: string }) {
   const started = (watch: Watch) =>
     state.update((chat) => {
       if (!chat.facts || !watch.issue) return chat;
-      return { ...chat, facts: { ...chat.facts, openWatches: new Map(chat.facts.openWatches).set(watch.issue, watch) } };
+      const facts = chat.facts;
+      return {
+        ...chat,
+        facts: {
+          ...facts,
+          openWatches: new Map(facts.openWatches).set(watch.issue, watch),
+          watchedIssues: new Set(facts.watchedIssues).add(watch.issue),
+        },
+      };
     });
   const changeWatch = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
   // The linked issue shows at once: the header, the Draft tab and the cards of the issue. The watch then
