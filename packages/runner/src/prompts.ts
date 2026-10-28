@@ -379,7 +379,7 @@ const OPS_STEPS: Record<OpsAction, string[]> = {
     "3. Call op_execute.",
     "4. When op_execute gives an exit code that is not 0, call op_finish with status failed. Say which step failed. When fastForwarded is true, say that the fast-forward happened and make install failed.",
     "   Do not ask the user to reset, stash or force. The pull never does that.",
-    "5. When op_execute gives exit code 0, call op_finish with status done and the followUp of op_execute.",
+    "5. When op_execute gives exit code 0, call op_finish with status done.",
   ],
 };
 

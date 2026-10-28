@@ -430,13 +430,21 @@ describe("op_finish", () => {
     expect(tools.finished()!.summary).not.toContain("Follow-up");
   });
 
-  it("up: names the follow-up of the agent with no reason of a pull", async () => {
-    const { call, tools } = await opsSetup("up");
-    await call(OP_EXECUTE);
-    await call(OP_HEALTH);
-    await call(OP_FINISH, { status: "done", summary: "Up.", followUp: "runner" });
-    expect(tools.finished()).toEqual({ status: "done", followUp: "runner", summary: "Up.\n\nFollow-up: runner." });
-  });
+  // Only a pull names a follow-up. op_finish has no followUp input, and drops one that the agent gives.
+  for (const action of ["runner", "up"] as const) {
+    it(`${action}: names no follow-up, also when the agent gives one`, async () => {
+      const { call, tools, lease, clock } = await opsSetup(action);
+      await call(OP_EXECUTE);
+      lease.holder = { runner: "1b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a02", pid: 11, expiresAt: new Date(clock.at + 60_000).toISOString() };
+      expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true });
+      expect((await call(OP_FINISH, { status: "done", summary: "Done.", followUp: "runner" })).json).toMatchObject({ followUp: null });
+      expect(tools.finished()).toEqual({ status: "done", followUp: null, summary: "Done." });
+      const failed = await opsSetup(action);
+      await failed.call(OP_FINISH, { status: "failed", summary: "Stopped.", followUp: "up" });
+      expect(failed.tools.finished()).toEqual({ status: "failed", followUp: null, summary: "Stopped." });
+      expect(Object.keys(tools.tools.find((t) => t.name === OP_FINISH)!.inputSchema)).toEqual(["status", "summary"]);
+    });
+  }
 
   it("pull: adds the blockers of op_check to the summary of a pull that did not run", async () => {
     const { call, tools, exec } = await opsSetup("pull", { branch: "feature" });

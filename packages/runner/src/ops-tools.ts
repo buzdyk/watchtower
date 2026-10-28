@@ -71,7 +71,6 @@ type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 const FinishInput = z.object({
   status: z.enum(["done", "failed"]),
   summary: z.string().trim().min(1).max(2000),
-  followUp: OpsAction.nullable().optional(),
 });
 
 export function createOpsTools({
@@ -225,14 +224,13 @@ export function createOpsTools({
 
   const finish = tool(
     OP_FINISH,
-    "End the ops run: the status, a summary for the user, and the follow-up action when one is needed. The run ends after this call.",
+    "End the ops run: the status and a summary for the user. The run ends after this call.",
     FinishInput.shape,
     async (args) => {
       const parsed = FinishInput.safeParse(args);
       if (!parsed.success) return refuse(`Invalid input. ${parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ")}`);
       if (finished) return refuse("op_finish already ran in this run.");
       const { status, summary } = parsed.data;
-      let followUp = parsed.data.followUp ?? null;
       if (status === "done") {
         if (!executed) return refuse("done needs a result of op_execute in this turn. Call op_finish with status failed and the reason.");
         if (executed.exitCode !== 0) return refuse(`done needs exit code 0. The command exited with ${executed.exitCode}. Use status failed.`);
@@ -240,9 +238,11 @@ export function createOpsTools({
           return refuse(lastHealth ? `done needs a healthy op_health. ${lastHealth.problem} Use status failed.` : "Call op_health before done.");
         }
       }
-      // The follow-up of a pull comes from the files of the fast-forward. A failed pull that did not move HEAD
+      // Only a pull names a follow-up, from the files of the fast-forward. A failed pull that did not move HEAD
       // names none. After a fast-forward, a later pull is a no-op that names no follow-up, so this run names it.
-      if (action === "pull") followUp = executed && (executed.exitCode === 0 || executed.fastForwarded) ? pullFollowUp(executed.changedFiles ?? []) : null;
+      // runner and up name none: the agent does not name a follow-up.
+      const followUp =
+        action === "pull" && executed && (executed.exitCode === 0 || executed.fastForwarded) ? pullFollowUp(executed.changedFiles ?? []) : null;
       finished = { status, summary: mask([summary, ...facts(status, followUp)].join("\n\n")), followUp };
       return ok({ status, followUp, result: "The run ends now." });
     },
@@ -262,7 +262,6 @@ export function createOpsTools({
     }
     if (!executed) {
       if (action === "pull" && lastCheck?.blockers.length) out.push(`The pull did not run. ${lastCheck.blockers.join(" ")}`);
-      if (followUp) out.push(followUpLine(followUp));
       return out;
     }
     if (executed.exitCode !== 0) {
@@ -273,8 +272,6 @@ export function createOpsTools({
         if (supervisorChanged()) out.push(SUPERVISOR_LINE);
       } else if (action === "pull") {
         out.push("Nothing was reset, stashed or forced.");
-      } else if (followUp) {
-        out.push(followUpLine(followUp));
       }
       out.push(block("The end of the output", executed.outputTail));
       return out;
@@ -292,9 +289,9 @@ export function createOpsTools({
     return action === "pull" && !!executed?.fastForwarded && changesSupervisor(executed.changedFiles ?? []);
   }
 
-  // The reason of a follow-up is known only for a pull: the files that it changed.
+  // The follow-up of a pull, with the reason: the files that it changed.
   function followUpLine(followUp: OpsAction): string {
-    return action === "pull" ? `Follow-up: ${followUp}. ${FOLLOW_UP_WHY[followUp]}` : `Follow-up: ${followUp}.`;
+    return `Follow-up: ${followUp}. ${FOLLOW_UP_WHY[followUp]}`;
   }
 
   return {

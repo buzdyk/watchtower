@@ -51,7 +51,7 @@ The agent of an ops run has only fixed tools:
   conditions of the action again and refuses when one fails.
 - `op_health` reads the health of the compose services, of the api and of the runner.
 - `ask_question` asks the user, as in the other runs.
-- `op_finish` ends the run with a status, a summary and an optional follow-up action.
+- `op_finish` ends the run with a status and a summary.
 
 The agent has no Bash, `Read`, `Edit`, `Write`, `Agent`, `Skill`, Linear or GitHub tools. So no
 route and no chat message can run a command that is not on the list.
@@ -65,8 +65,8 @@ or has commits that `origin/main` does not have.
 `op_execute` refuses `runner` and `up` while other runs are running, unless the user approved the
 action in an answer to a question of this ops run.
 
-An ops run does not start another action. `op_finish` names the follow-up action, and the user
-presses its button.
+An ops run does not start another action. A pull names the follow-up action from the files that it
+changed, and the user presses its button. `runner` and `up` name no follow-up.
 
 Rejected:
 

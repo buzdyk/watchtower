@@ -266,8 +266,8 @@ describe("the supervisor", () => {
       const s = await setup(
         [
           async function* ({ call }) {
-            const res = await call(OP_EXECUTE);
-            await call(OP_FINISH, { status: "done", summary: "Pulled.", followUp: res.json.followUp });
+            await call(OP_EXECUTE);
+            await call(OP_FINISH, { status: "done", summary: "Pulled." });
             yield result();
           },
         ],
