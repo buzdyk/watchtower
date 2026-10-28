@@ -5,7 +5,9 @@ set -u
 cd "$(dirname "$0")/.."
 # A run of the runner has WATCHTOWER_RUN in its env, and with it no runner starts. The checks
 # below set it only where they test it. pnpm test runs this file with the marker.
-unset WATCHTOWER_RUN
+# WORKTREE_RUNNER=1 in the shell starts a runner in a worktree. The checks below set it only where
+# they test it.
+unset WATCHTOWER_RUN WORKTREE_RUNNER
 tmp=$(mktemp -d)
 mkdir -p "$tmp/docker/ps" "$tmp/docker/created" && : > "$tmp/docker/networks"
 fails=0
