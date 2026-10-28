@@ -2138,6 +2138,22 @@ describe("merge runs that the runner queues", () => {
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: "c".repeat(40) });
   });
 
+  it("queue a merge run after the merged check retargets a stacked PR, with no new commit", async () => {
+    const { fake, runner, github, later } = behind([watchRow()]);
+    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "greg/wt-11" });
+    await runner.queueMerges();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    // The base PR landed: the merged check retargets the PR to main.
+    github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+    github.branchPr.mockResolvedValue({ url: "https://github.com/buzdyk/watchtower/pull/8", state: "MERGED", mergedAt: run().createdAt, base: "main" });
+    await runner.checkMergedPrs();
+    expect(github.retargetPr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, base: "main" });
+    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "main" });
+    later();
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+  });
+
   it("queue a merge run when the repo moved and the open PR of the branch is the PR of the watch", async () => {
     const { fake, runner } = behind([watchRow({ prUrl: "https://github.com/old/watchtower/pull/9" })]);
     await runner.queueMerges();
@@ -2973,6 +2989,44 @@ describe("watches that the merge of their PR ends", () => {
       expect(fake.watches.merged).not.toHaveBeenCalled();
       expect(github.retargetPr).not.toHaveBeenCalled();
       expect(lines).toEqual([`merged check WT-12: no retarget of ${prUrl}: the chain of base PRs comes back to greg/wt-11`]);
+    });
+
+    it("keep the watch open with one line when the PR merged into a branch after the PR of the branch landed", async () => {
+      const { fake, runner, github, lines, later } = open([watchRow()]);
+      // The PR of greg/wt-11 merged into main at 10:00, and the PR merged into greg/wt-11 at 11:00.
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt: "2026-10-28T11:00:00.000Z", base: "greg/wt-11" });
+      bases(github, { "greg/wt-11": mergedPr(8, "main") });
+      await runner.checkMergedPrs();
+      later();
+      await runner.checkMergedPrs();
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([
+        `merged check WT-12: ${prUrl} merged into greg/wt-11, but the watch stays open: ${prUrl} merged into greg/wt-11 after the PR of greg/wt-11 merged into main, so its code is not on main`,
+      ]);
+    });
+
+    it("keep the watch open with one line when a base PR merged into its branch after the PR of that branch landed", async () => {
+      const { fake, runner, github, lines } = open([watchRow()]);
+      // The PR merged into greg/wt-11 at 9:00. The PR of greg/wt-10 merged into main at 10:00, and then the PR of
+      // greg/wt-11 merged into greg/wt-10 at 10:30.
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "greg/wt-11" });
+      bases(github, { "greg/wt-11": mergedPr(8, "greg/wt-10", "2026-10-28T10:30:00.000Z"), "greg/wt-10": mergedPr(7, "main") });
+      await runner.checkMergedPrs();
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([
+        `merged check WT-12: ${prUrl} merged into greg/wt-11, but the watch stays open: ${baseUrl(8)} merged into greg/wt-10 after the PR of greg/wt-10 merged into main, so its code is not on main`,
+      ]);
+    });
+
+    it("do nothing for a closed PR whose base is not prBase", async () => {
+      const { fake, runner, github, lines } = open([watchRow()]);
+      github.prState.mockResolvedValue({ state: "CLOSED", mergedAt: null, base: "greg/wt-11" });
+      bases(github, { "greg/wt-11": mergedPr(8, "main") });
+      await runner.checkMergedPrs();
+      expect(github.branchPr).not.toHaveBeenCalled();
+      expect(github.retargetPr).not.toHaveBeenCalled();
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([]);
     });
   });
 });
