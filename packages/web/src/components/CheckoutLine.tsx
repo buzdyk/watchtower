@@ -1,7 +1,8 @@
 import type { CheckoutReport } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { formatDate, formatRelative } from "../time.ts";
-import { REFRESH_MS, useNow, usePolling } from "../usePolling.ts";
+import { CLOCK_MS, useNow, useLive } from "../useLive.ts";
+import { topicsOf } from "../topics.ts";
 
 // The runner reports each update of its primary checkout once a minute at most (ADR 0013). A report this
 // old says that the runner does not check the checkout.
@@ -12,8 +13,8 @@ export const CHECKOUT_REPORT_MAX_AGE_MS = 5 * 60_000;
 // the state, not the time of the check, which changes each minute.
 export function CheckoutLine() {
   const client = useClient();
-  const { data, error } = usePolling(() => client.checkout.get(), REFRESH_MS);
-  const clock = useNow(REFRESH_MS);
+  const { data, error } = useLive(() => client.checkout.get(), topicsOf("checkout"));
+  const clock = useNow(CLOCK_MS);
   if (!data) {
     return error ? (
       <p className="checkout-state checkout-warn" role="alert">

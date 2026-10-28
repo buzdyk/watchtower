@@ -1,11 +1,11 @@
+import { CLOCK_MS } from "../useLive.ts";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp } from "../test/render.tsx";
+import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
-import { REFRESH_MS } from "../usePolling.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -306,7 +306,7 @@ describe("questions", () => {
     renderApp(fakeClient({ runs: async () => runs, open: async () => open }), "/inbox/questions");
     expect(await card()).toBeInTheDocument();
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(await screen.findByText("No open questions.")).toBeInTheDocument();
   });
 
@@ -357,7 +357,7 @@ describe("routing", () => {
     renderApp(client, "/inbox/routing");
     expect(await screen.findByText(/Last issue sync:/)).toHaveTextContent("Last issue sync: 5 minutes ago.");
 
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS + 1));
+    await reload(CLOCK_MS + 1);
     expect(client.issues.syncStatus).toHaveBeenCalledTimes(2);
     expect(screen.getByText(/Last issue sync:/)).toHaveTextContent("Last issue sync: 5 minutes ago.");
     expect(screen.queryByText("Could not load the time of the last issue sync.")).not.toBeInTheDocument();
@@ -377,7 +377,7 @@ describe("routing", () => {
     expect(screen.getByText("No successful issue sync recorded yet.")).toBeInTheDocument();
 
     // The second load starts with the tick of the clock. The clock does not tick again before the load ends.
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     vi.setSystemTime(new Date("2026-10-20T12:01:05.000Z"));
     await act(async () => end({ lastSyncAt: new Date().toISOString() }));
     expect(screen.getByText(/Last issue sync:/)).toHaveTextContent("Last issue sync: just now.");
@@ -461,6 +461,16 @@ describe("routing", () => {
     await user.click(badge);
     await user.click(screen.getByRole("dialog").parentElement!);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  // PUT /issues/blockers changes only issue_blockers, and GET /sightings reads the blockers from it.
+  it("loads the sightings again on an issue_blockers change", async () => {
+    const client = fakeClient({ sightings: async () => [sighting()] });
+    renderApp(client, "/inbox/routing");
+    await screen.findByRole("article", { name: "WT-30 New issue" });
+    const loads = client.sightings.list.mock.calls.length;
+    await act(async () => changes.change("issue_blockers"));
+    expect(client.sightings.list.mock.calls.length).toBeGreaterThan(loads);
   });
 
   it("shows no blocked badge when every blocker is closed", async () => {
@@ -662,7 +672,7 @@ describe("routing", () => {
 
     // The next load does not have the sighting. The card stays until the user closes it.
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Look.");
     await user.click(within(card).getByRole("button", { name: "Close" }));
     expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
@@ -686,7 +696,7 @@ describe("routing", () => {
     await user.click(within(card).getByRole("button", { name: "Scope" }));
     // A decision in another tab takes WT-30 out before this decision ends.
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
 
     await act(async () => refuse(new ApiRequestError(409, { error: "the sighting is already watched" })));
@@ -715,7 +725,7 @@ describe("routing", () => {
 
     // The next load does not have WT-30. Its card stays between WT-31 and WT-32.
     open = [open[0]!, open[2]!];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(within(card).getByRole("textbox", { name: "Message" })).toHaveValue("Look.");
     expect(names()).toEqual(["WT-31 New issue", "WT-30 New issue", "WT-32 New issue"]);
   });
@@ -731,7 +741,7 @@ describe("routing", () => {
     await user.type(within(card).getByRole("textbox", { name: "Message" }), "Look.");
     // The issue moved to Done, or a decision in another tab came first.
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(within(card).getByRole("alert")).toHaveTextContent(
       "WT-30 does not wait for a decision anymore. Copy the message if you need it.",
     );
@@ -756,7 +766,7 @@ describe("routing", () => {
     const card = await screen.findByRole("article", { name: "WT-30 New issue" });
     if (text) await user.type(within(card).getByRole("textbox", { name: "Message" }), text);
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -772,7 +782,7 @@ describe("routing", () => {
     await user.type(box, "Look.");
     await user.clear(box);
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
   });
 
@@ -789,7 +799,7 @@ describe("routing", () => {
 
     // The next load does not have WT-30. Its card stays between WT-31 and WT-32.
     open = [open[0]!, open[2]!];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(within(card).getByRole("alert")).toHaveTextContent("WT-30 does not wait for a decision anymore.");
     expect(names()).toEqual(["WT-31 New issue", "WT-30 New issue", "WT-32 New issue"]);
   });
@@ -810,7 +820,7 @@ describe("routing", () => {
     await user.click(within(card).getByRole("button", { name: "Scope" }));
     // A decision in another tab takes WT-30 out before this decision ends.
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(await screen.findByText("No open sightings.")).toBeInTheDocument();
 
     await act(async () => refuse(new ApiRequestError(500, { error: "the store is locked" })));
@@ -834,7 +844,7 @@ describe("routing", () => {
     await user.click(within(card).getByRole("button", { name: "Scope" }));
     await within(card).findByText("Could not decide: the store is locked");
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(within(card).getByText(/WT-30 does not wait for a decision anymore/)).toBeInTheDocument();
     expect(within(card).getByRole("textbox", { name: "Message" })).toHaveValue("Look.");
   });
@@ -982,7 +992,7 @@ describe("routing", () => {
     await user.click(within(first).getByRole("button", { name: "Dismiss" }));
     // A decision in another tab takes WT-30 out before this decision ends.
     open = [b];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(screen.queryByRole("article", { name: "WT-30 New issue" })).not.toBeInTheDocument();
     expect(document.body).toHaveFocus();
 
@@ -1009,7 +1019,7 @@ describe("routing", () => {
     await user.click(within(first).getByRole("button", { name: "Dismiss" }));
     // A decision in another tab takes WT-31 out before this decision ends.
     open = [a, c];
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await reload();
     expect(screen.queryByRole("article", { name: "WT-31 New issue" })).not.toBeInTheDocument();
 
     await act(async () => answer(sighting({ status: "dismissed" })));
@@ -1069,12 +1079,12 @@ describe("the disk hold on the questions page", () => {
     expect(hold()).toBeNull();
   });
 
-  it("polls no disk report and shows no line with no open questions", async () => {
+  it("loads no disk report and shows no line with no open questions", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     renderApp(fakeClient({ runs: async () => [run()], open: async () => [], disk }), "/inbox/questions");
     expect(await screen.findByText("No open questions.")).toBeInTheDocument();
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(disk).not.toHaveBeenCalled();
     expect(hold()).toBeNull();
   });
@@ -1088,29 +1098,29 @@ describe("the disk hold on the questions page", () => {
     expect(before).toContain(line.closest("[role=status]"));
   });
 
-  it("removes the line and stops the disk polls when the last question leaves", async () => {
+  it("removes the line and stops the disk loads when the last question leaves", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     let open = [question()];
     await page({ open: async () => open, disk });
     expect(await screen.findByText(/Disk space is low/)).toBeInTheDocument();
     open = [];
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(await screen.findByText("No open questions.")).toBeInTheDocument();
     expect(hold()).toBeNull();
     const calls = disk.mock.calls.length;
-    await act(() => vi.advanceTimersByTimeAsync(2 * REFRESH_MS));
+    await reload(2 * CLOCK_MS);
     expect(disk).toHaveBeenCalledTimes(calls);
     expect(hold()).toBeNull();
   });
 
-  it("removes the line when a poll clears the hold", async () => {
+  it("removes the line when a load clears the hold", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let state = held();
     await page({ disk: async () => state });
     expect(await screen.findByText(/Disk space is low/)).toBeInTheDocument();
     state = held({ held: false });
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(hold()).toBeNull();
   });
 });
