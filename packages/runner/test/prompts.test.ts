@@ -203,6 +203,14 @@ describe("merge prompts", () => {
     );
   });
 
+  it("send the steps after a merge to AGENTS.md and the docs it links, not to README.md", () => {
+    const prompt = mergePrompt(42, "main");
+    expect(prompt).toContain(
+      "4. Follow the instructions of the repo (AGENTS.md and the docs it links) for the steps after a merge of the base",
+    );
+    expect(prompt).not.toContain("README.md");
+  });
+
   it("abort a merge that fails with an error that is not a conflict, then try again once", () => {
     const prompt = mergePrompt(42, "main");
     expect(prompt).toContain("When the merge fails with an error that is not a conflict, run `git merge --abort`.");
