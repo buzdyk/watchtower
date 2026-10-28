@@ -449,15 +449,16 @@ describe("scope and dev", () => {
     expect((await startedOn(client)).watches).toEqual([expect.objectContaining({ id: blocker.watch.id })]);
   });
 
-  // A trigger inserts a rival active run of the issue when the link inserts its run, after the check for an
-  // active run. The rival is in a watch with no issue. rivalId "NEW.id" breaks only runs_pkey.
-  async function race(rivalId = "'rival'") {
+  // A trigger inserts a rival active run when the link inserts its run, after the check for an active run.
+  // The rival is in a watch with no issue. The default rival has the issue of the run and breaks only
+  // runs_active_issue_unique. A rival with id "NEW.id" and issue "NULL" breaks only runs_pkey.
+  async function race({ id = "'rival'", issue = "NEW.issue" } = {}) {
     const t = await running();
     await t.db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w2', NULL, '2026-01-01T00:00:00.000Z')`);
     await t.db.execute(
       sql.raw(`CREATE FUNCTION rival() RETURNS trigger AS $$ BEGIN
         INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at)
-          VALUES (${rivalId}, 'w2', NEW.issue, NEW.kind, 'rival', 'queued', NEW.created_at, NEW.updated_at);
+          VALUES (${id}, 'w2', ${issue}, NEW.kind, 'rival', 'queued', NEW.created_at, NEW.updated_at);
         RETURN NEW;
       END $$ LANGUAGE plpgsql`),
     );
@@ -478,7 +479,7 @@ describe("scope and dev", () => {
   });
 
   it("rolls back the link on any other error of the start", async () => {
-    const { call, client, run } = await race("NEW.id");
+    const { call, client, run } = await race({ id: "NEW.id", issue: "NULL" });
     const e = await client.extractions.record({ runId: run.id, ...extraction });
     await client.extractions.file(e.id, { then: "scope" });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
