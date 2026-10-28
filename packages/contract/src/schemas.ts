@@ -1030,11 +1030,24 @@ export const DraftRun = z.object({ runId: Id });
 // The runner stores the result of a step on the doc. "create" stores the key of the new issue.
 // linearUpdatedAt: the updatedAt of the issue after the write of the step. It becomes the linearUpdatedAt
 // of the doc, so a doc that is saved again does not read the write of the publish as a change in Linear.
+// textHash: on "write", the sha256 hex of `${title}\n${description}` that the write put in Linear. It
+// becomes the textHash of the member of the issue, so the drift check compares against the text that the
+// publish wrote, also after a save of the doc sets writtenAt to null.
 export const MarkDraftDoc = z
-  .object({ runId: Id, step: DocPublishStep, linearKey: IssueKey.optional(), linearUpdatedAt: Timestamp.optional() })
+  .object({
+    runId: Id,
+    step: DocPublishStep,
+    linearKey: IssueKey.optional(),
+    linearUpdatedAt: Timestamp.optional(),
+    textHash: z.string().regex(/^[0-9a-f]{64}$/, "a sha256 hex").optional(),
+  })
   .refine((m) => (m.step === "create") === (m.linearKey !== undefined), {
     message: 'give linearKey with the step "create" only',
     path: ["linearKey"],
+  })
+  .refine((m) => m.textHash === undefined || m.step === "write", {
+    message: 'give textHash with the step "write" only',
+    path: ["textHash"],
   });
 
 // The runner ends the publish of the wakeup: it stores the failure, or sets completedAt.
