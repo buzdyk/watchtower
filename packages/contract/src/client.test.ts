@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, createClient, UnreadableBodyError, UnreadableRunError } from "./client.ts";
 
@@ -88,6 +90,26 @@ describe("a 2xx body that is not JSON", () => {
     expect((err as UnreadableBodyError).status).toBe(201);
     expect((err as UnreadableBodyError).cause).toBeInstanceOf(SyntaxError);
     expect((err as UnreadableBodyError).message).toMatch(/^The API answered 201 with a body that is not JSON: /);
+  });
+
+  // A real server that sends part of the body and then closes the socket. The fetch of Node stops the read with a TypeError.
+  it("throws UnreadableBodyError for a real 200 whose socket closes in the body", async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json", "content-length": "200" });
+      res.write('{"id":"run1","watchId":"w', () => res.socket?.destroy());
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const api = createClient({ baseUrl: `http://127.0.0.1:${port}`, fetch: globalThis.fetch });
+      const err = await api.runs.claim().catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(UnreadableBodyError);
+      expect((err as UnreadableBodyError).status).toBe(200);
+      expect((err as UnreadableBodyError).cause).toBeInstanceOf(TypeError);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
 
