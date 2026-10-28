@@ -267,6 +267,42 @@ describe("migrations", () => {
     expect(logged).toEqual([]);
   });
 
+  // Before 20261027182020_partial_unique_indexes, an issue can have two watches that are not done. The
+  // migration keeps the watch with an active run, else the newest, and marks the others done.
+  it("keep one open watch for each issue, mark the others done and log them", async () => {
+    const db = emptyDb();
+    const dir = migrationsUpTo("20261027175001_question_issue_null");
+    dirs.push(dir);
+    await migrate(db, dir, silent);
+    const addWatch = (id: string, issue: string, createdAt: string) =>
+      db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES (${id}, ${issue}, ${createdAt})`);
+    // WT-1: w1 is older, but it has the queued run.
+    await addWatch("w1", "WT-1", "2026-01-01T00:00:00.000Z");
+    await addWatch("w2", "WT-1", "2026-01-02T00:00:00.000Z");
+    await db.execute(
+      sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES ('run1', 'w1', 'WT-1', 'scoping', '', 'queued', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+    );
+    // WT-2: no watch has an active run, so the newest stays. w4 and w5 have the same created_at, and w5 is later in seq.
+    await addWatch("w3", "WT-2", "2026-01-01T00:00:00.000Z");
+    await addWatch("w4", "WT-2", "2026-01-03T00:00:00.000Z");
+    await addWatch("w5", "WT-2", "2026-01-03T00:00:00.000Z");
+    // WT-3 has one open watch: it stays.
+    await addWatch("w6", "WT-3", "2026-01-01T00:00:00.000Z");
+    const logged: string[] = [];
+    await migrate(db, migrationsFolder, (line) => logged.push(line));
+    const open = await rows<{ id: string }>(db, sql`SELECT id FROM watches WHERE done_at IS NULL ORDER BY id`);
+    expect(open.map((r) => r.id)).toEqual(["w1", "w5", "w6"]);
+    const done = await rows<{ id: string; done_at: string }>(db, sql`SELECT id, done_at FROM watches WHERE done_at IS NOT NULL ORDER BY id`);
+    expect(done.map((r) => r.id)).toEqual(["w2", "w3", "w4"]);
+    for (const r of done) expect(new Date(r.done_at).toISOString()).toBe(r.done_at);
+    expect(logged).toEqual([
+      "migration: Watch w2 is not the only open watch of issue WT-1. It is marked done.",
+      "migration: Watch w3 is not the only open watch of issue WT-2. It is marked done.",
+      "migration: Watch w4 is not the only open watch of issue WT-2. It is marked done.",
+    ]);
+    expect(await tables(db)).not.toContain("__migration_log");
+  });
+
   it("block a second active run of an issue that has an interrupted run", async () => {
     const db = emptyDb();
     await migrate(db, migrationsFolder, silent);
