@@ -211,6 +211,65 @@ describe("the watch of an ops run", () => {
     expect(await done(client)).toEqual([run.watchId]);
   });
 
+  // The runner pattern: a failed ack is sent again on a later poll, also after the end of the turn.
+  it("is done when the ack of the chat-reply wakeup comes after the end of the ops run", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-28T09:00:00.000Z"));
+    const { client } = await setup();
+    const { run } = await client.ops.start({ action: "pull" });
+    await client.runs.claim({ kind: "ops" });
+    await client.runs.update(run.id, { sdkSessionId: "s1" });
+    vi.setSystemTime(new Date("2026-10-28T09:01:00.000Z"));
+    await client.watches.addMessage(run.watchId, { text: "Also pull the tags." });
+    await client.runs.update(run.id, { status: "done" });
+    const [reply] = await client.wakeups.pending({ kind: "ops" });
+    vi.setSystemTime(new Date("2026-10-28T09:02:00.000Z"));
+    await client.runs.update(run.id, { status: "running" });
+    vi.setSystemTime(new Date("2026-10-28T09:03:00.000Z"));
+    const ended = await client.runs.update(run.id, { status: "done" });
+    expect((await client.watches.get(run.watchId)).doneAt).toBeNull();
+
+    vi.setSystemTime(new Date("2026-10-28T09:04:00.000Z"));
+    await client.wakeups.ack(reply!.id);
+    expect((await client.watches.get(run.watchId)).doneAt).toEqual(ended.updatedAt);
+    expect(await inProgress(client)).toEqual([]);
+    expect(await done(client)).toEqual([run.watchId]);
+  });
+
+  // An ack before the change to running is not the order of the runner, but the turn has not got the message:
+  // the last heartbeat of the run is from before the wakeup.
+  it("stays open when the chat-reply wakeup is acked before a turn of the ended ops run", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-28T09:00:00.000Z"));
+    const { client } = await setup();
+    const { run } = await client.ops.start({ action: "pull" });
+    await client.runs.claim({ kind: "ops" });
+    await client.runs.heartbeat(run.id);
+    await client.runs.update(run.id, { sdkSessionId: "s1" });
+    vi.setSystemTime(new Date("2026-10-28T09:01:00.000Z"));
+    await client.watches.addMessage(run.watchId, { text: "Also pull the tags." });
+    await client.runs.update(run.id, { status: "done" });
+    const [reply] = await client.wakeups.pending({ kind: "ops" });
+    await client.wakeups.ack(reply!.id);
+    expect((await client.watches.get(run.watchId)).doneAt).toBeNull();
+    expect(await client.runs.update(run.id, { status: "running" })).toMatchObject({ status: "running" });
+  });
+
+  it("stays open when the chat-reply wakeup is given back after the end of the ops run", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-28T09:00:00.000Z"));
+    const { client } = await setup();
+    const { run } = await client.ops.start({ action: "pull" });
+    await client.runs.claim({ kind: "ops" });
+    await client.runs.update(run.id, { sdkSessionId: "s1" });
+    vi.setSystemTime(new Date("2026-10-28T09:01:00.000Z"));
+    await client.watches.addMessage(run.watchId, { text: "Also pull the tags." });
+    await client.runs.update(run.id, { status: "done" });
+    const [reply] = await client.wakeups.pending({ kind: "ops" });
+    await client.wakeups.ack(reply!.id, { delivered: false });
+    expect((await client.watches.get(run.watchId)).doneAt).toBeNull();
+  });
+
   // A chat-reply wakeup after the interrupts starts the count again. So at the interrupt limit, the message that
   // waits is a message that the supervisor gave back. The next message of the user wakes the run with both.
   it("keeps the watch open while a message waits when the interrupt limit fails the ops run", async () => {

@@ -52,9 +52,24 @@ const isEnded = (status: RunRow["status"]) => status === "done" || status === "f
 // a watch that the user opened again.
 async function endOpsWatch(tx: Store, before: RunRow, row: RunRow) {
   if (row.kind !== "ops" || isEnded(before.status) || !isEnded(row.status)) return;
+  await closeOpsWatch(tx, row);
+}
+
+async function closeOpsWatch(tx: Store, row: RunRow) {
   const watch = await requireWatch(tx, row.watchId);
   if (watch.doneAt || (await doneBlocker(tx, watch))) return;
   await tx.update(watches).set({ doneAt: row.updatedAt }).where(eq(watches.id, watch.id));
+}
+
+// A delivered ack can come after the end of the turn that got the wakeup: a failed ack is sent again on a later
+// poll. The pending wakeup then kept the watch open at the end of the run, so the ack ends the watch after the
+// checks of Mark done. The ack ends it only when the run ran after the wakeup was made: a wakeup that a turn did
+// not get keeps the watch open until the end of its own turn.
+export async function endOpsWatchAfterAck(tx: Store, wakeup: { runId: string; createdAt: string }) {
+  const row = await first(tx.select(fields(runs)).from(runs).where(eq(runs.id, wakeup.runId)).limit(1));
+  if (!row || row.kind !== "ops" || !isEnded(row.status) || !row.lastHeartbeatAt) return;
+  if (Date.parse(row.lastHeartbeatAt) < Date.parse(wakeup.createdAt)) return;
+  await closeOpsWatch(tx, row);
 }
 
 // The run with its last stack report, or with null when the run has no report.
