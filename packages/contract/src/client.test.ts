@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError, ApiTimeoutError, createClient, UnreadableRunError } from "./client.ts";
+import { ApiRequestError, ApiTimeoutError, createClient, UnreadableBodyError, UnreadableRunError } from "./client.ts";
 
 const run = {
   id: "run1",
@@ -53,12 +53,41 @@ describe("runs.claim", () => {
     },
   );
 
-  it("throws UnreadableRunError without an ID for a 200 whose body is cut off", async () => {
-    const fetch = vi.fn(async () => new Response('{"id":"run1","watchId":"w', { status: 200 }));
-    const api = createClient({ baseUrl: "http://api", fetch: fetch as unknown as typeof globalThis.fetch });
-    const err = await api.runs.claim().catch((e: unknown) => e);
+  it("throws UnreadableRunError with the parse error for a JSON null body", async () => {
+    const err = await client(200, null).api.runs.claim().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(UnreadableRunError);
-    expect((err as UnreadableRunError).runId).toBeNull();
+    expect((err as UnreadableRunError).raw).toBeNull();
+    expect((err as UnreadableRunError).message).toMatch(/^The claimed run without an ID does not parse: /);
+  });
+
+  it("throws UnreadableBodyError for a 200 whose body is cut off", async () => {
+    const err = await textClient(200, '{"id":"run1","watchId":"w').api.runs.claim().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnreadableBodyError);
+    expect((err as UnreadableBodyError).status).toBe(200);
+    expect((err as UnreadableBodyError).cause).toBeInstanceOf(SyntaxError);
+  });
+});
+
+// A client whose fetch answers with the raw text as the body.
+function textClient(status: number, text: string) {
+  const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response(text, { status }));
+  return { fetch, api: createClient({ baseUrl: "http://api", fetch: fetch as unknown as typeof globalThis.fetch }) };
+}
+
+describe("a 2xx body that is not JSON", () => {
+  it.each([
+    ["cut off", '{"watch":{"id":"w1"'],
+    ["HTML", "<html>OK</html>"],
+    ["empty", ""],
+  ])("throws UnreadableBodyError for a body that is %s", async (_what, text) => {
+    const err = await textClient(201, text)
+      .api.watches.create({ prompt: "Look into it", issue: "WT-12" })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnreadableBodyError);
+    expect((err as UnreadableBodyError).name).toBe("UnreadableBodyError");
+    expect((err as UnreadableBodyError).status).toBe(201);
+    expect((err as UnreadableBodyError).cause).toBeInstanceOf(SyntaxError);
+    expect((err as UnreadableBodyError).message).toMatch(/^The API answered 201 with a body that is not JSON: /);
   });
 });
 
@@ -70,6 +99,16 @@ describe("runs.failUnreadable", () => {
     expect(url).toBe("http://api/runs/run1");
     expect(init?.method).toBe("PATCH");
     expect(JSON.parse(String(init?.body))).toEqual({ status: "failed", error: "no kind" });
+  });
+
+  it("does not read the body, so a 200 whose body is not JSON fails the run", async () => {
+    await expect(textClient(200, '{"id":"run1","st').api.runs.failUnreadable("run1", "no kind")).resolves.toBeUndefined();
+  });
+
+  it("throws ApiRequestError for a 404", async () => {
+    const err = await client(404, { error: "run run1 not found" }).api.runs.failUnreadable("run1", "no kind").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiRequestError);
+    expect((err as ApiRequestError).status).toBe(404);
   });
 });
 

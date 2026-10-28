@@ -23,6 +23,18 @@ export class ApiTimeoutError extends Error {
   }
 }
 
+// The API answered 2xx, and the body is not JSON: for example a response cut off mid-body. The API can
+// still have done the request. cause is the error of res.json().
+export class UnreadableBodyError extends Error {
+  constructor(
+    readonly status: number,
+    readonly cause: unknown,
+  ) {
+    super(`The API answered ${status} with a body that is not JSON: ${cause instanceof Error ? cause.message : String(cause)}`);
+    this.name = "UnreadableBodyError";
+  }
+}
+
 // The claim set a run running, and the contract of the caller cannot read it: for example a run kind that
 // is newer than the caller. runId is the ID from the raw response, or null when it has no readable ID.
 export class UnreadableRunError extends Error {
@@ -51,8 +63,15 @@ export type Client = ReturnType<typeof createClient>;
 export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientOptions) {
   const base = baseUrl.replace(/\/$/, "");
 
-  // Returns the parsed JSON body, or undefined for a 204 response.
-  async function request(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<unknown> {
+  // Returns the parsed JSON body, or undefined for a 204 response. With read false, a 2xx body is not read
+  // and the result is undefined. UnreadableBodyError when a 2xx body is not JSON.
+  async function request(
+    method: string,
+    path: string,
+    body?: unknown,
+    options: RequestOptions = {},
+    read = true,
+  ): Promise<unknown> {
     const { timeoutMs } = options;
     const headers: Record<string, string> = {};
     if (token) headers.authorization = `Bearer ${token}`;
@@ -69,9 +88,14 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       throw timedOut(err);
     });
     if (res.status === 204) return undefined;
+    if (res.ok && !read) {
+      await res.body?.cancel().catch(() => {});
+      return undefined;
+    }
     // The timeout also stops a body that comes too slowly.
-    const json: unknown = await res.json().catch(() => {
+    const json: unknown = await res.json().catch((err: unknown) => {
       if (signal?.aborted) throw new ApiTimeoutError(timeoutMs!);
+      if (res.ok) throw new UnreadableBodyError(res.status, err);
       return null;
     });
     if (!res.ok) {
@@ -201,7 +225,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Newest first.
       list: (params: { issue?: string; status?: s.RunStatus } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
       get: (runId: string) => call("GET", `/runs/${id(runId)}`, s.Run),
-      // The oldest queued run, now running. Null on a 204: no run is queued. UnreadableRunError when the run does not parse.
+      // The oldest queued run, now running. Null on a 204: no run is queued. UnreadableRunError when the run does
+      // not parse. UnreadableBodyError when the body is not JSON.
       claim: async (): Promise<s.Run | null> => {
         const json = await request("POST", "/runs/claim");
         if (json === undefined) return null;
@@ -212,9 +237,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         throw new UnreadableRunError(runId.success ? runId.data : null, json, parsed.error);
       },
       // Fails a run that the caller cannot read, for example after an UnreadableRunError. The response
-      // holds the same run, so the client does not parse it.
+      // holds the same run, so the client does not read it.
       failUnreadable: async (runId: string, error: string): Promise<void> => {
-        await request("PATCH", `/runs/${id(runId)}`, { status: "failed", error } satisfies s.UpdateRun);
+        await request("PATCH", `/runs/${id(runId)}`, { status: "failed", error } satisfies s.UpdateRun, {}, false);
       },
       // A change to running also sets the heartbeat. 409 when the input sets a running run running, or when
       // it sets the run active and the watch is done or another run of the watch or of its issue is active.
