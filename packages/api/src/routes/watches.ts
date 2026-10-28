@@ -82,7 +82,7 @@ export async function isChat(store: Reader, watchId: string): Promise<boolean> {
   return hasRunOfKind(store, watchId, "chat");
 }
 
-// An ops watch holds one ops run: it takes no other run and no issue (ADR 0017).
+// An ops watch holds one ops run: it takes no other run, no issue and no message (ADR 0017).
 export async function isOps(store: Reader, watchId: string): Promise<boolean> {
   return hasRunOfKind(store, watchId, "ops");
 }
@@ -376,12 +376,14 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       const watch = await requireWatch(db, c.req.param("id"));
       return c.json((await listMessages(db, watch.id)) satisfies Message[]);
     })
-    // A done watch gets no message: no run resumes in it.
+    // A done watch gets no message: no run resumes in it. An ops watch gets no message: the ops agent reads
+    // only the answers to its questions (ADR 0017).
     .post("/:id/messages", async (c) => {
       const input = await readBody(c, CreateMessage);
       const row = await db.write(async (tx) => {
         const watch = await requireWatch(tx, c.req.param("id"));
         requireNotDone(watch);
+        if (await isOps(tx, watch.id)) throw conflict("an ops watch takes no message");
         return addUserMessage(tx, watch.id, input.text);
       });
       return c.json(row satisfies Message, 201);

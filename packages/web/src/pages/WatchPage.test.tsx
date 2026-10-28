@@ -582,6 +582,29 @@ describe("watch chat", () => {
     expect(screen.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
   });
 
+  // The ops agent reads only the answers to its questions (ADR 0017).
+  for (const doneAt of [null, "2026-10-20T12:00:00.000Z"]) {
+    it(`shows no message box in an ops watch ${doneAt ? "that is done" : "that is open"}, and the log and the questions as before`, async () => {
+      const opsRun = run({ issue: null, kind: "ops", opsAction: "pull", status: doneAt ? "done" : "running", sdkSessionId: "s1" });
+      chat(async () => [question({ issue: null })], {
+        getWatch: async () => ({ ...withRuns(opsRun), issue: null, doneAt, latestRunUnstarted: true }),
+        messages: async () => [message()],
+      });
+      expect(await screen.findByText("Reading the API routes.")).toBeInTheDocument();
+      expect(await screen.findByRole("article", { name: "Which store holds agent messages?" })).toBeInTheDocument();
+      expect(screen.getByText("The ops agent reads only the answers to its questions, not messages.")).toBeInTheDocument();
+      expect(screen.queryByRole("form", { name: "Send a message" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
+      expect(screen.queryByText(/A new run reads it when it starts/)).not.toBeInTheDocument();
+    });
+  }
+
+  it("shows the message box and no ops line in a watch that is not an ops watch", async () => {
+    chat(async () => []);
+    expect(await screen.findByRole("form", { name: "Send a message" })).toBeInTheDocument();
+    expect(screen.queryByText("The ops agent reads only the answers to its questions, not messages.")).not.toBeInTheDocument();
+  });
+
   it("sends an old run link to the page of its watch", async () => {
     const client = fakeClient({ getRun: async () => started, getWatch: async () => withRuns(started) });
     renderApp(client, "/runs/r1");

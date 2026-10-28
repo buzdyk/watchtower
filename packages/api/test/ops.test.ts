@@ -1,12 +1,17 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Client, DONE_WAITS, INTERRUPT_LIMIT, type OpsState, Run, type SupervisorReport } from "@watchtower/contract";
+import type { Store } from "../src/db/index.ts";
 import { runs, watches } from "../src/db/schema.ts";
+import { addUserMessage } from "../src/routes/messages.ts";
 import { issueInput, setup } from "./helpers.ts";
 
 afterEach(() => {
   vi.useRealTimers();
 });
+
+// Writes a message to an ops watch through the store: the route refuses it (WT-563).
+const storeMessage = (db: Store, watchId: string, { text }: { text: string }) => addUserMessage(db, watchId, text);
 
 describe("ops", () => {
   it("makes a new watch without an issue and its queued ops run", async () => {
@@ -129,6 +134,43 @@ describe("ops", () => {
     expect((await client.watches.get(opsRun.watchId)).issue).toBeNull();
   });
 
+  // The ops agent reads only the answers to its questions (ADR 0017): no run reads a message, so it would wait for good.
+  it("gives 409 to a message to an ops watch, also after the ops run is done, and writes no message and no wakeup", async () => {
+    const { call, client } = await setup();
+    const { run } = await client.ops.start({ action: "pull" });
+    await client.runs.claim({ kind: "ops" });
+    await client.runs.update(run.id, { sdkSessionId: "s1" });
+    const refused = { status: 409, body: { error: "an ops watch takes no message" } };
+    expect(await call("POST", `/watches/${run.watchId}/messages`, { text: "Also pull the tags." })).toMatchObject(refused);
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.reopen(run.watchId);
+    expect(await call("POST", `/watches/${run.watchId}/messages`, { text: "Did it pull?" })).toMatchObject(refused);
+    expect(await client.watches.messages(run.watchId)).toEqual([]);
+    expect(await client.wakeups.pending({ kind: "ops" })).toEqual([]);
+    expect((await client.watches.get(run.watchId)).messageWaits).toBe(false);
+  });
+
+  it("gives the 409 of each done watch to a message to a done ops watch", async () => {
+    const { call, client } = await setup();
+    const { run } = await client.ops.start({ action: "pull" });
+    await client.runs.update(run.id, { status: "done" });
+    expect((await client.watches.get(run.watchId)).doneAt).not.toBeNull();
+    expect(await call("POST", `/watches/${run.watchId}/messages`, { text: "Did it pull?" })).toMatchObject({
+      status: 409,
+      body: { error: "the watch is done" },
+    });
+    expect(await client.watches.messages(run.watchId)).toEqual([]);
+  });
+
+  it("takes a message to a watch that is not an ops watch, while an ops watch is open", async () => {
+    const { client } = await setup();
+    await client.ops.start({ action: "pull" });
+    const { run } = await client.watches.create({ prompt: "Look into the logs", kind: "chat" });
+    const message = await client.watches.addMessage(run.watchId, { text: "And the errors?" });
+    expect(message).toMatchObject({ watchId: run.watchId, author: "user", text: "And the errors?" });
+    expect(await client.watches.messages(run.watchId)).toEqual([message]);
+  });
+
   it("gives supervisor null before the first report, and the newest run of each action", async () => {
     const { client } = await setup();
     expect(await client.ops.get()).toEqual({ supervisor: null, last: { runner: null, pull: null, up: null } } satisfies OpsState);
@@ -196,11 +238,11 @@ describe("the watch of an ops run", () => {
   };
 
   it("keeps the watch open while a message waits when the ops run ends", async () => {
-    const { client } = await setup();
+    const { client, db } = await setup();
     const { run } = await client.ops.start({ action: "pull" });
     await client.runs.claim({ kind: "ops" });
     await client.runs.update(run.id, { sdkSessionId: "s1" });
-    await client.watches.addMessage(run.watchId, { text: "Also pull the tags." });
+    await storeMessage(db, run.watchId, { text: "Also pull the tags." });
     await client.runs.update(run.id, { status: "done" });
     expect((await client.watches.get(run.watchId)).doneAt).toBeNull();
     expect(await inProgress(client)).toEqual([run.watchId]);
@@ -215,12 +257,12 @@ describe("the watch of an ops run", () => {
   it("is done when the ack of the chat-reply wakeup comes after the end of the ops run", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-28T09:00:00.000Z"));
-    const { client } = await setup();
+    const { client, db } = await setup();
     const { run } = await client.ops.start({ action: "pull" });
     await client.runs.claim({ kind: "ops" });
     await client.runs.update(run.id, { sdkSessionId: "s1" });
     vi.setSystemTime(new Date("2026-10-28T09:01:00.000Z"));
-    await client.watches.addMessage(run.watchId, { text: "Also pull the tags." });
+    await storeMessage(db, run.watchId, { text: "Also pull the tags." });
     await client.runs.update(run.id, { status: "done" });
     const [reply] = await client.wakeups.pending({ kind: "ops" });
     vi.setSystemTime(new Date("2026-10-28T09:02:00.000Z"));
@@ -241,13 +283,13 @@ describe("the watch of an ops run", () => {
   it("stays open when the chat-reply wakeup is acked before a turn of the ended ops run", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-28T09:00:00.000Z"));
-    const { client } = await setup();
+    const { client, db } = await setup();
     const { run } = await client.ops.start({ action: "pull" });
     await client.runs.claim({ kind: "ops" });
     await client.runs.heartbeat(run.id);
     await client.runs.update(run.id, { sdkSessionId: "s1" });
     vi.setSystemTime(new Date("2026-10-28T09:01:00.000Z"));
-    await client.watches.addMessage(run.watchId, { text: "Also pull the tags." });
+    await storeMessage(db, run.watchId, { text: "Also pull the tags." });
     await client.runs.update(run.id, { status: "done" });
     const [reply] = await client.wakeups.pending({ kind: "ops" });
     await client.wakeups.ack(reply!.id);
@@ -259,12 +301,12 @@ describe("the watch of an ops run", () => {
   it("can be marked done when the chat-reply wakeup is given back after the end of the ops run", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-28T09:00:00.000Z"));
-    const { call, client } = await setup();
+    const { call, client, db } = await setup();
     const { run } = await client.ops.start({ action: "pull" });
     await client.runs.claim({ kind: "ops" });
     await client.runs.update(run.id, { sdkSessionId: "s1" });
     vi.setSystemTime(new Date("2026-10-28T09:01:00.000Z"));
-    await client.watches.addMessage(run.watchId, { text: "Also pull the tags." });
+    await storeMessage(db, run.watchId, { text: "Also pull the tags." });
     await client.runs.update(run.id, { status: "done" });
     const [reply] = await client.wakeups.pending({ kind: "ops" });
     await client.wakeups.ack(reply!.id, { delivered: false });
@@ -274,11 +316,11 @@ describe("the watch of an ops run", () => {
 
   // The message that the supervisor gave back has no wakeup, and no run reads it: it does not keep the watch open.
   it("is done when the interrupt limit fails the ops run after a message was given back", async () => {
-    const { client } = await setup();
+    const { client, db } = await setup();
     const { run } = await client.ops.start({ action: "up" });
     await client.runs.claim({ kind: "ops" });
     await client.runs.update(run.id, { sdkSessionId: "s1" });
-    await client.watches.addMessage(run.watchId, { text: "Also restart the web." });
+    await storeMessage(db, run.watchId, { text: "Also restart the web." });
     const [reply] = await client.wakeups.pending({ kind: "ops" });
     await client.wakeups.ack(reply!.id, { delivered: false });
     for (let i = 0; i < INTERRUPT_LIMIT; i++) {
@@ -370,10 +412,10 @@ describe("messageWaits of an ops watch", () => {
 
   for (const status of ["done", "failed"] as const) {
     it(`is false and the watch is done when the ops run ends ${status} with no session and a message`, async () => {
-      const { client } = await setup();
+      const { client, db } = await setup();
       const { run } = await client.ops.start({ action: "pull" });
       await client.runs.claim({ kind: "ops" });
-      await client.watches.addMessage(run.watchId, { text: "Also pull the tags." });
+      await storeMessage(db, run.watchId, { text: "Also pull the tags." });
       expect(await client.wakeups.pending({ kind: "ops" })).toEqual([]);
       const ended = await client.runs.update(run.id, { status, error: status === "failed" ? "not on main" : null });
       expect(await client.watches.get(run.watchId)).toMatchObject({ doneAt: ended.updatedAt, messageWaits: false });
@@ -382,10 +424,10 @@ describe("messageWaits of an ops watch", () => {
   }
 
   it("is false and the watch is done when the interrupt limit fails the ops run with no session and a message", async () => {
-    const { client } = await setup();
+    const { client, db } = await setup();
     const { run } = await client.ops.start({ action: "up" });
     await client.runs.claim({ kind: "ops" });
-    await client.watches.addMessage(run.watchId, { text: "Also restart the web." });
+    await storeMessage(db, run.watchId, { text: "Also restart the web." });
     for (let i = 0; i < INTERRUPT_LIMIT; i++) {
       await client.runs.interrupt(run.id, "The supervisor restarted.");
       for (const w of await client.wakeups.pending({ kind: "ops" })) await client.wakeups.ack(w.id);
@@ -396,23 +438,23 @@ describe("messageWaits of an ops watch", () => {
     expect(await client.watches.get(run.watchId)).toMatchObject({ doneAt: failed.updatedAt, messageWaits: false });
   });
 
-  it("is false in a reopened ops watch when the user sends a message and the run has no session", async () => {
-    const { call, client } = await setup();
+  it("is false in a reopened ops watch with a message and a run with no session", async () => {
+    const { call, client, db } = await setup();
     const { run } = await client.ops.start({ action: "pull" });
     await client.runs.claim({ kind: "ops" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.reopen(run.watchId);
-    await client.watches.addMessage(run.watchId, { text: "Did it pull?" });
+    await storeMessage(db, run.watchId, { text: "Did it pull?" });
     expect(await waits(client, run.watchId)).toBe(false);
     expect((await call("POST", `/watches/${run.watchId}/done`)).status).toBe(200);
   });
 
   it("is true while a chat-reply wakeup has no ack, and Mark done gives 409", async () => {
-    const { call, client } = await setup();
+    const { call, client, db } = await setup();
     const { run } = await client.ops.start({ action: "pull" });
     await client.runs.claim({ kind: "ops" });
     await client.runs.update(run.id, { sdkSessionId: "s1" });
-    await client.watches.addMessage(run.watchId, { text: "Also pull the tags." });
+    await storeMessage(db, run.watchId, { text: "Also pull the tags." });
     await client.runs.update(run.id, { status: "done" });
     expect(await client.wakeups.pending({ kind: "ops" })).toEqual([expect.objectContaining({ reason: "chat-reply" })]);
     expect(await waits(client, run.watchId)).toBe(true);
@@ -420,19 +462,19 @@ describe("messageWaits of an ops watch", () => {
   });
 
   it("stays open when one write ends the ops run and gives it its first session while a message waits", async () => {
-    const { call, client } = await setup();
+    const { call, client, db } = await setup();
     const { run } = await client.ops.start({ action: "pull" });
     await client.runs.claim({ kind: "ops" });
-    await client.watches.addMessage(run.watchId, { text: "Also pull the tags." });
+    await storeMessage(db, run.watchId, { text: "Also pull the tags." });
     await client.runs.update(run.id, { status: "done", sdkSessionId: "s1" });
     expect(await client.watches.get(run.watchId)).toMatchObject({ doneAt: null, messageWaits: true });
     expect(await call("POST", `/watches/${run.watchId}/done`)).toMatchObject(blocked(DONE_WAITS.messageWaits));
   });
 
   it("does not let Mark done pass while the ops run is queued, running, waiting or interrupted", async () => {
-    const { call, client } = await setup();
+    const { call, client, db } = await setup();
     const { run } = await client.ops.start({ action: "runner" });
-    await client.watches.addMessage(run.watchId, { text: "Restart it twice." });
+    await storeMessage(db, run.watchId, { text: "Restart it twice." });
     const active = blocked("the watch has a queued, running, waiting or interrupted run");
     expect(await call("POST", `/watches/${run.watchId}/done`)).toMatchObject(active);
     await client.runs.claim({ kind: "ops" });
