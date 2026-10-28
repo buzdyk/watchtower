@@ -1,9 +1,6 @@
--- Each statement that changes rows of a table of the store notifies watchtower_changes with the name of the
--- table. The api listens and sends it to the clients of GET /events. Postgres sends the notifies at the
--- commit, and merges equal notifies of a transaction, so a client gets one change for each table of the
--- transaction. A statement that changes no row, for example a claim with no queued run, notifies nothing.
--- A trigger with a transition table has one event, so each table has three triggers. Each names its
--- transition table "changed".
+-- Each statement that changes rows notifies watchtower_changes with the table name, for GET /events.
+-- Postgres sends the notifies at the commit and merges equal ones. A trigger with a transition table
+-- has one event, so each table has three triggers.
 CREATE FUNCTION "watchtower_notify_change"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF EXISTS (SELECT 1 FROM changed) THEN
