@@ -12,13 +12,13 @@
 #   WORKTREE_SKIP_INSTALL=1  no pnpm install (the tests use it).
 #   WORKTREE_FETCH_TIMEOUT   the seconds that git fetch can take. Default: 60.
 #
-# The install lock: one pnpm install at a time. The installs of all the worktrees, also of the
-# other repo (/workspace and the runner clone repos/watchtower), share one pnpm store. Two
-# installs at the same time can fail in the store. So the script holds a flock on
-# <dir of `pnpm store path`>/worktree-install.lock around pnpm install. When that dir is not
-# readable or writable, or pnpm store path fails, the lock is in the common git dir. When
-# another install holds the lock, the script logs one line and waits, with no time limit. The
-# lock is released after the install, also when the install fails.
+# The install lock: the worktrees of /workspace and of the runner clone repos/watchtower share
+# one pnpm store. Two installs at the same time can fail in the store. So the script holds a
+# flock on <dir of `pnpm store path`>/worktree-install.lock around pnpm install. When pnpm store
+# path fails or does not give an absolute path, or the script cannot write the lock file there,
+# the lock is in the common git dir. When another install holds the lock, the script logs one
+# line and waits, with no time limit. The script releases the lock after the install, also when
+# the install fails.
 #
 # The branch:
 #   - a local branch $BRANCH: the worktree uses it. When origin/$BRANCH is ahead of it, the
