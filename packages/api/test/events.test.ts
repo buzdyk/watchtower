@@ -1,6 +1,7 @@
 import { CHANGE_TOPICS } from "@watchtower/contract";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChangeFeed, type Listen } from "../src/changes.ts";
 import type { Db } from "../src/db/index.ts";
 import { setup, TOKEN } from "./helpers.ts";
 
@@ -176,8 +177,16 @@ describe("GET /events", () => {
   });
 
   it("sends ping comments every 15 s by default", async () => {
-    const { EVENT_PING_MS } = await import("../src/routes/events.ts");
-    expect(EVENT_PING_MS).toBe(15_000);
+    const { app } = await setup();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const stream = await connect(app);
+      expect(await stream.next()).toEqual([ready]);
+      vi.advanceTimersByTime(15_000);
+      expect(await stream.next(1, { pings: true })).toEqual([{ comment: "ping" }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("connects again when the LISTEN connection drops, and sends ready on each open stream", async () => {
@@ -198,6 +207,30 @@ describe("GET /events", () => {
     await mark(db);
     expect(await one.next(2)).toEqual([change("watches"), change("issue_sync")]);
     expect(await two.next(2)).toEqual([change("watches"), change("issue_sync")]);
+  });
+
+  // pg can emit an error and then an end for one drop.
+  it("a drop that pg reports twice connects again once", async () => {
+    let connects = 0;
+    let drop!: (err: Error) => void;
+    const listen: Listen = async (handlers) => {
+      connects += 1;
+      drop = handlers.drop;
+      return { close: async () => {} };
+    };
+    const feed = new ChangeFeed(listen, { retryMs: 1, log: () => {} });
+    await feed.start();
+    const readies = [vi.fn(), vi.fn()];
+    for (const ready of readies) feed.subscribe({ change: () => {}, ready, end: () => {} });
+    const dropped = drop;
+    dropped(new Error("terminating connection"));
+    dropped(new Error("the connection ended"));
+    await vi.waitFor(() => expect(readies[1]).toHaveBeenCalled());
+    // Time for a second connect, if one starts.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(connects).toBe(2);
+    for (const ready of readies) expect(ready).toHaveBeenCalledTimes(1);
+    await feed.close();
   });
 
   it("ends each open stream when the feed closes", async () => {
