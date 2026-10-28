@@ -30,12 +30,40 @@ describe("ensureWorktree", () => {
     expect(options.env).toMatchObject({ NAME: "wt-12", BRANCH: "greg/wt-12-store", BASE: "origin/main" });
   });
 
-  it("reuses a worktree that exists without make", async () => {
-    const { repo, make, worktrees } = setup();
-    mkdirSync(join(repo, ".worktrees", "wt-12"), { recursive: true });
-    const path = await worktrees.ensureWorktree({ key: "WT-12", branch: "b" });
-    expect(path).toBe(join(repo, ".worktrees", "wt-12"));
-    expect(make).not.toHaveBeenCalled();
+  it("runs make once for a worktree that exists, and logs its WARN lines", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const path = join(repo, ".worktrees", "wt-12");
+    mkdirSync(path, { recursive: true });
+    const warn = "WARN: git fetch origin failed or took too long; the script uses the refs that it has.";
+    const make = vi.fn<ExecFn>(async () => ({
+      stdout: `.worktrees/wt-12 exists: no change.\nWORKTREE=${path}\n`,
+      stderr: `${warn}\n`,
+    }));
+    const log = vi.fn<(message: string) => void>();
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec: make, log });
+    expect(await worktrees.ensureWorktree({ key: "WT-12", branch: "b" })).toBe(path);
+    expect(make).toHaveBeenCalledTimes(1);
+    expect(make.mock.calls[0]![2].env).toMatchObject({ NAME: "wt-12", BRANCH: "b" });
+    expect(log.mock.calls).toEqual([[`make worktree NAME=wt-12: ${warn}`]]);
+  });
+
+  it("fails with the bin message when make fails for a worktree that exists", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const path = join(repo, ".worktrees", "wt-12");
+    mkdirSync(path, { recursive: true });
+    const bins =
+      `scripts/worktree: these bins of ${path} are not executable files:\n` +
+      `  ${path}/node_modules/.bin/vitest\n` +
+      `A command in the worktree then runs the bin of another checkout on PATH. ` +
+      `Run pnpm install --frozen-lockfile in ${path} again.`;
+    const make = vi.fn<ExecFn>(async () => {
+      throw Object.assign(new Error("Command failed: make worktree"), { stderr: `${bins}\n` });
+    });
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec: make });
+    await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b" })).rejects.toThrow(
+      `make worktree NAME=wt-12 failed: ${bins}`,
+    );
+    expect(make).toHaveBeenCalledTimes(1);
   });
 
   it("uses the worktree that make reports, when the branch is checked out under another name", async () => {
@@ -80,13 +108,26 @@ describe("ensureWorktree", () => {
     );
   });
 
-  it("runs make once for two calls on one issue", async () => {
-    const { make, worktrees } = setup();
-    await Promise.all([
+  it("runs make two times in sequence for two calls on one issue", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const make = fakeMake(repo);
+    let running = 0;
+    let overlap = false;
+    const exec = vi.fn<ExecFn>(async (file, args, options) => {
+      overlap ||= running > 0;
+      running++;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      running--;
+      return make(file, args, options);
+    });
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec });
+    const paths = await Promise.all([
       worktrees.ensureWorktree({ key: "WT-12", branch: "b" }),
       worktrees.ensureWorktree({ key: "WT-12", branch: "b" }),
     ]);
-    expect(make).toHaveBeenCalledTimes(1);
+    expect(exec).toHaveBeenCalledTimes(2);
+    expect(overlap).toBe(false);
+    expect(paths).toEqual([join(repo, ".worktrees", "wt-12"), join(repo, ".worktrees", "wt-12")]);
   });
 
   it("reports the stderr of a failed make", async () => {
