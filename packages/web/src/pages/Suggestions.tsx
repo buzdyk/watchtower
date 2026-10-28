@@ -79,10 +79,10 @@ type CardProps = {
 };
 
 // A watch of the issue that is not done gets a link or a line, not a button. onStarted shows a started watch on each
-// card of the issue at once, so a second click starts nothing. Link this watch links the issue to the watch of the chat.
-// A 409 on Start dev (or a start of scoping) or on Link this watch means that another watch of the issue is not done.
-// The next load that finds that watch gives its link the focus, but only when no other element has the focus. A watch
-// that the card showed at the 409, the next start or link, or a load without a watch of the issue ends the wait.
+// card of the issue at once, so a second click starts nothing. Link this watch links the issue to the watch of the
+// chat. A 409 on Start dev (or a start of scoping) or on Link this watch means that another watch of the issue is not
+// done. The next load that finds that watch gives its link the focus when no other element has the focus. A watch that
+// the card showed at the 409 starts no wait. The next start or link, or a load without a watch of the issue, ends it.
 function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onStarted, onLink }: CardProps) {
   const client = useClient();
   const link = useRef<HTMLAnchorElement>(null);
