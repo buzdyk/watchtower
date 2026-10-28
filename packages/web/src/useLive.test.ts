@@ -93,7 +93,12 @@ describe("useLive", () => {
 
   it("drops a load that started before a local update", async () => {
     const a = deferred<string>();
-    const load = vi.fn().mockResolvedValueOnce("first").mockReturnValueOnce(a.promise);
+    // The load after the update does not finish.
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce("first")
+      .mockReturnValueOnce(a.promise)
+      .mockReturnValueOnce(new Promise(() => {}));
     const { result } = live(load, ["runs"]);
 
     await act(async () => {});
@@ -101,6 +106,48 @@ describe("useLive", () => {
     act(() => result.current.update(() => "local"));
     await act(async () => a.resolve("stale"));
     expect(result.current.data).toBe("local");
+  });
+
+  it("loads again when update drops a load that a change started", async () => {
+    const a = deferred<string[]>();
+    const load = vi
+      .fn<() => Promise<string[]>>()
+      .mockResolvedValueOnce(["q1", "q2"])
+      .mockReturnValueOnce(a.promise)
+      .mockResolvedValueOnce(["q3"]);
+    const { result } = live(load, ["questions"]);
+
+    await act(async () => {});
+    await act(async () => source.change("questions"));
+    act(() => result.current.update((data) => data.filter((q) => q !== "q1")));
+    await act(async () => a.resolve(["q2", "q3"]));
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(result.current.data).toEqual(["q3"]);
+  });
+
+  it("starts one new load when update drops more than one load", async () => {
+    const a = deferred<string>();
+    const b = deferred<string>();
+    const c = deferred<string>();
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce("first")
+      .mockReturnValueOnce(a.promise)
+      .mockReturnValueOnce(b.promise)
+      .mockReturnValueOnce(c.promise);
+    const { result } = live(load, ["runs"]);
+
+    await act(async () => {});
+    await act(async () => source.change("runs"));
+    await act(async () => source.change("runs"));
+    act(() => result.current.update(() => "local"));
+    await act(async () => b.resolve("stale"));
+    await act(async () => a.resolve("stale"));
+    expect(load).toHaveBeenCalledTimes(4);
+    expect(result.current.data).toBe("local");
+    await act(async () => c.resolve("new"));
+    expect(load).toHaveBeenCalledTimes(4);
+    expect(result.current.data).toBe("new");
   });
 
   it("loads again on ready, and on a change of a topic it reads, and not on another topic", async () => {

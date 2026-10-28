@@ -9,7 +9,7 @@ export type Live<T> = {
   data: T | undefined;
   error: Error | undefined;
   loading: boolean;
-  // Changes the local data. A load that started before the change is ignored.
+  // Changes the local data. A load that started before the change is dropped, and a new load starts.
   update: (change: (data: T) => T) => void;
 };
 
@@ -25,6 +25,8 @@ export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic
   const loadRef = useRef(load);
   const version = useRef(0);
   const started = useRef(0);
+  // The version at the start of the newest load.
+  const startedAt = useRef(0);
   const dataSeq = useRef(0);
   const errorSeq = useRef(0);
 
@@ -37,9 +39,15 @@ export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic
     const run = async () => {
       const at = version.current;
       const seq = ++started.current;
+      startedAt.current = at;
       try {
         const data = await loadRef.current();
-        if (!active || seq < dataSeq.current || at !== version.current) return;
+        if (!active || seq < dataSeq.current) return;
+        if (at !== version.current) {
+          // The load can miss the change of the update. One new load starts after the update, so it reads the change.
+          if (startedAt.current !== version.current) void run();
+          return;
+        }
         dataSeq.current = seq;
         // An error from a newer load stays on the page.
         setState((prev) => ({ data, error: seq < errorSeq.current ? prev.error : undefined }));
