@@ -124,9 +124,7 @@ function heredocOrNewline(text: string): number {
     if (c === "\n") return end(i);
     // An escaped backtick does not come here: the backslash skips it, also in '…' in a backtick.
     if (c === "`" && tick) {
-      const next = closeTick(i);
-      if (next === i && open === 0 && cut !== -1) return cut;
-      i = next;
+      i = closeTick(i);
       continue;
     }
     if (kind === "single") {
