@@ -15,7 +15,8 @@
 # Notification and the other secure-context APIs work there. The server serves only Chromium:
 # firefox.connect and webkit.connect fail. Its port on the host is random, so each worktree stack
 # gets its own: `docker compose port watchtower-browser 3000` (or `make status`) prints it.
-# Connect with chromium.connect("ws://localhost:<port>/"). The client needs the same Playwright
+# All clients share one Chromium. If Chromium stops, the service restarts on a new port: read
+# the port again. Connect with chromium.connect("ws://localhost:<port>/"). The client needs the same Playwright
 # version as docker/browser/Dockerfile.
 
 services:
