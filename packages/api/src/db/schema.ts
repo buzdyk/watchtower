@@ -493,7 +493,7 @@ export const diskReport = pgTable("disk_report", {
   reportedAt: timestamptz("reported_at").notNull(),
 });
 
-// One row: the last report of the state of the claim of the runner, and the runner lease (WT-436). No row
+// One row: the last report of the state of the claim of the runner, and the runner lease. No row
 // before the first report or lease. The three claim columns are all null when the runner claims runs.
 // reportedAt is null when the lease made the row and no report came yet. The three lease columns are all
 // null when no runner holds the lease.

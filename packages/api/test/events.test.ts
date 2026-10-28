@@ -55,7 +55,7 @@ const ready = { event: "ready", data: "{}" };
 const change = (topic: string) => ({ event: "change", data: JSON.stringify({ topic }) });
 
 const at = "2026-01-01T00:00:00.000Z";
-// An issue has one open watch at most (WT-419), so a second watch takes another issue.
+// An issue has one open watch at most, so a second watch takes another issue.
 const addWatch = (db: Pick<Db, "execute">, id: string, issue = "WT-1") =>
   db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES (${id}, ${issue}, ${at})`);
 // A change of another table: the events before it are all the events of the changes before it.

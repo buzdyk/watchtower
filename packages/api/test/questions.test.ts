@@ -31,7 +31,6 @@ describe("questions", () => {
     expect((await call("GET", `/questions/${body.id}`)).body).toEqual(body);
   });
 
-  // WT-444: the question takes the issue of the watch of the run, not an issue of the input.
   it("stores the issue of the watch, and ignores an issue input of an old client", async () => {
     const { call, run } = await withRun();
     const { status, body } = await call("POST", "/questions", { ...questionInput(run.id), issue: "WT-9" });
@@ -187,7 +186,7 @@ describe("questions", () => {
     expect((await call("GET", "/wakeups")).body).toHaveLength(1);
   });
 
-  // The answer is the lock of its wakeup: one answer, one wakeup, so one resume (WT-450).
+  // The answer is the lock of its wakeup: one answer, one wakeup, so one resume.
   it("takes one of two answers that run one after the other, with one wakeup", async () => {
     const { call, run } = await withRun();
     const question = (await call("POST", "/questions", questionInput(run.id))).body;
@@ -242,7 +241,7 @@ describe("recorded decisions", () => {
     expect(await client.questions.list({ status: "answered" })).toEqual([recorded]);
   });
 
-  // WT-444: as a question, the decision takes the issue of the watch of the run.
+  // As a question, the decision takes the issue of the watch of the run.
   it("stores the issue of the watch, and ignores an issue input of an old client", async () => {
     const { client, call } = await setup();
     const run = await agentRun(client);
@@ -388,7 +387,7 @@ describe("ADR link", () => {
   });
 });
 
-// WT-486: a create of a question and a link of an issue to the watch both lock the watch row before they read
+// A create of a question and a link of an issue to the watch both lock the watch row before they read
 // its issue, so they run one after the other. Both lock the watch before they write a run, so they do not
 // deadlock. PGlite has one connection and cannot run the race, so each test reads pg_locks in the transaction
 // just before the write to questions or runs. A `for update` holds a RowShareLock on watches; a plain select and
