@@ -36,7 +36,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 describe("jev", () => {
   it("asks the routing question over the title and the description, with the token", async () => {
     const fetch = fakeFetch(() => json(jevResponse(0.94)));
-    const jev = createJev("secret", { fetch });
+    const jev = createJev("secret", { env: {}, fetch });
 
     expect(await jev.routing({ title: "Show the hint", description: "Jev reads the sighting." })).toEqual({
       model: "jev-latest@1.14.0",
@@ -61,15 +61,15 @@ describe("jev", () => {
   });
 
   it("fails on an HTTP error and on an answer with no probability for dev", async () => {
-    await expect(createJev("t", { fetch: fakeFetch(() => json({ error: "no" }, 401)) }).routing(pending())).rejects.toThrow("Jev: HTTP 401");
+    await expect(createJev("t", { env: {}, fetch: fakeFetch(() => json({ error: "no" }, 401)) }).routing(pending())).rejects.toThrow("Jev: HTTP 401");
     const noDev = { model: "jev-1.14.0", answers: { next: { probabilities: { scoping: 1 } } } };
-    await expect(createJev("t", { fetch: fakeFetch(() => json(noDev)) }).routing(pending())).rejects.toThrow("no probability for dev");
+    await expect(createJev("t", { env: {}, fetch: fakeFetch(() => json(noDev)) }).routing(pending())).rejects.toThrow("no probability for dev");
   });
 
   it("rejects a probability outside 0 to 1 as an answer that is not valid", async () => {
-    const routing = createJev("t", { fetch: fakeFetch(() => json(jevResponse(1.2))) }).routing(pending());
+    const routing = createJev("t", { env: {}, fetch: fakeFetch(() => json(jevResponse(1.2))) }).routing(pending());
     await expect(routing).rejects.toMatchObject({ name: "JevError", failure: "rejected" });
-    await expect(createJev("t", { fetch: fakeFetch(() => json(jevResponse(-0.1))) }).routing(pending())).rejects.toThrow(JevError);
+    await expect(createJev("t", { env: {}, fetch: fakeFetch(() => json(jevResponse(-0.1))) }).routing(pending())).rejects.toThrow(JevError);
   });
 
   it.each([
@@ -81,13 +81,13 @@ describe("jev", () => {
     [429, "throttled"],
     [503, "transient"],
   ])("tells the failure of an HTTP %s: %s", async (status, failure) => {
-    const routing = createJev("t", { fetch: fakeFetch(() => json({ error: "no" }, status)) }).routing(pending());
+    const routing = createJev("t", { env: {}, fetch: fakeFetch(() => json({ error: "no" }, status)) }).routing(pending());
     await expect(routing).rejects.toMatchObject({ failure, message: `Jev: HTTP ${status}` });
   });
 
   it("tells a body that is not JSON as an answer that is not valid", async () => {
     const fetch = fakeFetch(() => new Response("<html>", { status: 200 }));
-    await expect(createJev("t", { fetch }).routing(pending())).rejects.toMatchObject({ failure: "rejected" });
+    await expect(createJev("t", { env: {}, fetch }).routing(pending())).rejects.toMatchObject({ failure: "rejected" });
   });
 });
 
@@ -156,7 +156,7 @@ describe("hints", () => {
     fake.sightings.pendingHints.mockResolvedValue([pending(), pending({ sightingId: "si2", issue: "WT-31" })]);
     const fetch = fakeFetch(() => json({ error: "bad token" }, 401));
     const logs: string[] = [];
-    const hints = createHints({ client, jev: createJev("t", { fetch }), log: (m) => logs.push(m) });
+    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), log: (m) => logs.push(m) });
 
     await hints.hint();
     await hints.hint();
@@ -172,7 +172,7 @@ describe("hints", () => {
     const fetch = fakeFetch(() => json(jevResponse(0.94)));
     fetch.mockResolvedValueOnce(json({ error: "slow down" }, 429));
     const logs: string[] = [];
-    const hints = createHints({ client, jev: createJev("t", { fetch }), log: (m) => logs.push(m) });
+    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), log: (m) => logs.push(m) });
 
     await hints.hint();
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -188,7 +188,7 @@ describe("hints", () => {
     const fetch = fakeFetch(() => json(jevResponse(0.94)));
     fetch.mockResolvedValueOnce(json({ error: "slow down" }, 429)).mockResolvedValueOnce(json({ error: "slow down" }, 429));
     const logs: string[] = [];
-    const hints = createHints({ client, jev: createJev("t", { fetch }), log: (m) => logs.push(m) });
+    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), log: (m) => logs.push(m) });
 
     await hints.hint();
     await hints.hint();
@@ -210,7 +210,7 @@ describe("hints", () => {
     );
     const titles = () => fetch.mock.calls.map(([, init]) => (String(init?.body).includes("Refused") ? "Refused" : "other"));
     const logs: string[] = [];
-    const hints = createHints({ client, jev: createJev("t", { fetch }), log: (m) => logs.push(m) });
+    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), log: (m) => logs.push(m) });
 
     for (let i = 0; i < 3; i++) {
       await hints.hint();
@@ -235,7 +235,7 @@ describe("hints", () => {
     // The headers arrive, then the connection breaks, as when the timeout fires during the body.
     fetch.mockResolvedValueOnce(new Response(new ReadableStream({ start: (c) => c.error(new Error("connection reset")) }), { status: 200 }));
     const logs: string[] = [];
-    const hints = createHints({ client, jev: createJev("t", { fetch }), log: (m) => logs.push(m) });
+    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), log: (m) => logs.push(m) });
 
     await hints.hint();
     expect(logs).toEqual(["hint WT-30: Error: connection reset"]);
@@ -248,7 +248,7 @@ describe("hints", () => {
     const { fake, client } = fakeClient();
     fake.sightings.pendingHints.mockResolvedValue([pending()]);
     const fetch = fakeFetch(() => json(jevResponse(1.2)));
-    const hints = createHints({ client, jev: createJev("t", { fetch }), log: () => {} });
+    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), log: () => {} });
 
     await hints.hint();
     await hints.hint();
