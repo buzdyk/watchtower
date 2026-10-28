@@ -228,9 +228,13 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const at = now();
         // Only a queued run is held. A run that goes back to the queue waits for a new claim.
         const queue = input.status === "queued" ? { claimedAt: null } : input.status ? { heldBy: [] } : {};
+        // The hold check of the runner reads the queue before it writes heldBy. A run that left the queue since
+        // then is not held: the write of heldBy alone does not change it.
+        const { heldBy, ...rest } = input;
+        const change = input.status || run.status === "queued" ? input : rest;
         const [row] = await tx
           .update(runs)
-          .set({ ...queue, ...input, ...(input.status === "running" ? { lastHeartbeatAt: at } : {}), updatedAt: at })
+          .set({ ...queue, ...change,...(input.status === "running" ? { lastHeartbeatAt: at } : {}), updatedAt: at })
           .where(and(eq(runs.id, run.id), input.status === "running" ? ne(runs.status, "running") : undefined))
           .returning(fields(runs));
         // The global write lock of db.write (ADR 0014, WT-419) runs the writes one after the other on any pool

@@ -278,6 +278,17 @@ describe("runs", () => {
     expect(await client.runs.update(run.id, { status: "failed", error: "Stopped." })).toMatchObject({ heldBy: [] });
   });
 
+  // The hold check of the runner reads the queue, and the claim of another runner can take the run before
+  // the hold check writes heldBy.
+  it("does not hold a run that left the queue (WT-120)", async () => {
+    const { client } = await setup();
+    const run = await startRun(client, "WT-1");
+    await client.runs.claim();
+
+    expect(await client.runs.update(run.id, { heldBy: ["WT-7", "WT-8"] })).toMatchObject({ status: "running", heldBy: [] });
+    expect((await client.runs.get(run.id)).heldBy).toEqual([]);
+  });
+
   it("keeps the base of a dev run that the runner sets (WT-120)", async () => {
     const { client } = await setup();
     const { run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
