@@ -100,6 +100,20 @@ check "a .sh file: hits on the # comments only" '[ "$(lint "$tmp/src/run.sh")" =
 
 printf 'X := a guard\n# the seam of the build\nall:\n\techo "#guard" $$# # no longer\n' >"$tmp/src/Makefile"
 check "a Makefile: hits on the # comments only" '[ "$(lint "$tmp/src/Makefile")" = "$(printf "2: seam\n4: history")" ]'
+printf "cat <<<'stop: x'\n# previously x\n" >"$tmp/src/hs-quoted.sh"
+check "a .sh file: a quoted here-string starts no here-document" '[ "$(lint "$tmp/src/hs-quoted.sh")" = "2: history" ]'
+printf 'cat <<<word\n# previously x\n' >"$tmp/src/hs-word.sh"
+check "a .sh file: an unquoted here-string starts no here-document" '[ "$(lint "$tmp/src/hs-word.sh")" = "2: history" ]'
+check "test/make.sh: each comment line after the shebang gives text" \
+  '[ "$(awk -f scripts/prose-lint.d/comments-sh.awk test/make.sh | grep -c .)" = "$(tail -n +2 test/make.sh | grep -c "^[[:space:]]*#")" ]'
+printf "printf \$'it\\\\'s'\n# previously x\n" >"$tmp/src/ansi.sh"
+check "a .sh file: a backslash escapes a quote in \$'...'" '[ "$(lint "$tmp/src/ansi.sh")" = "2: history" ]'
+printf 'x=$(( 1 << n ))\n# previously x\n' >"$tmp/src/shift.sh"
+check "a .sh file: << in \$(( )) starts no here-document" '[ "$(lint "$tmp/src/shift.sh")" = "2: history" ]'
+printf '(( x = 1 << n ))\n# previously x\n' >"$tmp/src/shift2.sh"
+check "a .sh file: << in (( )) starts no here-document" '[ "$(lint "$tmp/src/shift2.sh")" = "2: history" ]'
+printf '## WT-12 does x\n' >"$tmp/src/hashes.sh"
+check "a .sh file: all leading # go, so an issue key after ## is a hit" '[ "$(lint "$tmp/src/hashes.sh")" = "1: issue-key" ]'
 
 printf '#!/usr/bin/env bash\necho "guard"\n# the guard\n' >"$tmp/src/tool"
 printf '#!/usr/bin/env python3\n# the guard\n' >"$tmp/src/pytool"

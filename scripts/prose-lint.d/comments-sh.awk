@@ -3,11 +3,12 @@
 # Prints one line for each source line: the comment text on that line, or an empty line. So the
 # line numbers of the output are the line numbers of the source.
 #
-# A "#" starts a comment at the start of a word, outside quotes. So the shebang, "$#", "${#x}" and
-# a "#" inside quotes give no text. The body of a here-document gives no text.
+# The shebang gives no text. A "#" starts a comment at the start of a word, outside quotes, so "$#",
+# "${#x}" and a "#" inside quotes give no text. The body of a here-document gives no text.
+# A "<<" in "$(( ))" or "(( ))" is a shift, and "<<<" is a here-string: neither starts a here-document.
 # Set make=1 for a Makefile: make reads it line by line, so a quote closes at the end of the line.
 
-BEGIN { sq = 0; dq = 0; hd = "" }
+BEGIN { sq = 0; dq = 0; hd = ""; ar = 0 }
 
 NR == 1 && /^#!/ { print ""; next }
 
@@ -23,17 +24,29 @@ hd != "" {
   if (make) { sq = 0; dq = 0 }
   while (i <= n) {
     c = substr(line, i, 1)
-    if (sq) { if (c == "'") sq = 0; prevc = "x"; i++; continue }
+    # sq is 2 in a $'...' string, where a backslash escapes the next character.
+    if (sq) {
+      if (sq == 2 && c == "\\") { i += 2; continue }
+      if (c == "'") sq = 0
+      prevc = "x"; i++; continue
+    }
     if (dq) {
       if (c == "\\") { i += 2; continue }
       if (c == "\"") dq = 0
       prevc = "x"; i++; continue
     }
     if (c == "\\") { prevc = "x"; i += 2; continue }
+    if (!make && substr(line, i, 2) == "$'") { sq = 2; i += 2; continue }
     if (c == "'") { sq = 1; i++; continue }
     if (c == "\"") { dq = 1; i++; continue }
-    if (c == "#" && prevc ~ /[ \t;|&()]/) { out = substr(line, i + 1); break }
-    if (!make && substr(line, i, 2) == "<<" && substr(line, i + 2, 1) != "<" &&
+    if (c == "#" && prevc ~ /[ \t;|&()]/) { out = substr(line, i); sub(/^#+/, "", out); break }
+    # ar counts the open parentheses of an arithmetic expression.
+    if (!make && ar == 0 && (substr(line, i, 3) == "$((" || (substr(line, i, 2) == "((" && prevc ~ /[ \t;|&(]/))) {
+      ar = 2; i += (c == "$" ? 3 : 2); prevc = "("; continue
+    }
+    if (ar) { if (c == "(") ar++; else if (c == ")") ar--; prevc = c; i++; continue }
+    if (!make && substr(line, i, 3) == "<<<") { i += 3; prevc = "x"; continue }
+    if (!make && substr(line, i, 2) == "<<" &&
         match(substr(line, i), /^<<-?[ \t]*['"\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
       word = substr(line, i, RLENGTH)
       hdtab = (substr(word, 3, 1) == "-")
