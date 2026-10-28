@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Db, migrationsFolder } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
+import { activeRunStatuses } from "../src/db/schema.ts";
 import { pgliteDb } from "./helpers.ts";
 
 // A copy of the migrations folder that stops after the migration with the tag `last`.
@@ -301,6 +302,17 @@ describe("migrations", () => {
       "migration: Watch w4 is not the only open watch of issue WT-2. It is marked done.",
     ]);
     expect(await tables(db)).not.toContain("__migration_log");
+  });
+
+  // The migrations are SQL, so a change of activeRunStatuses needs a new migration of the two indexes.
+  it("give both run indexes the statuses of activeRunStatuses", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsFolder, silent);
+    for (const name of ["runs_active_issue_unique", "runs_active_watch_unique"]) {
+      const [index] = await rows<{ def: string }>(db, sql`SELECT pg_get_indexdef(${name}::regclass) AS def`);
+      const statuses = [...index!.def.matchAll(/'([^']+)'::text/g)].map((m) => m[1]);
+      expect(statuses, name).toEqual(activeRunStatuses);
+    }
   });
 
   it("block a second active run of an issue that has an interrupted run", async () => {

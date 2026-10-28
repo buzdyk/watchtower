@@ -15,21 +15,19 @@ import {
   type Activity,
   type Message,
   type RunStack,
-  type RunStatus,
   type StartKind,
   type Watch,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { fields, type Row, runStacks, runs, wakeups, watches } from "../db/schema.ts";
+import { activeRunStatuses, fields, type Row, runStacks, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { addWakeup } from "./wakeups.ts";
 import { requireNotDone, requireWatch } from "./watches.ts";
 
-// A waiting run is active: the answer to its question resumes it. An interrupted run is active: its
-// runner-restarted wakeup resumes it.
-export const active: RunStatus[] = ["queued", "running", "waiting", "interrupted"];
+// The statuses of an active run. See activeRunStatuses.
+export const active = activeRunStatuses;
 
 const ListQuery = Run.pick({ issue: true, status: true }).partial();
 

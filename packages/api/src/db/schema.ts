@@ -185,6 +185,14 @@ export const watches = pgTable(
   ],
 );
 
+// The statuses of an active run. A waiting run is active: the answer to its question resumes it. An
+// interrupted run is active: its runner-restarted wakeup resumes it. The routes check them, and the two
+// unique indexes of runs back the checks.
+export const activeRunStatuses: RunStatus[] = ["queued", "running", "waiting", "interrupted"];
+
+// The predicate of the indexes. drizzle-kit writes it into the migration as SQL, so the statuses are literals.
+const isActive = (status: AnyPgColumn) => sql`${status} in (${sql.raw(activeRunStatuses.map((s) => `'${s}'`).join(", "))})`;
+
 export const runs = pgTable(
   "runs",
   {
@@ -220,13 +228,9 @@ export const runs = pgTable(
     // GET /runs/stacks looks up the later runs of a worktree for each report.
     index("runs_worktree_idx").on(t.worktree),
     // At most one queued, running, waiting or interrupted run for an issue.
-    uniqueIndex("runs_active_issue_unique")
-      .on(t.issue)
-      .where(sql`${t.status} in ('queued', 'running', 'waiting', 'interrupted')`),
+    uniqueIndex("runs_active_issue_unique").on(t.issue).where(isActive(t.status)),
     // At most one queued, running, waiting or interrupted run in a watch.
-    uniqueIndex("runs_active_watch_unique")
-      .on(t.watchId)
-      .where(sql`${t.status} in ('queued', 'running', 'waiting', 'interrupted')`),
+    uniqueIndex("runs_active_watch_unique").on(t.watchId).where(isActive(t.status)),
   ],
 );
 
