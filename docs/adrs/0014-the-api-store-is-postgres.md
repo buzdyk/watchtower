@@ -27,10 +27,17 @@ container publishes no host port. The api reaches it on the compose network. The
 `postgres` alpine, major 18, pinned to a minor in `compose.yaml`.
 
 The api connects through drizzle and the `pg` driver (node-postgres). It opens a pool of one
-connection, so transactions run one at a time, as on SQLite. The routes that check, then write,
-depend on this. A larger pool or a second api process is separate work: it needs safe concurrent
-transactions first. The api tests use PGlite in the test process and need no container. PGlite
-is also PostgreSQL 18, so the tests and the stack run the same SQL.
+connection. Each write of the api takes one global write lock: `write` in `db/index.ts` runs it in
+a transaction that first takes `pg_advisory_xact_lock(WRITE_LOCK)`. So the writes run one at a time,
+as on SQLite, also from a larger pool or a second api process. The routes that check, then write,
+depend on this. A route gets the store with the reads and `write` only, so a write outside `write`
+does not type-check. A read takes no lock. Partial unique indexes back the main invariants: one
+active run for an issue and in a watch, and one watch that is not done for an issue. A write that
+breaks one of them gets 409. The migrator takes an advisory lock with another key.
+
+The api tests use PGlite in the test process and need no container. PGlite is also PostgreSQL 18,
+so the tests and the stack run the same SQL. PGlite has one connection, so the concurrency tests
+use a real Postgres: they run when `TEST_DATABASE_URL` is set, and CI sets it.
 
 One Postgres baseline migration replaces the SQLite migrations, and the migration history before
 the baseline is not kept. An identity column gives the order of rows and the cursors, in place
@@ -57,12 +64,12 @@ version together. The new major starts an empty cluster in `.data/pg`, so the da
 checkout needs a dump and a restore.
 
 A query inside a transaction uses the transaction, not `db`. On a pool of one, a query on `db`
-inside a transaction waits forever. `LISTEN/NOTIFY` and a second api process become possible.
-Each is separate work.
+inside a transaction waits forever. A second api process can run on the same store. Each api
+process stamps the time with its own clock. `LISTEN/NOTIFY` is separate work.
 
 ## Related
 
 - ADRs: [0004](0004-watch-tower-owns-the-agent-message-store-and-api.md).
 - Issues: WT-160 (epic), WT-404 (the Postgres service), WT-405 (the api on Postgres),
   WT-406 (the copy of the SQLite data), WT-417 (the `psql` queries of the proof skill),
-  WT-418 (the timestamps as `timestamptz`).
+  WT-418 (the timestamps as `timestamptz`), WT-419 (the global write lock).
