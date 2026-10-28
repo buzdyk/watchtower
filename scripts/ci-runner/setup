@@ -1,0 +1,187 @@
+#!/bin/bash
+# scripts/ci-runner/setup: set up the self-hosted CI runner on the Mac mini (WT-523).
+#
+# Usage: scripts/ci-runner/setup [<registration-token>]
+#
+# Run it on macOS (Apple silicon), not in the devcontainer. It needs colima (brew install colima).
+# The steps, in order. Each step does nothing when its result is already there, so a second run
+# changes nothing, and a run after the loss of the VM makes the runner again:
+#   1. The Colima profile $PROFILE: colima start with the resources below and no mounts, when it
+#      does not exist. colima start when it exists and does not run.
+#   2. The LaunchAgent $AGENT_LABEL: at login, it starts the profile with the same flags as step 1.
+#      When the VM is lost, the profile then comes back with these resources and no mounts.
+#   3. The runner in the VM, in $RUNNER_DIR: download of the pinned version with a SHA-256 check,
+#      registration with config.sh, the VM user in the group docker, the systemd service.
+#      A VM with a local registration (the file .runner) does not register again and needs no
+#      token. config.sh --replace replaces a registration with the same name on GitHub.
+#   4. A weekly systemd timer in the VM: docker system prune -af --filter until=168h.
+# Each step prints a line that starts with "ok" (no change) or "do" (a change).
+# No mounts: the VM cannot read or write the files of the Mac.
+#
+# The token: on $TOKEN_PAGE, the command "config.sh ... --token <token>". It is valid for one hour.
+# The variables below and in lib.sh are the defaults. The env can set each of them.
+# Bash 3.2 (the bash of macOS) runs this script.
+set -euo pipefail
+
+# shellcheck source=lib.sh
+. "$(dirname "$0")/lib.sh"
+
+ARCH=${ARCH:-aarch64}
+CPU=${CPU:-4}
+MEMORY=${MEMORY:-8}
+DISK=${DISK:-100}
+RUNNER_LABELS=${RUNNER_LABELS:-self-hosted,linux,arm64}
+RUNNER_NAME=${RUNNER_NAME:-$(hostname -s)}
+RUNNER_VERSION=${RUNNER_VERSION:-2.338.2}
+RUNNER_SHA256=${RUNNER_SHA256:-670adb2f268fe21dcbb58b3db0e0aa9d5b3bddfe2c651481336e561ff86de945}
+
+TOKEN_PAGE="$REPO_URL/settings/actions/runners/new?arch=arm64&os=linux"
+RUNNER_URL="https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/actions-runner-linux-arm64-$RUNNER_VERSION.tar.gz"
+token=${1:-}
+# The flags that make the profile. Step 1 and the LaunchAgent use them.
+make_flags=(--arch "$ARCH" --cpu "$CPU" --memory "$MEMORY" --disk "$DISK" --mount none)
+
+need_colima
+
+# The preflight: without a token, the profile must exist. Find that out before a change.
+state=$(profile_state)
+if [ -z "$token" ] && [ "$state" = absent ]; then
+  die "no token, and no profile $PROFILE. Get a token on $TOKEN_PAGE"
+fi
+
+# 1. The profile.
+case $state in
+running)
+  say ok "the profile $PROFILE runs" ;;
+stopped)
+  say do "start the profile $PROFILE"
+  colima start --profile "$PROFILE" ;;
+*)
+  say do "make and start the profile $PROFILE"
+  colima start --profile "$PROFILE" "${make_flags[@]}" ;;
+esac
+need_vm
+# Without a token, the runner must be registered. Find that out before the LaunchAgent and the runner.
+if [ -z "$token" ] && ! vm_has "$RUNNER_DIR/.runner"; then
+  die "no token, and no runner in the profile $PROFILE. Get a token on $TOKEN_PAGE"
+fi
+
+# 2. The LaunchAgent. launchd gives a short PATH: colima needs limactl from its own dir.
+colima_bin=$(command -v colima)
+agent_path="$(dirname "$colima_bin"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+plist="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
+domain="gui/$(id -u)"
+agent_args=""
+for a in "$colima_bin" start --profile "$PROFILE" "${make_flags[@]}"; do
+  agent_args="$agent_args
+    <string>$a</string>"
+done
+content=$(cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$AGENT_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>$agent_args
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>$agent_path</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>$HOME/Library/Logs/$AGENT_LABEL.log</string>
+  <key>StandardErrorPath</key>
+  <string>$HOME/Library/Logs/$AGENT_LABEL.log</string>
+</dict>
+</plist>
+EOF
+)
+if [ -f "$plist" ] && [ "$(cat "$plist")" = "$content" ] && launchctl print "$domain/$AGENT_LABEL" >/dev/null 2>&1; then
+  say ok "the LaunchAgent $AGENT_LABEL is loaded"
+else
+  say do "write and load the LaunchAgent $plist"
+  mkdir -p "$(dirname "$plist")" "$HOME/Library/Logs"
+  printf '%s\n' "$content" >"$plist"
+  launchctl bootout "$domain/$AGENT_LABEL" >/dev/null 2>&1 || true
+  launchctl bootstrap "$domain" "$plist"
+fi
+
+# 3. The runner. The marker file records that the download, the SHA-256 check, the extract and
+# installdependencies.sh of $RUNNER_VERSION all passed.
+vm_user=$(vm id -un)
+installed="$RUNNER_DIR/.setup-installed-$RUNNER_VERSION"
+if vm_has "$RUNNER_DIR/.runner"; then
+  if [ -n "$token" ]; then
+    say ok "the VM has a local registration of the runner: the token is not used"
+  else
+    say ok "the VM has a local registration of the runner"
+  fi
+else
+  [ -n "$token" ] || die "no token, and no runner in the profile $PROFILE. Get a token on $TOKEN_PAGE"
+  if vm_has "$installed"; then
+    say ok "the runner $RUNNER_VERSION is in $RUNNER_DIR"
+  else
+    say do "download the runner $RUNNER_VERSION to $RUNNER_DIR"
+    vm sudo install -d -o "$vm_user" "$RUNNER_DIR"
+    vm bash -c 'set -e; cd "$1"; curl -fsSL -o runner.tar.gz "$2"
+      echo "$3  runner.tar.gz" | sha256sum -c -; tar xzf runner.tar.gz; rm runner.tar.gz' \
+      _ "$RUNNER_DIR" "$RUNNER_URL" "$RUNNER_SHA256"
+    in_runner sudo ./bin/installdependencies.sh
+    vm touch "$installed"
+  fi
+  # --replace: after the loss of the VM, GitHub keeps the registration with this name.
+  say do "register the runner $RUNNER_NAME"
+  in_runner ./config.sh --unattended --replace --url "$REPO_URL" --token "$token" \
+    --labels "$RUNNER_LABELS" --name "$RUNNER_NAME"
+fi
+# The service reads the groups of the user when it starts: add the group before the start.
+case " $(vm id -nG "$vm_user") " in
+*" docker "*)
+  say ok "the user $vm_user is in the group docker" ;;
+*)
+  say do "add the user $vm_user to the group docker"
+  vm sudo usermod -aG docker "$vm_user" ;;
+esac
+if vm_has "$RUNNER_DIR/.service"; then
+  say ok "the runner service is installed"
+else
+  say do "install the runner service"
+  in_runner sudo ./svc.sh install "$vm_user"
+fi
+service=$(vm cat "$RUNNER_DIR/.service")
+if vm systemctl is-active --quiet "$service"; then
+  say ok "the runner service runs"
+else
+  say do "start the runner service"
+  in_runner sudo ./svc.sh start
+fi
+
+# 4. The cleanup timer.
+changed=0
+write_vm_file /etc/systemd/system/docker-prune.service "[Unit]
+Description=Remove Docker data that is older than one week
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker system prune -af --filter until=168h"
+write_vm_file /etc/systemd/system/docker-prune.timer "[Unit]
+Description=Weekly docker-prune.service
+
+[Timer]
+OnCalendar=weekly
+Persistent=true
+
+[Install]
+WantedBy=timers.target"
+if [ "$changed" = 1 ] || ! vm systemctl is-active --quiet docker-prune.timer; then
+  say do "enable the timer docker-prune.timer"
+  vm sudo systemctl daemon-reload
+  vm sudo systemctl enable --now docker-prune.timer
+else
+  say ok "the timer docker-prune.timer is active"
+fi
