@@ -39,6 +39,9 @@ the asking agent back to work.
   question with its answer form and a link to the chat of its watch. Events shows the events of
   all runs: questions, decisions, run status and PRs. Each event of a run links to the chat of
   its watch.
+- Routing shows in the nav only when it has open sightings or its load fails. On the Routing
+  page it stays in the nav until the user goes to another page. The Routing page and the Routing
+  line on the dashboard stay at all times.
 - The answer form shows the context, the options with the recommendation, and a free-text
   answer. The issue page and Events show a question with a link to the chat of its watch, and
   no answer form.
