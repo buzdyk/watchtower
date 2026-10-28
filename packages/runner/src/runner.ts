@@ -865,7 +865,7 @@ export function createRunner({
     } finally {
       stop();
     }
-    const { outcome, error, asked } = ended;
+    const { outcome, error, asked, prUrl } = ended;
     if (outcome === "interrupted") {
       // The API sets the run interrupted with a runner-restarted wakeup, or failed after too many in a row.
       // When the call fails, the run stays running, and the heartbeat check of the next runner finds it.
@@ -885,22 +885,27 @@ export function createRunner({
         },
       );
       if (ended && outcome === "done" && r.kind === "implementation" && handoffAfterDev === "auto") {
-        await queueHandoff(r);
+        await queueHandoff(r, prUrl);
       }
     }
     return outcome;
   }
 
   // Queues a handoff run on the watch of an implementation run that ended done with a PR (WT-181). A run that
-  // handed back has no PR. The watch gets one handoff run for each PR: a handoff run that started after the
-  // watch got its PR, in any status, is for that PR. A failed queue logs one line, and the dev run stays done.
-  async function queueHandoff(r: Working): Promise<void> {
+  // handed back has no PR. The watch gets one handoff run for each PR: a handoff run that was active at or after
+  // the time that the watch got its PR, in any status, is for that PR. Its updatedAt gives that time: a handoff
+  // run that started before the PR, for example the run that gave the watch its PR, counts. A link of an issue
+  // also moves the updatedAt of each run of the watch: a handoff run of an earlier PR then counts, and the user
+  // starts the handoff run. A failed queue logs one line, and the dev run stays done.
+  // turnPrUrl: the PR that open_pr gave in the turn. The write of the PR to the run can fail after the watch
+  // holds it.
+  async function queueHandoff(r: Working, turnPrUrl: string | undefined): Promise<void> {
     try {
       const watch = await client.watches.get(r.watchId);
-      const prUrl = watch.runs.find((x) => x.id === r.id)?.prUrl;
+      const prUrl = watch.runs.find((x) => x.id === r.id)?.prUrl ?? turnPrUrl;
       if (!prUrl || !watch.prUrl || !watch.prOpenedAt || !samePr(prUrl, watch.prUrl)) return;
       const opened = Date.parse(watch.prOpenedAt);
-      if (watch.runs.some((x) => x.kind === "handoff" && Date.parse(x.createdAt) >= opened)) return;
+      if (watch.runs.some((x) => x.kind === "handoff" && Date.parse(x.updatedAt) >= opened)) return;
       const queued = await client.runs.create({ watchId: r.watchId, kind: "handoff" });
       log(`run ${queued.id}: queued a handoff of ${watch.prUrl} after run ${r.id}`);
     } catch (err) {
@@ -922,7 +927,7 @@ export function createRunner({
       stopBeats = () => {},
       onInit,
     }: TurnOptions = {},
-  ): Promise<{ outcome: Outcome; error: string | null; asked: boolean }> {
+  ): Promise<{ outcome: Outcome; error: string | null; asked: boolean; prUrl?: string }> {
     const scoping = r.kind === "scoping";
     // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
     const chatRun = r.kind === "chat";
@@ -1178,7 +1183,9 @@ export function createRunner({
         return { outcome: "waiting", error: null, asked: false };
       }
     }
-    return { outcome: "done", error: null, asked: false };
+    // The PR that open_pr gave in the turn, for the handoff run after a dev run.
+    const opened = tools.pr();
+    return { outcome: "done", error: null, asked: false, ...(opened && "url" in opened ? { prUrl: opened.url } : {}) };
   }
 
   // Posts the note in the messages of the watch, once for each run: no message of the run is one of

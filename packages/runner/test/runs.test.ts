@@ -1073,8 +1073,44 @@ describe("handoff runs that the runner queues", () => {
     expect(calls[1]!.prompt).toBe("/handoff-pr 9");
     expect(calls[1]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     expect(runUpdates()).toContainEqual(["run9", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }]);
-    // A handoff run queues no handoff run.
-    expect(queued(fake)).toHaveLength(1);
+  });
+
+  it("queue a handoff run when the write of the PR to the run fails after the watch holds it", async () => {
+    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "implementation" })] });
+    // The watch holds the PR. The run has no PR: the write failed.
+    fake.watches.get.mockResolvedValue(
+      watchWithRuns({ prUrl, prOpenedAt: at, runs: [run({ kind: "implementation", status: "done", prUrl: null })] }),
+    );
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as { prUrl?: string }).prUrl) throw new Error("HTTP 500");
+      return run({ id });
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
+  });
+
+  it("queue no handoff run after a merge run that ends done", async () => {
+    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "merge" })], found: issue({ status: "In Review" }) });
+    afterDev(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(queued(fake)).toEqual([]);
+  });
+
+  it("queue no handoff run when the done of the dev run fails", async () => {
+    const { fake, runner } = setup({ queue: [run({ kind: "implementation" })] });
+    afterDev(fake);
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as { status?: string }).status === "done") throw new Error("HTTP 500");
+      return run({ id });
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done" });
+    expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
   it("queue no handoff run with handoffAfterDev manual", async () => {
@@ -1162,8 +1198,39 @@ describe("handoff runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
+  it("queue no handoff run after a hand back on a watch that has a PR", async () => {
+    const { fake, runner, runUpdates } = setup({
+      queue: [run({ kind: "implementation" })],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("hand_back", { gap: "No store chosen." });
+        yield result();
+      },
+    });
+    fake.watches.get.mockResolvedValue(
+      watchWithRuns({ prUrl, prOpenedAt: at, runs: [run({ kind: "implementation", status: "done", prUrl: null })] }),
+    );
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("queue no handoff run when the PR of the run is not the PR of the watch", async () => {
+    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "implementation" })] });
+    // The user gave the watch another PR after the dev run opened its PR.
+    const other = "https://github.com/buzdyk/watchtower/pull/8";
+    fake.watches.get.mockResolvedValue(
+      watchWithRuns({ prUrl: other, prOpenedAt: at, runs: [run({ kind: "implementation", status: "done", prUrl })] }),
+    );
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
   it("queue no second handoff run when a chat turn ends the dev run done again, in each status of the handoff run", async () => {
-    for (const status of ["queued", "running", "waiting", "done", "failed"] as const) {
+    for (const status of ["queued", "running", "waiting", "interrupted", "done", "failed"] as const) {
       const { fake, runner, runUpdates, stored } = setup({
         queue: [],
         script: async function* () {
@@ -1171,7 +1238,7 @@ describe("handoff runs that the runner queues", () => {
           yield result();
         },
       });
-      afterDev(fake, [run({ id: "run2", kind: "handoff", status, createdAt: later })]);
+      afterDev(fake, [run({ id: "run2", kind: "handoff", status, createdAt: later, updatedAt: later })]);
       fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt", prUrl }));
       fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why SQLite?" })]);
       fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -1182,16 +1249,37 @@ describe("handoff runs that the runner queues", () => {
     }
   });
 
-  it("queue a handoff run when the only handoff run of the watch is from before its PR", async () => {
+  it("queue a handoff run when the only handoff run of the watch ended before its PR", async () => {
     const { fake, runner } = setup({ queue: [run({ kind: "implementation" })] });
-    afterDev(fake, [run({ id: "run0", kind: "handoff", status: "done", createdAt: earlier })]);
+    afterDev(fake, [run({ id: "run0", kind: "handoff", status: "done", createdAt: earlier, updatedAt: earlier })]);
     await runner.claim();
     await runner.idle();
     expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
   });
 
+  it("queue no second handoff run when the handoff run that gave the watch its PR started before prOpenedAt", async () => {
+    const { fake, runner } = setup({ queue: [run({ kind: "implementation" })] });
+    // The handoff run started at t0 - 60s, found the PR that the user opened, and gave it to the watch at
+    // t0 - 59s. The dev run then gets the same PR from open_pr.
+    const t0 = Date.parse(at);
+    const iso = (ms: number) => new Date(t0 + ms).toISOString();
+    fake.watches.get.mockResolvedValue(
+      watchWithRuns({
+        prUrl,
+        prOpenedAt: iso(-59_000),
+        runs: [
+          run({ kind: "implementation", status: "done", prUrl }),
+          run({ id: "run0", kind: "handoff", status: "done", createdAt: iso(-60_000), updatedAt: iso(-30_000) }),
+        ],
+      }),
+    );
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
   it("log one line when the API refuses the handoff run, and leave the dev run done", async () => {
-    for (const refusal of ["The watch is done.", "Another run of the watch is active."]) {
+    for (const refusal of ["the watch is done", "the watch already has a queued, running, waiting or interrupted run"]) {
       const lines: string[] = [];
       const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "implementation" })], log: (l) => lines.push(l) });
       afterDev(fake);
