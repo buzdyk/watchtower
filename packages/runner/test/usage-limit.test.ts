@@ -261,15 +261,14 @@ describe("a usage limit", () => {
     });
   });
 
-  it("checks and reports the disks while a wakeup is not due", async () => {
+  it.each(["poll", "claim"] as const)("checks and reports the disks in each %s while a wakeup is not due", async (tick) => {
     const disks = [{ path: "/", free: 50 * 2 ** 30, size: 100 * 2 ** 30, error: null }];
     const disk = { minFree: 5 * 2 ** 30, check: vi.fn(async () => disks) };
     const { fake, runner, store } = setup(hitsLimit, createStore(), disk);
     store.pending.push(limitWakeup());
     for (const at of [T0, T0 + 60_000, T0 + 120_000]) {
       store.clock.now = at;
-      await runner.poll();
-      await runner.claim();
+      await runner[tick]();
     }
     expect(disk.check).toHaveBeenCalled();
     expect(fake.disk.report).toHaveBeenCalledTimes(3);
