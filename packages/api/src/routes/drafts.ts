@@ -126,13 +126,16 @@ async function endPublish(store: Store, root: string, wakeupId: string) {
   if (!acked) throw conflict("the publish of the wakeup already ended");
 }
 
-function findDraft(store: Reader, root: string): Promise<DraftRow | undefined> {
-  return first(store.select().from(drafts).where(eq(drafts.root, root)).limit(1));
+// With lock, the select locks the row of the draft until the end of the transaction (FOR UPDATE). Another
+// transaction that writes the row waits for the lock.
+function findDraft(store: Reader, root: string, { lock = false } = {}): Promise<DraftRow | undefined> {
+  const query = store.select().from(drafts).where(eq(drafts.root, root)).limit(1);
+  return first(lock ? query.for("update") : query);
 }
 
 // Throws 404 when the root has no draft, and 409 when another run holds the draft.
-async function requireOwnDraft(store: Reader, root: string, runId: string): Promise<DraftRow> {
-  const draft = await findDraft(store, root);
+async function requireOwnDraft(store: Reader, root: string, runId: string, { lock = false } = {}): Promise<DraftRow> {
+  const draft = await findDraft(store, root, { lock });
   if (!draft) throw notFound("draft");
   if (draft.runId !== runId) throw conflict("the draft belongs to another run");
   return draft;
@@ -351,16 +354,29 @@ export function draftRoutes(db: Api) {
     .post("/:root/docs/:ref/publish", async (c) => {
       const root = rootParam(c.req.param("root"));
       const ref = c.req.param("ref");
-      const { runId, step, linearKey, linearUpdatedAt } = await readBody(c, MarkDraftDoc);
+      const { runId, step, linearKey, linearUpdatedAt, textHash } = await readBody(c, MarkDraftDoc);
       const draft = await db.write(async (tx) => {
-        await requireOwnDraft(tx, root, runId);
+        // The mark writes all the members back, so the members of an open of the draft at the same time must
+        // not get lost. With the lock, an open that comes after the select waits and writes its members last.
+        // An open that writes first makes the select wait, and the mark then reads the members of the open.
+        // The write lock already runs the writes one at a time (ADR 0014). The row lock keeps the mark safe
+        // also for a write that does not take the write lock.
+        const row = await requireOwnDraft(tx, root, runId, { lock: true });
         const value = step === "create" ? linearKey! : now();
         const [doc] = await tx
           .update(draftDocs)
           .set({ [STEP_COLUMN[step]]: value, ...(linearUpdatedAt ? { linearUpdatedAt } : {}) })
           .where(and(eq(draftDocs.root, root), eq(draftDocs.ref, ref)))
-          .returning({ ref: draftDocs.ref });
+          .returning({ ref: draftDocs.ref, linearKey: draftDocs.linearKey });
         if (!doc) throw notFound("draft doc");
+        // The text of the write is the text in Linear now: the drift check of the next publish compares
+        // against it, also after a save of the doc sets writtenAt to null. The member of a "new-" doc is the
+        // issue that the publish made for it. A draft that has no member for the issue keeps its members.
+        const key = NewRef.safeParse(doc.ref).success ? doc.linearKey : doc.ref;
+        if (textHash && row.members.some((m) => m.key === key)) {
+          const members = row.members.map((m) => (m.key === key ? { ...m, textHash } : m));
+          await tx.update(drafts).set({ members }).where(eq(drafts.root, root));
+        }
         return toDraft(tx, (await findDraft(tx, root))!);
       });
       return c.json(draft satisfies ScopingDraft);

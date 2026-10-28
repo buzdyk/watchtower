@@ -35,7 +35,12 @@ export type LinearIssue = {
   branch: string;
   // The updatedAt of the issue in Linear.
   updatedAt: string;
+  // archivedAt or trashed is set in Linear.
+  archived: boolean;
 };
+
+// An issue after a write: the text that Linear stored, which the drift check of the next publish reads.
+export type WrittenIssue = { updatedAt: string; title: string; description: string };
 
 // One page of the issues of the teams, in no fixed order.
 export type IssuePage = { issues: UpsertIssue[]; next: string | null };
@@ -103,14 +108,10 @@ export type LinearPort = {
   // after the move.
   setStatus: (key: string, stateName: string) => Promise<string>;
   comment: (key: string, body: string) => Promise<void>;
-  // True when the history of the issue has an edit after the time: of the title or the description, the
-  // two fields that a publish writes over, or an archive or a delete. A comment moves the updatedAt of an
-  // issue but is no edit. Other changes are no edit either: a publish does not write over them. An example
-  // is the entry that Linear makes when a blocker of the issue is done.
-  editedSince: (key: string, since: string) => Promise<boolean>;
   // Replaces the description of the issue with this Markdown, and the title when it is given. Returns the
-  // updatedAt of the issue after the change.
-  setDescription: (key: string, markdown: string, title?: string) => Promise<string>;
+  // issue after the change: its updatedAt, and the title and the description that Linear stored. Linear can
+  // store a description that is not the same as the Markdown it got.
+  setDescription: (key: string, markdown: string, title?: string) => Promise<WrittenIssue>;
   // Creates the issue in the workflow state of the team with this name. Returns the key of the issue.
   // When Linear has an issue with the id, returns its key and creates no issue.
   // Throws LinearLastingError when a retry does not fix the error, and LinearDeletedIdError when that issue
@@ -231,17 +232,20 @@ const FIND_QUERY = `
 type FindData = { issues: CreateLookupData["issues"] };
 
 // One request. The SDK createIssue gets the created issue with a second, lazy request.
-// The updatedAt in the answer is the baseline of the drift check of a publish.
+// The updatedAt in the answer goes on the doc of the write. The title and the description in the answer are
+// the text that Linear stored: the hash of a write is of this text.
 const ISSUE_UPDATE_MUTATION = `
   mutation WatchtowerIssueUpdate($id: String!, $input: IssueUpdateInput!) {
     issueUpdate(id: $id, input: $input) {
       success
-      issue { updatedAt }
+      issue { updatedAt title description }
     }
   }
 `;
 
-type IssueUpdateData = { issueUpdate: { success: boolean; issue: { updatedAt: string } | null } };
+type IssueUpdateData = {
+  issueUpdate: { success: boolean; issue: { updatedAt: string; title: string; description: string | null } | null };
+};
 
 const ISSUE_CREATE_MUTATION = `
   mutation WatchtowerIssueCreate($input: IssueCreateInput!) {
@@ -255,12 +259,13 @@ const ISSUE_CREATE_MUTATION = `
 type IssueCreateData = { issueCreate: { success: boolean; issue: { identifier: string } | null } };
 
 // The sub-issues of an issue in one request. The lazy state and team of the SDK models would make
-// two requests for each child.
+// two requests for each child. Linear leaves archived and trashed sub-issues out, so the drift check counts
+// them as children that left the epic.
 const CHILDREN_QUERY = `
   query WatchtowerChildren($key: String!) {
     issue(id: $key) {
       children(first: 250) {
-        nodes { identifier title description updatedAt branchName state { name } team { key } }
+        nodes { identifier title description updatedAt archivedAt trashed branchName state { name } team { key } }
         pageInfo { hasNextPage }
       }
     }
@@ -275,6 +280,10 @@ type ChildrenData = {
         title: string;
         description: string | null;
         updatedAt: string;
+        archivedAt: string | null;
+        // Linear archives a deleted issue and sets trashed. The check reads trashed too, so it does not
+        // depend on archivedAt.
+        trashed: boolean | null;
         branchName: string;
         state: { name: string } | null;
         team: { key: string } | null;
@@ -315,38 +324,6 @@ const ISSUE_ID_QUERY = `
 `;
 
 type IssueIdData = { issue: { id: string } | null };
-
-// The history of an issue. One page for each request.
-const HISTORY_QUERY = `
-  query WatchtowerHistory($key: String!, $after: String) {
-    issue(id: $key) {
-      history(first: 100, after: $after) {
-        nodes {
-          createdAt updatedDescription fromTitle toTitle archived trashed
-        }
-        pageInfo { hasNextPage endCursor }
-      }
-    }
-  }
-`;
-
-type HistoryEntry = {
-  createdAt: string;
-  updatedDescription: boolean | null;
-  fromTitle: string | null;
-  toTitle: string | null;
-  archived: boolean | null;
-  trashed: boolean | null;
-};
-
-type HistoryData = {
-  issue: {
-    history: { nodes: HistoryEntry[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
-  } | null;
-};
-
-const isEdit = (e: HistoryEntry) =>
-  Boolean(e.updatedDescription || e.fromTitle !== e.toTitle || e.archived || e.trashed);
 
 // The issues that block the issue: the "blocks" relations of other issues to it. One page for each request.
 const BLOCKERS_QUERY = `
@@ -480,12 +457,16 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
     }
   }
 
-  // Changes the issue, and returns its updatedAt after the change. what: the words for the error.
-  async function updateIssue(id: string, input: Record<string, unknown>, what: string): Promise<string> {
+  // Changes the issue, and returns the issue after the change. what: the words for the error.
+  async function updateIssue(id: string, input: Record<string, unknown>, what: string): Promise<WrittenIssue> {
     const res = await request<IssueUpdateData>(ISSUE_UPDATE_MUTATION, { id, input }, what);
     const updated = res?.issueUpdate.success ? res.issueUpdate.issue : null;
     if (!updated) throw new Error(`Linear did not ${what}.`);
-    return new Date(updated.updatedAt).toISOString();
+    return {
+      updatedAt: new Date(updated.updatedAt).toISOString(),
+      title: updated.title,
+      description: updated.description ?? "",
+    };
   }
 
   return {
@@ -509,22 +490,6 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       return { blockings, next: pageInfo.hasNextPage ? pageInfo.endCursor : null };
     },
 
-    async editedSince(key, since) {
-      let after: string | null = null;
-      do {
-        const data: HistoryData | undefined = await request<HistoryData>(
-          HISTORY_QUERY,
-          { key, after },
-          `read the history of ${key}`,
-        );
-        if (!data?.issue) throw new Error(`Linear sent no issue ${key}.`);
-        const { nodes, pageInfo }: NonNullable<HistoryData["issue"]>["history"] = data.issue.history;
-        if (nodes.some((e) => Date.parse(e.createdAt) > Date.parse(since) && isEdit(e))) return true;
-        after = pageInfo.hasNextPage ? pageInfo.endCursor : null;
-      } while (after);
-      return false;
-    },
-
     async getIssue(key) {
       const found = await issue(key);
       const [state, team] = await Promise.all([found.state, found.team]);
@@ -536,6 +501,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
         team: team?.key ?? "",
         branch: found.branchName,
         updatedAt: found.updatedAt.toISOString(),
+        archived: Boolean(found.archivedAt || found.trashed),
       };
     },
 
@@ -551,6 +517,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
         team: n.team?.key ?? "",
         branch: n.branchName,
         updatedAt: new Date(n.updatedAt).toISOString(),
+        archived: Boolean(n.archivedAt || n.trashed),
       }));
     },
 
@@ -561,7 +528,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       const states = await team.states({ filter: { name: { eq: stateName } } });
       const state = states.nodes[0];
       if (!state) throw new Error(`Linear team ${team.key} has no status "${stateName}".`);
-      return updateIssue(found.id, { stateId: state.id }, `move ${key} to ${stateName}`);
+      return (await updateIssue(found.id, { stateId: state.id }, `move ${key} to ${stateName}`)).updatedAt;
     },
 
     async comment(key, body) {

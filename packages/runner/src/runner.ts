@@ -30,12 +30,13 @@ import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import type { ChangeStream } from "./events.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort } from "./github.ts";
+import { createBranchFiles } from "./branch-files.ts";
 import { createHints } from "./hints.ts";
 import type { JevPort } from "./jev.ts";
 import { HAND_BACK } from "./issue-tools.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
-import { changedIssues, changedSection, PublishError, publishDraft, readEpic } from "./publish.ts";
+import { changedIssues, changedSection, epicMember, PublishError, publishDraft, readEpic } from "./publish.ts";
 import {
   chatPrompt,
   chatReplyPrompt,
@@ -83,7 +84,8 @@ export type RunnerDeps = {
   // The least time between two syncs of the Linear issues. A tick of the serve loop starts a sync
   // when this time has passed since the last one started.
   syncMs?: number;
-  // Gives each open sighting a hint: dev or scoping. Without it (no JEV_API_TOKEN), sightings get no hint.
+  // Gives each open sighting a hint (dev or scoping), and each unfiled extraction a probability for each action.
+  // Without it (no JEV_API_TOKEN), sightings and extractions get no hint.
   jev?: JevPort;
   // The least time between two rounds of hints.
   hintMs?: number;
@@ -145,6 +147,8 @@ export type StartInput = {
   // A scoping run on an issue opens the draft of the epic with these members: the issue first,
   // then its children.
   epic?: EpicMember[];
+  // Runs at the init message of the SDK in the first turn of the run.
+  onInit?: () => Promise<void>;
 };
 
 // A run as the runner works on it. A handoff or merge run that the runner just started has the PR that the
@@ -309,7 +313,9 @@ export function createRunner({
   const syncStop = new AbortController();
   let syncing: Promise<void> | undefined;
   let lastSyncAt = -Infinity;
-  const hints = jev ? createHints({ client, jev, log }) : undefined;
+  const hints = jev
+    ? createHints({ client, jev, branchFiles: createBranchFiles({ base: `origin/${prBase}`, log }), log })
+    : undefined;
   const hintStop = new AbortController();
   let hinting: Promise<void> | undefined;
   let lastHintAt = -Infinity;
@@ -367,7 +373,7 @@ export function createRunner({
   // turn stops them at its end. Without it, the turn starts its own beats.
   async function startRun(
     claimed: Run,
-    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, epic }: StartInput,
+    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, epic, onInit }: StartInput,
     stopBeats?: () => void,
   ): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
@@ -376,7 +382,7 @@ export function createRunner({
       await client.runs.heartbeat(claimed.id);
       const r: Working = { ...claimed, kind, worktree, branch, ...set, ...(prUrl ? { checkedPr: prUrl } : {}) };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
-      return run(r, prompt, cwd, { stopBeats });
+      return run(r, prompt, cwd, { stopBeats, onInit });
     });
   }
 
@@ -386,7 +392,15 @@ export function createRunner({
       if (r.kind === "chat") {
         // A chat works in the primary checkout, on main, with or without an issue (ADR 0011).
         await updateCheckout(true);
-        await startRun(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: worktrees.root, branch: null, worktree: null }, stopBeats);
+        // A chat on a watch that has its issue: the system prompt gives the key, and the note marks the
+        // WT-244 line as given for the run. The note posts at the init, as in resume(), so a first turn that
+        // fails before the init gives the line on the next turn. The message stays first in the prompt.
+        const onInit = r.issue ? noteAtInit(r.id, issueLinkNote(r.issue)) : undefined;
+        await startRun(
+          r,
+          { kind: "chat", prompt: chatPrompt(r.prompt), cwd: worktrees.root, branch: null, worktree: null, onInit },
+          stopBeats,
+        );
         return;
       }
       if (!r.issue) {
@@ -433,7 +447,7 @@ export function createRunner({
         // The epic: the issue and its children, one level. A child is an epic without children.
         const children = await linear.children(issue.key);
         const prompt = withUserMessage(issuePrompt(kind, issue, { children }), r.prompt);
-        const epic = [issue, ...children].map((i) => ({ key: i.key, updatedAt: i.updatedAt }));
+        const epic = [issue, ...children].map(epicMember);
         await updateCheckout(true);
         await startRun(r, { kind, prompt, cwd: worktrees.root, branch: null, worktree: null, epic }, stopBeats);
         return;
@@ -740,15 +754,7 @@ export function createRunner({
         const note = issueLinkNote(r.issue);
         const given = await hasNote(r.id, r.watchId, [note]);
         if (!given) prompt = withIssueLine(r.issue, prompt);
-        // An SDK stream can send more than one init message. The note posts at the first.
-        if (given === false) {
-          let posted = false;
-          onInit = async () => {
-            if (posted) return;
-            posted = true;
-            await postNote(r.id, note);
-          };
-        }
+        if (given === false) onInit = noteAtInit(r.id, note);
       }
       const chat = wakeup.reason === "chat-reply";
       return await run(r, prompt, cwd, {
@@ -792,9 +798,9 @@ export function createRunner({
       const stored = draft?.publishFailure?.changed ?? [];
       if (!draft || draft.runId !== runId || stored.length === 0) return { prompt };
       const epic = await readEpic(linear, root);
-      // The open below takes the new updatedAt of every member, so the agent gets every change since the read.
-      const changed = [...new Set([...stored, ...(await changedIssues(linear, draft, epic))])];
-      const members = epic.map((i) => ({ key: i.key, updatedAt: i.updatedAt }));
+      // The open below takes the new text of every member, so the agent gets every change since the read.
+      const changed = [...new Set([...stored, ...changedIssues(draft, epic)])];
+      const members = epic.map(epicMember);
       const keys = new Set(epic.map((i) => i.key));
       const left = changed.filter((key) => !keys.has(key));
       await client.drafts.open(root, { runId, members });
@@ -965,7 +971,7 @@ export function createRunner({
             systemPrompt: {
               type: "preset",
               preset: "claude_code",
-              append: systemAppend(true, r.issue !== null, undefined, true),
+              append: systemAppend(true, r.issue !== null, undefined, true, r.issue),
             },
             // The activity hooks and the stop after ask_question. No push gate. The hooks of the settings
             // run too.
@@ -1163,6 +1169,16 @@ export function createRunner({
     }
   }
 
+  // Posts the note at the first init of the turn. An SDK stream can send more than one init message.
+  function noteAtInit(runId: string, text: string): () => Promise<void> {
+    let posted = false;
+    return async () => {
+      if (posted) return;
+      posted = true;
+      await postNote(runId, text);
+    };
+  }
+
   // Posts the note in the messages of the watch. A failed post logs, and the turn goes on.
   async function postNote(runId: string, text: string): Promise<void> {
     await client.runs.addMessage(runId, { text }).catch((err) => log(`note ${runId}: ${err}`));
@@ -1344,7 +1360,8 @@ export function createRunner({
       .finally(() => (syncing = undefined));
   }
 
-  // Asks Jev about the open sightings in the background, as the sync does. At most one round at a time.
+  // Asks Jev about the open sightings and the unfiled extractions in the background, as the sync does. At most
+  // one round at a time.
   function hintSightings(): void {
     if (!hints || hinting || hintStop.signal.aborted || Date.now() - lastHintAt < hintMs) return;
     lastHintAt = Date.now();

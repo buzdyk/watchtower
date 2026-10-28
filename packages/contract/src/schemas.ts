@@ -803,6 +803,79 @@ export const DoneQuery = z.object({ limit: z.coerce.number().int().min(1).max(DO
 // When the fix does not come, the user sets a fixing extraction back to unfiled.
 export const ExtractionStatus = z.enum(["unfiled", "filed", "dropped", "fixing", "fixed"]);
 
+// --- Extraction hints --------------------------------------------------------
+
+// Jev reads an unfiled extraction and gives a probability for each action of the user: File, Drop, Fix here,
+// Scope and Dev. The hint is advice for the user. Nothing acts on it. Each hint stays, so the hints and the
+// actions of the user are the data to calibrate the question.
+export const ExtractionAction = z.enum(["file", "drop", "fix", "scope", "dev"]);
+
+// The question of the current hints: the decision and the variant of packages/runner/src/jev-extraction.json.
+// A new variant makes each unfiled extraction pending again. The old hints stay.
+export const EXTRACTION_QUESTION = "extraction@v1";
+
+export const ExtractionHint = z.object({
+  extractionId: Id,
+  // The question that Jev answered, for example "extraction@v1".
+  question: z.string(),
+  // The Jev version, for example "jev-latest@1.14.0".
+  model: z.string(),
+  probabilities: z.record(ExtractionAction, z.number().min(0).max(1)),
+  // The most probable action when its probability is DEV_CUTOFF or more, else null. The API sets it.
+  answer: ExtractionAction.nullable(),
+  createdAt: Timestamp,
+});
+
+// The API sets the answer from the probabilities.
+export const CreateExtractionHint = z.object({
+  question: z.string().min(1),
+  model: z.string().min(1),
+  probabilities: z.record(ExtractionAction, z.number().min(0).max(1)),
+});
+
+// The answer is an action only when Jev gives it a probability of DEV_CUTOFF or more (WT-22).
+export function extractionHintAnswer(probabilities: Record<ExtractionAction, number>): ExtractionAction | null {
+  const [action, p] = Object.entries(probabilities).reduce((a, b) => (b[1] > a[1] ? b : a));
+  return p >= DEV_CUTOFF ? (action as ExtractionAction) : null;
+}
+
+// The dialog before an extraction: the last DIALOG_MESSAGES messages, to DIALOG_CHARS characters.
+export const DIALOG_MESSAGES = 20;
+export const DIALOG_CHARS = 8_000;
+
+export const DialogMessage = z.object({ author: MessageAuthor, text: z.string() });
+
+// The dialog that Jev reads, from the messages of the user and the main agent before the extraction, oldest
+// first. The newest messages stay. The oldest message that stays can lose the start of its text, so the runner
+// cuts the dialog only after the secret filter (WT-441).
+export function extractionDialog(messages: DialogMessage[]): DialogMessage[] {
+  const out: DialogMessage[] = [];
+  let left = DIALOG_CHARS;
+  for (const message of messages.slice(-DIALOG_MESSAGES).reverse()) {
+    if (left <= 0) break;
+    out.push(message.text.length <= left ? message : { ...message, text: message.text.slice(-left) });
+    left -= message.text.length;
+  }
+  return out.reverse();
+}
+
+// An unfiled extraction that is not filing, on a watch that is not done, with no hint for the question, with
+// the text that Jev reads.
+export const PendingExtractionHint = z.object({
+  extractionId: Id,
+  // The issue of the watch. Null in a watch without an issue. An extraction on a watch that names an issue
+  // with no row in the store is not pending.
+  issue: z.object({ key: IssueKey, title: z.string(), description: z.string() }).nullable(),
+  title: z.string(),
+  body: z.string(),
+  team: Team,
+  // The last DIALOG_MESSAGES messages of the watch before the extraction, whole. The runner filters the secrets
+  // out of each message, then cuts the dialog with extractionDialog.
+  dialog: z.array(DialogMessage),
+  // The worktree of the latest run of the watch. The runner reads the branch files from it.
+  worktree: z.string().nullable(),
+});
+
 export const Extraction = z.object({
   id: Id,
   watchId: Id,
@@ -825,6 +898,8 @@ export const Extraction = z.object({
   sha: Sha.nullable(),
   // The watch that the link started on the new issue, after Scope or Dev. Null for a plain File.
   startedWatchId: Id.nullable(),
+  // The hint for EXTRACTION_QUESTION. Null until Jev answers.
+  hint: ExtractionHint.nullable(),
 });
 
 // The API finds the watch from the run.
@@ -954,8 +1029,13 @@ export const DraftRef = z.union([IssueKey, NewRef]);
 
 export const DraftAction = z.enum(["update", "create", "cancel"]);
 
-// The Linear updatedAt of the issue when the runner read it.
-export const EpicMember = z.object({ key: IssueKey, updatedAt: Timestamp });
+// The issue when the runner read it: its Linear updatedAt, and textHash, the sha256 hex of
+// `${title}\n${description}`. Null on a member of a draft from before WT-465.
+export const EpicMember = z.object({
+  key: IssueKey,
+  updatedAt: Timestamp,
+  textHash: z.string().nullable().default(null),
+});
 
 export const DraftDoc = z.object({
   ref: DraftRef,
@@ -981,7 +1061,7 @@ export const DraftDoc = z.object({
   // The markdown before the first save of the current turn. Null for a new doc.
   previous: z.string().nullable(),
   // From the epic member, or the updatedAt after a write of the publish when that is later. Null for
-  // "create". The publish checks it for drift.
+  // "create". The drift check of the publish uses it for a member with no textHash.
   linearUpdatedAt: Timestamp.nullable(),
 });
 
@@ -1007,7 +1087,7 @@ export const ScopingDraft = z.object({
   root: IssueKey,
   // The run that may change the draft.
   runId: Id,
-  // The root first, then its children. The Linear updatedAt is the baseline of the drift check.
+  // The root first, then its children. The textHash is the baseline of the drift check.
   members: z.array(EpicMember),
   // In the order of their first save.
   docs: z.array(DraftDoc),
@@ -1068,11 +1148,24 @@ export const DraftRun = z.object({ runId: Id });
 // The runner stores the result of a step on the doc. "create" stores the key of the new issue.
 // linearUpdatedAt: the updatedAt of the issue after the write of the step. It becomes the linearUpdatedAt
 // of the doc, so a doc that is saved again does not read the write of the publish as a change in Linear.
+// textHash: on "write", the sha256 hex of `${title}\n${description}` that Linear stored after the write. It
+// becomes the textHash of the member of the issue, so the drift check compares against the text that the
+// publish wrote, also after a save of the doc sets writtenAt to null.
 export const MarkDraftDoc = z
-  .object({ runId: Id, step: DocPublishStep, linearKey: IssueKey.optional(), linearUpdatedAt: Timestamp.optional() })
+  .object({
+    runId: Id,
+    step: DocPublishStep,
+    linearKey: IssueKey.optional(),
+    linearUpdatedAt: Timestamp.optional(),
+    textHash: z.string().regex(/^[0-9a-f]{64}$/, "a sha256 hex").optional(),
+  })
   .refine((m) => (m.step === "create") === (m.linearKey !== undefined), {
     message: 'give linearKey with the step "create" only',
     path: ["linearKey"],
+  })
+  .refine((m) => m.textHash === undefined || m.step === "write", {
+    message: 'give textHash with the step "write" only',
+    path: ["textHash"],
   });
 
 // The runner ends the publish of the wakeup: it stores the failure, or sets completedAt.
@@ -1173,6 +1266,11 @@ export type FileThen = z.infer<typeof FileThen>;
 export type LinkExtraction = z.input<typeof LinkExtraction>;
 export type FailExtraction = z.input<typeof FailExtraction>;
 export type FixedExtraction = z.input<typeof FixedExtraction>;
+export type ExtractionAction = z.infer<typeof ExtractionAction>;
+export type ExtractionHint = z.infer<typeof ExtractionHint>;
+export type CreateExtractionHint = z.input<typeof CreateExtractionHint>;
+export type DialogMessage = z.infer<typeof DialogMessage>;
+export type PendingExtractionHint = z.infer<typeof PendingExtractionHint>;
 export type SuggestIssues = z.input<typeof SuggestIssues>;
 export type Suggestion = z.infer<typeof Suggestion>;
 export type SuggestionItem = Suggestion["items"][number];

@@ -5,16 +5,20 @@ import { useClient, type WebClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
 
-// What the cards need besides the list: the synced issues, and the watch that is not done of each issue.
-export type PickFacts = { issues: Map<string, Issue>; openWatches: Map<string, Watch> };
+// What the cards need besides the list: the synced issues, and the watch that is not done of each issue. loadId:
+// each load gives a new id. A copy of the facts, for example after a start on a card, keeps the id.
+export type PickFacts = { issues: Map<string, Issue>; openWatches: Map<string, Watch>; loadId: number };
+
+let lastLoadId = 0;
 
 // Throws when the issues or the watches do not load.
 export async function loadPickFacts(client: WebClient): Promise<PickFacts> {
+  const loadId = ++lastLoadId;
   const [issues, watches] = await Promise.all([client.issues.list(), client.watches.list()]);
   const openWatches = new Map<string, Watch>();
   // Newest first, so the first watch of an issue is its newest.
   for (const w of watches) if (w.issue && !w.doneAt && !openWatches.has(w.issue)) openWatches.set(w.issue, w);
-  return { issues: new Map(issues.map((i) => [i.key, i])), openWatches };
+  return { issues: new Map(issues.map((i) => [i.key, i])), openWatches, loadId };
 }
 
 // The Linear status of an issue that waits for work, and the kind of the watch that starts it.
@@ -70,7 +74,7 @@ type CardProps = {
   // Null when the store has no row for the key.
   issue: Issue | null;
   openWatch: Watch | null;
-  // Each load of the facts gives a new object.
+  // The facts of the last load.
   facts: PickFacts | null;
   // The watch of the chat. A card of its own issue tells so and gets no link to the page that shows it.
   chatWatchId: string;
@@ -113,9 +117,11 @@ function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onS
   }, [watch]);
   // A load without a watch of the issue means that the watch of the 409 is done, so a much later watch does not get
   // the focus. A layout effect too, so the clear does not drop a wait of a 409 that lands after the commit of the load.
+  // The effect runs on a new load id, not on a copy of the facts.
+  const loadId = facts?.loadId;
   useLayoutEffect(() => {
     if (!watchNow.current) setFocusLinkAfter409(false);
-  }, [facts]);
+  }, [loadId]);
   // The removed buttons leave the focus on the page. A watch of the chat has no link, so the focus does not move.
   useEffect(() => {
     if (!focusLinkAfter409 || !watch) return;

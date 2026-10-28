@@ -71,6 +71,13 @@
       "when": 1793174388970,
       "tag": "20261028075948_pr_merged",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1793175574725,
+      "tag": "20261028081934_extraction_hints",
+      "breakpoints": true
     }
   ]
 }

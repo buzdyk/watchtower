@@ -98,7 +98,7 @@ describe("jevFromEnv", () => {
   });
 
   it("gives a Jev port with JEV_API_TOKEN", () => {
-    expect(jevFromEnv({ JEV_API_TOKEN: "secret" })).toEqual({ routing: expect.any(Function) });
+    expect(jevFromEnv({ JEV_API_TOKEN: "secret" })).toEqual({ routing: expect.any(Function), extraction: expect.any(Function) });
   });
 });
 
@@ -115,14 +115,14 @@ describe("jev-routing.json", () => {
 });
 
 describe("hints", () => {
-  const jevWith = (routingFn: JevPort["routing"]) => ({ routing: vi.fn(routingFn) });
+  const jevWith = (routingFn: JevPort["routing"]) => ({ routing: vi.fn(routingFn), extraction: vi.fn() });
 
   it("asks Jev about each pending sighting and stores the hint for the updatedAt of its issue", async () => {
     const { fake, client } = fakeClient();
     fake.sightings.pendingHints.mockResolvedValue([pending(), pending({ sightingId: "si2", issue: "WT-31", title: "Wander", description: "" })]);
     const jev = jevWith(async ({ title }) => ({ model: "jev-latest@1.14.0", pDev: title === "Wander" ? 0.12 : 0.94 }));
 
-    await createHints({ client, jev }).hint();
+    await createHints({ client, jev, branchFiles: async () => [] }).hint();
 
     expect(jev.routing.mock.calls.map(([input]) => [input.title, input.description])).toEqual([
       ["Show the hint", "Jev reads the sighting."],
@@ -140,7 +140,7 @@ describe("hints", () => {
     const jev = jevWith(async () => ({ model: "jev-latest@1.14.0", pDev: 0.5 }));
     jev.routing.mockRejectedValueOnce(new Error("Jev: HTTP 503"));
     const logs: string[] = [];
-    const hints = createHints({ client, jev, log: (m) => logs.push(m) });
+    const hints = createHints({ client, jev, branchFiles: async () => [], log: (m) => logs.push(m) });
 
     await hints.hint();
     expect(fake.sightings.addHint.mock.calls.map(([id]) => id)).toEqual(["si2"]);
@@ -156,13 +156,13 @@ describe("hints", () => {
     fake.sightings.pendingHints.mockResolvedValue([pending(), pending({ sightingId: "si2", issue: "WT-31" })]);
     const fetch = fakeFetch(() => json({ error: "bad token" }, 401));
     const logs: string[] = [];
-    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), log: (m) => logs.push(m) });
+    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), branchFiles: async () => [], log: (m) => logs.push(m) });
 
     await hints.hint();
     await hints.hint();
     // One call for each round, not one for each sighting.
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(logs).toEqual(["hints: JevError: Jev: HTTP 401. The sightings get no hint until Jev takes JEV_API_TOKEN."]);
+    expect(logs).toEqual(["hints: JevError: Jev: HTTP 401. The sightings and the extractions get no hint until Jev takes JEV_API_TOKEN."]);
     expect(fake.sightings.addHint).not.toHaveBeenCalled();
   });
 
@@ -172,7 +172,7 @@ describe("hints", () => {
     const fetch = fakeFetch(() => json(jevResponse(0.94)));
     fetch.mockResolvedValueOnce(json({ error: "slow down" }, 429));
     const logs: string[] = [];
-    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), log: (m) => logs.push(m) });
+    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), branchFiles: async () => [], log: (m) => logs.push(m) });
 
     await hints.hint();
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -188,7 +188,7 @@ describe("hints", () => {
     const fetch = fakeFetch(() => json(jevResponse(0.94)));
     fetch.mockResolvedValueOnce(json({ error: "slow down" }, 429)).mockResolvedValueOnce(json({ error: "slow down" }, 429));
     const logs: string[] = [];
-    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), log: (m) => logs.push(m) });
+    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), branchFiles: async () => [], log: (m) => logs.push(m) });
 
     await hints.hint();
     await hints.hint();
@@ -210,7 +210,7 @@ describe("hints", () => {
     );
     const titles = () => fetch.mock.calls.map(([, init]) => (String(init?.body).includes("Refused") ? "Refused" : "other"));
     const logs: string[] = [];
-    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), log: (m) => logs.push(m) });
+    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), branchFiles: async () => [], log: (m) => logs.push(m) });
 
     for (let i = 0; i < 3; i++) {
       await hints.hint();
@@ -235,7 +235,7 @@ describe("hints", () => {
     // The headers arrive, then the connection breaks, as when the timeout fires during the body.
     fetch.mockResolvedValueOnce(new Response(new ReadableStream({ start: (c) => c.error(new Error("connection reset")) }), { status: 200 }));
     const logs: string[] = [];
-    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), log: (m) => logs.push(m) });
+    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), branchFiles: async () => [], log: (m) => logs.push(m) });
 
     await hints.hint();
     expect(logs).toEqual(["hint WT-30: Error: connection reset"]);
@@ -248,7 +248,7 @@ describe("hints", () => {
     const { fake, client } = fakeClient();
     fake.sightings.pendingHints.mockResolvedValue([pending()]);
     const fetch = fakeFetch(() => json(jevResponse(1.2)));
-    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), log: () => {} });
+    const hints = createHints({ client, jev: createJev("t", { env: {}, fetch }), branchFiles: async () => [], log: () => {} });
 
     await hints.hint();
     await hints.hint();
@@ -285,7 +285,7 @@ describe("serve", () => {
   }
 
   it("gives the pending sightings a hint on a tick", async () => {
-    const jev = { routing: vi.fn(async () => ({ model: "jev-latest@1.14.0", pDev: 0.94 })) };
+    const jev = { routing: vi.fn(async () => ({ model: "jev-latest@1.14.0", pDev: 0.94 })), extraction: vi.fn() };
     const { fake, runner } = setup(jev);
     fake.sightings.pendingHints.mockResolvedValue([pending()]);
     await serveUntil(runner, () => fake.sightings.addHint.mock.calls.length > 0);
@@ -311,6 +311,7 @@ describe("serve", () => {
         await hang.promise;
         return { model: "jev-latest@1.14.0", pDev: 0.94 };
       }),
+      extraction: vi.fn(),
     };
     const { fake, runner, logs } = setup(jev);
     fake.sightings.pendingHints.mockResolvedValue([pending()]);
@@ -330,7 +331,7 @@ describe("serve", () => {
   });
 
   it("tries a failed sighting again on a later tick", async () => {
-    const jev = { routing: vi.fn(async () => ({ model: "jev-latest@1.14.0", pDev: 0.3 })) };
+    const jev = { routing: vi.fn(async () => ({ model: "jev-latest@1.14.0", pDev: 0.3 })), extraction: vi.fn() };
     jev.routing.mockRejectedValueOnce(new Error("Jev is down"));
     const { fake, runner } = setup(jev);
     fake.sightings.pendingHints.mockResolvedValue([pending()]);
