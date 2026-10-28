@@ -141,5 +141,9 @@ check "--github: a ::warning for each hit, and exit 1" \
 check "--github: skips files of another type and files that do not exist" \
   'scripts/prose-lint --github "$tmp/dir/d.yml" "$tmp/dir/e.js" "$tmp/src/pytool" "$tmp/gone.md"'
 check "--github: no file is no hit" 'scripts/prose-lint --github'
+check "--help: prints the usage on stdout and exits 0" \
+  'scripts/prose-lint --help >"$tmp/out" 2>"$tmp/err" && grep -qF -- "--github PATH..." "$tmp/out" && [ ! -s "$tmp/err" ]'
+check "no argument: prints the usage on stderr and exits 2" \
+  'scripts/prose-lint >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -q "Usage:" "$tmp/err" && ! grep -q "command not found" "$tmp/err"'
 
 [ "$fails" = 0 ] || { echo "$fails failed"; exit 1; }

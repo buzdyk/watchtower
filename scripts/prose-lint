@@ -33,6 +33,10 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 patterns="$here/prose-lint.d/patterns"
 
+# usage: the comment block at the top of this file, up to the first line that is not
+# a comment.
+usage() { awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"; }
+
 # kind_of PATH [FIRST_LINE] → prose | ts | sh | make, or nothing for a file of another
 # type. FIRST_LINE is the first line of a file with no extension; without it, the file
 # on disk gives it.
