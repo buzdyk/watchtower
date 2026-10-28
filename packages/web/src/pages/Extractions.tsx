@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -137,21 +138,42 @@ function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) 
     for (const r of runs) if (!latest.has(r.watchId)) latest.set(r.watchId, r.worktree);
     return { list: toWatched(page.items, done, latest), next: page.next };
   }, topicsOf("allExtractions", "watches", "runs"));
+  // The cards with an open form, each with its last known row. A load can push such a card off the page, for
+  // example when a new row comes on page 1. The page then keeps the card at the end of the list until the
+  // form closes, so the form keeps its text. The key of the card does not change, so React keeps its state.
+  const held = useRef(new Map<string, WatchedExtraction>());
+  const loaded = state.data?.list;
+  const list = loaded && [
+    ...loaded,
+    ...[...held.current.values()].filter((w) => !loaded.some((l) => l.extraction.id === w.extraction.id)),
+  ];
+  const shownList = useRef<WatchedExtraction[]>([]);
+  shownList.current = list ?? [];
+  const onEdit = useCallback((extraction: string, open: boolean) => {
+    const row = shownList.current.find((w) => w.extraction.id === extraction);
+    if (open && row) held.current.set(extraction, row);
+    else held.current.delete(extraction);
+  }, []);
   const changed = (extraction: Extraction) => {
     state.update((page) => ({
       ...page,
       list: page.list.map((w) => (w.extraction.id === extraction.id ? { ...w, extraction } : w)),
     }));
+    const row = held.current.get(extraction.id);
+    if (row) held.current.set(extraction.id, { ...row, extraction });
     shared.update((list) => withChange(list, extraction));
   };
   const next = state.data?.next ?? null;
-  // The element of the page that has the focus. A load can take it out: a card that left the tab, or Older
-  // when the page has no next now. The focus then goes to the page title, not to the body. A blur with no
-  // new target comes from a removed element or from a click on empty space. Only after the click is the
-  // element still in the page without the focus, so only then the page forgets it.
-  const focused = useRef<Element | null>(null);
+  // The element of the page that has the focus, and the ID of its card. A load can take the element out: a
+  // card that left the tab, or Older when the page has no next now. The focus then goes to the heading of
+  // the card in the place of the removed card: the card after it, else the card before it. When no such
+  // card stays, or the element was not in a card, the focus goes to the page title, not to the body. A blur
+  // with no new target comes from a removed element or from a click on empty space. Only after the click is
+  // the element still in the page without the focus, so only then the page forgets it.
+  const focused = useRef<{ element: Element; card: string | null } | null>(null);
   const onFocus = (event: FocusEvent) => {
-    focused.current = event.target;
+    const card = event.target.closest<HTMLElement>("[data-extraction]");
+    focused.current = { element: event.target, card: card?.dataset.extraction ?? null };
   };
   const onBlur = (event: FocusEvent<HTMLDivElement>) => {
     const left = event.target;
@@ -160,28 +182,46 @@ function ExtractionPage({ status, cursor, empty, onOlder, onNewer }: PageProps) 
       return;
     }
     queueMicrotask(() => {
-      if (focused.current === left && left.isConnected && document.activeElement !== left) focused.current = null;
+      if (focused.current?.element === left && left.isConnected && document.activeElement !== left) focused.current = null;
     });
   };
+  const container = useRef<HTMLDivElement>(null);
+  // The IDs of the shown cards after the last load, in their order.
+  const shownIds = useRef<string[]>([]);
   useLayoutEffect(() => {
+    const before = shownIds.current;
+    const ids = shownList.current.map((w) => w.extraction.id);
+    shownIds.current = ids;
+    for (const w of loaded ?? []) if (held.current.has(w.extraction.id)) held.current.set(w.extraction.id, w);
     const was = focused.current;
-    if (!was || was.isConnected) return;
+    if (!was || was.element.isConnected) return;
     focused.current = null;
     const active = document.activeElement;
-    if (active === null || active === document.body) document.getElementById("page-title")?.focus();
+    if (active !== null && active !== document.body) return;
+    const at = was.card === null ? -1 : before.indexOf(was.card);
+    const target = ids.includes(was.card ?? "")
+      ? was.card
+      : at < 0
+        ? undefined
+        : (before.slice(at + 1).find((c) => ids.includes(c)) ?? before.slice(0, at).findLast((c) => ids.includes(c)));
+    const card = [...(container.current?.querySelectorAll<HTMLElement>("[data-extraction]") ?? [])].find(
+      (c) => c.dataset.extraction === target,
+    );
+    (card?.querySelector<HTMLElement>(".card-title") ?? document.getElementById("page-title"))?.focus();
   }, [state.data]);
   return (
-    <div onFocus={onFocus} onBlur={onBlur}>
-      <PageState state={{ ...state, data: state.data?.list }} empty={cursor === undefined ? empty : EMPTY_LATER_PAGE}>
+    <div ref={container} onFocus={onFocus} onBlur={onBlur}>
+      <PageState state={{ ...state, data: list }} empty={cursor === undefined ? empty : EMPTY_LATER_PAGE}>
         {(list) => (
           <ol className="stack" aria-label="Extractions">
             {list.map(({ extraction, fixable, open }) => (
-              <li key={extraction.id}>
+              <li key={extraction.id} data-extraction={extraction.id}>
                 <ExtractionCard
                   extraction={extraction}
                   fixable={fixable}
                   open={open}
                   onChange={changed}
+                  onEdit={onEdit}
                   links={<Link to={`/watches/${encodeURIComponent(extraction.watchId)}`}>Open the watch</Link>}
                 />
               </li>
@@ -256,6 +296,8 @@ type CardProps = {
   onChange: (extraction: Extraction) => void;
   // Links under the card, for example to the watch of the extraction.
   links?: ReactNode;
+  // Called with true when a form of the card opens, and with false when it closes.
+  onEdit?: (extraction: string, open: boolean) => void;
 };
 
 // The button that opens the file form, and so the start after the filing.
@@ -284,7 +326,7 @@ function HintPercent({ hint, action }: { hint: ExtractionHint | null; action: Ex
   );
 }
 
-function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardProps) {
+function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit }: CardProps) {
   const client = useClient();
   const id = useId();
   // The action whose form is open. Null when no form is open.
@@ -333,6 +375,12 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
     setAnnouncement(`The extraction is ${status} in another tab.`);
     heading.current?.focus();
   }, [editing, fileable, sending, status]);
+  const formOpen = editing !== null;
+  useEffect(() => {
+    if (!formOpen) return;
+    onEdit?.(e.id, true);
+    return () => onEdit?.(e.id, false);
+  }, [formOpen, e.id, onEdit]);
   // A load can show that the runner stopped the filing. The status element announces the error.
   const wasFiling = useRef(e.filing);
   useEffect(() => {

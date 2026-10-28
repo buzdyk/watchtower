@@ -240,22 +240,77 @@ describe("extractions page", () => {
     expect(within(page()).getByRole("heading", { name: "Second" })).toBeInTheDocument();
   });
 
-  it("moves the focus to the page title when the next load takes out the dropped card", async () => {
+  describe("the focus after a load takes out the dropped card", () => {
+    const dropped = (ids: string[]) => {
+      let list = ids.map((id) => extraction({ id, title: id }));
+      const client = fakeClient({
+        allExtractions: async () => list,
+        watches: async () => [watch()],
+        dropExtraction: async (id) => ({ ...list.find((e) => e.id === id)!, status: "dropped" }),
+      });
+      renderApp(client, "/inbox/extractions");
+      return {
+        drop: async (user: ReturnType<typeof userEvent.setup>, id: string) => {
+          const card = (await within(page()).findByRole("heading", { name: id })).closest("article")!;
+          await user.click(within(card as HTMLElement).getByRole("button", { name: "Drop" }));
+          await waitFor(() => expect(within(page()).getByRole("heading", { name: id })).toHaveFocus());
+        },
+        load: async (next: string[]) => {
+          list = list.filter((e) => next.includes(e.id));
+          await act(async () => changes.change("extractions"));
+          await waitFor(() => expect(within(page()).queryAllByRole("article")).toHaveLength(next.length));
+        },
+      };
+    };
+
+    it("moves the focus to the heading of the next card", async () => {
+      const user = userEvent.setup();
+      const p = dropped(["e1", "e2", "e3"]);
+      await p.drop(user, "e2");
+      await p.load(["e1", "e3"]);
+      expect(within(page()).getByRole("heading", { name: "e3" })).toHaveFocus();
+    });
+
+    it("moves the focus to the heading of the card before it when the dropped card was the last", async () => {
+      const user = userEvent.setup();
+      const p = dropped(["e1", "e2"]);
+      await p.drop(user, "e2");
+      await p.load(["e1"]);
+      expect(within(page()).getByRole("heading", { name: "e1" })).toHaveFocus();
+    });
+
+    it("moves the focus to the page title when the dropped card was the only card", async () => {
+      const user = userEvent.setup();
+      const p = dropped(["e1"]);
+      await p.drop(user, "e1");
+      await p.load([]);
+      expect(screen.getByRole("heading", { level: 1, name: "Extractions" })).toHaveFocus();
+    });
+  });
+
+  it("keeps a card with an open form on the page when a load pushes it to the next page, until the form closes", async () => {
     const user = userEvent.setup();
-    let list = [extraction(), extraction({ id: "e2", title: "Second" })];
+    let ids = ["e1", "e2"];
     const client = fakeClient({
-      allExtractions: async () => list,
+      listExtractions: async () => ({ items: ids.map((id) => extraction({ id, title: id })), next: "c1" }),
       watches: async () => [watch()],
-      dropExtraction: async () => ({ ...list[0]!, status: "dropped" }),
     });
     renderApp(client, "/inbox/extractions");
-    const [first] = await within(page()).findAllByRole("article");
-    await user.click(within(first!).getByRole("button", { name: "Drop" }));
-    await waitFor(() => expect(within(first!).getByRole("heading")).toHaveFocus());
-    list = [list[1]!];
+    const card = (await within(page()).findByRole("heading", { name: "e2" })).closest("article") as HTMLElement;
+    await user.click(within(card).getByRole("button", { name: "File" }));
+    const input = within(card).getByLabelText("Title");
+    await user.clear(input);
+    await user.type(input, "My draft");
+    // A new row comes on page 1, and the page of 2 rows has no place for e2.
+    ids = ["e0", "e1"];
     await act(async () => changes.change("extractions"));
-    await waitFor(() => expect(within(page()).getAllByRole("article")).toHaveLength(1));
-    expect(screen.getByRole("heading", { level: 1, name: "Extractions" })).toHaveFocus();
+    await within(page()).findByRole("heading", { name: "e0" });
+    const titles = () => within(page()).getAllByRole("article").map((c) => within(c).getByRole("heading").textContent);
+    expect(titles()).toEqual(["e0", "e1", "e2"]);
+    expect(within(page()).getByLabelText("Title")).toHaveValue("My draft");
+    await user.click(within(page()).getByRole("button", { name: "Cancel" }));
+    await act(async () => changes.change("extractions"));
+    await waitFor(() => expect(titles()).toEqual(["e0", "e1"]));
   });
 
   it("shows the time of the decision on a decided card, and the time of the creation on an open card", async () => {
