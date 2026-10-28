@@ -547,6 +547,9 @@ export const WatchWithRuns = Watch.extend({
   suggestions: z.array(Suggestion),
   // True while a user message waits for the agent: no agent read it yet. Mark done waits for the reply.
   messageWaits: z.boolean(),
+  // True while an answer to a question or to the findings of a review waits for its run: the runner did not
+  // give it to the agent yet. Mark done waits for the run to read the answer.
+  answerWaits: z.boolean(),
   // True when the latest run ended before its agent started: it has no Agent SDK session ID. No agent
   // reads a new message now. The next run reads it when its agent has a session.
   latestRunUnstarted: z.boolean(),

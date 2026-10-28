@@ -823,6 +823,7 @@ function MarkDone({
     running && "run",
     openQuestion && "question",
     watch.messageWaits && "message",
+    watch.answerWaits && "answer",
     extractions === null && "load",
     (toFile > 0 || filing > 0) && "extractions",
   ].filter((r): r is string => Boolean(r));
@@ -832,6 +833,7 @@ function MarkDone({
     running && "a run to end",
     openQuestion && "an answer to the open question",
     watch.messageWaits && (watch.latestRunUnstarted ? "a new run to read the message" : "the reply to the message"),
+    watch.answerWaits && "the run to read the answer",
     extractions === null && "the extractions to load",
     toFile > 0 && `${plural(toFile, "unfiled extraction", "unfiled extractions")} to be filed or dropped`,
     filing > 0 && `the runner to file ${plural(filing, "extraction", "extractions")}`,

@@ -137,6 +137,26 @@ export async function reopenForRun(store: Store, run: { watchId: string }) {
 // open question blocks, because its answer resumes the run. A message that waits for the agent blocks, because
 // it resumes the run. An answer that waits for its run blocks, because the resume of a done watch fails. An
 // extraction that the runner files is still unfiled.
+// True while an answer to a question or to the findings of a review waits for its run: the runner did not
+// give it to the agent yet. Done would make the resume fail, and the agent never reads the answer.
+export async function answerWaits(store: Reader, watchId: string): Promise<boolean> {
+  const answer = await first(
+    store
+      .select({ id: wakeups.id })
+      .from(wakeups)
+      .innerJoin(runs, eq(runs.id, wakeups.runId))
+      .where(
+        and(
+          eq(runs.watchId, watchId),
+          inArray(wakeups.reason, ["question-answered", "review-answered"]),
+          isNull(wakeups.ackedAt),
+        ),
+      )
+      .limit(1),
+  );
+  return answer !== undefined;
+}
+
 async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
   const run = await first(
     store
@@ -156,23 +176,7 @@ async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
   );
   if (question) return "a run of the watch has an open question";
   if (await messageWaits(store, watch.id)) return "a message waits for the agent";
-  // An answer to a question or to the findings of a review that the runner has not given to the agent yet.
-  // Done would make the resume fail, and the agent never reads the answer.
-  const answer = await first(
-    store
-      .select({ id: wakeups.id })
-      .from(wakeups)
-      .innerJoin(runs, eq(runs.id, wakeups.runId))
-      .where(
-        and(
-          eq(runs.watchId, watch.id),
-          inArray(wakeups.reason, ["question-answered", "review-answered"]),
-          isNull(wakeups.ackedAt),
-        ),
-      )
-      .limit(1),
-  );
-  if (answer) return "an answer waits for its run";
+  if (await answerWaits(store, watch.id)) return "an answer waits for its run";
   const unfiled = await first(
     store
       .select({ count: count() })
@@ -336,6 +340,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
         runs: list.map(toRun),
         suggestions: await listSuggestions(db, watch.id),
         messageWaits: await messageWaits(db, watch.id),
+        answerWaits: await answerWaits(db, watch.id),
         latestRunUnstarted: await latestRunUnstarted(db, watch.id),
         issueStatus: await issueStatus(db, watch.issue),
       } satisfies WatchWithRuns);
