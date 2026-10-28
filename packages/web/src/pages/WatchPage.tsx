@@ -56,7 +56,7 @@ type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null; f
 type SubagentGroup = { kind: "subagent"; subagent: MessageSubagent; messages: Message[] };
 
 // One watch in tabs. Messages: the prompts of its runs, the messages of the user and of the agent,
-// its questions and the issue lists of the agent, newest first, below the message box. A done watch has no message box. Extractions: the work
+// its questions and the issue lists of the agent, newest first, below the message box. A done watch and an ops watch have no message box. Extractions: the work
 // without a ticket that its agents recorded. Asks: the actions that its agents left to the user. Activity: the tool calls and the subagents of its runs, newest
 // first. Draft: the spec drafts of the epic of its issue;
 // a watch without an issue has no draft. Actions: the controls of the watch. The key makes a new chat for each watch.
@@ -358,14 +358,18 @@ function WatchChat({ watchId }: { watchId: string }) {
       <div id={`${id}-chat`} role="tabpanel" aria-labelledby={`${id}-chat-tab`} hidden={tab !== "chat"}>
         <LoadState state={state} />
         {state.data && <FactsNote chat={state.data} />}
-        {state.data && (
-          <MessageBox
-            watchId={watchId}
-            done={Boolean(state.data.watch.doneAt)}
-            unstarted={state.data.watch.latestRunUnstarted}
-            onSent={sent}
-          />
-        )}
+        {/* An ops watch takes no message: the ops agent reads only the answers to its questions (ADR 0017). */}
+        {state.data &&
+          (isOps(state.data.watch) ? (
+            <p className="card-meta">The ops agent reads only the answers to its questions, not messages.</p>
+          ) : (
+            <MessageBox
+              watchId={watchId}
+              done={Boolean(state.data.watch.doneAt)}
+              unstarted={state.data.watch.latestRunUnstarted}
+              onSent={sent}
+            />
+          ))}
         {state.data && (
           <ChatLog
             idPrefix={id}
@@ -1086,7 +1090,7 @@ function MarkDone({
 // A watch with a chat run is a chat (ADR 0011).
 const isChat = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "chat");
 
-// A watch with an ops run is an ops watch: it takes no other run and no issue (ADR 0017).
+// A watch with an ops run is an ops watch: it takes no other run, no issue and no message (ADR 0017).
 const isOps = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "ops");
 
 // The kind of a new run that does the work of the run. A run from before the kind was stored is an

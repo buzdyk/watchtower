@@ -5,6 +5,7 @@ import { first, type Reader, type Store } from "../db/index.ts";
 import { fields, messages, type Row, runs, wakeups } from "../db/schema.ts";
 import { now } from "../http.ts";
 import { addWakeup } from "./wakeups.ts";
+import { isOps } from "./watches.ts";
 
 // The chat of the watch, oldest first.
 export async function listMessages(store: Reader, watchId: string): Promise<Message[]> {
@@ -122,9 +123,10 @@ export async function latestRunUnstarted(store: Reader, watchId: string): Promis
 }
 
 // True while a user message waits for the agent: a chat-reply wakeup has no ack, or a message has no
-// wakeup that waits or that the agent read.
+// wakeup that waits or that the agent read. In an ops watch, only a chat-reply wakeup with no ack counts: the
+// watch takes no new run to read the other messages (ADR 0017).
 export async function messageWaits(store: Reader, watchId: string): Promise<boolean> {
-  if (await first(unwokenMessages(store, watchId).limit(1))) return true;
+  if (!(await isOps(store, watchId)) && (await first(unwokenMessages(store, watchId).limit(1)))) return true;
   const waiting = await first(
     store
       .select({ id: wakeups.id })

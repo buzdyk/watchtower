@@ -103,7 +103,7 @@ describe("done", () => {
   });
 });
 
-// WT-216: an answer whose wakeup the runner has not acked keeps the watch from done.
+// An answer whose wakeup the runner has not acked keeps the watch from done.
 describe("mark done with an answer that waits", () => {
   it("returns 409 while a question-answered wakeup of a run of the watch has no ack", async () => {
     const { client } = await setup();

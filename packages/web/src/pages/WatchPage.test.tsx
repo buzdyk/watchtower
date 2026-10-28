@@ -582,6 +582,29 @@ describe("watch chat", () => {
     expect(screen.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
   });
 
+  // The ops agent reads only the answers to its questions (ADR 0017).
+  for (const doneAt of [null, "2026-10-20T12:00:00.000Z"]) {
+    it(`shows no message box in an ops watch ${doneAt ? "that is done" : "that is open"}, and the log and the questions as before`, async () => {
+      const opsRun = run({ issue: null, kind: "ops", opsAction: "pull", status: doneAt ? "done" : "running", sdkSessionId: "s1" });
+      chat(async () => [question({ issue: null })], {
+        getWatch: async () => ({ ...withRuns(opsRun), issue: null, doneAt, latestRunUnstarted: true }),
+        messages: async () => [message()],
+      });
+      expect(await screen.findByText("Reading the API routes.")).toBeInTheDocument();
+      expect(await screen.findByRole("article", { name: "Which store holds agent messages?" })).toBeInTheDocument();
+      expect(screen.getByText("The ops agent reads only the answers to its questions, not messages.")).toBeInTheDocument();
+      expect(screen.queryByRole("form", { name: "Send a message" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
+      expect(screen.queryByText(/A new run reads it when it starts/)).not.toBeInTheDocument();
+    });
+  }
+
+  it("shows the message box and no ops line in a watch that is not an ops watch", async () => {
+    chat(async () => []);
+    expect(await screen.findByRole("form", { name: "Send a message" })).toBeInTheDocument();
+    expect(screen.queryByText("The ops agent reads only the answers to its questions, not messages.")).not.toBeInTheDocument();
+  });
+
   it("sends an old run link to the page of its watch", async () => {
     const client = fakeClient({ getRun: async () => started, getWatch: async () => withRuns(started) });
     renderApp(client, "/runs/r1");
@@ -941,13 +964,13 @@ describe("watch extractions", () => {
     expect(within(filed).queryByText(formatDate(createdAt))).toBeNull();
   });
 
-  it("shows the body of an extraction as plain text", async () => {
+  it("shows the body of an extraction as Markdown", async () => {
     const user = userEvent.setup();
     extractions(async () => [extraction({ body: "It stops after **one** error." })]);
     await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
     const card = screen.getByRole("article", { name: "Retry the Linear sync" });
-    expect(card).toHaveTextContent("It stops after **one** error.");
-    expect(card.querySelector("strong")).toBeNull();
+    expect(card).toHaveTextContent("It stops after one error.");
+    expect(card.querySelector(".message-markdown strong")).toHaveTextContent(/^one$/);
   });
 
   it("files with the title, body and team that the user changed, and shows it as filing", async () => {
@@ -2502,6 +2525,16 @@ describe("watch asks", () => {
     expect(within(open!).getAllByRole("button").map((b) => b.textContent)).toEqual(["Dismiss", "Done"]);
     expect(within(closed!).getByText("dismissed")).toBeInTheDocument();
     expect(within(closed!).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it.each(["done", "dismissed"] as const)("shows the body of a %s ask as Markdown", async (status) => {
+    const user = userEvent.setup();
+    asks(async () => [ask({ status, closedAt: "2026-10-20T11:00:00.000Z", body: "1. **Merge** the PR.\n2. Run `make up`." })]);
+    await user.click(await screen.findByRole("tab", { name: /^Asks/ }));
+    const card = await panel().findByRole("article", { name: "Merge PR #12" });
+    expect(within(card).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Merge the PR.", "Run make up."]);
+    expect(card.querySelector("ol strong")).toHaveTextContent(/^Merge$/);
+    expect(card.querySelector("ol code")).toHaveTextContent(/^make up$/);
   });
 
   it("marks an ask done: the card shows it, and the tab count and the nav count go down at once", async () => {

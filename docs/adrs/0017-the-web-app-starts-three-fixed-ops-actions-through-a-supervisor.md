@@ -54,7 +54,8 @@ The agent of an ops run has only fixed tools:
 - `op_finish` ends the run with a status and a summary.
 
 The agent has no Bash, `Read`, `Edit`, `Write`, `Agent`, `Skill`, Linear or GitHub tools. So no
-route and no chat message can run a command that is not on the list.
+route and no chat message can run a command that is not on the list. An ops watch takes no user
+message: the ops agent reads only the answers to its questions.
 
 The pull uses `git merge --ff-only` only. It never merges, resets, stashes or forces. After the
 fast-forward, `make install` installs the dependencies of the checkout. The runner and the

@@ -15,6 +15,17 @@ pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; th
 
 The runner of make runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. For a worktree and a run of the runner, see [worktrees.md](worktrees.md).
 
+## The stop
+
+`make up`, `make down` and `make runner` stop the runner of the checkout with `stop_runner` in the `Makefile`. The stop finds the runner of `.data/runner.pid` and each process whose cwd is `packages/runner` of the checkout and whose command line has `cli.ts serve`. A runner of a worktree has another cwd, so the stop of the primary checkout does not stop it. Of each tree of runner processes, only the top process counts: the script of pnpm (`sh -c`), tsx and node all have `cli.ts serve` in their command line.
+
+- **The running runs.** The stop gets `/runs?status=running` from the api and prints the runs before it sends SIGTERM. jq keeps only the running runs, also from an api that ignores the status filter. It drops the ops runs: the runner does not claim them, so a restart does not stop them. On SIGTERM, the runner interrupts its running runs, and a runner resumes them later.
+- **A session of the runner only.** The session of the pid file, and a session whose leader is the top runner process or its parent (pnpm), holds only the runner: setsid started it for the runner. SIGTERM goes only to the leader. pnpm gives it to the runner, and a second SIGTERM would kill the runner before it interrupts its runs. The stop waits until the session exits. After `STOP_TIMEOUT` seconds it sends SIGKILL to the session, and it waits up to 1 s more. pnpm runs the script in a process group of its own, so the wait and the SIGKILL go by session, not by group.
+- **A session of another process.** A runner that started in a terminal has the session of the shell of the terminal. A session whose leader exited can hold other processes. A session without a terminal whose leader is alive and is not the top runner process or pnpm is the session of another process, for example a shell that started the runner in the background. In each of these sessions, the stop does not touch the leader. It sends SIGTERM to the process group of the top runner process, waits, and then sends SIGKILL to the top process and its children only. When the top process does not lead its group, or the group is the group of the make shell, only the top process gets SIGTERM. SIGTERM to the pnpm script only does not stop the runner: the script does not give it to tsx (WT-436).
+- **A pid of a new process.** A pid can go to a new process after the runner exits (WT-495). The stop records the start time of each pid (field 22 of `/proc/<pid>/stat`) when it first finds it, and signals a pid only when the start time is the same. The process of the pid file is the runner only when it started at or before the mtime of the file, plus 1 s for the 1 s resolution of btime and the mtime.
+
+`STOP_HOOK`, when it is on the command line of make, is a shell file that the stop sources after the scan. `test/make.sh` uses it.
+
 ## Env
 
 The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN`. The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.

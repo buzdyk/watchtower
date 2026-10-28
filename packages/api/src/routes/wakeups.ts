@@ -6,7 +6,7 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, runs, wakeups } from "../db/schema.ts";
 import { notFound, now, parseJson, validate } from "../http.ts";
 import { giveBackMessage } from "./messages.ts";
-import { ofClaimer } from "./runs.ts";
+import { endOpsWatchAfterAck, ofClaimer } from "./runs.ts";
 
 const columns = {
   id: wakeups.id,
@@ -42,8 +42,9 @@ export function wakeupRoutes(db: Api) {
       return c.json(rows satisfies Wakeup[]);
     })
     // An ack with no body delivered the wakeup. A chat message that the runner gives back waits for a
-    // run again. A second ack changes nothing. The API reads the body as JSON for each content type: the
-    // client sends no content type with no body.
+    // run again. A delivered ack can end the watch of an ended ops run (endOpsWatchAfterAck). A second ack
+    // changes nothing. The API reads the body as JSON for each content type: the client sends no content type
+    // with no body.
     .post("/:id/ack", async (c) => {
       const id = c.req.param("id");
       const text = await c.req.text();
@@ -56,6 +57,7 @@ export function wakeupRoutes(db: Api) {
           .where(and(eq(wakeups.id, id), isNull(wakeups.ackedAt)))
           .returning(fields(wakeups));
         if (acked && !delivered && acked.reason === "chat-reply") await giveBackMessage(tx, acked, acked.refId);
+        if (acked && delivered) await endOpsWatchAfterAck(tx, acked);
         return first(tx.select(columns).from(wakeups).where(eq(wakeups.id, id)).limit(1));
       });
       if (!row) throw notFound("wakeup");

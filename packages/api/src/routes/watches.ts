@@ -46,19 +46,16 @@ export async function requireWatch(store: Reader, id: string): Promise<Watch> {
 }
 
 // requireWatch with a row lock (`for update`) until the commit. A link of an issue and a create of a question
-// in the watch both take it before they read the issue, so they run one after the other: a create that commits
-// during a link does not keep a null issue. Each request takes it before it writes a run of the watch, so two
-// requests do not deadlock. The race cannot happen: a link, a create of a question and a start of a run all
-// write in db.write, which first takes the global write lock (ADR 0014, WT-419). So they run one after the
-// other, also on a pool of more than one connection or from a second api process, and the read of the issue
-// after the lock sees the commit of the link. The row lock is a second protection on the question and link paths.
+// in the watch take it before they read the issue or write a run: a create does not keep a null issue during a
+// link, and the two do not deadlock. Each write runs in db.write, which first takes the global write lock
+// (ADR 0014), so the writes run one at a time on any pool or api process: the row lock is a second protection.
 export async function lockWatch(store: Store, id: string): Promise<Watch> {
   const row = await first(store.select(fields(watches)).from(watches).where(eq(watches.id, id)).limit(1).for("update"));
   if (!row) throw notFound("watch");
   return row;
 }
 
-// Throws 409 when the user marked the watch done. A done watch gets no new run, no new extraction and no new ask.
+// Throws 409 when the watch is done. A done watch gets no new run, no new extraction and no new ask.
 export function requireNotDone(watch: Watch) {
   if (watch.doneAt) throw conflict("the watch is done");
 }
@@ -85,7 +82,7 @@ export async function isChat(store: Reader, watchId: string): Promise<boolean> {
   return hasRunOfKind(store, watchId, "chat");
 }
 
-// An ops watch holds one ops run: it takes no other run and no issue (ADR 0017).
+// An ops watch holds one ops run: it takes no other run, no issue and no message (ADR 0017).
 export async function isOps(store: Reader, watchId: string): Promise<boolean> {
   return hasRunOfKind(store, watchId, "ops");
 }
@@ -175,7 +172,7 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
 // extraction that the runner files is still unfiled. The unfiled check is last, and the merged-PR check of the
 // runner matches its text with isUnfiledBlock: when it is the block, the runner files the leftover extractions
 // (ADR 0016).
-async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
+export async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
   const run = await first(
     store
       .select({ id: runs.id })
@@ -379,12 +376,14 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       const watch = await requireWatch(db, c.req.param("id"));
       return c.json((await listMessages(db, watch.id)) satisfies Message[]);
     })
-    // A done watch gets no message: no run resumes in it.
+    // A done watch gets no message: no run resumes in it. An ops watch gets no message: the ops agent reads
+    // only the answers to its questions (ADR 0017).
     .post("/:id/messages", async (c) => {
       const input = await readBody(c, CreateMessage);
       const row = await db.write(async (tx) => {
         const watch = await requireWatch(tx, c.req.param("id"));
         requireNotDone(watch);
+        if (await isOps(tx, watch.id)) throw conflict("an ops watch takes no message");
         return addUserMessage(tx, watch.id, input.text);
       });
       return c.json(row satisfies Message, 201);

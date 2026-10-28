@@ -15,7 +15,7 @@ import { now, readBody } from "../http.ts";
 
 // The last report of the state of the claim of the runner, and of its pause at a usage limit. A new report
 // replaces it.
-// The runner lease (WT-436) is on the same row: one runner process works at a time.
+// The runner lease is on the same row: one runner process works at a time (WT-436).
 export function runnerRoutes(db: Api) {
   const state = async (): Promise<RunnerState> => {
     const row = await first(db.select().from(runnerReport).limit(1));
