@@ -53,9 +53,8 @@ export function useChatBoxes() {
   };
 }
 
-// Open or not: the state of the user, else the default of the box. show opens a minimized box, also from a
-// callback that ends after a later render. show opens the box for this page only, so the store keeps the choice of
-// the user.
+// Open or not: the state of the box, else its default. show opens a minimized box, also from a callback that ends
+// after a later render.
 export function useBoxOpen(box: Box, defaultOpen: boolean, { opensLater = false } = {}) {
   // The default is the default at the start, so a change of the facts does not close a box under the user.
   // With opensLater, a default that becomes true opens the box when the user did not choose a state.
