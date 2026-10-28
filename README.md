@@ -20,6 +20,7 @@ make status   # the compose services with their health, and the runner pid or "r
 make logs     # follow .data/runner.log
 make runner   # restart the runner only
 make down     # stop the runner, then remove the containers, their anonymous volumes and the network of the stack
+make prune    # remove the stopped containers and build cache older than PRUNE_AGE (default 72h), and the unused anonymous volumes
 ```
 
 On the host:

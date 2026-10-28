@@ -1,6 +1,6 @@
 # Watch Tower stack: the API, the web app, the database and the browser in compose, the runner
 # detached in the devcontainer.
-# make up, make down, make logs, make status, make runner, make worktree.
+# make up, make down, make logs, make status, make runner, make worktree, make prune.
 # make rebuild and make shell run on the host: they drive the devcontainer of this checkout.
 
 # -p gives the project name of .env precedence over COMPOSE_PROJECT_NAME in the shell:
@@ -15,6 +15,8 @@ PROJECT := $(call env,COMPOSE_PROJECT_NAME)
 DOCKER ?= docker
 # The prune of make up keeps a network younger than this, in seconds.
 NET_GRACE ?= 300
+# make prune keeps stopped containers and build cache younger than this. A Docker "until" duration.
+PRUNE_AGE ?= 72h
 COMPOSE := BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(DOCKER) compose $(if $(PROJECT),-p $(PROJECT))
 SERVICES := watchtower-db watchtower-api watchtower-web watchtower-browser
 RUNNER ?= pnpm --filter @watchtower/runner start serve
@@ -65,7 +67,7 @@ WATCHTOWER_UID := $(shell id -u)
 WATCHTOWER_GID := $(shell id -g)
 export WATCHTOWER_UID WATCHTOWER_GID
 
-.PHONY: up down runner logs status worktree rebuild shell
+.PHONY: up down runner logs status worktree prune rebuild shell
 
 ## Start or restart the stack: stop the runner, prune the watchtower-* networks, make .data/pg,
 ## compose up (db, api, web, browser), then start the runner.
@@ -125,6 +127,30 @@ status:
 ## The values do not go into the shell text, so a quote or a backtick in them does no harm.
 worktree:
 	scripts/worktree
+
+## Free the space of the docker-in-docker: remove the stopped containers and the build cache older
+## than PRUNE_AGE (default 72h), and the anonymous volumes that no container uses. [PRUNE_AGE=<until>]
+## A person runs it. No running container, named volume, image, network or bind mount is touched.
+## A younger stopped container stays: it can be a compose up of another worktree, or a crash that
+## a person reads the logs of. Each step prints the space that Docker freed. A failed step warns and
+## the next step runs; make prune then exits non-zero. With WATCHTOWER_RUN, it fails and no step
+## runs: an agent must not remove the data of other stacks.
+prune:
+	@if [ -n "$(WATCHTOWER_RUN)" ]; then \
+		echo "prune: not run, WATCHTOWER_RUN is set: a run of the runner never removes the data of other stacks." >&2; \
+		exit 1; \
+	fi; \
+	if ! $(DOCKER) info >/dev/null 2>&1; then echo "prune: docker is not reachable" >&2; exit 1; fi; \
+	failed=; \
+	echo "prune: stopped containers older than $(PRUNE_AGE)"; \
+	$(DOCKER) container prune -f --filter "until=$(PRUNE_AGE)" || \
+		{ echo "prune: warning, the container prune failed" >&2; failed=1; }; \
+	echo "prune: anonymous volumes that no container uses"; \
+	$(DOCKER) volume prune -f || { echo "prune: warning, the volume prune failed" >&2; failed=1; }; \
+	echo "prune: build cache older than $(PRUNE_AGE)"; \
+	$(DOCKER) builder prune -f --filter "until=$(PRUNE_AGE)" || \
+		{ echo "prune: warning, the build cache prune failed" >&2; failed=1; }; \
+	[ -z "$$failed" ]
 
 ## On the host: remove the devcontainer of this checkout and build it again from .devcontainer/.
 rebuild:
