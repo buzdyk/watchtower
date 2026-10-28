@@ -168,8 +168,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // is not done.
       reopen: (watchId: string) => call("POST", `/watches/${id(watchId)}/reopen`, s.Watch),
       // Links the Linear issue to a watch that started without one. Its runs take the issue. 404 when the
-      // issue store has no row for the key. 409 when the watch is done or has another issue, or when the
-      // issue is closed or has a watch that is not done or an active run.
+      // issue store has no row for the key. 409 when the watch is done, has another issue or is an ops watch,
+      // or when the issue is closed or has a watch that is not done or an active run.
       link: (watchId: string, input: s.LinkWatch) => call("POST", `/watches/${id(watchId)}/issue`, s.Watch, input),
       // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt. A new PR also sets
       // prMergedAt and mergeDoneAt back to null. A new URL of the same PR, and the same URL again, keep them.
@@ -180,7 +180,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       merged: (watchId: string, input: s.MergedWatch) =>
         call("POST", `/watches/${id(watchId)}/merged`, s.MergedWatchResult, input),
       // A new run in the watch. 409 when the watch is done or has an active run, and for an implementation
-      // run when the watch has no issue or its issue is not in Todo: it has not passed scoping.
+      // run when the watch has no issue or its issue is not in Todo: it has not passed scoping. 400 when the
+      // watch is an ops watch.
       startRun: (watchId: string, input: s.StartWatchRun) =>
         call("POST", `/watches/${id(watchId)}/runs`, s.Run, input),
       // The chat of the watch: the messages of the user and of all its runs. Oldest first.
@@ -257,6 +258,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       },
       // A change to running also sets the heartbeat. 409 when the input sets a running run running, or when
       // it sets the run active and the watch is done or another run of the watch or of its issue is active.
+      // For an ops run, also 409 when another ops run is active.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
