@@ -75,7 +75,9 @@ export function issueRoutes(db: Api) {
             const goneSightings = await tx
               .select({ id: sightings.id, status: sightings.status })
               .from(sightings)
-              .where(inArray(sightings.issue, gone));
+              .where(inArray(sightings.issue, gone))
+              // The latest decision moves when more than one previous key has a decided sighting.
+              .orderBy(sql`${sightings.decidedAt} desc nulls last`);
             const moved = goneSightings.find((s) => s.status !== "open") ?? goneSightings[0];
             if (moved && (!sighted || (sighted.status === "open" && moved.status !== "open"))) {
               if (sighted) await tx.delete(sightings).where(eq(sightings.id, sighted.id));

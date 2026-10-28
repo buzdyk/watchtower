@@ -438,6 +438,18 @@ describe("sightings", () => {
       expect(await db.select().from(sightingHints)).toEqual([]);
     });
 
+    it("moves the latest decided sighting when two previous keys have decided sightings", async () => {
+      const { client, wt2, wt3 } = await twoPrevious();
+      await client.sightings.decide(wt3.id, { action: "dismiss", message: "WT-3" });
+      vi.setSystemTime(new Date(Date.parse(LATER_SYNC) + 60_000));
+      await client.sightings.decide(wt2.id, { action: "dismiss", message: "WT-2" });
+
+      await moveFromTwo(client);
+      const byId = new Map((await client.sightings.list()).map((s) => [s.id, s]));
+      expect(byId.get(wt2.id)).toMatchObject({ issue: "NS-9", status: "dismissed", message: "WT-2" });
+      expect(byId.get(wt3.id)).toMatchObject({ issue: "WT-3", status: "dismissed" });
+    });
+
     it("keeps one open sighting when two previous keys have open sightings", async () => {
       const { client, wt2, wt3 } = await twoPrevious();
 
