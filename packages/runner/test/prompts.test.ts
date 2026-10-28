@@ -194,11 +194,12 @@ describe("merge prompts", () => {
     expect(skip).toBeLessThan(prompt.indexOf("2. Run `git merge origin/main`."));
   });
 
-  it("tell the user what make down stopped, the runner of the worktree included", () => {
+  it("tell the user what make down stopped and that a runner of the worktree still runs, as make down in a run does not stop it", () => {
     const prompt = mergePrompt(42, "main");
     const reply = prompt.slice(prompt.indexOf("7. Reply with"));
+    expect(prompt).not.toContain("and the runner of the worktree when one ran");
     expect(reply).toContain(
-      "Say what `make down` stopped: the stack of the worktree, and the runner of the worktree when one ran. Or say that the repo has no `make down`.",
+      "Say what `make down` stopped: the stack of the worktree. In a run, `make down` does not stop a runner of the worktree: say when one still runs. Or say that the repo has no `make down`.",
     );
   });
 

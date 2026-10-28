@@ -432,6 +432,15 @@ m runner >/dev/null
 old=$(cat "$tmp/runner.pid")
 out=$(WATCHTOWER_RUN=1 m runner 2>&1); rc=$?
 check "runner with the run marker does not stop the runner of the checkout" '[ $rc -ne 0 ] && alive "$old" && [ "$(cat "$tmp/runner.pid")" = "$old" ]'
+out=$(WATCHTOWER_RUN=1 m COMPOSE="sh $tmp/compose" up 2>&1); rc=$?
+check "up with the run marker does not stop the runner of the checkout, runs compose and says why" '[ $rc -eq 0 ] && alive "$old" && [ "$(cat "$tmp/runner.pid")" = "$old" ] && [ "$(stubs)" -eq 1 ] && [ "$(tail -n 1 "$tmp/calls")" = "compose with runner" ] && [[ $out == *"runner: not stopped, WATCHTOWER_RUN is set: a run of the runner made this call."* ]] && [[ $out != *"runner: stopping"* ]]'
+: > "$tmp/calls"
+out=$(WATCHTOWER_RUN=1 m COMPOSE="sh $tmp/compose" down 2>&1); rc=$?
+check "down with the run marker does not stop the runner of the checkout, runs compose and says why" '[ $rc -eq 0 ] && alive "$old" && [ "$(cat "$tmp/runner.pid")" = "$old" ] && [ "$(stubs)" -eq 1 ] && [ "$(cat "$tmp/calls")" = "compose with runner" ] && [[ $out == *"runner: not stopped, WATCHTOWER_RUN is set: a run of the runner made this call."* ]] && [[ $out != *"runner: stopping"* ]]'
+m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+: > "$tmp/calls"
+out=$(WATCHTOWER_RUN=1 m COMPOSE="sh $tmp/compose" down 2>&1); rc=$?
+check "down with the run marker and no runner runs compose" '[ $rc -eq 0 ] && [ "$(cat "$tmp/calls")" = "compose without runner" ] && [ "$(stubs)" -eq 0 ]'
 
 # watchtower-db: up makes its data dir before compose up, and compose gets the uid and gid of the
 # user of make. The fake compose records both.
