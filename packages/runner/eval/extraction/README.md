@@ -20,10 +20,10 @@ text of the store, so it is not in git.
 
 ## Before Scope and Dev
 
-The Scope and Dev actions came with the merge of WT-442 into main: commit `180bde4`, at
-2026-10-27T17:48:58Z (`SCOPE_AND_DEV_SINCE` in `cases.ts`). Before it, File was the only action that kept
-the work, also for work that needed a spec first. So a stored `file` case created before that time has the
-label "file or scope": a `scope` answer for it is right. A `dev` or `drop` answer for it stays unsafe.
+`SCOPE_AND_DEV_SINCE` in `cases.ts` is the time that the Scope and Dev actions came to main (WT-442). Before
+it, File was the only action that kept the work, also for work that needed a spec first. So a stored `file` case
+created before that time has the label "file or scope": a `scope` answer for it is right. A `dev` or `drop`
+answer for it stays unsafe.
 
 The store keeps only the `createdAt` of an extraction, not the time of the File. An extraction created before
 the merge and filed after it also gets "file or scope".
