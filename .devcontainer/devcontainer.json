@@ -42,10 +42,8 @@
   // Reuse the host's Claude Code login: share ~/.claude (holds .credentials.json, kept writable
   // so token refreshes land on the host too). ~/.claude.json is not mounted: a single-file bind
   // mount goes stale (vanishes in the container) as soon as the host rewrites it atomically.
-  // repos/ (the runner clone and its worktrees) is a Docker volume on the disk of the VM, not a
-  // part of the bind mount above. On macOS the bind mount is virtiofs, and it drops modes: sed -i
-  // leaves 600, and chmod on a new file can fail with EPERM (WT-535, scripts/mode-repro). The
-  // volume is not on the host, and it outlives a rebuild.
+  // repos/ (the runner clone and its worktrees) is a Docker volume: the virtiofs bind mount of
+  // macOS drops file modes. See docs/agents/runner-tools.md.
   "mounts": [
     "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind",
     "source=watchtower-repos-${devcontainerId},target=/workspace/repos,type=volume"
