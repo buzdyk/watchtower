@@ -58,8 +58,8 @@ const HEREDOC = /^<<-?\s*['"]?\w+/;
 
 // The index of the first newline, or of the first heredoc marker outside single quotes, double quotes,
 // $'…', $((…)), ((…)), $[…] and ${…}, whichever comes first. In arithmetic, << is a shift. In ${…}, << is a
-// part of a pattern. A <<< is not a heredoc marker. A backslash outside single quotes escapes the next character, also in $'…'. The scan knows only
-// these parts of the shell syntax.
+// part of a pattern. A <<< is not a heredoc marker. A backslash outside single quotes escapes the next
+// character, also in $'…'. The scan knows only these parts of the shell syntax.
 function heredocOrNewline(text: string): number {
   let quote: "'" | '"' | "$'" | null = null;
   // The depth of the arithmetic or of the ${…}, and its brackets: ( and ) for $((…)) and ((…)), [ and ] for
