@@ -136,6 +136,8 @@ printf 'x=$(( 1 << n ))\n# previously x\n' >"$tmp/src/shift.sh"
 check "a .sh file: << in \$(( )) starts no here-document" '[ "$(lint "$tmp/src/shift.sh")" = "2: history" ]'
 printf '(( x = 1 << n ))\n# previously x\n' >"$tmp/src/shift2.sh"
 check "a .sh file: << in (( )) starts no here-document" '[ "$(lint "$tmp/src/shift2.sh")" = "2: history" ]'
+printf 'for((i=1<<n;;)); do :; done\nwhile((x<<1)); do :; done\n# previously x\n' >"$tmp/src/shift3.sh"
+check "a .sh file: << in for(( )) and while(( )) starts no here-document" '[ "$(lint "$tmp/src/shift3.sh")" = "3: history" ]'
 printf '## WT-12 does x\n' >"$tmp/src/hashes.sh"
 check "a .sh file: all leading # go, so an issue key after ## is a hit" '[ "$(lint "$tmp/src/hashes.sh")" = "1: issue-key" ]'
 

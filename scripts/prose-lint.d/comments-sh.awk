@@ -40,8 +40,10 @@ hd != "" {
     if (c == "'") { sq = 1; i++; continue }
     if (c == "\"") { dq = 1; i++; continue }
     if (c == "#" && prevc ~ /[ \t;|&()]/) { out = substr(line, i); sub(/^#+/, "", out); break }
-    # ar counts the open parentheses of an arithmetic expression.
-    if (!make && ar == 0 && (substr(line, i, 3) == "$((" || (substr(line, i, 2) == "((" && prevc ~ /[ \t;|&(]/))) {
+    # ar counts the open parentheses of an arithmetic expression. A "((" right after a reserved word,
+    # as in "for((" or "while((", also starts one.
+    if (!make && ar == 0 && (substr(line, i, 3) == "$((" || (substr(line, i, 2) == "((" &&
+        (prevc ~ /[ \t;|&(]/ || substr(line, 1, i - 1) ~ /(^|[ \t;|&(])(for|while|until|if|elif|then|do|else|!)$/)))) {
       ar = 2; i += (c == "$" ? 3 : 2); prevc = "("; continue
     }
     if (ar) { if (c == "(") ar++; else if (c == ")") ar--; prevc = c; i++; continue }
