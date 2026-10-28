@@ -104,6 +104,17 @@ describe("toolSummary", () => {
       expect(bash('echo "`echo "a << b"`" && rm -rf x')).toBe('echo "`echo "a << b"`" && rm -rf x');
     });
 
+    it("closes a backtick at the next backtick that is not escaped, also in a quote in it", () => {
+      for (const command of [
+        'echo `a "`b`" <<x "` && rm -rf y',
+        'echo "`a "`b`" <<x "`" && rm -rf y',
+        "echo `echo '`' <<x` && rm -rf y",
+      ]) {
+        expect(bash(command)).toBe(command);
+      }
+      expect(bash("echo `a \\` b` <<x\nKEY=v")).toBe("echo `a \\` b`");
+    });
+
     it("cuts at a heredoc marker in a $(…) in a double quote", () => {
       expect(bash('echo "$(cat <<EOF\nKEY=v\nEOF\n)"')).toBe('echo "$(cat');
     });

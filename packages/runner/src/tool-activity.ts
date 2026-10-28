@@ -71,8 +71,9 @@ interface Context {
 // The index of the first newline, or of the first heredoc marker in a context where it cuts, whichever comes
 // first. The scan keeps a stack of contexts:
 // - The command, $(…) and a backtick open '…', "…", $'…', $(…), a backtick, ${…}, $((…)), ((…)) and $[…].
-//   A << marker in them cuts. $(…) closes at the ) that matches, with plain (…) counted. A backtick closes
-//   at the next backtick that is not escaped.
+//   A << marker in them cuts. $(…) closes at the ) that matches, with plain (…) counted.
+// - A backtick closes at the next backtick that is not escaped, also in a context above it, '…' and $'…'
+//   too. That backtick closes each context above it. So a backtick opens only when no backtick is open.
 // - "…" opens $(…), a backtick, ${…}, $((…)) and $[…]. A << in it does not cut.
 // - '…' and $'…' open nothing. In '…', a backslash does not escape. In $'…', it escapes.
 // - ${…} opens '…', "…", $'…', $(…), a backtick, ${…}, $((…)) and $[…], and closes at the } that matches.
@@ -92,12 +93,29 @@ function heredocOrNewline(text: string): number {
   // The ((…)) and $((…)) on the stack, and the first cut in them.
   let open = 0;
   let cut = -1;
+  // A backtick context is on the stack.
+  let tick = false;
   const end = (i: number) => (cut === -1 ? i : cut);
+  // Close the backtick context and each context above it.
+  const closeTick = () => {
+    for (;;) {
+      const context = stack.pop()!;
+      if (context.kind === "backtick") break;
+      if (context.start !== undefined) open--;
+    }
+    tick = false;
+  };
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
     const top = stack[stack.length - 1]!;
     const kind = top.kind;
     if (c === "\n") return end(i);
+    // An escaped backtick does not come here: the backslash skips it. In '…', a backslash does not escape.
+    if (c === "`" && tick) {
+      closeTick();
+      if (open === 0 && cut !== -1) return cut;
+      continue;
+    }
     if (kind === "single") {
       if (c === "'") stack.pop();
       continue;
@@ -111,7 +129,7 @@ function heredocOrNewline(text: string): number {
       if (c === "'") stack.pop();
       continue;
     }
-    if ((kind === "double" && c === '"') || (kind === "backtick" && c === "`")) {
+    if (kind === "double" && c === '"') {
       stack.pop();
       continue;
     }
@@ -165,6 +183,7 @@ function heredocOrNewline(text: string): number {
       stack.push({ kind: "double", depth: 0 });
     } else if (c === "`") {
       stack.push({ kind: "backtick", depth: 0 });
+      tick = true;
     } else if (
       (kind === "sub" && c === "(") ||
       (kind === "brace" && c === "{") ||
