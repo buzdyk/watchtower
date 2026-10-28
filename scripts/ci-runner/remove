@@ -35,12 +35,12 @@ else
     colima start --profile "$PROFILE"
   fi
   need_vm
-  if vm test -f "$RUNNER_DIR/.service"; then
+  if vm_has "$RUNNER_DIR/.service"; then
     say do "stop and uninstall the runner service"
     in_runner sudo ./svc.sh stop
     in_runner sudo ./svc.sh uninstall
   fi
-  if vm test -f "$RUNNER_DIR/.runner"; then
+  if vm_has "$RUNNER_DIR/.runner"; then
     say do "remove the runner registration"
     in_runner ./config.sh remove --token "$token"
   fi

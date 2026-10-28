@@ -31,9 +31,20 @@ profile_state() {
 # vm runs a command in the VM. colima ssh quotes each argument for the shell of the VM.
 vm() { colima ssh --profile "$PROFILE" -- "$@"; }
 
-# need_vm stops the script when colima ssh fails. Without it, "vm test -f" reads a failed
-# colima ssh as "the file is absent".
+# need_vm stops the script when colima ssh fails.
 need_vm() { vm true || die "colima ssh --profile $PROFILE fails"; }
+
+# vm_has <path> returns 0 when the file is in the VM and 1 when it is not. It stops the script
+# when colima ssh fails: "vm test -f" reads a failed colima ssh as "the file is absent".
+vm_has() {
+  local r
+  r=$(vm sh -c 'if [ -f "$1" ]; then echo yes; else echo no; fi' _ "$1") || r=
+  case $r in
+  yes) return 0 ;;
+  no) return 1 ;;
+  *) die "colima ssh --profile $PROFILE fails" ;;
+  esac
+}
 
 # in_runner runs a command in the VM, in $RUNNER_DIR: svc.sh needs it as the current dir.
 in_runner() { vm bash -c 'cd "$0" && exec "$@"' "$RUNNER_DIR" "$@"; }

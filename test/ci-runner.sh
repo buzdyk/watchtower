@@ -5,9 +5,10 @@
 #   profile        the profile exists. "colima list --json" shows it.
 #   running        the profile runs.
 #   sshfail        each colima ssh fails with 255.
+#   sshflaky       each colima ssh fails with 255, but "colima ssh -- true" passes.
 #   depsfail       the next installdependencies.sh fails, one time.
 #   realdl         the download runs its real body, with the stub curl of $tmp/vmbin.
-#   vm/<path>      the files of the VM. "test -f" and "test -x" look here.
+#   vm/<path>      the files of the VM. "test -f", "test -x" and the "sh -c" file probe look here.
 #   groups         the groups of the VM user.
 #   active/<unit>  the systemd units that run.
 #   github/<name>  the registrations on GitHub. They stay when the VM goes.
@@ -35,11 +36,13 @@ delete) rm -rf "$s/profile" "$s/running" "$s/vm" "$s/active" "$s/groups" ;;
 ssh)
   [ ! -e "$s/sshfail" ] || exit 255
   shift 4 # --profile ci --
+  [ ! -e "$s/sshflaky" ] || [ "$*" = true ] || exit 255
   mkdir -p "$s/vm" "$s/active"
   case "$1 ${2:-}" in
   "true ") ;;
   "test -f") [ -f "$s/vm$3" ] ;;
   "test -x") [ -x "$s/vm$3" ] ;;
+  "sh -c") if [ -f "$s/vm$5" ]; then echo yes; else echo no; fi ;; # vm_has: $5 is the path.
   "touch "*) touch "$s/vm$2" ;;
   "id -un") echo ciuser ;;
   "id -nG") cat "$s/groups" 2>/dev/null || echo ciuser ;;
@@ -241,6 +244,17 @@ touch "$STATE/sshfail"
 run remove rtok
 check "remove, colima ssh fails: exits non-zero and does not delete the profile" \
   '[ $rc -ne 0 ] && ! called "colima delete"'
+
+# colima ssh -- true passes, and each other colima ssh fails.
+reset
+run setup tok
+touch "$STATE/sshflaky"
+run remove rtok
+check "remove, colima ssh fails after the check: exits non-zero and does not delete the profile" \
+  '[ $rc -ne 0 ] && [[ $out == *"colima ssh --profile ci fails"* ]] && ! called "colima delete"'
+run setup
+check "setup with no token, colima ssh fails after the check: says that colima ssh fails" \
+  '[ $rc -ne 0 ] && [[ $out == *"colima ssh --profile ci fails"* ]] && [[ $out != *"no runner"* ]]'
 
 # installdependencies.sh fails one time.
 reset

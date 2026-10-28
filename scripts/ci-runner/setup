@@ -61,7 +61,7 @@ stopped)
 esac
 need_vm
 # Without a token, the runner must be registered. Find that out before the next change.
-if [ -z "$token" ] && ! vm test -f "$RUNNER_DIR/.runner"; then
+if [ -z "$token" ] && ! vm_has "$RUNNER_DIR/.runner"; then
   die "no token, and no runner in the profile $PROFILE. Get a token on $TOKEN_PAGE"
 fi
 
@@ -113,7 +113,7 @@ fi
 # installdependencies.sh of $RUNNER_VERSION all passed.
 vm_user=$(vm id -un)
 installed="$RUNNER_DIR/.setup-installed-$RUNNER_VERSION"
-if vm test -f "$RUNNER_DIR/.runner"; then
+if vm_has "$RUNNER_DIR/.runner"; then
   if [ -n "$token" ]; then
     say ok "the VM has a local registration of the runner: the token is not used"
   else
@@ -121,7 +121,7 @@ if vm test -f "$RUNNER_DIR/.runner"; then
   fi
 else
   [ -n "$token" ] || die "no token, and no runner in the profile $PROFILE. Get a token on $TOKEN_PAGE"
-  if vm test -f "$installed"; then
+  if vm_has "$installed"; then
     say ok "the runner $RUNNER_VERSION is in $RUNNER_DIR"
   else
     say do "download the runner $RUNNER_VERSION to $RUNNER_DIR"
@@ -145,7 +145,7 @@ case " $(vm id -nG "$vm_user") " in
   say do "add the user $vm_user to the group docker"
   vm sudo usermod -aG docker "$vm_user" ;;
 esac
-if vm test -f "$RUNNER_DIR/.service"; then
+if vm_has "$RUNNER_DIR/.service"; then
   say ok "the runner service is installed"
 else
   say do "install the runner service"
