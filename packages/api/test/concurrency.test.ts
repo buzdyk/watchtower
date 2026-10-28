@@ -217,12 +217,16 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
   });
 
   it("takes the write lock in the transaction of write, and holds it until the commit", async () => {
-    const locked = await api(one).write(async (tx) => {
+    const advisory = "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND pid = $1 AND granted";
+    const { pid, n } = await api(one).write(async (tx) => {
       const { rows } = (await tx.execute(
-        sql`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted`,
-      )) as unknown as { rows: { n: number }[] };
-      return rows[0]!.n;
+        sql`SELECT pg_backend_pid() AS pid, count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted`,
+      )) as unknown as { rows: { pid: number; n: number }[] };
+      return rows[0]!;
     });
-    expect(locked).toBe(1);
+    expect(n).toBe(1);
+    // The backend of the write after the commit: it holds no lock.
+    const { rows } = await admin.query<{ n: number }>(advisory, [pid]);
+    expect(rows[0]!.n).toBe(0);
   });
 });
