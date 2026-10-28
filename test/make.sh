@@ -2,6 +2,9 @@
 # Checks the runner targets of the Makefile with a stub runner and a fake API, and the network
 # prune and compose calls of up and down and the calls of make prune with a stub docker. The real docker is not used.
 set -u
+# The test runs in a session of its own, so a signal of the stop to a group or a session of the test
+# cannot get to the shell that called it (WT-495).
+[ "$(ps -o sid= -p $$ | tr -d ' ')" = "$$" ] || exec setsid -w bash "$0" "$@"
 cd "$(dirname "$0")/.."
 # A run of the runner has WATCHTOWER_RUN in its env, and with it no runner starts. The checks
 # below set it only where they test it. pnpm test runs this file with the marker.
@@ -37,8 +40,9 @@ api=$!
 cleanup() {
   pid=$(cat "$tmp/runner.pid" 2>/dev/null) && pkill -KILL -s "$pid" 2>/dev/null
   # The stubs that the test started outside make lead their own sessions.
-  for pid in $(pgrep -f "^sh test/stub-runner.sh $tmp"); do pkill -KILL -s "$pid" 2>/dev/null; done
+  for pid in $(pgrep -f "^sh test/stub-runner.sh $tmp( |$)"); do pkill -KILL -s "$pid" 2>/dev/null; done
   kill -KILL "$(cat "$tmp/sibling" 2>/dev/null)" 2>/dev/null
+  for pid in $(cat "$tmp/standins" 2>/dev/null); do pkill -KILL -s "$pid" 2>/dev/null; done
   kill "$api" 2>/dev/null
   rm -rf "$tmp"
 }
@@ -203,9 +207,63 @@ pkill -KILL -s "$wt_sid"
 m runner >/dev/null
 
 pid=$(cat "$tmp/runner.pid"); pkill -KILL -s "$pid"; sleep 0.2
-echo 999999 > "$tmp/runner.pid"
+# The pid of a process that the test started and reaped: no process has it, unless the system gave it
+# to a new process since.
+sleep 0 & dead=$!; wait "$dead"
+echo "$dead" > "$tmp/runner.pid"
 out=$(m runner 2>&1); rc=$?
 check "a stale pid file is replaced, no error" '[ $rc -eq 0 ] && alive "$(cat "$tmp/runner.pid")" && [[ $out != *stopping* ]]'
+
+# A reused pid (WT-495): the pid of the pid file or of an entry of the scan now belongs to another
+# process. The stand-in is a live process that is not a stub: a sleep that leads a session of its own,
+# with a second sleep in its group and session. A signal to it, its group or its session kills one of
+# them. For the pid file, the stand-in started after the mtime of the file. For an entry of the scan,
+# STOP_HOOK adds the pid of the stand-in to the scan, with a start time that is not its own: as when the
+# scan found a process that exited, and the stand-in then got its pid.
+standin() {
+  setsid sh -c 'sleep 600 & exec sleep 600' </dev/null >/dev/null 2>&1 &
+  disown
+  q=$!; echo "$q" >> "$tmp/standins"
+  for _ in $(seq 30); do [ "$(session_count "$q")" -eq 2 ] && break; sleep 0.1; done
+}
+intact() { alive "$q" && [ "$(session_count "$q")" -eq 2 ]; }
+# Stops with a hook that runs the shell text $1 after the scan. $q is the pid of the stand-in.
+hooked() { printf '%s\n' "$1" > "$tmp/hook"; m STOP_HOOK="$tmp/hook" -f Makefile -f - stop <<<'stop: ; @$(stop_runner)'; }
+
+m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+standin; echo "$q" > "$tmp/runner.pid"; touch -d "@$(( $(date +%s) - 60 ))" "$tmp/runner.pid"
+out=$(m runner 2>&1); rc=$?
+check "a pid file with the pid of a process that started after the write: no signal to it or its session" \
+  '[ $rc -eq 0 ] && intact && [[ $out != *stopping* ]] && [ "$(cat "$tmp/runner.pid")" != "$q" ] && alive "$(cat "$tmp/runner.pid")"'
+STUB=ignore-term m runner >/dev/null; stubborn=$(cat "$tmp/runner.pid")
+logged "^stub runner $stubborn " || { echo "FAIL the stub runner $stubborn is not ready after 3 s"; fails=$((fails + 1)); }
+standin
+out=$(hooked "sids=\"\$sids $q\"; starts=\"\$starts $q:1\"")
+check "a session leader of the scan with a new start time gets no SIGTERM and no pkill -s, the runner gets SIGKILL" \
+  '[[ $out == *SIGKILL* ]] && intact && [ "$(session_count "$stubborn")" -eq 0 ]'
+STUB=ignore-term m runner >/dev/null; stubborn=$(cat "$tmp/runner.pid")
+logged "^stub runner $stubborn " || { echo "FAIL the stub runner $stubborn is not ready after 3 s"; fails=$((fails + 1)); }
+out=$(hooked 'kill -KILL "$pid"; for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "/proc/$pid" ] || break; sleep 0.1; done')
+check "pkill -s kills the session of the runner when no process has the pid of its leader" \
+  '[[ $out == *SIGKILL* ]] && [ "$(session_count "$stubborn")" -eq 0 ] && [ "$(stubs)" -eq 0 ]'
+# A top runner process in the session of a live shell: term gives SIGTERM to its process group.
+standin; rm -f "$tmp/clean-stop"
+setsid sh -c "sh test/stub-runner.sh $tmp </dev/null >/dev/null 2>&1 & while :; do sleep 0.1; done" </dev/null >/dev/null 2>&1 & disown
+wait_serving 1; shell_sid=$(sessions_of "$STUB_CWD")
+out=$(hooked "tops=\"\$tops $q\"; procs=\"\$procs $q\"; others=\"\$others $q\"; starts=\"\$starts $q:1\"")
+check "a top process of the scan with a new start time gets no SIGTERM to it or its group, and left does not count it" \
+  'intact && [ -s "$tmp/clean-stop" ] && [[ $out != *SIGKILL* ]] && [ -z "$(serving "$STUB_CWD")" ]'
+pkill -KILL -s "$shell_sid"
+# A child of a runner that ignores SIGTERM, in a session whose leader exited: the stop sends SIGKILL to
+# each process of its tree.
+standin
+setsid sh -c "sh test/stub-runner.sh $tmp ignore-term </dev/null >/dev/null 2>&1 & sleep 0.3" </dev/null >/dev/null 2>&1
+wait_serving 1
+out=$(hooked "procs=\"\$procs $q\"; starts=\"\$starts $q:1\"")
+for _ in $(seq 10); do [ "$(stubs)" -eq 0 ] && break; sleep 0.1; done
+check "a child of the scan with a new start time gets no SIGKILL, the runner gets it" \
+  '[[ $out == *SIGKILL* ]] && intact && [ -z "$(serving "$STUB_CWD")" ] && [ "$(stubs)" -eq 0 ]'
+m runner >/dev/null
 
 STUB=ignore-term m runner >/dev/null
 stubborn=$(cat "$tmp/runner.pid")
