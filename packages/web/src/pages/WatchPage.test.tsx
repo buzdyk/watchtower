@@ -2606,7 +2606,7 @@ describe("mark a watch done", () => {
     expect(actions().getByRole("group")).toBeInTheDocument();
     // Another tab marks the watch done. The focus stays where it was, not on the done line.
     current = doneAt;
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
     expect(await findDoneLine()).not.toHaveFocus();
     await user.click(await actions().findByRole("button", { name: "Resume" }));
 
@@ -2614,7 +2614,7 @@ describe("mark a watch done", () => {
     expect(actions().queryByRole("group")).not.toBeInTheDocument();
   });
 
-  it("drops the error of a failed Resume when a poll shows the watch open", async () => {
+  it("drops the error of a failed Resume when a load shows the watch open", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let current: string | null = doneAt;
@@ -2627,7 +2627,7 @@ describe("mark a watch done", () => {
     expect(await actions().findByRole("alert")).toHaveTextContent("Could not resume the watch: busy");
     // Another tab opens the watch again.
     current = null;
-    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    await reload();
 
     await waitFor(() => expect(markDone()).toBeEnabled());
     expect(actions().queryByRole("alert")).not.toBeInTheDocument();
