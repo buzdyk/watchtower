@@ -146,7 +146,9 @@ export function questionRoutes(db: Db) {
           })
           .where(and(eq(questions.id, question.id), eq(questions.status, "open")))
           .returning(fields(questions));
-        // Another answer came between the read and the update. It made the wakeup.
+        // With one connection (ADR 0014), the read check above stops a second answer. The WHERE protects the
+        // answer on a pool of more than one connection: there, another answer can come between the read and
+        // the update. That answer made the wakeup.
         if (!updated) throw conflict("question is already answered");
         await addWakeup(tx, { reason: "question-answered", runId: question.runId, refId: question.id });
         return { ...updated!, watchId: question.watchId };

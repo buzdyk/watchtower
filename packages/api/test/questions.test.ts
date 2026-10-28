@@ -186,7 +186,7 @@ describe("questions", () => {
   });
 
   // The answer is the lock of its wakeup: one answer, one wakeup, so one resume (WT-450).
-  it("takes one of two answers at the same time, with one wakeup", async () => {
+  it("takes one of two answers that run one after the other, with one wakeup", async () => {
     const { call, run } = await withRun();
     const question = (await call("POST", "/questions", questionInput(run.id))).body;
 

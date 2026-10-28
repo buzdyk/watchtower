@@ -360,7 +360,7 @@ describe("runs", () => {
       expect(await client.runs.get(run.id)).toMatchObject({ status: "running", worktree: null });
     });
 
-    it("sets a waiting run running for one of two changes at the same time", async () => {
+    it("sets a waiting run running for one of two changes that run one after the other", async () => {
       const { call, client } = await setup();
       const run = await agentRun(client);
       await client.questions.create(questionInput(run.id));
@@ -402,7 +402,7 @@ describe("runs", () => {
       });
     });
 
-    it("gives one queued run to one of two claims at the same time", async () => {
+    it("gives one queued run to one of two claims that run one after the other", async () => {
       const { call, client } = await setup();
       const run = await startRun(client, "WT-1");
 
