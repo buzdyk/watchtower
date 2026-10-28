@@ -234,6 +234,14 @@ describe("op_execute once", () => {
     }
   });
 
+  it("runs the command once for two concurrent calls", async () => {
+    const { tools, exec } = await opsSetup("up");
+    const answers = await Promise.all([callTool(tools, OP_EXECUTE), callTool(tools, OP_EXECUTE)]);
+    expect(answers.map((a) => a.error).sort()).toEqual([false, true]);
+    expect(answers.find((a) => a.error)!.text).toBe("op_execute already ran in this run. It runs once. Nothing ran.");
+    expect(exec.lines().filter((l) => l === "make up")).toHaveLength(1);
+  });
+
   it("posts the note of the command before it runs, and refuses in a later turn that finds the note", async () => {
     const { call, fake, exec, make } = await opsSetup("up");
     await call(OP_EXECUTE);

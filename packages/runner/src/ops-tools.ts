@@ -64,6 +64,8 @@ export type OpsToolset = {
   finished: () => OpsFinish | null;
 };
 
+const ONCE = "op_execute already ran in this run. It runs once. Nothing ran.";
+
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 
 const FinishInput = z.object({
@@ -144,27 +146,29 @@ export function createOpsTools({
     `Run the one fixed command of the ${action} action: ${commandText(action)}. It runs once in a run. It checks the conditions of the action again, and refuses when one fails.`,
     {},
     async () => {
-      if (executing || executed || (await ranBefore())) return refuse("op_execute already ran in this run. It runs once. Nothing ran.");
-      if (action === "pull") {
-        const checkout = await ops.checkout().catch((err: Error) => err);
-        if (checkout instanceof Error) return refuse(`The pull does not run: git cannot read the checkout: ${checkout.message}. Nothing ran.`);
-        const blockers = pullBlockers(checkout);
-        if (blockers.length) {
-          lastCheck = { blockers };
-          return refuse(`The pull does not run. ${blockers.join(" ")} Nothing ran.`);
-        }
-      } else {
-        const running = await runningRuns();
-        if (running.length && !(await approved())) {
-          const list = running.map((x) => `${x.id} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"})`).join(", ");
-          return refuse(
-            `${commandText(action)} does not run: these runs are running: ${list}. Ask the user with the options ${GO_ON} and ${STOP} first. Nothing ran.`,
-          );
-        }
-        if (action === "runner") leaseBefore = (await client.runner.get()).lease;
-      }
+      // The guard is set before the first await, so a concurrent call refuses too.
+      if (executing || executed) return refuse(ONCE);
       executing = true;
       try {
+        if (await ranBefore()) return refuse(ONCE);
+        if (action === "pull") {
+          const checkout = await ops.checkout().catch((err: Error) => err);
+          if (checkout instanceof Error) return refuse(`The pull does not run: git cannot read the checkout: ${checkout.message}. Nothing ran.`);
+          const blockers = pullBlockers(checkout);
+          if (blockers.length) {
+            lastCheck = { blockers };
+            return refuse(`The pull does not run. ${blockers.join(" ")} Nothing ran.`);
+          }
+        } else {
+          const running = await runningRuns();
+          if (running.length && !(await approved())) {
+            const list = running.map((x) => `${x.id} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"})`).join(", ");
+            return refuse(
+              `${commandText(action)} does not run: these runs are running: ${list}. Ask the user with the options ${GO_ON} and ${STOP} first. Nothing ran.`,
+            );
+          }
+          if (action === "runner") leaseBefore = (await client.runner.get()).lease;
+        }
         await client.runs.addMessage(r.id, { text: executeNote(action) });
         executed = await ops.execute(action);
       } finally {
