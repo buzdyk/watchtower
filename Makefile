@@ -236,12 +236,9 @@ for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(PID) ] && break; sleep 0.1; done; \
 echo "runner: $$(cat $(PID)), log in $(LOG)"
 endef
 
-# The container step of make prune. Docker compares the until filter of container prune with the
-# creation time, so the step selects the containers itself: a stopped container whose FinishedAt is
-# more than max seconds ago, or a container that never started whose Created is. A running container
-# stays: ps does not list it, the step skips it if it started after the ps, and rm without -f does
-# not remove it. A time that date cannot read keeps the container. A failed ps, inspect or rm warns
-# and sets failed.
+# The container step of make prune. The until filter of container prune compares the creation
+# time, so the step selects by FinishedAt, or by Created for a container that never started.
+# rm has no -f, so a container that started after the ps stays. A time that date cannot read keeps it.
 define prune_containers
 echo "prune: containers that stopped more than $(PRUNE_AGE) ago"; \
 if ! ids=$$($(DOCKER) ps -aq --filter status=exited --filter status=created --filter status=dead) || \
