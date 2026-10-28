@@ -22,7 +22,7 @@ export type LinearMcpPort = {
   callTool: (name: string, args: Record<string, unknown> | undefined, signal?: AbortSignal) => Promise<CallToolResult>;
 };
 
-export const LINEAR_MCP_URL = "https://mcp.linear.app/mcp";
+const LINEAR_MCP_URL = "https://mcp.linear.app/mcp";
 
 // Connects on the first call and keeps the connection for the next runs.
 // After a failure of the connection, the next call connects again.

@@ -21,7 +21,8 @@ and `Grep`, the `watchtower` tools and the Linear read proxy. It loads no user o
 issues also read `worktrees.root`.
 
 The runner gives a run none of its tokens (`SECRETS` in `session-env.ts`). The devcontainer
-has a `gh` login and the OAuth login of the Linear MCP server.
+has a `gh` login. It has no OAuth login for Linear: the `linear` server of `.mcp.json` sends
+`LINEAR_TOKEN` of `.devcontainer/.env` in a header.
 
 `GLOSSARY.md` uses "Chat" for the messages of a watch, the first tab of the watch page.
 
@@ -42,14 +43,14 @@ from its next turn. It gets the draft tools only when it holds the draft of the 
 
 The run of a chat works in `worktrees.root`, on `main`. It loads the setup of a normal Claude Code
 session: the user, project and local settings, `AGENTS.md`, the repo skills, and the MCP servers
-of `.mcp.json`. The runner gives the run its own `linear` server in place of the `linear` server of
-`.mcp.json`: the same URL with no `Authorization` header. It has the default Claude Code tools and
-the `watchtower` tools. It has no `Agent` tool, so a chat has no subagents.
+of `.mcp.json`, which include Linear. It has the default Claude Code tools and the `watchtower`
+tools. It has no `Agent` tool, so a chat has no subagents.
 [ADR 0009](0009-runner-handoff-runs.md) stays as it is.
 
-The run of a chat has no push gate. The runner still gives it no token, and `SECRETS` stays as
-it is. The run uses the logins of the devcontainer: `gh` for GitHub, and the OAuth login for the
-Linear MCP server.
+The run of a chat has no push gate. The runner gives it `LINEAR_TOKEN`, the token that the runner
+reads from `.devcontainer/.env`. The `linear` server of `.mcp.json` sends it in a header. The run
+uses the `gh` login of the devcontainer for GitHub. `LINEAR_TOKEN` stays in `SECRETS`, so the
+runner masks its value in the text that the agent writes out.
 
 A chat commits on `main` and pushes `main` to `origin`, when the person asks. ADR 0007 keeps
 this rule for sessions under `AGENTS.md` that a user starts, and the person leads a chat. The
@@ -66,8 +67,8 @@ a permission prompt. The deny rules of the settings and the hooks of the setting
 
 Rejected:
 
-- Give the run of a chat `GH_TOKEN` and `LINEAR_TOKEN`. The runner keeps its tokens for its own
-  tools (ADR 0007).
+- Keep `LINEAR_TOKEN` from the run of a chat, and use the OAuth login of the Linear MCP server.
+  The devcontainer has no OAuth login for Linear.
 - A chat next to the watch without an issue, as a separate thing. The two would have the same
   messages and extractions.
 - Ask the person in the web app for each permission prompt. Each tool call would wait for the
@@ -78,13 +79,10 @@ Rejected:
 
 - A chat writes to the user's GitHub and Linear accounts with the logins of the devcontainer.
   When a login is missing, the chat has no access of that kind.
-- The `linear` server of `.mcp.json` sends `LINEAR_TOKEN` in a header. A chat does not get
-  `LINEAR_TOKEN`, so that server fails in a chat. The `linear` server of the runner sends no
-  header, so the OAuth login of the devcontainer applies. A change to the Linear server in
-  `.mcp.json` does not change the Linear server of a chat.
-- Claude Code keeps an OAuth login for the name, the URL and the headers of a server. A login of
-  the `linear` server of `.mcp.json` does not apply to the `linear` server of a chat. The Linear
-  note of a chat gives the command that logs in to the server of the chat.
+- A chat writes to Linear with the Linear API key of the runner. The token reaches each `Bash`
+  command of a chat, so a chat can do in Linear all that the token allows.
+- When the `linear` server of a chat fails, the runner posts a note. A new `LINEAR_TOKEN` in
+  `.devcontainer/.env` applies after a rebuild of the container.
 - A scoping run of an issue can read changes of a chat that are not committed or not pushed.
 - A person who leaves a chat open blocks the next chat. Uncommitted changes of a chat that is
   done stay in the checkout for the next chat.
