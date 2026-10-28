@@ -82,6 +82,9 @@ Rejected:
   `LINEAR_TOKEN`, so that server fails in a chat. The `linear` server of the runner sends no
   header, so the OAuth login of the devcontainer applies. A change to the Linear server in
   `.mcp.json` does not change the Linear server of a chat.
+- Claude Code keeps an OAuth login for the name, the URL and the headers of a server. A login of
+  the `linear` server of `.mcp.json` does not apply to the `linear` server of a chat. The Linear
+  note of a chat gives the command that logs in to the server of the chat.
 - A scoping run of an issue can read changes of a chat that are not committed or not pushed.
 - A person who leaves a chat open blocks the next chat. Uncommitted changes of a chat that is
   done stay in the checkout for the next chat.
