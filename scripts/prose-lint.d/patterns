@@ -6,6 +6,12 @@
 # " ## " separator (grep -E, case-insensitive, per line). The hint is shown next to
 # every hit, so make it actionable. Blank lines and # comments are ignored. Add a
 # rule whenever a tic slips through; delete one when it over-fires.
+#
+# A label can end in ":<flag>,<flag>". The flags are not part of the label:
+#   code   the rule runs on the comments of code files only, not on prose files
+#   case   the regex is case-sensitive
+# For a code file the text is the comment text of each line, so "^" is the start of
+# a comment.
 
 # Rhetorical setups. "Two X, not one, and the split is the point"
 x-not-y-and         , not [^,.]{1,40}, and \b                 ## state the choice; drop the "not Y" unless a reader would assume Y
@@ -29,6 +35,10 @@ guard               \bguards?\b                               ## check, precondi
 delve               \bdelve\b                                 ## look at, examine, read
 robust              \brobust\b                                ## say what it survives, or drop
 leverage-verb       \bleverag(e|es|ing)\b                     ## use
+
+# History. The text says what is; git log has the story.
+history             \b(previously|used to|no longer|after the refactor)\b ## say what the code does now; the history goes to git log
+issue-key:code,case ^\s*(WT|NS)-[0-9]+\b                      ## start with what the code does; keep the key only where a reader needs the decision, at the end
 
 # Off by default: these fire on nearly every write.
 #em-dash             —                                        ## comma, colon, or a new sentence
