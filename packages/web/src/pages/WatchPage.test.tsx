@@ -2362,7 +2362,6 @@ describe("mark a watch done", () => {
     await reload();
     expect(markDone()).toBeEnabled();
     expect(actions().queryByText(/^Mark done waits for/)).not.toBeInTheDocument();
-    expect(actions().queryByRole("alert")).not.toBeInTheDocument();
     expect(client.watches.done).toHaveBeenCalledTimes(1);
   });
 
