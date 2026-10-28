@@ -309,6 +309,8 @@ export const CreateReview = z.object({
 // pending wakeups and resumes the run.
 // A file-extraction wakeup resumes no run: the runner files the extraction to Linear.
 // runner-restarted: the runner stopped before the turn of the run ended. Its refId is the run ID.
+// usage-limit: the turn of the run ended at a Claude usage limit. Its refId is the run ID, and it is due at
+// the reset of the limit. Until then, the runner starts no agent turn.
 // A scoping-complete wakeup resumes no agent: the runner publishes the draft to Linear. Its refId is
 // the root of the draft, and its runId is the run of the draft.
 export const WakeupReason = z.enum([
@@ -318,6 +320,7 @@ export const WakeupReason = z.enum([
   "chat-reply",
   "runner-restarted",
   "scoping-complete",
+  "usage-limit",
 ]);
 
 // What starts after the filing of an extraction. scope: the new issue is in Scoping, and the link starts
@@ -336,6 +339,8 @@ export const Wakeup = z.object({
   // file-extraction: what starts after the filing (FileExtraction). Null for a plain File and for the
   // other reasons.
   then: FileThen.nullable(),
+  // When the runner can resume the run. Null: due at once. Only a usage-limit wakeup sets it.
+  dueAt: Timestamp.nullable(),
   createdAt: Timestamp,
 });
 
@@ -592,9 +597,12 @@ export const UpdateRun = z
   .partial();
 
 // The runner stopped before the turn of a running run ended. reason: why, for the error of the run.
-export const InterruptRun = z.object({ reason: z.string().trim().min(1) });
+// resumeAt: the turn ended at a Claude usage limit. The wakeup is usage-limit, due at resumeAt. It is not
+// counted in the INTERRUPT_LIMIT count, and it does not reset that count.
+export const InterruptRun = z.object({ reason: z.string().trim().min(1), resumeAt: Timestamp.optional() });
 
-// The most runner-restarted wakeups in a row for one run. The next interrupt fails the run.
+// The most runner-restarted wakeups in a row for one run. The next interrupt fails the run. A usage-limit
+// wakeup is not counted.
 export const INTERRUPT_LIMIT = 3;
 
 // The error of the 409 of a change to running on a run that is running.
@@ -740,9 +748,23 @@ export const ClaimStop = z.object({
   retryAt: Timestamp,
 });
 
+// The runner is paused at a Claude usage limit: it claims no run and resumes no run until resetsAt.
+// Publishes and filings go on.
+export const UsageLimit = z.object({
+  // The start of the pause, by the clock of the runner.
+  since: Timestamp,
+  // The end of the pause: the latest dueAt of the pending usage-limit wakeups, by the clock of the runner.
+  resetsAt: Timestamp,
+  // The rateLimitType of the Agent SDK, for example five_hour or seven_day. Null when the runner does not
+  // know it, for example after a restart.
+  limit: z.string().min(1).nullable(),
+});
+
 export const ReportRunner = z.object({
   // Null when the runner claims runs.
   claimStop: ClaimStop.nullable(),
+  // Null when the runner is not paused at a usage limit.
+  usageLimit: UsageLimit.nullable(),
 });
 
 // The API sets reportedAt with its own clock.
@@ -1262,6 +1284,7 @@ export type ReportDisk = z.infer<typeof ReportDisk>;
 export type DiskReport = z.infer<typeof DiskReport>;
 export type DiskState = z.infer<typeof DiskState>;
 export type ClaimStop = z.infer<typeof ClaimStop>;
+export type UsageLimit = z.infer<typeof UsageLimit>;
 export type ReportRunner = z.infer<typeof ReportRunner>;
 export type RunnerReport = z.infer<typeof RunnerReport>;
 export type RunnerState = z.infer<typeof RunnerState>;

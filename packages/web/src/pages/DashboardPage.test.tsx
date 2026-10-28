@@ -222,6 +222,7 @@ describe("the claim of the runner", () => {
   const reason = "The claimed run without an ID does not parse: id: Invalid input: expected string, received number";
   const stopped = (retryIn: number): RunnerReport => ({
     claimStop: { reason, since: at(-5 * 60_000), retryAt: at(retryIn) },
+    usageLimit: null,
     reportedAt: at(-5 * 60_000),
   });
 
@@ -245,7 +246,7 @@ describe("the claim of the runner", () => {
 
   it("shows nothing while the runner claims runs, or before the first report", async () => {
     for (const runner of [
-      async () => ({ report: { claimStop: null, reportedAt: at(0) } }),
+      async () => ({ report: { claimStop: null, usageLimit: null, reportedAt: at(0) } }),
       async () => ({ report: null }),
     ]) {
       const client = fakeClient({ runner });
@@ -253,9 +254,34 @@ describe("the claim of the runner", () => {
       await vi.waitFor(() => expect(client.runner.get).toHaveBeenCalled());
       await act(async () => {});
       expect(screen.queryByText(/stopped claiming runs/)).toBeNull();
+      expect(screen.queryByText(/usage limit/)).toBeNull();
       expect(screen.queryByText(/state of the claim/)).toBeNull();
       unmount();
     }
+  });
+
+  it("says that the runner is paused at a usage limit until the reset time", async () => {
+    const usageLimit = { since: at(-60 * 60_000), resetsAt: at(4 * 60 * 60_000), limit: "five_hour" };
+    renderApp(fakeClient({ runner: async () => ({ report: { claimStop: null, usageLimit, reportedAt: at(0) } }) }));
+    const status = await screen.findByText(/paused at a Claude usage limit/);
+    expect(status).toHaveTextContent(
+      `The runner is paused at a Claude usage limit until ${formatDate(usageLimit.resetsAt)}. Queued runs and answers wait.`,
+    );
+    expect(within(status).getByText(formatDate(usageLimit.resetsAt))).toHaveAttribute("dateTime", usageLimit.resetsAt);
+    expect(screen.queryByText(/stopped claiming runs/)).toBeNull();
+  });
+
+  it("shows the pause and the stop together, and the refresh failure once", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const usageLimit = { since: at(-60 * 60_000), resetsAt: at(4 * 60 * 60_000), limit: null };
+    let load: () => Promise<{ report: RunnerReport }> = async () => ({ report: { ...stopped(3 * 60_000), usageLimit } });
+    renderApp(fakeClient({ runner: () => load() }));
+    expect(await screen.findByText(/paused at a Claude usage limit/)).toBeInTheDocument();
+    expect(screen.getByText(/stopped claiming runs/)).toBeInTheDocument();
+    load = down;
+    await reload();
+    expect(screen.getAllByText("Could not refresh.")).toHaveLength(1);
+    expect(screen.getByText(/stopped claiming runs/).closest("p")).toHaveTextContent(/Could not refresh\.$/);
   });
 
   it("warns when the state of the claim does not load", async () => {
@@ -290,7 +316,7 @@ describe("the claim of the runner", () => {
 
   it("says that it could not refresh when a refresh fails after a report with no stop", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let load: () => Promise<{ report: RunnerReport }> = async () => ({ report: { claimStop: null, reportedAt: at(0) } });
+    let load: () => Promise<{ report: RunnerReport }> = async () => ({ report: { claimStop: null, usageLimit: null, reportedAt: at(0) } });
     const client = fakeClient({ runner: () => load() });
     renderApp(client);
     await vi.waitFor(() => expect(client.runner.get).toHaveBeenCalled());

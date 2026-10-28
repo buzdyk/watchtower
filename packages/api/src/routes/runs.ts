@@ -101,7 +101,9 @@ async function interruptsInARow(store: Reader, runId: string): Promise<number> {
   const reasons = await store
     .select({ reason: wakeups.reason })
     .from(wakeups)
-    .where(and(eq(wakeups.runId, runId), notInArray(wakeups.reason, ["file-extraction", "scoping-complete"])))
+    .where(
+      and(eq(wakeups.runId, runId), notInArray(wakeups.reason, ["file-extraction", "scoping-complete", "usage-limit"])),
+    )
     .orderBy(desc(wakeups.createdAt), desc(wakeups.seq));
   const other = reasons.findIndex((w) => w.reason !== "runner-restarted");
   return other === -1 ? reasons.length : other;
@@ -243,12 +245,14 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // The runner stopped before the turn of the run ended. The run is interrupted and gets a wakeup, so a
     // poll resumes it, or it fails after INTERRUPT_LIMIT interrupts in a row, so that a run that stops the
     // runner each time does not loop.
+    // With resumeAt, the turn ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the
+    // limit does not count it.
     .post("/:id/interrupt", async (c) => {
-      const { reason } = await readBody(c, InterruptRun);
+      const { reason, resumeAt } = await readBody(c, InterruptRun);
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         if (run.status !== "running") throw conflict(`only a running run can be interrupted; the run is ${run.status}`);
-        if ((await interruptsInARow(tx, run.id)) >= INTERRUPT_LIMIT) {
+        if (!resumeAt && (await interruptsInARow(tx, run.id)) >= INTERRUPT_LIMIT) {
           const error = `Interrupted ${INTERRUPT_LIMIT} times in a row.`;
           const [row] = await tx
             .update(runs)
@@ -257,7 +261,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .returning(fields(runs));
           return withStack(tx, row!);
         }
-        await addWakeup(tx, { reason: "runner-restarted", runId: run.id, refId: run.id });
+        const wakeup = resumeAt
+          ? { reason: "usage-limit" as const, dueAt: resumeAt }
+          : { reason: "runner-restarted" as const };
+        await addWakeup(tx, { ...wakeup, runId: run.id, refId: run.id });
         const [row] = await tx
           .update(runs)
           .set({ status: "interrupted", error: reason, updatedAt: now() })

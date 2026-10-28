@@ -196,6 +196,8 @@ export const wakeups = pgTable(
     delivered: boolean("delivered").notNull().default(true),
     // file-extraction: what starts after the filing. THEN is a keyword of SQL, so the column has another name.
     then: text("then_start").$type<FileThen>(),
+    // When the runner can resume the run. Null: due at once. Only a usage-limit wakeup sets it.
+    dueAt: timestamptz("due_at"),
   },
   (t) => [index("wakeups_acked_idx").on(t.ackedAt)],
 );
@@ -461,6 +463,10 @@ export const runnerReport = pgTable("runner_report", {
   claimStopReason: text("claim_stop_reason"),
   claimStopSince: timestamptz("claim_stop_since"),
   claimRetryAt: timestamptz("claim_retry_at"),
+  // The pause of the runner at a Claude usage limit. Null when the runner is not paused.
+  usageLimitSince: timestamptz("usage_limit_since"),
+  usageLimitResetsAt: timestamptz("usage_limit_resets_at"),
+  usageLimitType: text("usage_limit_type"),
   reportedAt: timestamptz("reported_at"),
   leaseRunner: text("lease_runner"),
   leasePid: integer("lease_pid"),
