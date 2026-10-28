@@ -7,7 +7,8 @@ const execFileAsync: ExecFn = promisify(execFile);
 
 // The paths that the commits of the worktree change since its merge base with base (for example
 // origin/main), as `git diff --name-only` gives them. Empty when the worktree is null, does not exist,
-// has no commit that base does not have, or git fails.
+// or has no commit that changes a file since the merge base. When git fails, it logs the failure and
+// throws: the caller asks again later, and Jev does not get an empty list in place of the files.
 export function createBranchFiles({
   base,
   exec = execFileAsync,
@@ -28,7 +29,7 @@ export function createBranchFiles({
       return out ? out.split("\n") : [];
     } catch (err) {
       log(`branch files ${worktree}: ${(err as { stderr?: string }).stderr?.trim() || String(err)}`);
-      return [];
+      throw err;
     }
   };
 }

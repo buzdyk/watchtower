@@ -1,13 +1,13 @@
 import type { Client, PendingExtractionHint, PendingHint } from "@watchtower/contract";
 import { abortable } from "./abort.ts";
-import { createBranchFiles } from "./branch-files.ts";
 import { EXTRACTION_HINT_QUESTION, JevError, type JevPort } from "./jev.ts";
 
 export type HintDeps = {
   client: Client;
   jev: JevPort;
-  // The paths that the branch of the worktree changes. Empty for a null worktree.
-  branchFiles?: (worktree: string | null) => Promise<string[]>;
+  // The paths that the branch of the worktree changes. Empty for a null worktree. It rejects when git
+  // fails. The base is origin/<prBase> of the runner, so the caller gives it.
+  branchFiles: (worktree: string | null) => Promise<string[]>;
   log?: (message: string) => void;
 };
 
@@ -26,7 +26,7 @@ type Kind<P> = {
 // extraction with no hint for EXTRACTION_HINT_QUESTION, and stores the hints. After a transient failure,
 // the item has no hint, so the next call asks again. When the signal aborts, the call stops at once. It
 // does not wait for Jev.
-export function createHints({ client, jev, branchFiles = createBranchFiles({ base: "origin/main" }), log = console.error }: HintDeps) {
+export function createHints({ client, jev, branchFiles, log = console.error }: HintDeps) {
   // The items that Jev refused: sightings by sightingId and updatedAt, extractions by extractionId and
   // question. Jev gets no second request for them until the issue or the question changes.
   const refused = new Set<string>();
