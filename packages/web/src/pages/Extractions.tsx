@@ -22,10 +22,11 @@ export function ExtractionsPage() {
   const state = useLive(async (): Promise<WatchedExtraction[]> => {
     const [extractions, watches, runs] = await Promise.all([client.extractions.list(), client.watches.list(), client.runs.list()]);
     const done = new Map(watches.map((w) => [w.id, w.doneAt !== null] as const));
+    const merged = new Set(watches.filter((w) => w.prMergedAt).map((w) => w.id));
     // The runs are newest first, so the first run of a watch is its latest run.
     const latest = new Map<string, string | null>();
     for (const r of runs) if (!latest.has(r.watchId)) latest.set(r.watchId, r.worktree);
-    return toWatched(extractions, done, latest);
+    return toWatched(extractions, done, latest, merged);
   }, topicsOf("allExtractions", "watches", "runs"));
   const changed = (extraction: Extraction) => {
     state.update((list) => list.map((w) => (w.extraction.id === extraction.id ? { ...w, extraction } : w)));
@@ -52,18 +53,20 @@ export function ExtractionsPage() {
   );
 }
 
-// done: true for a done watch. latest: the worktree of the latest run of each watch. The list keeps its
-// order on a change: a filed card stays where it is until the next load.
+// done: true for a done watch. latest: the worktree of the latest run of each watch. merged: the watches whose PR
+// merged, with no Fix here (ADR 0016). The list keeps its order on a change: a filed card stays where it is until
+// the next load.
 export function toWatched(
   extractions: Extraction[],
   done: Map<string, boolean>,
   latest: Map<string, string | null>,
+  merged: Set<string>,
 ): WatchedExtraction[] {
   return extractions
     .map((extraction) => {
       // A watch that is not in the list has not loaded: it gets no action that needs an open watch.
       const open = done.get(extraction.watchId) === false;
-      return { extraction, open, fixable: open && Boolean(latest.get(extraction.watchId)) };
+      return { extraction, open, fixable: open && !merged.has(extraction.watchId) && Boolean(latest.get(extraction.watchId)) };
     })
     .toSorted(
       (a, b) =>
@@ -81,12 +84,10 @@ type ListProps = {
   onChange: (extraction: Extraction) => void;
 };
 
-// The extractions of a watch, oldest first. An unfiled one has "File", "Scope", "Dev" and "Drop", and also
-// "Fix here" when it is fixable. Scope and Dev file it as File does, then the api starts a watch on the new
-// issue. It has no action while the runner files it. When a filing failed for good, the card shows the
-// error with the actions. A filed one shows its issue, and a link to the watch that Scope or Dev started.
-// A fixing one in an open watch has "Back to unfiled" for a fix that does not come. A fixed one has no
-// action and shows the short sha of its commit.
+// The extractions of a watch, oldest first. Unfiled: File, Scope, Dev, Drop, and Fix here when fixable. No
+// action while the runner files it. A failed filing shows the error with the actions. Filed: its issue, and a
+// link to the watch that Scope or Dev started. Fixing in an open watch: "Back to unfiled". Fixed: the short
+// sha. Dropped in an open watch: "File". Jev decided it: "Jev" and the probability. The merge filed it: "Watch Tower".
 export function ExtractionList({ extractions, fixable, open, onChange }: ListProps) {
   if (extractions.length === 0) return <p className="state">No extractions yet.</p>;
   return (
@@ -135,6 +136,25 @@ function HintPercent({ hint, action }: { hint: ExtractionHint | null; action: Ex
   );
 }
 
+// "Jev" and the probability that Jev gave the action that the API took on its answer.
+function DecidedByJev({ hint }: { hint: ExtractionHint | null }) {
+  return (
+    <span className="decided-by">
+      <span className="visually-hidden">Decided by </span>Jev
+      {hint?.answer && <HintPercent hint={hint} action={hint.answer} />}
+    </span>
+  );
+}
+
+// "Watch Tower": the merge of the PR of the watch filed the extraction (ADR 0016).
+function DecidedByWatchTower() {
+  return (
+    <span className="decided-by">
+      <span className="visually-hidden">Decided by </span>Watch Tower
+    </span>
+  );
+}
+
 function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardProps) {
   const client = useClient();
   const id = useId();
@@ -148,6 +168,8 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
   const heading = useRef<HTMLHeadingElement>(null);
   // After Cancel, the form goes away. The button that opened it gets the focus again.
   const focusFile = useRef<FileAction | null>(null);
+  // The status of the card when the form opened: unfiled, or dropped for File that undoes the drop.
+  const openedOn = useRef<string | null>(null);
 
   const send = async (action: () => Promise<Extraction>) => {
     setSending(true);
@@ -172,15 +194,29 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
   const primary: ExtractionAction = answer ?? "file";
   const kind = (action: ExtractionAction) => (action === primary ? "primary" : "secondary");
   const fileable = e.status === "unfiled" && !e.filing;
-  // A load can show that another tab filed or dropped the extraction. Then the form closes, the
-  // status element announces the new state, and the heading gets the focus. While this tab sends,
-  // send does these steps.
+  // File on a dropped extraction undoes the drop. The api files only in a watch that is not done.
+  const refileable = e.status === "dropped" && open;
+  const canFile = fileable || refileable;
+  const openForm = (action: FileAction) => {
+    openedOn.current = status;
+    setEditing(action);
+  };
+  // A load can show that Jev, the merge filing or another tab changed the status of the extraction, or that the
+  // watch is done. Then the form closes, the status element announces the new state, and the heading gets the
+  // focus. While this tab sends, send does these steps.
+  const decidedBy = e.decidedBy;
   useEffect(() => {
-    if (!editing || fileable || sending) return;
+    if (!editing || sending || (canFile && status === openedOn.current)) return;
     setEditing(null);
-    setAnnouncement(`The extraction is ${status} in another tab.`);
+    if (status === openedOn.current) {
+      // The status did not change: the watch is done, and the api files no dropped extraction in a done watch.
+      setAnnouncement("The watch is done.");
+    } else {
+      const by = decidedBy === "jev" ? "by Jev" : decidedBy === "watchtower" ? "by Watch Tower" : "in another tab";
+      setAnnouncement(`The extraction is ${status} ${by}.`);
+    }
     heading.current?.focus();
-  }, [editing, fileable, sending, status]);
+  }, [editing, canFile, sending, status, decidedBy]);
   // A load can show that the runner stopped the filing. The status element announces the error.
   const wasFiling = useRef(e.filing);
   useEffect(() => {
@@ -192,6 +228,8 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
       <p className="card-meta">
         <span className={`badge badge-${status}`}>{status}</span>
         <span>{e.team}</span>
+        {e.decidedBy === "jev" && <DecidedByJev hint={e.hint} />}
+        {e.decidedBy === "watchtower" && <DecidedByWatchTower />}
         {e.issue && <IssueLink issue={e.issue} withTitle cardTitle={e.title} />}
         {e.status === "filed" && e.startedWatchId && (
           <Link to={`/watches/${encodeURIComponent(e.startedWatchId)}`}>Open the watch of {e.issue}</Link>
@@ -205,7 +243,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
       <p className="visually-hidden" role="status">
         {announcement}
       </p>
-      {editing && fileable ? (
+      {editing && canFile ? (
         <FileForm
           extraction={e}
           action={editing}
@@ -245,7 +283,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
                   type="button"
                   className={kind(action)}
                   disabled={sending}
-                  onClick={() => setEditing(action)}
+                  onClick={() => openForm(action)}
                   ref={(button) => {
                     if (button && focusFile.current === action) {
                       focusFile.current = null;
@@ -257,6 +295,24 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
                   <HintPercent hint={e.hint} action={action} />
                 </button>
               ))}
+            </div>
+          )}
+          {refileable && (
+            <div className="actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={sending}
+                onClick={() => openForm("file")}
+                ref={(button) => {
+                  if (button && focusFile.current === "file") {
+                    focusFile.current = null;
+                    button.focus();
+                  }
+                }}
+              >
+                File
+              </button>
             </div>
           )}
           {e.status === "fixing" && open && (

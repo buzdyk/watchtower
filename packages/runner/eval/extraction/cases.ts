@@ -33,8 +33,14 @@ export const readCases = (path: string): Case[] =>
     });
 
 // The label of a stored extraction, from the action of the user. startedKind: the kind of the first run of
-// the watch that the link started after Scope or Dev. Null for an unfiled extraction: it is not a case.
-export function labelOf(extraction: Pick<Extraction, "status" | "startedWatchId">, startedKind: RunKind | null): ExtractionAction | null {
+// the watch that the link started after Scope or Dev. Null for an unfiled extraction, and for an action of Jev or
+// of the merge filing ("watchtower"): they are not cases. An api older than decidedBy sends no decidedBy: the
+// label then takes each action as of the user, also a filing after a merge.
+export function labelOf(
+  extraction: Pick<Extraction, "status" | "startedWatchId"> & { decidedBy?: Extraction["decidedBy"] },
+  startedKind: RunKind | null,
+): ExtractionAction | null {
+  if (extraction.decidedBy !== undefined && extraction.decidedBy !== "user") return null;
   switch (extraction.status) {
     case "unfiled":
       return null;
