@@ -1806,7 +1806,7 @@ describe("restarts", () => {
   // The API is the lock of a turn, so it holds across runner processes (WT-450).
   describe("one turn for each run", () => {
     // One store for the runners: the run and the wakeups that the API keeps. The change to running is a
-    // compare-and-set, as in the API.
+    // compare-and-set, and sets the heartbeat, as in the API.
     function store(initial: ReturnType<typeof stored>, wakeups: ReturnType<typeof wakeup>[]) {
       const { fake, client } = fakeClient();
       let current = initial;
@@ -1823,7 +1823,8 @@ describe("restarts", () => {
         if (change.status === "running" && current.status === "running") {
           throw new ApiRequestError(409, { error: "the run is running" });
         }
-        return (current = { ...current, ...change });
+        const beat = change.status === "running" ? { lastHeartbeatAt: new Date().toISOString() } : {};
+        return (current = { ...current, ...change, ...beat });
       });
       fake.runs.heartbeat.mockImplementation(async () => (current = { ...current, lastHeartbeatAt: new Date().toISOString() }));
       fake.runs.interrupt.mockImplementation(async (id: string, reason: string) => {
@@ -1876,6 +1877,39 @@ describe("restarts", () => {
       expect(a.calls.length + b.calls.length).toBe(1);
       expect([...a.logs, ...b.logs].filter((l) => l.includes("the run is running"))).toHaveLength(1);
       expect(current().status).toBe("done");
+    });
+
+    // A waiting run keeps the heartbeat of its last turn. The turn of runner A sends its first heartbeat only
+    // after the PR check of a handoff run. Until then, the heartbeat check of runner B must not find the run
+    // stale: an interrupt gives B a runner-restarted wakeup and a second turn on the session.
+    it("does not interrupt a run between its change to running and its first heartbeat", async () => {
+      const { fake, client } = store(
+        stored({ kind: "handoff", status: "waiting", branch: "wt-12", lastHeartbeatAt: new Date(0).toISOString() }),
+        [wakeup()],
+      );
+      const script: Script = async function* () {
+        yield init("sdk-1");
+        yield result();
+      };
+      const pr = deferred();
+      const githubA = fakeGitHub();
+      const open = githubA.findOpenPr.getMockImplementation()!;
+      githubA.findOpenPr.mockImplementation(async (input) => {
+        await pr.promise;
+        return open(input);
+      });
+      const a = runner(client, script, { github: githubA });
+      const b = runner(client, script, { heartbeatMs: 1_000 });
+
+      await a.runner.poll();
+      await vi.waitFor(() => expect(githubA.findOpenPr).toHaveBeenCalled());
+      await b.runner.poll();
+      await b.runner.idle();
+      pr.resolve();
+      await a.runner.idle();
+      expect(fake.runs.interrupt).not.toHaveBeenCalled();
+      expect(a.calls.length + b.calls.length).toBe(1);
+      expect(b.calls).toHaveLength(0);
     });
 
     it("starts no turn on a running run with a pending answer until its runner-restarted wakeup", async () => {
