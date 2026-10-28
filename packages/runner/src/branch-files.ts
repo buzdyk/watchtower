@@ -32,7 +32,6 @@ export function createBranchFiles({
 }) {
   // The worktrees where the last git call failed. It keeps the log to one line for each worktree.
   const failing = new Set<string>();
-  // at: the base of this call, by default base.
   return async (worktree: string | null, at: string = base): Promise<string[]> => {
     if (!worktree) return [];
     if (!exists(worktree)) {

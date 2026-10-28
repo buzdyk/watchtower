@@ -16,7 +16,7 @@ export type OrderPort = {
   of: (run: Run, options?: { atClaim?: boolean }) => Promise<Order>;
   // One check of the queue. Its calls read the branches of origin and the time of the last sync once.
   check: () => (run: Run) => Promise<Order>;
-  // The base when origin has the branch. Else null: the default base. A merged blocker PR deletes its branch.
+  // The base when origin has the branch. Else null: the default base.
   onOrigin: (base: string | null) => Promise<string | null>;
   // The base of the branch of the issue: the base of its newest dev run, when origin has it. Else null.
   issueBase: (issue: string) => Promise<string | null>;

@@ -645,7 +645,7 @@ export function createRunner({
 
   // The issue tools need an implementation, a handoff or a merge run with a branch and a worktree. The PR of
   // a dev run goes into the base of the run: the branch of its blocker for a stacked run, else prBase. When
-  // origin does not have that branch at open_pr, the PR of the blocker merged, and the PR goes into prBase.
+  // origin does not have that branch at open_pr, the PR goes into prBase.
   function workFor(r: Run): Parameters<typeof toolset>[0]["work"] {
     if (r.kind !== "implementation" && r.kind !== "handoff" && r.kind !== "merge") return undefined;
     if (!r.branch || !r.worktree) return undefined;
