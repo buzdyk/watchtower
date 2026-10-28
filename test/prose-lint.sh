@@ -224,8 +224,17 @@ check "--github --base: the notice gives the number of the hits on changed lines
   '[ "$(gh_base a.md b.md | tail -n 1)" = "::notice::prose-lint: 2 hits" ]'
 check "--github --base: a file with hits on unchanged lines only gives no output and exit 0" \
   'out=$(gh_base c.md); [ $? = 0 ] && [ -z "$out" ]'
+check "--github --base: a SHA that is not a commit gives exit 2 and a message" \
+  '(cd "$tmp/repo" && "$OLDPWD/scripts/prose-lint" --github --base nosuchsha a.md) >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -qx "prose-lint: --base nosuchsha: not a commit" "$tmp/err"'
+check "--github --base: a SHA that is not a commit gives exit 2 also when there is no hit" \
+  '(cd "$tmp/repo" && "$OLDPWD/scripts/prose-lint" --github --base nosuchsha --) >/dev/null 2>&1; [ $? = 2 ]'
+check "--github --base: an empty SHA gives exit 2" \
+  '(cd "$tmp/repo" && "$OLDPWD/scripts/prose-lint" --github --base "" a.md) >/dev/null 2>&1; [ $? = 2 ]'
+check "--github --base: a SHA that starts with \"-\" is not an option of git" \
+  '(cd "$tmp/repo" && "$OLDPWD/scripts/prose-lint" --github --base "--output=$tmp/inj" a.md) >/dev/null 2>&1; [ $? = 2 ] && [ ! -e "$tmp/inj" ]'
+printf 'a guard\n' >"$tmp/outside.md"
 check "--github --base: a failed git diff gives exit 2 and a message" \
-  '(cd "$tmp/repo" && "$OLDPWD/scripts/prose-lint" --github --base nosuchsha a.md) >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -qx "prose-lint: git diff -M nosuchsha HEAD failed" "$tmp/err"'
+  'gh_base "$tmp/outside.md" >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -qE "^prose-lint: git diff [0-9a-f]{40} HEAD -- .*/outside.md failed$" "$tmp/err"'
 check "--github --base: no SHA prints the usage and exits 2" \
   'scripts/prose-lint --github --base >/dev/null 2>"$tmp/err"; [ $? = 2 ] && grep -q "Usage:" "$tmp/err"'
 check "--github: an option after a path prints the usage and exits 2" \

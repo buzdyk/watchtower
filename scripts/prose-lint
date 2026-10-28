@@ -36,7 +36,7 @@
 # prose-lint prints "prose-lint: PATH: not readable" on stderr and lints the other files.
 # --github skips a path that does not exist and prints no message: CI gives it the files
 # that the PR adds or changes (git diff --diff-filter=d), and no deleted files. --base exits 2
-# if git diff fails. The hook does not refuse a write that it cannot check:
+# if SHA is not a commit or git diff fails. The hook does not refuse a write that it cannot check:
 # it tells the user that the file was not checked.
 set -uo pipefail
 
@@ -238,7 +238,11 @@ case "${1:-}" in
     base=""
     if [ "${1:-}" = --base ]; then
       [ $# -ge 2 ] || { usage >&2; exit 2; }
-      base=$2; shift 2
+      # SHA must give a commit, also when there is no hit. git gets the full SHA of the
+      # commit, so a value that starts with "-" is not an option of git diff.
+      base=$(git rev-parse --verify --quiet --end-of-options "$2^{commit}") \
+        || { printf 'prose-lint: --base %s: not a commit\n' "$2" >&2; exit 2; }
+      shift 2
     fi
     # "--" ends the options. An option after a path is an error: it is not linted as a path.
     if [ "${1:-}" = -- ]; then
