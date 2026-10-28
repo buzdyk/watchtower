@@ -128,11 +128,13 @@ status:
 worktree:
 	scripts/worktree
 
-## Free the space of the docker-in-docker: remove the stopped containers and the build cache older
-## than PRUNE_AGE (default 72h), and the anonymous volumes that no container uses. [PRUNE_AGE=<until>]
+## Free the space of the docker-in-docker: remove the stopped containers created more than
+## PRUNE_AGE ago (default 72h), the build cache older than PRUNE_AGE, and the anonymous volumes that
+## no container uses. [PRUNE_AGE=<until>]
 ## A person runs it. No running container, named volume, image, network or bind mount is touched.
-## A younger stopped container stays: it can be a compose up of another worktree, or a crash that
-## a person reads the logs of. Each step prints the space that Docker freed. A failed step warns and
+## Docker compares PRUNE_AGE with the time that a container was created, not the time that it
+## stopped: a container that stopped a short time ago is removed if it was created before PRUNE_AGE.
+## Each step prints the space that Docker freed. A failed step warns and
 ## the next step runs; make prune then exits non-zero. With WATCHTOWER_RUN, it fails and no step
 ## runs: an agent must not remove the data of other stacks.
 prune:
@@ -142,7 +144,7 @@ prune:
 	fi; \
 	if ! $(DOCKER) info >/dev/null 2>&1; then echo "prune: docker is not reachable" >&2; exit 1; fi; \
 	failed=; \
-	echo "prune: stopped containers older than $(PRUNE_AGE)"; \
+	echo "prune: stopped containers created more than $(PRUNE_AGE) ago"; \
 	$(DOCKER) container prune -f --filter "until=$(PRUNE_AGE)" || \
 		{ echo "prune: warning, the container prune failed" >&2; failed=1; }; \
 	echo "prune: anonymous volumes that no container uses"; \
