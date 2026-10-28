@@ -165,6 +165,14 @@ export function pullFollowUp(files: string[]): OpsAction | null {
   return null;
 }
 
+// The files that the supervisor loads at its start: its code and the contract. A change to them takes effect
+// only after make supervisor.
+const SUPERVISOR_FILES = ["supervisor.ts", "ops.ts", "ops-tools.ts", "prompts.ts"].map((f) => `packages/runner/src/${f}`);
+
+export function changesSupervisor(files: string[]): boolean {
+  return files.some((f) => SUPERVISOR_FILES.includes(f) || f.startsWith("packages/contract/"));
+}
+
 // The services of docker compose ps --format json: a JSON array, or one JSON object for each line.
 export function parseComposePs(output: string): RunStackService[] {
   const text = output.trim();

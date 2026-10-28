@@ -52,6 +52,8 @@ The session has no built-in tools and no settings, and a hook denies each other 
 
 The supervisor sets the follow-up of a pull from these rules, not from the agent. A pull that fails before the fast-forward names no follow-up.
 
+When the fast-forward changes `packages/runner/src/supervisor.ts`, `ops.ts`, `ops-tools.ts`, `prompts.ts` or a file in `packages/contract`, the summary says "The pull changed the supervisor. Run `make supervisor` to load the new supervisor." `make supervisor` is not an ops action, so it is not a follow-up.
+
 The pull never resets, stashes or forces. When the fast-forward succeeds and `make install` fails, the run fails and says that the fast-forward happened. A new pull then runs the install again. The new pull changes no files and names no follow-up, so the failed run names it: in `opsFollowUp`, and in the summary as "After the install succeeds, run up."
 
 ## Restarts and the api

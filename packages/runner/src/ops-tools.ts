@@ -1,7 +1,7 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import { type Client, OpsAction, type Run, type RunnerLease, type RunStackService } from "@watchtower/contract";
 import { z } from "zod";
-import { commandText, type CheckoutFacts, type ExecuteResult, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
+import { changesSupervisor, commandText, type CheckoutFacts, type ExecuteResult, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
 import { maskStrings } from "./session-env.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
 
@@ -257,6 +257,7 @@ export function createOpsTools({
         out.push(n ? `The fast-forward changed ${n} files.` : "The checkout was at origin/main already.");
       }
       if (followUp) out.push(followUpLine(followUp));
+      if (supervisorChanged()) out.push(SUPERVISOR_LINE);
       return out;
     }
     if (!executed) {
@@ -269,6 +270,7 @@ export function createOpsTools({
       if (action === "pull" && executed.fastForwarded) {
         out.push("The fast-forward to origin/main happened, and make install failed. Nothing was reset. A new pull runs the install again.");
         if (followUp) out.push(`After the install succeeds, run ${followUp}. ${FOLLOW_UP_WHY[followUp]}`);
+        if (supervisorChanged()) out.push(SUPERVISOR_LINE);
       } else if (action === "pull") {
         out.push("Nothing was reset, stashed or forced.");
       } else if (followUp) {
@@ -285,6 +287,11 @@ export function createOpsTools({
     return out;
   }
 
+  // True when the fast-forward of this run changed the code that the supervisor loads.
+  function supervisorChanged(): boolean {
+    return action === "pull" && !!executed?.fastForwarded && changesSupervisor(executed.changedFiles ?? []);
+  }
+
   // The reason of a follow-up is known only for a pull: the files that it changed.
   function followUpLine(followUp: OpsAction): string {
     return action === "pull" ? `Follow-up: ${followUp}. ${FOLLOW_UP_WHY[followUp]}` : `Follow-up: ${followUp}.`;
@@ -296,6 +303,9 @@ export function createOpsTools({
     finished: () => finished,
   };
 }
+
+// make supervisor is not an ops action: the supervisor cannot restart itself in a run. So it is a fact, not a follow-up.
+const SUPERVISOR_LINE = "The pull changed the supervisor. Run `make supervisor` to load the new supervisor.";
 
 const FOLLOW_UP_WHY: Record<OpsAction, string> = {
   up: "The pull changed the dependencies or the image of the stack. They take effect after up.",

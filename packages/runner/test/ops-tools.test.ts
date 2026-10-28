@@ -227,8 +227,43 @@ describe("the follow-up of a pull", () => {
     expect(tools.finished()).toEqual({
       status: "done",
       followUp: "up",
-      summary: "Pulled 2 files.\n\nThe fast-forward changed 2 files.\n\nFollow-up: up. The pull changed the dependencies or the image of the stack. They take effect after up.",
+      summary: "Pulled 2 files.\n\nThe fast-forward changed 2 files.\n\nFollow-up: up. The pull changed the dependencies or the image of the stack. They take effect after up.\n\nThe pull changed the supervisor. Run `make supervisor` to load the new supervisor.",
     });
+  });
+});
+
+describe("a pull that changes the supervisor", () => {
+  const fact = "The pull changed the supervisor. Run `make supervisor` to load the new supervisor.";
+
+  it("says in the summary to run make supervisor, for each file that the supervisor loads and for the contract", async () => {
+    for (const f of [
+      "packages/runner/src/supervisor.ts",
+      "packages/runner/src/ops.ts",
+      "packages/runner/src/ops-tools.ts",
+      "packages/runner/src/prompts.ts",
+      "packages/contract/src/schemas.ts",
+    ]) {
+      const { call, tools } = await opsSetup("pull", { files: [f, "docs/stack.md"] });
+      await call(OP_EXECUTE);
+      await call(OP_FINISH, { status: "done", summary: "Pulled." });
+      expect(tools.finished()!.summary, f).toContain(fact);
+      // make supervisor is not an ops action, so it is no follow-up.
+      expect(tools.finished()!.followUp, f).toBe("runner");
+    }
+  });
+
+  it("says it also when make install fails after the fast-forward", async () => {
+    const { call, tools } = await opsSetup("pull", { files: ["packages/contract/src/client.ts"], fail: { "make install": { exitCode: 1, output: "ERR\n" } } });
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "failed", summary: "make install failed." });
+    expect(tools.finished()!.summary).toContain(fact);
+  });
+
+  it("does not say it when the pull changed no file that the supervisor loads", async () => {
+    const { call, tools } = await opsSetup("pull", { files: ["packages/runner/src/runner.ts", "packages/api/src/app.ts"] });
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "done", summary: "Pulled." });
+    expect(tools.finished()!.summary).not.toContain("make supervisor");
   });
 });
 
