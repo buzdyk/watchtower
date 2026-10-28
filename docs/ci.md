@@ -25,7 +25,8 @@ workflow.
 2. GitHub: open the `RunsOnEntryPoint` URL from the stack outputs. On that page, register the
    RunsOn GitHub App on the account `buzdyk`. Install the App on `buzdyk/watchtower` only.
 3. License: RunsOn is free for non-commercial use (open source, non-profit and personal
-   non-commercial projects). A commercial license is a yearly fee, from EUR 300 a year. See
+   non-commercial projects). The free license needs a public link back to runs-on.com. A
+   commercial license is a yearly fee, from EUR 300 a year. See
    [RunsOn pricing](https://runs-on.com/pricing/). Pick the license that applies.
 4. Switch: set the repo variable `CI_RUNNER=runs-on` (Settings > Secrets and variables >
    Actions > Variables).
@@ -38,4 +39,4 @@ Delete the repo variable `CI_RUNNER`, or set it to `github`. The next run goes t
 `ubuntu-latest`. Set `CI_RUNNER=runs-on` again to go back to RunsOn.
 
 If the job is slower on RunsOn than on `ubuntu-latest`, change `2cpu-linux-x64` to
-`4cpu-linux-x64` in the workflow.
+`4cpu-linux-x64` in the workflow and in `test/ci.sh`.
