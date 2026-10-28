@@ -1071,7 +1071,8 @@ export const RecordAsk = z.object({
 // the hints and the decisions are the data to calibrate the routing gate (WT-28).
 export const HintAnswer = z.enum(["dev", "scoping"]);
 
-// The lowest probability that gives an answer: dev for a sighting, an action for an extraction (WT-22).
+// The answer of a sighting hint is dev when P(dev) is this value or more. The answer of an extraction
+// hint is the most probable action when its probability is this value or more, else null (WT-22).
 export const DEV_CUTOFF = 0.9;
 export const hintAnswer = (pDev: number): HintAnswer => (pDev >= DEV_CUTOFF ? "dev" : "scoping");
 
