@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { ApiRequestError, type OpsState, Run, type SupervisorReport } from "@watchtower/contract";
+import { type OpsState, Run, type SupervisorReport } from "@watchtower/contract";
 import { runs } from "../src/db/schema.ts";
 import { setup } from "./helpers.ts";
 
@@ -29,7 +29,7 @@ describe("ops", () => {
 
   it("gives 409 with the active ops run while one is queued, running, waiting or interrupted", async () => {
     const { call, client } = await setup();
-    const first = await client.ops.start({ action: "runner" });
+    const { run: first } = await client.ops.start({ action: "runner" });
     const busy = async () => {
       const res = await call("POST", "/ops", { action: "up" });
       expect(res.status).toBe(409);
@@ -44,24 +44,31 @@ describe("ops", () => {
     await client.runs.interrupt(first.id, "The supervisor restarted.");
     expect((await client.runs.get(first.id)).status).toBe("interrupted");
     await busy();
-    // The client throws, and the raw body is the active run.
-    const err = await client.ops.start({ action: "up" }).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(ApiRequestError);
-    expect((err as ApiRequestError).raw).toMatchObject({ id: first.id, status: "interrupted" });
     expect((await client.runs.list()).map((r) => r.id)).toEqual([first.id]);
 
     await client.runs.update(first.id, { status: "done" });
-    expect(await client.ops.start({ action: "up" })).toMatchObject({ opsAction: "up", status: "queued" });
+    expect(await client.ops.start({ action: "up" })).toMatchObject({ started: true, run: { opsAction: "up", status: "queued" } });
+  });
+
+  // The 409 body is a run, and its error is not the error of the request.
+  it("gives the client started false and the active ops run, also when that run has an error", async () => {
+    const { client } = await setup();
+    const { run: first } = await client.ops.start({ action: "runner" });
+    await client.runs.claim({ kind: "ops" });
+    await client.runs.interrupt(first.id, "The supervisor restarted.");
+    const result = await client.ops.start({ action: "up" });
+    expect(result).toEqual({ started: false, run: await client.runs.get(first.id) });
+    expect(result.run).toMatchObject({ id: first.id, status: "interrupted", error: "The supervisor restarted." });
   });
 
   // Each ops run has its own watch and no issue, so the check of the watch and of the issue does not see B.
   it("does not resume a done ops run while another ops run is active", async () => {
     const { call, client } = await setup();
-    const a = await client.ops.start({ action: "pull" });
+    const { run: a } = await client.ops.start({ action: "pull" });
     await client.runs.claim({ kind: "ops" });
     await client.runs.update(a.id, { sdkSessionId: "s1" });
     await client.runs.update(a.id, { status: "done" });
-    const b = await client.ops.start({ action: "up" });
+    const { run: b } = await client.ops.start({ action: "up" });
     for (const status of ["running", "queued", "waiting"]) {
       const res = await call("PATCH", `/runs/${a.id}`, { status });
       expect(res.status, status).toBe(409);
@@ -81,7 +88,7 @@ describe("ops", () => {
     // A watch with an issue and no active run takes a new run of each start kind: only the schema stops ops.
     const { watch: idle, run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(run.id, { status: "done" });
-    const opsRun = await client.ops.start({ action: "pull" });
+    const { run: opsRun } = await client.ops.start({ action: "pull" });
     // The schema error on kind, not the 400 of a check after the schema.
     const badKind = { status: 400, body: { error: "validation failed", issues: [expect.objectContaining({ path: "kind" })] } };
     for (const watchId of [watch.id, idle.id, opsRun.watchId]) {
@@ -96,11 +103,11 @@ describe("ops", () => {
     const { client } = await setup();
     expect(await client.ops.get()).toEqual({ supervisor: null, last: { runner: null, pull: null, up: null } } satisfies OpsState);
 
-    const pull1 = await client.ops.start({ action: "pull" });
+    const { run: pull1 } = await client.ops.start({ action: "pull" });
     await client.runs.update(pull1.id, { status: "done" });
-    const pull2 = await client.ops.start({ action: "pull" });
+    const { run: pull2 } = await client.ops.start({ action: "pull" });
     await client.runs.update(pull2.id, { status: "failed", error: "not on main" });
-    const up = await client.ops.start({ action: "up" });
+    const { run: up } = await client.ops.start({ action: "up" });
     const state = await client.ops.get();
     expect(state.supervisor).toBeNull();
     expect(state.last).toEqual({ runner: null, pull: await client.runs.get(pull2.id), up: await client.runs.get(up.id) });
@@ -155,7 +162,7 @@ describe("supervisor", () => {
 describe("the claim and the wakeups of ops runs", () => {
   it("gives the runner the oldest queued run that is not ops, and the supervisor the oldest queued ops run", async () => {
     const { call, client } = await setup();
-    const ops = await client.ops.start({ action: "runner" });
+    const { run: ops } = await client.ops.start({ action: "runner" });
     const { run: scoping } = await client.watches.create({ prompt: "Look into the logs", kind: "chat" });
     const { run: dev } = await client.watches.create({ issue: "WT-1" });
 
@@ -193,7 +200,7 @@ describe("the claim and the wakeups of ops runs", () => {
 
   it("lists the wakeups of ops runs only with kind ops, and the other wakeups only without kind", async () => {
     const { client } = await setup();
-    const ops = await client.ops.start({ action: "up" });
+    const { run: ops } = await client.ops.start({ action: "up" });
     await client.runs.claim({ kind: "ops" });
     const { run: dev } = await client.watches.create({ issue: "WT-1" });
     await client.runs.claim();

@@ -331,9 +331,17 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       },
     },
     ops: {
-      // A new watch without an issue and its queued ops run. 409 while another ops run is queued, running,
-      // waiting or interrupted: the raw body of the ApiRequestError is that run.
-      start: (input: s.StartOps) => call("POST", "/ops", s.Run, input),
+      // A new watch without an issue and its queued ops run. A 409 is no error: the result has started false and
+      // the ops run that is queued, running, waiting or interrupted.
+      start: async (input: s.StartOps): Promise<s.OpsStartResult> => {
+        try {
+          return { started: true, run: await call("POST", "/ops", s.Run, input) };
+        } catch (err) {
+          const busy = err instanceof ApiRequestError && err.status === 409 ? s.Run.safeParse(err.raw) : null;
+          if (busy?.success) return { started: false, run: busy.data };
+          throw err;
+        }
+      },
       // The last report of the supervisor, and the newest ops run of each action.
       get: () => call("GET", "/ops", s.OpsState),
     },

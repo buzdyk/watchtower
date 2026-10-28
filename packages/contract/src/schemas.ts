@@ -1287,6 +1287,8 @@ export type StartOps = z.input<typeof StartOps>;
 export type PutSupervisor = z.input<typeof PutSupervisor>;
 export type SupervisorReport = z.infer<typeof SupervisorReport>;
 export type OpsState = z.infer<typeof OpsState>;
+// The result of POST /ops. started: false when another ops run is active: run is that run.
+export type OpsStartResult = { started: boolean; run: Run };
 export type RunStatus = z.infer<typeof RunStatus>;
 export type CreateRun = z.input<typeof CreateRun>;
 export type StartWatchRun = z.input<typeof StartWatchRun>;
