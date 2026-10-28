@@ -155,7 +155,8 @@ export function createCheckout({
       }
     } catch {
       // A read that fails gives no current checkout, and the skip keeps the reason of the check. A
-      // docker compose ls that fails or times out gives no stack.
+      // docker compose ls that fails or times out gives no stack. It also hides the blocker of commits that
+      // origin/<base> does not have, as in an update.
     }
     const full = blocked === null ? reason : `${blocked} (${reason})`;
     if (fetchError !== null) return skipped(withFetchError(full, fetchError), false);

@@ -423,6 +423,13 @@ describe("createCheckout", () => {
       expect(exec.mock.calls.some(([file]) => file === "docker")).toBe(true);
     });
 
+    it("gives only the reason of the check, not the commits that origin/main does not have, when docker compose ls fails, as the update does", async () => {
+      const stacks = Object.assign(new Error("exit 1"), { stderr: "Cannot connect to the Docker daemon" });
+      const { checkout, gitCalls } = setup({ stacks, ancestor: false, behind: "2" });
+      expect(await checkout.check(TURN)).toEqual({ status: "skipped", reason: TURN, commit: OLD, behind: 2 });
+      expect(gitCalls().map((a) => a[0])).not.toContain("merge-base");
+    });
+
     it("gives the stack, the reason of the check and the error of the fetch when the fetch fails and the stack is up", async () => {
       const { checkout } = setup({ stacks: up, fetch });
       expect(await checkout.check(TURN)).toEqual({
