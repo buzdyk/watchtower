@@ -108,6 +108,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   const [draftFailed, setDraftFailed] = useState(false);
   // The question that the user answered last. Its card gets the focus.
   const [focusId, setFocusId] = useState<string | null>(null);
+  // An answer can make Mark done wait for the run. The watch tells if it does, as after a sent message.
   const answered = (q: Question) => {
     state.update((chat) => ({
       ...chat,
@@ -115,6 +116,10 @@ function WatchChat({ watchId }: { watchId: string }) {
     }));
     openQuestions.update((list) => list.filter((o) => o.id !== q.id));
     setFocusId(q.id);
+    client.watches.get(watchId).then(
+      (watch) => state.update((chat) => ({ ...chat, watch })),
+      () => {},
+    );
   };
   // A 409: the question has an answer from another place. The card shows it as answered. When the
   // get fails, the card stays disabled until the next load.

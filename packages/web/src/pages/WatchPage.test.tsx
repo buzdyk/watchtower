@@ -2289,6 +2289,37 @@ describe("mark a watch done", () => {
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
+  it("loads the watch after the user answers, so Mark done waits for the run to read the answer", async () => {
+    const user = userEvent.setup();
+    // The first load is before the answer. Each load after it has the answer that waits.
+    let loads = 0;
+    page({
+      getWatch: async () => ({
+        ...withRuns(run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),
+        answerWaits: loads++ > 0,
+      }),
+      ofRun: async () => [question()],
+      answer: async () =>
+        question({
+          status: "answered",
+          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+        }),
+    });
+    await openActions();
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription("Mark done waits for a run to end and an answer to the open question."),
+    );
+
+    await user.click(screen.getByRole("tab", { name: "Messages" }));
+    await user.click(within(card()).getByRole("radio", { name: "Linear agent sessions" }));
+    await user.click(within(card()).getByRole("button", { name: "Confirm answer" }));
+    await openActions();
+    await waitFor(() =>
+      expect(markDone()).toHaveAccessibleDescription("Mark done waits for a run to end and the run to read the answer."),
+    );
+    expect(markDone()).toBeDisabled();
+  });
+
   it("disables the button while a message waits for the agent, tells why, and enables it after the reply", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let waits = true;
