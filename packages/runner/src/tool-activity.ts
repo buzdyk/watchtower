@@ -97,22 +97,23 @@ function heredocOrNewline(text: string): number {
 }
 
 // The URL without its credentials, its query and its fragment. They can hold a token. A data: URL shows
-// only its scheme: the rest is its payload. The parser removes leading whitespace and each tab and
-// newline, so the check of the scheme comes after the parse. The check before the parse is for text that
-// does not parse.
+// only its scheme: the rest is its payload.
 function bareUrl(url: string): string {
-  if (/^\s*data:/i.test(url)) return "data:";
+  // The parser removes the C0 controls and spaces at the ends, and each tab and newline. The text below
+  // does the same, so that the cut of a URL that does not parse finds the same scheme and authority.
+  const text = url.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, "").replace(/[\t\n\r]/g, "");
+  if (/^data:/i.test(text)) return "data:";
   try {
-    const u = new URL(url);
-    if (u.protocol === "data:") return "data:";
+    const u = new URL(text);
     if (u.host) return `${u.protocol}//${u.host}${u.pathname}`;
   } catch {
     // The text below cuts a URL that does not parse.
   }
   // A URL that does not parse, or has no host: drop the credentials up to the last @ before the first /,
-  // then cut at the query or the fragment. A ? or a # can be in a password, so the cut comes after.
-  const scheme = url.match(/^([A-Za-z][A-Za-z0-9+.-]*:)?\/\//)?.[0] ?? "";
-  const rest = url.slice(scheme.length);
+  // then cut at the query or the fragment. A ? or a # can be in a password, so the cut comes after. The
+  // parser accepts one or more / or \ after a scheme, so the scheme part takes each of them.
+  const scheme = text.match(/^([A-Za-z][A-Za-z0-9+.-]*:)?[/\\]+/)?.[0] ?? "";
+  const rest = text.slice(scheme.length);
   const slash = rest.indexOf("/");
   const authority = slash === -1 ? rest : rest.slice(0, slash);
   const tail = `${authority.slice(authority.lastIndexOf("@") + 1)}${slash === -1 ? "" : rest.slice(slash)}`;

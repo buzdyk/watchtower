@@ -86,6 +86,14 @@ describe("toolSummary", () => {
     }
   });
 
+  it("drops the credentials of a URL that does not parse after the whitespace, the controls and the slashes that the parser accepts", () => {
+    for (const url of [" https://u:pa?ss@h/x", "\x01https://u:pa?ss@h/x", "ht\ttps://u:pa?ss@h/x", "https:/u:pa?ss@h/x", "https:\\/u:pa?ss@h/x"]) {
+      const summary = toolSummary("WebFetch", { url }, mask);
+      expect(summary).not.toContain("pa");
+      expect(summary).toMatch(/h\/x$/);
+    }
+  });
+
   it("shows only the scheme of a data: URL", () => {
     expect(toolSummary("WebFetch", { url: "data:text/plain;base64,SGVsbG8=" }, mask)).toBe("data:");
     for (const url of [" data:text/plain,X", "\tdata:text/plain,X", "da\nta:text/plain,X"]) {
