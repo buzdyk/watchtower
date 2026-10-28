@@ -62,4 +62,6 @@ When the api does not answer, the supervisor tries each api call again every 2 s
 
 When the supervisor stops, it interrupts the run of its turn. When it crashes, its run stays running with no heartbeat. The next supervisor interrupts an ops run after 3 missed heartbeats (90 seconds). The `runner-restarted` wakeup of the interrupt resumes the run. A command that ran in the cut turn has no result in the new turn, so the run then fails with the state that `op_health` reads.
 
+A run with no Agent SDK session has no turn to resume. Example: the supervisor tried a claim again after the api claimed the run, and no turn started. Then the supervisor starts a new turn with the prompt of the action. The note of `op_execute` in the chat keeps the command to one run.
+
 A message in the chat of an ops watch does not go to the agent. The agent reads only the answers to its questions.

@@ -181,14 +181,13 @@ export function createSupervisor({
       for (const x of wakeups) await client.wakeups.ack(x.id);
       return;
     }
-    if (!found.sdkSessionId) {
-      await client.runs.update(found.id, { status: "failed", error: "No Agent SDK session to resume." });
-      for (const x of wakeups) await client.wakeups.ack(x.id);
-      return;
-    }
-    const prompt = restart
-      ? OPS_RESTART_PROMPT
-      : answersPrompt(await Promise.all(wakeups.map((x) => client.questions.get(x.refId))));
+    const answered = restart ? null : answersPrompt(await Promise.all(wakeups.map((x) => client.questions.get(x.refId))));
+    // A run with no Agent SDK session gets a new turn with the ops prompt. Example: patientClient tried a claim
+    // again after the api claimed the run, and no turn started. The note check of op_execute keeps the command
+    // to one run.
+    const prompt = found.sdkSessionId
+      ? (answered ?? OPS_RESTART_PROMPT)
+      : [opsPrompt(action.data), ...(answered ? [answered] : [])].join("\n\n");
     try {
       await client.runs.update(found.id, { status: "running", error: null });
     } catch (err) {
@@ -199,7 +198,7 @@ export function createSupervisor({
       }
       throw err;
     }
-    await turn({ ...found, opsAction: action.data }, prompt, found.sdkSessionId, () =>
+    await turn({ ...found, opsAction: action.data }, prompt, found.sdkSessionId ?? null, () =>
       Promise.all(wakeups.map((x) => client.wakeups.ack(x.id))).then(() => {}),
     );
   }

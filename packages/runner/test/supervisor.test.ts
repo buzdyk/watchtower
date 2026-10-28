@@ -404,6 +404,51 @@ describe("the supervisor", () => {
     expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
   });
 
+  // patientClient tried a claim again after the api claimed the run: the run has no turn and no session. The
+  // stale check interrupts it, and its wakeup starts a new turn.
+  it("starts a new turn with the ops prompt when the resumed run has no Agent SDK session", async () => {
+    const s = await setup([
+      async function* ({ call, prompt, options }) {
+        expect(prompt).toBe(opsPrompt("up"));
+        expect(options.resume).toBeUndefined();
+        yield init("sdk-new");
+        expect((await call(OP_EXECUTE)).error).toBe(false);
+        await call(OP_HEALTH);
+        await call(OP_FINISH, { status: "done", summary: "The stack is up." });
+        yield result();
+      },
+    ]);
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk2", runId: "ops1", reason: "runner-restarted", refId: "ops1" })]);
+    s.fake.runs.get.mockResolvedValue(opsRun({ status: "interrupted", sdkSessionId: null }));
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(1);
+    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null });
+    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { sdkSessionId: "sdk-new" });
+    expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ error: "No Agent SDK session to resume." }));
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done" }));
+    expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wk2");
+    expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["make up"]);
+  });
+
+  it("refuses op_execute in the new turn of a run with no session when a turn before posted the note", async () => {
+    const s = await setup([
+      async function* ({ call, prompt }) {
+        expect(prompt).toBe(opsPrompt("up"));
+        const res = await call(OP_EXECUTE);
+        expect(res).toMatchObject({ error: true, text: expect.stringContaining("Nothing ran.") });
+        await call(OP_FINISH, { status: "failed", summary: "make up ran in an earlier turn." });
+        yield result();
+      },
+    ]);
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk2", runId: "ops1", reason: "runner-restarted", refId: "ops1" })]);
+    s.fake.runs.get.mockResolvedValue(opsRun({ status: "interrupted", sdkSessionId: null }));
+    s.fake.watches.messages.mockResolvedValue([{ id: "m1", watchId: "wops", author: "agent", runId: "ops1", text: "The supervisor runs `make up`.", subagent: null, createdAt: "2026-10-28T10:00:00.000Z" }]);
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(1);
+    expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: "make up ran in an earlier turn." }));
+  });
+
   it("gives a chat message back, and acks a runner-restarted wakeup of a run that is not interrupted", async () => {
     const s = await setup([]);
     s.fake.wakeups.pending.mockResolvedValue([
