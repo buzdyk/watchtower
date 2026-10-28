@@ -31,7 +31,9 @@ does not have the issue.
 
 The base is kept on the run (`Run.base`). The runner writes it before `make worktree` makes the
 branch. A resume, and a later dev run of the issue, use the base of the newest dev run of the
-issue. `make worktree` does not move an existing branch to a new base.
+issue. A later dev run takes that base only when the primary checkout or `origin` has the
+branch. Else the blockers give the order again. `make worktree` does not move an existing branch
+to a new base.
 
 The base falls back to `main` when `origin` does not have the branch of the blocker. The check
 reads `origin` with `git ls-remote`, not the fetched refs. It is at `open_pr`, at the claim of a
