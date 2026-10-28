@@ -448,6 +448,8 @@ describe("mark a watch done on the merge of its PR", () => {
     expect(await blocked()).toBe("a run of the watch has an open question");
     await client.questions.answer(question.id, { optionKey: "a", text: null });
     await client.runs.update(run.id, { status: "done" });
+    expect(await blocked()).toBe("an answer waits for its run");
+    expect(await client.watches.get(watch.id)).toMatchObject({ prMergedAt: mergedAt, mergeDoneAt: null, doneAt: null });
     for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
 
     await client.watches.addMessage(watch.id, { text: "One more thing." });
