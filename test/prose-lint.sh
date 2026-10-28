@@ -161,6 +161,10 @@ check "file mode: the output format does not change" \
   '[ "$(scripts/prose-lint "$tmp/dir/a.md")" = "$tmp/dir/a.md:1: guard: \"guard\"  -> check, precondition, gate, rejects X, protects Y" ]'
 check "file mode: exit 1 on a hit, 0 when clean" \
   '! scripts/prose-lint "$tmp/dir/a.md" >/dev/null && scripts/prose-lint "$tmp/src/code.ts"'
+check "file mode: a missing path gives exit 2 and a message" \
+  'scripts/prose-lint "$tmp/gone.md" >"$tmp/out" 2>"$tmp/err"; [ $? = 2 ] && [ ! -s "$tmp/out" ] && grep -qx "prose-lint: $tmp/gone.md: not readable" "$tmp/err"'
+check "file mode: a missing path next to a file with a hit still reports the hit, and gives exit 2" \
+  'scripts/prose-lint "$tmp/gone.md" "$tmp/dir/a.md" >"$tmp/out" 2>"$tmp/err"; [ $? = 2 ] && [ "$(cut -d: -f1-3 "$tmp/out")" = "$tmp/dir/a.md:1: guard" ] && grep -qx "prose-lint: $tmp/gone.md: not readable" "$tmp/err"'
 check "file mode: a file of another type, given by name, is linted whole" '[ "$(lint "$tmp/dir/d.yml")" = "1: guard" ]'
 
 check "hook: a Write of a .ts file checks the comments, with the line of the new text" \
