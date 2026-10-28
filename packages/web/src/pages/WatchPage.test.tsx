@@ -1944,6 +1944,27 @@ describe("watch header", () => {
     }
   });
 
+  it.each([
+    ["with an issue", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" }],
+    ["with no issue", { issue: null, prUrl: "https://github.com/buzdyk/watchtower/pull/9" }],
+  ] as const)("shows the done line of a watch %s directly under the title line", async (_, base) => {
+    const doneAt = "2026-10-21T12:00:00.000Z";
+    renderApp(
+      fakeClient({
+        getWatch: async () => ({ ...withRuns(run({ status: "done" })), ...base, doneAt }),
+        getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages", status: "In Progress" }),
+      }),
+      "/watches/w1",
+    );
+    const heading = await screen.findByRole("heading", { level: 1, name: "issue" in base ? "Watch" : "Store the agent messages" });
+    await waitFor(() => expect(headerDone()).not.toBeNull());
+    // The title line holds the heading and the PR icon link. The done line is the next element after it.
+    const line = heading.parentElement!;
+    expect(line.firstElementChild).toBe(heading);
+    expect(within(line).getByRole("link", { name: "Pull request #9" })).toBeInTheDocument();
+    expect(line.nextElementSibling).toBe(headerDone());
+  });
+
   it("shows no done line in the header of an open watch, and drops it after Resume", async () => {
     const user = userEvent.setup();
     const done = { ...withRuns(run({ status: "done" })), doneAt: "2026-10-21T12:00:00.000Z" as string | null };
