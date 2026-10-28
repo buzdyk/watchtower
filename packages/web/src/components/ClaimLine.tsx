@@ -1,14 +1,15 @@
 import { useClient } from "../client.tsx";
 import { formatDate, formatRelative } from "../time.ts";
-import { REFRESH_MS, useNow, usePolling } from "../usePolling.ts";
+import { CLOCK_MS, useNow, useLive } from "../useLive.ts";
+import { topicsOf } from "../topics.ts";
 
 // The line shows while the claim of the runner is stopped. A failed load does not look like a runner
 // that claims runs: a failed first load alerts, and a failed refresh says that the line did not refresh.
 // The line then keeps the last stop.
 export function ClaimLine() {
   const client = useClient();
-  const { data, error } = usePolling(() => client.runner.get(), REFRESH_MS);
-  const clock = useNow(REFRESH_MS);
+  const { data, error } = useLive(() => client.runner.get(), topicsOf("runner"));
+  const clock = useNow(CLOCK_MS);
   if (!data) {
     return error ? (
       <p className="checkout-state checkout-warn" role="alert">

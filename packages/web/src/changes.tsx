@@ -1,0 +1,123 @@
+import { createContext, useContext, type ReactNode } from "react";
+import type { ChangeTopic } from "@watchtower/contract";
+import { CHANGE_RETRY_MS, EVENTS_URL, eventSourceStream, type PortMessage, type Stream, type StreamEvent } from "./stream.ts";
+
+// What the stream of GET /events tells a view. ready: a new connection, so load all the data again, because
+// changes can be missed. lost: the stream failed, so load all the data again, and show the error of a
+// load when the api is down. change: the tables that changed since the last signal.
+export type ChangeSignal = { kind: "ready" } | { kind: "lost" } | { kind: "change"; topics: ReadonlySet<ChangeTopic> };
+
+export type ChangeSource = { subscribe(listener: (signal: ChangeSignal) => void): () => void };
+
+// The changes that a transaction makes come as one change event for each table. The source waits this
+// long after the first one, then sends them all as one signal, so a view loads once for the transaction.
+export const CHANGE_BATCH_MS = 50;
+
+// The signals of a stream, open while a view listens. The changes of a transaction come as one signal.
+function batchChanges(stream: Stream, batchMs = CHANGE_BATCH_MS): ChangeSource {
+  const listeners = new Set<(signal: ChangeSignal) => void>();
+  let unsubscribe: (() => void) | undefined;
+  let pending = new Set<ChangeTopic>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const emit = (signal: ChangeSignal) => {
+    for (const listener of [...listeners]) listener(signal);
+  };
+  const flush = () => {
+    timer = undefined;
+    const topics = pending;
+    pending = new Set();
+    if (topics.size) emit({ kind: "change", topics });
+  };
+  const clear = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    pending = new Set();
+  };
+  const receive = (event: StreamEvent) => {
+    if (event.kind === "change") {
+      pending.add(event.topic);
+      timer ??= setTimeout(flush, batchMs);
+      return;
+    }
+    // Each view loads all its data, so the pending changes are in that load.
+    clear();
+    emit(event);
+  };
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      unsubscribe ??= stream.subscribe(receive);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size || !unsubscribe) return;
+        unsubscribe();
+        unsubscribe = undefined;
+        clear();
+      };
+    },
+  };
+}
+
+// One EventSource for the page.
+export function eventSourceChanges(url: string, { batchMs = CHANGE_BATCH_MS, retryMs = CHANGE_RETRY_MS } = {}): ChangeSource {
+  return batchChanges(eventSourceStream(url, { retryMs }), batchMs);
+}
+
+// The stream of the shared worker, through the port of the tab. The tab sends stop when it hides, and
+// start when it shows again from the cache of the browser: the worker then sends ready. When the worker
+// fails, for example when its script does not load, the tab opens the stream itself.
+function workerStream(worker: SharedWorker, url: string): Stream {
+  const listeners = new Set<(event: StreamEvent) => void>();
+  let inTab: { stream: Stream; unsubscribe?: () => void } | undefined;
+  const emit = (event: StreamEvent) => {
+    for (const listener of [...listeners]) listener(event);
+  };
+  const post = (message: PortMessage) => !inTab && worker.port.postMessage(message);
+  worker.port.onmessage = ({ data }: MessageEvent<StreamEvent>) => emit(data);
+  worker.addEventListener("error", () => {
+    if (inTab) return;
+    inTab = { stream: eventSourceStream(url) };
+    if (listeners.size) inTab.unsubscribe = inTab.stream.subscribe(emit);
+  });
+  addEventListener("pagehide", () => listeners.size && post("stop"));
+  addEventListener("pageshow", (event) => event.persisted && listeners.size && post("start"));
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      if (listeners.size === 1) {
+        if (inTab) inTab.unsubscribe = inTab.stream.subscribe(emit);
+        else post("start");
+      }
+      return () => {
+        if (!listeners.delete(listener) || listeners.size) return;
+        post("stop");
+        inTab?.unsubscribe?.();
+        if (inTab) inTab.unsubscribe = undefined;
+      };
+    },
+  };
+}
+
+// The source of the app. A browser opens a maximum of 6 connections to a host over HTTP/1.1, for all its
+// tabs, and each stream holds one. Thus one shared worker holds the stream for all the tabs, and each tab
+// batches the changes. A browser with no SharedWorker, for example Chrome on Android, opens the stream in
+// the tab.
+export function pageChanges(): ChangeSource {
+  if (typeof SharedWorker === "undefined") return eventSourceChanges(EVENTS_URL);
+  const worker = new SharedWorker(new URL("./changesWorker.ts", import.meta.url), { type: "module", name: "watchtower-changes" });
+  return batchChanges(workerStream(worker, EVENTS_URL));
+}
+
+// No signal: a view with topics loads on mount, then after each FALLBACK_LOAD_MS with no load. The app
+// gives the source of /events.
+const silent: ChangeSource = { subscribe: () => () => {} };
+
+const ChangesContext = createContext<ChangeSource>(silent);
+
+export function ChangesProvider({ source, children }: { source: ChangeSource; children: ReactNode }) {
+  return <ChangesContext value={source}>{children}</ChangesContext>;
+}
+
+export function useChanges(): ChangeSource {
+  return useContext(ChangesContext);
+}
