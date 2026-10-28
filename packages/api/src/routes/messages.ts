@@ -123,8 +123,8 @@ export async function latestRunUnstarted(store: Reader, watchId: string): Promis
 }
 
 // True while a user message waits for the agent: a chat-reply wakeup has no ack, or a message has no
-// wakeup that waits or that the agent read. An ops watch takes no new run (ADR 0017), so no run reads a
-// message with no wakeup: in an ops watch, only a chat-reply wakeup with no ack counts.
+// wakeup that waits or that the agent read. In an ops watch, only a chat-reply wakeup with no ack counts: the
+// watch takes no new run to read the other messages (ADR 0017).
 export async function messageWaits(store: Reader, watchId: string): Promise<boolean> {
   if (!(await isOps(store, watchId)) && (await first(unwokenMessages(store, watchId).limit(1)))) return true;
   const waiting = await first(
