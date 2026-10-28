@@ -271,8 +271,9 @@ describe("answer prompts", () => {
     );
   });
 
-  // WT-449: one block for each answer, in the order of the questions, not of the answers.
-  it("gives one block for each answer, in the order of the questions", () => {
+  // WT-449: one block for each answer, in the given order. The runner gives the order of the questions: two
+  // questions can have the same time.
+  it("gives one block for each answer, in the given order", () => {
     const later = question({
       id: "q2",
       question: "REST or RPC?",
@@ -287,13 +288,19 @@ describe("answer prompts", () => {
       [
         "Your questions have answers. Continue the work.",
         "",
+        "Question: REST or RPC?",
+        "Chosen option: p (RPC)",
+        "",
         "Question: SQLite or Postgres?",
         "Chosen option: a (SQLite)",
         "Answer text: Keep it local.",
-        "",
-        "Question: REST or RPC?",
-        "Chosen option: p (RPC)",
       ].join("\n"),
+    );
+  });
+
+  it("tells the agent that the run resumes when each of its questions has an answer", () => {
+    expect(systemAppend()).toContain(
+      "The run pauses after ask_question. It resumes when each of its questions has an answer, with all the answers in one message.",
     );
   });
 });

@@ -79,7 +79,7 @@ export function systemAppend(
 ): string {
   const decide = [
     "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
-    "The run pauses after ask_question. It resumes with the answer in a new message.",
+    "The run pauses after ask_question. It resumes when each of its questions has an answer, with all the answers in one message.",
     RECORD_BAR,
     ENOSPC_LINE,
     ...(!issue && linear ? [SUGGEST_LINE] : []),
@@ -291,12 +291,11 @@ export function chatReplyPrompt(text: string, questionOpen = false): string {
   ].join("\n");
 }
 
-// The answers of the questions of a run, in one turn: one block for each answer, in the order of the
-// questions.
+// The answers of the questions of a run, in one turn: one block for each answer, in the given order. The
+// caller gives the questions in their order: the time of two questions can be the same.
 export function answersPrompt(questions: Question[]): string {
-  const ordered = [...questions].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const head = ordered.length === 1 ? "Your question has an answer." : "Your questions have answers.";
-  return [`${head} Continue the work.`, ...ordered.map(answerBlock)].join("\n\n");
+  const head = questions.length === 1 ? "Your question has an answer." : "Your questions have answers.";
+  return [`${head} Continue the work.`, ...questions.map(answerBlock)].join("\n\n");
 }
 
 function questionPrompt(q: Question): string {

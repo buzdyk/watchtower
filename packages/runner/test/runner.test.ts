@@ -1593,33 +1593,41 @@ describe("answers to more than one question", () => {
       yield result();
     });
     const { fake } = t;
-    let current = stored(over);
+    const runs = new Map([["run1", stored(over)]]);
+    const current = (id: string) => runs.get(id) ?? stored({ id });
     const pending: ReturnType<typeof wakeup>[] = [];
-    fake.runs.get.mockImplementation(async () => current);
-    fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
+    fake.runs.get.mockImplementation(async (id: string) => current(id));
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
       const change = input as Partial<ReturnType<typeof stored>>;
-      if (change.status === "running" && current.status === "running") {
+      if (change.status === "running" && current(id).status === "running") {
         throw new ApiRequestError(409, { error: RUN_IS_RUNNING });
       }
-      return (current = { ...current, ...change });
+      const next = { ...current(id), ...change };
+      runs.set(id, next);
+      return next;
     });
+    // The order of the API: new first, and the later write first when the times are the same.
     fake.questions.list.mockImplementation(async (params) =>
-      questions.filter((q) => q.runId === params?.runId && (!params?.status || q.status === params.status)),
+      questions.filter((q) => q.runId === params?.runId && (!params?.status || q.status === params.status)).reverse(),
     );
     fake.questions.get.mockImplementation(async (id: string) => questions.find((q) => q.id === id)!);
     fake.wakeups.pending.mockImplementation(async () => [...pending]);
-    fake.wakeups.ack.mockImplementation(async (id: string) => pending.splice(pending.findIndex((w) => w.id === id), 1)[0]!);
+    // The API ignores the ack of a wakeup that is not pending.
+    fake.wakeups.ack.mockImplementation(async (id: string) => {
+      const i = pending.findIndex((w) => w.id === id);
+      return i >= 0 ? pending.splice(i, 1)[0]! : wakeup({ id });
+    });
     // The user answers a question: the API closes it and makes its wakeup.
     const answer = (id: string, optionKey = "a", text = "") => {
       const i = questions.findIndex((q) => q.id === id);
       questions[i] = { ...questions[i]!, status: "answered", answer: { optionKey, text, answeredBy: "greg", answeredAt: claimed.createdAt } };
-      pending.push(wakeup({ id: `w-${id}`, refId: id }));
+      pending.push(wakeup({ id: `w-${id}`, runId: questions[i]!.runId, refId: id }));
     };
     const poll = async () => {
       await t.runner.poll();
       await t.runner.idle();
     };
-    return { ...t, pending, answer, poll, run: () => current, questions };
+    return { ...t, pending, answer, poll, run: () => current("run1"), questions };
   }
 
   it("starts no turn on an answer while the run has another open question, and logs it once", async () => {
@@ -1727,6 +1735,123 @@ describe("answers to more than one question", () => {
       `question-answered q1: ${RUN_IS_RUNNING}. Run run1 resumes when it stops running.`,
       `question-answered q2: ${RUN_IS_RUNNING}. Run run1 resumes when it stops running.`,
     ]);
+  });
+
+  it("starts one turn with each answer when the ack of one wakeup fails, and a later poll acks it with no turn", async () => {
+    const { calls, pending, answer, poll, fake, run, logs } = api({}, asked(2));
+    const ack = fake.wakeups.ack.getMockImplementation()!;
+    let failed = false;
+    fake.wakeups.ack.mockImplementation(async (id: string, ...rest) => {
+      if (id === "w-q2" && !failed) {
+        failed = true;
+        throw new Error("api is down");
+      }
+      return ack(id, ...rest);
+    });
+    answer("q1");
+    answer("q2");
+    await poll();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.prompt).toContain("Question: Question 1?");
+    expect(calls[0]!.prompt).toContain("Question: Question 2?");
+    expect(run().status).toBe("done");
+    expect(pending.map((w) => w.id)).toEqual(["w-q2"]);
+    expect(logs).toEqual(["ack question-answered q2: Error: api is down. A later poll acks it."]);
+    await poll();
+    expect(calls).toHaveLength(1);
+    expect(pending).toEqual([]);
+  });
+
+  it("publishes the draft after the turn of the answers when the ack of one wakeup fails", async () => {
+    const { answer, poll, fake } = api({}, asked(2));
+    fake.drafts.get.mockResolvedValue(draft());
+    const ack = fake.wakeups.ack.getMockImplementation()!;
+    fake.wakeups.ack.mockImplementation(async (id: string, ...rest) => {
+      if (id === "w-q2") throw new Error("api is down");
+      return ack(id, ...rest);
+    });
+    answer("q1");
+    answer("q2");
+    await poll();
+    expect(fake.drafts.complete).toHaveBeenCalledExactlyOnceWith("WT-12");
+  });
+
+  it("gives the answers in the order of the questions when two questions have the same time", async () => {
+    const same = asked(2).map((q) => ({ ...q, createdAt: "2026-10-23T10:00:00.000Z" }));
+    const { calls, answer, poll } = api({}, same);
+    answer("q2");
+    answer("q1");
+    await poll();
+    expect(calls).toHaveLength(1);
+    const prompt = calls[0]!.prompt;
+    expect(prompt.indexOf("Question 1?")).toBeGreaterThan(-1);
+    expect(prompt.indexOf("Question 1?")).toBeLessThan(prompt.indexOf("Question 2?"));
+  });
+
+  it("gives the turn of a run only the answers of that run", async () => {
+    const questions = [...asked(2), question({ id: "q9", runId: "run2", question: "Question 9?", status: "open", answer: null })];
+    const { calls, answer, poll, fake } = api({}, questions);
+    answer("q1");
+    answer("q9");
+    answer("q2");
+    await poll();
+    const own = calls.find((c) => c.prompt.includes("Question 1?"))!;
+    expect(own.prompt).toContain("Question 2?");
+    expect(own.prompt).not.toContain("Question 9?");
+    expect(fake.wakeups.ack.mock.calls.map(([id]) => id).sort()).toEqual(["w-q1", "w-q2", "w-q9"]);
+  });
+
+  it("gives the turn of the answers no review wakeup of the run", async () => {
+    const { calls, pending, answer, poll, fake } = api({}, asked(2));
+    answer("q1");
+    answer("q2");
+    pending.push(wakeup({ id: "wr", reason: "review-answered", refId: "r1" }));
+    await poll();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.prompt).toMatch(/^Your questions have answers\./);
+    expect(fake.wakeups.ack).not.toHaveBeenCalledWith("wr");
+    expect(pending.map((w) => w.id)).toEqual(["wr"]);
+  });
+
+  it("acks each answer of the batch and starts no turn when the watch is done", async () => {
+    const { calls, pending, answer, poll, fake } = api({}, asked(2));
+    fake.runs.update.mockRejectedValueOnce(new ApiRequestError(409, { error: "The watch is done." }));
+    fake.watches.get.mockResolvedValue({ ...(await fake.watches.get("w1")), doneAt: claimed.createdAt });
+    answer("q1");
+    answer("q2");
+    await poll();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack.mock.calls.map(([id]) => id)).toEqual(["w-q1", "w-q2"]);
+    expect(pending).toEqual([]);
+  });
+
+  it("acks each answer of the batch and fails the run when the run has no SDK session ID", async () => {
+    const { calls, pending, answer, poll, fake, run } = api({ sdkSessionId: null }, asked(2));
+    answer("q1");
+    answer("q2");
+    await poll();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack.mock.calls.map(([id]) => id)).toEqual(["w-q1", "w-q2"]);
+    expect(pending).toEqual([]);
+    expect(run().status).toBe("failed");
+  });
+
+  it("starts one turn when a second poll ends its check of the open questions after the first poll", async () => {
+    const { calls, answer, fake, runner, logs } = api({}, asked(2));
+    answer("q1");
+    answer("q2");
+    const list = fake.questions.list.getMockImplementation()!;
+    const gate = deferred();
+    fake.questions.list.mockImplementation(async (params) => {
+      if (params?.status === "open") await gate.promise;
+      return list(params);
+    });
+    const polls = Promise.all([runner.poll(), runner.poll()]);
+    gate.resolve();
+    await polls;
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(logs).toEqual([]);
   });
 });
 
