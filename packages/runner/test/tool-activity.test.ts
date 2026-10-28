@@ -115,6 +115,16 @@ describe("toolSummary", () => {
       expect(bash("echo `a \\` b` <<x\nKEY=v")).toBe("echo `a \\` b`");
     });
 
+    it("goes back to the start of a $((…)) or ((…)) that a backtick closes before its ))", () => {
+      for (const command of [
+        "echo `$(( $'\\' $(cat <<x) ' ` && rm -rf y",
+        "echo `(( $'\\' $(cat <<x) ' ` && rm -rf y",
+      ]) {
+        expect(bash(command)).toBe(command);
+      }
+      expect(bash("echo `$(( a ` <<x\nKEY=v")).toBe("echo `$(( a `");
+    });
+
     it("cuts at a heredoc marker in a $(…) in a double quote", () => {
       expect(bash('echo "$(cat <<EOF\nKEY=v\nEOF\n)"')).toBe('echo "$(cat');
     });

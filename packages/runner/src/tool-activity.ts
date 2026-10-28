@@ -96,14 +96,23 @@ function heredocOrNewline(text: string): number {
   // A backtick context is on the stack.
   let tick = false;
   const end = (i: number) => (cut === -1 ? i : cut);
-  // Close the backtick context and each context above it.
-  const closeTick = () => {
-    for (;;) {
-      const context = stack.pop()!;
-      if (context.kind === "backtick") break;
-      if (context.start !== undefined) open--;
+  // Close the backtick context and each context above it. A ((…)) or $((…)) above it is not arithmetic: its
+  // )) did not come. Then the scan drops the first of them and the contexts above it, puts back the cut
+  // from before it, and goes back to its start. The function gives the index where the scan goes on.
+  const closeTick = (i: number): number => {
+    const at = stack.findLastIndex((context) => context.kind === "backtick");
+    const arith = stack.findIndex((context, index) => index > at && context.start !== undefined);
+    if (arith !== -1) {
+      const context = stack[arith]!;
+      open -= stack.slice(arith).filter((above) => above.start !== undefined).length;
+      stack.length = arith;
+      cut = context.cut!;
+      notArith.add(context.start!);
+      return context.start! - 1;
     }
+    stack.length = at;
     tick = false;
+    return i;
   };
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
@@ -112,8 +121,9 @@ function heredocOrNewline(text: string): number {
     if (c === "\n") return end(i);
     // An escaped backtick does not come here: the backslash skips it. In '…', a backslash does not escape.
     if (c === "`" && tick) {
-      closeTick();
-      if (open === 0 && cut !== -1) return cut;
+      const next = closeTick(i);
+      if (next === i && open === 0 && cut !== -1) return cut;
+      i = next;
       continue;
     }
     if (kind === "single") {
