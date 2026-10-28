@@ -49,30 +49,35 @@ export const routingState = ({ title, description }: RoutingInput) => `Title: ${
 // Jev is hosted and can keep the text that it gets (ADR 0015). The filter takes out the secrets that it can find:
 // the values of the runner secrets, private key blocks, tokens of known formats, and the values of secret names.
 const REDACTED = "[redacted]";
+// A token starts where no letter or digit is in front of it, so value_ghp_... matches. A key block with no END line runs to the end
+// of the part. sk- also takes the Anthropic sk-ant- tokens. A JWT starts at the start of a run, so a long run of eyJ stays linear.
 const PATTERNS: RegExp[] = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /\b(?:ghp|gho|ghs)_[A-Za-z0-9]{16,}/g,
-  /\bgithub_pat_[A-Za-z0-9_]{16,}/g,
-  /\blin_api_[A-Za-z0-9]{16,}/g,
-  /\bsk-ant-[A-Za-z0-9_-]{16,}/g,
-  /\bsk-[A-Za-z0-9_-]{20,}/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\bxox[a-z]-[A-Za-z0-9-]{10,}/g,
-  /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----|$)/g,
+  /(?<![A-Za-z0-9])(?:ghp|gho|ghs)_[A-Za-z0-9]{16,}/g,
+  /(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{16,}/g,
+  /(?<![A-Za-z0-9])lin_api_[A-Za-z0-9]{16,}/g,
+  /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}/g,
+  /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}\b/g,
+  /(?<![A-Za-z0-9])xox[a-z]-[A-Za-z0-9-]{10,}/g,
+  /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
 ];
-// The name stays and the value goes. A value that is already [redacted] stays as it is.
-const NAMED = /([A-Za-z0-9_.-]*(?:password|secret|token|api_key)[A-Za-z0-9_.-]*["']?\s*[:=]\s*)(["']?)(?!\[redacted\])[^\s"']{8,}\2/gi;
+// The name stays and the value goes. The name starts at the start of a run and has at most 64 characters on each side of the
+// secret word, so the time stays linear on a long run. The name, the = or : and the value are on one line. A quoted value can
+// hold the other quote, and its closing quote is optional. A value that is already [redacted] stays as it is.
+const NAMED =
+  /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{0,64}?(?:password|secret|token|api_key)[A-Za-z0-9_.-]{0,64}["']?[ \t]*[:=][ \t]*)(?!["']?\[redacted\])(?:(")[^"\s]{8,}|(')[^'\s]{8,}|[^\s"']{8,})/gi;
 
 const count = (text: string) => text.split(REDACTED).length - 1;
 
 // The filter in front of each Jev call. redactions: the count of [redacted] that the filter put in, over all parts.
+// Each replace counts its matches, so a value that held an earlier [redacted] still counts.
 export function jevState(parts: string[], env: NodeJS.ProcessEnv): { state: string[]; redactions: number } {
   let redactions = 0;
   const state = parts.map((part) => {
     let out = masked(part, env);
-    for (const pattern of PATTERNS) out = out.replace(pattern, REDACTED);
-    out = out.replace(NAMED, (_all, name: string, quote: string) => `${name}${quote}${REDACTED}${quote}`);
     redactions += count(out) - count(part);
+    for (const pattern of PATTERNS) out = out.replace(pattern, () => (redactions++, REDACTED));
+    out = out.replace(NAMED, (_all, name: string, dq?: string, sq?: string) => (redactions++, `${name}${dq ?? sq ?? ""}${REDACTED}`));
     return out;
   });
   return { state, redactions };
