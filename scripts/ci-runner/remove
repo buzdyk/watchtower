@@ -5,9 +5,12 @@
 #
 # Run it on macOS, not in the devcontainer. The steps, in order:
 #   1. In the VM: stop and uninstall the runner service, then config.sh remove. When the profile
-#      does not run, the script skips this step: remove the runner on $RUNNERS_PAGE by hand.
+#      exists and does not run, the script starts it first.
 #   2. Unload and delete the LaunchAgent $AGENT_LABEL.
-#   3. colima delete --profile $PROFILE. The VM and its disk go.
+#   3. colima delete --profile $PROFILE --force --data. The VM, its disk and the container data go.
+# Each step prints a line that starts with "ok" (no change), "do" (a change) or "you" (a step
+# to do by hand). When no profile exists, the script cannot remove the registration: it tells
+# you to remove the runner on $RUNNERS_PAGE by hand.
 #
 # The token: on $RUNNERS_PAGE, the runner > Remove gives "config.sh remove --token <token>".
 # Bash 3.2 (the bash of macOS) runs this script.
@@ -23,9 +26,15 @@ need_colima
 [ -n "$token" ] || die "no removal token. Get one on $RUNNERS_PAGE: the runner > Remove"
 
 # 1. The runner.
-if ! profile_runs; then
-  say ok "the profile $PROFILE does not run: remove the runner on $RUNNERS_PAGE by hand"
+state=$(profile_state)
+if [ "$state" = absent ]; then
+  say you "no profile $PROFILE: remove the runner on $RUNNERS_PAGE by hand"
 else
+  if [ "$state" = stopped ]; then
+    say do "start the profile $PROFILE"
+    colima start --profile "$PROFILE"
+  fi
+  need_vm
   if vm test -f "$RUNNER_DIR/.service"; then
     say do "stop and uninstall the runner service"
     in_runner sudo ./svc.sh stop
@@ -43,6 +52,10 @@ say do "unload and delete the LaunchAgent $AGENT_LABEL"
 launchctl bootout "gui/$(id -u)/$AGENT_LABEL" >/dev/null 2>&1 || true
 rm -f "$plist"
 
-# 3. The profile. --force: the token is the confirmation.
-say do "delete the profile $PROFILE"
-colima delete --profile "$PROFILE" --force
+# 3. The profile. --force: the token is the confirmation. --data: the container data go too.
+if [ "$state" = absent ]; then
+  say ok "no profile $PROFILE to delete"
+else
+  say do "delete the profile $PROFILE"
+  colima delete --profile "$PROFILE" --force --data
+fi

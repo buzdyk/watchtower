@@ -2,10 +2,15 @@
 # Checks scripts/ci-runner/setup and scripts/ci-runner/remove with a stub colima and a stub
 # launchctl on PATH. No real VM. The stubs write each call to $STATE/calls, one line for each.
 # The stub colima keeps the state of the VM in $STATE:
+#   profile        the profile exists. "colima list --json" shows it.
 #   running        the profile runs.
+#   sshfail        each colima ssh fails with 255.
+#   depsfail       the next installdependencies.sh fails, one time.
+#   realdl         the download runs its real body, with the stub curl of $tmp/vmbin.
 #   vm/<path>      the files of the VM. "test -f" and "test -x" look here.
 #   groups         the groups of the VM user.
 #   active/<unit>  the systemd units that run.
+#   github/<name>  the registrations on GitHub. They stay when the VM goes.
 # The stub launchctl keeps the loaded LaunchAgents in $STATE/loaded/<label>.
 set -u
 cd "$(dirname "$0")/.."
@@ -24,14 +29,18 @@ s=$STATE
 echo "colima $*" >>"$s/calls"
 case "$1" in
 status) [ -e "$s/running" ] ;;
-start) touch "$s/running" ;;
-delete) rm -rf "$s/running" "$s/vm" "$s/active" "$s/groups" ;;
+list) if [ -e "$s/profile" ] || [ -e "$s/running" ]; then echo '{"name":"ci","status":"Stopped"}'; fi ;;
+start) touch "$s/profile" "$s/running" ;;
+delete) rm -rf "$s/profile" "$s/running" "$s/vm" "$s/active" "$s/groups" ;;
 ssh)
+  [ ! -e "$s/sshfail" ] || exit 255
   shift 4 # --profile ci --
   mkdir -p "$s/vm" "$s/active"
   case "$1 ${2:-}" in
+  "true ") ;;
   "test -f") [ -f "$s/vm$3" ] ;;
   "test -x") [ -x "$s/vm$3" ] ;;
+  "touch "*) touch "$s/vm$2" ;;
   "id -un") echo ciuser ;;
   "id -nG") cat "$s/groups" 2>/dev/null || echo ciuser ;;
   "cat "*) cat "$s/vm$2" ;;
@@ -44,13 +53,24 @@ ssh)
     if [ -f "$f" ] && [ "$(cat "$f")" = "$7" ]; then echo same; else printf '%s\n' "$7" >"$f"; echo new; fi ;;
   "bash -c")
     case "$4" in
-    _) # the download: $5 is the runner dir.
-      touch "$s/vm$5/config.sh" && chmod +x "$s/vm$5/config.sh" ;;
+    _) # the download: $3 is the body, $5 the runner dir, $6 the URL, $7 the SHA-256.
+      if [ -e "$s/realdl" ]; then
+        PATH="$(dirname "$0")/../vmbin:$PATH" bash -c "$3" _ "$s/vm$5" "$6" "$7"
+      else
+        touch "$s/vm$5/config.sh" && chmod +x "$s/vm$5/config.sh"
+      fi ;;
     *) # in_runner: $4 is the runner dir, then the command.
       d="$s/vm$4"; shift 4
       case "$*" in
-      "./config.sh --unattended"*) touch "$d/.runner" ;;
-      "./config.sh remove"*) rm -f "$d/.runner" ;;
+      "sudo ./bin/installdependencies.sh")
+        if [ -e "$s/depsfail" ]; then rm "$s/depsfail"; echo "installdependencies fails" >&2; exit 1; fi ;;
+      "./config.sh --unattended"*)
+        all="$*"; name=${all##*--name }; mkdir -p "$s/github"
+        if [ -e "$s/github/$name" ] && [[ " $* " != *" --replace "* ]]; then
+          echo "A runner exists with the same name" >&2; exit 1
+        fi
+        touch "$s/github/$name"; echo "$name" >"$d/.runner" ;;
+      "./config.sh remove"*) rm -f "$s/github/$(cat "$d/.runner")" "$d/.runner" ;;
       "sudo ./svc.sh install"*) echo actions.runner.svc >"$d/.service" ;;
       "sudo ./svc.sh uninstall") rm -f "$d/.service" ;;
       "sudo ./svc.sh start") touch "$s/active/actions.runner.svc" ;;
@@ -71,6 +91,17 @@ bootstrap) l=${3##*/}; touch "$s/loaded/${l%.plist}" ;;
 bootout) [ -e "$s/loaded/${2##*/}" ] && rm "$s/loaded/${2##*/}" ;;
 esac
 EOF
+# The stub curl of the VM: "curl -fsSL -o <file> <url>" copies $tmp/runner.tar.gz to <file>.
+mkdir -p "$tmp/vmbin" "$tmp/tarball/bin"
+cat >"$tmp/vmbin/curl" <<'EOF'
+#!/bin/bash
+cp "$(dirname "$0")/../runner.tar.gz" "$3"
+EOF
+printf '#!/bin/sh\n' >"$tmp/tarball/config.sh"
+printf '#!/bin/sh\n' >"$tmp/tarball/bin/installdependencies.sh"
+chmod +x "$tmp/vmbin/curl" "$tmp/tarball/config.sh" "$tmp/tarball/bin/installdependencies.sh"
+tar czf "$tmp/runner.tar.gz" -C "$tmp/tarball" .
+tarball_sha=$(sha256sum "$tmp/runner.tar.gz" | cut -d" " -f1)
 chmod +x "$tmp/bin/colima" "$tmp/bin/launchctl"
 cp "$tmp/bin/launchctl" "$tmp/nocolima/"
 
@@ -117,16 +148,16 @@ reset
 
 run setup tok
 check "setup: exits 0" '[ $rc -eq 0 ]'
-check "setup with no profile: starts it with the resources" \
-  'called "colima start --profile ci --arch aarch64 --cpu 4 --memory 8 --disk 100"'
+check "setup with no profile: starts it with the resources and no mounts" \
+  'grep -qx "colima start --profile ci --arch aarch64 --cpu 4 --memory 8 --disk 100 --mount none" "$STATE/calls"'
 check "setup, LaunchAgent: the plist runs colima start --profile ci at login" \
-  'grep -q "<string>$label</string>" "$plist" && grep -q "<key>RunAtLoad</key>" "$plist" &&
+  'grep -q "<string>$label</string>" "$plist" && tr -d " \n" <"$plist" | grep -qF "<key>RunAtLoad</key><true/>" &&
    tr -d " \n" <"$plist" | grep -qF "<string>$tmp/bin/colima</string><string>start</string><string>--profile</string><string>ci</string></array>"'
 check "setup, LaunchAgent: loaded" "called \"launchctl bootstrap gui/$(id -u) $plist\""
 check "setup, runner: downloads the pinned linux-arm64 runner and checks its SHA-256" \
   'called "actions-runner-linux-arm64-2.338.2.tar.gz $sha" && called "sha256sum -c"'
 check "setup, runner: registers with the labels and the name" \
-  'called "./config.sh --unattended --url https://github.com/buzdyk/watchtower --token tok --labels self-hosted,linux,arm64 --name mini"'
+  'called "./config.sh --unattended --replace --url https://github.com/buzdyk/watchtower --token tok --labels self-hosted,linux,arm64 --name mini"'
 check "setup, runner: the user in the group docker, then the service installed and started" \
   'in_order "./config.sh --unattended" "sudo usermod -aG docker ciuser" "sudo ./svc.sh install ciuser" "sudo ./svc.sh start"'
 check "setup, cleanup: a weekly timer runs docker system prune -af --filter until=168h" \
@@ -154,10 +185,26 @@ run setup
 check "setup, runner registered and the service stopped: starts it, with no token" \
   '[ $rc -eq 0 ] && called "sudo ./svc.sh start" && ! called "config.sh"'
 
-# The VM is lost: the profile runs again with an empty VM.
+rm "$STATE/loaded/$label"
+run setup
+check "setup, LaunchAgent: the plist is the same and the agent is not loaded: loads it" \
+  "[ \$rc -eq 0 ] && called \"launchctl bootstrap gui/$(id -u) $plist\""
+
+unit="$STATE/vm/etc/systemd/system/docker-prune.service"
+echo old >"$unit"
+run setup
+check "setup, cleanup: a changed unit file is written again and systemd reloads it" \
+  '[ $rc -eq 0 ] && grep -qx "ExecStart=/usr/bin/docker system prune -af --filter until=168h" "$unit" &&
+   in_order "sudo systemctl daemon-reload" "sudo systemctl enable --now docker-prune.timer"'
+
+run setup tok3
+check "setup, local registration and a token: says that the token is not used" \
+  '[ $rc -eq 0 ] && [[ $out == *"local registration of the runner: the token is not used"* ]] && ! called "config.sh"'
+
+# The VM is lost: the profile runs again with an empty VM. GitHub keeps the registration.
 rm -rf "$STATE/vm" "$STATE/active" "$STATE/groups"
 run setup tok2
-check "setup with the profile running and no runner: makes the runner again" \
+check "setup with the profile running and no runner: makes the runner again, with --replace" \
   '[ $rc -eq 0 ] && ! called "colima start" && called "--token tok2" && called "sudo ./svc.sh start"'
 
 run remove
@@ -166,7 +213,55 @@ check "remove with no token: fails and changes nothing" \
 run remove rtok
 check "remove: stops and uninstalls the service, removes the runner, the LaunchAgent and the profile" \
   "[ \$rc -eq 0 ] && in_order 'sudo ./svc.sh stop' 'sudo ./svc.sh uninstall' './config.sh remove --token rtok' \
-    'launchctl bootout gui/$(id -u)/$label' 'colima delete --profile ci'"
+    'launchctl bootout gui/$(id -u)/$label' 'colima delete --profile ci --force --data'"
 check "remove: the plist is gone" '[ ! -e "$plist" ]'
+
+# A profile that exists and does not run.
+reset
+run setup tok
+rm -f "$STATE/running"
+run setup
+check "setup with no token and the profile stopped: starts it and does not register again" \
+  '[ $rc -eq 0 ] && called "colima start --profile ci" && ! called "--arch" && ! called "config.sh --unattended"'
+rm -f "$STATE/running"
+run remove rtok
+check "remove with the profile stopped: starts it, removes the runner, then deletes the profile" \
+  '[ $rc -eq 0 ] && in_order "colima start --profile ci" "./config.sh remove --token rtok" "colima delete"'
+
+# No profile.
+reset
+run remove rtok
+check "remove with no profile: exits 0 and says to remove the runner by hand" \
+  '[ $rc -eq 0 ] && [[ $out == "you"*"settings/actions/runners"*"by hand"* ]] && ! called "config.sh" && ! called "colima delete"'
+
+# colima ssh fails, and colima status passes.
+reset
+run setup tok
+touch "$STATE/sshfail"
+run remove rtok
+check "remove, colima ssh fails: exits non-zero and does not delete the profile" \
+  '[ $rc -ne 0 ] && ! called "colima delete"'
+
+# installdependencies.sh fails one time.
+reset
+touch "$STATE/depsfail"
+run setup tok
+check "setup, installdependencies.sh fails: exits non-zero" '[ $rc -ne 0 ] && ! called "config.sh --unattended"'
+run setup tok
+check "setup after a failed installdependencies.sh: runs it again and registers" \
+  '[ $rc -eq 0 ] && called "sudo ./bin/installdependencies.sh" && called "config.sh --unattended"'
+
+# The real download body, with the stub curl.
+reset
+touch "$STATE/realdl"
+RUNNER_SHA256=$tarball_sha run setup tok
+check "setup, download: the right SHA-256 extracts the runner and registers it" \
+  '[ $rc -eq 0 ] && [ -x "$STATE/vm/opt/actions-runner/config.sh" ] && [ ! -e "$STATE/vm/opt/actions-runner/runner.tar.gz" ] &&
+   called "config.sh --unattended"'
+reset
+touch "$STATE/realdl"
+RUNNER_SHA256=0000000000000000000000000000000000000000000000000000000000000000 run setup tok
+check "setup, download: a wrong SHA-256 exits non-zero, with no extract and no registration" \
+  '[ $rc -ne 0 ] && [ ! -e "$STATE/vm/opt/actions-runner/config.sh" ] && ! called "config.sh --unattended"'
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

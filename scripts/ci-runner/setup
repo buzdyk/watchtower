@@ -6,13 +6,17 @@
 # Run it on macOS (Apple silicon), not in the devcontainer. It needs colima (brew install colima).
 # The steps, in order. Each step does nothing when its result is already there, so a second run
 # changes nothing, and a run after the loss of the VM makes the runner again:
-#   1. The Colima profile $PROFILE: colima start with the resources below, when it does not run.
+#   1. The Colima profile $PROFILE: colima start with the resources below and no mounts, when it
+#      does not exist. colima start when it exists and does not run.
 #   2. The LaunchAgent $AGENT_LABEL: it starts the profile at login.
 #   3. The runner in the VM, in $RUNNER_DIR: download of the pinned version with a SHA-256 check,
 #      registration with config.sh, the VM user in the group docker, the systemd service.
-#      A registered runner is not registered again and needs no token.
+#      A VM with a local registration (the file .runner) does not register again and needs no
+#      token. config.sh --replace replaces a registration with the same name on GitHub.
 #   4. A weekly systemd timer in the VM: docker system prune -af --filter until=168h.
-# Each line of the output starts with "ok" (no change) or "do" (a change).
+# Each step prints a line that starts with "ok" (no change) or "do" (a change).
+# No mounts: the VM cannot read or write the files of the Mac. colima keeps this setting in the
+# profile, and the LaunchAgent starts the profile with it.
 #
 # The token: on $TOKEN_PAGE, the command "config.sh ... --token <token>". It is valid for one hour.
 # The variables below and in lib.sh are the defaults. The env can set each of them.
@@ -37,22 +41,28 @@ token=${1:-}
 
 need_colima
 
-# The preflight: without a token, the runner must be registered. Find that out before a change.
-if [ -z "$token" ]; then
-  if ! profile_runs; then
-    die "no token, and the profile $PROFILE does not run. Get a token on $TOKEN_PAGE"
-  fi
-  if ! vm test -f "$RUNNER_DIR/.runner"; then
-    die "no token, and no runner in the profile $PROFILE. Get a token on $TOKEN_PAGE"
-  fi
+# The preflight: without a token, the profile must exist. Find that out before a change.
+state=$(profile_state)
+if [ -z "$token" ] && [ "$state" = absent ]; then
+  die "no token, and no profile $PROFILE. Get a token on $TOKEN_PAGE"
 fi
 
 # 1. The profile.
-if profile_runs; then
-  say ok "the profile $PROFILE runs"
-else
+case $state in
+running)
+  say ok "the profile $PROFILE runs" ;;
+stopped)
   say do "start the profile $PROFILE"
-  colima start --profile "$PROFILE" --arch "$ARCH" --cpu "$CPU" --memory "$MEMORY" --disk "$DISK"
+  colima start --profile "$PROFILE" ;;
+*)
+  say do "make and start the profile $PROFILE"
+  colima start --profile "$PROFILE" --arch "$ARCH" --cpu "$CPU" --memory "$MEMORY" --disk "$DISK" \
+    --mount none ;;
+esac
+need_vm
+# Without a token, the runner must be registered. Find that out before the next change.
+if [ -z "$token" ] && ! vm test -f "$RUNNER_DIR/.runner"; then
+  die "no token, and no runner in the profile $PROFILE. Get a token on $TOKEN_PAGE"
 fi
 
 # 2. The LaunchAgent. launchd gives a short PATH: colima needs limactl from its own dir.
@@ -99,13 +109,19 @@ else
   launchctl bootstrap "$domain" "$plist"
 fi
 
-# 3. The runner.
+# 3. The runner. The marker file records that the download, the SHA-256 check, the extract and
+# installdependencies.sh of $RUNNER_VERSION all passed.
 vm_user=$(vm id -un)
+installed="$RUNNER_DIR/.setup-installed-$RUNNER_VERSION"
 if vm test -f "$RUNNER_DIR/.runner"; then
-  say ok "the runner is registered"
+  if [ -n "$token" ]; then
+    say ok "the VM has a local registration of the runner: the token is not used"
+  else
+    say ok "the VM has a local registration of the runner"
+  fi
 else
   [ -n "$token" ] || die "no token, and no runner in the profile $PROFILE. Get a token on $TOKEN_PAGE"
-  if vm test -x "$RUNNER_DIR/config.sh"; then
+  if vm test -f "$installed"; then
     say ok "the runner $RUNNER_VERSION is in $RUNNER_DIR"
   else
     say do "download the runner $RUNNER_VERSION to $RUNNER_DIR"
@@ -114,9 +130,11 @@ else
       echo "$3  runner.tar.gz" | sha256sum -c -; tar xzf runner.tar.gz; rm runner.tar.gz' \
       _ "$RUNNER_DIR" "$RUNNER_URL" "$RUNNER_SHA256"
     in_runner sudo ./bin/installdependencies.sh
+    vm touch "$installed"
   fi
+  # --replace: after the loss of the VM, GitHub keeps the registration with this name.
   say do "register the runner $RUNNER_NAME"
-  in_runner ./config.sh --unattended --url "$REPO_URL" --token "$token" \
+  in_runner ./config.sh --unattended --replace --url "$REPO_URL" --token "$token" \
     --labels "$RUNNER_LABELS" --name "$RUNNER_NAME"
 fi
 # The service reads the groups of the user when it starts: add the group before the start.

@@ -13,10 +13,27 @@ need_colima() {
   command -v colima >/dev/null 2>&1 || die "colima is not on PATH. Install it: brew install colima"
 }
 
-profile_runs() { colima status --profile "$PROFILE" >/dev/null 2>&1; }
+# profile_state prints "running", "stopped" (the profile exists and does not run) or "absent".
+# colima list --json prints one JSON object for each profile, for example {"name":"ci",...}.
+profile_state() {
+  local list
+  if colima status --profile "$PROFILE" >/dev/null 2>&1; then
+    echo running
+    return
+  fi
+  list=$(colima list --json) || die "colima list fails"
+  case $list in
+  *"\"name\":\"$PROFILE\""*) echo stopped ;;
+  *) echo absent ;;
+  esac
+}
 
 # vm runs a command in the VM. colima ssh quotes each argument for the shell of the VM.
 vm() { colima ssh --profile "$PROFILE" -- "$@"; }
+
+# need_vm stops the script when colima ssh fails. Without it, "vm test -f" reads a failed
+# colima ssh as "the file is absent".
+need_vm() { vm true || die "colima ssh --profile $PROFILE fails"; }
 
 # in_runner runs a command in the VM, in $RUNNER_DIR: svc.sh needs it as the current dir.
 in_runner() { vm bash -c 'cd "$0" && exec "$@"' "$RUNNER_DIR" "$@"; }
