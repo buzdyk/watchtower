@@ -617,6 +617,11 @@ check "a new worktree, bins not executable: the undo removes the worktree and th
 out=$(bm NAME=bins-ok 2>&1); rc=$?
 check "an existing worktree, all bins executable: exit 0, no change" \
   '[ $rc -eq 0 ] && [[ $out == *"bins-ok exists: no change."* ]] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/bins-ok" ]'
+mkdir "$repo/.worktrees/bins-ok/node_modules/.bin/a-dir"
+out=$(bm NAME=bins-ok 2>&1); rc=$?
+check "an existing worktree, a directory in .bin: exit 1, the directory, no WORKTREE=" \
+  '[ $rc -ne 0 ] && [[ $out == *"$repo/.worktrees/bins-ok/node_modules/.bin/a-dir"* ]] && [[ $out != *WORKTREE=* ]]'
+rmdir "$repo/.worktrees/bins-ok/node_modules/.bin/a-dir"
 chmod 644 "$repo/.worktrees/bins-ok/packages/web/node_modules/.bin/vitest"
 out=$(bm NAME=bins-ok 2>&1); rc=$?
 check "an existing worktree, a bin not executable: exit 1, the bad bin and the fix, no WORKTREE=" \

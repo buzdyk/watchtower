@@ -38,14 +38,14 @@
 # primary checkout or in a worktree outside .worktrees/, the script fails. A run that fails
 # removes the worktree that it added, and the branch that it made, so the next run starts again.
 #
-# The bin check: a PATH lookup skips a file that is not executable. npx (npm exec) and the
-# lifecycle scripts put the node_modules/.bin of each ancestor directory on PATH, and a worktree
-# is under repos/watchtower and /workspace. So a bin of the worktree that is not executable falls
-# back to the bin of another checkout, e.g. a second vitest. After pnpm install, and on an
-# existing worktree (also the worktree of $BRANCH), the script reads each entry of
-# node_modules/.bin at the worktree root and in each packages/*. When one or more entries are
-# not executable, the script lists them and fails. It does not repair them. On a new worktree,
-# the undo removes the worktree. An existing worktree is not changed. With
+# The bin check: a PATH lookup skips an entry that is not an executable file, e.g. a directory.
+# npx (npm exec) and the lifecycle scripts put the node_modules/.bin of each ancestor directory
+# on PATH, and a worktree is under repos/watchtower and /workspace. So a bin of the worktree that
+# is not executable falls back to the bin of another checkout, e.g. a second vitest. After pnpm
+# install, and on an existing worktree (also the worktree of $BRANCH), the script reads each
+# entry of node_modules/.bin at the worktree root and in each packages/*. When one or more
+# entries are not executable files, the script lists them and fails. It does not repair them. On
+# a new worktree, the undo removes the worktree. An existing worktree is not changed. With
 # WORKTREE_SKIP_INSTALL=1, a new worktree gets no check.
 #
 # Output: on success, the last line is WORKTREE=<absolute path of the worktree to use>.
@@ -57,19 +57,19 @@ fail() {
 }
 trap 'fail "the command on line $LINENO failed (exit $?)."' ERR
 
-# check_bins <worktree> <fix>: fail when an entry of a node_modules/.bin is not executable.
+# check_bins <worktree> <fix>: fail when an entry of a node_modules/.bin is not an executable file.
 check_bins() {
   local dir f bad=()
   shopt -s nullglob dotglob
   for dir in "$1/node_modules/.bin" "$1"/packages/*/node_modules/.bin; do
     for f in "$dir"/*; do
-      [[ -x "$f" ]] || bad+=("$f")
+      [[ -f "$f" && -x "$f" ]] || bad+=("$f")
     done
   done
   shopt -u nullglob dotglob
   [[ ${#bad[@]} -eq 0 ]] && return 0
   {
-    echo "scripts/worktree: these bins of $1 are not executable:"
+    echo "scripts/worktree: these bins of $1 are not executable files:"
     printf '  %s\n' "${bad[@]}"
     echo "A command in the worktree then runs the bin of another checkout on PATH. $2"
   } >&2
