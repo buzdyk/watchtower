@@ -19,30 +19,40 @@ export const DEFAULT_CONFIG: Config = { mergeMain: "conflicts", handoffAfterDev:
 
 // The values of each setting of watchtower.yaml.
 const SETTINGS = { merge_main: MERGE_MAIN, handoff_after_dev: HANDOFF_AFTER_DEV } as const;
+export type Setting = keyof typeof SETTINGS;
+
+// The config and the settings that the file sets. read is false when the file does not exist.
+export type LoadedConfig = { config: Config; read: boolean; set: Setting[] };
 
 // watchtower.yaml at the root of this checkout, not of the target repo of the runner.
 export const CONFIG_PATH = fileURLToPath(new URL("../../../watchtower.yaml", import.meta.url));
 
 // The config of the runner, from the file at path. A file that does not exist gives DEFAULT_CONFIG, with read
 // false. Throws on a key or a value that the runner does not know.
-export async function loadConfig(path: string): Promise<{ config: Config; read: boolean }> {
+export async function loadConfig(path: string): Promise<LoadedConfig> {
   let text: string;
   try {
     text = await readFile(path, "utf8");
   } catch (err) {
-    if ((err as { code?: unknown }).code === "ENOENT") return { config: DEFAULT_CONFIG, read: false };
+    if ((err as { code?: unknown }).code === "ENOENT") return { config: DEFAULT_CONFIG, read: false, set: [] };
     throw err;
   }
-  return { config: parseConfig(text, path), read: true };
+  return { ...parseConfig(text, path), read: true };
 }
 
-// The lines of the start log: each setting, its value and its source.
-export function configLog({ config, read }: { config: Config; read: boolean }, path = CONFIG_PATH): string[] {
-  const source = read ? path : `default: ${path} does not exist`;
-  return [`merge_main: ${config.mergeMain} (${source})`, `handoff_after_dev: ${config.handoffAfterDev} (${source})`];
+// The lines of the start log: each setting, its value and its source. A setting that the file does not set
+// has the default.
+export function configLog({ config, read, set }: LoadedConfig, path = CONFIG_PATH): string[] {
+  const source = (key: Setting) =>
+    !read ? `default: ${path} does not exist` : set.includes(key) ? path : `default: not set in ${path}`;
+  return [
+    `merge_main: ${config.mergeMain} (${source("merge_main")})`,
+    `handoff_after_dev: ${config.handoffAfterDev} (${source("handoff_after_dev")})`,
+  ];
 }
 
-export function parseConfig(text: string, path = "watchtower.yaml"): Config {
+// The config from the text of the file, and the settings that the text sets.
+export function parseConfig(text: string, path = "watchtower.yaml"): { config: Config; set: Setting[] } {
   let doc: unknown;
   try {
     doc = parse(text) ?? {};
@@ -51,12 +61,14 @@ export function parseConfig(text: string, path = "watchtower.yaml"): Config {
   }
   if (typeof doc !== "object" || Array.isArray(doc)) throw new Error(`${path} must be a map of settings.`);
   const config = { ...DEFAULT_CONFIG };
+  const set: Setting[] = [];
   for (const [key, value] of Object.entries(doc as Record<string, unknown>)) {
     if (!Object.hasOwn(SETTINGS, key)) throw new Error(`${path}: unknown setting ${key}.`);
     const values: readonly string[] = SETTINGS[key as keyof typeof SETTINGS];
     if (!values.includes(value as string)) throw new Error(`${path}: ${key} must be one of ${values.join(", ")}.`);
     if (key === "merge_main") config.mergeMain = value as MergeMain;
     else config.handoffAfterDev = value as HandoffAfterDev;
+    set.push(key as Setting);
   }
-  return config;
+  return { config, set };
 }
