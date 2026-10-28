@@ -82,6 +82,10 @@ EOF
 check "a .ts file: an issue key at the start of a comment is a hit, elsewhere not" \
   '[ "$(lint "$tmp/src/key.ts")" = "$(printf "1: issue-key\n2: issue-key\n6: issue-key")" ]'
 
+printf '// UTF-8 bytes\n// ISO-8601 date\n// AB2-3 x\n// WT-12 x\n' >"$tmp/src/keys.ts"
+printf '# SHA-256 of the body\n# NS-3 x\n' >"$tmp/src/keys.sh"
+check "a code file: only a key of the teams WT and NS is an issue key" \
+  '[ "$(lint "$tmp/src/keys.ts" "$tmp/src/keys.sh")" = "$(printf "2: issue-key\n4: issue-key")" ]'
 printf 'WT-19 (review answers), WT-20 (Agent SDK tools).\n' >"$tmp/src/refs.md"
 check "a .md file: an issue key at the start of a line is no hit" '[ -z "$(lint "$tmp/src/refs.md")" ]'
 

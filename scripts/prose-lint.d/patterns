@@ -38,7 +38,7 @@ leverage-verb       \bleverag(e|es|ing)\b                     ## use
 
 # History. The text says what is; git log has the story.
 history             \b(previously|used to|no longer|after the refactor)\b ## say what the code does now; the history goes to git log
-issue-key:code,case ^\s*[A-Z][A-Z0-9]*-[0-9]+\b                 ## start with what the code does; keep the key only where a reader needs the decision, at the end
+issue-key:code,case ^\s*(WT|NS)-[0-9]+\b                      ## start with what the code does; keep the key only where a reader needs the decision, at the end
 
 # Off by default: these fire on nearly every write.
 #em-dash             —                                        ## comma, colon, or a new sentence
