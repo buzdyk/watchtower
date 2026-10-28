@@ -148,6 +148,24 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
         }
       });
 
+      // The upsert and the read of the holder run in one write. A read of the holder outside the write lets
+      // both takes see no holder, and both get 200.
+      it("gives the lease to one of two runners that take it at the same time, and 409 with that lease to the other", async () => {
+        const [first, second] = pair();
+        const runners = [
+          { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 },
+          { runner: "5d1f7c7e-8b0e-4f6e-b3a4-2d8f6a9c4b02", pid: 202 },
+        ];
+        for (let i = 0; i < 10; i++) {
+          const results = await Promise.all([first, second].map((app, j) => call(app, "PUT", "/runner/lease", runners[j])));
+          expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+          const taken = results.find((r) => r.status === 200)!.body;
+          expect(results.find((r) => r.status === 409)!.body).toEqual(taken);
+          // The holder releases the lease, so the next round starts with no lease.
+          expect((await call(first, "DELETE", "/runner/lease", { runner: taken.runner })).status).toBe(204);
+        }
+      });
+
       it("commits each of the activity inserts that sweep the same old rows", async () => {
         const [first, second] = pair();
         const { body } = await call(first, "POST", "/watches", { prompt: "Look into the logs" });
