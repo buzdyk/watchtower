@@ -433,10 +433,11 @@ describe("the active run indexes", () => {
   }
 
   it("give the 409 of the check for a second active run in a watch", async () => {
+    // A watch without an issue is a chat, so its runs are chat runs (ADR 0011).
     const { call, client } = await race("same");
     const { watch, run } = await client.watches.create({ prompt: "Explore" });
     await client.runs.update(run.id, { status: "done" });
-    expect(await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt: "race" })).toEqual({
+    expect(await call("POST", "/runs", { watchId: watch.id, kind: "chat", prompt: "race" })).toEqual({
       status: 409,
       body: { error: "the watch already has a queued, running, waiting or interrupted run" },
     });
@@ -454,6 +455,7 @@ describe("the active run indexes", () => {
   });
 
   // The rival is in a watch with no issue, and has the id of the run. Thus the run breaks only runs_pkey.
+  // The watch of the run is a chat, so the run is a chat run (ADR 0011).
   it("leave any other unique violation to the 500", async () => {
     const { call, client, db } = await race("w2", "NEW.id");
     await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w2', NULL, '2026-01-01T00:00:00.000Z')`);
@@ -461,7 +463,7 @@ describe("the active run indexes", () => {
     await client.runs.update(run.id, { status: "done" });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt: "race" })).toEqual({
+      expect(await call("POST", "/runs", { watchId: watch.id, kind: "chat", prompt: "race" })).toEqual({
         status: 500,
         body: { error: "internal error" },
       });
