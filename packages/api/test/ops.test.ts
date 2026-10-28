@@ -10,8 +10,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// A message that an ops watch got when the api still took one. The api now refuses it, so the test writes it
-// to the store as the route did.
+// Writes a message to an ops watch through the store: the route refuses it (WT-563).
 const oldMessage = (db: Store, watchId: string, { text }: { text: string }) => addUserMessage(db, watchId, text);
 
 describe("ops", () => {
@@ -137,14 +136,14 @@ describe("ops", () => {
 
   // The ops agent reads only the answers to its questions (ADR 0017): no run reads a message, so it would wait for good.
   it("gives 409 to a message to an ops watch, also after the ops run is done, and writes no message and no wakeup", async () => {
-    const { call, client, db } = await setup();
+    const { call, client } = await setup();
     const { run } = await client.ops.start({ action: "pull" });
     await client.runs.claim({ kind: "ops" });
     await client.runs.update(run.id, { sdkSessionId: "s1" });
     const refused = { status: 409, body: { error: "an ops watch takes no message" } };
     expect(await call("POST", `/watches/${run.watchId}/messages`, { text: "Also pull the tags." })).toMatchObject(refused);
     await client.runs.update(run.id, { status: "done" });
-    await db.update(watches).set({ doneAt: null }).where(eq(watches.id, run.watchId));
+    await client.watches.reopen(run.watchId);
     expect(await call("POST", `/watches/${run.watchId}/messages`, { text: "Did it pull?" })).toMatchObject(refused);
     expect(await client.watches.messages(run.watchId)).toEqual([]);
     expect(await client.wakeups.pending({ kind: "ops" })).toEqual([]);
