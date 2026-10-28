@@ -1289,8 +1289,8 @@ describe("watch draft", () => {
 
   const epic = draft({
     members: [
-      { key: "WT-12", updatedAt: "2026-10-20T09:00:00.000Z" },
-      { key: "WT-13", updatedAt: "2026-10-20T09:00:00.000Z" },
+      { key: "WT-12", updatedAt: "2026-10-20T09:00:00.000Z", textHash: null },
+      { key: "WT-13", updatedAt: "2026-10-20T09:00:00.000Z", textHash: null },
     ],
     docs: [
       draftDoc({
