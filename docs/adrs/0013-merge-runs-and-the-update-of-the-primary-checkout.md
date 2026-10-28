@@ -43,7 +43,7 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the PR of
   merge run that the user starts runs in each mode.
 - A stacked PR has the branch of another PR as its base. A merge of `main` into it adds the
   commits of `main` to its diff. The runner queues no merge run for it, and a merge run that
-  the user starts fails. Its retarget is out of this ADR.
+  the user starts fails. Its retarget to `main`, after its base PR lands, is WT-555.
 - The run runs in the worktree of the issue, on the branch of the PR.
 - The runner fetches `origin` in the worktree before the agent starts. The agent has no token.
 - The agent has `Read`, `Glob`, `Grep`, `Edit`, `Write` and `Bash`, the `watchtower` tools,
@@ -87,7 +87,7 @@ Rejected:
 - With `merge_main: conflicts`, a branch whose PR has the base `main` gets a merge run with no
   user action, and no handoff, when the merge has conflicts. A branch that is only behind stays
   behind until the user starts a merge run or a handoff run merges the base. A stacked PR stays
-  stale until its retarget (WT-121).
+  stale until its retarget (WT-555).
 - A merge run can push conflict fixes that nobody reviewed. The review of the PR covers them.
 - A checkout with local changes, or with a stack up, stays old. The runner log says why, once
   for each reason. The web app shows the reason and how far the checkout is behind.
@@ -99,4 +99,4 @@ Rejected:
 - ADRs: [0007](0007-runner-implementation-runs-commit-and-push.md),
   [0009](0009-runner-handoff-runs.md), [0011](0011-chats-run-in-the-primary-checkout.md),
   [0018](0018-dev-runs-are-ordered-by-blocked-by-hold-or-stack.md).
-- Issues: WT-113, WT-228, WT-234, WT-120, WT-121, WT-32, WT-443.
+- Issues: WT-113, WT-228, WT-234, WT-120, WT-121, WT-555, WT-32, WT-443.
