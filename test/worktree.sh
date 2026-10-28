@@ -590,6 +590,55 @@ check "a process that pnpm leaves running: the next install does not wait" \
   '[ $rc -eq 0 ] && [[ $out != *"waiting for another pnpm install"* ]]'
 [ -n "$stray" ] && kill "$stray" 2>/dev/null
 
+# The bin check. A fake pnpm install writes a bin in node_modules/.bin at the root and in
+# packages/web, with the mode of PNPM_STUB_BIN_MODE (default 755).
+mkdir -p "$tmp/binbin"
+cat >"$tmp/binbin/pnpm" <<STUB
+#!/bin/sh
+case "\$1" in
+  store) echo "$tmp/pnpm-store/v11" ;;
+  install)
+    for d in node_modules/.bin packages/web/node_modules/.bin; do
+      mkdir -p "\$d" && printf '#!/bin/sh\n' >"\$d/vitest" && chmod "\${PNPM_STUB_BIN_MODE:-755}" "\$d/vitest"
+    done
+    printf '#!/bin/sh\n' >node_modules/.bin/tsc && chmod 755 node_modules/.bin/tsc ;;
+esac
+STUB
+chmod +x "$tmp/binbin/pnpm"
+bm() { PATH="$tmp/binbin:$PATH" WORKTREE_SKIP_INSTALL= mw "$@"; }
+out=$(bm NAME=bins-ok 2>&1); rc=$?
+check "a new worktree, all bins executable: exit 0, the output ends with WORKTREE=<path>" \
+  '[ $rc -eq 0 ] && [ -x "$repo/.worktrees/bins-ok/node_modules/.bin/vitest" ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/bins-ok" ]'
+out=$(PNPM_STUB_BIN_MODE=644 bm NAME=bins-bad 2>&1); rc=$?
+check "a new worktree, bins not executable: exit 1, each bad bin and the fix, no WORKTREE=" \
+  '[ $rc -ne 0 ] && [[ $out == *"not executable"* ]] && [[ $out == *".worktrees/bins-bad/node_modules/.bin/vitest"* ]] && [[ $out == *"$repo/.worktrees/bins-bad/packages/web/node_modules/.bin/vitest"* ]] && [[ $out != *"node_modules/.bin/tsc"* ]] && [[ $out == *"pnpm install --frozen-lockfile again"* ]] && [[ $out != *WORKTREE=* ]]'
+check "a new worktree, bins not executable: the undo removes the worktree and the branch" \
+  '[ ! -e "$repo/.worktrees/bins-bad" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/bins-bad'
+out=$(bm NAME=bins-ok 2>&1); rc=$?
+check "an existing worktree, all bins executable: exit 0, no change" \
+  '[ $rc -eq 0 ] && [[ $out == *"bins-ok exists: no change."* ]] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/bins-ok" ]'
+mkdir "$repo/.worktrees/bins-ok/node_modules/.bin/a-dir"
+out=$(bm NAME=bins-ok 2>&1); rc=$?
+check "an existing worktree, a directory in .bin: exit 1, the directory, no WORKTREE=" \
+  '[ $rc -ne 0 ] && [[ $out == *"$repo/.worktrees/bins-ok/node_modules/.bin/a-dir"* ]] && [[ $out != *WORKTREE=* ]]'
+rmdir "$repo/.worktrees/bins-ok/node_modules/.bin/a-dir"
+chmod 644 "$repo/.worktrees/bins-ok/packages/web/node_modules/.bin/vitest"
+out=$(bm NAME=bins-ok 2>&1); rc=$?
+check "an existing worktree, a bin not executable: exit 1, the bad bin and the fix, no WORKTREE=" \
+  '[ $rc -ne 0 ] && [[ $out == *"$repo/.worktrees/bins-ok/packages/web/node_modules/.bin/vitest"* ]] && [[ $out != *".worktrees/bins-ok/node_modules/.bin/vitest"* ]] && [[ $out == *"pnpm install --frozen-lockfile in $repo/.worktrees/bins-ok again"* ]] && [[ $out != *WORKTREE=* ]]'
+check "an existing worktree, a bin not executable: the worktree, the branch and the mode stay" \
+  '[ -d "$repo/.worktrees/bins-ok" ] && git -C "$repo" show-ref --verify --quiet refs/heads/bins-ok && [ ! -x "$repo/.worktrees/bins-ok/packages/web/node_modules/.bin/vitest" ]'
+out=$(bm NAME=bins-other BRANCH=bins-ok 2>&1); rc=$?
+check "the branch in a worktree with a bin not executable: exit 1, no WORKTREE=" \
+  '[ $rc -ne 0 ] && [[ $out == *"packages/web/node_modules/.bin/vitest"* ]] && [[ $out != *WORKTREE=* ]] && [ ! -e "$repo/.worktrees/bins-other" ]'
+# WORKTREE_SKIP_INSTALL=1: a post-checkout hook writes a bin that is not executable. No check.
+mkdir -p "$tmp/binhooks"
+printf '#!/bin/sh\nmkdir -p node_modules/.bin && : >node_modules/.bin/vitest && chmod 644 node_modules/.bin/vitest\n' >"$tmp/binhooks/post-checkout"
+chmod +x "$tmp/binhooks/post-checkout"
+out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$tmp/binhooks" mw NAME=bins-skip 2>&1); rc=$?
+check "WORKTREE_SKIP_INSTALL=1: no check on a new worktree" \
+  '[ $rc -eq 0 ] && [ -f "$repo/.worktrees/bins-skip/node_modules/.bin/vitest" ] && [ ! -x "$repo/.worktrees/bins-skip/node_modules/.bin/vitest" ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/bins-skip" ]'
+
 # Errors.
 out=$(mw 2>&1); rc=$?
 check "no NAME: exit 1 with a message" '[ $rc -ne 0 ] && [[ $out == *"NAME is required"* ]]'

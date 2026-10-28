@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow } from "@watchtower/contract";
@@ -22,7 +24,7 @@ const view = (client: ReturnType<typeof fakeClient>, path: string): View => with
 const promptBox = (v: View) => v.getByRole("textbox", { name: "Prompt" });
 const keyField = (v: View) => v.getByRole("textbox", { name: "Issue key" });
 const advanced = (v: View) => v.getByRole("button", { name: "Advanced ›" });
-const start = (v: View) => v.getByRole("button", { name: "Start watch" });
+const start = (v: View) => v.getByRole("button", { name: /^Start (watch|chat)$/ });
 const plus = (v: View) => v.getByRole("button", { name: "Start a watch" });
 const openForm = (user: ReturnType<typeof setupUser>, v: View) => user.click(plus(v));
 const started = (issue: string | null, prompt = "") => ({
@@ -163,6 +165,194 @@ describe("start form", () => {
     const form = v.getByRole("form", { name: "Start a watch" });
     expect(await within(form).findByRole("alert")).toHaveTextContent(message);
     expect(keyField(v)).toHaveValue("WT-12");
+  });
+});
+
+describe("start a chat", () => {
+  const openChat = inProgressWatch({ id: "w5", issue: null, issueTitle: null, issueStatus: null, prompt: "Write an ADR", latestRun: run({ issue: null, kind: "chat" }) });
+
+  it("says Start chat without an issue key and Start watch with one, and starts a chat with no kind", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({ createWatch: async () => started(null, "Write an ADR") });
+    onWatchPage(client, null);
+    const v = view(client, "/watches");
+    await openForm(user, v);
+    expect(v.getByRole("button", { name: "Start chat" })).toBeInTheDocument();
+    await user.click(advanced(v));
+    expect(v.getByRole("button", { name: "Start chat" })).toBeInTheDocument();
+    await user.type(keyField(v), "WT-12");
+    expect(v.getByRole("button", { name: "Start watch" })).toBeInTheDocument();
+    await user.clear(keyField(v));
+    await user.type(promptBox(v), "Write an ADR");
+    await user.click(v.getByRole("button", { name: "Start chat" }));
+    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Write an ADR", issue: null }, { timeoutMs: 30_000 });
+  });
+
+  it("links to the open chat above the button", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({ inProgress: async () => [inProgressWatch({ id: "w1", issue: "WT-1" }), openChat] });
+    const v = view(client, "/watches/dev");
+    await openForm(user, v);
+    const form = v.getByRole("form", { name: "Start a watch" });
+    const link = await within(form).findByRole("link", { name: "Write an ADR" });
+    expect(link).toHaveAttribute("href", "/watches/w5");
+    expect(link.closest("p")).toHaveTextContent("A chat is open: Write an ADR. Mark it done to start a new chat.");
+    expect(link.compareDocumentPosition(start(v)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("follows the loaded list: the link goes away after the chat is marked done", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal);
+    let open = [inProgressWatch({ id: "w1", issue: "WT-1" }), openChat];
+    const v = view(fakeClient({ inProgress: async () => open }), "/watches/dev");
+    await openForm(user, v);
+    const form = v.getByRole("form", { name: "Start a watch" });
+    expect(await within(form).findByRole("link", { name: "Write an ADR" })).toBeInTheDocument();
+
+    open = [inProgressWatch({ id: "w1", issue: "WT-1" })];
+    await act(async () => changes.change("watches"));
+    expect(within(form).queryByRole("link")).not.toBeInTheDocument();
+    expect(form).not.toHaveTextContent("A chat is open");
+  });
+
+  it("shows no link when no chat is open", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ id: "w1", issue: "WT-1" })] }), "/watches/dev");
+    await openForm(user, v);
+    await v.findByRole("heading", { name: "Dev" });
+    expect(within(v.getByRole("form", { name: "Start a watch" })).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("shows the 409 for a second chat with a link to the open chat", async ({ signal }) => {
+    const user = setupUser(signal);
+    let open: ReturnType<typeof inProgressWatch>[] = [];
+    const message = "chat w5 is not done: mark it done first";
+    const client = fakeClient({
+      inProgress: async () => open,
+      createWatch: () => {
+        // The chat started after the form loaded.
+        open = [openChat];
+        return Promise.reject(new ApiRequestError(409, { error: message }));
+      },
+    });
+    const v = view(client, "/watches/dev");
+    await openForm(user, v);
+    await user.type(promptBox(v), "Commit the docs");
+    await user.click(start(v));
+    const alert = await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert");
+    expect(alert).toHaveTextContent(`Could not start the watch: ${message}`);
+    expect(await within(alert).findByRole("link", { name: "Open the chat" })).toHaveAttribute("href", "/watches/w5");
+  });
+
+  it("clears the 409 when a later load finds the chat done", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal);
+    let open: ReturnType<typeof inProgressWatch>[] = [openChat];
+    const client = fakeClient({
+      inProgress: async () => open,
+      createWatch: () => Promise.reject(new ApiRequestError(409, { error: "chat w5 is not done: mark it done first" })),
+    });
+    const v = view(client, "/watches/dev");
+    await openForm(user, v);
+    await user.type(promptBox(v), "Commit the docs");
+    await user.click(start(v));
+    const form = v.getByRole("form", { name: "Start a watch" });
+    expect(await within(form).findByRole("link", { name: "Open the chat" })).toBeInTheDocument();
+
+    open = [];
+    await act(async () => changes.change("watches"));
+    expect(within(form).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(form).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("clears the 409 in a popup that opens again after the chat is done", async ({ signal }) => {
+    const user = setupUser(signal);
+    let open: ReturnType<typeof inProgressWatch>[] = [openChat];
+    const client = fakeClient({
+      inProgress: async () => open,
+      createWatch: () => Promise.reject(new ApiRequestError(409, { error: "chat w5 is not done: mark it done first" })),
+    });
+    const v = view(client, "/watches/dev");
+    await openForm(user, v);
+    await user.type(promptBox(v), "Commit the docs");
+    await user.click(start(v));
+    expect(await within(v.getByRole("form", { name: "Start a watch" })).findByRole("link", { name: "Open the chat" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    open = [];
+    await openForm(user, v);
+    const form = v.getByRole("form", { name: "Start a watch" });
+    await waitFor(() => expect(within(form).queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("keeps the 409 when a load that started before it finds no chat", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal);
+    const pending: ((list: ReturnType<typeof inProgressWatch>[]) => void)[] = [];
+    let hold = false;
+    const client = fakeClient({
+      // After the first loads, each load waits.
+      inProgress: () => (hold ? new Promise((done) => pending.push(done)) : Promise.resolve([])),
+      createWatch: () => Promise.reject(new ApiRequestError(409, { error: "chat w5 is not done: mark it done first" })),
+    });
+    const v = view(client, "/watches/dev");
+    await openForm(user, v);
+    await v.findByText("No watches in dev.");
+    hold = true;
+    await act(async () => changes.change("watches"));
+    const loads = pending.length;
+    expect(loads).toBeGreaterThan(0);
+    await user.type(promptBox(v), "Commit the docs");
+    await user.click(start(v));
+    const form = v.getByRole("form", { name: "Start a watch" });
+    expect(await within(form).findByRole("alert")).toBeInTheDocument();
+    await waitFor(() => expect(pending).toHaveLength(loads + 1));
+    // The loads from before the 409 end first, without the chat.
+    await act(async () => pending.slice(0, loads).forEach((done) => done([])));
+    expect(within(form).getByRole("alert")).toBeInTheDocument();
+    await act(async () => pending[loads]!([openChat]));
+    expect(within(form).getByRole("link", { name: "Open the chat" })).toBeInTheDocument();
+  });
+
+  it.for(["Write an ADR", "Open the chat"])("closes the popup and the mobile menu on a click on the link %s", async (name, { signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      inProgress: async () => [openChat],
+      createWatch: () => Promise.reject(new ApiRequestError(409, { error: "chat w5 is not done: mark it done first" })),
+    });
+    onWatchPage(client, null);
+    const v = view(client, "/watches/w5");
+    await user.click(v.getByRole("button", { name: "Menu" }));
+    const menu = v.getByRole("navigation", { name: "Menu" });
+    await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
+    if (name === "Open the chat") {
+      await user.type(promptBox(v), "Commit the docs");
+      await user.click(start(v));
+    }
+    // The page of the link is the page that is open, so no new page closes the popup.
+    await user.click(await within(v.getByRole("dialog")).findByRole("link", { name }));
+    expect(v.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(v.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
+  });
+
+  it("gives the links of the form the text link style, not the style of the nav links, in a hint that is one sentence", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ inProgress: async () => [openChat] }), "/watches/dev");
+    await openForm(user, v);
+    const link = await within(v.getByRole("dialog")).findByRole("link", { name: "Write an ADR" });
+    const nav = v.getAllByRole("link", { name: "Dev" })[0]!;
+    const style = document.createElement("style");
+    // Vitest gives an empty string for a CSS import, so the test reads the file.
+    style.textContent = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+    document.head.append(style);
+    try {
+      expect(getComputedStyle(nav).display).toBe("flex");
+      expect(getComputedStyle(link).display).not.toBe("flex");
+      // The hint is one sentence: its parts are not the items of a flex row.
+      expect(getComputedStyle(link.closest("p")!).display).not.toBe("flex");
+    } finally {
+      style.remove();
+    }
   });
 });
 
@@ -515,12 +705,12 @@ describe("watches in progress", () => {
   });
 
   // The kind of the newest run picks the section. A merge run is a handoff, and a run from before the kind
-  // was stored is a dev run when it has a branch. A watch without an issue is a chat.
+  // was stored is a dev run when it has a branch. A chat and a watch without an issue are in Chats.
   it.each([
     ["scoping", "Scoping", ["WT-1 watch"]],
     ["dev", "Dev", ["WT-2 watch", "WT-5 watch"]],
     ["handoff", "Handoff", ["WT-3 watch", "WT-4 watch"]],
-    ["chats", "Chats", ["No issue watch"]],
+    ["chats", "Chats", ["No issue watch", "No issue watch", "WT-8 watch"]],
   ] as const)("shows on /watches/%s only the watches of that section", async (stage, title, labels) => {
     const rows = [
       inProgressWatch({ id: "w1", issue: "WT-1", latestRun: run({ kind: "scoping" }) }),
@@ -529,6 +719,9 @@ describe("watches in progress", () => {
       inProgressWatch({ id: "w4", issue: "WT-4", latestRun: run({ kind: "merge" }) }),
       inProgressWatch({ id: "w5", issue: "WT-5", latestRun: run({ kind: null, branch: "greg/wt-5" }) }),
       inProgressWatch({ id: "w6", issue: null, issueTitle: null, issueStatus: null, prompt: "Look at the logs\nThe runner stops." }),
+      // A chat, with or without an issue.
+      inProgressWatch({ id: "w7", issue: null, issueTitle: null, issueStatus: null, prompt: "Write an ADR", latestRun: run({ issue: null, kind: "chat" }) }),
+      inProgressWatch({ id: "w8", issue: "WT-8", latestRun: run({ issue: "WT-8", kind: "chat" }) }),
     ];
     const v = view(fakeClient({ inProgress: async () => rows }), `/watches/${stage}`);
     expect(await v.findByRole("heading", { level: 1, name: title })).toBeInTheDocument();

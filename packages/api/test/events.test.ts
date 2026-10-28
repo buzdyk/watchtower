@@ -55,8 +55,9 @@ const ready = { event: "ready", data: "{}" };
 const change = (topic: string) => ({ event: "change", data: JSON.stringify({ topic }) });
 
 const at = "2026-01-01T00:00:00.000Z";
-const addWatch = (db: Pick<Db, "execute">, id: string) =>
-  db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES (${id}, 'WT-1', ${at})`);
+// An issue has one open watch at most (WT-419), so a second watch takes another issue.
+const addWatch = (db: Pick<Db, "execute">, id: string, issue = "WT-1") =>
+  db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES (${id}, ${issue}, ${at})`);
 // A change of another table: the events before it are all the events of the changes before it.
 const mark = (db: Db) =>
   db.execute(
@@ -97,8 +98,8 @@ describe("GET /events", () => {
     expect(await stream.next()).toEqual([ready]);
     await db.transaction(async (tx) => {
       await addWatch(tx, "w1");
-      await addWatch(tx, "w2");
-      await tx.execute(sql`UPDATE watches SET issue = 'WT-2'`);
+      await addWatch(tx, "w2", "WT-2");
+      await tx.execute(sql`UPDATE watches SET done_at = ${at}`);
       await tx.execute(sql`DELETE FROM watches WHERE id = 'w1'`);
       await addReport(tx);
       await tx.execute(sql`UPDATE checkout_report SET behind = 2`);
