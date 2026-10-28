@@ -83,10 +83,11 @@ interface Context {
 //   matches. A << in it is a shift.
 // As in bash, ((…)) and $((…)) are arithmetic only when the ) that closes the inner ( comes right before
 // the ) that closes the outer one. If not, the scan goes back to its start: (( is two subshells and $(( is
-// a $( with a subshell in it. A cut in a ((…)) or $((…)) waits until the scan knows that it is arithmetic. A $$ is
-// the process ID. A <<< is not a heredoc marker. A backslash outside single quotes escapes the next
-// character. A newline cuts in each context, also when a context is still open. The scan knows only these
-// parts of the shell syntax.
+// a $( with a subshell in it. A cut in a ((…)) or $((…)) waits until the scan knows that it is arithmetic.
+// If a newline or the end of the text comes first, the scan does not use that cut. A $$ is the process ID.
+// A <<< is not a heredoc marker. A backslash outside single quotes escapes the next character. A newline
+// cuts in each context, also when a context is still open. The scan knows only these parts of the shell
+// syntax.
 function heredocOrNewline(text: string): number {
   const stack: Context[] = [{ kind: "command", depth: 0 }];
   // The starts of the ((…)) and $((…)) that are not arithmetic.
@@ -96,7 +97,8 @@ function heredocOrNewline(text: string): number {
   let cut = -1;
   // A backtick context is on the stack.
   let tick = false;
-  const end = (i: number) => (cut === -1 ? i : cut);
+  // A cut that waits in a ((…)) or $((…)) that is still open is not a cut.
+  const end = (i: number) => (open > 0 || cut === -1 ? i : cut);
   // Close the backtick context and each context above it. A ((…)) or $((…)) above it is not arithmetic: its
   // )) did not come. Then the scan drops the first of them and the contexts above it, puts back the cut
   // from before it, and goes back to its start. The function gives the index where the scan goes on.

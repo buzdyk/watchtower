@@ -131,6 +131,13 @@ describe("toolSummary", () => {
       expect(bash("echo `$(( a ` <<x\nKEY=v")).toBe("echo `$(( a `");
     });
 
+    it("does not cut at a heredoc marker in a $((…)) or ((…)) that is still open at a newline or at the end", () => {
+      for (const command of ["echo $(( $'\\' $(cat <<x) ' ) ; rm -rf y", "(( $'\\' $(cat <<x) ' ) ; rm -rf y"]) {
+        expect(bash(command)).toBe(command);
+        expect(bash(`${command}\nKEY=v`)).toBe(command);
+      }
+    });
+
     it("cuts at a heredoc marker in a $(…) in a double quote", () => {
       expect(bash('echo "$(cat <<EOF\nKEY=v\nEOF\n)"')).toBe('echo "$(cat');
     });
