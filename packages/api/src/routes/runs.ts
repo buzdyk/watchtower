@@ -45,11 +45,11 @@ type StackRow = typeof runStacks.$inferSelect;
 
 const isEnded = (status: RunRow["status"]) => status === "done" || status === "failed";
 
-// An ops run ends its watch in the write that ends the run (WT-556). A done watch keeps its doneAt. An
+// An ops run ends its watch in the write that ends the run. A done watch keeps its doneAt. An
 // interrupted ops run keeps its watch open. The checks of Mark done (doneBlocker) also apply: when a check
 // fails, for example when a user message waits, the watch stays open, and the end of the next turn ends it.
 // Only a change from an active status to done or failed ends the watch: a write to an ended run does not end
-// a watch that the user opened again.
+// a watch that the user opened again (WT-556).
 async function endOpsWatch(tx: Store, before: RunRow, row: RunRow) {
   if (row.kind !== "ops" || isEnded(before.status) || !isEnded(row.status)) return;
   await closeOpsWatch(tx, row);
@@ -299,7 +299,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           .set({ ...queue, ...change, ...turn, updatedAt: at })
           .where(and(eq(runs.id, run.id), input.status === "running" ? ne(runs.status, "running") : undefined))
           .returning(fields(runs));
-        // The global write lock of db.write (ADR 0014, WT-419) runs the writes one after the other on any pool
+        // The global write lock of db.write (ADR 0014) runs the writes one after the other on any pool
         // size, so the read check above stops a second change to running. The WHERE is a second protection.
         if (!row) throw conflict(RUN_IS_RUNNING);
         await endOpsWatch(tx, run, row);

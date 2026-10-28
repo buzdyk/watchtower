@@ -251,7 +251,7 @@ describe("runs", () => {
     expect(claimed?.claimedAt).toBe(claimed?.updatedAt);
   });
 
-  // WT-120: the runner holds a dev run with two or more open blockers that have a branch.
+  // The runner holds a dev run with two or more open blockers that have a branch (ADR 0018).
   it("skips a held run in the claim until the runner clears heldBy", async () => {
     const { client } = await setup();
     const held = await startRun(client, "WT-1");
@@ -280,7 +280,7 @@ describe("runs", () => {
 
   // The hold check of the runner reads the queue, and the claim of another runner can take the run before
   // the hold check writes heldBy.
-  it("does not hold a run that left the queue (WT-120)", async () => {
+  it("does not hold a run that left the queue", async () => {
     const { client } = await setup();
     const run = await startRun(client, "WT-1");
     await client.runs.claim();
@@ -289,7 +289,7 @@ describe("runs", () => {
     expect((await client.runs.get(run.id)).heldBy).toEqual([]);
   });
 
-  it("clears heldBy on a change to a status other than queued, also when the body sends one (WT-120)", async () => {
+  it("clears heldBy on a change to a status other than queued, also when the body sends one", async () => {
     const { client } = await setup();
     const run = await startRun(client, "WT-1");
     await client.runs.update(run.id, { heldBy: ["WT-7"] });
@@ -298,7 +298,7 @@ describe("runs", () => {
     expect((await client.runs.get(run.id)).heldBy).toEqual([]);
   });
 
-  it("keeps the base of a dev run that the runner sets (WT-120)", async () => {
+  it("keeps the base of a dev run that the runner sets", async () => {
     const { client } = await setup();
     const { run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     expect((await client.runs.update(run.id, { base: "greg/wt-7-work" })).base).toBe("greg/wt-7-work");
@@ -389,7 +389,7 @@ describe("runs", () => {
     expect((await client.runs.list()).map((r) => [r.id, r.status])).toEqual([[run.id, "done"]]);
   });
 
-  // A run has one agent turn at a time: the change to running is the lock of the turn (WT-450).
+  // A run has one agent turn at a time: the change to running is the lock of the turn.
   describe("the change to running", () => {
     it("sets a waiting, interrupted, done or failed run running", async () => {
       const { call, client } = await setup();

@@ -284,17 +284,17 @@ describe("migrations", { timeout: 60_000 }, () => {
     await migrate(db, dir, silent);
     const addWatch = (id: string, issue: string, createdAt: string) =>
       db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES (${id}, ${issue}, ${createdAt})`);
-    // WT-1: w1 is older, but it has the queued run.
+    // Issue WT-1: w1 is older, but it has the queued run.
     await addWatch("w1", "WT-1", "2026-01-01T00:00:00.000Z");
     await addWatch("w2", "WT-1", "2026-01-02T00:00:00.000Z");
     await db.execute(
       sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES ('run1', 'w1', 'WT-1', 'scoping', '', 'queued', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
     );
-    // WT-2: no watch has an active run, so the newest stays. w4 and w5 have the same created_at, and w5 is later in seq.
+    // Issue WT-2: no watch has an active run, so the newest stays. w4 and w5 have the same created_at, and w5 is later in seq.
     await addWatch("w3", "WT-2", "2026-01-01T00:00:00.000Z");
     await addWatch("w4", "WT-2", "2026-01-03T00:00:00.000Z");
     await addWatch("w5", "WT-2", "2026-01-03T00:00:00.000Z");
-    // WT-3 has one open watch: it stays.
+    // Issue WT-3 has one open watch: it stays.
     await addWatch("w6", "WT-3", "2026-01-01T00:00:00.000Z");
     const logged: string[] = [];
     const start = new Date().toISOString();

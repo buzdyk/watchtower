@@ -261,7 +261,7 @@ describe("issues", () => {
   });
 
   // A row has 4 parameters: 16400 rows have 65600, more than the 65535 of Postgres.
-  // 16400 rows: past the 15 s default under heavy load (WT-492).
+  // 16400 rows: past the 15 s default under heavy load.
   it("stores more relations than Postgres accepts as parameters in one statement", { timeout: 60_000 }, async () => {
     const { client, call } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1" })]);
@@ -277,7 +277,7 @@ describe("issues", () => {
   });
 
   // An update has 4 parameters for each row: 16400 changed rows are more than one statement accepts.
-  // Two sets of 16400 rows and one empty set: past the 15 s default under heavy load (WT-492).
+  // Two sets of 16400 rows and one empty set: past the 15 s default under heavy load.
   it("updates and deletes more relations than Postgres accepts as parameters in one statement", { timeout: 60_000 }, async () => {
     const { client, call } = await setup();
     const input = (status: string) =>

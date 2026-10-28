@@ -336,7 +336,7 @@ describe("draft publish", () => {
     });
   });
 
-  // The statuses of a run that ended: the run of the draft can no longer publish it.
+  // The statuses of a run that ended: the run of the draft cannot publish it.
   for (const status of ["done", "failed"] as const) {
     it(`returns 202 for the parent while the draft of a child belongs to a run that ended: ${status}`, async () => {
       const t = await opened();
