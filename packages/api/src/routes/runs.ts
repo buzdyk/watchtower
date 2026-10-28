@@ -26,7 +26,7 @@ import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, valida
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { addWakeup } from "./wakeups.ts";
-import { isChat, requireNotDone, requireWatch } from "./watches.ts";
+import { isChat, isOps, requireNotDone, requireWatch } from "./watches.ts";
 
 // The statuses of an active run. See activeRunStatuses.
 export const active = activeRunStatuses;
@@ -133,8 +133,10 @@ const hasRun = async (store: Store, watchId: string) =>
   Boolean(await first(store.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watchId)).limit(1)));
 
 // Throws 400 on kind when the run does not fit the watch: a chat takes only chat runs, and a chat run goes
-// only in a chat, or as the first run of a watch without an issue (ADR 0011).
+// only in a chat, or as the first run of a watch without an issue (ADR 0011). An ops watch takes no other run
+// (ADR 0017).
 export async function requireChatFits(store: Store, watch: Watch, kind: StartKind) {
+  if (await isOps(store, watch.id)) throw badKind(`an ops watch takes no other run, not a ${kind} run`);
   const chat = await isChat(store, watch.id);
   if (chat && kind !== "chat") throw badKind(`a chat takes only chat runs, not a ${kind} run`);
   if (!chat && kind === "chat" && (watch.issue || (await hasRun(store, watch.id)))) {

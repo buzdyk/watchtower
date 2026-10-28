@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type OpsState, Run, type SupervisorReport } from "@watchtower/contract";
 import { runs } from "../src/db/schema.ts";
-import { setup } from "./helpers.ts";
+import { issueInput, setup } from "./helpers.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -101,6 +101,25 @@ describe("ops", () => {
     }
     expect(await call("POST", "/watches", { issue: "WT-2", kind: "ops" })).toMatchObject(badKind);
     expect((await client.runs.list()).filter((r) => r.kind === "ops")).toEqual([opsRun]);
+  });
+
+  it("does not give an ops watch another run or an issue, also after the ops run is done", async () => {
+    const { call, client } = await setup();
+    // A synced open issue: only the ops check stops the link.
+    await client.issues.upsert([issueInput()]);
+    const { run: opsRun } = await client.ops.start({ action: "pull" });
+    await client.runs.update(opsRun.id, { status: "done" });
+    for (const kind of ["scoping", "chat", "handoff"]) {
+      const notFit = { status: 400, body: { error: `an ops watch takes no other run, not a ${kind} run` } };
+      expect(await call("POST", "/runs", { watchId: opsRun.watchId, kind, prompt: "go" }), kind).toMatchObject(notFit);
+      expect(await call("POST", `/watches/${opsRun.watchId}/runs`, { kind, prompt: "go" }), kind).toMatchObject(notFit);
+    }
+    expect(await call("POST", `/watches/${opsRun.watchId}/issue`, { issue: "WT-1" })).toMatchObject({
+      status: 409,
+      body: { error: "an ops watch takes no issue" },
+    });
+    expect(await client.runs.list()).toEqual([{ ...opsRun, status: "done", updatedAt: expect.any(String) }]);
+    expect((await client.watches.get(opsRun.watchId)).issue).toBeNull();
   });
 
   it("gives supervisor null before the first report, and the newest run of each action", async () => {
