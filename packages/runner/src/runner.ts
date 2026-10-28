@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   createSdkMcpServer,
   type HookCallback,
+  type McpHttpServerConfig,
   type Options,
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -156,13 +157,20 @@ const CHAT_DISALLOWED = ["Agent"];
 // A chat loads the setup of a normal Claude Code session (ADR 0011).
 const CHAT_SETTINGS: NonNullable<Options["settingSources"]> = ["user", "project", "local"];
 
-// The notes of a chat when a login of the devcontainer is missing. A chat gets each note once.
+// The notes of a chat run when a login of the devcontainer is missing. Each run gets each note once.
 export const GH_LOGIN_NOTE =
-  "gh and git have no GitHub login in this chat: the runner env has no GH_TOKEN. Set GH_TOKEN in .devcontainer/.env, then restart the runner.";
+  "gh and git have no GitHub login in this chat: the runner env has no GH_TOKEN. Set GH_TOKEN in .devcontainer/.env, then rebuild the container.";
+// The start of each Linear note: a run gets one Linear note, also when the status changes between turns.
+export const LINEAR_NOTE_START = "The linear MCP server";
 export function linearLoginNote(status: string | null): string {
   const state = status === null ? "is not in the setup of the chat" : `has the status ${status}`;
-  return `The linear MCP server ${state}, so this chat cannot read or write Linear. To log in, run claude in the devcontainer, open /mcp and authenticate linear. The next run of the chat uses the login.`;
+  return `${LINEAR_NOTE_START} ${state}, so this chat cannot read or write Linear. To log in, run LINEAR_TOKEN= claude in the primary checkout of the runner, then open /mcp and authenticate linear. The next run of the chat uses the login.`;
 }
+// The statuses of the linear server that get the Linear note. A pending server can still connect.
+const LINEAR_FAILED = new Set<string | null>([null, "failed", "needs-auth", "disabled"]);
+// The linear server of a chat: the server of .mcp.json with no Authorization header. A chat has no
+// LINEAR_TOKEN, so the OAuth login of the devcontainer applies (ADR 0011).
+const CHAT_LINEAR: McpHttpServerConfig = { type: "http", url: "https://mcp.linear.app/mcp" };
 const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",
@@ -762,7 +770,7 @@ export function createRunner({
 
     // Before the toolset. Without the proxy, the agent runs without Linear: no server, no allow rule,
     // no prompt lines and no suggest_issues.
-    // A chat uses the linear server of .mcp.json, with the login of the devcontainer, not the proxy.
+    // A chat uses its own linear server, with the OAuth login of the devcontainer, not the proxy.
     const linearServer = linearRemote && !chatRun
       ? await linearProxy(linearRemote, (text) => masked(text, env)).catch((err) => {
           log(`Linear MCP for run ${r.id}: ${err}. The agent runs without Linear.`);
@@ -815,9 +823,13 @@ export function createRunner({
             abortController,
             env: sessionEnv(env, r.kind),
             // The user, project and local settings: AGENTS.md, the skills, the hooks, the deny rules and
-            // the MCP servers of .mcp.json. The runner adds only its own server.
+            // the MCP servers of .mcp.json. The runner adds its own server, and its linear server replaces
+            // the linear server of .mcp.json.
             settingSources: CHAT_SETTINGS,
-            mcpServers: { [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }) },
+            mcpServers: {
+              [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }),
+              [LINEAR_SERVER]: CHAT_LINEAR,
+            },
             tools: { type: "preset", preset: "claude_code" },
             disallowedTools: CHAT_DISALLOWED,
             allowedTools: tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
@@ -909,7 +921,10 @@ export function createRunner({
           }
           if (chatRun) {
             const linearStatus = message.mcp_servers.find((m) => m.name === LINEAR_SERVER)?.status ?? null;
-            if (linearStatus !== "connected") await noteOnce(r.id, r.watchId, linearLoginNote(linearStatus));
+            // A pending server gets no note: the turn cannot ask for its status after the init.
+            if (LINEAR_FAILED.has(linearStatus)) {
+              await noteOnce(r.id, r.watchId, linearLoginNote(linearStatus), LINEAR_NOTE_START);
+            }
           }
         } else if (message.type === "assistant") {
           addSubagents(subagents, message, (text) => masked(text, env));
@@ -1001,12 +1016,12 @@ export function createRunner({
     return { outcome: "done", error: null, asked: false };
   }
 
-  // Posts the note in the messages of the watch, once for each run. A failed read or post logs, and the
-  // turn goes on.
-  async function noteOnce(runId: string, watchId: string, text: string): Promise<void> {
+  // Posts the note in the messages of the watch, once for each run: no message of the run starts with
+  // `start`. A failed read or post logs, and the turn goes on.
+  async function noteOnce(runId: string, watchId: string, text: string, start = text): Promise<void> {
     try {
       const messages = await client.watches.messages(watchId);
-      if (messages.some((m) => m.runId === runId && m.text === text)) return;
+      if (messages.some((m) => m.runId === runId && m.text.startsWith(start))) return;
       await client.runs.addMessage(runId, { text });
     } catch (err) {
       log(`note ${runId}: ${err}`);
@@ -1367,6 +1382,8 @@ export function createRunner({
     for (const w of [...watches].reverse()) {
       if (mergeStopped || merging >= maxMergeRuns) return;
       if (!w.issue || !w.prUrl || (w.latestRun && ACTIVE.includes(w.latestRun.status))) continue;
+      // A chat gets no merge run: the api refuses a merge run in a chat (ADR 0011).
+      if (w.latestRun?.kind === "chat") continue;
       try {
         if (await queueMerge(w, w.issue, baseSha)) merging++;
         mergeErrors.delete(w.issue);

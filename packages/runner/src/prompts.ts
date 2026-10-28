@@ -23,7 +23,7 @@ const CHAT_LINES = [
   "This is a chat in the primary checkout of the runner, on main. A person leads it from Watch Tower.",
   "Commit on main and push main to origin only when the person asks. AGENTS.md still applies: a feature goes to its own worktree and lands on main through a reviewed PR.",
   "Do not merge a PR from a chat.",
-  "gh and git use the GitHub login of the devcontainer. The linear server of .mcp.json uses the Linear login of the devcontainer.",
+  "gh and git use the GitHub login of the devcontainer. The linear server uses the Linear login of the devcontainer.",
 ];
 
 // Only a watch without an issue has suggest_issues, and only with the Linear tools. The cards replace the list in prose.
@@ -126,8 +126,7 @@ export function withUserMessage(prompt: string, message: string): string {
 }
 
 // The first message of a chat run, or of a run in a watch without an issue: the message of the user as it
-// is, as in a session in the terminal. So a message such as "/adr" runs the skill. The chat lines of
-// systemAppend tell the rest.
+// is. So a message such as "/adr" runs the skill.
 export function chatPrompt(message: string): string {
   return message.trim() || "The user started this run with no message. Ask what to do.";
 }
