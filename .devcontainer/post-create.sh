@@ -72,12 +72,16 @@ pnpm install --frozen-lockfile
 # The target repos of the runner (git-ignored). Watch Tower works on its own clone first.
 # The repo is private: the clone needs GH_TOKEN. The runner creates its worktrees in this clone
 # with make worktree, and each worktree runs its own pnpm install. The clone gets no pnpm install.
+# repos/ is a Docker volume (devcontainer.json). A new volume belongs to root: give it to the user.
+mkdir -p repos
+if [ "$(stat -c %u repos)" != "$(id -u)" ]; then
+  sudo chown "$(id -u):$(id -g)" repos
+fi
 if [ ! -d repos/watchtower/.git ]; then
   if [ -z "${GH_TOKEN:-}" ]; then
     echo "GH_TOKEN is empty: set it in .devcontainer/.env, then rebuild the container." >&2
     exit 1
   fi
-  mkdir -p repos
   git clone https://github.com/buzdyk/watchtower.git repos/watchtower
 fi
 

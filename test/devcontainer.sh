@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks the docker-in-docker options in .devcontainer/devcontainer.json.
+# Checks the docker-in-docker options and the mounts in .devcontainer/devcontainer.json.
 set -u
 cd "$(dirname "$0")/.."
 fails=0
@@ -8,10 +8,10 @@ check() {
   if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
 }
 
-# pool_of prints the dockerDefaultAddressPool of the docker-in-docker feature in a JSONC file.
-# The scan keeps "..." strings as they are, removes // and /* */ comments, and removes a comma
-# before } or ]. Then JSON.parse reads the text.
-pool_of() {
+# jsonc_of prints the value of a JS expression on j, the parsed JSONC file. The scan keeps "..."
+# strings as they are, removes // and /* */ comments, and removes a comma before } or ]. Then
+# JSON.parse reads the text.
+jsonc_of() {
   node -e '
     const src = require("fs").readFileSync(process.argv[1], "utf8");
     let out = "";
@@ -33,9 +33,14 @@ pool_of() {
         out += c;
       }
     }
-    const dind = JSON.parse(out).features["ghcr.io/devcontainers/features/docker-in-docker:2"];
-    process.stdout.write(dind.dockerDefaultAddressPool ?? "");
-  ' "$1"
+    const j = JSON.parse(out);
+    process.stdout.write(String(eval(process.argv[2])));
+  ' "$1" "$2"
+}
+
+# pool_of prints the dockerDefaultAddressPool of the docker-in-docker feature in a JSONC file.
+pool_of() {
+  jsonc_of "$1" 'j.features["ghcr.io/devcontainers/features/docker-in-docker:2"].dockerDefaultAddressPool ?? ""'
 }
 
 pool=$(pool_of .devcontainer/devcontainer.json)
@@ -64,6 +69,21 @@ check "the parse reads a /* */ comment" '[ "$block" = "$want" ]'
 check "the parse reads a comma before }" '[ "$comma_obj" = "$want" ]'
 check "the parse reads a comma before ]" '[ "$comma_arr" = "$want" ]'
 check "the parse keeps // in a string" '[ "$slashes" = "$want" ]'
+
+# repos/ is a Docker volume, not a part of the bind mount of the workspace: the bind mount of
+# macOS drops modes (WT-535). The volume name has the devcontainer id, so that two checkouts
+# do not share one volume.
+repos=$(jsonc_of .devcontainer/devcontainer.json \
+  '(j.mounts ?? []).filter((m) => /(^|,)target=\/workspace\/repos(,|$)/.test(m)).join("\n")')
+check "one mount has the target /workspace/repos" '[ -n "$repos" ] && [ "$(printf "%s\n" "$repos" | wc -l)" -eq 1 ]'
+check "the mount of /workspace/repos is a volume" '[[ ,$repos, == *,type=volume,* ]]'
+check "the volume name has the devcontainer id" '[[ ,$repos, == *",source=watchtower-repos-\${devcontainerId},"* ]]'
+
+# A new volume belongs to root. post-create.sh gives repos/ to the user before the clone.
+chown_line=$(grep -n 'sudo chown "$(id -u):$(id -g)" repos$' .devcontainer/post-create.sh | cut -d: -f1)
+clone_line=$(grep -n 'git clone .* repos/watchtower$' .devcontainer/post-create.sh | cut -d: -f1)
+check "post-create.sh gives repos/ to the user before the clone" \
+  '[ -n "$chown_line" ] && [ -n "$clone_line" ] && [ "$chown_line" -lt "$clone_line" ]'
 
 # Version 2.17.0 of the docker-in-docker feature has the dockerDefaultAddressPool option. The lock
 # must not go below it.
