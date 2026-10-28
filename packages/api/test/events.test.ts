@@ -425,6 +425,6 @@ describe("the change triggers", () => {
       { name, type: 8, new: null, old: "changed" },
       { name, type: 16, new: "changed", old: null },
     ]);
-    expect(rows, "Add the three change triggers of each new table in its migration. See Migrations in README.md.").toEqual(expected);
+    expect(rows, "Add the three change triggers of each new table in its migration. See docs/migrations.md.").toEqual(expected);
   });
 });

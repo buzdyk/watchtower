@@ -128,7 +128,7 @@ export function mergePrompt(pr: number, base: string): string {
     "   Check that `git status` shows no changes from the failed try, then try again. When the error comes back, call ask_question.",
     "   When the merge succeeds but warns `unable to unlink`, the old files stay as untracked files. Run `git clean -fd`, then check that `git status` shows no untracked files. When it shows some, call ask_question.",
     "3. Resolve each conflict. Keep the intent of both sides. When a conflict needs a decision of the user, call ask_question.",
-    "4. Follow the instructions of the repo (AGENTS.md, README.md) for the steps after a merge of the base, for example new migrations on the base.",
+    "4. Follow docs/migrations.md of the repo for the steps after a merge of the base, for example new migrations on the base.",
     "5. Run the checks of the repo. Fix what the merge broke, in a separate commit. A failure that the base also has is not yours: call record_extraction for it.",
     "6. Commit the merge, then call push_branch.",
     "7. Reply with each conflict and how you resolved it, the results of the checks, and the pushed commit. Say what `make down` stopped: the stack of the worktree. In a run, `make down` does not stop a runner of the worktree: say when one still runs. Or say that the repo has no `make down`.",
