@@ -1028,6 +1028,45 @@ describe("watch extractions", () => {
     expect(within(card).queryByRole("button", { name: "File to Linear" })).not.toBeInTheDocument();
   });
 
+  // WT-397: with WATCHTOWER_EXTRACTION_AUTO=1, Jev can drop or file the extraction while the form is open.
+  it("closes the scope form when the next load shows that Jev dropped or filed the extraction, and names Jev", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let list = [extraction({ id: "e1" })];
+    extractions(async () => list);
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+    for (const [changed, state] of [
+      [{ status: "dropped", decidedBy: "jev" }, "dropped"],
+      [{ filing: true, decidedBy: "jev" }, "filing"],
+    ] as const) {
+      list = [extraction({ id: "e1" })];
+      await reload();
+      await user.click(within(card).getByRole("button", { name: "Scope" }));
+      expect(within(card).getByRole("textbox", { name: "Title" })).toBeInTheDocument();
+
+      list = [extraction({ id: "e1", ...changed })];
+      await reload();
+      expect(within(card).getByText(state)).toBeInTheDocument();
+      expect(within(card).queryByRole("textbox", { name: "Title" })).not.toBeInTheDocument();
+      expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus();
+      expect(within(card).getByRole("status")).toHaveTextContent(`The extraction is ${state} by Jev.`);
+    }
+  });
+
+  it("keeps the file form open on a dropped extraction when no load changes it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const list = [extraction({ id: "e1", status: "dropped", decidedBy: "jev" })];
+    extractions(async () => list);
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+    await user.click(await within(card).findByRole("button", { name: "File" }));
+    await reload();
+    expect(within(card).getByRole("textbox", { name: "Title" })).toBeInTheDocument();
+    expect(within(card).getByRole("status")).toBeEmptyDOMElement();
+  });
+
   it("does not name another tab when a load shows the extraction as filing while this tab files it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });

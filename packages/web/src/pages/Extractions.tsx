@@ -81,13 +81,10 @@ type ListProps = {
   onChange: (extraction: Extraction) => void;
 };
 
-// The extractions of a watch, oldest first. An unfiled one has "File", "Scope", "Dev" and "Drop", and also
-// "Fix here" when it is fixable. Scope and Dev file it as File does, then the api starts a watch on the new
-// issue. It has no action while the runner files it. When a filing failed for good, the card shows the
-// error with the actions. A filed one shows its issue, and a link to the watch that Scope or Dev started.
-// A fixing one in an open watch has "Back to unfiled" for a fix that does not come. A fixed one has no
-// action and shows the short sha of its commit. A dropped one in an open watch has "File": it undoes the drop.
-// When Jev decided the extraction, the card shows "Jev" and the probability of the action.
+// The extractions of a watch, oldest first. Unfiled: File, Scope, Dev, Drop, and Fix here when fixable. No
+// action while the runner files it. A failed filing shows the error with the actions. Filed: its issue, and a
+// link to the watch that Scope or Dev started. Fixing in an open watch: "Back to unfiled". Fixed: the short
+// sha. Dropped in an open watch: "File". When Jev decided it: "Jev" and the probability of the action.
 export function ExtractionList({ extractions, fixable, open, onChange }: ListProps) {
   if (extractions.length === 0) return <p className="state">No extractions yet.</p>;
   return (
@@ -159,6 +156,8 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
   const heading = useRef<HTMLHeadingElement>(null);
   // After Cancel, the form goes away. The button that opened it gets the focus again.
   const focusFile = useRef<FileAction | null>(null);
+  // The status of the card when the form opened: unfiled, or dropped for File that undoes the drop.
+  const openedOn = useRef<string | null>(null);
 
   const send = async (action: () => Promise<Extraction>) => {
     setSending(true);
@@ -186,15 +185,20 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
   // File on a dropped extraction undoes the drop. The api files only in a watch that is not done.
   const refileable = e.status === "dropped" && open;
   const canFile = fileable || refileable;
-  // A load can show that another tab filed or dropped the extraction. Then the form closes, the
-  // status element announces the new state, and the heading gets the focus. While this tab sends,
-  // send does these steps.
+  const openForm = (action: FileAction) => {
+    openedOn.current = status;
+    setEditing(action);
+  };
+  // A load can show that Jev or another tab changed the status of the extraction. Then the form closes, the
+  // status element announces the new state, and the heading gets the focus. While this tab sends, send does
+  // these steps.
+  const decidedBy = e.decidedBy;
   useEffect(() => {
-    if (!editing || canFile || sending) return;
+    if (!editing || sending || (canFile && status === openedOn.current)) return;
     setEditing(null);
-    setAnnouncement(`The extraction is ${status} in another tab.`);
+    setAnnouncement(`The extraction is ${status} ${decidedBy === "jev" ? "by Jev" : "in another tab"}.`);
     heading.current?.focus();
-  }, [editing, canFile, sending, status]);
+  }, [editing, canFile, sending, status, decidedBy]);
   // A load can show that the runner stopped the filing. The status element announces the error.
   const wasFiling = useRef(e.filing);
   useEffect(() => {
@@ -260,7 +264,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
                   type="button"
                   className={kind(action)}
                   disabled={sending}
-                  onClick={() => setEditing(action)}
+                  onClick={() => openForm(action)}
                   ref={(button) => {
                     if (button && focusFile.current === action) {
                       focusFile.current = null;
@@ -280,7 +284,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links }: CardP
                 type="button"
                 className="secondary"
                 disabled={sending}
-                onClick={() => setEditing("file")}
+                onClick={() => openForm("file")}
                 ref={(button) => {
                   if (button && focusFile.current === "file") {
                     focusFile.current = null;

@@ -79,7 +79,6 @@ describe("extractions page", () => {
     expect(await within(page()).findByRole("heading", { name: "Second" })).toBeInTheDocument();
   });
 
-  // WT-397: File on a dropped extraction undoes the drop.
   it("files a dropped extraction of an open watch, and shows no File on a dropped extraction of a done watch", async () => {
     const user = userEvent.setup();
     const e = extraction({ status: "dropped" });
