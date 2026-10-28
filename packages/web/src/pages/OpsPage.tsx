@@ -45,6 +45,8 @@ export function OpsPage() {
   const start = async (action: OpsAction) => {
     setSending(true);
     setError(null);
+    // A screen reader reads the status only when its text changes. The same text again must first go away.
+    setAnnouncement("");
     try {
       // Only the action: the page sends no text to the supervisor.
       const result = await client.ops.start({ action });

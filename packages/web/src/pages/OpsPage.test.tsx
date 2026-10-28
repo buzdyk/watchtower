@@ -177,6 +177,27 @@ describe("ops page", () => {
     expect(within(page()).getByRole("status")).toHaveTextContent("Restart the runner started.");
   });
 
+  it("changes the announcement on a second start of the same action, so that a screen reader reads it again", async () => {
+    const user = userEvent.setup();
+    let state = ops();
+    let finish: (value: { started: boolean; run: Run }) => void = () => {};
+    const started = { started: true, run: op({ opsAction: "runner", status: "queued" }) };
+    const client = fakeClient({
+      ops: async () => state,
+      startOps: vi.fn().mockResolvedValueOnce(started).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve))),
+    });
+    renderApp(client, "/ops");
+    await user.click((await buttons())[0]!);
+    expect(await within(page()).findByText("Restart the runner started.")).toHaveAttribute("role", "status");
+    state = ops({ last: { runner: op({ opsAction: "runner", status: "done" }), pull: null, up: null } });
+    await act(async () => changes.change("runs"));
+    expect(await within(card("Restart the runner")).findByText("done")).toBeInTheDocument();
+    await user.click((await buttons())[0]!);
+    expect(within(page()).getByRole("status")).toBeEmptyDOMElement();
+    await act(async () => finish(started));
+    expect(within(page()).getByRole("status")).toHaveTextContent("Restart the runner started.");
+  });
+
   it("shows the active op on a 409", async () => {
     const user = userEvent.setup();
     const client = fakeClient({
