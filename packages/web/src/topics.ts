@@ -13,6 +13,7 @@ export const READS = {
   messages: ["messages"],
   extractions: ["extractions", "extraction_hints", "wakeups"],
   allExtractions: ["extractions", "extraction_hints", "wakeups"],
+  asks: ["asks"],
   activity: ["activity", "runs"],
   inProgress: ["watches", "issues", "runs", "run_stacks", "questions", "extractions", "messages", "wakeups"],
   done: ["watches", "issues", "runs"],

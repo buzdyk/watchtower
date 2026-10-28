@@ -22,6 +22,7 @@ describe("layout", () => {
       "Routing 1 open",
       "Questions",
       "Extractions",
+      "Asks",
       "Scoping",
       "Dev",
       "Handoff",
@@ -31,7 +32,7 @@ describe("layout", () => {
     ]);
     expect(within(side).getByText("Inbox").closest("a")).toBeNull();
     const inbox = within(side).getByRole("list", { name: "Inbox" });
-    expect(within(inbox).getAllByRole("link").map((l) => l.textContent)).toEqual(["Routing 1 open", "Questions", "Extractions"]);
+    expect(within(inbox).getAllByRole("link").map((l) => l.textContent)).toEqual(["Routing 1 open", "Questions", "Extractions", "Asks"]);
     expect(within(side).getByText("Watches").closest("a")).toBeNull();
     const watches = within(side).getByRole("list", { name: "Watches" });
     expect(within(watches).getAllByRole("link").map((l) => l.textContent)).toEqual(["Scoping", "Dev", "Handoff", "Chats"]);
@@ -47,6 +48,7 @@ describe("layout", () => {
     ["/inbox/routing", "Routing"],
     ["/inbox/questions", "Questions"],
     ["/inbox/extractions", "Extractions"],
+    ["/inbox/asks", "Asks"],
     ["/events", "Events"],
     ["/watches", "Scoping"],
     ["/watches/scoping", "Scoping"],
@@ -96,9 +98,10 @@ describe("layout", () => {
     const side = screen.getByRole("navigation", { name: "Main" });
     // The dashboard shows "0 open" for each list when the lists have loaded.
     const main = screen.getByRole("main");
-    await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(3));
+    await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(4));
     expect(within(side).getByRole("link", { name: "Questions" })).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Extractions" })).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: "Asks" })).toBeInTheDocument();
   });
 
   it("marks Routing when the open sightings could not load", async () => {
@@ -174,7 +177,7 @@ describe("layout", () => {
       const user = userEvent.setup();
       renderApp(fakeClient());
       const side = screen.getByRole("navigation", { name: "Main" });
-      await waitFor(() => expect(within(screen.getByRole("main")).getAllByText("0 open")).toHaveLength(3));
+      await waitFor(() => expect(within(screen.getByRole("main")).getAllByText("0 open")).toHaveLength(4));
       expect(routing(side)).toBeNull();
       await user.click(menuButton());
       expect(within(popup()!).getByRole("link", { name: "Questions" })).toBeInTheDocument();
@@ -184,7 +187,7 @@ describe("layout", () => {
     it("is not in the nav before the first load is done", async () => {
       renderApp(fakeClient({ sightings: () => new Promise(() => {}) }));
       const side = screen.getByRole("navigation", { name: "Main" });
-      await waitFor(() => expect(within(screen.getByRole("main")).getAllByText("0 open")).toHaveLength(2));
+      await waitFor(() => expect(within(screen.getByRole("main")).getAllByText("0 open")).toHaveLength(3));
       expect(routing(side)).toBeNull();
     });
 
@@ -269,7 +272,7 @@ describe("layout", () => {
       renderApp(fakeClient());
       const side = screen.getByRole("navigation", { name: "Main" });
       const main = screen.getByRole("main");
-      await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(3));
+      await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(4));
       expect(routing(side)).toBeNull();
       expect(within(main).getByRole("link", { name: "Routing" }).closest("li")).toHaveTextContent("Routing 0 open");
     });
