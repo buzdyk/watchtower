@@ -7,3 +7,9 @@
 #   conflicts: only when a merge of origin/main into the branch has conflicts.
 #   always:    on each new commit of origin/main that the branch does not have.
 merge_main: conflicts
+
+# Whether the runner queues a handoff run (/handoff-pr) on the watch when an implementation run ends done
+# with a PR. A handoff run that the user starts ("Hand off") runs in each mode.
+#   auto:   the runner queues the handoff run, once for each PR of the watch.
+#   manual: the runner queues no handoff run.
+handoff_after_dev: auto

@@ -1,6 +1,6 @@
 {
   "id": "e50971b4-2cba-4b8f-8b21-83682760cf22",
-  "prevId": "14c9581b-9f58-4806-8ccd-2e9af1706847",
+  "prevId": "bf43b5c2-a55b-46fc-9db7-b36d3bf87ac0",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -649,6 +649,12 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "decided_by": {
+          "name": "decided_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {

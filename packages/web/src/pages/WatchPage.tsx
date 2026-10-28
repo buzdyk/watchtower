@@ -347,7 +347,7 @@ function WatchChat({ watchId }: { watchId: string }) {
         {extractions.data && (
           <ExtractionList
             extractions={extractions.data}
-            fixable={Boolean(state.data?.watch.runs.at(-1)?.worktree)}
+            fixable={Boolean(!state.data?.watch.prMergedAt && state.data?.watch.runs.at(-1)?.worktree)}
             open={Boolean(state.data && !state.data.watch.doneAt)}
             onChange={changed}
           />
