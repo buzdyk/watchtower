@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
+import { ChangeFeed } from "../src/changes.ts";
 import { api, type Db, migrationsFolder, openDb, WRITE_LOCK } from "../src/db/index.ts";
 import { LOCK_KEY, migrate } from "../src/db/migrate.ts";
 import { uniqueConflict } from "../src/http.ts";
@@ -54,9 +55,11 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
     // The two processes start at the same time: the lock of the migrator makes the second apply nothing.
     [one, two] = await Promise.all([openDb(url), openDb(url)]);
     pooled = drizzle({ client: new pg.Pool({ connectionString: url, max: 4 }), schema });
-    apps.one = createApp({ db: one, activityRetentionDays: 1 });
-    apps.two = createApp({ db: two, activityRetentionDays: 1 });
-    apps.pooled = createApp({ db: pooled, activityRetentionDays: 1 });
+    // The tests do not call GET /events, so the feed does not start and opens no LISTEN connection.
+    const changes = new ChangeFeed(() => Promise.reject(new Error("The concurrency tests do not listen.")));
+    apps.one = createApp({ db: one, changes, activityRetentionDays: 1 });
+    apps.two = createApp({ db: two, changes, activityRetentionDays: 1 });
+    apps.pooled = createApp({ db: pooled, changes, activityRetentionDays: 1 });
   });
 
   afterAll(async () => {
