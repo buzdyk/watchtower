@@ -5,6 +5,9 @@ import { useChanges } from "./changes.tsx";
 // The interval of the clocks of the relative times on the page.
 export const CLOCK_MS = 5000;
 
+// With topics, a view loads again when it had no load for this long. The stream can lose a change.
+export const FALLBACK_LOAD_MS = 60_000;
+
 export type Live<T> = {
   data: T | undefined;
   error: Error | undefined;
@@ -14,9 +17,9 @@ export type Live<T> = {
 };
 
 // Loads once on mount. With topics, it loads again on each ready or loss of the stream of GET /events,
-// and on each change of one of the topics. A load can take longer than the next signal, so loads overlap
-// and can finish out of order. Each load gets a number. Data from a load older than the data on the page
-// is dropped, and so is an error older than the data or the error.
+// on each change of one of the topics, and after FALLBACK_LOAD_MS with no load. A load can take longer
+// than the next signal, so loads overlap and can finish out of order. Each load gets a number. Data from
+// a load older than the data on the page is dropped, and so is an error older than the data or the error.
 export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic[]): Live<T> {
   const changes = useChanges();
   // The effect runs again when the topics change, not when the array is a new one with the same topics.
@@ -36,7 +39,13 @@ export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic
 
   useEffect(() => {
     let active = true;
+    let fallback: ReturnType<typeof setTimeout> | undefined;
     const run = async () => {
+      // Each load starts the wait for the fallback load again.
+      if (topicsKey !== undefined) {
+        clearTimeout(fallback);
+        fallback = setTimeout(() => void run(), FALLBACK_LOAD_MS);
+      }
       const at = version.current;
       const seq = ++started.current;
       startedAt.current = at;
@@ -66,6 +75,7 @@ export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic
     });
     return () => {
       active = false;
+      clearTimeout(fallback);
       unsubscribe();
     };
   }, [changes, topicsKey]);

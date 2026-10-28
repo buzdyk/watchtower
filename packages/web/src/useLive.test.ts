@@ -3,7 +3,7 @@ import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChangesProvider } from "./changes.tsx";
 import { fakeChanges } from "./test/render.tsx";
-import { useLive, useNow } from "./useLive.ts";
+import { FALLBACK_LOAD_MS, useLive, useNow } from "./useLive.ts";
 
 let source = fakeChanges();
 const wrapper = ({ children }: { children: ReactNode }) => createElement(ChangesProvider, { source, children });
@@ -173,6 +173,47 @@ describe("useLive", () => {
     expect(source.listeners).toBe(0);
     act(() => source.ready());
     expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  describe("fallback load", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it("loads again after 60 s with no change", async () => {
+      const load = vi.fn().mockResolvedValue("data");
+      const { unmount } = live(load, ["runs"]);
+      await act(async () => {});
+      expect(FALLBACK_LOAD_MS).toBe(60_000);
+      await act(async () => vi.advanceTimersByTime(59_999));
+      expect(load).toHaveBeenCalledTimes(1);
+      await act(async () => vi.advanceTimersByTime(1));
+      expect(load).toHaveBeenCalledTimes(2);
+      await act(async () => vi.advanceTimersByTime(60_000));
+      expect(load).toHaveBeenCalledTimes(3);
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("a change restarts the 60 s fallback", async () => {
+      const load = vi.fn().mockResolvedValue("data");
+      live(load, ["runs"]);
+      await act(async () => {});
+      await act(async () => vi.advanceTimersByTime(30_000));
+      await act(async () => source.change("runs"));
+      expect(load).toHaveBeenCalledTimes(2);
+      await act(async () => vi.advanceTimersByTime(30_000));
+      expect(load).toHaveBeenCalledTimes(2);
+      await act(async () => vi.advanceTimersByTime(30_000));
+      expect(load).toHaveBeenCalledTimes(3);
+    });
+
+    it("does not load again without topics", async () => {
+      const load = vi.fn().mockResolvedValue("data");
+      live(load);
+      await act(async () => {});
+      await act(async () => vi.advanceTimersByTime(FALLBACK_LOAD_MS));
+      expect(load).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("stops listening on unmount, and keeps one listener over renders", async () => {

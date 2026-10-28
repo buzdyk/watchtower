@@ -79,7 +79,8 @@ export function eventSourceChanges(url: string, { batchMs = CHANGE_BATCH_MS, ret
   };
 }
 
-// No signal: a view loads once. The app gives the source of /events.
+// No signal: a view with topics loads on mount, then after each FALLBACK_LOAD_MS with no load. The app
+// gives the source of /events.
 const silent: ChangeSource = { subscribe: () => () => {} };
 
 const ChangesContext = createContext<ChangeSource>(silent);
