@@ -2,6 +2,7 @@ import { ApiRequestError, type IssueBlocker, type Run } from "@watchtower/contra
 import { describe, expect, it, vi } from "vitest";
 import type { DiskPort } from "../src/disk.ts";
 import { branchFilesOf, createOrder, lastDevBranch, pickOrder } from "../src/order.ts";
+import { createHints } from "../src/hints.ts";
 import { createRunner } from "../src/runner.ts";
 import {
   fakeClient,
@@ -96,7 +97,7 @@ function setup({
     ...(disk ? { disk } : {}),
   });
   const order = createOrder({ client, linear, github, root: "/repo" });
-  return { fake, github, linear, worktrees, runner, order, calls: q.calls, state };
+  return { fake, client, github, linear, worktrees, runner, order, calls: q.calls, state };
 }
 
 async function claimOnce(runner: ReturnType<typeof createRunner>) {
@@ -532,5 +533,38 @@ describe("the order of a dev run (WT-120)", () => {
     // An extraction on a watch with no issue.
     await branchFilesOf(files, order, "main")("/repo/.worktrees/wt-12", null);
     expect(files).toHaveBeenLastCalledWith("/repo/.worktrees/wt-12", "origin/main");
+  });
+
+  it("the branch files are from main when the runner cannot read the base of the issue, and the extraction gets a hint", async () => {
+    const probabilities = { file: 0.05, drop: 0.02, fix: 0.91, scope: 0.01, dev: 0.01 };
+    const hinted = async (t: ReturnType<typeof setup>) => {
+      const files = vi.fn(async (_worktree: string | null, _base: string) => ["a.ts"]);
+      t.fake.extractions.pendingHints.mockResolvedValue([
+        {
+          extractionId: "e1",
+          issue: { key: "WT-12", title: "Store the runs", description: "" },
+          title: "Fix the comment",
+          body: "",
+          team: "WT",
+          dialog: [],
+          worktree: "/repo/.worktrees/wt-12",
+        },
+      ]);
+      const jev = { routing: vi.fn(), extraction: vi.fn(async () => ({ model: "jev-latest@1.14.0", probabilities })) };
+      await createHints({ client: t.client, jev, branchFiles: branchFilesOf(files, t.order, "main"), log: () => {} }).hint();
+      expect(files.mock.calls).toEqual([["/repo/.worktrees/wt-12", "origin/main"]]);
+      expect(t.fake.extractions.addHint).toHaveBeenCalledTimes(1);
+    };
+
+    // The list of the runs of the issue fails.
+    const runs = setup();
+    runs.fake.runs.list.mockRejectedValue(new Error("API: 503"));
+    await hinted(runs);
+
+    // The read of the branches of origin fails.
+    const remote = setup();
+    remote.state.earlier = [stackedRun({ status: "done" })];
+    remote.github.remoteBranches.mockRejectedValue(new Error("git ls-remote: timeout"));
+    await hinted(remote);
   });
 });

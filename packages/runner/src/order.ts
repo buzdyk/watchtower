@@ -136,11 +136,13 @@ export function createOrder({
 
 // The branch files of a worktree from the merge base with the base of its branch: the base of the newest dev run
 // of the issue, when origin has it, else prBase. The files of a stacked branch leave out the files of its blocker.
+// When the runner cannot read the base of the issue, the files are from prBase, so that the extraction gets a hint.
 export function branchFilesOf(
   files: (worktree: string | null, base: string) => Promise<string[]>,
   order: Pick<OrderPort, "issueBase">,
   prBase: string,
 ) {
+  const baseOf = (issue: string) => order.issueBase(issue).catch(() => null);
   return async (worktree: string | null, issue: string | null) =>
-    files(worktree, `origin/${(worktree && issue ? await order.issueBase(issue) : null) ?? prBase}`);
+    files(worktree, `origin/${(worktree && issue ? await baseOf(issue) : null) ?? prBase}`);
 }
