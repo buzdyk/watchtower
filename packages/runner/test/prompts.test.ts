@@ -116,7 +116,9 @@ describe("merge prompts", () => {
 
   it("check that the tree is clean before the merge", () => {
     const prompt = mergePrompt(42, "main");
-    const clean = prompt.indexOf("Check that `git status` shows no changes. When it shows changes, call ask_question.");
+    const clean = prompt.indexOf(
+      "Check that `git status` shows no changes and no untracked files. When it shows some, call ask_question.",
+    );
     expect(clean).toBeGreaterThan(-1);
     expect(clean).toBeLessThan(prompt.indexOf("2. Run `git merge origin/main`."));
   });
@@ -129,10 +131,24 @@ describe("merge prompts", () => {
     expect(prompt).toContain("The tree was clean before the merge, so this removes only the changes of the failed try.");
   });
 
+  it("remove the untracked files that a failed merge left, after the reset", () => {
+    const prompt = mergePrompt(42, "main");
+    const clean = prompt.indexOf("Then run `git clean -fd`: a failed merge can leave new files of the base as untracked files.");
+    expect(clean).toBeGreaterThan(prompt.indexOf("run `git reset --hard HEAD`."));
+    expect(clean).toBeLessThan(prompt.indexOf("then try again."));
+  });
+
+  it("skip make down in a target repo that has no make down", () => {
+    const prompt = mergePrompt(42, "main");
+    const skip = prompt.indexOf("When the repo has no `make down`, skip it.");
+    expect(skip).toBeGreaterThan(prompt.indexOf("1. Run `make down` in the worktree."));
+    expect(skip).toBeLessThan(prompt.indexOf("2. Run `git merge origin/main`."));
+  });
+
   it("tell the user that the run stopped the stack of the worktree", () => {
     const prompt = mergePrompt(42, "main");
     const reply = prompt.slice(prompt.indexOf("7. Reply with"));
-    expect(reply).toContain("Say that you stopped the stack of the worktree with `make down`.");
+    expect(reply).toContain("Say that you stopped the stack of the worktree with `make down`, or that the repo has no `make down`.");
   });
 
   it("abort a merge that fails with an error that is not a conflict, then try again once", () => {
