@@ -83,8 +83,8 @@ check "repeated restarts leave one runner" '[ "$(stubs)" -eq 1 ]'
 out=$(m status 2>/dev/null)
 check "status shows the pid" '[[ $out == *"runner: $(cat "$tmp/runner.pid")"* ]]'
 
-# A runner of the checkout outside the pid file: another shell started it, in a session of its own. The
-# marker of a stub of a worktree is $tmp/wt, so stubs counts it not.
+# A runner of the checkout outside the pid file: another shell started it, in a session of its own. A
+# stub of a worktree has the marker $tmp/wt, so stubs does not count it.
 stray() { STUB_CWD="${1:-$STUB_CWD}" setsid sh test/stub-runner.sh "${2:-$tmp}" </dev/null >/dev/null 2>&1 & disown; }
 # The runner processes of the stubs: the children with "cli.ts serve", in STUB_CWD.
 serving() { for p in $(pgrep -f "^sh -c .* cli.ts serve$"); do [ "$(readlink "/proc/$p/cwd")" = "$1" ] && echo "$p"; done; }
@@ -104,7 +104,7 @@ two_runners
 old_sids=$(sessions_of "$STUB_CWD")
 check "two runners of the checkout run, one outside the pid file" '[ "$(echo $old_sids | wc -w)" -eq 2 ] && [ "$(stubs)" -eq 2 ]'
 out=$(m status 2>/dev/null)
-check "status lists each runner process of the checkout, not the runner of the worktree" '[ "$(grep -c "^runner process: " <<<"$out")" -eq 2 ] && [[ $out == *"runner: $(cat "$tmp/runner.pid") (pid file)"* ]]'
+check "status lists each runner process of the checkout, not the runner of the worktree" '[ "$(grep -c "^runner process: .* cli.ts serve $" <<<"$out")" -eq 2 ] && [ "$(grep -c "^runner process: .* cli.ts serve inner $" <<<"$out")" -eq 2 ] && [[ $out == *"runner: $(cat "$tmp/runner.pid") (pid file)"* ]]'
 out=$(m runner)
 check "runner stops both runners of the checkout, with their sessions" 'stopped_both && [[ $out == *"runner: stopping"* ]]'
 check "runner starts one new runner" '[ "$(stubs)" -eq 1 ] && alive "$(cat "$tmp/runner.pid")"'
@@ -128,22 +128,45 @@ check "down leaves the runner of a worktree alive" '[ "$(session_count "$wt_sid"
 wait_serving() { for _ in $(seq 30); do [ "$(serving "$STUB_CWD" | wc -l)" -eq "$1" ] && return; sleep 0.1; done; }
 stray; wait_serving 1
 out=$(m status 2>/dev/null)
-check "status with only a runner outside the pid file lists it" '[[ $out != *"not running"* ]] && [ "$(grep -c "^runner process: " <<<"$out")" -eq 1 ]'
+check "status with only a runner outside the pid file lists it" '[[ $out != *"not running"* ]] && [ "$(grep -c "^runner process: .* cli.ts serve $" <<<"$out")" -eq 1 ]'
 setsid sh test/stub-runner.sh "$tmp" ignore-term </dev/null >/dev/null 2>&1 & disown
 wait_serving 2; old_sids=$(sessions_of "$STUB_CWD")
 out=$(m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)')
 check "a runner outside the pid file that ignores SIGTERM gets SIGKILL" '[[ $out == *SIGKILL* ]] && stopped_both && [ "$(stubs)" -eq 0 ]'
-# A runner that started in a terminal: script gives its session a tty. The stop kills the runner
-# process, not the session, so the shell of the terminal (here the stub) stays alive.
+# A runner that started in a terminal: script gives its session a tty. The shell of the terminal is a
+# loop that starts the stub. The stop kills the runner, not the session, so the shell stays alive. The
+# outer process of the stub has no TERM trap: only a SIGTERM to its process group gets to the inner
+# process, which then writes its pid to $tmp/clean-stop.
 if command -v script >/dev/null; then
-  setsid script -qfc "sh test/stub-runner.sh $tmp" /dev/null </dev/null >/dev/null 2>&1 & disown
-  wait_serving 1
-  term=$(serving "$STUB_CWD"); term_sid=$(sessions_of "$STUB_CWD")
+  tty_runner() {
+    rm -f "$tmp/clean-stop"
+    setsid script -qfc "sh -c 'sh test/stub-runner.sh $tmp & while :; do sleep 0.1; done'" /dev/null </dev/null >/dev/null 2>&1 & disown
+    wait_serving 1
+    term=$(serving "$STUB_CWD"); term_sid=$(sessions_of "$STUB_CWD")
+  }
+  clean_stop() { [ -s "$tmp/clean-stop" ] && [[ $out != *SIGKILL* ]]; }
+  tty_runner
   out=$(m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)')
   check "the stop of a runner in the session of a terminal stops the runner, not the session" \
     '[[ $out == *"stopping $term, in the session of a terminal"* ]] && ! alive "$term" && [ "$(session_count "$term_sid")" -gt 0 ]'
+  check "the stop of a runner in a terminal gets SIGTERM to the inner process, no SIGKILL" 'clean_stop'
   pkill -KILL -s "$term_sid"
+  for target in down up runner; do
+    tty_runner
+    out=$(m COMPOSE=true "$target")
+    check "$target stops a runner in a terminal with SIGTERM to the inner process, no SIGKILL" 'clean_stop && ! alive "$term"'
+    pkill -KILL -s "$term_sid"
+    m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+  done
 fi
+# A runner in a session whose leader exited: the stop sends SIGTERM to the process group of the top
+# runner process, so the inner process stops clean.
+rm -f "$tmp/clean-stop"
+setsid sh -c "sh test/stub-runner.sh $tmp </dev/null >/dev/null 2>&1 & sleep 0.3" </dev/null >/dev/null 2>&1
+wait_serving 1; orphan_sid=$(sessions_of "$STUB_CWD")
+out=$(m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)')
+check "the stop of a runner in a session whose leader exited gets SIGTERM to the inner process, no SIGKILL" \
+  '[ -s "$tmp/clean-stop" ] && [[ $out != *SIGKILL* ]] && [ "$(session_count "$orphan_sid")" -eq 0 ]'
 pkill -KILL -s "$wt_sid"
 m runner >/dev/null
 
