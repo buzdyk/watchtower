@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { watches } from "../src/db/schema.ts";
-import { issueInput, setup } from "./helpers.ts";
+import { agentRun, issueInput, questionInput, setup } from "./helpers.ts";
+
+const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
 const watch = (id: string, issue: string | null, doneAt: string | null) => ({
   id,
@@ -97,5 +99,35 @@ describe("done", () => {
     for (const limit of ["0", "1001", "x"]) {
       expect((await call("GET", `/done?limit=${limit}`)).status).toBe(400);
     }
+  });
+});
+
+// WT-216: an answer whose wakeup the runner has not acked keeps the watch from done.
+describe("mark done with an answer that waits", () => {
+  it("returns 409 while a question-answered wakeup of a run of the watch has no ack", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client, "WT-1");
+    const question = await client.questions.create(questionInput(run.id));
+    await client.questions.answer(question.id, { optionKey: "a", text: null });
+    await client.runs.update(run.id, { status: "done" });
+    expect(await errorOf(client.watches.done(run.watchId))).toMatchObject({
+      status: 409,
+      body: { error: "an answer waits for its run" },
+    });
+    expect((await client.watches.get(run.watchId)).doneAt).toBeNull();
+  });
+
+  it("sets doneAt once every answer wakeup has an ack, and an answer in another watch does not block", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client, "WT-1");
+    const other = await agentRun(client, "WT-2");
+    for (const r of [run, other]) {
+      const question = await client.questions.create(questionInput(r.id));
+      await client.questions.answer(question.id, { optionKey: "a", text: null });
+    }
+    const [mine] = (await client.wakeups.pending()).filter((w) => w.runId === run.id);
+    await client.wakeups.ack(mine!.id);
+    await client.runs.update(run.id, { status: "done" });
+    expect((await client.watches.done(run.watchId)).doneAt).not.toBeNull();
   });
 });

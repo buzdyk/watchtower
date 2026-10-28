@@ -22,7 +22,7 @@ import {
   type WatchWithRuns,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { extractions, fields, issues, questions, runs, sightings, watches } from "../db/schema.ts";
+import { extractions, fields, issues, questions, runs, sightings, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listExtractions } from "./extractions.ts";
@@ -144,6 +144,17 @@ async function markDone(store: Store, id: string): Promise<Watch> {
   );
   if (question) throw conflict("a run of the watch has an open question");
   if (await messageWaits(store, watch.id)) throw conflict("a message waits for the agent");
+  // An answer that the runner has not given to the agent yet. Done would make the resume fail, and the agent
+  // never reads the answer.
+  const answer = await first(
+    store
+      .select({ id: wakeups.id })
+      .from(wakeups)
+      .innerJoin(runs, eq(runs.id, wakeups.runId))
+      .where(and(eq(runs.watchId, watch.id), eq(wakeups.reason, "question-answered"), isNull(wakeups.ackedAt)))
+      .limit(1),
+  );
+  if (answer) throw conflict("an answer waits for its run");
   const unfiled = await first(
     store
       .select({ count: count() })
