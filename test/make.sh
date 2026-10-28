@@ -674,7 +674,7 @@ for _ in $(seq 30); do grep -q "^stub supervisor " "$tmp/supervisor.log" && brea
 check "the supervisor of a worktree gets WORKTREE_RUNNER=1 and no state of make in its env" '[ "$(grep "^stub env " "$tmp/supervisor.log")" = "stub env WORKTREE_RUNNER=1" ]'
 # The up action of that supervisor: make up with WORKTREE_RUNNER=1 in the env, not on the command line.
 out=$(WORKTREE_RUNNER=1 w up 2>&1)
-check "make up as the supervisor of a worktree runs it keeps a runner alive" 'alive "$(cat "$tmp/runner.pid")" && [ "$(stubs)" -eq 1 ]'
+check "make up with the env of a worktree supervisor keeps a runner alive" 'alive "$(cat "$tmp/runner.pid")" && [ "$(stubs)" -eq 1 ]'
 m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
 
 
