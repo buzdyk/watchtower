@@ -258,7 +258,7 @@ describe("a usage limit", () => {
   });
 
   it("checks and reports the disks while a wakeup is not due", async () => {
-    const disks = [{ path: "/", free: 50 * 2 ** 30, error: null }];
+    const disks = [{ path: "/", free: 50 * 2 ** 30, size: 100 * 2 ** 30, error: null }];
     const disk = { minFree: 5 * 2 ** 30, check: vi.fn(async () => disks) };
     const { fake, runner, store } = setup(hitsLimit, createStore(), disk);
     store.pending.push(limitWakeup());
