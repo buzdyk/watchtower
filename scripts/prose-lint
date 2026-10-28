@@ -11,12 +11,13 @@
 #   scripts/prose-lint --hook         # Claude Code PreToolUse hook (Write|Edit); reads the
 #                                     # tool call JSON on stdin and checks the text BEFORE
 #                                     # it reaches disk
-#   scripts/prose-lint --github [--base SHA] PATH...
+#   scripts/prose-lint --github [--base SHA] [--] PATH...
 #                                     # lint files/dirs, but only the prose and code files;
 #                                     # prints a GitHub ::warning for each hit, then a
 #                                     # ::notice with the number of hits. With --base, only
-#                                     # the hits on the lines that `git diff -U0 SHA HEAD`
-#                                     # adds or changes are shown. "--" ends the options
+#                                     # the hits on the lines that `git diff -U0 SHA` adds or
+#                                     # changes in the working tree are shown. A file that
+#                                     # git does not track has no such lines.
 #   scripts/prose-lint --help
 #
 # Prose files (.md, .mdx, .txt) are linted whole. For code files (.ts, .tsx, .sh, .bash,
@@ -238,10 +239,13 @@ case "${1:-}" in
     base=""
     if [ "${1:-}" = --base ]; then
       [ $# -ge 2 ] || { usage >&2; exit 2; }
-      # SHA must give a commit, also when there is no hit. git gets the full SHA of the
-      # commit, so a value that starts with "-" is not an option of git diff.
-      base=$(git rev-parse --verify --quiet --end-of-options "$2^{commit}") \
-        || { printf 'prose-lint: --base %s: not a commit\n' "$2" >&2; exit 2; }
+      # SHA must give a commit, also when there is no hit. A value that starts with "-" is
+      # refused, so it is not an option of git. git diff gets the full SHA of the commit.
+      case "$2" in
+        ''|-*) base="" ;;
+        *) base=$(git rev-parse --verify --quiet "$2^{commit}") || base="" ;;
+      esac
+      [ -n "$base" ] || { printf 'prose-lint: --base %s: not a commit\n' "$2" >&2; exit 2; }
       shift 2
     fi
     # "--" ends the options. An option after a path is an error: it is not linted as a path.
@@ -263,13 +267,14 @@ case "${1:-}" in
     # GitHub shows at most 10 warnings for each step, so the hits on lines that the PR does
     # not change can hide the hits of the PR. With --base, only the lines of the hunks of
     # `git diff -U0` ("@@ -a,b +start,count @@", count 1 if it is not given) are kept.
-    # A path is literal, not a glob (--literal-pathspecs). For a renamed file, git diff -M
-    # compares the old path to the new path, so that the hunks are relative to the old file.
+    # git diff compares SHA to the working tree, which is the source of the hits. A path is
+    # literal, not a glob (--literal-pathspecs). For a renamed file, git diff -M compares the
+    # old path to the new path, so that the hunks are relative to the old file.
     if [ -n "$base" ] && [ -n "$out" ]; then
       : > "$work/ranges"
       top=$(git rev-parse --show-toplevel) \
-        && git -C "$top" diff -z -M --name-status --diff-filter=R --no-ext-diff "$base" HEAD > "$work/renames" \
-        || { printf 'prose-lint: git diff -M %s HEAD failed\n' "$base" >&2; exit 2; }
+        && git -C "$top" diff -z -M --name-status --diff-filter=R --no-ext-diff "$base" > "$work/renames" \
+        || { printf 'prose-lint: git diff -M %s failed\n' "$base" >&2; exit 2; }
       # The NUL-separated records "R<score> OLD NEW" give the old path of each new path.
       old_paths=() new_paths=()
       while IFS= read -r -d '' status && IFS= read -r -d '' old && IFS= read -r -d '' new; do
@@ -278,16 +283,17 @@ case "${1:-}" in
       while IFS= read -r f; do
         old=""
         if [ ${#new_paths[@]} -gt 0 ]; then
-          full=$(git --literal-pathspecs ls-files -z --full-name -- "$f" | tr -d '\0')
+          # A path outside the repo gives no name here; the git diff below reports it.
+          full=$(git --literal-pathspecs ls-files -z --full-name -- "$f" 2>/dev/null | tr -d '\0')
           for i in "${!new_paths[@]}"; do
             [ "${new_paths[$i]}" = "$full" ] && { old=${old_paths[$i]}; break; }
           done
         fi
         if [ -n "$old" ]; then
-          diff=$(git -C "$top" --literal-pathspecs diff -U0 -M --no-color --no-ext-diff "$base" HEAD -- "$old" "$full")
+          diff=$(git -C "$top" --literal-pathspecs diff -U0 -M --no-color --no-ext-diff "$base" -- "$old" "$full")
         else
-          diff=$(git --literal-pathspecs diff -U0 --no-color --no-ext-diff "$base" HEAD -- "$f")
-        fi || { printf 'prose-lint: git diff %s HEAD -- %s failed\n' "$base" "$f" >&2; exit 2; }
+          diff=$(git --literal-pathspecs diff -U0 --no-color --no-ext-diff "$base" -- "$f")
+        fi || { printf 'prose-lint: git diff %s -- %s failed\n' "$base" "$f" >&2; exit 2; }
         # Only the ranges come from awk: awk -v changes the backslashes of a path.
         awk -v OFS='\t' '/^@@ / {
             split($3, r, ","); start = substr(r[1], 2); count = (2 in r) ? r[2] : 1
