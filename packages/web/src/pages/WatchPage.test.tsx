@@ -941,13 +941,13 @@ describe("watch extractions", () => {
     expect(within(filed).queryByText(formatDate(createdAt))).toBeNull();
   });
 
-  it("shows the body of an extraction as plain text", async () => {
+  it("shows the body of an extraction as Markdown", async () => {
     const user = userEvent.setup();
     extractions(async () => [extraction({ body: "It stops after **one** error." })]);
     await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
     const card = screen.getByRole("article", { name: "Retry the Linear sync" });
-    expect(card).toHaveTextContent("It stops after **one** error.");
-    expect(card.querySelector("strong")).toBeNull();
+    expect(card).toHaveTextContent("It stops after one error.");
+    expect(card.querySelector(".message-markdown strong")).toHaveTextContent(/^one$/);
   });
 
   it("files with the title, body and team that the user changed, and shows it as filing", async () => {

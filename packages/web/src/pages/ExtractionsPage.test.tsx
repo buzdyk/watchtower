@@ -415,6 +415,34 @@ describe("extractions page", () => {
     expect(document.body).toHaveFocus();
   });
 
+  describe("the body of an extraction", () => {
+    const card = async (body: string) => {
+      renderApp(fakeClient({ allExtractions: async () => [extraction({ body })], watches: async () => [watch()] }), "/inbox/extractions");
+      return within(page()).findByRole("article", { name: "Retry the Linear sync" });
+    };
+
+    it("shows a numbered list, bold text and code spans as Markdown", async () => {
+      const box = await card("1. **Retry** the sync.\n2. Run `make up`.");
+      expect(within(box).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Retry the sync.", "Run make up."]);
+      expect(box.querySelector("ol strong")).toHaveTextContent(/^Retry$/);
+      expect(box.querySelector("ol code")).toHaveTextContent(/^make up$/);
+      expect(box).not.toHaveTextContent("**");
+      expect(box.querySelector(".message-markdown")).not.toBeNull();
+    });
+
+    it("shows a link of another scheme and raw HTML as text", async () => {
+      const box = await card('[click](javascript:alert(1)) and <b onclick="x()">bold</b>');
+      expect(within(box).queryByRole("link", { name: "click" })).toBeNull();
+      expect(box.querySelector(".message-markdown b, .message-markdown [onclick]")).toBeNull();
+      expect(box).toHaveTextContent('click and <b onclick="x()">bold</b>');
+    });
+
+    it("shows no body element for an empty body", async () => {
+      const box = await card("");
+      expect(box.querySelector(".message-markdown, .message-text")).toBeNull();
+    });
+  });
+
   describe("an action on a card", () => {
     const cardTitles = () => within(page()).getAllByRole("article").map((c) => within(c).getByRole("heading").textContent);
     const worktree = { watches: async () => [watch()], runs: async () => [run({ watchId: "w1", worktree: "/repos/wt-12" })] };
