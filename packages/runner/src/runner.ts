@@ -4,6 +4,7 @@ import {
   type HookCallback,
   type Options,
   type SDKMessage,
+  type SDKRateLimitInfo,
 } from "@anthropic-ai/claude-agent-sdk";
 import {
   ApiRequestError,
@@ -184,8 +185,20 @@ type TurnOptions = {
   onInit?: () => Promise<void>;
 };
 
-// interrupted: the runner stopped before the turn ended. A runner-restarted wakeup resumes the run.
+// interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted
+// or usage-limit wakeup resumes the run.
 export type Outcome = "done" | "waiting" | "interrupted" | "failed";
+
+// How a turn ended. usageLimit: a Claude usage limit stopped the turn. resumeAt: the end of the pause, in
+// milliseconds. limit: the rateLimitType of the SDK.
+type TurnEnd = {
+  outcome: Outcome;
+  error: string | null;
+  asked: boolean;
+  usageLimit?: { resumeAt: number; limit: string | null };
+  prUrl?: string;
+  handedBack?: boolean;
+};
 
 const STOPPED = "The runner stopped before the turn ended.";
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
@@ -203,6 +216,18 @@ export const WAKE_TOPICS: ReadonlySet<string> = new Set(["runs", "wakeups"]);
 
 // The longest wait before a claim after a stop.
 const CLAIM_RETRY_MAX_MS = 60 * 60_000;
+
+// The pause at a Claude usage limit when the SDK gives no reset time, or a reset time that is less than
+// USAGE_LIMIT_MIN_MS ahead.
+export const USAGE_LIMIT_DELAY_MS = 15 * 60_000;
+const USAGE_LIMIT_MIN_MS = 60_000;
+
+// The wakeups whose turn completes a turn that was cut: a stop of the runner, or a usage limit.
+const CUT = new Set<string>(["runner-restarted", "usage-limit"]);
+
+// A pause of the runner at a usage limit, in milliseconds by the clock of the runner. limit: the
+// rateLimitType of the SDK, or null when the runner does not know it.
+type Pause = { since: number; until: number; limit: string | null };
 
 const SERVER = "watchtower";
 // The wakeups that start no agent turn.
@@ -321,6 +346,14 @@ export function createRunner({
   // The state of the claim that the API has, as JSON. Undefined before the first report that succeeded,
   // so that the first claim of a new runner clears a stop of the last one.
   let reportedClaim: string | undefined;
+  // The last usage limit that a turn of this runner hit. It holds until its end also when the interrupt
+  // failed, and the store has no usage-limit wakeup for it.
+  let usageHit: Pause | null = null;
+  // The pause that the pending usage-limit wakeups give, from the last read of the wakeups. The pause thus
+  // goes on after a restart of the runner. Undefined before the first read.
+  let storedPause: Pause | null | undefined;
+  // The end of the pause that the runner logged last, or null when it logged no pause or the end of one.
+  let loggedPause: number | null = null;
   // Run ID to the error of each claimed run that this runner cannot read and did not fail yet: the PATCH
   // failed. Nothing else ends such a run. The API does not claim a running run again. interruptStale does not
   // interrupt it, but only because runs.list reads each run strictly: the unreadable run makes the list throw,
@@ -499,10 +532,15 @@ export function createRunner({
 
   async function claim(): Promise<void> {
     await failUnfailed();
+    // A new runner can claim before its first poll. A poll reads the wakeups before each claim of serve.
+    if (storedPause === undefined) storedPause = pauseOf(await client.wakeups.pending());
+    const paused = usagePaused();
     await reportClaim();
     // The check of the queue reads only the API and origin, so it runs also when the runner claims no run.
     await holdQueued();
-    if (await diskHeld()) return;
+    // The disk check also reports the disks, so it runs also during a pause.
+    const diskFull = await diskHeld();
+    if (paused || diskFull) return;
     if (claimStop && now() < claimStop.retryAt) return;
     while (working.size < maxRuns) {
       let r: Run | null;
@@ -606,22 +644,75 @@ export function createRunner({
     await reportClaim();
   }
 
-  // Tells the API the state of the claim, when the API does not have it yet. A failed report logs, and the
-  // next claim tries again.
+  // Tells the API the state of the claim and the pause at a usage limit, when the API does not have it yet.
+  // A failed report logs, and the next claim tries again.
   async function reportClaim(): Promise<void> {
     const claimStopReport = claimStop && {
       reason: claimStop.reason,
       since: new Date(claimStop.since).toISOString(),
       retryAt: new Date(claimStop.retryAt).toISOString(),
     };
-    const json = JSON.stringify(claimStopReport);
+    const pause = usagePause();
+    const usageLimit = pause && {
+      since: new Date(pause.since).toISOString(),
+      resetsAt: new Date(pause.until).toISOString(),
+      limit: pause.limit,
+    };
+    const json = JSON.stringify([claimStopReport, usageLimit]);
     if (json === reportedClaim) return;
     try {
-      await client.runner.report({ claimStop: claimStopReport });
+      await client.runner.report({ claimStop: claimStopReport, usageLimit });
       reportedClaim = json;
     } catch (err) {
       log(`claim: the runner cannot report the state of its claim. The next claim tries again: ${err}`);
     }
+  }
+
+  // The pause of the pending usage-limit wakeups that are not due: until the latest dueAt, since the oldest
+  // wakeup. Null when each one is due.
+  function pauseOf(pending: Wakeup[]): Pause | null {
+    const limits = pending.filter((w) => w.reason === "usage-limit" && w.dueAt && Date.parse(w.dueAt) > now());
+    if (limits.length === 0) return null;
+    return {
+      since: Math.min(...limits.map((w) => Date.parse(w.createdAt))),
+      until: Math.max(...limits.map((w) => Date.parse(w.dueAt!))),
+      limit: null,
+    };
+  }
+
+  // The pause at a usage limit now: the pause of the store and the last limit of a turn here. Null when
+  // neither holds. The limit of a turn here gives the rateLimitType.
+  function usagePause(): Pause | null {
+    const at = now();
+    const held = [storedPause, usageHit].filter((p): p is Pause => !!p && p.until > at);
+    if (held.length === 0) return null;
+    const hit = usageHit && usageHit.until > at ? usageHit : null;
+    return {
+      since: Math.min(...held.map((p) => p.since)),
+      until: Math.max(...held.map((p) => p.until)),
+      limit: hit?.limit ?? null,
+    };
+  }
+
+  // True while the runner is paused at a usage limit: it claims no run and starts no agent turn. A
+  // publish and a filing go on. Logs the start, a new end, and the end of the pause once.
+  function usagePaused(): boolean {
+    const pause = usagePause();
+    if (pause && pause.until !== loggedPause) {
+      const limit = pause.limit ? ` (${pause.limit})` : "";
+      log(`usage limit${limit}: the runner claims no run and resumes no run until ${new Date(pause.until).toISOString()}.`);
+    } else if (!pause && loggedPause !== null) {
+      log("usage limit: the limit is reset. Runs start again.");
+    }
+    loggedPause = pause?.until ?? null;
+    return pause !== null;
+  }
+
+  // A turn hit a usage limit. A pause that holds keeps its start, and ends at the later end.
+  function holdUsage(until: number, limit: string | null): void {
+    const at = now();
+    const held = usageHit && usageHit.until > at ? usageHit : null;
+    usageHit = { since: held?.since ?? at, until: Math.max(until, held?.until ?? 0), limit: limit ?? held?.limit ?? null };
   }
 
   // Fails each unreadable run in unfailed. A run stays there until its PATCH succeeds or answers 404. A
@@ -736,7 +827,7 @@ export function createRunner({
     // Only an interrupted run has a turn to resume. A run of a second stop, before the ack of the first
     // wakeup, has two runner-restarted wakeups: the first resumes it, and the second ends here. A run that
     // is running again has a turn in progress, or the heartbeat check interrupts it.
-    if (wakeup.reason === "runner-restarted" && r.status !== "interrupted") {
+    if (CUT.has(wakeup.reason) && r.status !== "interrupted") {
       await client.wakeups.ack(wakeup.id);
       return "done";
     }
@@ -756,11 +847,12 @@ export function createRunner({
     // A chat message to a run that waits for an answer: after the turn, the run waits for the answer
     // again. A waiting run can have an answer whose wakeup is not done yet. An interrupted run can have an
     // open question: the runner can stop after the status update and before the ack.
-    // The runner can also stop in such a chat turn: the restart turn then leaves the run waiting too.
+    // The runner can also stop in such a chat turn, or a usage limit can stop it: the restart turn or the
+    // usage-limit turn then leaves the run waiting too.
     // A scoping run on an issue waits for the publish of its draft, not for an answer: its turn
     // leaves it waiting anyway.
     const draftRun = r.kind === "scoping" && r.issue !== null;
-    const chatOrRestart = wakeup.reason === "chat-reply" || wakeup.reason === "runner-restarted";
+    const chatOrRestart = wakeup.reason === "chat-reply" || CUT.has(wakeup.reason);
     const asked = chatOrRestart && (await client.questions.list({ runId: r.id, status: "open" })).length > 0;
     const keepWaiting = chatOrRestart && (r.status === "waiting" || asked);
     // A waiting run without an open question waits for an answer whose wakeup is not done yet, or for the
@@ -776,12 +868,23 @@ export function createRunner({
     } else {
       prompt = await resumePrompt(client, wakeup, questionOpen);
     }
+    // A chat turn on a failed implementation run that opens no PR and does not hand back leaves the run
+    // failed, with its earlier error. A restart or usage-limit turn after such a chat turn does the same: the
+    // change to running of the chat turn kept the earlier error on the run, so a stop, a crash or a usage limit
+    // does not lose it.
+    const failed =
+      wakeup.reason === "chat-reply" && r.status === "failed"
+        ? { error: r.error }
+        : CUT.has(wakeup.reason) && r.failedBefore
+          ? r.failedBefore
+          : undefined;
     // The run runs again for the turn, so the page shows the agent at work. The change to running is the
     // lock of the turn: the runner sends it also for a run that it read as running, and starts the turn only
-    // when the change succeeds. 409 when the run is running, the watch is done or another run of it is
-    // active: the run stays as it is, and the agent does not resume.
+    // when the change succeeds. It sets failedBefore of the turn, and a change without it clears it. 409 when
+    // the run is running, the watch is done or another run of it is active: the run stays as it is, and the
+    // agent does not resume.
     try {
-      await client.runs.update(r.id, { status: "running", error: null });
+      await client.runs.update(r.id, { status: "running", error: null, ...(failed ? { failedBefore: failed } : {}) });
     } catch (err) {
       if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
       // A done watch never lets the run run again. The runner gives a chat message back, and drops an
@@ -821,9 +924,6 @@ export function createRunner({
       if (wakeup.reason === "chat-reply" && draftRun) {
         ({ prompt, afterTurn } = await withChangedIssues(r.issue!, r.id, prompt));
       }
-      // A chat turn on a failed implementation run that opens no PR and does not hand back leaves the run
-      // failed, with its earlier error.
-      const failed = wakeup.reason === "chat-reply" && r.status === "failed" ? { error: r.error } : undefined;
       const cwd = r.worktree ?? worktrees.root;
       // The prompt has each wakeup, so a failed ack does not fail the turn: a later poll acks the wakeup and
       // starts no turn. The acks come before the answer logs, so that a resume that runs again does not log
@@ -956,17 +1056,21 @@ export function createRunner({
   // the change to running, or else new beats. The turn stops them at its end, before the activity flush.
   async function run(r: Working, prompt: string, cwd: string, options: TurnOptions = {}): Promise<Outcome> {
     const stop = options.stopBeats ?? beat(r.id);
-    let ended: Awaited<ReturnType<typeof turn>>;
+    let ended: TurnEnd;
     try {
       ended = await turn(r, prompt, cwd, { ...options, stopBeats: stop });
     } finally {
       stop();
     }
-    const { outcome, error, asked, prUrl, handedBack } = ended;
+    const { outcome, error, asked, usageLimit, prUrl, handedBack } = ended;
     if (outcome === "interrupted") {
       // The API sets the run interrupted with a runner-restarted wakeup, or failed after too many in a row.
+      // At a usage limit, the wakeup is usage-limit, due at resumeAt, and the run does not fail. The pause
+      // also holds in this runner, so it holds when the call fails.
       // When the call fails, the run stays running, and the heartbeat check of the next runner finds it.
-      const stored = await client.runs.interrupt(r.id, error ?? STOPPED).catch((err) => {
+      if (usageLimit) holdUsage(usageLimit.resumeAt, usageLimit.limit);
+      const more = usageLimit ? [{ resumeAt: new Date(usageLimit.resumeAt).toISOString() }] : [];
+      const stored = await client.runs.interrupt(r.id, error ?? STOPPED, ...more).catch((err) => {
         log(`interrupt run ${r.id}: ${err}`);
         return null;
       });
@@ -1022,7 +1126,7 @@ export function createRunner({
       stopBeats = () => {},
       onInit,
     }: TurnOptions = {},
-  ): Promise<{ outcome: Outcome; error: string | null; asked: boolean; prUrl?: string; handedBack?: boolean }> {
+  ): Promise<TurnEnd> {
     const scoping = r.kind === "scoping";
     // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
     const chatRun = r.kind === "chat";
@@ -1075,6 +1179,14 @@ export function createRunner({
     if (inCheckout) inRoot.add(r.id);
     // True when stop() aborted the query.
     let stopped = false;
+    // The last rate_limit_event of the query when it rejected a request, and whether the last assistant message
+    // of the agent had the rate_limit error. With an error at the end, the turn stopped at a usage limit. A later
+    // event that does not reject clears the rejected event. A later message of the agent with no error clears
+    // both: the API accepted a request after the event. A rejected event on overage does not stop the query,
+    // so it is not a hit, but it is a hit when the overage is also rejected. The rate_limit error of a
+    // subagent message does not stop the agent, so it is not a hit.
+    let rejected: SDKRateLimitInfo | null = null;
+    let rateLimited = false;
     try {
       if (inCheckout) await updating;
       if (pr && "error" in pr) {
@@ -1191,7 +1303,15 @@ export function createRunner({
             if (note) await noteOnce(r.id, r.watchId, note, LINEAR_NOTES);
           }
           await onInit?.();
+        } else if (message.type === "rate_limit_event") {
+          const info = message.rate_limit_info;
+          const hit = info.isUsingOverage !== true || info.overageStatus === "rejected";
+          rejected = info.status === "rejected" && hit ? info : null;
         } else if (message.type === "assistant") {
+          if (message.parent_tool_use_id === null) {
+            rateLimited = message.error === "rate_limit";
+            if (!message.error) rejected = null;
+          }
           addSubagents(subagents, message, (text) => masked(text, env));
           const text = masked(assistantText(message), env);
           const subagent = subagentOf(subagents, message);
@@ -1231,6 +1351,15 @@ export function createRunner({
     if (tools.asked()) return { outcome: "waiting", error: null, asked: true };
     // A hand back ends the run, also when the stop comes before the turn ends.
     if (stopped && !tools.handedBack()) return { outcome: "interrupted", error, asked: false };
+    // A Claude usage limit stopped the turn. The run is interrupted, also in a chat turn on a waiting run, and
+    // resumes after the reset. A query that goes on after a rejected event (for example on overage) and ends
+    // with no error is a normal turn.
+    if (error && (rejected || rateLimited) && !tools.handedBack()) {
+      const resumeAt = resumeTime(rejected?.resetsAt);
+      const limit = rejected?.rateLimitType ?? null;
+      const text = `The turn stopped at a Claude usage limit: ${error.replace(/\.+$/, "")}. The run resumes at ${new Date(resumeAt).toISOString()}.`;
+      return { outcome: "interrupted", error: text, asked: false, usageLimit: { resumeAt, limit } };
+    }
     // The question of the agent is still open, so the run waits for its answer again, also after a
     // failed chat turn: the answer resumes it. The draft is not complete. A hand back ends the run.
     if (keepWaiting && !tools.handedBack()) {
@@ -1427,6 +1556,14 @@ export function createRunner({
     return running;
   }
 
+  // The end of a pause: the reset time of the SDK in epoch seconds, or USAGE_LIMIT_DELAY_MS from now when the
+  // SDK gives none, or one that is less than USAGE_LIMIT_MIN_MS ahead.
+  function resumeTime(resetsAt: number | undefined): number {
+    const at = now();
+    const reset = resetsAt === undefined ? NaN : resetsAt * 1000;
+    return reset - at >= USAGE_LIMIT_MIN_MS ? reset : at + USAGE_LIMIT_DELAY_MS;
+  }
+
   // True when the run of the answer has an open question, or the check fails. The agent can ask more than
   // one question in a turn: the answer waits, and the last answer resumes the run with all the answers. The
   // check is in the poll, so that a chat reply to the run does not wait behind the answer. One log line for
@@ -1466,6 +1603,7 @@ export function createRunner({
     // wakeup that this poll reads, and that goes first.
     await interruptStale().catch((err) => log(`heartbeat check: ${err}`));
     const pending = await client.wakeups.pending();
+    storedPause = pauseOf(pending);
     // The API can end a filing and lose the response, so the runner does not know that it ended.
     // A wakeup that is not pending and has no filing in progress needs no failure time.
     const ids = new Set(pending.map((w) => w.id));
@@ -1473,12 +1611,14 @@ export function createRunner({
     for (const id of blocked) if (!ids.has(id)) blocked.delete(id);
     for (const id of answersWait) if (!ids.has(id)) answersWait.delete(id);
     for (const id of delivered) if (!ids.has(id)) delivered.delete(id);
-    // A runner-restarted wakeup goes before the other wakeups of its run. Its turn completes the turn that
-    // the stop cut, and a later wakeup then resumes the run. Else a chat turn ends the run, and the restart
-    // turn then resumes a run that has no work to continue.
-    const restarted = (w: Wakeup) => w.reason === "runner-restarted";
-    // A full disk holds the agent turns. A publish and a filing write only to Linear, so they go on.
-    const held = pending.some((w) => !NO_TURN.has(w.reason)) && (await diskHeld());
+    // A runner-restarted or usage-limit wakeup goes before the other wakeups of its run. Its turn completes the
+    // turn that the stop or the limit cut, and a later wakeup then resumes the run. Else a chat turn ends the
+    // run, and the restart turn then resumes a run that has no work to continue.
+    const restarted = (w: Wakeup) => CUT.has(w.reason);
+    // A usage limit and a full disk hold the agent turns. A publish and a filing write only to Linear, so
+    // they go on.
+    const paused = usagePaused();
+    const held = pending.some((w) => !NO_TURN.has(w.reason)) && ((await diskHeld()) || paused);
     for (const wakeup of [...pending.filter(restarted), ...pending.filter((w) => !restarted(w))]) {
       if (wakeup.reason === "scoping-complete") {
         // No agent turn and no publish of the run at the same time.
