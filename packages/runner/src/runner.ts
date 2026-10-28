@@ -677,7 +677,15 @@ export function createRunner({
         const note = issueLinkNote(r.issue);
         const given = await hasNote(r.id, r.watchId, [note]);
         if (!given) prompt = withIssueLine(r.issue, prompt);
-        if (given === false) onInit = () => postNote(r.id, note);
+        // An SDK stream can send more than one init message. The note posts at the first.
+        if (given === false) {
+          let posted = false;
+          onInit = async () => {
+            if (posted) return;
+            posted = true;
+            await postNote(r.id, note);
+          };
+        }
       }
       const chat = wakeup.reason === "chat-reply";
       return await run(r, prompt, cwd, r.sdkSessionId, onStart, keepWaiting, chat, failed, afterTurn, stopBeats, onInit);

@@ -3307,6 +3307,21 @@ describe("chats", () => {
     expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
   });
 
+  it("posts the note once when the turn gets two init messages", async () => {
+    let turns = 0;
+    const script: Script = async function* () {
+      turns += 1;
+      yield init("sdk-1", connected);
+      if (turns === 2) yield init("sdk-1", connected);
+      yield result();
+    };
+    const s = setup({ queue: [chat()], env, script });
+    await s.runner.claim();
+    await s.runner.idle();
+    await resumeLinked(s);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+  });
+
   // Each resume gives the issue line, not only a chat message. A restart resumes only an interrupted run.
   it.each([
     ["question-answered", "done"],
