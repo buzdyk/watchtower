@@ -8,9 +8,17 @@ import { parse } from "yaml";
 export const MERGE_MAIN = ["never", "conflicts", "always"] as const;
 export type MergeMain = (typeof MERGE_MAIN)[number];
 
-export type Config = { mergeMain: MergeMain };
+// Whether the runner queues a handoff run on the watch when an implementation run ends done with a PR.
+// auto: the runner queues it. manual: the user starts it from the watch page.
+export const HANDOFF_AFTER_DEV = ["auto", "manual"] as const;
+export type HandoffAfterDev = (typeof HANDOFF_AFTER_DEV)[number];
 
-export const DEFAULT_CONFIG: Config = { mergeMain: "conflicts" };
+export type Config = { mergeMain: MergeMain; handoffAfterDev: HandoffAfterDev };
+
+export const DEFAULT_CONFIG: Config = { mergeMain: "conflicts", handoffAfterDev: "auto" };
+
+// The values of each setting of watchtower.yaml.
+const SETTINGS = { merge_main: MERGE_MAIN, handoff_after_dev: HANDOFF_AFTER_DEV } as const;
 
 // watchtower.yaml at the root of this checkout, not of the target repo of the runner.
 export const CONFIG_PATH = fileURLToPath(new URL("../../../watchtower.yaml", import.meta.url));
@@ -28,6 +36,12 @@ export async function loadConfig(path: string): Promise<{ config: Config; read: 
   return { config: parseConfig(text, path), read: true };
 }
 
+// The lines of the start log: each setting, its value and its source.
+export function configLog({ config, read }: { config: Config; read: boolean }, path = CONFIG_PATH): string[] {
+  const source = read ? path : `default: ${path} does not exist`;
+  return [`merge_main: ${config.mergeMain} (${source})`, `handoff_after_dev: ${config.handoffAfterDev} (${source})`];
+}
+
 export function parseConfig(text: string, path = "watchtower.yaml"): Config {
   let doc: unknown;
   try {
@@ -38,11 +52,11 @@ export function parseConfig(text: string, path = "watchtower.yaml"): Config {
   if (typeof doc !== "object" || Array.isArray(doc)) throw new Error(`${path} must be a map of settings.`);
   const config = { ...DEFAULT_CONFIG };
   for (const [key, value] of Object.entries(doc as Record<string, unknown>)) {
-    if (key !== "merge_main") throw new Error(`${path}: unknown setting ${key}.`);
-    if (!MERGE_MAIN.includes(value as MergeMain)) {
-      throw new Error(`${path}: merge_main must be one of ${MERGE_MAIN.join(", ")}.`);
-    }
-    config.mergeMain = value as MergeMain;
+    if (!Object.hasOwn(SETTINGS, key)) throw new Error(`${path}: unknown setting ${key}.`);
+    const values: readonly string[] = SETTINGS[key as keyof typeof SETTINGS];
+    if (!values.includes(value as string)) throw new Error(`${path}: ${key} must be one of ${values.join(", ")}.`);
+    if (key === "merge_main") config.mergeMain = value as MergeMain;
+    else config.handoffAfterDev = value as HandoffAfterDev;
   }
   return config;
 }

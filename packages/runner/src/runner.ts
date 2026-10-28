@@ -26,7 +26,7 @@ import {
 } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, toReport } from "./checkout.ts";
-import { DEFAULT_CONFIG, type MergeMain } from "./config.ts";
+import { DEFAULT_CONFIG, type HandoffAfterDev, type MergeMain } from "./config.ts";
 import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import type { ChangeStream } from "./events.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
@@ -114,6 +114,9 @@ export type RunnerDeps = {
   maxMergeRuns?: number;
   // When the runner queues a merge run: merge_main of watchtower.yaml (MergeMain in config.ts).
   mergeMain?: MergeMain;
+  // Whether the runner queues a handoff run when an implementation run ends done with a PR: handoff_after_dev
+  // of watchtower.yaml (HandoffAfterDev in config.ts).
+  handoffAfterDev?: HandoffAfterDev;
   // The time in milliseconds, as Date.now gives it.
   now?: () => number;
   log?: (message: string) => void;
@@ -278,6 +281,7 @@ export function createRunner({
   mergeMs = 60_000,
   maxMergeRuns = 2,
   mergeMain = DEFAULT_CONFIG.mergeMain,
+  handoffAfterDev = DEFAULT_CONFIG.handoffAfterDev,
   now = Date.now,
   log = console.error,
   lease = { runner: randomUUID(), pid: process.pid },
@@ -873,9 +877,35 @@ export function createRunner({
     }
     if (!asked) {
       const update = outcome === "failed" ? { status: outcome, error } : { status: outcome };
-      await client.runs.update(r.id, update).catch((err) => log(`end run ${r.id}: ${err}`));
+      const ended = await client.runs.update(r.id, update).then(
+        () => true,
+        (err) => {
+          log(`end run ${r.id}: ${err}`);
+          return false;
+        },
+      );
+      if (ended && outcome === "done" && r.kind === "implementation" && handoffAfterDev === "auto") {
+        await queueHandoff(r);
+      }
     }
     return outcome;
+  }
+
+  // Queues a handoff run on the watch of an implementation run that ended done with a PR (WT-181). A run that
+  // handed back has no PR. The watch gets one handoff run for each PR: a handoff run that started after the
+  // watch got its PR, in any status, is for that PR. A failed queue logs one line, and the dev run stays done.
+  async function queueHandoff(r: Working): Promise<void> {
+    try {
+      const watch = await client.watches.get(r.watchId);
+      const prUrl = watch.runs.find((x) => x.id === r.id)?.prUrl;
+      if (!prUrl || !watch.prUrl || !watch.prOpenedAt || !samePr(prUrl, watch.prUrl)) return;
+      const opened = Date.parse(watch.prOpenedAt);
+      if (watch.runs.some((x) => x.kind === "handoff" && Date.parse(x.createdAt) >= opened)) return;
+      const queued = await client.runs.create({ watchId: r.watchId, kind: "handoff" });
+      log(`run ${queued.id}: queued a handoff of ${watch.prUrl} after run ${r.id}`);
+    } catch (err) {
+      log(`queue a handoff after run ${r.id}: ${message(err)}`);
+    }
   }
 
   async function turn(
