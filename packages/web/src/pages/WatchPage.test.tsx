@@ -2138,6 +2138,16 @@ describe("the Actions tab", () => {
     expect(actions().getByRole("form", { name: "Link an issue" })).toBeInTheDocument();
   });
 
+  it("does not show Link issue on an ops watch, which takes no issue", async () => {
+    renderApp(
+      fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null, kind: "ops", opsAction: "pull" })), issue: null }) }),
+      "/watches/w1",
+    );
+    await screen.findByRole("log", { name: "Messages" });
+    await openActions();
+    expect(actions().queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
+  });
+
   it("gives the PR form and the link form the width of the panel", async () => {
     const user = userEvent.setup();
     renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null })), issue: null }) }), "/watches/w1");
