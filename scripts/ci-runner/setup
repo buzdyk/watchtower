@@ -1,0 +1,167 @@
+#!/bin/bash
+# scripts/ci-runner/setup: set up the self-hosted CI runner on the Mac mini (WT-523).
+#
+# Usage: scripts/ci-runner/setup [<registration-token>]
+#
+# Run it on macOS (Apple silicon), not in the devcontainer. It needs colima (brew install colima).
+# The steps, in order. Each step does nothing when its result is already there, so a second run
+# changes nothing, and a run after the loss of the VM makes the runner again:
+#   1. The Colima profile $PROFILE: colima start with the resources below, when it does not run.
+#   2. The LaunchAgent $AGENT_LABEL: it starts the profile at login.
+#   3. The runner in the VM, in $RUNNER_DIR: download of the pinned version with a SHA-256 check,
+#      registration with config.sh, the VM user in the group docker, the systemd service.
+#      A registered runner is not registered again and needs no token.
+#   4. A weekly systemd timer in the VM: docker system prune -af --filter until=168h.
+# Each line of the output starts with "ok" (no change) or "do" (a change).
+#
+# The token: on $TOKEN_PAGE, the command "config.sh ... --token <token>". It is valid for one hour.
+# The variables below and in lib.sh are the defaults. The env can set each of them.
+# Bash 3.2 (the bash of macOS) runs this script.
+set -euo pipefail
+
+# shellcheck source=lib.sh
+. "$(dirname "$0")/lib.sh"
+
+ARCH=${ARCH:-aarch64}
+CPU=${CPU:-4}
+MEMORY=${MEMORY:-8}
+DISK=${DISK:-100}
+RUNNER_LABELS=${RUNNER_LABELS:-self-hosted,linux,arm64}
+RUNNER_NAME=${RUNNER_NAME:-$(hostname -s)}
+RUNNER_VERSION=${RUNNER_VERSION:-2.338.2}
+RUNNER_SHA256=${RUNNER_SHA256:-670adb2f268fe21dcbb58b3db0e0aa9d5b3bddfe2c651481336e561ff86de945}
+
+TOKEN_PAGE="$REPO_URL/settings/actions/runners/new?arch=arm64&os=linux"
+RUNNER_URL="https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/actions-runner-linux-arm64-$RUNNER_VERSION.tar.gz"
+token=${1:-}
+
+need_colima
+
+# The preflight: without a token, the runner must be registered. Find that out before a change.
+if [ -z "$token" ]; then
+  if ! profile_runs; then
+    die "no token, and the profile $PROFILE does not run. Get a token on $TOKEN_PAGE"
+  fi
+  if ! vm test -f "$RUNNER_DIR/.runner"; then
+    die "no token, and no runner in the profile $PROFILE. Get a token on $TOKEN_PAGE"
+  fi
+fi
+
+# 1. The profile.
+if profile_runs; then
+  say ok "the profile $PROFILE runs"
+else
+  say do "start the profile $PROFILE"
+  colima start --profile "$PROFILE" --arch "$ARCH" --cpu "$CPU" --memory "$MEMORY" --disk "$DISK"
+fi
+
+# 2. The LaunchAgent. launchd gives a short PATH: colima needs limactl from its own dir.
+colima_bin=$(command -v colima)
+agent_path="$(dirname "$colima_bin"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+plist="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
+domain="gui/$(id -u)"
+content=$(cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$AGENT_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$colima_bin</string>
+    <string>start</string>
+    <string>--profile</string>
+    <string>$PROFILE</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>$agent_path</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>$HOME/Library/Logs/$AGENT_LABEL.log</string>
+  <key>StandardErrorPath</key>
+  <string>$HOME/Library/Logs/$AGENT_LABEL.log</string>
+</dict>
+</plist>
+EOF
+)
+if [ -f "$plist" ] && [ "$(cat "$plist")" = "$content" ] && launchctl print "$domain/$AGENT_LABEL" >/dev/null 2>&1; then
+  say ok "the LaunchAgent $AGENT_LABEL is loaded"
+else
+  say do "write and load the LaunchAgent $plist"
+  mkdir -p "$(dirname "$plist")" "$HOME/Library/Logs"
+  printf '%s\n' "$content" >"$plist"
+  launchctl bootout "$domain/$AGENT_LABEL" >/dev/null 2>&1 || true
+  launchctl bootstrap "$domain" "$plist"
+fi
+
+# 3. The runner.
+vm_user=$(vm id -un)
+if vm test -f "$RUNNER_DIR/.runner"; then
+  say ok "the runner is registered"
+else
+  [ -n "$token" ] || die "no token, and no runner in the profile $PROFILE. Get a token on $TOKEN_PAGE"
+  if vm test -x "$RUNNER_DIR/config.sh"; then
+    say ok "the runner $RUNNER_VERSION is in $RUNNER_DIR"
+  else
+    say do "download the runner $RUNNER_VERSION to $RUNNER_DIR"
+    vm sudo install -d -o "$vm_user" "$RUNNER_DIR"
+    vm bash -c 'set -e; cd "$1"; curl -fsSL -o runner.tar.gz "$2"
+      echo "$3  runner.tar.gz" | sha256sum -c -; tar xzf runner.tar.gz; rm runner.tar.gz' \
+      _ "$RUNNER_DIR" "$RUNNER_URL" "$RUNNER_SHA256"
+    in_runner sudo ./bin/installdependencies.sh
+  fi
+  say do "register the runner $RUNNER_NAME"
+  in_runner ./config.sh --unattended --url "$REPO_URL" --token "$token" \
+    --labels "$RUNNER_LABELS" --name "$RUNNER_NAME"
+fi
+# The service reads the groups of the user when it starts: add the group before the start.
+case " $(vm id -nG "$vm_user") " in
+*" docker "*)
+  say ok "the user $vm_user is in the group docker" ;;
+*)
+  say do "add the user $vm_user to the group docker"
+  vm sudo usermod -aG docker "$vm_user" ;;
+esac
+if vm test -f "$RUNNER_DIR/.service"; then
+  say ok "the runner service is installed"
+else
+  say do "install the runner service"
+  in_runner sudo ./svc.sh install "$vm_user"
+fi
+service=$(vm cat "$RUNNER_DIR/.service")
+if vm systemctl is-active --quiet "$service"; then
+  say ok "the runner service runs"
+else
+  say do "start the runner service"
+  in_runner sudo ./svc.sh start
+fi
+
+# 4. The cleanup timer.
+changed=0
+write_vm_file /etc/systemd/system/docker-prune.service "[Unit]
+Description=Remove Docker data that is older than one week
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker system prune -af --filter until=168h"
+write_vm_file /etc/systemd/system/docker-prune.timer "[Unit]
+Description=Weekly docker-prune.service
+
+[Timer]
+OnCalendar=weekly
+Persistent=true
+
+[Install]
+WantedBy=timers.target"
+if [ "$changed" = 1 ] || ! vm systemctl is-active --quiet docker-prune.timer; then
+  say do "enable the timer docker-prune.timer"
+  vm sudo systemctl daemon-reload
+  vm sudo systemctl enable --now docker-prune.timer
+else
+  say ok "the timer docker-prune.timer is active"
+fi

@@ -1,0 +1,48 @@
+#!/bin/bash
+# scripts/ci-runner/remove: remove the self-hosted CI runner from the Mac mini (WT-523).
+#
+# Usage: scripts/ci-runner/remove <removal-token>
+#
+# Run it on macOS, not in the devcontainer. The steps, in order:
+#   1. In the VM: stop and uninstall the runner service, then config.sh remove. When the profile
+#      does not run, the script skips this step: remove the runner on $RUNNERS_PAGE by hand.
+#   2. Unload and delete the LaunchAgent $AGENT_LABEL.
+#   3. colima delete --profile $PROFILE. The VM and its disk go.
+#
+# The token: on $RUNNERS_PAGE, the runner > Remove gives "config.sh remove --token <token>".
+# Bash 3.2 (the bash of macOS) runs this script.
+set -euo pipefail
+
+# shellcheck source=lib.sh
+. "$(dirname "$0")/lib.sh"
+
+RUNNERS_PAGE="$REPO_URL/settings/actions/runners"
+token=${1:-}
+
+need_colima
+[ -n "$token" ] || die "no removal token. Get one on $RUNNERS_PAGE: the runner > Remove"
+
+# 1. The runner.
+if ! profile_runs; then
+  say ok "the profile $PROFILE does not run: remove the runner on $RUNNERS_PAGE by hand"
+else
+  if vm test -f "$RUNNER_DIR/.service"; then
+    say do "stop and uninstall the runner service"
+    in_runner sudo ./svc.sh stop
+    in_runner sudo ./svc.sh uninstall
+  fi
+  if vm test -f "$RUNNER_DIR/.runner"; then
+    say do "remove the runner registration"
+    in_runner ./config.sh remove --token "$token"
+  fi
+fi
+
+# 2. The LaunchAgent.
+plist="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
+say do "unload and delete the LaunchAgent $AGENT_LABEL"
+launchctl bootout "gui/$(id -u)/$AGENT_LABEL" >/dev/null 2>&1 || true
+rm -f "$plist"
+
+# 3. The profile. --force: the token is the confirmation.
+say do "delete the profile $PROFILE"
+colima delete --profile "$PROFILE" --force
