@@ -5,10 +5,11 @@ import { masked, SECRETS, sessionEnv } from "../src/session-env.ts";
 const env = Object.fromEntries([...SECRETS.map((k) => [k, `${k}-value`]), ["PATH", "/bin"], ["WATCHTOWER_API_URL", "http://api"]]);
 
 describe("sessionEnv", () => {
-  it("gives a chat GH_TOKEN and no other secret (ADR 0012)", () => {
+  it("gives a chat GH_TOKEN and LINEAR_TOKEN, and no other secret (ADR 0011, ADR 0012)", () => {
     const out = sessionEnv(env, "chat");
     expect(out.GH_TOKEN).toBe("GH_TOKEN-value");
-    for (const key of SECRETS.filter((k) => k !== "GH_TOKEN")) expect(out).not.toHaveProperty(key);
+    expect(out.LINEAR_TOKEN).toBe("LINEAR_TOKEN-value");
+    for (const key of SECRETS.filter((k) => k !== "GH_TOKEN" && k !== "LINEAR_TOKEN")) expect(out).not.toHaveProperty(key);
     expect(out).toMatchObject({ PATH: "/bin", WATCHTOWER_RUN: "1" });
     expect(out).not.toHaveProperty("WATCHTOWER_API_URL");
   });
@@ -19,11 +20,11 @@ describe("sessionEnv", () => {
     expect(out).toMatchObject({ PATH: "/bin", WATCHTOWER_RUN: "1" });
   });
 
-  it("gives a chat no GH_TOKEN when the runner env has none", () => {
+  it("gives a chat no GH_TOKEN or LINEAR_TOKEN when the runner env has none", () => {
     expect(sessionEnv({ PATH: "/bin" }, "chat")).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1" });
   });
 
-  it("still masks GH_TOKEN", () => {
-    expect(masked("token GH_TOKEN-value", env)).toBe("token [redacted]");
+  it("still masks GH_TOKEN and LINEAR_TOKEN", () => {
+    expect(masked("token GH_TOKEN-value LINEAR_TOKEN-value", env)).toBe("token [redacted] [redacted]");
   });
 });

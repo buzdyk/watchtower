@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { ApiRequestError, ApiTimeoutError, CreateWatch, type InProgressWatch, type StartedWatch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { REFRESH_MS, usePolling } from "../usePolling.ts";
 
 // The parent holds the prompt, "sending" and the error of the API, so that they can outlive the form.
 type Props = {
@@ -30,8 +31,10 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
   const [key, setKey] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
-  // The open chat, or null. A failed load shows no link: the API still refuses a second chat.
-  const [openChat, setOpenChat] = useState<InProgressWatch | null>(null);
+  // The open chat, or null. The form polls as the pages do, so the link goes away when the chat is marked
+  // done. A failed first load shows no link: the API still refuses a second chat.
+  const watches = usePolling(() => client.inProgress.list(), REFRESH_MS);
+  const openChat = watches.data?.find(isChatWatch) ?? null;
   // True after the API refused a second chat. The error then links to the open chat.
   const [chatConflict, setChatConflict] = useState(false);
   const promptRef = useRef<HTMLTextAreaElement>(null);
@@ -39,18 +42,6 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
   // A closed "Advanced ›" sends no issue key.
   const issueKey = advanced ? key.trim().toUpperCase() : "";
   const chat = issueKey === "";
-
-  const loadOpenChat = useCallback(
-    () =>
-      client.inProgress.list().then(
-        (list) => setOpenChat(list.find(isChatWatch) ?? null),
-        () => {},
-      ),
-    [client],
-  );
-  useEffect(() => {
-    void loadOpenChat();
-  }, [loadOpenChat]);
 
   // Moves focus to the first invalid field, so that a screen reader reads its error.
   useEffect(() => {
@@ -83,7 +74,11 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
       if (found.prompt || found.issue) setErrors(found);
       else if (chat && err instanceof ApiRequestError && err.status === 409) {
         setChatConflict(true);
-        void loadOpenChat();
+        // The chat can be newer than the last poll.
+        void client.inProgress.list().then(
+          (list) => watches.update(() => list),
+          () => {},
+        );
         onErrorChange(err.message);
       } else if (err instanceof ApiTimeoutError)
         onErrorChange(`${err.message}. The API can still have started the watch: look in Watches before you start it again.`);

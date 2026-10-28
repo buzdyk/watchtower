@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import {
   createSdkMcpServer,
   type HookCallback,
-  type McpHttpServerConfig,
   type Options,
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -30,7 +29,7 @@ import { createHints } from "./hints.ts";
 import type { JevPort } from "./jev.ts";
 import { HAND_BACK } from "./issue-tools.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
-import { createLinearMcp, LINEAR_MCP_URL, linearProxy } from "./linear-mcp.ts";
+import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import { changedIssues, changedSection, PublishError, publishDraft, readEpic } from "./publish.ts";
 import {
   chatPrompt,
@@ -160,20 +159,32 @@ const CHAT_SETTINGS: NonNullable<Options["settingSources"]> = ["user", "project"
 // The notes of a chat run when a login of the devcontainer is missing. Each run gets each note once.
 export const GH_LOGIN_NOTE =
   "gh and git have no GitHub login in this chat: the runner env has no GH_TOKEN. Set GH_TOKEN in .devcontainer/.env, then rebuild the container.";
-// The start of each Linear note: a run gets one Linear note, also when the status changes between turns.
-export const LINEAR_NOTE_START = "The linear MCP server";
-// The linear server of a chat: the server of .mcp.json with no Authorization header. A chat has no
-// LINEAR_TOKEN, so the OAuth login of the devcontainer applies (ADR 0011).
-const CHAT_LINEAR: McpHttpServerConfig = { type: "http", url: LINEAR_MCP_URL };
-// Claude Code keeps an OAuth login for the name, the URL and the headers of a server. So the login is
-// for this server, not for the linear server of .mcp.json.
-const CHAT_LINEAR_LOGIN = `claude --mcp-config '${JSON.stringify({ mcpServers: { [LINEAR_SERVER]: CHAT_LINEAR } })}'`;
-export function linearLoginNote(status: string | null): string {
+// The linear server of a chat is the server of .mcp.json. It sends LINEAR_TOKEN in a header (ADR 0011).
+const LINEAR_TOKEN_FIX =
+  "The server sends LINEAR_TOKEN of the devcontainer in a header. When the token is missing or not valid, set a Linear API key as LINEAR_TOKEN in .devcontainer/.env, then rebuild the container.";
+// What to do for each status of the linear server that gets the Linear note. A pending server can
+// still connect, so it gets no note.
+const LINEAR_FIXES = new Map<string | null, string>([
+  [
+    null,
+    "The chat takes the server from .mcp.json in the primary checkout of the runner. Make sure that .mcp.json has the linear server, and that the settings of Claude Code allow it.",
+  ],
+  ["failed", LINEAR_TOKEN_FIX],
+  ["needs-auth", LINEAR_TOKEN_FIX],
+  [
+    "disabled",
+    "The settings of Claude Code disable the server. Enable it in the settings, or with /mcp in claude in the primary checkout of the runner.",
+  ],
+]);
+// The Linear note for the status of the linear server, or null when the status gets no note.
+export function linearNote(status: string | null): string | null {
+  const fix = LINEAR_FIXES.get(status);
+  if (fix === undefined) return null;
   const state = status === null ? "is not in the setup of the chat" : `has the status ${status}`;
-  return `${LINEAR_NOTE_START} ${state}, so this chat cannot read or write Linear. To log in, run ${CHAT_LINEAR_LOGIN} in the primary checkout of the runner, then open /mcp and authenticate linear. The next run of the chat uses the login.`;
+  return `The linear MCP server ${state}, so this chat cannot read or write Linear. ${fix}`;
 }
-// The statuses of the linear server that get the Linear note. A pending server can still connect.
-const LINEAR_FAILED = new Set<string | null>([null, "failed", "needs-auth", "disabled"]);
+// Each Linear note: a run gets one Linear note, also when the status changes between turns.
+const LINEAR_NOTES = [...LINEAR_FIXES.keys()].map((status) => linearNote(status)!);
 const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",
@@ -773,7 +784,7 @@ export function createRunner({
 
     // Before the toolset. Without the proxy, the agent runs without Linear: no server, no allow rule,
     // no prompt lines and no suggest_issues.
-    // A chat uses its own linear server, with the OAuth login of the devcontainer, not the proxy.
+    // A chat uses the linear server of .mcp.json, with LINEAR_TOKEN of the devcontainer, not the proxy.
     const linearServer = linearRemote && !chatRun
       ? await linearProxy(linearRemote, (text) => masked(text, env)).catch((err) => {
           log(`Linear MCP for run ${r.id}: ${err}. The agent runs without Linear.`);
@@ -826,13 +837,9 @@ export function createRunner({
             abortController,
             env: sessionEnv(env, r.kind),
             // The user, project and local settings: AGENTS.md, the skills, the hooks, the deny rules and
-            // the MCP servers of .mcp.json. The runner adds its own server, and its linear server replaces
-            // the linear server of .mcp.json.
+            // the MCP servers of .mcp.json. The runner adds only its own server.
             settingSources: CHAT_SETTINGS,
-            mcpServers: {
-              [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }),
-              [LINEAR_SERVER]: CHAT_LINEAR,
-            },
+            mcpServers: { [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }) },
             tools: { type: "preset", preset: "claude_code" },
             disallowedTools: CHAT_DISALLOWED,
             allowedTools: tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
@@ -924,10 +931,9 @@ export function createRunner({
           }
           if (chatRun) {
             const linearStatus = message.mcp_servers.find((m) => m.name === LINEAR_SERVER)?.status ?? null;
-            // A pending server gets no note: the turn cannot ask for its status after the init.
-            if (LINEAR_FAILED.has(linearStatus)) {
-              await noteOnce(r.id, r.watchId, linearLoginNote(linearStatus), LINEAR_NOTE_START);
-            }
+            // A pending server gets no note: the runner reads the status only at the init.
+            const note = linearNote(linearStatus);
+            if (note) await noteOnce(r.id, r.watchId, note, LINEAR_NOTES);
           }
         } else if (message.type === "assistant") {
           addSubagents(subagents, message, (text) => masked(text, env));
@@ -1019,12 +1025,13 @@ export function createRunner({
     return { outcome: "done", error: null, asked: false };
   }
 
-  // Posts the note in the messages of the watch, once for each run: no message of the run starts with
-  // `start`. A failed read or post logs, and the turn goes on.
-  async function noteOnce(runId: string, watchId: string, text: string, start = text): Promise<void> {
+  // Posts the note in the messages of the watch, once for each run: no message of the run is one of
+  // `same`. The agent replies of the run have the same author, so only the exact text of a note
+  // matches. A failed read or post logs, and the turn goes on.
+  async function noteOnce(runId: string, watchId: string, text: string, same: readonly string[] = [text]): Promise<void> {
     try {
       const messages = await client.watches.messages(watchId);
-      if (messages.some((m) => m.runId === runId && m.text.startsWith(start))) return;
+      if (messages.some((m) => m.runId === runId && m.author === "agent" && same.includes(m.text))) return;
       await client.runs.addMessage(runId, { text });
     } catch (err) {
       log(`note ${runId}: ${err}`);

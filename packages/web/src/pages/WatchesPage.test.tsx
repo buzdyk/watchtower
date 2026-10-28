@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow } from "@watchtower/contract";
 import { inProgressWatch, issue, run, watch } from "../test/fixtures.ts";
 import { fakeClient, renderApp, setupUser } from "../test/render.tsx";
+import { REFRESH_MS } from "../usePolling.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -196,6 +197,21 @@ describe("start a chat", () => {
     expect(link).toHaveAttribute("href", "/watches/w5");
     expect(link.closest("p")).toHaveTextContent("A chat is open: Write an ADR. Mark it done to start a new chat.");
     expect(link.compareDocumentPosition(start(v)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("follows the polled list: the link goes away after the chat is marked done", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal);
+    let open = [inProgressWatch({ id: "w1", issue: "WT-1" }), openChat];
+    const v = view(fakeClient({ inProgress: async () => open }), "/watches/dev");
+    await openForm(user, v);
+    const form = v.getByRole("form", { name: "Start a watch" });
+    expect(await within(form).findByRole("link", { name: "Write an ADR" })).toBeInTheDocument();
+
+    open = [inProgressWatch({ id: "w1", issue: "WT-1" })];
+    await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
+    expect(within(form).queryByRole("link")).not.toBeInTheDocument();
+    expect(form).not.toHaveTextContent("A chat is open");
   });
 
   it("shows no link when no chat is open", async ({ signal }) => {

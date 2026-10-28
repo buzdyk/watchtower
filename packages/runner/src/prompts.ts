@@ -23,7 +23,7 @@ const CHAT_LINES = [
   "This is a chat in the primary checkout of the runner, on main. A person leads it from Watch Tower.",
   "Commit on main and push main to origin only when the person asks. AGENTS.md still applies: a feature goes to its own worktree and lands on main through a reviewed PR.",
   "Do not merge a PR from a chat.",
-  "gh and git use the GitHub login of the devcontainer. The linear server uses the Linear login of the devcontainer.",
+  "gh and git use the GitHub login of the devcontainer. The linear server of .mcp.json uses LINEAR_TOKEN of the devcontainer.",
 ];
 
 // Only a watch without an issue has suggest_issues, and only with the Linear tools. The cards replace the list in prose.
@@ -61,7 +61,7 @@ function mergeLines(pr: number): string[] {
 // `issue` is false in a watch without an issue. That run has the same ask_question and record_decision,
 // and also suggest_issues when it reads Linear.
 // `handoff` is the PR of a handoff run, or of a merge run with merge: true.
-// `chat` is true for a chat run. Its linear server is the server of the runner with the Linear login of the
+// `chat` is true for a chat run. Its linear server is the server of .mcp.json with LINEAR_TOKEN of the
 // devcontainer, not the read proxy.
 export function systemAppend(linear = false, issue = true, handoff?: { pr: number; merge?: boolean }, chat = false): string {
   const decide = [

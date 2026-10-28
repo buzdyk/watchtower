@@ -8,8 +8,9 @@ export const SECRETS = ["GH_TOKEN", "GITHUB_TOKEN", "LINEAR_TOKEN", "JEV_API_TOK
 const RUNNER_ONLY = ["WATCHTOWER_API_URL", "WORKTREE_RUNNER", "MAKEFLAGS", "MFLAGS", "MAKELEVEL"];
 
 // The secrets that the session of a run of the kind gets. A chat uses the gh login of the devcontainer,
-// and that login is GH_TOKEN (ADR 0012). masked() still masks it.
-const SESSION_SECRETS: Partial<Record<RunKind, string[]>> = { chat: ["GH_TOKEN"] };
+// and that login is GH_TOKEN (ADR 0012). The linear server of .mcp.json sends LINEAR_TOKEN in a header
+// (ADR 0011). masked() still masks them.
+const SESSION_SECRETS: Partial<Record<RunKind, string[]>> = { chat: ["GH_TOKEN", "LINEAR_TOKEN"] };
 
 // The env of a Claude Code process. The Agent SDK uses it in place of process.env, not merged.
 // Claude Code keeps its login in ~/.claude, so HOME is enough for it.
