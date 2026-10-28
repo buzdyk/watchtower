@@ -20,7 +20,7 @@ const paused = {
 describe("runner", () => {
   it("gives no report before the first one", async () => {
     const { client } = await setup();
-    expect(await client.runner.get()).toEqual({ report: null });
+    expect(await client.runner.get()).toEqual({ report: null, lease: null });
   });
 
   it("stores the last report with the time of the API, and replaces it on the next", async () => {
@@ -31,7 +31,7 @@ describe("runner", () => {
     const after = Date.now();
     expect(put.status).toBe(200);
     const first = put.body as RunnerState;
-    expect(first).toEqual({ report: { ...stopped, reportedAt: expect.any(String) } });
+    expect(first).toEqual({ report: { ...stopped, reportedAt: expect.any(String) }, lease: null });
     expect(first.report!.reportedAt).not.toBe("2000-01-01T00:00:00.000Z");
     expect(Date.parse(first.report!.reportedAt)).toBeGreaterThanOrEqual(before);
     expect(Date.parse(first.report!.reportedAt)).toBeLessThanOrEqual(after);
@@ -113,6 +113,22 @@ describe("the runner lease", () => {
     expect(second.lease.expiresAt > first.lease.expiresAt).toBe(true);
   });
 
+  // The supervisor reads the lease without a take (ADR 0017). A read does not take a free lease.
+  it("gives the holder of the lease in GET /runner, also when it expired, and null after the release", async () => {
+    const { client, db } = await setup();
+    expect((await client.runner.get()).lease).toBeNull();
+    const { lease } = await client.runner.lease(A);
+    expect(await client.runner.get()).toEqual({ report: null, lease });
+    await db.update(runnerReport).set({ leaseExpiresAt: "2000-01-01T00:00:00.000Z" });
+    expect((await client.runner.get()).lease).toEqual({ ...lease, expiresAt: "2000-01-01T00:00:00.000Z" });
+    await db.update(runnerReport).set({ leaseExpiresAt: null });
+    expect((await client.runner.get()).lease).toBeNull();
+    await client.runner.lease(A);
+    await client.runner.release({ runner: A.runner });
+    expect((await client.runner.get()).lease).toBeNull();
+    expect((await client.runner.lease(B)).held).toBe(true);
+  });
+
   it("answers 409 with the holder to another runner while the lease did not expire", async () => {
     const { call, client } = await setup();
     const { lease } = await client.runner.lease(A);
@@ -185,12 +201,13 @@ describe("the runner lease", () => {
 
   it("keeps the report apart from the lease", async () => {
     const { client } = await setup();
-    await client.runner.lease(A);
-    expect(await client.runner.get()).toEqual({ report: null });
+    const { lease } = await client.runner.lease(A);
+    expect(await client.runner.get()).toEqual({ report: null, lease });
     const report = await client.runner.report(stopped);
+    expect(report.lease).toEqual(lease);
     expect((await client.runner.lease(B)).held).toBe(false);
     await client.runner.release(A);
-    expect(await client.runner.get()).toEqual(report);
+    expect(await client.runner.get()).toEqual({ ...report, lease: null });
   });
 
   it("rejects a body that is not valid, and needs the token", async () => {

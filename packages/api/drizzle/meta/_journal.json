@@ -120,6 +120,13 @@
       "when": 1793214295993,
       "tag": "20261028190455_extraction_decided_at",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1793215476870,
+      "tag": "20261028192436_ops_follow_up",
+      "breakpoints": true
     }
   ]
 }

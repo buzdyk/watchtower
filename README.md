@@ -24,10 +24,11 @@ make shell    # open a bash shell in the devcontainer, start it when it is down
 In the devcontainer:
 
 ```sh
-make up       # start or restart: the database, api, web and browser in compose, then the runner. Exceptions: docs/worktrees.md
-make status   # the compose services with their health, and the runner pid or "runner: not running"
+make up       # start or restart: the database, api, web and browser in compose, then the runner, and the supervisor when it does not run. Exceptions: docs/worktrees.md
+make status   # the compose services with their health, the runner pid or "runner: not running", and the same for the supervisor
 make logs     # follow .data/runner.log
 make runner   # restart the runner only
+make supervisor  # restart the supervisor of the ops runs: docs/supervisor.md
 make install  # locked pnpm install --frozen-lockfile in this checkout
 make down     # stop the runner, then remove the containers, their anonymous volumes and the network of the stack. Exceptions: docs/worktrees.md
 make prune    # remove the containers stopped more than PRUNE_AGE ago (default 72h), the older build cache and the unused anonymous volumes
@@ -40,6 +41,7 @@ Open http://localhost:4800. For the details, see:
 - [docs/stack.md](docs/stack.md): the database, compose only, `pnpm dev:api` and `pnpm dev:web`, the API token.
 - [docs/worktrees.md](docs/worktrees.md): worktrees, their stacks, and a run of the runner.
 - [docs/runner.md](docs/runner.md): the runner, its env and `watchtower.yaml`.
+- [docs/supervisor.md](docs/supervisor.md): the supervisor, the ops actions and the ops agent.
 - [docs/events.md](docs/events.md): the stream of changes at `GET /events`.
 - [docs/migrations.md](docs/migrations.md): a change to the schema.
 - [docs/agents/host-services.md](docs/agents/host-services.md): the models (Whisper, the local LLM) on the host.

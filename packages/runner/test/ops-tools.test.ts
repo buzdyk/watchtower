@@ -1,0 +1,483 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { OpsAction } from "@watchtower/contract";
+import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
+import { commandEnv, OPS_COMMANDS, parseComposePs, pullFollowUp } from "../src/ops.ts";
+import { ASK_QUESTION } from "../src/tools.ts";
+import { message, question, run } from "./fakes.ts";
+import { callTool, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
+
+const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
+const answered = (optionKey: string, runId = "ops1") =>
+  question({ id: `q-${optionKey}`, runId, status: "answered", answer: { optionKey, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:00:00.000Z" } });
+// The command lines of an action, as the fake exec records them.
+const commandLines = (action: OpsAction) => OPS_COMMANDS[action].map((s) => s.join(" "));
+
+describe("the ops tools", () => {
+  it("are only op_check, op_execute, op_health, ask_question and op_finish", async () => {
+    for (const action of OpsAction.options) {
+      const { tools } = await opsSetup(action);
+      expect(tools.tools.map((t) => t.name)).toEqual([OP_CHECK, OP_EXECUTE, OP_HEALTH, ASK_QUESTION, OP_FINISH]);
+      expect([...OPS_TOOLS]).toEqual([OP_CHECK, OP_EXECUTE, OP_HEALTH, ASK_QUESTION, OP_FINISH]);
+    }
+  });
+
+  // Each tool runs only reads, and op_execute runs only the fixed command of the action of the run.
+  it("run only the command of the action of the run", async () => {
+    for (const action of OpsAction.options) {
+      const { call, exec } = await opsSetup(action);
+      await call(OP_CHECK);
+      await call(OP_HEALTH);
+      expect(exec.lines().filter((l) => !isRead(l)), action).toEqual([]);
+      expect((await call(OP_EXECUTE)).error, action).toBe(false);
+      await call(OP_HEALTH);
+      await call(OP_FINISH, { status: "failed", summary: "Test." });
+      expect(exec.lines().filter((l) => !isRead(l)), action).toEqual(commandLines(action));
+    }
+  });
+
+  it("run the command in the checkout, with no WATCHTOWER_RUN in its env", async () => {
+    const { call, exec, cwd } = await opsSetup("up");
+    await call(OP_EXECUTE);
+    const make = exec.calls.find((c) => c.line === "make up")!;
+    expect(make.cwd).toBe(cwd);
+    expect(make.env).not.toHaveProperty("WATCHTOWER_RUN");
+    expect(make.env).toMatchObject({ PATH: "/usr/bin", HOME: "/home/x" });
+  });
+});
+
+describe("commandEnv", () => {
+  // A supervisor in a worktree has WORKTREE_RUNNER=1. Its make up must start the worktree runner again.
+  it("keeps WORKTREE_RUNNER, and drops WATCHTOWER_RUN and the state of make", () => {
+    const env = commandEnv({ PATH: "/usr/bin", WORKTREE_RUNNER: "1", WATCHTOWER_RUN: "1", MAKELEVEL: "1", WORKTREE: "1", DATA: "/x" });
+    expect(env).toEqual({ PATH: "/usr/bin", WORKTREE_RUNNER: "1" });
+  });
+});
+
+describe("op_check", () => {
+  it("gives the running runs, the checkout, the services and the runner pid", async () => {
+    const { call, fake } = await opsSetup("up", { behind: 3 });
+    fake.runs.list.mockResolvedValue([...running, run({ id: "ops1", kind: "ops", status: "running" })]);
+    const { json } = await call(OP_CHECK);
+    expect(fake.runs.list).toHaveBeenCalledWith({ status: "running" });
+    expect(json).toEqual({
+      action: "up",
+      command: "make up",
+      runningRuns: [{ id: "dev1", kind: "implementation", issue: "WT-7", watchId: "w1" }],
+      checkout: { branch: "main", changedFiles: [], ahead: 0, behind: 3 },
+      services: HEALTHY,
+      runnerPid: null,
+    });
+  });
+
+  it("gives the blockers of a pull: another branch, changed tracked files, commits that origin/main does not have", async () => {
+    const { call } = await opsSetup("pull", { branch: "feature", changed: ["Makefile"], ahead: 2 });
+    expect((await call(OP_CHECK)).json.pullBlockers).toEqual([
+      "The checkout is on feature, not on main.",
+      "The checkout has changes to tracked files: Makefile.",
+      "The checkout has 2 commits that origin/main does not have.",
+    ]);
+  });
+});
+
+describe("op_execute of runner and up", () => {
+  for (const action of ["runner", "up"] as const) {
+    it(`${action}: refuses while runs are running and no answer of this run is ${GO_ON}`, async () => {
+      const { call, fake, exec } = await opsSetup(action);
+      fake.runs.list.mockResolvedValue(running);
+      // No answer, an answer stop, and an answer go-on to a question of another run.
+      for (const answers of [[], [answered(STOP)], [answered(GO_ON, "other")]]) {
+        fake.questions.list.mockResolvedValue(answers);
+        const res = await call(OP_EXECUTE);
+        expect(res.error).toBe(true);
+        expect(res.text).toContain("these runs are running: dev1 (implementation, WT-7)");
+        expect(res.text).toContain("Nothing ran.");
+      }
+      expect(exec.lines().filter((l) => !isRead(l))).toEqual([]);
+      expect(fake.runs.addMessage).not.toHaveBeenCalled();
+      expect(fake.questions.list).toHaveBeenCalledWith({ runId: "ops1", status: "answered" });
+    });
+
+    it(`${action}: runs on a ${GO_ON} answer of this run while runs are running`, async () => {
+      const { call, fake, exec } = await opsSetup(action);
+      fake.runs.list.mockResolvedValue(running);
+      fake.questions.list.mockResolvedValue([answered(GO_ON)]);
+      const res = await call(OP_EXECUTE);
+      expect(res.error).toBe(false);
+      expect(res.json).toMatchObject({ exitCode: 0, failedStep: null });
+      expect(exec.lines().filter((l) => !isRead(l))).toEqual(commandLines(action));
+    });
+
+    it(`${action}: runs with no question when no run is running`, async () => {
+      const { call, fake, exec } = await opsSetup(action);
+      expect((await call(OP_EXECUTE)).error).toBe(false);
+      expect(fake.questions.list).not.toHaveBeenCalled();
+      expect(exec.lines()).toContain(`make ${action}`);
+    });
+  }
+});
+
+describe("op_execute of pull", () => {
+  it("refuses with the reason when the state changed after op_check, and runs nothing", async () => {
+    const cases = [
+      [{ branch: "feature" }, "The checkout is on feature, not on main."],
+      [{ changed: ["packages/api/src/app.ts"] }, "The checkout has changes to tracked files: packages/api/src/app.ts."],
+      [{ ahead: 1 }, "The checkout has 1 commits that origin/main does not have."],
+    ] as const;
+    for (const [change, reason] of cases) {
+      const { call, exec } = await opsSetup("pull");
+      expect((await call(OP_CHECK)).json.pullBlockers).toEqual([]);
+      Object.assign(exec.state, change);
+      const res = await call(OP_EXECUTE);
+      expect(res).toMatchObject({ error: true });
+      expect(res.text).toContain(reason);
+      expect(exec.lines().filter((l) => !isRead(l))).toEqual([]);
+    }
+  });
+
+  it("gives the changed files and the follow-up of a fast-forward", async () => {
+    const { call } = await opsSetup("pull", { files: ["packages/runner/src/runner.ts", "packages/runner/package.json"] });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({
+      exitCode: 0,
+      changedFiles: ["packages/runner/src/runner.ts", "packages/runner/package.json"],
+      fastForwarded: true,
+      followUp: "runner",
+    });
+  });
+
+  // The merge fails: the result has the git output, and nothing resets, stashes or forces.
+  it("stops at a merge that fails, and runs no other git command", async () => {
+    const { call, exec } = await opsSetup("pull", {
+      fail: { "git merge --ff-only origin/main": { exitCode: 128, output: "fatal: Not possible to fast-forward, aborting.\n" } },
+    });
+    const res = await call(OP_EXECUTE);
+    expect(res.json).toMatchObject({ exitCode: 128, failedStep: "git merge --ff-only origin/main" });
+    expect(res.json.outputTail).toContain("fatal: Not possible to fast-forward, aborting.");
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual(["git fetch origin main", "git merge --ff-only origin/main"]);
+    expect(exec.lines().some((l) => /reset|stash|--force|checkout|rebase/.test(l))).toBe(false);
+    const finish = await call(OP_FINISH, { status: "done", summary: "Pulled." });
+    expect(finish.error).toBe(true);
+    await call(OP_FINISH, { status: "failed", summary: "The merge failed." });
+  });
+
+  it("reports the fast-forward when make install fails, and a new pull runs the install again", async () => {
+    const fail = { "make install": { exitCode: 1, output: "ERR_PNPM_FETCH_404 left-pad\n" } };
+    const first = await opsSetup("pull", { fail });
+    const res = await first.call(OP_EXECUTE);
+    expect(res.json).toMatchObject({ exitCode: 1, failedStep: "make install", fastForwarded: true });
+    await first.call(OP_FINISH, { status: "failed", summary: "make install failed." });
+    const { summary } = first.tools.finished()!;
+    expect(summary).toContain("`make install` exited with 1.");
+    expect(summary).toContain("The fast-forward to origin/main happened, and make install failed. Nothing was reset.");
+    expect(summary).toContain("ERR_PNPM_FETCH_404 left-pad");
+    expect(first.exec.lines().some((l) => /reset|stash|--force/.test(l))).toBe(false);
+
+    // A new pull run on the same checkout: the fast-forward is a no-op, and the install runs again.
+    delete (first.exec.state.fail as Record<string, unknown>)["make install"];
+    const second = first.make();
+    const again = await callTool(second, OP_EXECUTE);
+    expect(again.error).toBe(false);
+    expect(again.json).toMatchObject({ exitCode: 0, changedFiles: [], fastForwarded: false, followUp: null });
+    expect(first.exec.lines().filter((l) => l === "make install")).toHaveLength(2);
+  });
+  // A later pull is a no-op fast-forward with no changed files, so only this run can name the follow-up.
+  it("names the follow-up of the fast-forward when make install fails", async () => {
+    const { call, tools } = await opsSetup("pull", { files: ["pnpm-lock.yaml"], fail: { "make install": { exitCode: 1, output: "ERR\n" } } });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 1, fastForwarded: true, followUp: "up" });
+    expect((await call(OP_FINISH, { status: "failed", summary: "make install failed." })).json).toMatchObject({ followUp: "up" });
+    const finished = tools.finished()!;
+    expect(finished.followUp).toBe("up");
+    expect(finished.summary).toContain("After the install succeeds, run up.");
+  });
+});
+
+describe("the follow-up of a pull", () => {
+  it("is up for a package.json outside packages/runner, the lockfile, pnpm-workspace.yaml, drizzle/, compose.yaml or a Dockerfile", () => {
+    for (const f of [
+      "package.json",
+      "packages/api/package.json",
+      "packages/web/package.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      "packages/api/drizzle/20261028192436_ops_follow_up.sql",
+      "compose.yaml",
+      "Dockerfile",
+      "docker/web/Dockerfile",
+    ]) {
+      expect(pullFollowUp([f, "packages/runner/src/cli.ts"]), f).toBe("up");
+    }
+  });
+
+  it("is runner when packages/runner changed and no up rule matches", () => {
+    expect(pullFollowUp(["packages/runner/package.json", "packages/runner/src/ops.ts"])).toBe("runner");
+    expect(pullFollowUp(["packages/runner/test/ops-tools.test.ts", "docs/runner.md"])).toBe("runner");
+    expect(pullFollowUp(["packages/contract/src/schemas.ts"])).toBe("runner");
+  });
+
+  it("is none for changes that the api and the web app reload", () => {
+    expect(pullFollowUp(["packages/api/src/app.ts", "packages/web/src/App.tsx", "docs/stack.md"])).toBeNull();
+    expect(pullFollowUp([])).toBeNull();
+  });
+
+  it("goes into op_finish done, also when the agent gives none", async () => {
+    const { call, tools } = await opsSetup("pull", { files: ["pnpm-lock.yaml", "packages/runner/src/ops.ts"] });
+    await call(OP_EXECUTE);
+    expect((await call(OP_FINISH, { status: "done", summary: "Pulled 2 files." })).json).toMatchObject({ followUp: "up" });
+    expect(tools.finished()).toEqual({
+      status: "done",
+      followUp: "up",
+      summary: "Pulled 2 files.\n\nThe fast-forward changed 2 files.\n\nFollow-up: up. The pull changed the dependencies or the image of the stack. They take effect after up.\n\nThe pull changed the supervisor. Run `make supervisor` to load the new supervisor.",
+    });
+  });
+});
+
+describe("a pull that changes the supervisor", () => {
+  const fact = "The pull changed the supervisor. Run `make supervisor` to load the new supervisor.";
+
+  it("says in the summary to run make supervisor, for each file that the supervisor loads and for the contract", async () => {
+    for (const f of [
+      "packages/runner/src/supervisor.ts",
+      "packages/runner/src/ops.ts",
+      "packages/runner/src/ops-tools.ts",
+      "packages/runner/src/prompts.ts",
+      "packages/contract/src/schemas.ts",
+    ]) {
+      const { call, tools } = await opsSetup("pull", { files: [f, "docs/stack.md"] });
+      await call(OP_EXECUTE);
+      await call(OP_FINISH, { status: "done", summary: "Pulled." });
+      expect(tools.finished()!.summary, f).toContain(fact);
+      // make supervisor is not an ops action, so it is no follow-up.
+      expect(tools.finished()!.followUp, f).toBe("runner");
+    }
+  });
+
+  it("says it also when make install fails after the fast-forward", async () => {
+    const { call, tools } = await opsSetup("pull", { files: ["packages/contract/src/client.ts"], fail: { "make install": { exitCode: 1, output: "ERR\n" } } });
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "failed", summary: "make install failed." });
+    expect(tools.finished()!.summary).toContain(fact);
+  });
+
+  it("does not say it when the pull changed no file that the supervisor loads", async () => {
+    const { call, tools } = await opsSetup("pull", { files: ["packages/runner/src/runner.ts", "packages/api/src/app.ts"] });
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "done", summary: "Pulled." });
+    expect(tools.finished()!.summary).not.toContain("make supervisor");
+  });
+});
+
+describe("op_execute once", () => {
+  it("refuses a second call in a run, and runs the command once", async () => {
+    for (const action of OpsAction.options) {
+      const { call, exec } = await opsSetup(action);
+      expect((await call(OP_EXECUTE)).error).toBe(false);
+      const second = await call(OP_EXECUTE);
+      expect(second).toMatchObject({ error: true, text: "op_execute already ran in this run. It runs once. Nothing ran." });
+      expect(exec.lines().filter((l) => !isRead(l))).toEqual(commandLines(action));
+    }
+  });
+
+  it("runs the command once for two concurrent calls", async () => {
+    const { tools, exec } = await opsSetup("up");
+    const answers = await Promise.all([callTool(tools, OP_EXECUTE), callTool(tools, OP_EXECUTE)]);
+    expect(answers.map((a) => a.error).sort()).toEqual([false, true]);
+    expect(answers.find((a) => a.error)!.text).toBe("Another op_execute call is in progress. Nothing ran.");
+    expect(exec.lines().filter((l) => l === "make up")).toHaveLength(1);
+  });
+
+  // The first call refuses after the second call came: the second call does not say that the command ran.
+  it("says that another call is in progress when the first call then refuses", async () => {
+    const { tools, fake, exec } = await opsSetup("up");
+    fake.runs.list.mockResolvedValue(running);
+    const answers = await Promise.all([callTool(tools, OP_EXECUTE), callTool(tools, OP_EXECUTE)]);
+    expect(answers.map((a) => a.text)).toEqual([expect.stringContaining("these runs are running"), "Another op_execute call is in progress. Nothing ran."]);
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([]);
+  });
+
+  it("posts the note of the command before it runs, and refuses in a later turn that finds the note", async () => {
+    const { call, fake, exec, make } = await opsSetup("up");
+    await call(OP_EXECUTE);
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: "The supervisor runs `make up`." });
+    const makeUp = exec.calls.findIndex((c) => c.line === "make up");
+    expect(fake.runs.addMessage.mock.invocationCallOrder[0]).toBeLessThan(exec.exec.mock.invocationCallOrder[makeUp]!);
+    expect(executeNote("pull")).toBe("The supervisor runs `git fetch origin main && git merge --ff-only origin/main && make install`.");
+    // A turn after a restart of the supervisor: a new toolset, and the note in the messages of the watch.
+    fake.watches.messages.mockResolvedValue([message({ author: "agent", runId: "ops1", text: executeNote("up") })]);
+    const res = await callTool(make(), OP_EXECUTE);
+    expect(res.error).toBe(true);
+    expect(exec.lines().filter((l) => l === "make up")).toHaveLength(1);
+  });
+
+  it("runs when a text of the agent starts with the words of the note", async () => {
+    const { call, fake, exec } = await opsSetup("up");
+    fake.watches.messages.mockResolvedValue([message({ author: "agent", runId: "ops1", text: "The supervisor runs `make up` after the check." })]);
+    expect((await call(OP_EXECUTE)).error).toBe(false);
+    expect(exec.lines().filter((l) => l === "make up")).toHaveLength(1);
+  });
+});
+
+describe("op_health", () => {
+  it("up: fails with the service and its state when a service is not healthy within 3 minutes", async () => {
+    const services = HEALTHY.map((s) => (s.name === "watchtower-api" ? { ...s, health: "unhealthy" } : s));
+    const { call, clock, tools } = await opsSetup("up", { services });
+    await call(OP_EXECUTE);
+    const start = clock.at;
+    const res = await call(OP_HEALTH);
+    expect(res.json).toMatchObject({ healthy: false, problem: "watchtower-api is running (unhealthy)" });
+    expect(clock.at - start).toBeGreaterThanOrEqual(3 * 60_000);
+    expect(clock.at - start).toBeLessThan(3 * 60_000 + 10_000);
+    expect((await call(OP_FINISH, { status: "done", summary: "Up." })).error).toBe(true);
+    await call(OP_FINISH, { status: "failed", summary: "The stack is not healthy." });
+    expect(tools.finished()!.summary).toBe("The stack is not healthy.\n\nwatchtower-api is running (unhealthy)");
+  });
+
+  it("up: gives healthy when each service becomes healthy within the wait", async () => {
+    const { call, clock, exec, fake } = await opsSetup("up", { services: HEALTHY.map((s) => ({ ...s, state: "created" })) });
+    await call(OP_EXECUTE);
+    const start = clock.at;
+    // The services are healthy at the fourth read, 15 s after the first.
+    let reads = 0;
+    fake.health.mockImplementation(async () => {
+      if (++reads === 3) exec.state.services = HEALTHY;
+      return { ok: true as const };
+    });
+    const res = await call(OP_HEALTH);
+    expect(res.json).toMatchObject({ healthy: true, problem: null, api: "answers" });
+    expect(clock.at - start).toBe(15_000);
+    expect((await call(OP_FINISH, { status: "done", summary: "Up." })).error).toBe(false);
+  });
+
+  // The restart prompt tells the agent to call op_health first. That call does not start the wait of up.
+  it("up: starts the wait at the first op_health call after op_execute", async () => {
+    const { call, clock, exec, fake } = await opsSetup("up", { services: HEALTHY.map((s) => ({ ...s, state: "created" })) });
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: false });
+    clock.at += 4 * 60_000;
+    await call(OP_EXECUTE);
+    const start = clock.at;
+    let reads = 0;
+    fake.health.mockImplementation(async () => {
+      if (++reads === 3) exec.state.services = HEALTHY;
+      return { ok: true as const };
+    });
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true });
+    expect(clock.at - start).toBe(15_000);
+  });
+
+  it("up: names a missing service", async () => {
+    const { call } = await opsSetup("up", { services: HEALTHY.filter((s) => s.name !== "watchtower-db") });
+    await call(OP_EXECUTE);
+    expect((await call(OP_HEALTH)).json.problem).toBe("watchtower-db is missing");
+  });
+
+  it("runner: fails with the tail of .data/runner.log when no new runner lease comes within 1 minute", async () => {
+    const { call, clock, cwd, lease, tools } = await opsSetup("runner");
+    await mkdir(join(cwd, ".data"));
+    await writeFile(join(cwd, ".data", "runner.log"), "line 1\nserve needs LINEAR_TOKEN. Set it to a Linear API key.\n");
+    // The old runner holds the lease before the restart, and still holds it after.
+    lease.holder = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 10, expiresAt: new Date(Date.now() + 3_600_000).toISOString() };
+    await call(OP_EXECUTE);
+    const start = clock.at;
+    const res = await call(OP_HEALTH);
+    expect(res.json).toMatchObject({ healthy: false, problem: "No new runner holds the runner lease." });
+    expect(res.json.runnerLogTail).toContain("serve needs LINEAR_TOKEN");
+    expect(clock.at - start).toBeGreaterThanOrEqual(60_000);
+    expect(clock.at - start).toBeLessThan(70_000);
+    await call(OP_FINISH, { status: "failed", summary: "The runner did not start." });
+    expect(tools.finished()!.summary).toContain("The end of .data/runner.log:\n```\nline 1\nserve needs LINEAR_TOKEN");
+  });
+
+  it("runner: gives healthy when a new runner takes the lease", async () => {
+    const { call, lease, clock } = await opsSetup("runner");
+    lease.holder = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 10, expiresAt: new Date(clock.at + 30_000).toISOString() };
+    await call(OP_EXECUTE);
+    lease.holder = { runner: "1b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a02", pid: 11, expiresAt: new Date(clock.at + 60_000).toISOString() };
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true, lease: { pid: 11 } });
+  });
+
+  it("gives the api as not answering when GET /health fails, and does not wait before op_execute", async () => {
+    const { call, fake, clock } = await opsSetup("up");
+    fake.health.mockRejectedValue(new TypeError("fetch failed"));
+    const start = clock.at;
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: false, api: "does not answer", problem: "The api does not answer GET /health." });
+    expect(clock.at).toBe(start);
+  });
+});
+
+describe("op_finish", () => {
+  it("refuses done with no op_execute, and a second call", async () => {
+    const { call, tools } = await opsSetup("runner");
+    expect((await call(OP_FINISH, { status: "done", summary: "Done." })).error).toBe(true);
+    expect((await call(OP_FINISH, { status: "failed", summary: "Stopped by the user." })).error).toBe(false);
+    expect((await call(OP_FINISH, { status: "failed", summary: "Again." })).error).toBe(true);
+    expect(tools.finished()).toEqual({ status: "failed", summary: "Stopped by the user.", followUp: null });
+  });
+
+  it("runner: refuses done when the only healthy op_health came before op_execute", async () => {
+    const { call, lease, clock } = await opsSetup("runner");
+    // The old runner holds the lease. Before op_execute, op_health reads it as healthy.
+    lease.holder = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 10, expiresAt: new Date(clock.at + 3_600_000).toISOString() };
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true });
+    await call(OP_EXECUTE);
+    expect(await call(OP_FINISH, { status: "done", summary: "Restarted." })).toMatchObject({ error: true, text: "Call op_health before done." });
+  });
+
+  it("up: refuses done when the only healthy op_health came before op_execute", async () => {
+    const { call } = await opsSetup("up");
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true });
+    await call(OP_EXECUTE);
+    expect(await call(OP_FINISH, { status: "done", summary: "Up." })).toMatchObject({ error: true, text: "Call op_health before done." });
+  });
+
+  it("pull: names no follow-up when the pull did not move HEAD, also when the agent gives one", async () => {
+    const { call, tools } = await opsSetup("pull", {
+      fail: { "git merge --ff-only origin/main": { exitCode: 128, output: "fatal: Not possible to fast-forward, aborting.\n" } },
+    });
+    await call(OP_EXECUTE);
+    expect((await call(OP_FINISH, { status: "failed", summary: "The merge failed.", followUp: "up" })).json).toMatchObject({ followUp: null });
+    expect(tools.finished()).toMatchObject({ status: "failed", followUp: null });
+    expect(tools.finished()!.summary).not.toContain("Follow-up");
+  });
+
+  // Only a pull names a follow-up. op_finish has no followUp input, and drops one that the agent gives.
+  for (const action of ["runner", "up"] as const) {
+    it(`${action}: names no follow-up, also when the agent gives one`, async () => {
+      const { call, tools, lease, clock } = await opsSetup(action);
+      await call(OP_EXECUTE);
+      lease.holder = { runner: "1b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a02", pid: 11, expiresAt: new Date(clock.at + 60_000).toISOString() };
+      expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true });
+      expect((await call(OP_FINISH, { status: "done", summary: "Done.", followUp: "runner" })).json).toMatchObject({ followUp: null });
+      expect(tools.finished()).toEqual({ status: "done", followUp: null, summary: "Done." });
+      const failed = await opsSetup(action);
+      await failed.call(OP_FINISH, { status: "failed", summary: "Stopped.", followUp: "up" });
+      expect(failed.tools.finished()).toEqual({ status: "failed", followUp: null, summary: "Stopped." });
+      expect(Object.keys(tools.tools.find((t) => t.name === OP_FINISH)!.inputSchema)).toEqual(["status", "summary"]);
+    });
+  }
+
+  it("pull: adds the blockers of op_check to the summary of a pull that did not run", async () => {
+    const { call, tools, exec } = await opsSetup("pull", { branch: "feature" });
+    await call(OP_CHECK);
+    await call(OP_FINISH, { status: "failed", summary: "The checkout is not on main." });
+    expect(tools.finished()!.summary).toBe("The checkout is not on main.\n\nThe pull did not run. The checkout is on feature, not on main.");
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([]);
+  });
+
+  it("masks the secrets of the summary", async () => {
+    const { call, tools } = await opsSetup("runner", {}, { mask: (t) => t.replaceAll("s3cret", "[redacted]") });
+    await call(OP_FINISH, { status: "failed", summary: "The token s3cret is wrong." });
+    expect(tools.finished()!.summary).toBe("The token [redacted] is wrong.");
+  });
+});
+
+describe("parseComposePs", () => {
+  it("reads a JSON array and JSON lines", () => {
+    const row = { Service: "watchtower-api", State: "running", Health: "starting" };
+    expect(parseComposePs(JSON.stringify([row]))).toEqual([{ name: "watchtower-api", state: "running", health: "starting" }]);
+    expect(parseComposePs(`${JSON.stringify(row)}\n${JSON.stringify({ ...row, Service: "watchtower-db", Health: "" })}\n`)).toEqual([
+      { name: "watchtower-api", state: "running", health: "starting" },
+      { name: "watchtower-db", state: "running", health: null },
+    ]);
+    expect(parseComposePs("")).toEqual([]);
+  });
+});

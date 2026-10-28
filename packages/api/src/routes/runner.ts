@@ -19,18 +19,20 @@ import { now, readBody } from "../http.ts";
 export function runnerRoutes(db: Api) {
   const state = async (): Promise<RunnerState> => {
     const row = await first(db.select().from(runnerReport).limit(1));
+    // A lease with no expiry is not a lease that a runner holds: the next take gets it.
+    const lease = row?.leaseRunner && row.leasePid !== null && row.leaseExpiresAt ? leaseOf(row) : null;
     // A row that only the lease made has no report.
-    if (!row?.reportedAt) return { report: null };
+    if (!row?.reportedAt) return { report: null, lease };
     const { claimStopReason: reason, claimStopSince: since, claimRetryAt: retryAt, reportedAt } = row;
     const claimStop = reason !== null && since !== null && retryAt !== null ? { reason, since, retryAt } : null;
     const { usageLimitSince, usageLimitResetsAt: resetsAt, usageLimitType: limit } = row;
     const usageLimit =
       usageLimitSince !== null && resetsAt !== null ? { since: usageLimitSince, resetsAt, limit } : null;
-    return { report: { claimStop, usageLimit, reportedAt } satisfies RunnerReport };
+    return { report: { claimStop, usageLimit, reportedAt } satisfies RunnerReport, lease };
   };
 
   type LeaseRow = { leaseRunner: string | null; leasePid: number | null; leaseExpiresAt: string | null };
-  const lease = (row: LeaseRow): RunnerLease => ({
+  const leaseOf = (row: LeaseRow): RunnerLease => ({
     runner: row.leaseRunner!,
     pid: row.leasePid!,
     expiresAt: row.leaseExpiresAt!,
@@ -92,8 +94,8 @@ export function runnerRoutes(db: Api) {
             if (taken) return { taken, holder: undefined };
             return { taken, holder: await first(tx.select(leaseColumns).from(runnerReport).limit(1)) };
           });
-          if (taken) return c.json(lease(taken));
-          if (holder?.leaseRunner && Date.parse(holder.leaseExpiresAt!) > Date.now()) return c.json(lease(holder), 409);
+          if (taken) return c.json(leaseOf(taken));
+          if (holder?.leaseRunner && Date.parse(holder.leaseExpiresAt!) > Date.now()) return c.json(leaseOf(holder), 409);
         }
       })
       // Removes the lease only when the caller holds it, so that a runner that lost the lease does not

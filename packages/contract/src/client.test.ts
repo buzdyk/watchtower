@@ -17,6 +17,8 @@ const run = {
   base: null,
   stack: null,
   opsAction: null,
+  summary: null,
+  opsFollowUp: null,
   heldBy: [],
   error: null,
   failedBefore: null,

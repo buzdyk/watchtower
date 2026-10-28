@@ -590,7 +590,7 @@ describe("claim", () => {
     let clock = Date.parse("2026-10-26T09:00:00.000Z");
     const { fake, runner } = setup({ queue: [], now: () => clock });
     // The runner does not read the answer of a report that succeeds.
-    const ok = { report: { claimStop: null, usageLimit: null, reportedAt: "2026-10-26T09:00:00.000Z" } };
+    const ok = { report: { claimStop: null, usageLimit: null, reportedAt: "2026-10-26T09:00:00.000Z" }, lease: null };
     fake.runner.report.mockResolvedValueOnce(ok).mockRejectedValueOnce(new Error("503"));
     fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
     await runner.claim();
@@ -607,7 +607,7 @@ describe("claim", () => {
   it("sends the clear again on the next claim when its report fails", async () => {
     let clock = 0;
     const { fake, runner } = setup({ queue: [], now: () => clock });
-    const ok = { report: { claimStop: null, usageLimit: null, reportedAt: "1970-01-01T00:00:00.000Z" } };
+    const ok = { report: { claimStop: null, usageLimit: null, reportedAt: "1970-01-01T00:00:00.000Z" }, lease: null };
     fake.runner.report.mockResolvedValueOnce(ok).mockResolvedValueOnce(ok).mockRejectedValueOnce(new Error("503"));
     fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
     await runner.claim();

@@ -317,14 +317,35 @@ describe("runs", () => {
     expect((await client.runs.list()).every((r) => r.status === "running")).toBe(true);
   });
 
-  // The API keeps no summary of a run. An update strips the key, as it strips each key that it does not know.
-  it("drops a summary in an update and gives no summary", async () => {
+  // Only an ops run keeps a summary and a follow-up. An update of another run drops the keys.
+  it("drops a summary and a follow-up in an update of a run that is not ops", async () => {
     const { call, client } = await setup();
     const run = await startRun(client, "WT-1");
-    const { status, body } = await call("PATCH", `/runs/${run.id}`, { summary: "Writing tests" });
+    const { status, body } = await call("PATCH", `/runs/${run.id}`, { summary: "Writing tests", opsFollowUp: "up" });
     expect(status).toBe(200);
-    expect(body.summary ?? null).toBeNull();
-    expect(await client.runs.get(run.id)).not.toHaveProperty("summary");
+    expect(body).toMatchObject({ summary: null, opsFollowUp: null });
+    expect(await client.runs.get(run.id)).toMatchObject({ summary: null, opsFollowUp: null });
+  });
+
+  // An old row of another kind can have a summary in the db: each read of the run gives null.
+  it("gives no summary and no follow-up for a run that is not ops, also with values in the db", async () => {
+    const { call, client, db } = await setup();
+    const run = await startRun(client, "WT-1");
+    await db.execute(sql`UPDATE runs SET summary = 'old error text', ops_follow_up = 'up' WHERE id = ${run.id}`);
+    const { body } = await call("GET", `/runs/${run.id}`);
+    expect(body).toMatchObject({ summary: null, opsFollowUp: null });
+    expect((await client.runs.list()).find((r) => r.id === run.id)).toMatchObject({ summary: null, opsFollowUp: null });
+  });
+
+  it("keeps the summary and the follow-up of an ops run", async () => {
+    const { client } = await setup();
+    const { run } = await client.ops.start({ action: "pull" });
+    expect(run).toMatchObject({ summary: null, opsFollowUp: null });
+    await client.runs.claim({ kind: "ops" });
+    const done = await client.runs.update(run.id, { status: "done", summary: "Pulled 3 commits.", opsFollowUp: "up" });
+    expect(done).toMatchObject({ status: "done", summary: "Pulled 3 commits.", opsFollowUp: "up" });
+    expect(await client.runs.get(run.id)).toEqual(done);
+    expect((await client.ops.get()).last.pull).toEqual(done);
   });
 
   it("updates the worktree, branch, SDK session ID, PR URL and status", async () => {

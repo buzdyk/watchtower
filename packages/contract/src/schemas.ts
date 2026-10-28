@@ -503,6 +503,11 @@ export const Run = z.object({
   stack: RunStack.nullable(),
   // The action of an ops run. Null for the other kinds.
   opsAction: OpsAction.nullable(),
+  // The report of an ops run: the summary of op_finish. Null until the run ends, and for the other kinds.
+  summary: z.string().nullable(),
+  // The action that the ops run names as the next step, for example up after a pull that changes the lockfile.
+  // The user presses its button: an ops run does not start another action (ADR 0017). Null for no next step.
+  opsFollowUp: OpsAction.nullable(),
   // The open blockers that hold a queued dev run. Empty when the run is not held. The claim skips a held run.
   heldBy: z.array(IssueKey),
 });
@@ -621,6 +626,9 @@ export const UpdateRun = z
     // The runner sets it on a held run and clears it when the run is not held. A change to a status other
     // than queued clears it.
     heldBy: z.array(IssueKey),
+    // Only on an ops run. The API drops them on the other kinds.
+    summary: z.string().min(1).nullable(),
+    opsFollowUp: OpsAction.nullable(),
   })
   .partial();
 
@@ -800,9 +808,6 @@ export const ReportRunner = z.object({
 // The API sets reportedAt with its own clock.
 export const RunnerReport = ReportRunner.extend({ reportedAt: Timestamp });
 
-// Null before the first report. The runner reports when it starts and when its claim stops or starts again.
-export const RunnerState = z.object({ report: RunnerReport.nullable() });
-
 // The runner lease: one runner process works at a time. A runner works only while it holds the lease.
 // The holder renews it on each tick of its serve loop. A runner that a SIGKILL stopped holds it until
 // expiresAt (WT-436).
@@ -818,6 +823,10 @@ export const ReleaseLease = TakeLease.pick({ runner: true });
 
 // The holder of the lease. The API sets expiresAt with its own clock: the time of the take plus LEASE_TTL_MS.
 export const RunnerLease = TakeLease.extend({ expiresAt: Timestamp });
+
+// report: null before the first report. The runner reports when it starts and when its claim stops or starts
+// again. lease: the holder of the runner lease, also when it expired. Null when no runner holds it.
+export const RunnerState = z.object({ report: RunnerReport.nullable(), lease: RunnerLease.nullable() });
 
 // --- Ops ---------------------------------------------------------------------
 

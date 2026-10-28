@@ -1,0 +1,409 @@
+import { createSdkMcpServer, type HookCallback, type Options } from "@anthropic-ai/claude-agent-sdk";
+import {
+  ApiRequestError,
+  ApiTimeoutError,
+  type Client,
+  OpsAction,
+  type Run,
+  UnreadableRunError,
+  type Wakeup,
+} from "@watchtower/contract";
+import { createOpsTools, OP_FINISH, OPS_TOOLS, type OpsToolset } from "./ops-tools.ts";
+import type { OpsPort } from "./ops.ts";
+import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
+import { ACTIVITY_FLUSH_MS, type QueryFn } from "./runner.ts";
+import { masked, sessionEnv } from "./session-env.ts";
+import { activityLog } from "./tool-activity.ts";
+import { ASK_QUESTION } from "./tools.ts";
+
+const SERVER = "watchtower";
+// The names of the tools of the ops agent, as the SDK gives them. The agent has no other tool.
+export const OPS_TOOL_NAMES = OPS_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
+// A call of an ops tool can take as long as make up. The default MCP timeout of Claude Code must not cut it.
+const TOOL_TIMEOUT_MS = 60 * 60_000;
+
+export const SUPERVISOR_STOPPED = "The supervisor stopped before the turn ended.";
+export const SUPERVISOR_NO_HEARTBEAT = "No heartbeat. The supervisor stopped without a clean shutdown.";
+export const NO_FINISH = "The agent ended the turn without op_finish.";
+// The missed heartbeats after which a running ops run that this supervisor does not run is interrupted, as in
+// the runner.
+const STALE_BEATS = 3;
+// The time between two tries of an api call that got no answer.
+export const API_RETRY_MS = 2_000;
+
+export type SupervisorDeps = {
+  // The api with retries: see patientClient.
+  client: Client;
+  // The api with no retries, for the reads of op_health.
+  probe?: Client;
+  query: QueryFn;
+  ops: OpsPort;
+  // The checkout of the stack. The agent runs there.
+  cwd: string;
+  env?: NodeJS.ProcessEnv;
+  pid?: number;
+  heartbeatMs?: number;
+  pollMs?: number;
+  reportMs?: number;
+  now?: () => number;
+  log?: (line: string) => void;
+  // For the tests: the ops tools of each turn.
+  opsTools?: typeof createOpsTools;
+};
+
+type OpsRun = Run & { opsAction: OpsAction };
+
+// The supervisor claims the ops runs and their wakeups, one run at a time, and runs the ops agent (ADR 0017).
+export function createSupervisor({
+  client,
+  probe = client,
+  query,
+  ops,
+  cwd,
+  env = process.env,
+  pid = process.pid,
+  heartbeatMs = 30_000,
+  pollMs = 5_000,
+  reportMs = 60_000,
+  now = Date.now,
+  log = console.error,
+  opsTools = createOpsTools,
+}: SupervisorDeps) {
+  // The work on the one ops run of this process: a start or a resume.
+  let busy: Promise<void> | null = null;
+  let current: string | null = null;
+  const controllers = new Set<AbortController>();
+  let stopped = false;
+  const mask = (text: string) => masked(text, env);
+  // The claimed runs that the supervisor cannot read and did not fail yet: the ID and the error.
+  const unfailed = new Map<string, string>();
+  // The log line of the last failed stale check, until a check succeeds. The same failure at each poll logs once.
+  let staleError: string | null = null;
+
+  // One tick: the heartbeat check, then one wakeup or one claim when no run is in progress.
+  // An error of the heartbeat check does not stop the wakeups and the claim.
+  async function tick(): Promise<void> {
+    try {
+      await interruptStale();
+      staleError = null;
+    } catch (err) {
+      const line = `interrupt stale: ${err}`;
+      if (line !== staleError) log(line);
+      staleError = line;
+    }
+    await failUnfailed();
+    if (busy || stopped) return;
+    const next = await nextWakeup();
+    if (next) return track(next.id, () => resume(next));
+    let r: Run | null;
+    try {
+      r = await client.runs.claim({ kind: "ops" });
+    } catch (err) {
+      // The api set the run running, and the supervisor cannot read it. It fails the run by its ID, as the runner
+      // does, so that the run does not block the ops runs. The next tick claims again.
+      if (!(err instanceof UnreadableRunError) || err.runId === null) throw err;
+      log(`claim: ${err.message}`);
+      unfailed.set(err.runId, err.message);
+      await failUnfailed();
+      return;
+    }
+    if (r) return track(r.id, () => start(r));
+  }
+
+  // A run stays in unfailed until its fail succeeds or answers 404. A failed fail tries again at the next tick.
+  async function failUnfailed(): Promise<void> {
+    for (const [runId, error] of unfailed) {
+      try {
+        await client.runs.failUnreadable(runId, error);
+        unfailed.delete(runId);
+      } catch (err) {
+        if (err instanceof ApiRequestError && err.status === 404) unfailed.delete(runId);
+        log(`run ${runId}: the supervisor cannot fail the unreadable run: ${err}`);
+      }
+    }
+  }
+
+  function track(runId: string, task: () => Promise<void>): void {
+    current = runId;
+    busy = task()
+      .catch((err) => log(`ops run ${runId}: ${err}`))
+      .finally(() => {
+        busy = null;
+        current = null;
+      });
+  }
+
+  // A crash of the supervisor leaves its ops run running. The run is interrupted after STALE_BEATS heartbeats
+  // with no sign of life, and its runner-restarted wakeup resumes it.
+  async function interruptStale(): Promise<void> {
+    for (const r of await client.runs.list({ status: "running" })) {
+      if (r.kind !== "ops" || r.id === current) continue;
+      const alive = r.lastHeartbeatAt ?? r.claimedAt;
+      if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
+      try {
+        await client.runs.interrupt(r.id, SUPERVISOR_NO_HEARTBEAT);
+        log(`ops run ${r.id}: ${SUPERVISOR_NO_HEARTBEAT}`);
+      } catch (err) {
+        if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
+      }
+    }
+  }
+
+  // The wakeup that resumes a run now: a runner-restarted wakeup first, then an answer to a run with no open
+  // question. A chat message goes back: the ops agent reads only its answers. The other reasons need no turn.
+  async function nextWakeup(): Promise<Wakeup | null> {
+    const pending = await client.wakeups.pending({ kind: "ops" });
+    for (const w of pending) {
+      if (w.reason === "chat-reply") await client.wakeups.ack(w.id, { delivered: false });
+      else if (w.reason !== "runner-restarted" && w.reason !== "question-answered") await client.wakeups.ack(w.id);
+    }
+    const restart = pending.find((w) => w.reason === "runner-restarted");
+    if (restart) return restart;
+    for (const w of pending.filter((w) => w.reason === "question-answered")) {
+      if ((await client.questions.list({ runId: w.runId, status: "open" })).length === 0) return w;
+    }
+    return null;
+  }
+
+  async function start(claimed: Run): Promise<void> {
+    const action = OpsAction.safeParse(claimed.opsAction);
+    if (claimed.kind !== "ops" || !action.success) {
+      await client.runs.update(claimed.id, { status: "failed", error: "The supervisor runs only ops runs with an action." });
+      return;
+    }
+    const r: OpsRun = { ...claimed, opsAction: action.data };
+    await client.runs.heartbeat(r.id);
+    await turn(r, opsPrompt(r.opsAction), null);
+  }
+
+  async function resume(w: Wakeup): Promise<void> {
+    const found = await client.runs.get(w.runId);
+    const action = OpsAction.safeParse(found.opsAction);
+    const restart = w.reason === "runner-restarted";
+    // One turn gets each pending answer of the run, and at least the answer of this wakeup.
+    const answers = restart
+      ? []
+      : (await client.wakeups.pending({ kind: "ops" })).filter((x) => x.runId === w.runId && x.reason === "question-answered");
+    const wakeups = restart || !answers.some((x) => x.id === w.id) ? [w, ...answers.filter((x) => x.id !== w.id)] : answers;
+    // Only an interrupted run has a turn to resume after a stop.
+    if ((restart && found.status !== "interrupted") || found.kind !== "ops" || !action.success) {
+      for (const x of wakeups) await client.wakeups.ack(x.id);
+      return;
+    }
+    const answered = restart ? null : answersPrompt(await Promise.all(wakeups.map((x) => client.questions.get(x.refId))));
+    // A run with no Agent SDK session gets a new turn with the ops prompt. Example: patientClient tried a claim
+    // again after the api claimed the run, and no turn started. The note check of op_execute keeps the command
+    // to one run.
+    const prompt = found.sdkSessionId
+      ? (answered ?? OPS_RESTART_PROMPT)
+      : [opsPrompt(action.data), ...(answered ? [answered] : [])].join("\n\n");
+    try {
+      await client.runs.update(found.id, { status: "running", error: null });
+    } catch (err) {
+      // The run is running, or another ops run is active. The wakeup stays, and a later tick tries again.
+      if (err instanceof ApiRequestError && err.status === 409) {
+        log(`ops run ${found.id}: ${err.message}. It resumes later.`);
+        return;
+      }
+      throw err;
+    }
+    await turn({ ...found, opsAction: action.data }, prompt, found.sdkSessionId ?? null, () =>
+      Promise.all(wakeups.map((x) => client.wakeups.ack(x.id))).then(() => {}),
+    );
+  }
+
+  // A turn of the ops agent, then the run ends with the report of op_finish, waits for an answer, or is
+  // interrupted.
+  async function turn(r: OpsRun, prompt: string, resumeId: string | null, onStart?: () => Promise<void>): Promise<void> {
+    const abortController = new AbortController();
+    controllers.add(abortController);
+    const beats = beat(r.id, abortController.signal);
+    const tools: OpsToolset = opsTools({ client, probe, run: r, ops, mask });
+    const activity = activityLog({ client, runId: r.id, mask, log });
+    const stopAfter: HookCallback = async () =>
+      tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : tools.finished() ? { continue: false, stopReason: "The ops run ended." } : {};
+    // The second wall after the tool list: a call of any other tool is denied.
+    const onlyOps: HookCallback = async (input) => {
+      if (input.hook_event_name !== "PreToolUse" || OPS_TOOL_NAMES.includes(input.tool_name)) return {};
+      return {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: `The ops agent has only ${OPS_TOOLS.join(", ")}.`,
+        },
+      };
+    };
+    const options: Options = {
+      cwd,
+      abortController,
+      env: sessionEnv(env, "ops"),
+      // No built-in tool: no Bash, Read, Edit, Write, Agent or Skill.
+      tools: [],
+      settingSources: [],
+      mcpServers: { [SERVER]: { ...createSdkMcpServer({ name: SERVER, tools: tools.tools }), timeout: TOOL_TIMEOUT_MS } },
+      // Only the server above. A server of a user or project config would give the agent more tools.
+      strictMcpConfig: true,
+      allowedTools: OPS_TOOL_NAMES,
+      systemPrompt: opsSystemPrompt(),
+      hooks: {
+        ...activity.hooks,
+        PreToolUse: [{ hooks: [activity.gate(onlyOps)] }],
+        PostToolUse: [
+          { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfter] },
+          { matcher: `mcp__${SERVER}__${OP_FINISH}`, hooks: [stopAfter] },
+          ...activity.hooks.PostToolUse,
+        ],
+      },
+      ...(resumeId ? { resume: resumeId } : {}),
+    };
+    let error: string | null = null;
+    let sdkSessionId = resumeId;
+    try {
+      const messages = query({ prompt, options });
+      await onStart?.();
+      for await (const message of messages) {
+        if (message.type === "system" && message.subtype === "init" && message.session_id !== sdkSessionId) {
+          sdkSessionId = message.session_id;
+          await client.runs.update(r.id, { sdkSessionId });
+        } else if (message.type === "assistant" && message.parent_tool_use_id === null && !message.error) {
+          const text = mask(
+            message.message.content
+              .flatMap((b) => (b.type === "text" ? [b.text.trim()] : []))
+              .filter((t) => t !== "")
+              .join("\n\n"),
+          );
+          if (text) await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
+        } else if (message.type === "result") {
+          error = message.subtype === "success" ? (message.is_error ? message.result || "error" : null) : message.subtype;
+        }
+      }
+    } catch (err) {
+      error = abortController.signal.aborted ? SUPERVISOR_STOPPED : mask(err instanceof Error ? err.message : String(err));
+    } finally {
+      beats.abort();
+      controllers.delete(abortController);
+    }
+    // As in the runner: an api that does not answer does not hold the status of the run.
+    const flushWait = new AbortController();
+    await Promise.race([activity.flush(), sleep(ACTIVITY_FLUSH_MS, flushWait.signal)]);
+    flushWait.abort();
+    const finished = tools.finished();
+    if (finished) {
+      await client.runs.addMessage(r.id, { text: finished.summary }).catch((err) => log(`message ${r.id}: ${err}`));
+      await client.runs.update(r.id, {
+        status: finished.status,
+        summary: finished.summary,
+        opsFollowUp: finished.followUp,
+        error: finished.status === "failed" ? finished.summary : null,
+      });
+      log(`ops run ${r.id}: ${r.opsAction} ${finished.status}${finished.followUp ? `, follow-up ${finished.followUp}` : ""}`);
+      return;
+    }
+    // The API set the run waiting when the agent asked.
+    if (tools.asked()) return;
+    if (abortController.signal.aborted) {
+      await client.runs.interrupt(r.id, SUPERVISOR_STOPPED).catch((err) => log(`interrupt ${r.id}: ${err}`));
+      return;
+    }
+    const reason = mask(error ? `${error.replace(/\.+$/, "")}. ${NO_FINISH}` : NO_FINISH);
+    await client.runs.update(r.id, { status: "failed", error: reason, summary: reason });
+  }
+
+  // A heartbeat of the run each heartbeatMs, until the signal. One beat at a time: a beat that waits for the api
+  // does not stack up.
+  function beat(runId: string, until: AbortSignal): AbortController {
+    const stop = new AbortController();
+    const signal = AbortSignal.any([until, stop.signal]);
+    void (async () => {
+      while (!signal.aborted) {
+        await sleep(heartbeatMs, signal);
+        if (signal.aborted) return;
+        await client.runs.heartbeat(runId).catch((err) => log(`heartbeat ${runId}: ${err}`));
+      }
+    })();
+    return stop;
+  }
+
+  // PUT /supervisor at once, then each reportMs, until the signal.
+  async function report(signal: AbortSignal): Promise<void> {
+    while (!signal.aborted) {
+      await client.supervisor.report({ pid }).catch((err) => log(`supervisor report: ${err}`));
+      await sleep(reportMs, signal);
+    }
+  }
+
+  async function serve(signal: AbortSignal): Promise<void> {
+    const reporting = report(signal);
+    while (!signal.aborted) {
+      await tick().catch((err) => log(`tick: ${err}`));
+      await sleep(pollMs, signal);
+    }
+    await reporting;
+  }
+
+  async function idle(): Promise<void> {
+    while (busy) await busy;
+  }
+
+  // Stops the turn in progress. Its run is interrupted, and the next supervisor resumes it.
+  async function stop(): Promise<void> {
+    stopped = true;
+    for (const c of controllers) c.abort();
+    await idle();
+  }
+
+  return { tick, serve, idle, stop, interruptStale };
+}
+
+// True for an error of a call that the api did not answer: no connection, a timeout, or a proxy with no api.
+export function noAnswer(err: unknown): boolean {
+  if (err instanceof ApiTimeoutError) return true;
+  if (err instanceof ApiRequestError) return [502, 503, 504].includes(err.status);
+  return err instanceof TypeError && /fetch failed|network|ECONNREFUSED|ECONNRESET|socket/i.test(`${err.message} ${String(err.cause ?? "")}`);
+}
+
+// The client with each call tried again, each retryMs, until the api answers. make up recreates the api, and
+// tsx watch restarts it after a pull. An answer with an error is no retry. The signal ends the tries.
+export function patientClient(
+  client: Client,
+  { retryMs = API_RETRY_MS, signal, log = console.error }: { retryMs?: number; signal?: AbortSignal; log?: (line: string) => void } = {},
+): Client {
+  let down = false;
+  const wrap = <T extends object>(target: T): T =>
+    new Proxy(target, {
+      get(t, key) {
+        const value = Reflect.get(t, key);
+        if (typeof value === "function") {
+          return async (...args: unknown[]) => {
+            for (;;) {
+              try {
+                const result = await value.apply(t, args);
+                if (down) log("api: the api answers again.");
+                down = false;
+                return result;
+              } catch (err) {
+                if (!noAnswer(err) || signal?.aborted) throw err;
+                if (!down) log(`api: no answer (${err}). The supervisor tries again each ${retryMs / 1000} s.`);
+                down = true;
+                await sleep(retryMs, signal);
+              }
+            }
+          };
+        }
+        return value && typeof value === "object" ? wrap(value) : value;
+      },
+    });
+  return wrap(client);
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }
+  });
+}

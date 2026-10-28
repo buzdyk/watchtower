@@ -1,0 +1,540 @@
+import type { HookCallback, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { ApiRequestError, ApiTimeoutError, createClient, type Run, UnreadableRunError, type Wakeup } from "@watchtower/contract";
+import { z } from "zod";
+import { describe, expect, it, vi } from "vitest";
+import { createOpsTools, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, type OpsToolset } from "../src/ops-tools.ts";
+import { createOps } from "../src/ops.ts";
+import { OPS_RESTART_PROMPT, opsPrompt } from "../src/prompts.ts";
+import type { QueryFn } from "../src/runner.ts";
+import {
+  createSupervisor,
+  noAnswer,
+  NO_FINISH,
+  OPS_TOOL_NAMES,
+  patientClient,
+  SUPERVISOR_NO_HEARTBEAT,
+  SUPERVISOR_STOPPED,
+} from "../src/supervisor.ts";
+import { ASK_QUESTION } from "../src/tools.ts";
+import { fakeClient, init, question, result, run, settled, wakeup } from "./fakes.ts";
+import { callTool, fakeExec, isRead, tempCheckout } from "./ops-fakes.ts";
+
+type Turn = (ctx: {
+  options: Options;
+  prompt: string;
+  tools: OpsToolset;
+  call: (name: string, args?: Record<string, unknown>) => Promise<{ error: boolean; text: string; json: any }>;
+}) => AsyncGenerator<SDKMessage>;
+
+// A stand-in for the Agent SDK query: each query call runs the next turn with the real ops tools of the turn.
+function fakeOpsQuery(turns: Turn[]) {
+  const calls: { prompt: string; options: Options }[] = [];
+  let tools: OpsToolset | undefined;
+  const opsTools: typeof createOpsTools = (ctx) =>
+    (tools = createOpsTools({ ...ctx, sleep: async () => {}, healthWaitMs: { up: 0, runner: 0, pull: 0 } }));
+  const query: QueryFn = (params) => {
+    calls.push(params);
+    const turn = turns[calls.length - 1];
+    if (!turn) throw new Error(`no turn ${calls.length}`);
+    const current = tools!;
+    return turn({ options: params.options, prompt: params.prompt, tools: current, call: (name, args = {}) => callTool(current, name, args) });
+  };
+  return { query, opsTools, calls };
+}
+
+const opsRun = (over: Partial<Run> = {}) =>
+  run({ id: "ops1", watchId: "wops", issue: null, kind: "ops", opsAction: "up", status: "running", ...over });
+const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
+
+async function setup(turns: Turn[], over: { exec?: Parameters<typeof fakeExec>[0]; now?: () => number } = {}) {
+  const { fake, client, lease } = fakeClient();
+  const exec = fakeExec(over.exec);
+  const cwd = await tempCheckout();
+  const q = fakeOpsQuery(turns);
+  const log = vi.fn();
+  const supervisor = createSupervisor({
+    client,
+    query: q.query,
+    ops: createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin" } }),
+    cwd,
+    env: { PATH: "/usr/bin", WATCHTOWER_TOKEN: "s3cret" },
+    pid: 4242,
+    opsTools: q.opsTools,
+    log,
+    ...(over.now ? { now: over.now } : {}),
+  });
+  return { fake, client, lease, exec, cwd, supervisor, calls: q.calls, log };
+}
+
+// One tick and the turn that it starts.
+async function tickAndWait(supervisor: ReturnType<typeof createSupervisor>) {
+  await supervisor.tick();
+  await supervisor.idle();
+}
+
+const goOnQuestion = {
+  question: "Two runs are running. Run make up now?",
+  options: [
+    { key: GO_ON, label: "Go on" },
+    { key: STOP, label: "Stop" },
+  ],
+  recommendation: STOP,
+  context: "dev1 (implementation, WT-7)",
+};
+
+// The first turn of runner or up while runs are running: the agent checks and asks.
+const askTurn: Turn = async function* ({ call }) {
+  yield init("sdk-ops");
+  const check = await call(OP_CHECK);
+  expect(check.json.runningRuns).toHaveLength(1);
+  await call(ASK_QUESTION, goOnQuestion);
+  yield result();
+};
+
+function answeredWith(key: string) {
+  return question({ id: "q1", runId: "ops1", issue: null, ...goOnQuestion, options: goOnQuestion.options.map((o) => ({ ...o, description: null })), status: "answered", answer: { optionKey: key, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:00:00.000Z" } });
+}
+
+// The supervisor claims the ops run, and the agent asks. The answer then resumes the run.
+async function askThenAnswer(action: "runner" | "up", key: string, second: Turn) {
+  const s = await setup([askTurn, second]);
+  s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: action }));
+  s.fake.runs.list.mockResolvedValue(running);
+  await tickAndWait(s.supervisor);
+  expect(s.fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "ops1", recommendation: STOP }));
+  // The API set the run waiting. The supervisor does not end it.
+  expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ status: expect.anything() }));
+  s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
+  s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(key)]));
+  s.fake.questions.get.mockResolvedValue(answeredWith(key));
+  s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: action, status: "waiting", sdkSessionId: "sdk-ops" }));
+  await tickAndWait(s.supervisor);
+  return s;
+}
+
+describe("the supervisor", () => {
+  it("claims only ops runs, and starts the agent with only the ops tools", async () => {
+    const s = await setup([
+      async function* ({ call }) {
+        yield init("sdk-ops");
+        await call(OP_EXECUTE);
+        await call(OP_HEALTH);
+        await call(OP_FINISH, { status: "done", summary: "The stack is up." });
+        yield result();
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.claim).toHaveBeenCalledWith({ kind: "ops" });
+    expect(s.fake.wakeups.pending).toHaveBeenCalledWith({ kind: "ops" });
+    const { prompt, options } = s.calls[0]!;
+    expect(prompt).toBe(opsPrompt("up"));
+    // No built-in tool, no settings, only the watchtower server with the five ops tools.
+    expect(options.tools).toEqual([]);
+    expect(options.settingSources).toEqual([]);
+    expect(options.strictMcpConfig).toBe(true);
+    expect(Object.keys(options.mcpServers!)).toEqual(["watchtower"]);
+    expect(options.allowedTools).toEqual(OPS_TOOLS.map((t) => `mcp__watchtower__${t}`));
+    expect(OPS_TOOL_NAMES).toEqual(options.allowedTools);
+    expect(options).not.toHaveProperty("permissionMode");
+    expect(options.disallowedTools).toBeUndefined();
+    expect(typeof options.systemPrompt).toBe("string");
+    expect(options.cwd).toBe(s.cwd);
+    expect(options.env).not.toHaveProperty("WATCHTOWER_TOKEN");
+    // The hook denies each tool that is not an ops tool.
+    const gate = options.hooks!.PreToolUse![0]!.hooks[0]! as HookCallback;
+    const pre = (tool_name: string) =>
+      gate({ hook_event_name: "PreToolUse", tool_name, tool_input: {}, tool_use_id: "t1", session_id: "s", transcript_path: "", cwd: "" } as never, "t1", { signal: new AbortController().signal });
+    for (const name of ["Bash", "Read", "Edit", "Write", "Agent", "Skill", "mcp__linear__list_issues", "mcp__github__merge", "mcp__watchtower__open_pr"]) {
+      expect(await pre(name), name).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    }
+    for (const name of OPS_TOOL_NAMES) expect(await pre(name), name).toEqual({});
+
+    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { sdkSessionId: "sdk-ops" });
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", { status: "done", summary: "The stack is up.", opsFollowUp: null, error: null });
+    expect(s.fake.runs.addMessage).toHaveBeenLastCalledWith("ops1", { text: "The stack is up." });
+    expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["make up"]);
+    // The supervisor does not end the watch of an ops run: WT-556 puts that in the api.
+    expect(s.fake.watches.done).not.toHaveBeenCalled();
+  });
+
+  for (const action of ["runner", "up"] as const) {
+    it(`${action}: asks with the list of the running runs, and executes on go-on`, async () => {
+      const s = await askThenAnswer(action, GO_ON, async function* ({ call, prompt }) {
+        expect(prompt).toContain(`Chosen option: ${GO_ON} (Go on)`);
+        expect((await call(OP_EXECUTE)).error).toBe(false);
+        await call(OP_FINISH, { status: "failed", summary: "Test end." });
+        yield result();
+      });
+      expect(s.calls[1]!.options.resume).toBe("sdk-ops");
+      expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null });
+      expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wk1");
+      expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([`make ${action}`]);
+    });
+
+    it(`${action}: finishes failed on stop, and executes nothing`, async () => {
+      const s = await askThenAnswer(action, STOP, async function* ({ call }) {
+        await call(OP_FINISH, { status: "failed", summary: "Stopped by the user." });
+        yield result();
+      });
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", {
+        status: "failed",
+        summary: "Stopped by the user.",
+        opsFollowUp: null,
+        error: "Stopped by the user.",
+      });
+      expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
+    });
+
+    it(`${action}: executes with no question when no run is running`, async () => {
+      const s = await setup([
+        async function* ({ call }) {
+          expect((await call(OP_CHECK)).json.runningRuns).toEqual([]);
+          expect((await call(OP_EXECUTE)).error).toBe(false);
+          await call(OP_HEALTH);
+          await call(OP_FINISH, { status: "failed", summary: "Test end." });
+          yield result();
+        },
+      ]);
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: action }));
+      await tickAndWait(s.supervisor);
+      expect(s.fake.questions.create).not.toHaveBeenCalled();
+      expect(s.exec.lines()).toContain(`make ${action}`);
+    });
+  }
+
+  it("up: an agent that executes while runs are running with no go-on gets a refusal, and nothing runs", async () => {
+    const s = await setup([
+      async function* ({ call }) {
+        const res = await call(OP_EXECUTE);
+        expect(res.error).toBe(true);
+        await call(OP_FINISH, { status: "failed", summary: res.text });
+        yield result();
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    s.fake.runs.list.mockResolvedValue(running);
+    await tickAndWait(s.supervisor);
+    expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
+  });
+
+  it("pull: finishes failed with the reason, with no question and no execute, on another branch", async () => {
+    const s = await setup(
+      [
+        async function* ({ call }) {
+          const check = await call(OP_CHECK);
+          await call(OP_FINISH, { status: "failed", summary: `The pull cannot run: ${check.json.pullBlockers.join(" ")}` });
+          yield result();
+        },
+      ],
+      { exec: { branch: "feature", changed: ["Makefile"], ahead: 1 } },
+    );
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.questions.create).not.toHaveBeenCalled();
+    expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
+    const end = s.fake.runs.update.mock.calls.at(-1)![1] as { status: string; summary: string };
+    expect(end.status).toBe("failed");
+    expect(end.summary).toContain("The pull did not run. The checkout is on feature, not on main.");
+  });
+
+  it("pull: a merge that fails ends failed with the git output", async () => {
+    const s = await setup(
+      [
+        async function* ({ call }) {
+          await call(OP_EXECUTE);
+          await call(OP_FINISH, { status: "failed", summary: "The fast-forward failed." });
+          yield result();
+        },
+      ],
+      { exec: { fail: { "git merge --ff-only origin/main": { exitCode: 128, output: "fatal: Not possible to fast-forward, aborting.\n" } } } },
+    );
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
+    await tickAndWait(s.supervisor);
+    const end = s.fake.runs.update.mock.calls.at(-1)![1] as { status: string; error: string };
+    expect(end.status).toBe("failed");
+    expect(end.error).toContain("fatal: Not possible to fast-forward, aborting.");
+    expect(end.error).toContain("Nothing was reset, stashed or forced.");
+  });
+
+  it("pull: done with the follow-up up after a change to the lockfile, and runner after a change to the runner only", async () => {
+    for (const [files, followUp] of [
+      [["pnpm-lock.yaml"], "up"],
+      [["packages/runner/package.json", "packages/runner/src/ops.ts"], "runner"],
+    ] as const) {
+      const s = await setup(
+        [
+          async function* ({ call }) {
+            await call(OP_EXECUTE);
+            await call(OP_FINISH, { status: "done", summary: "Pulled." });
+            yield result();
+          },
+        ],
+        { exec: { files: [...files] } },
+      );
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
+      await tickAndWait(s.supervisor);
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", opsFollowUp: followUp, error: null }));
+    }
+  });
+
+  it("up: an unhealthy service ends the run failed with the service and its state", async () => {
+    const s = await setup(
+      [
+        async function* ({ call }) {
+          await call(OP_EXECUTE);
+          const health = await call(OP_HEALTH);
+          expect((await call(OP_FINISH, { status: "done", summary: "Up." })).error).toBe(true);
+          await call(OP_FINISH, { status: "failed", summary: `The stack is not healthy: ${health.json.problem}.` });
+          yield result();
+        },
+      ],
+      { exec: { services: [{ name: "watchtower-db", state: "exited", health: null }] } },
+    );
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", error: expect.stringContaining("watchtower-db is exited") }));
+  });
+
+  it("fails the run when the agent ends the turn with no op_finish", async () => {
+    const s = await setup([
+      async function* () {
+        yield result({ subtype: "error_max_turns" });
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", {
+      status: "failed",
+      error: `error_max_turns. ${NO_FINISH}`,
+      summary: `error_max_turns. ${NO_FINISH}`,
+    });
+  });
+
+  it("interrupts its run on a stop, so that a runner-restarted wakeup resumes it", async () => {
+    let release!: () => void;
+    const s = await setup([
+      async function* ({ options }) {
+        yield init("sdk-ops");
+        await new Promise<void>((resolve) => {
+          release = resolve;
+          options.abortController!.signal.addEventListener("abort", () => resolve());
+        });
+        if (options.abortController!.signal.aborted) throw new Error("aborted");
+        yield result();
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await s.supervisor.tick();
+    await settled();
+    await s.supervisor.stop();
+    expect(release).toBeDefined();
+    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED);
+  });
+
+  it("interrupts a running ops run with a stale heartbeat, and skips the other kinds", async () => {
+    const at = Date.parse("2026-10-28T10:00:00.000Z");
+    const s = await setup([], { now: () => at });
+    const old = new Date(at - 91_000).toISOString();
+    s.fake.runs.list.mockResolvedValue([
+      opsRun({ lastHeartbeatAt: old }),
+      run({ id: "dev1", kind: "implementation", lastHeartbeatAt: old }),
+      opsRun({ id: "ops2", lastHeartbeatAt: new Date(at - 10_000).toISOString() }),
+    ]);
+    s.fake.runs.interrupt.mockRejectedValueOnce(new ApiRequestError(409, { error: "only a running run can be interrupted" }));
+    await s.supervisor.tick();
+    expect(s.fake.runs.interrupt.mock.calls).toEqual([["ops1", SUPERVISOR_NO_HEARTBEAT]]);
+    await s.supervisor.tick();
+    expect(s.fake.runs.interrupt.mock.calls).toEqual([
+      ["ops1", SUPERVISOR_NO_HEARTBEAT],
+      ["ops1", SUPERVISOR_NO_HEARTBEAT],
+    ]);
+  });
+
+  it("fails a claimed run that it cannot read, and claims again at the next tick", async () => {
+    const s = await setup([]);
+    const parseError = new z.ZodError([{ code: "custom", path: ["opsAction"], message: "Invalid input", input: "reboot" }]);
+    s.fake.runs.claim.mockRejectedValueOnce(new UnreadableRunError("ops9", { id: "ops9", opsAction: "reboot" }, parseError));
+    await s.supervisor.tick();
+    expect(s.fake.runs.failUnreadable).toHaveBeenCalledWith("ops9", expect.stringContaining("The claimed run ops9 does not parse"));
+    await s.supervisor.tick();
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails the unreadable run again at the next tick when the first fail does not reach the api", async () => {
+    const s = await setup([]);
+    const parseError = new z.ZodError([{ code: "custom", path: ["opsAction"], message: "Invalid input", input: "reboot" }]);
+    s.fake.runs.claim.mockRejectedValueOnce(new UnreadableRunError("ops9", { id: "ops9", opsAction: "reboot" }, parseError));
+    s.fake.runs.failUnreadable.mockRejectedValueOnce(new Error("fetch failed"));
+    await s.supervisor.tick();
+    await s.supervisor.tick();
+    expect(s.fake.runs.failUnreadable.mock.calls.map(([id]) => id)).toEqual(["ops9", "ops9"]);
+    await s.supervisor.tick();
+    expect(s.fake.runs.failUnreadable).toHaveBeenCalledTimes(2);
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(3);
+  });
+
+  it("claims when the read of the running runs fails", async () => {
+    const s = await setup([]);
+    s.fake.runs.list.mockRejectedValue(new Error("runs do not parse"));
+    await s.supervisor.tick();
+    expect(s.fake.runs.claim).toHaveBeenCalledWith({ kind: "ops" });
+    expect(s.log).toHaveBeenCalledWith(expect.stringContaining("runs do not parse"));
+  });
+
+  it("logs a failed stale check once while the error stays the same, and again after a success", async () => {
+    const s = await setup([]);
+    const lines = () => s.log.mock.calls.map(([l]) => l as string).filter((l) => l.startsWith("interrupt stale:"));
+    s.fake.runs.list.mockRejectedValue(new Error("runs do not parse"));
+    await s.supervisor.tick();
+    await s.supervisor.tick();
+    expect(lines()).toEqual(["interrupt stale: Error: runs do not parse"]);
+    s.fake.runs.list.mockRejectedValue(new Error("the api is down"));
+    await s.supervisor.tick();
+    expect(lines()).toHaveLength(2);
+    s.fake.runs.list.mockResolvedValue([]);
+    await s.supervisor.tick();
+    s.fake.runs.list.mockRejectedValue(new Error("the api is down"));
+    await s.supervisor.tick();
+    expect(lines()).toEqual(["interrupt stale: Error: runs do not parse", "interrupt stale: Error: the api is down", "interrupt stale: Error: the api is down"]);
+  });
+
+  it("resumes an interrupted ops run from its runner-restarted wakeup, and op_execute does not run again", async () => {
+    const s = await setup([
+      async function* ({ call, prompt, options }) {
+        expect(prompt).toBe(OPS_RESTART_PROMPT);
+        expect(options.resume).toBe("sdk-ops");
+        expect((await call(OP_EXECUTE)).error).toBe(true);
+        await call(OP_HEALTH);
+        await call(OP_FINISH, { status: "failed", summary: "The supervisor stopped during make up. The stack is healthy now." });
+        yield result();
+      },
+    ]);
+    const restart: Wakeup = wakeup({ id: "wk2", runId: "ops1", reason: "runner-restarted", refId: "ops1" });
+    s.fake.wakeups.pending.mockResolvedValue([restart]);
+    s.fake.runs.get.mockResolvedValue(opsRun({ status: "interrupted", sdkSessionId: "sdk-ops" }));
+    s.fake.watches.messages.mockResolvedValue([{ id: "m1", watchId: "wops", author: "agent", runId: "ops1", text: "The supervisor runs `make up`.", subagent: null, createdAt: "2026-10-28T10:00:00.000Z" }]);
+    await tickAndWait(s.supervisor);
+    expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wk2");
+    expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
+  });
+
+  // patientClient tried a claim again after the api claimed the run: the run has no turn and no session. The
+  // stale check interrupts it, and its wakeup starts a new turn.
+  it("starts a new turn with the ops prompt when the resumed run has no Agent SDK session", async () => {
+    const s = await setup([
+      async function* ({ call, prompt, options }) {
+        expect(prompt).toBe(opsPrompt("up"));
+        expect(options.resume).toBeUndefined();
+        yield init("sdk-new");
+        expect((await call(OP_EXECUTE)).error).toBe(false);
+        await call(OP_HEALTH);
+        await call(OP_FINISH, { status: "done", summary: "The stack is up." });
+        yield result();
+      },
+    ]);
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk2", runId: "ops1", reason: "runner-restarted", refId: "ops1" })]);
+    s.fake.runs.get.mockResolvedValue(opsRun({ status: "interrupted", sdkSessionId: null }));
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(1);
+    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null });
+    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { sdkSessionId: "sdk-new" });
+    expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ error: "No Agent SDK session to resume." }));
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done" }));
+    expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wk2");
+    expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["make up"]);
+  });
+
+  it("refuses op_execute in the new turn of a run with no session when a turn before posted the note", async () => {
+    const s = await setup([
+      async function* ({ call, prompt }) {
+        expect(prompt).toBe(opsPrompt("up"));
+        const res = await call(OP_EXECUTE);
+        expect(res).toMatchObject({ error: true, text: expect.stringContaining("Nothing ran.") });
+        await call(OP_FINISH, { status: "failed", summary: "make up ran in an earlier turn." });
+        yield result();
+      },
+    ]);
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk2", runId: "ops1", reason: "runner-restarted", refId: "ops1" })]);
+    s.fake.runs.get.mockResolvedValue(opsRun({ status: "interrupted", sdkSessionId: null }));
+    s.fake.watches.messages.mockResolvedValue([{ id: "m1", watchId: "wops", author: "agent", runId: "ops1", text: "The supervisor runs `make up`.", subagent: null, createdAt: "2026-10-28T10:00:00.000Z" }]);
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(1);
+    expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: "make up ran in an earlier turn." }));
+  });
+
+  it("gives a chat message back, and acks a runner-restarted wakeup of a run that is not interrupted", async () => {
+    const s = await setup([]);
+    s.fake.wakeups.pending.mockResolvedValue([
+      wakeup({ id: "c1", runId: "ops1", reason: "chat-reply", refId: "m1" }),
+      wakeup({ id: "r1", runId: "ops1", reason: "runner-restarted", refId: "ops1" }),
+    ]);
+    s.fake.runs.get.mockResolvedValue(opsRun({ status: "done" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.wakeups.ack).toHaveBeenCalledWith("c1", { delivered: false });
+    expect(s.fake.wakeups.ack).toHaveBeenCalledWith("r1");
+    expect(s.calls).toEqual([]);
+  });
+
+  it("reports PUT /supervisor with its pid when it starts and each minute", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = await setup([]);
+      const stop = new AbortController();
+      const serving = s.supervisor.serve(stop.signal);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(s.fake.supervisor.report).toHaveBeenCalledWith({ pid: 4242 });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(s.fake.supervisor.report).toHaveBeenCalledTimes(2);
+      stop.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      await serving;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("patientClient", () => {
+  it("tries each call again until the api answers", async () => {
+    let fails = 3;
+    const fetch = vi.fn(async (url: string | URL | Request) => {
+      if (fails-- > 0) throw new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED 127.0.0.1:8100") });
+      expect(String(url)).toBe("http://api/runs/ops1/heartbeat");
+      return new Response(JSON.stringify(opsRun()), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    const log = vi.fn();
+    const client = patientClient(createClient({ baseUrl: "http://api", fetch: fetch as typeof globalThis.fetch }), { retryMs: 1, log });
+    expect(await client.runs.heartbeat("ops1")).toMatchObject({ id: "ops1" });
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(log.mock.calls.map(([l]) => l)).toEqual([expect.stringContaining("api: no answer"), "api: the api answers again."]);
+  });
+
+  it("does not try again on an answer with an error", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ error: "the run is running" }), { status: 409 }));
+    const client = patientClient(createClient({ baseUrl: "http://api", fetch: fetch as typeof globalThis.fetch }), { retryMs: 1 });
+    await expect(client.runs.update("ops1", { status: "running" })).rejects.toBeInstanceOf(ApiRequestError);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops the tries on the signal", async () => {
+    const stop = new AbortController();
+    const fetch = vi.fn(async () => {
+      stop.abort();
+      throw new TypeError("fetch failed");
+    });
+    const client = patientClient(createClient({ baseUrl: "http://api", fetch: fetch as typeof globalThis.fetch }), { retryMs: 1, signal: stop.signal, log: () => {} });
+    await expect(client.runs.list()).rejects.toThrow("fetch failed");
+  });
+
+  it("counts no connection, a timeout and a 502, 503 or 504 as no answer", () => {
+    expect(noAnswer(new TypeError("fetch failed"))).toBe(true);
+    expect(noAnswer(new ApiTimeoutError(5000))).toBe(true);
+    for (const status of [502, 503, 504]) expect(noAnswer(new ApiRequestError(status, null))).toBe(true);
+    for (const status of [400, 404, 409, 500]) expect(noAnswer(new ApiRequestError(status, null))).toBe(false);
+    expect(noAnswer(new Error("Invalid input"))).toBe(false);
+  });
+});

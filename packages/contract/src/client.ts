@@ -127,6 +127,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
   const id = (value: string) => encodeURIComponent(value);
 
   return {
+    // GET /health answers when the api runs.
+    health: (options?: RequestOptions) => call("GET", "/health", z.object({ ok: z.literal(true) }), undefined, options),
     questions: {
       create: (input: s.CreateQuestion) => call("POST", "/questions", s.Question, input),
       // A decision the agent took without asking: an answered question, with no wakeup.
@@ -329,7 +331,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The runner reports the state of its claim when it starts and when the state changes. The API keeps
       // only the last report, and stamps the time.
       report: (input: s.ReportRunner) => call("PUT", "/runner", s.RunnerState, input),
-      get: () => call("GET", "/runner", s.RunnerState),
+      get: (options?: RequestOptions) => call("GET", "/runner", s.RunnerState, undefined, options),
       // Takes or renews the runner lease. A 409 is no error: the result has held false and the holder.
       lease: async (input: s.TakeLease, options?: RequestOptions): Promise<s.LeaseResult> => {
         try {

@@ -1,7 +1,7 @@
 # Watch Tower stack: the API, the web app, the database and the browser in compose, the runner
 # detached in the devcontainer.
-# make up, make down, make logs, make status, make runner, make worktree, make install,
-# make prune, make host-check.
+# make up, make down, make logs, make status, make runner, make supervisor, make worktree,
+# make install, make prune, make host-check.
 # make rebuild and make shell run on the host: they drive the devcontainer of this checkout.
 
 # -p gives the project name of .env precedence over COMPOSE_PROJECT_NAME in the shell:
@@ -35,6 +35,10 @@ DATA ?= .data
 PG := $(DATA)/pg
 PID := $(DATA)/runner.pid
 LOG := $(DATA)/runner.log
+# The supervisor runs the ops runs (ADR 0017). The test points SUPERVISOR at a stub.
+SUPERVISOR ?= pnpm --filter @watchtower/runner start supervise
+SUPERVISOR_PID := $(DATA)/supervisor.pid
+SUPERVISOR_LOG := $(DATA)/supervisor.log
 # Seconds to wait after SIGTERM, then SIGKILL.
 STOP_TIMEOUT ?= 10
 # The cwd of a runner process of this checkout: pnpm runs cli.ts in the runner package. A runner of a
@@ -104,13 +108,15 @@ WATCHTOWER_UID := $(shell id -u)
 WATCHTOWER_GID := $(shell id -g)
 export WATCHTOWER_UID WATCHTOWER_GID
 
-.PHONY: up down runner logs status worktree install prune host-check rebuild shell
+.PHONY: up down runner supervisor logs status worktree install prune host-check rebuild shell
 
 ## Start or restart the stack: stop the runner, prune the watchtower-* networks, make .data/pg,
-## compose up (db, api, web, browser), then start the runner. The old runner stops first, so that it
-## does not claim a run from a new api that it cannot read. With WATCHTOWER_RUN, the runner does not
-## stop or start. In a worktree, no runner starts unless WORKTREE_RUNNER=1. See docs/stack.md for
-## the network prune, --renew-anon-volumes and the mkdir.
+## compose up (db, api, web, browser), then start the runner, and the supervisor when it does not run.
+## The old runner stops first, so that it does not claim a run from a new api that it cannot read.
+## With WATCHTOWER_RUN, the runner does not stop or start. In a worktree, no runner starts unless
+## WORKTREE_RUNNER=1. The supervisor starts under the same conditions as the runner, and make up never
+## stops it: the supervisor runs make up for the up action (ADR 0017). See docs/stack.md for the
+## network prune, --renew-anon-volumes and the mkdir.
 up:
 ifneq ($(WATCHTOWER_RUN),)
 	@echo "runner: not stopped, WATCHTOWER_RUN is set: a run of the runner made this call."
@@ -122,6 +128,7 @@ endif
 	$(COMPOSE) up -d --build --renew-anon-volumes $(SERVICES)
 ifeq ($(UP_RUNNER),1)
 	@$(start_runner)
+	@$(start_supervisor_once)
 else ifneq ($(WATCHTOWER_RUN),)
 	@echo "runner: not started, WATCHTOWER_RUN is set: a run of the runner made this call."
 else
@@ -148,13 +155,26 @@ runner:
 	@$(stop_runner)
 	@$(start_runner)
 
+## Restart the supervisor only: the process that runs the ops runs (ADR 0017). Only this target
+## stops the supervisor. make up, make down and make runner leave it alive: the supervisor runs make
+## up and make runner for the ops actions. With WATCHTOWER_RUN, it fails and does not stop or start
+## a supervisor. The stop interrupts the ops run in a turn, and the new supervisor resumes it.
+supervisor:
+	@if [ -n "$(WATCHTOWER_RUN)" ]; then \
+		echo "supervisor: not started, WATCHTOWER_RUN is set: a run of the runner never starts a supervisor." >&2; \
+		exit 1; \
+	fi
+	@$(stop_supervisor)
+	@$(start_supervisor)
+
 ## Follow the runner log.
 logs:
 	@mkdir -p $(DATA) && touch $(LOG)
 	tail -f $(LOG)
 
 ## The compose services with their health, the runner pid of the pid file, and each runner process of
-## the checkout with its session. "runner: not running" when there is none.
+## the checkout with its session. "runner: not running" when there is none. The same for the
+## supervisor.
 status:
 	@$(COMPOSE) ps $(SERVICES)
 	@pid=$$(cat $(PID) 2>/dev/null); pids=$$($(runner_pids)); \
@@ -162,6 +182,12 @@ status:
 	elif [ -z "$$pids" ]; then echo "runner: not running"; fi; \
 	for p in $$pids; do \
 		echo "runner process: $$p, session $$(ps -o sid= -p "$$p" | tr -d ' '): $$(tr '\0' ' ' <"/proc/$$p/cmdline" 2>/dev/null)"; \
+	done
+	@pid=$$(cat $(SUPERVISOR_PID) 2>/dev/null); pids=$$($(supervisor_pids)); \
+	if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then echo "supervisor: $$pid (pid file)"; \
+	elif [ -z "$$pids" ]; then echo "supervisor: not running"; fi; \
+	for p in $$pids; do \
+		echo "supervisor process: $$p, session $$(ps -o sid= -p "$$p" | tr -d ' '): $$(tr '\0' ' ' <"/proc/$$p/cmdline" 2>/dev/null)"; \
 	done
 
 ## Create .worktrees/$(NAME) on its branch, with the env files, its own compose project and ports.
@@ -252,6 +278,74 @@ env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -
 	setsid sh -c 'echo $$$$ > $(PID); exec nohup $(RUNNER)' </dev/null >>$(LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(PID) ] && break; sleep 0.1; done; \
 echo "runner: $$(cat $(PID)), log in $(LOG)"
+endef
+
+# The supervisor starts as the runner does: detached in a session of its own, with no state of make in
+# its env, and only against the api of this checkout. A command of an ops action runs in that session.
+# A runner that make up or make runner starts there leads its own session, so a stop of the supervisor
+# leaves it alive. In a worktree, the supervisor gets WORKTREE_RUNNER=1: its make up then starts a runner.
+define start_supervisor
+if [ -n "$(NO_RUNNER_PORT)" ]; then \
+	echo "supervisor: not started, $(ENV_FILE) has no WATCHTOWER_API_PORT. A worktree supervisor needs the port of the worktree api." >&2; \
+	exit 1; \
+fi; \
+if [ -n "$(PRIMARY_RUNNER_PORT)" ]; then \
+	echo "supervisor: not started, port $(PRIMARY_RUNNER_PORT) is the port of the primary api. A worktree supervisor needs the port of the worktree api." >&2; \
+	exit 1; \
+fi; \
+mkdir -p $(DATA); rm -f $(SUPERVISOR_PID); \
+env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -u ENV_FILE -u PRIMARY_ENV_FILE \
+	$(if $(WORKTREE),WORKTREE_RUNNER=1) setsid sh -c 'echo $$$$ > $(SUPERVISOR_PID); exec nohup $(SUPERVISOR)' </dev/null >>$(SUPERVISOR_LOG) 2>&1 & \
+for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(SUPERVISOR_PID) ] && break; sleep 0.1; done; \
+echo "supervisor: $$(cat $(SUPERVISOR_PID)), log in $(SUPERVISOR_LOG)"
+endef
+
+# make up starts the supervisor only when no supervisor of the checkout runs: the process of the pid file, or
+# a supervisor process (supervisor_pids). The supervisor runs make up itself, and that make up must not start a
+# second one.
+define start_supervisor_once
+pid=$$(cat $(SUPERVISOR_PID) 2>/dev/null); \
+if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null && pgrep -s "$$pid" -f "cli.ts supervise" >/dev/null; then \
+	echo "supervisor: $$pid runs, not restarted. Use make supervisor to restart it."; \
+elif [ -n "$$($(supervisor_pids))" ]; then \
+	echo "supervisor: runs outside the pid file, not restarted. Use make supervisor to restart it."; \
+else $(start_supervisor); fi
+endef
+
+# The pids of the supervisor processes of this checkout: each process whose cwd is RUNNER_CWD and whose
+# command line has "cli.ts supervise". runner_pids does not find them: they have no "cli.ts serve".
+define supervisor_pids
+for p in /proc/[0-9]*; do \
+	[ "$$(readlink "$$p/cwd" 2>/dev/null)" = "$(RUNNER_CWD)" ] || continue; \
+	case "$$(tr '\0' ' ' <"$$p/cmdline" 2>/dev/null)" in *"cli.ts supervise"*) echo "$${p#/proc/}" ;; esac; \
+done
+endef
+
+# Stop the supervisor of the pid file and each supervisor process of the checkout. The pid file counts only
+# when its session has a supervisor process. SIGTERM goes to that session leader and to the top supervisor
+# process of each other tree. After STOP_TIMEOUT, SIGKILL goes to each process that is left.
+define stop_supervisor
+pid=$$(cat $(SUPERVISOR_PID) 2>/dev/null); sid=""; \
+if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null && pgrep -s "$$pid" -f "cli.ts supervise" >/dev/null; then sid=$$pid; fi; \
+found=" $$($(supervisor_pids) | tr '\n' ' ') "; procs=""; tops=""; for p in $$found; do \
+	[ -n "$$sid" ] && [ "$$(ps -o sid= -p "$$p" 2>/dev/null | tr -d ' ')" = "$$sid" ] && continue; \
+	procs="$$procs $$p"; \
+	case "$$found" in *" $$(ps -o ppid= -p "$$p" 2>/dev/null | tr -d ' ') "*) continue ;; esac; \
+	tops="$$tops $$p"; \
+done; \
+if [ -n "$$sid$$procs" ]; then \
+	echo "supervisor: stopping$${sid:+ $$sid}$$tops"; \
+	[ -z "$$sid" ] || kill -TERM "$$sid" 2>/dev/null; \
+	for p in $$tops; do kill -TERM "$$p" 2>/dev/null; done; \
+	left() { { [ -n "$$sid" ] && pgrep -s "$$sid" >/dev/null; } && return 0; for p in $$procs; do kill -0 "$$p" 2>/dev/null && return 0; done; return 1; }; \
+	i=0; while left && [ $$i -lt $$(($(STOP_TIMEOUT) * 10)) ]; do sleep 0.1; i=$$((i + 1)); done; \
+	if left; then \
+		echo "supervisor: no exit after $(STOP_TIMEOUT) s, SIGKILL"; \
+		[ -z "$$sid" ] || pkill -KILL -s "$$sid"; \
+		for p in $$procs; do kill -KILL "$$p" 2>/dev/null; done; \
+	fi; \
+fi; \
+rm -f $(SUPERVISOR_PID)
 endef
 
 # The container step of make prune. The until filter of container prune compares the creation
