@@ -320,9 +320,9 @@ endef
 
 # Stop each runner of the checkout (the pid file and runner_pids) and its session. SIGTERM goes to a
 # session leader or a process group, so the runner interrupts its runs (WT-32), then SIGKILL after
-# STOP_TIMEOUT. A shell that started the runner stays. The stop lists the running runs first, and
-# signals a pid only while its start time is the same (WT-495). STOP_HOOK, on the command line, is a
-# shell file that the stop sources after the scan. See docs/runner.md.
+# STOP_TIMEOUT. A shell that started the runner stays. The stop first lists the running runs that are
+# not ops runs, and signals a pid only while its start time is the same (WT-495). STOP_HOOK, on the
+# command line, is a shell file that the stop sources after the scan. See docs/runner.md.
 define stop_runner
 pid=$$(cat $(PID) 2>/dev/null); sids=""; tops=""; procs=""; others=""; exited=""; starts=""; \
 st() { sed 's/^.*) //' "/proc/$$1/stat" 2>/dev/null | cut -d' ' -f20; }; \
@@ -357,7 +357,7 @@ $(if $(filter command line,$(origin STOP_HOOK)),. "$(STOP_HOOK)";) \
 if [ -n "$$sids$$procs" ]; then \
 	running=$$(curl -fsS --max-time 5 $${WATCHTOWER_TOKEN:+-H "Authorization: Bearer $$WATCHTOWER_TOKEN"} \
 		"$$WATCHTOWER_API_URL/runs?status=running" 2>/dev/null \
-		| jq -r '.[] | select(.status == "running") | "  \(.id) \(.issue // "no issue") \(.kind // "from status")"' 2>/dev/null); \
+		| jq -r '.[] | select(.status == "running" and .kind != "ops") | "  \(.id) \(.issue // "no issue") \(.kind // "from status")"' 2>/dev/null); \
 	if [ -n "$$running" ]; then echo "runner restart stops these running runs:"; echo "$$running"; fi; \
 	for sid in $$sids; do \
 		echo "runner: stopping $$sid"; \

@@ -16,8 +16,8 @@ tmp=$(mktemp -d)
 mkdir -p "$tmp/docker/ps" "$tmp/docker/created" "$tmp/docker/containers" && : > "$tmp/docker/networks"
 fails=0
 
-# The fake API returns three running runs: one without an issue, and one without a kind. It also
-# returns a done run, as an api without the status filter does. It listens on port 0: the kernel
+# The fake API returns four running runs: one without an issue, one without a kind and an ops run.
+# It also returns a done run, as an api without the status filter does. It listens on port 0: the kernel
 # gives a free port, and the fake API writes it to $tmp/api.port. A rename makes the write atomic.
 node -e '
 require("http").createServer((req, res) => {
@@ -28,6 +28,7 @@ require("http").createServer((req, res) => {
         { id: "r-2", issue: null, kind: "scoping", status: "running" },
         { id: "r-3", issue: "WT-3", kind: null, status: "running" },
         { id: "r-4", issue: "WT-4", kind: "scoping", status: "done" },
+        { id: "r-5", issue: null, kind: "ops", status: "running" },
       ])
     : "[]");
 }).listen(0, function () {
@@ -75,7 +76,7 @@ port=$(cat "$tmp/api.port" 2>/dev/null)
 if [[ ! $port =~ ^[0-9]+$ ]]; then echo "the fake API did not write its port to $tmp/api.port in 3 s"; exit 1; fi
 out=$(node -e 'fetch(process.argv[1]).then((r) => r.json()).then((runs) => console.log(runs.map((r) => r.id).join(" ")))' \
   "http://localhost:$port/runs?status=running" 2>&1)
-check "the fake API answers /runs?status=running on the port that the test read" '[ "$out" = "r-1 r-2 r-3 r-4" ]'
+check "the fake API answers /runs?status=running on the port that the test read" '[ "$out" = "r-1 r-2 r-3 r-4 r-5" ]'
 
 out=$(m runner)
 first=$(cat "$tmp/runner.pid")
@@ -89,6 +90,7 @@ check "a restart lists the running runs" '[[ $out == *"r-1 WT-1 implementation"*
 check "a run without an issue shows no issue, not null" '[[ $out == *"r-2 no issue scoping"* && $out != *null* ]]'
 check "a run without a kind shows from status" '[[ $out == *"r-3 WT-3 from status"* ]]'
 check "a restart lists no run that is not running" '[[ $out != *"r-4"* ]]'
+check "a restart lists no ops run: the runner does not run it" '[[ $out != *"r-5"* ]]'
 check "a restart stops the old session, child too" '[ "$(session_count "$first")" -eq 0 ]'
 check "a restart starts one new runner" 'alive "$second" && [ "$second" != "$first" ]'
 check "one runner from this pid file" '[ "$(stubs)" -eq 1 ]'
