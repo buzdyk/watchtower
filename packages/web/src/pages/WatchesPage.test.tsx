@@ -200,7 +200,7 @@ describe("start a chat", () => {
     expect(link.compareDocumentPosition(start(v)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("follows the polled list: the link goes away after the chat is marked done", async ({ signal }) => {
+  it("follows the loaded list: the link goes away after the chat is marked done", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = setupUser(signal);
     let open = [inProgressWatch({ id: "w1", issue: "WT-1" }), openChat];
@@ -244,7 +244,7 @@ describe("start a chat", () => {
     expect(await within(alert).findByRole("link", { name: "Open the chat" })).toHaveAttribute("href", "/watches/w5");
   });
 
-  it("clears the 409 when a later poll finds the chat done", async ({ signal }) => {
+  it("clears the 409 when a later load finds the chat done", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = setupUser(signal);
     let open: ReturnType<typeof inProgressWatch>[] = [openChat];
@@ -285,7 +285,7 @@ describe("start a chat", () => {
     await waitFor(() => expect(within(form).queryByRole("alert")).not.toBeInTheDocument());
   });
 
-  it("keeps the 409 when a poll that started before it finds no chat", async ({ signal }) => {
+  it("keeps the 409 when a load that started before it finds no chat", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = setupUser(signal);
     const pending: ((list: ReturnType<typeof inProgressWatch>[]) => void)[] = [];
@@ -300,17 +300,17 @@ describe("start a chat", () => {
     await v.findByText("No watches in dev.");
     hold = true;
     await act(async () => changes.change("watches"));
-    const polls = pending.length;
-    expect(polls).toBeGreaterThan(0);
+    const loads = pending.length;
+    expect(loads).toBeGreaterThan(0);
     await user.type(promptBox(v), "Commit the docs");
     await user.click(start(v));
     const form = v.getByRole("form", { name: "Start a watch" });
     expect(await within(form).findByRole("alert")).toBeInTheDocument();
-    await waitFor(() => expect(pending).toHaveLength(polls + 1));
-    // The polls from before the 409 end first, without the chat.
-    await act(async () => pending.slice(0, polls).forEach((done) => done([])));
+    await waitFor(() => expect(pending).toHaveLength(loads + 1));
+    // The loads from before the 409 end first, without the chat.
+    await act(async () => pending.slice(0, loads).forEach((done) => done([])));
     expect(within(form).getByRole("alert")).toBeInTheDocument();
-    await act(async () => pending[polls]!([openChat]));
+    await act(async () => pending[loads]!([openChat]));
     expect(within(form).getByRole("link", { name: "Open the chat" })).toBeInTheDocument();
   });
 

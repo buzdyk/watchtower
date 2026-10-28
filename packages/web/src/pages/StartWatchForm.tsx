@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { ApiRequestError, ApiTimeoutError, CreateWatch, type InProgressWatch, type StartedWatch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
-import { REFRESH_MS, usePolling } from "../usePolling.ts";
+import { topicsOf } from "../topics.ts";
+import { useLive } from "../useLive.ts";
 
 // The parent holds the prompt, "sending" and the error of the API, so that they can outlive the form.
 type Props = {
@@ -47,9 +48,9 @@ export function StartWatchForm({
   const [key, setKey] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
-  // The open chat, or null. The form polls as the pages do, so the link goes away when the chat is marked
-  // done. A failed first load shows no link: the API still refuses a second chat.
-  const watches = usePolling(() => client.inProgress.list(), REFRESH_MS);
+  // The open chat, or null. The form loads again on a change, as the pages do, so the link goes away when the
+  // chat is marked done. A failed first load shows no link: the API still refuses a second chat.
+  const watches = useLive(() => client.inProgress.list(), topicsOf("inProgress"));
   const openChat = watches.data?.find(isChatWatch) ?? null;
   const latestList = useRef(watches.data);
   latestList.current = watches.data;
@@ -103,7 +104,7 @@ export function StartWatchForm({
         // The change gets the list of a load that ended but did not render yet.
         watches.update((list) => (conflictList.current = list));
         onChatConflictChange(true);
-        // The chat can be newer than the last poll.
+        // The chat can be newer than the last load.
         void client.inProgress.list().then(
           (list) => watches.update(() => list),
           () => {},
