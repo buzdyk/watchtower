@@ -3689,6 +3689,25 @@ describe("chats", () => {
     expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
   });
 
+  it.each(["scoping", "implementation", "handoff", "merge"] as const)(
+    "gives no key line and no note to a new %s run on an issue",
+    async (kind) => {
+      const pr = kind === "handoff" || kind === "merge";
+      const s = setup({
+        queue: [run({ kind, issue: "WT-7" })],
+        env,
+        script: chatDone,
+        ...(pr ? { found: issue({ status: "In Review" }) } : {}),
+      });
+      if (pr) s.fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
+      await s.runner.claim();
+      await s.runner.idle();
+      expect(s.calls).toHaveLength(1);
+      expect(append(s.calls[0]!.options)).not.toContain("This watch is on");
+      expect(linkNotes(s.fake)).toEqual([]);
+    },
+  );
+
   it("gives a chat run with no issue no key line and no note", async () => {
     const s = setup({ queue: [chat()], env, script: chatDone });
     await s.runner.claim();
