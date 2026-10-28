@@ -1087,10 +1087,11 @@ export function createRunner({
     if (inCheckout) inRoot.add(r.id);
     // True when stop() aborted the query.
     let stopped = false;
-    // The last rate_limit_event of the query when it rejected a request, and whether an assistant message of
-    // the agent had the rate_limit error. With an error at the end, the turn stopped at a usage limit. A later
-    // event that does not reject clears the rejected event. A rejected event on overage does not stop the
-    // query, and the rate_limit error of a subagent message does not stop the agent, so neither is a hit.
+    // The last rate_limit_event of the query when it rejected a request, and whether the last assistant message
+    // of the agent had the rate_limit error. With an error at the end, the turn stopped at a usage limit. A later
+    // event that does not reject clears the rejected event, and a later message of the agent with no error
+    // clears the rate_limit error. A rejected event on overage does not stop the query, and the rate_limit
+    // error of a subagent message does not stop the agent, so neither is a hit.
     let rejected: SDKRateLimitInfo | null = null;
     let rateLimited = false;
     try {
@@ -1213,7 +1214,7 @@ export function createRunner({
           const info = message.rate_limit_info;
           rejected = info.status === "rejected" && info.isUsingOverage !== true ? info : null;
         } else if (message.type === "assistant") {
-          if (message.error === "rate_limit" && message.parent_tool_use_id === null) rateLimited = true;
+          if (message.parent_tool_use_id === null) rateLimited = message.error === "rate_limit";
           addSubagents(subagents, message, (text) => masked(text, env));
           const text = masked(assistantText(message), env);
           const subagent = subagentOf(subagents, message);

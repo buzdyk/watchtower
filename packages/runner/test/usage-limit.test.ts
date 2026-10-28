@@ -207,6 +207,10 @@ describe("a usage limit", () => {
     ["a rejected event on overage", () => [rejected({ isUsingOverage: true })]],
     ["a rejected event, then an allowed event", () => [rejected(), rejected({ status: "allowed" })]],
     ["a subagent message with the rate_limit error", () => [{ ...limitError(), parent_tool_use_id: "tool-1" } as SDKMessage]],
+    [
+      "an assistant message with the rate_limit error, then a reply of the agent",
+      () => [limitError(), assistant([{ type: "text", text: "Done with the step." }])],
+    ],
   ])("fails the run as today on a later error after %s", async (_case, messages) => {
     const { fake, runner } = setup(endsWithError(...messages()));
     expect(await runner.startRun(claimed, start)).toBe("failed");
