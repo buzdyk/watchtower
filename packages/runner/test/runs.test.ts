@@ -2177,6 +2177,35 @@ describe("merge runs that the runner queues", () => {
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
   });
 
+  it("queue a merge run after GitHub retargets a stacked PR by itself, with no new commit", async () => {
+    const { fake, runner, github, later } = behind([watchRow()]);
+    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "greg/wt-11" });
+    await runner.queueMerges();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    // GitHub deleted the branch of the merged base PR and set the base of the PR to main. The runner did not retarget.
+    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "main" });
+    github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "main" });
+    await runner.checkMergedPrs();
+    expect(github.retargetPr).not.toHaveBeenCalled();
+    later();
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+  });
+
+  it("keep the entry of another open PR of the branch after the merged check sees the PR of the watch open on prBase", async () => {
+    const other = "https://github.com/buzdyk/watchtower/pull/11";
+    const lines: string[] = [];
+    const { fake, runner, github, later } = behind([watchRow()], { log: (line) => lines.push(line) });
+    github.findOpenPr.mockResolvedValue({ url: other, base: "main" });
+    await runner.queueMerges();
+    await runner.checkMergedPrs();
+    later();
+    await runner.queueMerges();
+    expect(github.findOpenPr).toHaveBeenCalledTimes(1);
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    expect(lines).toEqual([`merge check WT-12: the open PR of ${branch} is ${other}, not the PR of the watch ${prUrl}`]);
+  });
+
   it("queue a merge run when the repo moved and the open PR of the branch is the PR of the watch", async () => {
     const { fake, runner } = behind([watchRow({ prUrl: "https://github.com/old/watchtower/pull/9" })]);
     await runner.queueMerges();
@@ -3012,6 +3041,14 @@ describe("watches that the merge of their PR ends", () => {
       expect(fake.watches.merged).not.toHaveBeenCalled();
       expect(github.retargetPr).not.toHaveBeenCalled();
       expect(lines).toEqual([`merged check WT-12: no retarget of ${prUrl}: the chain of base PRs comes back to greg/wt-11`]);
+    });
+
+    it("end the watch when the PR merged into a branch at the same time as the PR of the branch merged into prBase", async () => {
+      const { fake, runner, github } = open([watchRow()]);
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt: landedAt, base: "greg/wt-11" });
+      bases(github, { "greg/wt-11": mergedPr(8, "main") });
+      await runner.checkMergedPrs();
+      expect(fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl, mergedAt: landedAt });
     });
 
     it("keep the watch open with one line when the PR merged into a branch after the PR of the branch landed", async () => {

@@ -172,6 +172,9 @@ describe("createGitHub", () => {
     await expect(setup({ stdout: '{"state":"MERGED","mergedAt":"","baseRefName":"main"}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow(
       'the merge time ""',
     );
+    await expect(setup({ stdout: '{"state":"MERGED","mergedAt":"yesterday","baseRefName":"main"}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow(
+      'the merge time "yesterday"',
+    );
     const failed = Object.assign(new Error("exit 1"), { stderr: "HTTP 401: Bad credentials\n" });
     await expect(setup(failed).github.prState({ cwd: "/repo", url })).rejects.toThrow("gh pr failed: HTTP 401");
   });
