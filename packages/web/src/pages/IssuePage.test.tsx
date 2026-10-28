@@ -270,7 +270,7 @@ describe("issue page tabs", () => {
     expect(within(open).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
     await openTab("Answers");
     const card = within(panel("Answers")).getByRole("article", { name: "Which port?" });
-    expect(within(card).getAllByRole("link").map((l) => l.getAttribute("href"))).not.toContain("/watches/w1");
+    expect(within(card).queryAllByRole("link").filter((l) => l.getAttribute("href")?.startsWith("/watches/"))).toEqual([]);
   });
 
   it("does not get by its ID a run of a question that is in the runs of the issue", async () => {
