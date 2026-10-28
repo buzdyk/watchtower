@@ -865,7 +865,7 @@ export function createRunner({
     } finally {
       stop();
     }
-    const { outcome, error, asked, prUrl } = ended;
+    const { outcome, error, asked, prUrl, handedBack } = ended;
     if (outcome === "interrupted") {
       // The API sets the run interrupted with a runner-restarted wakeup, or failed after too many in a row.
       // When the call fails, the run stays running, and the heartbeat check of the next runner finds it.
@@ -884,21 +884,22 @@ export function createRunner({
           return false;
         },
       );
-      if (stored && outcome === "done" && r.kind === "implementation" && handoffAfterDev === "auto") {
+      if (stored && outcome === "done" && r.kind === "implementation" && !handedBack && handoffAfterDev === "auto") {
         await queueHandoff(r, prUrl);
       }
     }
     return outcome;
   }
 
-  // Queues a handoff run on the watch of an implementation run that ended done with a PR (WT-181). A run that
-  // handed back has no PR. The watch gets one handoff run for each PR: a handoff run that was active at or after
-  // the time that the watch got its PR, in any status, is for that PR. Its updatedAt gives that time: a handoff
-  // run that started before the PR, for example the run that gave the watch its PR, counts. A link of an issue
-  // also moves the updatedAt of each run of the watch: a handoff run of an earlier PR then counts, and the user
-  // starts the handoff run. A failed queue logs one line, and the dev run stays done. A PR that merged gets no
-  // handoff run: the handoff run finds no open PR and fails. A chat turn can end the dev run done after the merge,
-  // while the watch is open: the checks of Mark done failed, or the user reopened the watch.
+  // Queues a handoff run on the watch of an implementation run that ended done with a PR (WT-181). The caller
+  // queues no handoff run after a hand back in the turn, also when the turn opened a PR before the hand back: the
+  // issue is in Scoping. The watch gets one handoff run for each PR: a handoff run that was active at or after the
+  // time that the watch got its PR, in any status, is for that PR. Its updatedAt gives that time: a handoff run
+  // that started before the PR, for example the run that gave the watch its PR, counts. A link of an issue also
+  // moves the updatedAt of each run of the watch: a handoff run of an earlier PR then counts, and the user starts
+  // the handoff run. A failed queue logs one line, and the dev run stays done. A PR that merged gets no handoff
+  // run: the handoff run finds no open PR and fails. A chat turn can end the dev run done after the merge, while
+  // the watch is open: the checks of Mark done failed, or the user reopened the watch.
   // turnPrUrl: the PR that open_pr gave in the turn. The write of the PR to the run can fail after the watch
   // holds it.
   async function queueHandoff(r: Working, turnPrUrl: string | undefined): Promise<void> {
@@ -929,7 +930,7 @@ export function createRunner({
       stopBeats = () => {},
       onInit,
     }: TurnOptions = {},
-  ): Promise<{ outcome: Outcome; error: string | null; asked: boolean; prUrl?: string }> {
+  ): Promise<{ outcome: Outcome; error: string | null; asked: boolean; prUrl?: string; handedBack?: boolean }> {
     const scoping = r.kind === "scoping";
     // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
     const chatRun = r.kind === "chat";
@@ -1185,9 +1186,10 @@ export function createRunner({
         return { outcome: "waiting", error: null, asked: false };
       }
     }
-    // The PR that open_pr gave in the turn, for the handoff run after a dev run.
+    // The PR that open_pr gave in the turn, and the hand back of the turn, for the handoff run after a dev run.
     const opened = tools.pr();
-    return { outcome: "done", error: null, asked: false, ...(opened && "url" in opened ? { prUrl: opened.url } : {}) };
+    const prUrl = opened && "url" in opened ? { prUrl: opened.url } : {};
+    return { outcome: "done", error: null, asked: false, handedBack: tools.handedBack(), ...prUrl };
   }
 
   // Posts the note in the messages of the watch, once for each run: no message of the run is one of

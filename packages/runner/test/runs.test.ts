@@ -1216,6 +1216,24 @@ describe("handoff runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
+  it("queue no handoff run after an implementation run that opens a PR and then hands back", async () => {
+    const { fake, runner, runUpdates } = setup({
+      queue: [run({ kind: "implementation" })],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        await call("hand_back", { gap: "No store chosen." });
+        yield result();
+      },
+    });
+    // The watch and the run hold the PR that open_pr opened.
+    afterDev(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(queued(fake)).toEqual([]);
+  });
+
   it("queue no handoff run when the PR of the run is not the PR of the watch", async () => {
     const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "implementation" })] });
     // The user gave the watch another PR after the dev run opened its PR.
