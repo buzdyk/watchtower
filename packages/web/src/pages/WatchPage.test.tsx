@@ -930,6 +930,17 @@ describe("watch extractions", () => {
     expect(within(filed!).queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("shows the time of the decision on a decided extraction, not the time of its creation", async () => {
+    const user = userEvent.setup();
+    const createdAt = "2026-10-20T08:00:00.000Z";
+    const decidedAt = "2026-10-22T15:00:00.000Z";
+    extractions(async () => [extraction({ id: "e1", title: "Filed one", status: "filed", issue: "WT-200", createdAt, decidedAt })]);
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    const filed = await within(screen.getByRole("tabpanel", { name: /^Extractions/ })).findByRole("article");
+    expect(within(filed).getByText(formatDate(decidedAt))).toHaveAttribute("dateTime", decidedAt);
+    expect(within(filed).queryByText(formatDate(createdAt))).toBeNull();
+  });
+
   it("shows the body of an extraction as plain text", async () => {
     const user = userEvent.setup();
     extractions(async () => [extraction({ body: "It stops after **one** error." })]);

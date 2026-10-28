@@ -60,7 +60,15 @@ export const StoredExtraction = Extraction.pick({
 }).extend({ decidedBy: Extraction.shape.decidedBy.optional() });
 export type StoredExtraction = z.infer<typeof StoredExtraction>;
 
-// The extractions of all the watches, newest first, as GET /extractions gives them.
+// GET /extractions gives a list from an api before WT-532, and a page with items and next from a later api.
+// With no limit, the page has all the rows.
+const StoredList = z.union([
+  z.array(StoredExtraction),
+  z.object({ items: z.array(StoredExtraction) }).transform((page) => page.items),
+]);
+
+// The extractions of all the watches, oldest first. The order of GET /extractions changes with the version of
+// the api, so the export sorts the rows by createdAt.
 export async function storedExtractions(api: { baseUrl: string; token?: string; fetch?: typeof fetch }) {
   const res = await (api.fetch ?? fetch)(`${api.baseUrl.replace(/\/$/, "")}/extractions`, {
     headers: api.token ? { authorization: `Bearer ${api.token}` } : {},
@@ -70,17 +78,18 @@ export async function storedExtractions(api: { baseUrl: string; token?: string; 
     const parsed = ApiError.safeParse(json);
     throw new ApiRequestError(res.status, parsed.success ? parsed.data : null);
   }
-  return z.array(StoredExtraction).parse(json);
+  return StoredList.parse(json).toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
 }
 
-async function exportStored(client: Client, extractions: StoredExtraction[], base: string): Promise<Case[]> {
+// The cases of the stored extractions, in the order of the extractions.
+export async function exportStored(client: Client, extractions: StoredExtraction[], base: string): Promise<Case[]> {
   const watches = new Map<string, Promise<WatchWithRuns>>();
   const watch = (id: string) => {
     if (!watches.has(id)) watches.set(id, client.watches.get(id));
     return watches.get(id)!;
   };
   const cases: Case[] = [];
-  for (const e of extractions.toReversed()) {
+  for (const e of extractions) {
     const startedKind = e.startedWatchId ? ((await watch(e.startedWatchId)).runs[0]?.kind ?? null) : null;
     const label = labelOf(e, startedKind);
     if (!label) continue;

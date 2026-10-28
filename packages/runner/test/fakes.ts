@@ -307,6 +307,7 @@ export function extraction(over: Partial<Extraction> = {}): Extraction {
     startedWatchId: null,
     hint: null,
     decidedBy: null,
+    decidedAt: null,
     ...over,
   };
 }

@@ -410,6 +410,8 @@ export const extractions = pgTable(
     // The agent tool call that made the row.
     toolCallId: text("tool_call_id"),
     createdAt: timestamptz("created_at").notNull(),
+    // When the extraction got filed, dropped or fixed. Null while it is unfiled or fixing.
+    decidedAt: timestamptz("decided_at"),
   },
   (t) => [index("extractions_watch_idx").on(t.watchId), uniqueIndex("extractions_tool_call_idx").on(t.toolCallId)],
 );

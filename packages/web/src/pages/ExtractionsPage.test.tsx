@@ -3,31 +3,193 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { extraction, extractionHint, run, watch } from "../test/fixtures.ts";
 import { percentText } from "./Extractions.tsx";
+import { formatDate } from "../time.ts";
 import { changes, fakeClient, renderApp } from "../test/render.tsx";
 
 const page = () => screen.getByRole("region", { name: "Extractions" });
 
 describe("extractions page", () => {
-  it("lists the extractions of all the watches: the unfiled ones first, then newest first, each with a link to its watch", async () => {
-    renderApp(
-      fakeClient({
-        allExtractions: async () => [
-          extraction({ id: "e3", title: "Newest dropped", status: "dropped", createdAt: "2026-10-20T12:00:00.000Z" }),
-          extraction({ id: "e2", watchId: "w2", title: "Newer unfiled", createdAt: "2026-10-20T11:00:00.000Z" }),
-          extraction({ id: "e1", title: "Older unfiled", createdAt: "2026-10-20T10:00:00.000Z" }),
-        ],
-        watches: async () => [watch(), watch({ id: "w2", issue: "WT-13" })],
-      }),
-      "/inbox/extractions",
-    );
-    const list = await within(page()).findByRole("list", { name: "Extractions" });
+  it("opens on the Open tab: the unfiled and fixing extractions of all the watches in the order of the api, each with a link to its watch", async () => {
+    // The fixing row is newer than the unfiled rows, so a sort by createdAt breaks the order of the api.
+    const client = fakeClient({
+      allExtractions: async () => [
+        extraction({ id: "e2", watchId: "w2", title: "Newer unfiled", createdAt: "2026-10-20T11:00:00.000Z" }),
+        extraction({ id: "e1", title: "Older unfiled", createdAt: "2026-10-20T10:00:00.000Z" }),
+        extraction({ id: "e4", title: "Fixing", status: "fixing", createdAt: "2026-10-20T13:00:00.000Z" }),
+        extraction({ id: "e3", title: "Dropped", status: "dropped", createdAt: "2026-10-20T12:00:00.000Z" }),
+      ],
+      watches: async () => [watch(), watch({ id: "w2", issue: "WT-13" })],
+    });
+    renderApp(client, "/inbox/extractions");
+    expect(within(page()).getByRole("tab", { name: "Open" })).toHaveAttribute("aria-selected", "true");
+    const panel = within(page()).getByRole("tabpanel", { name: "Open" });
+    const list = await within(panel).findByRole("list", { name: "Extractions" });
     const cards = within(list).getAllByRole("article");
-    expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Newer unfiled", "Older unfiled", "Newest dropped"]);
+    expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Newer unfiled", "Older unfiled", "Fixing"]);
     expect(cards.map((c) => within(c).getByRole("link", { name: "Open the watch" }).getAttribute("href"))).toEqual([
       "/watches/w2",
       "/watches/w1",
       "/watches/w1",
     ]);
+    expect(client.extractions.list).toHaveBeenCalledWith({ status: ["unfiled", "fixing"], limit: 50, cursor: undefined });
+  });
+
+  it("shows the filed, dropped and fixed extractions on the Processed tab, each with its badge, issue, started watch and sha", async () => {
+    const user = userEvent.setup();
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    // The api order is by decidedAt. The createdAt order is the reverse, so a sort by createdAt breaks the order.
+    const decided = (createdAt: string, decidedAt: string) => ({ createdAt, decidedAt });
+    const client = fakeClient({
+      allExtractions: async () => [
+        extraction({ id: "e1", title: "Unfiled" }),
+        extraction({
+          id: "e2",
+          title: "Filed",
+          status: "filed",
+          issue: "WT-40",
+          startedWatchId: "w9",
+          ...decided("2026-10-20T08:00:00.000Z", "2026-10-21T12:00:00.000Z"),
+        }),
+        extraction({ id: "e3", title: "Fixed", status: "fixed", sha, ...decided("2026-10-20T09:00:00.000Z", "2026-10-21T11:00:00.000Z") }),
+        extraction({ id: "e4", title: "Dropped", status: "dropped", ...decided("2026-10-20T10:00:00.000Z", "2026-10-21T10:00:00.000Z") }),
+      ],
+      watches: async () => [watch()],
+    });
+    renderApp(client, "/inbox/extractions");
+    await within(page()).findByRole("heading", { name: "Unfiled" });
+    await user.click(within(page()).getByRole("tab", { name: "Processed" }));
+    expect(within(page()).getByRole("tab", { name: "Processed" })).toHaveAttribute("aria-selected", "true");
+    const panel = within(page()).getByRole("tabpanel", { name: "Processed" });
+    const cards = await within(panel).findAllByRole("article");
+    expect(client.extractions.list).toHaveBeenLastCalledWith({ status: ["filed", "dropped", "fixed"], limit: 50, cursor: undefined });
+    expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Filed", "Fixed", "Dropped"]);
+    ["filed", "fixed", "dropped"].forEach((badge, at) => expect(within(cards[at]!).getByText(badge)).toBeInTheDocument());
+    expect(within(cards[0]!).getByRole("link", { name: "WT-40" })).toHaveAttribute("href", "/issues/WT-40");
+    expect(within(cards[0]!).getByRole("link", { name: "Open the watch of WT-40" })).toHaveAttribute("href", "/watches/w9");
+    expect(within(cards[1]!).getByText("0123456")).toHaveAttribute("title", sha);
+    expect(within(page()).queryByRole("heading", { name: "Unfiled" })).toBeNull();
+  });
+
+  describe("the pages", () => {
+    // Page 1 has e1 and e2, page 2 (cursor c1) e3 and e4, page 3 (cursor c2) e5.
+    const pages: Record<string, { ids: string[]; next: string | null }> = {
+      "": { ids: ["e1", "e2"], next: "c1" },
+      c1: { ids: ["e3", "e4"], next: "c2" },
+      c2: { ids: ["e5"], next: null },
+    };
+    const paged = () =>
+      fakeClient({
+        listExtractions: async ({ cursor } = {}) => {
+          const p = pages[cursor ?? ""]!;
+          return { items: p.ids.map((id) => extraction({ id, title: id })), next: p.next };
+        },
+        watches: async () => [watch()],
+      });
+    const titles = async (...want: string[]) =>
+      waitFor(() => expect(within(page()).getAllByRole("article").map((c) => within(c).getByRole("heading").textContent)).toEqual(want));
+    const button = (name: string) => within(page()).queryByRole("button", { name });
+    const lastCursor = (client: ReturnType<typeof paged>) => client.extractions.list.mock.lastCall?.[0]?.cursor;
+
+    it("shows Older only when the page has a next, and Newer only after page 1; Newer goes back to the cursor before", async () => {
+      const user = userEvent.setup();
+      const client = paged();
+      renderApp(client, "/inbox/extractions");
+      await titles("e1", "e2");
+      expect(button("Newer")).toBeNull();
+      await user.click(button("Older")!);
+      await titles("e3", "e4");
+      expect(lastCursor(client)).toBe("c1");
+      expect(button("Newer")).toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 1, name: "Extractions" })).toHaveFocus();
+      await user.click(button("Older")!);
+      await titles("e5");
+      expect(lastCursor(client)).toBe("c2");
+      expect(button("Older")).toBeNull();
+      await user.click(button("Newer")!);
+      await titles("e3", "e4");
+      expect(lastCursor(client)).toBe("c1");
+      await user.click(button("Newer")!);
+      await titles("e1", "e2");
+      expect(lastCursor(client)).toBeUndefined();
+      expect(button("Newer")).toBeNull();
+    });
+
+    it("loads the shown page again at its cursor on a change of the extractions", async () => {
+      const user = userEvent.setup();
+      const client = paged();
+      renderApp(client, "/inbox/extractions");
+      await titles("e1", "e2");
+      await user.click(button("Older")!);
+      await titles("e3", "e4");
+      client.extractions.list.mockClear();
+      await act(async () => changes.change("extractions"));
+      await waitFor(() => expect(client.extractions.list).toHaveBeenCalledWith({ status: ["unfiled", "fixing"], limit: 50, cursor: "c1" }));
+      expect(client.extractions.list).not.toHaveBeenCalledWith(expect.objectContaining({ limit: 50, cursor: undefined }));
+      await titles("e3", "e4");
+    });
+
+    const title = () => screen.getByRole("heading", { level: 1, name: "Extractions" });
+
+    it("moves the focus to the page title when a load takes out Older", async () => {
+      let next: string | null = "c1";
+      const client = fakeClient({
+        listExtractions: async () => ({ items: [extraction({ id: "e1", title: "e1" })], next }),
+        watches: async () => [watch()],
+      });
+      renderApp(client, "/inbox/extractions");
+      await titles("e1");
+      button("Older")!.focus();
+      next = null;
+      await act(async () => changes.change("extractions"));
+      await waitFor(() => expect(button("Older")).toBeNull());
+      expect(title()).toHaveFocus();
+    });
+
+    it("says that a later page is empty, not that the tab is empty, and keeps Newer", async () => {
+      const user = userEvent.setup();
+      let later = ["e3"];
+      const client = fakeClient({
+        listExtractions: async ({ cursor } = {}) =>
+          cursor === undefined
+            ? { items: [extraction({ id: "e1", title: "e1" })], next: "c1" }
+            : { items: later.map((id) => extraction({ id, title: id })), next: null },
+        watches: async () => [watch()],
+      });
+      renderApp(client, "/inbox/extractions");
+      await titles("e1");
+      await user.click(button("Older")!);
+      await titles("e3");
+      later = [];
+      await act(async () => changes.change("extractions"));
+      expect(await within(page()).findByText("No more extractions on this page.")).toBeInTheDocument();
+      expect(within(page()).queryByText("No open extractions.")).toBeNull();
+      expect(button("Newer")).toBeInTheDocument();
+    });
+
+    it("goes to page 1 on a change of tab, and the arrow keys move between the tabs", async () => {
+      const user = userEvent.setup();
+      const client = paged();
+      renderApp(client, "/inbox/extractions");
+      await titles("e1", "e2");
+      await user.click(button("Older")!);
+      await titles("e3", "e4");
+      const tab = (name: string) => within(page()).getByRole("tab", { name });
+      expect(within(page()).getByRole("tablist", { name: "Extractions" })).toBeInTheDocument();
+      await user.click(tab("Open"));
+      await user.keyboard("{ArrowRight}");
+      expect(tab("Processed")).toHaveFocus();
+      expect(tab("Processed")).toHaveAttribute("aria-selected", "true");
+      expect(client.extractions.list).toHaveBeenLastCalledWith({ status: ["filed", "dropped", "fixed"], limit: 50, cursor: undefined });
+      await titles("e1", "e2");
+      expect(button("Newer")).toBeNull();
+      await user.keyboard("{ArrowRight}");
+      expect(tab("Open")).toHaveFocus();
+      expect(tab("Open")).toHaveAttribute("aria-selected", "true");
+      await user.keyboard("{ArrowLeft}");
+      expect(tab("Processed")).toHaveAttribute("aria-selected", "true");
+      expect(within(page()).getByRole("tabpanel", { name: "Processed" })).toBeVisible();
+      expect(document.getElementById(tab("Open").getAttribute("aria-controls")!)).not.toBeVisible();
+    });
   });
 
   it("shows Fix here only when the latest run of the open watch has a worktree and its PR has not merged", async () => {
@@ -60,21 +222,233 @@ describe("extractions page", () => {
     expect(within(third!).queryByRole("button", { name: "Fix here" })).toBeNull();
   });
 
-  it("drops an extraction, and the nav count goes down at once", async () => {
+  it("drops an extraction: the card stays in its place until the next load, and the nav count goes down at once", async () => {
     const user = userEvent.setup();
-    const e = extraction();
+    let list = [extraction(), extraction({ id: "e2", title: "Second" })];
     const client = fakeClient({
-      allExtractions: async () => [e],
+      allExtractions: async () => list,
       watches: async () => [watch()],
-      dropExtraction: async () => ({ ...e, status: "dropped" }),
+      dropExtraction: async () => ({ ...list[0]!, status: "dropped" }),
     });
     renderApp(client, "/inbox/extractions");
     const side = screen.getByRole("navigation", { name: "Main" });
-    expect(await within(side).findByRole("link", { name: /^Extractions\s*1\s*open$/ })).toBeInTheDocument();
-    await user.click(await within(page()).findByRole("button", { name: "Drop" }));
+    expect(await within(side).findByRole("link", { name: /^Extractions\s*2\s*open$/ })).toBeInTheDocument();
+    // The nav count reads all the unfiled extractions, with no limit.
+    expect(client.extractions.list).toHaveBeenCalledWith({ status: ["unfiled"] });
+    const [first] = await within(page()).findAllByRole("article");
+    await user.click(within(first!).getByRole("button", { name: "Drop" }));
     expect(client.extractions.drop).toHaveBeenCalledWith("e1");
-    expect(await within(page()).findByText("dropped")).toBeInTheDocument();
-    expect(within(side).getByRole("link", { name: "Extractions" })).toBeInTheDocument();
+    expect(await within(first!).findByText("dropped")).toBeInTheDocument();
+    expect(within(page()).getAllByRole("article").map((c) => within(c).getByRole("heading").textContent)).toEqual([
+      "Retry the Linear sync",
+      "Second",
+    ]);
+    expect(within(side).getByRole("link", { name: /^Extractions\s*1\s*open$/ })).toBeInTheDocument();
+    list = [{ ...list[0]!, status: "dropped" }, list[1]!];
+    await act(async () => changes.change("extractions"));
+    await waitFor(() => expect(within(page()).getAllByRole("article")).toHaveLength(1));
+    expect(within(page()).getByRole("heading", { name: "Second" })).toBeInTheDocument();
+  });
+
+  describe("the focus after a load takes out the dropped card", () => {
+    const dropped = (ids: string[]) => {
+      let list = ids.map((id) => extraction({ id, title: id }));
+      const client = fakeClient({
+        allExtractions: async () => list,
+        watches: async () => [watch()],
+        dropExtraction: async (id) => ({ ...list.find((e) => e.id === id)!, status: "dropped" }),
+      });
+      renderApp(client, "/inbox/extractions");
+      return {
+        drop: async (user: ReturnType<typeof userEvent.setup>, id: string) => {
+          const card = (await within(page()).findByRole("heading", { name: id })).closest("article")!;
+          await user.click(within(card as HTMLElement).getByRole("button", { name: "Drop" }));
+          await waitFor(() => expect(within(page()).getByRole("heading", { name: id })).toHaveFocus());
+        },
+        load: async (next: string[]) => {
+          list = list.filter((e) => next.includes(e.id));
+          await act(async () => changes.change("extractions"));
+          await waitFor(() => expect(within(page()).queryAllByRole("article")).toHaveLength(next.length));
+        },
+      };
+    };
+
+    it("moves the focus to the heading of the next card", async () => {
+      const user = userEvent.setup();
+      const p = dropped(["e1", "e2", "e3"]);
+      await p.drop(user, "e2");
+      await p.load(["e1", "e3"]);
+      expect(within(page()).getByRole("heading", { name: "e3" })).toHaveFocus();
+    });
+
+    it("moves the focus to the heading of the card before it when the dropped card was the last", async () => {
+      const user = userEvent.setup();
+      const p = dropped(["e1", "e2"]);
+      await p.drop(user, "e2");
+      await p.load(["e1"]);
+      expect(within(page()).getByRole("heading", { name: "e1" })).toHaveFocus();
+    });
+
+    it("moves the focus to the page title when the dropped card was the only card", async () => {
+      const user = userEvent.setup();
+      const p = dropped(["e1"]);
+      await p.drop(user, "e1");
+      await p.load([]);
+      expect(screen.getByRole("heading", { level: 1, name: "Extractions" })).toHaveFocus();
+    });
+  });
+
+  it("keeps a card with an open form on the page when a load pushes it to the next page, until the form closes", async () => {
+    const user = userEvent.setup();
+    let ids = ["e1", "e2"];
+    const client = fakeClient({
+      // The shared unfiled list has no limit, and e2 stays in it: e2 stays unfiled.
+      listExtractions: async ({ limit } = {}) => ({
+        items: (limit === undefined ? ["e0", "e1", "e2"] : ids).map((id) => extraction({ id, title: id })),
+        next: limit === undefined ? null : "c1",
+      }),
+      watches: async () => [watch()],
+    });
+    renderApp(client, "/inbox/extractions");
+    const card = (await within(page()).findByRole("heading", { name: "e2" })).closest("article") as HTMLElement;
+    await user.click(within(card).getByRole("button", { name: "File" }));
+    const input = within(card).getByLabelText("Title");
+    await user.clear(input);
+    await user.type(input, "My draft");
+    // A new row comes on page 1, and the page of 2 rows has no place for e2.
+    ids = ["e0", "e1"];
+    await act(async () => changes.change("extractions"));
+    await within(page()).findByRole("heading", { name: "e0" });
+    const titles = () => within(page()).getAllByRole("article").map((c) => within(c).getByRole("heading").textContent);
+    expect(titles()).toEqual(["e0", "e1", "e2"]);
+    expect(within(page()).getByLabelText("Title")).toHaveValue("My draft");
+    // The Cancel removes the held card at once, with no load, and the focus goes to the card before it.
+    const loads = client.extractions.list.mock.calls.length;
+    await user.click(within(page()).getByRole("button", { name: "Cancel" }));
+    expect(titles()).toEqual(["e0", "e1"]);
+    expect(client.extractions.list).toHaveBeenCalledTimes(loads);
+    expect(within(page()).getByRole("heading", { name: "e1" })).toHaveFocus();
+  });
+
+  it("closes the form of a held card when another tab files it, and keeps the card until the next load", async () => {
+    const user = userEvent.setup();
+    let ids = ["e1", "e2"];
+    let filed = false;
+    const row = (id: string) =>
+      id === "e2" && filed
+        ? extraction({ id, title: id, status: "filed", issue: "WT-40", decidedBy: "user", decidedAt: "2026-10-21T10:00:00.000Z" })
+        : extraction({ id, title: id });
+    const client = fakeClient({
+      // The shared unfiled list has no limit. The Open tab has pages of 2 rows.
+      listExtractions: async ({ status, limit } = {}) => {
+        const rows = (limit === undefined ? ["e0", "e1", "e2"] : ids).map(row);
+        return { items: rows.filter((e) => !status || status.includes(e.status)), next: limit === undefined ? null : "c1" };
+      },
+      getExtraction: async (id) => row(id),
+      watches: async () => [watch()],
+    });
+    renderApp(client, "/inbox/extractions");
+    const card = (await within(page()).findByRole("heading", { name: "e2" })).closest("article") as HTMLElement;
+    await user.click(within(card).getByRole("button", { name: "File" }));
+    // A new row comes on page 1: the page holds e2.
+    ids = ["e0", "e1"];
+    await act(async () => changes.change("extractions"));
+    await within(page()).findByRole("heading", { name: "e0" });
+    const titles = () => within(page()).getAllByRole("article").map((c) => within(c).getByRole("heading").textContent);
+    expect(titles()).toEqual(["e0", "e1", "e2"]);
+    expect(within(page()).getByLabelText("Title")).toBeInTheDocument();
+    // Another tab files e2. It leaves the shared unfiled list.
+    filed = true;
+    await act(async () => changes.change("extractions"));
+    await waitFor(() => expect(within(page()).queryByLabelText("Title")).toBeNull());
+    expect(client.extractions.get).toHaveBeenCalledWith("e2");
+    expect(titles()).toEqual(["e0", "e1", "e2"]);
+    const held = within(page()).getByRole("heading", { name: "e2" });
+    expect(held).toHaveFocus();
+    expect(within(held.closest("article") as HTMLElement).getByRole("status")).toHaveTextContent("The extraction is filed in another tab.");
+    // The next load takes the card out.
+    await act(async () => changes.change("extractions"));
+    await waitFor(() => expect(titles()).toEqual(["e0", "e1"]));
+  });
+
+  it("shows the time of the decision on a decided card, and the time of the creation on an open card", async () => {
+    const user = userEvent.setup();
+    const createdAt = "2026-10-20T08:00:00.000Z";
+    const decidedAt = "2026-10-22T15:00:00.000Z";
+    renderApp(
+      fakeClient({
+        allExtractions: async () => [
+          extraction({ id: "e1", title: "Open", createdAt }),
+          extraction({ id: "e2", title: "Filed", status: "filed", issue: "WT-40", createdAt, decidedAt }),
+        ],
+        watches: async () => [watch()],
+      }),
+      "/inbox/extractions",
+    );
+    const open = (await within(page()).findByRole("heading", { name: "Open" })).closest("article") as HTMLElement;
+    expect(within(open).getByText(formatDate(createdAt))).toHaveAttribute("dateTime", createdAt);
+    await user.click(within(page()).getByRole("tab", { name: "Processed" }));
+    const filed = (await within(page()).findByRole("heading", { name: "Filed" })).closest("article") as HTMLElement;
+    expect(within(filed).getByText(formatDate(decidedAt))).toHaveAttribute("dateTime", decidedAt);
+    expect(within(filed).queryByText(formatDate(createdAt))).toBeNull();
+  });
+
+  it("does not move the focus to the page title when the user left the dropped card before the load took it out", async () => {
+    const user = userEvent.setup();
+    let list = [extraction(), extraction({ id: "e2", title: "Second" })];
+    const client = fakeClient({
+      allExtractions: async () => list,
+      watches: async () => [watch()],
+      dropExtraction: async () => ({ ...list[0]!, status: "dropped" }),
+    });
+    renderApp(client, "/inbox/extractions");
+    const [first] = await within(page()).findAllByRole("article");
+    await user.click(within(first!).getByRole("button", { name: "Drop" }));
+    const heading = within(first!).getByRole("heading");
+    await waitFor(() => expect(heading).toHaveFocus());
+    // A click on empty space: the focus goes to the body, with no new target.
+    await act(async () => heading.blur());
+    list = [list[1]!];
+    await act(async () => changes.change("extractions"));
+    await waitFor(() => expect(within(page()).getAllByRole("article")).toHaveLength(1));
+    expect(screen.getByRole("heading", { level: 1, name: "Extractions" })).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+  });
+
+  describe("an action on a card", () => {
+    const cardTitles = () => within(page()).getAllByRole("article").map((c) => within(c).getByRole("heading").textContent);
+    const worktree = { watches: async () => [watch()], runs: async () => [run({ watchId: "w1", worktree: "/repos/wt-12" })] };
+
+    it("Fix here: the card stays in its place until the next load, then the order of the api shows", async () => {
+      const user = userEvent.setup();
+      let list = [extraction(), extraction({ id: "e2", title: "Second", createdAt: "2026-10-20T10:01:00.000Z" })];
+      const fixing = { ...list[0]!, status: "fixing" as const };
+      renderApp(fakeClient({ allExtractions: async () => list, fixHere: async () => fixing, ...worktree }), "/inbox/extractions");
+      const [first] = await within(page()).findAllByRole("article");
+      await user.click(await within(first!).findByRole("button", { name: "Fix here" }));
+      expect(await within(first!).findByText("fixing")).toBeInTheDocument();
+      expect(cardTitles()).toEqual(["Retry the Linear sync", "Second"]);
+      // The api gives the unfiled rows before the fixing ones.
+      list = [list[1]!, fixing];
+      await act(async () => changes.change("extractions"));
+      await waitFor(() => expect(cardTitles()).toEqual(["Second", "Retry the Linear sync"]));
+    });
+
+    it("File: the card stays in its place until the next load, then the order of the api shows", async () => {
+      const user = userEvent.setup();
+      let list = [extraction(), extraction({ id: "e2", title: "Second", createdAt: "2026-10-20T10:01:00.000Z" })];
+      const filing = { ...list[0]!, filing: true };
+      renderApp(fakeClient({ allExtractions: async () => list, fileExtraction: async () => filing, ...worktree }), "/inbox/extractions");
+      const [first] = await within(page()).findAllByRole("article");
+      await user.click(within(first!).getByRole("button", { name: "File" }));
+      await user.click(within(first!).getByRole("button", { name: "File to Linear" }));
+      expect(await within(first!).findByText("filing")).toBeInTheDocument();
+      expect(cardTitles()).toEqual(["Retry the Linear sync", "Second"]);
+      // The runner linked the issue: the row is filed and leaves the Open tab. A new row comes first.
+      list = [extraction({ id: "e3", title: "Third", createdAt: "2026-10-20T11:00:00.000Z" }), list[1]!];
+      await act(async () => changes.change("extractions"));
+      await waitFor(() => expect(cardTitles()).toEqual(["Third", "Second"]));
+    });
   });
 
   it("loads the page and the nav count again on a change of the extractions", async () => {
@@ -98,6 +472,7 @@ describe("extractions page", () => {
       fileExtraction: async () => ({ ...e, status: "unfiled", filing: true, decidedBy: "user" }),
     });
     renderApp(client, "/inbox/extractions");
+    await user.click(await within(page()).findByRole("tab", { name: "Processed" }));
     const [open, done] = await within(page()).findAllByRole("article");
     await user.click(await within(open!).findByRole("button", { name: "File" }));
     expect(within(done!).queryByRole("button", { name: "File" })).toBeNull();
@@ -107,6 +482,7 @@ describe("extractions page", () => {
   });
 
   it("shows Jev and the probability of the action on an extraction that Jev decided, and nothing for the user", async () => {
+    const user = userEvent.setup();
     renderApp(
       fakeClient({
         allExtractions: async () => [
@@ -117,12 +493,14 @@ describe("extractions page", () => {
       }),
       "/inbox/extractions",
     );
+    await user.click(await within(page()).findByRole("tab", { name: "Processed" }));
     const [jev, mine] = await within(page()).findAllByRole("article");
     expect(within(jev!).getByText(/^Decided by/).parentElement?.textContent).toBe("Decided by Jev, Jev hint 94%");
     expect(within(mine!).queryByText(/^Decided by/)).toBeNull();
   });
 
   it("shows Watch Tower on an extraction that the merge filed", async () => {
+    const user = userEvent.setup();
     renderApp(
       fakeClient({
         allExtractions: async () => [
@@ -132,13 +510,17 @@ describe("extractions page", () => {
       }),
       "/inbox/extractions",
     );
+    await user.click(await within(page()).findByRole("tab", { name: "Processed" }));
     const [card] = await within(page()).findAllByRole("article");
     expect(within(card!).getByText(/^Decided by/).parentElement?.textContent).toBe("Decided by Watch Tower");
   });
 
-  it("shows the empty state", async () => {
+  it("shows the empty state of each tab", async () => {
+    const user = userEvent.setup();
     renderApp(fakeClient(), "/inbox/extractions");
-    expect(await within(page()).findByText("No extractions yet.")).toBeInTheDocument();
+    expect(await within(page()).findByText("No open extractions.")).toBeInTheDocument();
+    await user.click(within(page()).getByRole("tab", { name: "Processed" }));
+    expect(await within(page()).findByText("No processed extractions.")).toBeInTheDocument();
   });
 
   describe("the Jev hint", () => {
