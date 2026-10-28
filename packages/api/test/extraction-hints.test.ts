@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EXTRACTION_QUESTION } from "@watchtower/contract";
-import { watches } from "../src/db/schema.ts";
+import { extractionHints, watches } from "../src/db/schema.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
 
 const T0 = "2026-10-28T10:00:00.000Z";
@@ -138,7 +138,7 @@ describe("extraction hints", () => {
     expect((await client.extractions.get(e.id)).hint).toMatchObject({ answer: "drop" });
   });
 
-  // The API does not mark a watch done while it has an unfiled extraction. The guard keeps a store that has one.
+  // The API does not mark a watch done while it has an unfiled extraction. The check covers a store that has one.
   it("lists no extraction on a watch that is done", async () => {
     const { client, db, run } = await recorded();
     await db.update(watches).set({ doneAt: new Date(clock).toISOString() }).where(eq(watches.id, run.watchId));
@@ -153,6 +153,33 @@ describe("extraction hints", () => {
     expect(next.question).toBe("extraction@v2");
     // The extraction sends the hint for EXTRACTION_QUESTION.
     expect((await client.extractions.get(e.id)).hint?.question).toBe(EXTRACTION_QUESTION);
+  });
+
+  // Two requests at the same time both see no hint before the insert. PGlite runs one transaction at a time,
+  // so the test makes a read of the hints see no row, as the second request of a race does.
+  it("returns 409, not 500, when the hint for the question comes in after the check", async () => {
+    const { client, db, call, e } = await recorded();
+    const input = { question: EXTRACTION_QUESTION, model: MODEL, probabilities };
+    await client.extractions.addHint(e.id, input);
+    const transaction = db.transaction.bind(db);
+    vi.spyOn(db, "transaction").mockImplementation(((fn: (tx: unknown) => unknown) =>
+      transaction((tx) =>
+        fn(
+          new Proxy(tx, {
+            get(target, key, receiver) {
+              if (key !== "select") return Reflect.get(target, key, receiver);
+              return (selection?: Record<string, unknown>) =>
+                selection?.id === extractionHints.id
+                  ? { from: () => ({ where: () => ({ limit: () => Promise.resolve([]) }) }) }
+                  : target.select(selection as never);
+            },
+          }),
+        ) as never,
+      )) as never);
+    expect(await call("POST", `/extractions/${e.id}/hints`, input)).toEqual({
+      status: 409,
+      body: { error: "the extraction has a hint for this question" },
+    });
   });
 
   it("returns 409 on an extraction that is not unfiled or is filing, and on a second hint for the question", async () => {

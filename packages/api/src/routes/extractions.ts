@@ -203,16 +203,14 @@ export function extractionRoutes(db: Db) {
       const row = await db.transaction(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         requireUnfiled(extraction);
-        const found = await first(
-          tx
-            .select({ id: extractionHints.id })
-            .from(extractionHints)
-            .where(and(eq(extractionHints.extractionId, extraction.id), eq(extractionHints.question, input.question)))
-            .limit(1),
-        );
-        if (found) throw conflict("the extraction has a hint for this question");
         const hint = { extractionId: extraction.id, ...input, answer: extractionHintAnswer(input.probabilities), createdAt: now() };
-        await tx.insert(extractionHints).values({ id: randomUUID(), ...hint });
+        // The unique index stops a second hint for the question, also from a request at the same time.
+        const inserted = await tx
+          .insert(extractionHints)
+          .values({ id: randomUUID(), ...hint })
+          .onConflictDoNothing({ target: [extractionHints.extractionId, extractionHints.question] })
+          .returning({ id: extractionHints.id });
+        if (inserted.length === 0) throw conflict("the extraction has a hint for this question");
         return hint;
       });
       return c.json(row satisfies ExtractionHint, 201);
