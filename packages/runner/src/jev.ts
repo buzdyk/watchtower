@@ -5,7 +5,7 @@ import routing from "./jev-routing.json" with { type: "json" };
 import { masked } from "./session-env.ts";
 
 // Jev (TypeSafe) is a judgment model: it gets a state and typed questions, and it gives
-// probabilities. The routing schema is a copy of schemas/v3/routing.json of the WT-22 spike.
+// probabilities. The routing schema is a copy of schemas/v3/routing.json of the routing spike (WT-22).
 
 export const JEV_URL = "https://api.typesafe.ai/v1/systemone";
 export const JEV_MODEL = "jev-latest";
@@ -129,7 +129,7 @@ export function jevState(parts: string[], env: NodeJS.ProcessEnv): { state: stri
 export type JevOptions = { env: NodeJS.ProcessEnv; log?: (message: string) => void; fetch?: typeof fetch; timeoutMs?: number };
 
 export function createJev(token: string, { env, log = console.error, fetch: doFetch = fetch, timeoutMs = 10_000 }: JevOptions): JevPort {
-  // One request path for each Jev call. kind: "routing", "extraction" (WT-440), "eval" (WT-400).
+  // One request path for each Jev call. kind: "routing", "extraction", "eval".
   // A new call names its text in ADR 0015.
   // earlier: the redactions that the caller made before, for the log.
   const request = async (kind: string, parts: string[], questions: unknown, signal?: AbortSignal, earlier = 0): Promise<unknown> => {

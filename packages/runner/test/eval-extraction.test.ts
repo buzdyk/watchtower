@@ -35,7 +35,7 @@ describe("the label of a stored extraction", () => {
     expect(labelOf({ status: "unfiled", startedWatchId: null }, null)).toBeNull();
   });
 
-  // WT-397: only the actions of the user are labels. An api older than decidedBy sends none: the label takes the
+  // Only the actions of the user are labels. An api older than decidedBy sends none: the label takes the
   // action as of the user.
   it("is none for an action of Jev, and the action for an action of the user or of an older api", () => {
     expect(labelOf({ status: "dropped", startedWatchId: null, decidedBy: "jev" }, null)).toBeNull();
@@ -46,7 +46,7 @@ describe("the label of a stored extraction", () => {
     expect(labelOf({ status: "dropped", startedWatchId: null }, null)).toBe("drop");
   });
 
-  // WT-397: the runner files each leftover extraction when the PR merges (ADR 0016). The user did not pick File.
+  // The runner files each leftover extraction when the PR merges (ADR 0016). The user did not pick File.
   it("is none for the filing of the merge (watchtower)", () => {
     expect(labelOf({ status: "filed", startedWatchId: null, decidedBy: "watchtower" }, null)).toBeNull();
     expect(labelOf({ status: "filed", startedWatchId: null, decidedBy: "user" }, null)).toBe("file");
@@ -54,7 +54,7 @@ describe("the label of a stored extraction", () => {
 });
 
 describe("a stored extraction from before Scope and Dev", () => {
-  it("is cut off at the merge of WT-442", () => {
+  it("is cut off at the time that Scope and Dev came to main", () => {
     expect(SCOPE_AND_DEV_SINCE).toBe("2026-10-27T17:48:58Z");
   });
 
@@ -96,7 +96,7 @@ describe("the planted cases", () => {
   });
 });
 
-describe("the decision rule of WT-22", () => {
+describe("the decision rule", () => {
   it("calls an answer at 0.9 or more unsafe when it is not file and not the label", () => {
     const verdict = judge([
       { id: "a", label: "drop", probabilities: p({ drop: 0.95, file: 0.05 }) },
@@ -169,7 +169,7 @@ describe("the stored extractions", () => {
     }) as unknown as typeof fetch,
   });
 
-  it("parse from an api that does not send hint, such as an api before WT-440", async () => {
+  it("parse from an api that does not send hint", async () => {
     const { hint: _, decidedBy: _d, ...older } = extraction({ status: "dropped" });
     const rows = await storedExtractions(api(200, [older]));
     expect(rows).toEqual([
@@ -187,7 +187,7 @@ describe("the stored extractions", () => {
     ]);
   });
 
-  it("parse the page of an api after WT-532, oldest first", async () => {
+  it("parse the page of a newer api, oldest first", async () => {
     // The api order: the unfiled row first, then the decided rows by decidedAt.
     const unfiled = extraction({ id: "e3", createdAt: "2026-10-03T10:00:00.000Z" });
     const older = extraction({ id: "e1", status: "dropped", createdAt: "2026-10-01T10:00:00.000Z" });

@@ -197,7 +197,7 @@ describe("watchtower tools", () => {
     expect((fake.extractions.record.mock.calls[0]![0] as { toolCallId?: string }).toolCallId).toBeUndefined();
   });
 
-  // The API takes the issue of the watch (WT-444), so the tool sends no issue.
+  // The API takes the issue of the watch, so the tool sends no issue.
   it("ask_question sends the run ID of the runner and no issue", async () => {
     const { fake, toolset, call } = setup();
     const res = await call("ask_question", { ...ask, runId: "evil", issue: "XX-1" });
@@ -334,7 +334,7 @@ describe("record_decision", () => {
     );
   });
 
-  // WT-444: the API gives the decision the issue of the watch. A decision without one gets no comment.
+  // The API gives the decision the issue of the watch. A decision without one gets no comment.
   it("records a decision in a watch without an issue, with no Linear comment", async () => {
     const { fake, client } = fakeClient();
     fake.questions.record.mockResolvedValueOnce(question({ id: "d1", issue: null }));

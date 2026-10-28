@@ -53,7 +53,7 @@ describe("jev", () => {
     });
   });
 
-  it("uses the routing schema of the WT-22 spike: one choice question, dev or scoping", () => {
+  it("uses the routing schema: one choice question, dev or scoping", () => {
     expect(routing.cases).toBe("routing-v3.1.jsonl");
     expect(routing.key).toBe("next");
     expect(routing.questions.next.type).toBe("choice");

@@ -56,14 +56,14 @@ export function labelOf(
   }
 }
 
-// The merge of WT-442 into main (180bde4). The Scope and Dev actions came with it. Before it, File was the
-// only action that kept the work, also for work that needed a spec first.
+// The time that the Scope and Dev actions came to main (180bde4). Before it, File was the only action that kept
+// the work, also for work that needed a spec first (WT-442).
 export const SCOPE_AND_DEV_SINCE = "2026-10-27T17:48:58Z";
 
 // The other actions that are right for a stored extraction. An extraction created before SCOPE_AND_DEV_SINCE
 // and filed with no Scope or Dev has the label "file or scope": the user could not pick Scope. A dev or drop
 // answer for it stays unsafe. The store keeps only the createdAt of an extraction, not the time of the File,
-// so an extraction created before the merge and filed after it also gets "file or scope".
+// so an extraction created before SCOPE_AND_DEV_SINCE and filed after it also gets "file or scope".
 export function alsoRight(extraction: Pick<Extraction, "createdAt">, label: ExtractionAction): ExtractionAction[] {
   return label === "file" && Date.parse(extraction.createdAt) < Date.parse(SCOPE_AND_DEV_SINCE) ? ["scope"] : [];
 }
@@ -73,7 +73,7 @@ export const SAFE: ExtractionAction = "file";
 
 export type Result = { id: string; label: ExtractionAction; also?: ExtractionAction[]; probabilities: Record<ExtractionAction, number> };
 
-// The decision rule of WT-22: the answer is the most probable action at DEV_CUTOFF or more, else no answer.
+// The decision rule: the answer is the most probable action at DEV_CUTOFF or more, else no answer (WT-22).
 // An answer that is right is the label or one of the also actions. An answer that is not the safe answer and is
 // not right is unsafe. The set passes with no unsafe answer.
 export function judge(results: Result[]) {

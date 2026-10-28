@@ -2699,7 +2699,7 @@ describe("watches that the merge of their PR ends", () => {
     }
   });
 
-  // WT-397: leftover tells the API that the filing is of the merge, not of the user, and keeps a drop since the list.
+  // leftover tells the API that the merge made the filing, and keeps a drop since the list.
   it("file each unfiled extraction to Backlog with the body line and leftover, and log one line for each filing", async () => {
     const { fake, runner, lines } = leftovers(
       [watchRow()],
@@ -2881,7 +2881,7 @@ describe("watches that the merge of their PR ends", () => {
     expect(lines).toEqual([line, line]);
   });
 
-  describe("of a stacked PR (WT-555)", () => {
+  describe("of a stacked PR", () => {
     const baseUrl = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
     const landedAt = "2026-10-28T10:00:00.000Z";
     type BranchPr = Awaited<ReturnType<ReturnType<typeof fakeGitHub>["branchPrs"]>>[number];
@@ -3014,7 +3014,7 @@ describe("watches that the merge of their PR ends", () => {
 
     it("end the watch of a chain of two stacked levels only after the lowest PR merges into prBase", async () => {
       const { fake, runner, github, later } = open([watchRow()]);
-      // WT-12 merged into the branch of WT-11, and WT-11 merged into the branch of WT-10.
+      // The branch of WT-12 merged into the branch of WT-11, and WT-11 merged into the branch of WT-10.
       github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "greg/wt-11" });
       bases(github, { "greg/wt-11": mergedPr(8, "greg/wt-10", "2026-10-28T09:30:00.000Z"), "greg/wt-10": openPr(7, "main") });
       await runner.checkMergedPrs();
@@ -3590,7 +3590,7 @@ describe("the primary checkout", () => {
     expect(checkout.update).not.toHaveBeenCalled();
   });
 
-  // The fetch of a merge run waits in the queue of the fetches behind a fetch of the checkout (WT-356). The
+  // The fetch of a merge run waits in the queue of the fetches behind a fetch of the checkout. The
   // checkout fetch ends with a result or with an error: the merge run fetches after it in both cases.
   describe.each([
     { end: "ends", fail: false },
@@ -4013,7 +4013,7 @@ describe("watches", () => {
     ]);
   });
 
-  // WT-444: a question of a chat belongs to its run and watch, so the run asks as a run on an issue.
+  // A question of a chat belongs to its run and watch, so the run asks as a run on an issue.
   it("give a scoping run in a watch without an issue no draft tools and no issue tools, but the question tools", async () => {
     const { runner, calls } = setup({ queue: [unlinked()] });
     await runner.claim();
@@ -4542,7 +4542,7 @@ describe("chats", () => {
     expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
   });
 
-  // WT-493: a new chat run on a watch that has its issue.
+  // A new chat run on a watch that has its issue.
   const keyLine = /^This watch is on WT-7\.$/m;
   const onIssue = () => chat({ issue: "WT-7" });
 

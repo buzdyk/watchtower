@@ -48,7 +48,7 @@ describe("record_extraction in the prompts", () => {
   });
 });
 
-// WT-444: a run in a watch without an issue has ask_question and record_decision too.
+// A run in a watch without an issue has ask_question and record_decision too.
 describe("decisions in the prompts", () => {
   const decide = (append: string) => append.split("\n").filter((line) => /ask_question|record_decision/.test(line));
 
@@ -144,7 +144,7 @@ describe("handoff prompts", () => {
   });
 });
 
-// WT-248: a full disk stops the step. The agent asks with the output of df and does not reuse files.
+// A full disk stops the step. The agent asks with the output of df and does not reuse files.
 describe("ENOSPC in the prompts", () => {
   const line =
     /^On ENOSPC \("no space left on device"\), stop the step\. Do not copy files from other runs, worktrees or \/tmp\. Run `df -h \/var\/lib\/docker \/` and call ask_question with its output\. After the answer, do the step again from the start\.$/m;
@@ -320,8 +320,7 @@ describe("answer prompts", () => {
     );
   });
 
-  // WT-449: one block for each answer, in the given order. The runner gives the order of the questions: two
-  // questions can have the same time.
+  // The runner gives the order of the questions: two questions can have the same time.
   it("gives one block for each answer, in the given order", () => {
     const later = question({
       id: "q2",

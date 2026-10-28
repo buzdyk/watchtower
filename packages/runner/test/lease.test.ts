@@ -121,7 +121,6 @@ describe("the runner lease", () => {
     expect(b.logs.at(-1)).toBe("lease: this runner (pid 202) holds the runner lease.");
   });
 
-  // WT-457: only the runner that holds the lease asks GitHub for the state of a PR and ends the watch of a merge.
   it("does not check the PRs of the open watches for a merge while another runner holds the lease", async () => {
     const { fake, client, lease } = fakeClient();
     const prUrl = "https://github.com/buzdyk/watchtower/pull/9";

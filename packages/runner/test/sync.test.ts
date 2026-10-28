@@ -145,7 +145,7 @@ describe("sync", () => {
     expect(linear.listIssues).toHaveBeenCalledWith(
       expect.objectContaining({ updatedSince: "2026-10-04T00:00:00.000Z", after: null }),
     );
-    // NS-4 is at the cursor and is stored already.
+    // The issue NS-4 is at the cursor and is stored already.
     expect(store.upsert).toHaveBeenCalledWith([newer]);
   });
 

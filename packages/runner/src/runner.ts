@@ -97,7 +97,7 @@ export type RunnerDeps = {
   // The time after the first failed try to file an extraction. When it has passed, the next failed
   // try reports the error to the API and stops. A lasting Linear error stops after the first try.
   fileGiveUpMs?: number;
-  // Fast-forwards the primary checkout to its base (WT-113). Without it, nothing updates the checkout.
+  // Fast-forwards the primary checkout to its base. Without it, nothing updates the checkout.
   checkout?: CheckoutPort;
   // The least time between two updates of the primary checkout. A run that starts there updates it first.
   checkoutMs?: number;
@@ -124,7 +124,7 @@ export type RunnerDeps = {
   // The time in milliseconds, as Date.now gives it.
   now?: () => number;
   log?: (message: string) => void;
-  // The ID and the pid of this runner process for the runner lease (WT-436). The ID is new for each process.
+  // The ID and the pid of this runner process for the runner lease. The ID is new for each process.
   lease?: { runner: string; pid: number };
 };
 
@@ -454,7 +454,7 @@ export function createRunner({
         // A chat works in the primary checkout, on main, with or without an issue (ADR 0011).
         await updateCheckout(true);
         // A chat on a watch that has its issue: the system prompt gives the key, and the note marks the
-        // WT-244 line as given for the run. The note posts at the init, as in resume(), so a first turn that
+        // line of issueLinkNote as given for the run. The note posts at the init, as in resume(), so a first turn that
         // fails before the init gives the line on the next turn. The message stays first in the prompt.
         const onInit = r.issue ? noteAtInit(r.id, issueLinkNote(r.issue)) : undefined;
         await startRun(
@@ -894,7 +894,7 @@ export function createRunner({
     } catch (err) {
       if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
       // A done watch never lets the run run again. The runner gives a chat message back, and drops an
-      // answer. The api refuses done while an answer waits for its run (WT-216), so only an answer that is
+      // answer. The api refuses done while an answer waits for its run, so only an answer that is
       // older than that check gets here. A chat message also goes back when a later run of the watch exists:
       // that run reads it.
       const watch = await client.watches.get(r.watchId);
@@ -1098,7 +1098,7 @@ export function createRunner({
     return outcome;
   }
 
-  // Queues one handoff run for each PR of the watch (WT-181). A handoff run active at or after prOpenedAt (its
+  // Queues one handoff run for each PR of the watch. A handoff run active at or after prOpenedAt (its
   // updatedAt) is for that PR, in any status. An update of an earlier handoff run, or a link of an issue, moves
   // updatedAt: the user then starts the handoff run. A merged PR gets none. A failed queue logs one line, and the
   // dev run stays done. turnPrUrl: the PR that open_pr gave in the turn, also when the write to the run failed.
@@ -1750,7 +1750,7 @@ export function createRunner({
     reportCheckout(base, result);
   }
 
-  // The web app shows the last report, so the user sees a checkout that stays old (WT-230). The reports go
+  // The web app shows the last report, so the user sees a checkout that stays old. The reports go
   // one after the other, so the API keeps the newest. The reason is the error text of git or docker, so
   // it leaves the runner without the secret values, as a run error does.
   function reportCheckout(base: string, result: CheckoutUpdate): void {
@@ -1840,7 +1840,7 @@ export function createRunner({
   }
 
   // Checks for open PRs that are behind origin/<prBase> in the background, at most once each mergeMs, and
-  // queues a merge run as mergeMain says (WT-228). At most one check at a time.
+  // queues a merge run as mergeMain says. At most one check at a time.
   function queueMerges(): Promise<void> {
     if (mergeMain === "never" || maxMergeRuns < 1 || mergeStopped || queueing || now() - lastMergeCheckAt < mergeMs) return Promise.resolve();
     lastMergeCheckAt = now();
@@ -1933,7 +1933,7 @@ export function createRunner({
   }
 
   // Checks the PRs of the open watches for a merge in the background, at most once each mergeMs, and ends the
-  // watch of a merged PR (WT-457). mergeMain does not turn it off. At most one check at a time.
+  // watch of a merged PR. mergeMain does not turn it off. At most one check at a time.
   function checkMergedPrs(): Promise<void> {
     if (mergeStopped || endingMerged || now() - lastMergedCheckAt < mergeMs) return Promise.resolve();
     lastMergedCheckAt = now();
@@ -1967,9 +1967,9 @@ export function createRunner({
 
   // The line to log when the watch stays open after the merge of its PR, else null. A watch whose merge the
   // API stored (prMergedAt) gets no new question to GitHub: only the checks of Mark done can still fail.
-  // A stacked PR has the branch of another PR as its base (WT-120). Its merge ends the watch only when its
+  // A stacked PR has the branch of another PR as its base. Its merge ends the watch only when its
   // code is on prBase: each base PR of the chain merged at or after the PR above it merged into its branch, and the
-  // lowest base PR merged into prBase (WT-555). An open stacked PR whose base PR landed gets the base prBase.
+  // lowest base PR merged into prBase. An open stacked PR whose base PR landed gets the base prBase.
   async function endMergedWatch(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
     let mergedAt = w.prMergedAt;
     if (!mergedAt) {
@@ -2005,8 +2005,8 @@ export function createRunner({
     return null;
   }
 
-  // Sets the base of an open stacked PR to prBase, after its base PR landed. The merge queue of WT-228 then
-  // applies. The line of a failure, else null: the next check tries again.
+  // Sets the base of an open stacked PR to prBase, after its base PR landed. The merge queue of queueMerges
+  // then applies. The line of a failure, else null: the next check tries again.
   async function retarget(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
     try {
       await github.retargetPr({ cwd: worktrees.root, url: prUrl, base: prBase });

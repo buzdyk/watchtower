@@ -640,7 +640,7 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack.mock.invocationCallOrder[0]).toBeLessThan(linear.comment.mock.invocationCallOrder[0]!);
   });
 
-  // WT-444: a question in a watch without an issue has no issue to comment on.
+  // A question in a watch without an issue has no issue to comment on.
   it("resumes a run in a watch without an issue with the answer, and logs no Linear comment", async () => {
     const { fake, runner, linear, calls } = setup(async function* () {
       yield result();
@@ -997,7 +997,7 @@ describe("wakeups", () => {
   });
 
   // The change to running is the lock of the turn: a run that the runner reads as running gets the change
-  // too, and its 409 starts no turn (WT-450).
+  // too, and its 409 starts no turn.
   it("starts no turn for a chat reply on a running run, and keeps the wakeup pending", async () => {
     const { fake, runner, calls, logs } = setup(async function* () {
       yield result();
@@ -1578,7 +1578,7 @@ const untilAborted = (options: { abortController?: AbortController }) =>
 
 const STOPPED = "The runner stopped before the turn ended.";
 
-// WT-449: the agent asked more than one question in one turn. A fake API holds the questions and the
+// The agent asked more than one question in one turn. A fake API holds the questions and the
 // wakeups of run1. The answers wait until the run has no open question, and then go to one turn.
 describe("answers to more than one question", () => {
   const asked = (n: number) =>
@@ -2241,7 +2241,7 @@ describe("restarts", () => {
     expect(current).toMatchObject({ status: "done", error: null });
   });
 
-  // The API is the lock of a turn, so it holds across runner processes (WT-450).
+  // The API is the lock of a turn, so it holds across runner processes.
   describe("one turn for each run", () => {
     // One store for the runners: the run and the wakeups that the API keeps. The change to running is a
     // compare-and-set, and sets the heartbeat, as in the API.
@@ -2459,7 +2459,7 @@ describe("restarts", () => {
     });
 
     // A runner that crashed after the claim and before the first heartbeat of startRun left the run running
-    // with no heartbeat and no Agent SDK session (WT-217).
+    // with no heartbeat and no Agent SDK session.
     it("interrupts a run that crashed before its first heartbeat, and its resume fails it", async () => {
       const at = new Date(0).toISOString();
       const { client, pending, run: current } = store(

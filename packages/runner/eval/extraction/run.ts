@@ -4,7 +4,8 @@
 //   pnpm --filter @watchtower/runner eval:extraction run      asks Jev about planted.jsonl and out/stored.jsonl
 //
 // export reads WATCHTOWER_API_URL and WATCHTOWER_TOKEN, as the runner does. run reads JEV_API_TOKEN. run writes
-// out/results.jsonl, prints the result of the decision rule of WT-22, and exits with 1 when an answer is unsafe.
+// out/results.jsonl, prints the result of the decision rule (judge in cases.ts), and exits with 1 when an answer
+// is unsafe.
 // The stored cases hold the text of the store, so out/ is not in git.
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -60,7 +61,7 @@ export const StoredExtraction = Extraction.pick({
 }).extend({ decidedBy: Extraction.shape.decidedBy.optional() });
 export type StoredExtraction = z.infer<typeof StoredExtraction>;
 
-// GET /extractions gives a list from an api before WT-532, and a page with items and next from a later api.
+// GET /extractions gives a list from an older api, and a page with items and next from a newer api (WT-532).
 // With no limit, the page has all the rows.
 const StoredList = z.union([
   z.array(StoredExtraction),

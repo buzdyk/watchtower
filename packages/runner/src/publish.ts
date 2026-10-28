@@ -53,8 +53,8 @@ const later = (a: string, b: string | null) => (b !== null && Date.parse(b) > Da
 // The issues that changed in Linear after the run read them, and the children that came into the epic
 // or left it. A member counts when its title or description differs from the read, or it is archived or
 // trashed. Comments, relations, status changes and saves with the same text do not count. An issue that
-// this publish wrote is not checked: its own write changed it. A member of a draft from before WT-465 has
-// no hash, so it counts when its updatedAt moved. The next turn opens the draft again with hashes.
+// this publish wrote is not checked: its own write changed it. A member of an old draft has no hash, so it
+// counts when its updatedAt moved. The next turn opens the draft again with hashes.
 export function changedIssues(draft: ScopingDraft, epic: LinearIssue[]): string[] {
   const current = new Map(epic.map((i) => [i.key, i]));
   const docs = new Map(draft.docs.map((d) => [d.ref, d]));
@@ -89,7 +89,7 @@ export class PublishError extends Error {
   }
 }
 
-// Publishes the draft of a scoping-complete wakeup to Linear, with no model call (WT-77). Each step
+// Publishes the draft of a scoping-complete wakeup to Linear, with no model call. Each step
 // stores its result on the doc, so a retry skips the steps that are done. Throws a PublishError with the
 // step that failed. Nothing is written when an issue changed in Linear after the run read it.
 export async function publishDraft(client: Client, linear: LinearPort, wakeup: Wakeup): Promise<void> {
@@ -242,7 +242,7 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
 }
 
 // The first message of the agent after a publish found changes in Linear: the issues as Linear has
-// them now. left: the members that are no longer in the epic.
+// them now. left: the members that left the epic.
 export function changedSection(changed: LinearIssue[], left: string[]): string[] {
   return [
     "The publish to Linear stopped: these issues changed in Linear after you read the epic. Read them, and save the docs again where the change matters. Then tell the user that the draft is ready to publish again.",

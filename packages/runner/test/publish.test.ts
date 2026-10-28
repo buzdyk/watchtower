@@ -303,7 +303,7 @@ describe("publish of a draft", () => {
 
     click("w2");
     await publish();
-    // WT-200 is the child that the first click made, not a change of someone else.
+    // The child WT-200 is the one that the first click made, not a change of someone else.
     expect(state.draft.publishFailure).toBeNull();
     expect(state.draft.completedAt).not.toBeNull();
     expect(linear.created.size).toBe(1);
@@ -586,7 +586,7 @@ describe("publish of a draft", () => {
     await publish();
     expect(state.draft.publishFailure?.changed).toEqual(["WT-13"]);
 
-    // WT-12 has a doc, and changes in Linear after the publish stopped.
+    // The epic WT-12 has a doc, and changes in Linear after the publish stopped.
     issues.set("WT-12", { ...issues.get("WT-12")!, title: "Epic, edited in Linear", updatedAt: later });
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
     state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
@@ -839,8 +839,8 @@ describe("changedIssues", () => {
     expect(changedIssues(drafted({ docs: [] }), now("WT-13", over))).toEqual([]);
   });
 
-  // WT-440: after the read, the root got a comment and a save with the same text, and its text did not change.
-  it("does not count the root after a comment and a same-text description save (WT-440)", () => {
+  // After the read, the root got a comment and a save with the same text, and its text did not change.
+  it("does not count the root after a comment and a same-text description save", () => {
     const d = drafted({ docs: [] });
     expect(changedIssues(d, now("WT-12"))).toEqual([]);
   });

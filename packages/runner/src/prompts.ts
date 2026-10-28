@@ -41,7 +41,7 @@ const ASK_LINES = [
   "If record_ask fails, write the action and its steps in your reply.",
 ];
 
-// A full disk stops the step. The agent does not work around it with files of other runs (WT-248).
+// A full disk stops the step. The agent does not work around it with files of other runs.
 const DF_COMMAND = `df -h ${DISK_PATHS.join(" ")}`;
 const ENOSPC_LINE = `On ENOSPC ("no space left on device"), stop the step. Do not copy files from other runs, worktrees or /tmp. Run \`${DF_COMMAND}\` and call ask_question with its output. After the answer, do the step again from the start.`;
 
@@ -77,7 +77,7 @@ function mergeLines(pr: number): string[] {
 // `handoff` is the PR of a handoff run, or of a merge run with merge: true.
 // `chat` is true for a chat run. Its linear server is the server of .mcp.json with LINEAR_TOKEN of the
 // devcontainer, not the read proxy.
-// `key` is the issue of a chat run. Only a chat run gets its line (WT-493).
+// `key` is the issue of a chat run. Only a chat run gets its line.
 export function systemAppend(
   linear = false,
   issue = true,
@@ -279,7 +279,7 @@ export function issueKeyLine(key: string): string {
   return `This watch is on ${key}.`;
 }
 
-// The note and the first prompt line of a chat run after its watch got its issue by a link (WT-231).
+// The note and the first prompt line of a chat run after its watch got its issue by a link.
 export function issueLinkNote(key: string): string {
   return `This watch is now on ${key}.`;
 }
