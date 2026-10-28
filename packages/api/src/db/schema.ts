@@ -172,11 +172,15 @@ export const watches = pgTable(
     id: text("id").primaryKey(),
     issue: text("issue"),
     createdAt: text("created_at").notNull(),
-    // Set when the user marks the watch done.
+    // Set when the user marks the watch done, or when the merge of its PR does.
     doneAt: text("done_at"),
     // The pull request of the watch, and when the watch got it.
     prUrl: text("pr_url"),
     prOpenedAt: text("pr_opened_at"),
+    // When the PR merged, and when the merge marked the watch done. A reopen keeps mergeDoneAt, so the merge
+    // marks a watch done only once. A new PR clears both.
+    prMergedAt: text("pr_merged_at"),
+    mergeDoneAt: text("merge_done_at"),
   },
   (t) => [index("watches_issue_idx").on(t.issue)],
 );

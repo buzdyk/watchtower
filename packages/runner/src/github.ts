@@ -26,7 +26,11 @@ export type GitHubPort = {
   setPrBody: (input: { cwd: string; url: string; body: string }) => Promise<void>;
   // Marks a draft PR ready for review.
   markPrReady: (input: { cwd: string; url: string }) => Promise<void>;
+  // The state of the PR, and when it merged. mergedAt is null while the PR is not merged.
+  prState: (input: { cwd: string; url: string }) => Promise<PrState>;
 };
+
+export type PrState = { state: "OPEN" | "CLOSED" | "MERGED"; mergedAt: string | null };
 
 const execFileAsync: ExecFn = promisify(execFile);
 // A fetch stops after this time.
@@ -137,6 +141,16 @@ export function createGitHub({
 
     async markPrReady({ cwd, url }) {
       await run("gh", ["pr", "ready", url], cwd);
+    },
+
+    async prState({ cwd, url }) {
+      const out = await run("gh", ["pr", "view", url, "--json", "state,mergedAt"], cwd);
+      const pr = JSON.parse(out) as { state?: unknown; mergedAt?: unknown };
+      if (pr.state !== "OPEN" && pr.state !== "CLOSED" && pr.state !== "MERGED") {
+        throw new Error(`gh pr view gave the state ${JSON.stringify(pr.state)} for ${url}`);
+      }
+      // gh gives an empty string or null for a PR that did not merge.
+      return { state: pr.state, mergedAt: typeof pr.mergedAt === "string" && pr.mergedAt ? pr.mergedAt : null };
     },
 
     async openDraftPr({ cwd, branch, base, title, body }) {

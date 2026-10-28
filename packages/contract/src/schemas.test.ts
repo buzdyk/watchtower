@@ -354,6 +354,8 @@ describe("the watch rows", () => {
     doneAt: "2026-10-20T12:00:00.000Z",
     prUrl: null,
     prOpenedAt: null,
+    prMergedAt: null,
+    mergeDoneAt: null,
   };
   const inProgress = {
     ...watch,

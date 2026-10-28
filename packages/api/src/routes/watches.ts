@@ -7,6 +7,7 @@ import {
   CreateSuggestion,
   CreateWatch,
   LinkWatch,
+  MergedWatch,
   SCOPED_STATUS,
   SetWatchPr,
   StartWatchRun,
@@ -14,6 +15,7 @@ import {
   isClosed,
   type Activity,
   type Extraction,
+  type MergedWatchResult,
   type Message,
   type Run,
   type StartKind,
@@ -70,13 +72,11 @@ export async function reopenForRun(store: Store, run: { watchId: string }) {
   await store.update(watches).set({ doneAt: null }).where(eq(watches.id, run.watchId));
 }
 
-// The user ends the watch. A queued run would start after the end, so it blocks the same as a running,
-// waiting or interrupted run. An open question blocks, because its answer resumes the run. A message that waits for
-// the agent blocks, because it resumes the run. An extraction that the runner files is still unfiled.
-// A done watch stays as it is.
-async function markDone(store: Store, id: string): Promise<Watch> {
-  const watch = await requireWatch(store, id);
-  if (watch.doneAt) return watch;
+// The check of Mark done that keeps the watch open, with the text of its 409. Null when all the checks pass.
+// A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An
+// open question blocks, because its answer resumes the run. A message that waits for the agent blocks, because
+// it resumes the run. An extraction that the runner files is still unfiled.
+async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
   const run = await first(
     store
       .select({ id: runs.id })
@@ -84,7 +84,7 @@ async function markDone(store: Store, id: string): Promise<Watch> {
       .where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)))
       .limit(1),
   );
-  if (run) throw conflict("the watch has a queued, running, waiting or interrupted run");
+  if (run) return "the watch has a queued, running, waiting or interrupted run";
   const question = await first(
     store
       .select({ id: questions.id })
@@ -93,8 +93,8 @@ async function markDone(store: Store, id: string): Promise<Watch> {
       .where(and(eq(runs.watchId, watch.id), eq(questions.status, "open")))
       .limit(1),
   );
-  if (question) throw conflict("a run of the watch has an open question");
-  if (await messageWaits(store, watch.id)) throw conflict("a message waits for the agent");
+  if (question) return "a run of the watch has an open question";
+  if (await messageWaits(store, watch.id)) return "a message waits for the agent";
   const unfiled = await first(
     store
       .select({ count: count() })
@@ -102,9 +102,41 @@ async function markDone(store: Store, id: string): Promise<Watch> {
       .where(and(eq(extractions.watchId, watch.id), eq(extractions.status, "unfiled"))),
   );
   const n = unfiled?.count ?? 0;
-  if (n) throw conflict(`the watch has ${n} unfiled ${n === 1 ? "extraction" : "extractions"}`);
+  if (n) return `the watch has ${n} unfiled ${n === 1 ? "extraction" : "extractions"}`;
+  return null;
+}
+
+// The user ends the watch, after the checks of doneBlocker. A done watch stays as it is.
+async function markDone(store: Store, id: string): Promise<Watch> {
+  const watch = await requireWatch(store, id);
+  if (watch.doneAt) return watch;
+  const blocked = await doneBlocker(store, watch);
+  if (blocked) throw conflict(blocked);
   const [done] = await store.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id)).returning(fields(watches));
   return done!;
+}
+
+// The runner saw the merge of the PR of the watch. The merge ends the watch after the checks of Mark done,
+// and only once: when mergeDoneAt is set, also after a reopen, the call writes nothing. A failed check keeps
+// the watch open, and a later call tries again. prMergedAt keeps its first value. A watch that the user
+// marked done keeps its doneAt and gets no mergeDoneAt.
+async function markMerged(store: Store, id: string, mergedAt: string): Promise<MergedWatchResult> {
+  const watch = await requireWatch(store, id);
+  if (watch.mergeDoneAt) return { watch, blocked: null };
+  const blocked = watch.doneAt ? null : await doneBlocker(store, watch);
+  const prMergedAt = watch.prMergedAt ?? mergedAt;
+  if (watch.doneAt || blocked) {
+    if (watch.prMergedAt) return { watch, blocked };
+    const [row] = await store.update(watches).set({ prMergedAt }).where(eq(watches.id, watch.id)).returning(fields(watches));
+    return { watch: row!, blocked };
+  }
+  const at = now();
+  const [done] = await store
+    .update(watches)
+    .set({ prMergedAt, mergeDoneAt: at, doneAt: at })
+    .where(eq(watches.id, watch.id))
+    .returning(fields(watches));
+  return { watch: done!, blocked: null };
 }
 
 // The user opens a done watch again, to start more runs or send more messages in it. The runs stay as
@@ -178,12 +210,17 @@ async function linkIssue(store: Store, id: string, issue: string): Promise<Watch
   return linked!;
 }
 
-// The PR of the watch. A new URL replaces the PR and its time. The same URL again writes nothing. A done watch
-// takes it too: the PR is a record of the watch, and starts no run.
+// The PR of the watch. A new URL replaces the PR and its time, and clears prMergedAt and mergeDoneAt: the merge
+// of the new PR can end the watch. The same URL again writes nothing. A done watch takes it too: the PR is a
+// record of the watch, and starts no run.
 async function setPr(store: Store, id: string, prUrl: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.prUrl === prUrl) return watch;
-  const [row] = await store.update(watches).set({ prUrl, prOpenedAt: now() }).where(eq(watches.id, watch.id)).returning(fields(watches));
+  const [row] = await store
+    .update(watches)
+    .set({ prUrl, prOpenedAt: now(), prMergedAt: null, mergeDoneAt: null })
+    .where(eq(watches.id, watch.id))
+    .returning(fields(watches));
   return row!;
 }
 
@@ -263,6 +300,12 @@ export function watchRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION
     .post("/:id/done", async (c) => {
       const watch = await db.transaction((tx) => markDone(tx, c.req.param("id")));
       return c.json(watch satisfies Watch);
+    })
+    // The runner saw the merge of the PR of the watch: see markMerged.
+    .post("/:id/merged", async (c) => {
+      const { mergedAt } = await readBody(c, MergedWatch);
+      const result = await db.transaction((tx) => markMerged(tx, c.req.param("id"), mergedAt));
+      return c.json(result satisfies MergedWatchResult);
     })
     .post("/:id/reopen", async (c) => {
       const watch = await db.transaction((tx) => reopen(tx, c.req.param("id")));

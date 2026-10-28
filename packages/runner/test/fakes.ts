@@ -13,6 +13,7 @@ import type {
   IssueCursor,
   IssueSyncStatus,
   MarkDraftDoc,
+  MergedWatchResult,
   ReportCheckout,
   ReportDisk,
   ReportRunner,
@@ -42,6 +43,7 @@ import type {
   UploadInput,
 } from "../src/linear.ts";
 import type { CheckoutPort } from "../src/checkout.ts";
+import type { PrState } from "../src/github.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
@@ -142,6 +144,8 @@ export function watchWithRuns(over: Partial<WatchWithRuns> = {}): WatchWithRuns 
     doneAt: null,
     prUrl: null,
     prOpenedAt: null,
+    prMergedAt: null,
+    mergeDoneAt: null,
     runs: [],
     suggestions: [],
     messageWaits: false,
@@ -226,6 +230,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     pushHead: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
     setPrBody: vi.fn(async (_input: { cwd: string; url: string; body: string }) => {}),
     markPrReady: vi.fn(async (_input: { cwd: string; url: string }) => {}),
+    prState: vi.fn(async (_input: { cwd: string; url: string }): Promise<PrState> => ({ state: "OPEN", mergedAt: null })),
   };
 }
 
@@ -357,7 +362,25 @@ export function fakeClient() {
         doneAt: null,
         prUrl: SetWatchPr.parse(input).prUrl,
         prOpenedAt: now,
+        prMergedAt: null,
+        mergeDoneAt: null,
       })),
+      // A merge that passes the checks of Mark done.
+      merged: vi.fn(
+        async (id: string, input: { mergedAt: string }): Promise<MergedWatchResult> => ({
+          watch: {
+            id,
+            issue: "WT-12",
+            createdAt: now,
+            doneAt: now,
+            prUrl: "https://github.com/buzdyk/watchtower/pull/9",
+            prOpenedAt: now,
+            prMergedAt: input.mergedAt,
+            mergeDoneAt: now,
+          },
+          blocked: null,
+        }),
+      ),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
       suggest: vi.fn(
         async (watchId: string, input: { runId: string; items: Suggestion["items"] }): Promise<Suggestion> => ({
