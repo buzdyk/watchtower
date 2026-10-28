@@ -7,9 +7,9 @@ export type HintDeps = {
   client: Client;
   jev: JevPort;
   // The paths that the branch of the worktree changes. Empty for a null worktree. It rejects when git
-  // fails, with a BranchFilesError when it logged the failure itself. The base is origin/<prBase> of the
-  // runner, so the caller gives it.
-  branchFiles: (worktree: string | null) => Promise<string[]>;
+  // fails, with a BranchFilesError when it logged the failure itself. The caller picks the base from the
+  // issue: the branch of its blocker for a stacked branch, else origin/<prBase> of the runner.
+  branchFiles: (worktree: string | null, issue: string | null) => Promise<string[]>;
   log?: (message: string) => void;
 };
 
@@ -53,7 +53,7 @@ export function createHints({ client, jev, branchFiles, log = console.error }: H
     key: extractionKey,
     label: (p) => `extraction ${p.extractionId}`,
     async ask({ extractionId, worktree, ...text }, signal) {
-      const files = await abortable(branchFiles(worktree), signal);
+      const files = await abortable(branchFiles(worktree, text.issue?.key ?? null), signal);
       const { model, probabilities } = await abortable(jev.extraction({ ...text, files }, signal), signal);
       authRefused = throttled = false;
       await client.extractions.addHint(extractionId, { question: EXTRACTION_HINT_QUESTION, model, probabilities });

@@ -32,7 +32,8 @@ export function createBranchFiles({
 }) {
   // The worktrees where the last git call failed. It keeps the log to one line for each worktree.
   const failing = new Set<string>();
-  return async (worktree: string | null): Promise<string[]> => {
+  // at: the base of this call, by default base.
+  return async (worktree: string | null, at: string = base): Promise<string[]> => {
     if (!worktree) return [];
     if (!exists(worktree)) {
       // A new worktree at the same path logs its first git failure again.
@@ -41,7 +42,7 @@ export function createBranchFiles({
     }
     const git = async (args: string[]) => (await exec("git", args, { cwd: worktree, env: process.env, timeout: 10_000 })).stdout.trim();
     try {
-      const mergeBase = await git(["merge-base", "HEAD", base]);
+      const mergeBase = await git(["merge-base", "HEAD", at]);
       const out = await git(["diff", "--name-only", mergeBase, "HEAD"]);
       failing.delete(worktree);
       return out ? out.split("\n") : [];

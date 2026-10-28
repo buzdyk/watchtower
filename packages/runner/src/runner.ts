@@ -52,7 +52,7 @@ import {
   withUserMessage,
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./session-env.ts";
-import { createOrder } from "./order.ts";
+import { branchFilesOf, createOrder } from "./order.ts";
 import { createSync } from "./sync.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
@@ -147,7 +147,7 @@ export type StartInput = {
   // The commit of origin/<base> that a merge run merges.
   baseSha?: string;
   // In a dev run: the branch on origin that its worktree started from, and that its PR goes into. The API keeps
-  // it, so that a resume and a worktree that is made again from origin keep it (WT-120).
+  // it, so that a resume and a worktree that is made again from origin keep it.
   base?: string;
   // A scoping run on an issue opens the draft of the epic with these members: the issue first,
   // then its children.
@@ -294,7 +294,7 @@ export function createRunner({
   const filing = new Map<string, Promise<void>>();
   // Wakeup ID to the time of the first failed try to file its extraction.
   const fileFailures = new Map<string, number>();
-  // The base or the hold of each dev run, from its blockers (WT-120).
+  // The base or the hold of each dev run, from its blockers.
   const order = createOrder({ client, linear, github, root: worktrees.root });
   // The last line of the hold check of each queued dev run. The same line logs once.
   const holdLines = new Map<string, string>();
@@ -323,7 +323,7 @@ export function createRunner({
   let syncing: Promise<void> | undefined;
   let lastSyncAt = -Infinity;
   const hints = jev
-    ? createHints({ client, jev, branchFiles: createBranchFiles({ base: `origin/${prBase}`, log }), log })
+    ? createHints({ client, jev, branchFiles: branchFilesOf(createBranchFiles({ base: `origin/${prBase}`, log }), order, prBase), log })
     : undefined;
   const hintStop = new AbortController();
   let hinting: Promise<void> | undefined;
@@ -465,13 +465,16 @@ export function createRunner({
       }
       const { base, heldBy } = await order.of(r, { atClaim: true });
       if (heldBy.length) {
-        // The blockers changed after the check of the queue. The run waits in the queue again, and the claim
+        // Linear has two or more open blockers with a branch. The run waits in the queue again, and the claim
         // skips it until a check of the queue frees it.
         await client.runs.update(r.id, { status: "queued", heldBy });
         holdLine(r.id, `waits for ${heldBy.join(", ")}`);
         return;
       }
       const prompt = withUserMessage(issuePrompt(kind, issue), r.prompt);
+      // The run keeps its branch and its base before make worktree makes the branch. make does not move an existing
+      // branch to a new base, so a later dev run of the issue takes this base also when this run fails.
+      await client.runs.update(r.id, { branch: issue.branch, base });
       // A run with one open blocker that has a branch is stacked on that branch. Its PR goes into that branch.
       const from = base ? { base: `origin/${base}` } : {};
       const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch, ...from });
@@ -486,9 +489,10 @@ export function createRunner({
   async function claim(): Promise<void> {
     await failUnfailed();
     await reportClaim();
+    // The check of the queue reads only the API and origin, so it runs also when the runner claims no run.
+    await holdQueued();
     if (await diskHeld()) return;
     if (claimStop && now() < claimStop.retryAt) return;
-    if (working.size < maxRuns) await holdQueued();
     while (working.size < maxRuns) {
       let r: Run | null;
       try {
@@ -533,8 +537,8 @@ export function createRunner({
   }
 
   // Holds each queued dev run with two or more open blockers that have a branch, and frees each held run that
-  // has fewer (WT-120). The claim skips a held run, so the claim after this check gets a free run. A check that
-  // fails leaves the run as it is, and the next poll checks it again.
+  // has fewer. The claim skips a held run, so the claim after this check gets a free run. A check that fails
+  // leaves the run as it is, and the next poll checks it again.
   async function holdQueued(): Promise<void> {
     let queued: Run[];
     try {
@@ -545,9 +549,10 @@ export function createRunner({
     }
     const dev = queued.filter((r) => r.kind === "implementation" && !r.worktree);
     for (const id of holdLines.keys()) if (!dev.some((r) => r.id === id)) holdLines.delete(id);
+    const check = order.check();
     for (const r of dev) {
       try {
-        const { heldBy } = await order.of(r);
+        const { heldBy } = await check(r);
         if (heldBy.join() === r.heldBy.join()) continue;
         await client.runs.update(r.id, { heldBy });
         holdLine(r.id, heldBy.length ? `waits for ${heldBy.join(", ")}` : "waits for no blocker");
@@ -628,7 +633,8 @@ export function createRunner({
   }
 
   // The issue tools need an implementation, a handoff or a merge run with a branch and a worktree. The PR of
-  // a dev run goes into the base of the run: the branch of its blocker for a stacked run (WT-120), else prBase.
+  // a dev run goes into the base of the run: the branch of its blocker for a stacked run, else prBase. When
+  // origin does not have that branch at open_pr, the PR of the blocker merged, and the PR goes into prBase.
   function workFor(r: Run): Parameters<typeof toolset>[0]["work"] {
     if (r.kind !== "implementation" && r.kind !== "handoff" && r.kind !== "merge") return undefined;
     if (!r.branch || !r.worktree) return undefined;
@@ -636,7 +642,7 @@ export function createRunner({
       run: { id: r.id, watchId: r.watchId, branch: r.branch, worktree: r.worktree },
       linear,
       github,
-      base: (r.kind === "implementation" ? r.base : null) ?? prBase,
+      base: async () => (r.kind === "implementation" ? await order.onOrigin(r.base) : null) ?? prBase,
     };
   }
 

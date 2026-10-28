@@ -6,7 +6,8 @@ import type { LinearPort } from "./linear.ts";
 // stacks a dev run on the branch of its blocker, or holds the run while two or more blockers have a branch.
 // At the claim, the blockers come from Linear: the copy that the sync keeps in the API (WT-106) can be one sync
 // old, or not have the issue yet. The check of the queue on each poll reads the copy, so that a held run does not
-// send a Linear request on each poll.
+// send a Linear request on each poll. The check does not free a held run while the last sync is older than the
+// hold, or while the copy does not have the issue: the copy cannot show the blockers that held the run.
 
 // base: the branch on origin that a new worktree starts from. Null: the default base of the runner.
 // heldBy: the open blockers with a branch that hold the run. Empty when the run is not held.
@@ -15,12 +16,22 @@ export type Order = { base: string | null; heldBy: string[] };
 export type OrderPort = {
   // The order of a dev run, at its claim or while it waits in the queue. atClaim: read the blockers from Linear.
   of: (run: Run, options?: { atClaim?: boolean }) => Promise<Order>;
+  // One check of the queue. Its calls read the branches of origin and the time of the last sync once.
+  check: () => (run: Run) => Promise<Order>;
+  // The base when origin has the branch. Else null: the default base. A merged blocker PR deletes its branch.
+  onOrigin: (base: string | null) => Promise<string | null>;
+  // The base of the branch of the issue: the base of its newest dev run, when origin has it. Else null.
+  issueBase: (issue: string) => Promise<string | null>;
 };
 
 const free: Order = { base: null, heldBy: [] };
 
 // The team of a key: the part before the number, for example WT of WT-12.
 const teamOf = (key: string) => key.slice(0, key.lastIndexOf("-"));
+const numberOf = (key: string) => Number(key.slice(key.lastIndexOf("-") + 1));
+
+// Keys by team, then by number, as the API sorts the blockers of the copy.
+const byKey = (a: string, b: string) => teamOf(a).localeCompare(teamOf(b)) || numberOf(a) - numberOf(b);
 
 // The branch of the newest dev run in the runs, newest first. A run from before the kind was stored is a dev
 // run when it has a branch.
@@ -38,7 +49,7 @@ export function pickOrder(blockers: { key: string; branch: string | null }[], re
   const based = blockers.filter((b) => b.branch !== null && remote.has(b.branch));
   if (based.length === 0) return free;
   if (based.length === 1) return { base: based[0]!.branch, heldBy: [] };
-  return { base: null, heldBy: based.map((b) => b.key) };
+  return { base: null, heldBy: based.map((b) => b.key).sort(byKey) };
 }
 
 export function createOrder({
@@ -52,35 +63,86 @@ export function createOrder({
   github: GitHubPort;
   root: string;
 }): OrderPort {
-  // The blockers of the issue. At the claim, from Linear. Else from the API copy, where an issue that the sync did
-  // not store yet has none: the claim reads Linear again.
-  async function blockersOf(issue: string, atClaim: boolean) {
-    if (atClaim) return linear.blockers(issue);
+  // The reads that the runs of one check share. A new one for each check, so that each check reads them again.
+  type Pass = { remote: () => Promise<ReadonlySet<string>>; lastSyncAt: () => Promise<string | null> };
+  const once = <T>(read: () => Promise<T>) => {
+    let value: Promise<T> | undefined;
+    return () => (value ??= read());
+  };
+  const newPass = (): Pass => ({
+    remote: once(async () => new Set(await github.remoteBranches({ cwd: root }))),
+    lastSyncAt: once(async () => (await client.issues.syncStatus()).lastSyncAt),
+  });
+
+  // The blockers of the issue from the API copy. Null when the copy does not have the issue.
+  async function copied(issue: string) {
     try {
       return (await client.issues.get(issue)).blockers;
     } catch (err) {
-      if (err instanceof ApiRequestError && err.status === 404) return [];
+      if (err instanceof ApiRequestError && err.status === 404) return null;
       throw err;
     }
   }
 
+  const onOrigin = async (base: string | null, pass: Pass) => (base && (await pass.remote()).has(base) ? base : null);
+
+  // The newest dev run of the issue with a branch, other than the run.
+  async function earlierRun(issue: string, runId?: string) {
+    return lastDevRun((await client.runs.list({ issue })).filter((r) => r.id !== runId));
+  }
+
+  async function orderOf(run: Run, atClaim: boolean, pass: Pass): Promise<Order> {
+    // Only a dev run gets a worktree, so only a dev run has an order. A run with a worktree keeps its base.
+    if (run.kind !== "implementation" || !run.issue || run.worktree) return free;
+    // An earlier dev run of the issue made its branch: the worktree keeps its branch, and the run takes the base
+    // of that run from the API. A worktree that is made again from origin/<branch> has no other record of it.
+    // When origin does not have that base anymore, its PR merged, and the default base has its code.
+    const earlier = await earlierRun(run.issue, run.id);
+    if (earlier) return { base: await onOrigin(earlier.base, pass), heldBy: [] };
+    let found;
+    if (atClaim) found = await linear.blockers(run.issue);
+    else {
+      // A held run stays held while the copy cannot show the blockers that held it: the last sync is not newer
+      // than the hold, or the copy does not have the issue. Else the claim reads Linear and holds it again.
+      const held = run.heldBy.length > 0;
+      if (held) {
+        const at = await pass.lastSyncAt();
+        if (!at || Date.parse(at) <= Date.parse(run.updatedAt)) return { base: null, heldBy: run.heldBy };
+      }
+      found = await copied(run.issue);
+      if (!found) return held ? { base: null, heldBy: run.heldBy } : free;
+    }
+    // A blocker in another team has its code in another repo: it is no base and does not hold the run.
+    const team = teamOf(run.issue);
+    const open = found.filter((b) => !isClosed(b) && teamOf(b.key) === team);
+    if (open.length === 0) return free;
+    const blockers = await Promise.all(
+      open.map(async (b) => ({ key: b.key, branch: lastDevBranch(await client.runs.list({ issue: b.key })) })),
+    );
+    if (blockers.every((b) => b.branch === null)) return free;
+    return pickOrder(blockers, await pass.remote());
+  }
+
   return {
-    async of(run, { atClaim = false } = {}) {
-      // Only a dev run gets a worktree, so only a dev run has an order. A run with a worktree keeps its base.
-      if (run.kind !== "implementation" || !run.issue || run.worktree) return free;
-      // An earlier dev run of the issue made its branch: the worktree keeps its branch, and the run takes the base
-      // of that run from the API. A worktree that is made again from origin/<branch> has no other record of it.
-      const earlier = lastDevRun((await client.runs.list({ issue: run.issue })).filter((r) => r.id !== run.id));
-      if (earlier) return { base: earlier.base, heldBy: [] };
-      // A blocker in another team has its code in another repo: it is no base and does not hold the run.
-      const team = teamOf(run.issue);
-      const open = (await blockersOf(run.issue, atClaim)).filter((b) => !isClosed(b) && teamOf(b.key) === team);
-      if (open.length === 0) return free;
-      const blockers = await Promise.all(
-        open.map(async (b) => ({ key: b.key, branch: lastDevBranch(await client.runs.list({ issue: b.key })) })),
-      );
-      if (blockers.every((b) => b.branch === null)) return free;
-      return pickOrder(blockers, new Set(await github.remoteBranches({ cwd: root })));
+    of: (run, { atClaim = false } = {}) => orderOf(run, atClaim, newPass()),
+    check() {
+      const pass = newPass();
+      return (run) => orderOf(run, false, pass);
+    },
+    onOrigin: (base) => onOrigin(base, newPass()),
+    async issueBase(issue) {
+      return onOrigin((await earlierRun(issue))?.base ?? null, newPass());
     },
   };
+}
+
+// The branch files of a worktree from the merge base with the base of its branch: the base of the newest dev run
+// of the issue, when origin has it, else prBase. The files of a stacked branch leave out the files of its blocker.
+export function branchFilesOf(
+  files: (worktree: string | null, base: string) => Promise<string[]>,
+  order: Pick<OrderPort, "issueBase">,
+  prBase: string,
+) {
+  return async (worktree: string | null, issue: string | null) =>
+    files(worktree, `origin/${(worktree && issue ? await order.issueBase(issue) : null) ?? prBase}`);
 }

@@ -376,7 +376,7 @@ function issueSetup() {
     runId: "run1",
     watchId: "w1",
     issue: "WT-12",
-    work: { run, linear, github, base: "main" },
+    work: { run, linear, github, base: async () => "main" },
   });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
@@ -642,7 +642,7 @@ describe("secret masking", () => {
       watchId: "w1",
       issue: "WT-12",
       linear,
-      work: { run, linear, github, base: "main" },
+      work: { run, linear, github, base: async () => "main" },
       scoping: { turn: "t1" },
       mask: (t) => t.replaceAll(SECRET, "[redacted]"),
     });
