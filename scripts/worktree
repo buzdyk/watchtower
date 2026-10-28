@@ -92,7 +92,7 @@ cd "$ROOT"
 WT=".worktrees/$NAME"
 
 if [[ -e "$WT" ]]; then
-  check_bins "$WT" "$(reinstall_fix "$WT")"
+  check_bins "$ROOT/$WT" "$(reinstall_fix "$ROOT/$WT")"
   echo "$WT exists: no change."
   echo "WORKTREE=$ROOT/$WT"
   exit 0
@@ -344,7 +344,7 @@ if [[ "${WORKTREE_SKIP_INSTALL:-}" != 1 ]]; then
   (cd "$WT" && pnpm install --frozen-lockfile {lock_fd}>&-) || install_rc=$?
   exec {lock_fd}>&-
   [[ $install_rc -eq 0 ]] || fail "pnpm install --frozen-lockfile failed in $WT."
-  check_bins "$WT" "The script removes $WT. Run make worktree again: it runs pnpm install --frozen-lockfile again."
+  check_bins "$ROOT/$WT" "The script removes $WT. Run make worktree again: it runs pnpm install --frozen-lockfile again."
 fi
 
 echo "Worktree ready: $WT (branch $BRANCH)"

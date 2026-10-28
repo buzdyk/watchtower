@@ -611,7 +611,7 @@ check "a new worktree, all bins executable: exit 0, the output ends with WORKTRE
   '[ $rc -eq 0 ] && [ -x "$repo/.worktrees/bins-ok/node_modules/.bin/vitest" ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/bins-ok" ]'
 out=$(PNPM_STUB_BIN_MODE=644 bm NAME=bins-bad 2>&1); rc=$?
 check "a new worktree, bins not executable: exit 1, each bad bin and the fix, no WORKTREE=" \
-  '[ $rc -ne 0 ] && [[ $out == *"not executable"* ]] && [[ $out == *".worktrees/bins-bad/node_modules/.bin/vitest"* ]] && [[ $out == *".worktrees/bins-bad/packages/web/node_modules/.bin/vitest"* ]] && [[ $out != *"node_modules/.bin/tsc"* ]] && [[ $out == *"pnpm install --frozen-lockfile again"* ]] && [[ $out != *WORKTREE=* ]]'
+  '[ $rc -ne 0 ] && [[ $out == *"not executable"* ]] && [[ $out == *".worktrees/bins-bad/node_modules/.bin/vitest"* ]] && [[ $out == *"$repo/.worktrees/bins-bad/packages/web/node_modules/.bin/vitest"* ]] && [[ $out != *"node_modules/.bin/tsc"* ]] && [[ $out == *"pnpm install --frozen-lockfile again"* ]] && [[ $out != *WORKTREE=* ]]'
 check "a new worktree, bins not executable: the undo removes the worktree and the branch" \
   '[ ! -e "$repo/.worktrees/bins-bad" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/bins-bad'
 out=$(bm NAME=bins-ok 2>&1); rc=$?
@@ -620,7 +620,7 @@ check "an existing worktree, all bins executable: exit 0, no change" \
 chmod 644 "$repo/.worktrees/bins-ok/packages/web/node_modules/.bin/vitest"
 out=$(bm NAME=bins-ok 2>&1); rc=$?
 check "an existing worktree, a bin not executable: exit 1, the bad bin and the fix, no WORKTREE=" \
-  '[ $rc -ne 0 ] && [[ $out == *".worktrees/bins-ok/packages/web/node_modules/.bin/vitest"* ]] && [[ $out != *".worktrees/bins-ok/node_modules/.bin/vitest"* ]] && [[ $out == *"pnpm install --frozen-lockfile in .worktrees/bins-ok again"* ]] && [[ $out != *WORKTREE=* ]]'
+  '[ $rc -ne 0 ] && [[ $out == *"$repo/.worktrees/bins-ok/packages/web/node_modules/.bin/vitest"* ]] && [[ $out != *".worktrees/bins-ok/node_modules/.bin/vitest"* ]] && [[ $out == *"pnpm install --frozen-lockfile in $repo/.worktrees/bins-ok again"* ]] && [[ $out != *WORKTREE=* ]]'
 check "an existing worktree, a bin not executable: the worktree, the branch and the mode stay" \
   '[ -d "$repo/.worktrees/bins-ok" ] && git -C "$repo" show-ref --verify --quiet refs/heads/bins-ok && [ ! -x "$repo/.worktrees/bins-ok/packages/web/node_modules/.bin/vitest" ]'
 out=$(bm NAME=bins-other BRANCH=bins-ok 2>&1); rc=$?
