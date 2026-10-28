@@ -102,8 +102,8 @@ export WATCHTOWER_UID WATCHTOWER_GID
 
 .PHONY: up down runner logs status worktree install prune rebuild shell
 
-## Start or restart the stack: stop the runner, prune the watchtower-* networks, make .data/pg,
-## compose up (db, api, web, browser), then start the runner.
+## Start or restart the stack: stop the runner (without WATCHTOWER_RUN), prune the watchtower-*
+## networks, make .data/pg, compose up (db, api, web, browser), then start the runner.
 ## In a worktree, no runner starts unless WORKTREE_RUNNER=1. With WATCHTOWER_RUN, no runner starts.
 ## With WATCHTOWER_RUN, the runner does not stop: a run of the runner never stops the runner (see
 ## UP_RUNNER).
