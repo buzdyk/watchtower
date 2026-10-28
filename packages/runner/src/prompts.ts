@@ -1,4 +1,5 @@
 import type { Client, Finding, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
+import { DISK_PATHS } from "./disk.ts";
 import type { LinearIssue } from "./linear.ts";
 
 // record_decision does not stop the run. It logs a choice that the agent took without asking.
@@ -32,6 +33,10 @@ const SUGGEST_LINE = [
   "If suggest_issues fails, list the issues in your reply.",
 ].join("\n");
 
+// A full disk stops the step. The agent does not work around it with files of other runs (WT-248).
+const DF_COMMAND = `df -h ${DISK_PATHS.join(" ")}`;
+const ENOSPC_LINE = `On ENOSPC ("no space left on device"), stop the step. Do not copy files from other runs, worktrees or /tmp. Run \`${DF_COMMAND}\` and call ask_question with its output. After the answer, do the step again from the start.`;
+
 const OPEN_FINDING_LINE =
   "A finding of a grill or a review that you do not fix is an extraction: call record_extraction for it. Do not put it only in the PR body.";
 
@@ -41,6 +46,7 @@ function handoffLines(pr: number): string[] {
     `This is a handoff run on PR #${pr}. You and each subagent write to GitHub and Linear only through the runner tools: push_branch, update_pr, upload_proof and save_proof_document.`,
     "docs/agents/runner-tools.md maps each write of the skills to its runner tool. Nothing merges, closes or opens a PR from this run.",
     `Only you, the main agent, ask the user, with ask_question. A subagent cannot ask: tell each subagent to stop with \`QUESTIONS — PR #${pr} <step>\` and its questions.`,
+    `Tell each subagent that builds, installs, tests or starts the stack: on ENOSPC, stop with \`QUESTIONS — PR #${pr} <step>\` and put the output of \`${DF_COMMAND}\` in its report. Do not copy files from other runs, worktrees or /tmp.`,
     "Call ask_question only when no subagent still runs. The call ends the turn and stops each subagent that still runs.",
     "After the answer, start a new subagent for that step. Give it the report of the earlier subagent and the answers.",
     "This run has no hand_back, and the issue stays In Review. Put a gap in the spec in a question with ask_question or in record_extraction.",
@@ -68,6 +74,7 @@ export function systemAppend(linear = false, issue = true, handoff?: { pr: numbe
     "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
     "The run pauses after ask_question. It resumes with the answer in a new message.",
     RECORD_BAR,
+    ENOSPC_LINE,
     ...(!issue && linear ? [SUGGEST_LINE] : []),
   ];
   const read = linear && !chat

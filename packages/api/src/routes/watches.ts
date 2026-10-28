@@ -22,7 +22,7 @@ import {
   type WatchWithRuns,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { extractions, fields, issues, questions, runs, sightings, watches } from "../db/schema.ts";
+import { extractions, fields, issues, questions, runs, sightings, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listExtractions } from "./extractions.ts";
@@ -131,8 +131,8 @@ export async function reopenForRun(store: Store, run: { watchId: string }) {
 
 // The user ends the watch. A queued run would start after the end, so it blocks the same as a running,
 // waiting or interrupted run. An open question blocks, because its answer resumes the run. A message that waits for
-// the agent blocks, because it resumes the run. An extraction that the runner files is still unfiled.
-// A done watch stays as it is.
+// the agent blocks, because it resumes the run. An answer that waits for its run blocks, because the resume of
+// a done watch fails. An extraction that the runner files is still unfiled. A done watch stays as it is.
 async function markDone(store: Store, id: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.doneAt) return watch;
@@ -154,6 +154,23 @@ async function markDone(store: Store, id: string): Promise<Watch> {
   );
   if (question) throw conflict("a run of the watch has an open question");
   if (await messageWaits(store, watch.id)) throw conflict("a message waits for the agent");
+  // An answer to a question or to the findings of a review that the runner has not given to the agent yet.
+  // Done would make the resume fail, and the agent never reads the answer.
+  const answer = await first(
+    store
+      .select({ id: wakeups.id })
+      .from(wakeups)
+      .innerJoin(runs, eq(runs.id, wakeups.runId))
+      .where(
+        and(
+          eq(runs.watchId, watch.id),
+          inArray(wakeups.reason, ["question-answered", "review-answered"]),
+          isNull(wakeups.ackedAt),
+        ),
+      )
+      .limit(1),
+  );
+  if (answer) throw conflict("an answer waits for its run");
   const unfiled = await first(
     store
       .select({ count: count() })

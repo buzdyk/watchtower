@@ -1,14 +1,14 @@
 #!/bin/bash
 # Checks the runner targets of the Makefile with a stub runner and a fake API, and the network
-# prune and compose calls of up and down with a stub docker. The real docker is not used.
+# prune and compose calls of up and down and the calls of make prune with a stub docker. The real docker is not used.
 set -u
 cd "$(dirname "$0")/.."
 # A run of the runner has WATCHTOWER_RUN in its env, and with it no runner starts. The checks
 # below set it only where they test it. pnpm test runs this file with the marker.
 # WORKTREE_RUNNER=1 in the shell starts a runner in a worktree. The checks below set it only where
 # they test it.
-# The prune checks use the default NET_GRACE of 300 s, not the NET_GRACE of the shell.
-unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE
+# The prune checks use the default NET_GRACE of 300 s and PRUNE_AGE of 72h, not the values of the shell.
+unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE PRUNE_AGE
 tmp=$(mktemp -d)
 mkdir -p "$tmp/docker/ps" "$tmp/docker/created" && : > "$tmp/docker/networks"
 fails=0
@@ -383,5 +383,36 @@ check "down leaves the data dir" '[ -d "$tmp" ] && [ -e "$tmp/runner.log" ]'
 reset
 out=$(d down 2>&1); rc=$?
 check "down on a stack that is not up exits 0" '[ $rc -eq 0 ]'
+
+# make prune. Docker applies the filters, so the checks below check the calls: a running container,
+# a younger stopped container, a named volume, the anonymous volume of a kept container and younger
+# build cache stay because the calls have the until filters and no -a or --all. Images, networks
+# and the bind mounts stay because make prune makes no other docker call and touches no file.
+reset other_default
+mkdir -p "$tmp/pg" && echo keep > "$tmp/pg/PG_VERSION"
+out=$(d prune 2>&1); rc=$?
+check "prune runs the three prunes in order, with the until filter of 72h" '[ $rc -eq 0 ] && [ "$(cat "$ds/calls")" = "docker info
+docker container prune -f --filter until=72h
+docker volume prune -f
+docker builder prune -f --filter until=72h" ]'
+check "prune removes no named volume and no build cache in use: no -a, no --all" '! grep -E -- " (-a|--all)( |$)" "$ds/calls"'
+check "prune touches no image, network, running container or bind mount" '! grep -E "docker (image|network|system|rm|stop|kill|compose)" "$ds/calls" && grep -qx other_default "$ds/networks" && [ "$(cat "$tmp/pg/PG_VERSION")" = keep ]'
+check "prune prints the space that each step freed" '[ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 3 ] && [[ $out == *"(container)"* && $out == *"(volume)"* && $out == *"(builder)"* ]]'
+reset other_default
+out=$(d prune PRUNE_AGE=24h 2>&1); rc=$?
+check "prune PRUNE_AGE=24h gives the age to the container and build cache prunes" '[ $rc -eq 0 ] && grep -qx "docker container prune -f --filter until=24h" "$ds/calls" && grep -qx "docker builder prune -f --filter until=24h" "$ds/calls"'
+for step in container volume builder; do
+  reset other_default; echo "$step" > "$ds/prune-fails"
+  name=$step; [ "$step" = builder ] && name="build cache"
+  out=$(d prune 2>&1); rc=$?
+  check "a failed $step prune warns, the other steps run, prune exits non-zero" '[ $rc -ne 0 ] && [[ $out == *"prune: warning, the $name prune failed"* ]] && [ "$(grep -c " prune -f" "$ds/calls")" -eq 3 ] && [ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 2 ]'
+done
+rm -f "$ds/prune-fails"
+reset; rm -f "$ds/networks"
+out=$(d prune 2>&1); rc=$?
+check "prune without docker fails, says why and runs no step" '[ $rc -ne 0 ] && [[ $out == *"prune: docker is not reachable"* ]] && ! grep -q " prune" "$ds/calls"'
+reset other_default
+out=$(WATCHTOWER_RUN=1 d prune 2>&1); rc=$?
+check "prune with the run marker fails, says why and makes no docker call" '[ $rc -ne 0 ] && [[ $out == *"prune: not run, WATCHTOWER_RUN is set"* ]] && [ ! -s "$ds/calls" ]'
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

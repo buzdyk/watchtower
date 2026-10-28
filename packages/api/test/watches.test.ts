@@ -238,6 +238,9 @@ describe("mark a watch done", () => {
     const otherRun = await agentRun(client, "WT-2");
     await client.questions.create(questionInput(otherRun.id));
     await client.questions.answer(question.id, { optionKey: "a", text: null });
+    // The runner gives the answer to the agent and acks its wakeup.
+    const [wakeup] = (await client.wakeups.pending()).filter((w) => w.runId === run.id);
+    await client.wakeups.ack(wakeup!.id);
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
   });
 

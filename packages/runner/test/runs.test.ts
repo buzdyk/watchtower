@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, type InProgressWatch, Run, UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, type InProgressWatch, Run, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
 import type { LinearIssue } from "../src/linear.ts";
@@ -421,19 +421,41 @@ describe("claim", () => {
     expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: expect.objectContaining({ since, retryAt }) });
   });
 
-  it("stops on an UnreadableRunError with a null body, as the client gives for a response cut off mid-body, and does not give the parse error as the cause", async () => {
+  it("stops on an UnreadableBodyError with the body reason, backs off and reports the stop", async () => {
+    let clock = Date.parse("2026-10-26T09:00:00.000Z");
+    const log = vi.fn();
+    const { fake, runner } = setup({ queue: [], log, now: () => clock });
+    const cutOff = () => new UnreadableBodyError(200, new SyntaxError("Unterminated string in JSON at position 25"));
+    const reason = "The claim response body cannot be read as JSON: Unterminated string in JSON at position 25";
+    fake.runs.claim.mockRejectedValueOnce(cutOff()).mockRejectedValueOnce(cutOff());
+    await runner.claim();
+    expect(log).toHaveBeenCalledWith(`claim: ${reason}. The runner stops claiming runs until 2026-10-26T09:01:00.000Z.`);
+    expect(fake.runner.report).toHaveBeenLastCalledWith({
+      claimStop: { reason, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:01:00.000Z" },
+    });
+    expect(fake.runs.failUnreadable).not.toHaveBeenCalled();
+
+    clock += 59_999;
+    await runner.claim();
+    expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+
+    clock += 1;
+    await runner.claim();
+    expect(fake.runs.claim).toHaveBeenCalledTimes(2);
+    expect(fake.runner.report).toHaveBeenLastCalledWith({
+      claimStop: { reason, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:03:00.000Z" },
+    });
+  });
+
+  it("stops on an UnreadableRunError with a JSON null body with the parse reason, not the body reason", async () => {
     const log = vi.fn();
     const { fake, runner } = setup({ queue: [], log });
     fake.runs.claim.mockRejectedValueOnce(new UnreadableRunError(null, null, Run.safeParse(null).error!));
     await runner.claim();
-    expect(log).toHaveBeenCalledWith(
-      expect.stringMatching(/^claim: The claim response has no readable JSON body: it is cut off, not JSON, or null\. /),
-    );
-    expect(log).not.toHaveBeenCalledWith(expect.stringContaining("does not parse"));
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/^claim: The claimed run without an ID does not parse: /));
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining("cannot be read as JSON"));
     expect(fake.runner.report).toHaveBeenLastCalledWith({
-      claimStop: expect.objectContaining({
-        reason: "The claim response has no readable JSON body: it is cut off, not JSON, or null",
-      }),
+      claimStop: expect.objectContaining({ reason: expect.stringMatching(/^The claimed run without an ID does not parse: /) }),
     });
   });
 
