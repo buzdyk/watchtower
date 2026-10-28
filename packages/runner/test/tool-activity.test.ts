@@ -81,7 +81,7 @@ describe("toolSummary", () => {
     expect(toolSummary("Bash", { command: "  \n cat <<EOF\nKEY=v" }, mask)).toBe("cat");
   });
 
-  it("skips the character after a backslash outside quotes", () => {
+  it("skips the character after a backslash outside single quotes", () => {
     // The escaped quote does not open a quote, so the marker after it is outside quotes.
     expect(toolSummary("Bash", { command: "echo \\' <<EOF\nKEY=v" }, mask)).toBe("echo \\'");
     // The escaped quote does not close the quote, so the marker is still inside it.
