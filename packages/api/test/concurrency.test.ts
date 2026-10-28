@@ -87,10 +87,11 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
 
   // A watch on an issue whose first run is done: it takes a new run. A watch without an issue is a chat, and a
   // chat takes only chat runs, so the watch has an issue. An issue has one watch that is not done at most, so
-  // each watch gets an issue of its own.
+  // each watch gets an issue of its own: nextIssue gives a new key at each call.
   let issues = 0;
+  const nextIssue = () => `WT-${++issues}`;
   async function idleWatch(app: App): Promise<string> {
-    const { body } = await call(app, "POST", "/watches", { issue: `WT-${++issues}`, prompt: "Look into the logs" });
+    const { body } = await call(app, "POST", "/watches", { issue: nextIssue(), prompt: "Look into the logs" });
     expect((await call(app, "PATCH", `/runs/${body.run.id}`, { status: "done" })).status).toBe(200);
     return body.watch.id;
   }
@@ -144,7 +145,7 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
       it("gives one queued run to one of two claims at the same time, and 204 to the other", async () => {
         const [first, second] = pair();
         for (let i = 0; i < 10; i++) {
-          const { body } = await call(first, "POST", "/watches", { issue: `WT-${i + 1}`, prompt: `Look into the logs ${i}` });
+          const { body } = await call(first, "POST", "/watches", { issue: nextIssue(), prompt: `Look into the logs ${i}` });
           const results = await Promise.all([first, second].map((app) => call(app, "POST", "/runs/claim")));
           expect(results.map((r) => r.status).sort()).toEqual([200, 204]);
           expect(results.find((r) => r.status === 200)!.body).toMatchObject({ id: body.run.id, status: "running" });
