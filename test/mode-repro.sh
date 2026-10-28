@@ -1,6 +1,7 @@
 #!/bin/bash
 # Checks scripts/mode-repro in a temp dir: a candidate that cannot run is an error, not a drop,
-# and a chmod that never gives 755 does not loop forever. Few loops keep the test fast.
+# a chmod that never gives 755 does not loop forever, and the watcher check counts only the
+# worktrees that git can read. Few loops keep the test fast.
 set -u
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -45,5 +46,19 @@ repro "$tmp/bin"
 check "an edit candidate without node is an error, exit 2" '[ $rc -eq 2 ] && [[ $out == *"the edit candidate cannot run"* ]]'
 check "an edit candidate without node is not a drop" '[[ $out != *dropped* ]]'
 check "the temp dir is gone after the error" '[ "$left" -eq 0 ]'
+
+# The watcher check in a clone: no worktree, then a worktree with a mode change and a dir that is
+# not a git repo.
+mkdir -p "$tmp/clone/.worktrees"
+WATCHTOWER_REPO="$tmp/clone" repro
+check "the watcher counts no worktree when .worktrees is empty" \
+  '[[ $out == *"change: 0/0, git diff failed 0"* ]]'
+w="$tmp/clone/.worktrees/w"
+git init -q "$w" && printf '#!/bin/sh\n' >"$w/run" && chmod 755 "$w/run" &&
+  git -C "$w" add run && git -C "$w" -c user.name=t -c user.email=t@t commit -qm run && chmod 644 "$w/run"
+mkdir "$tmp/clone/.worktrees/not-git"
+WATCHTOWER_REPO="$tmp/clone" repro
+check "the watcher finds a 100755 => 100644 change, and counts a failed git diff apart" \
+  '[[ $out == *"change: 1/1, git diff failed 1"* ]]'
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
