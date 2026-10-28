@@ -493,6 +493,44 @@ describe("suggestion cards", () => {
     },
   );
 
+  it.each([
+    ["Start dev", "Link this watch"],
+    ["Link this watch", "Start dev"],
+    ["Link this watch", "Link this watch"],
+  ] as const)("moves no focus when a %s that fails after a 409 on %s ends the wait", async (next, first) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const start = heldFailure();
+    const link = heldFailure();
+    const held = { "Start dev": start.held, "Link this watch": link.held };
+    let open: Watch[] = [];
+    page([suggestion()], {
+      issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
+      watches: async () => open,
+      createWatch: start.call,
+      linkWatch: link.call,
+    });
+    const c = await card("WT-20");
+    const button = await within(c).findByRole("button", { name: first });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await blurWhenDisabled(button);
+    act(() => held[first].reject(new ApiRequestError(409, { error: "the issue has an active watch" })));
+    await waitFor(() => expect(within(c).getByRole("button", { name: first })).toHaveFocus());
+    const other = within(c).getByRole("button", { name: next });
+    other.focus();
+    await user.keyboard("{Enter}");
+    await blurWhenDisabled(other);
+    act(() => held[next].reject(new Error("the store is down")));
+    await waitFor(() => expect(within(c).getByRole("button", { name: next })).toHaveFocus());
+    act(() => other.blur());
+    expect(document.body).toHaveFocus();
+    open = [watch({ id: "w5", issue: "WT-20" })];
+    await reload();
+    expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+  });
+
   it("keeps the focus in the message box when a load finds a watch after a 409", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
