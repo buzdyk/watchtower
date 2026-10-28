@@ -263,6 +263,10 @@ out=$(hooked "procs=\"\$procs $q\"; starts=\"\$starts $q:1\"")
 for _ in $(seq 10); do [ "$(stubs)" -eq 0 ] && break; sleep 0.1; done
 check "a child of the scan with a new start time gets no SIGKILL, the runner gets it" \
   '[[ $out == *SIGKILL* ]] && intact && [ -z "$(serving "$STUB_CWD")" ] && [ "$(stubs)" -eq 0 ]'
+# The hook records a start time that is not the stand-in's, then add records the tree of the stand-in again.
+standin
+out=$(hooked "starts=\"\$starts $q:1\"; for c in \$(pgrep -P $q); do starts=\"\$starts \$c:1\"; done; add $q")
+check "a pid of the scan that add finds again keeps its first start time, and gets no signal" 'intact'
 m runner >/dev/null
 
 STUB=ignore-term m runner >/dev/null
