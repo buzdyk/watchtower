@@ -46,7 +46,10 @@ WORKTREE := $(shell { grep -qs '^gitdir: .*/worktrees/[^/]*$$' .git || \
 # WORKTREE_RUNNER=1 asks for one. make runner starts one.
 # The runner sets WATCHTOWER_RUN in the env of each run. A chat runs in the primary checkout of the
 # runner, where the worktree check finds nothing. With the marker, make up starts no runner, also
-# with WORKTREE_RUNNER=1, and make runner fails.
+# with WORKTREE_RUNNER=1, and make runner fails. make up and make down do not stop the runner
+# either: the chat shares .data/runner.pid with the live runner, the stop ends the chat too, and
+# with the marker nothing starts the runner again. In a worktree, a run then also keeps a runner
+# that a person started there, and that runner talks to the new api of the make up.
 UP_RUNNER := $(if $(WATCHTOWER_RUN),,$(if $(WORKTREE),$(filter 1,$(WORKTREE_RUNNER)),1))
 
 # The runner reads the API URL and the token from its env. The port of .env wins over the
@@ -102,6 +105,8 @@ export WATCHTOWER_UID WATCHTOWER_GID
 ## Start or restart the stack: stop the runner, prune the watchtower-* networks, make .data/pg,
 ## compose up (db, api, web, browser), then start the runner.
 ## In a worktree, no runner starts unless WORKTREE_RUNNER=1. With WATCHTOWER_RUN, no runner starts.
+## With WATCHTOWER_RUN, the runner does not stop: a run of the runner never stops the runner (see
+## UP_RUNNER).
 ## The runner stops first: an old runner must not claim a run from a new api that it cannot read.
 ## If compose fails, no runner runs until the next make up or make runner.
 ## --renew-anon-volumes gives each container the node_modules of the new image. Without it, a
@@ -114,7 +119,11 @@ export WATCHTOWER_UID WATCHTOWER_GID
 ## The mkdir comes before compose up: else Docker makes .data/pg as root for the bind mount, and
 ## watchtower-db cannot write to it.
 up:
+ifneq ($(WATCHTOWER_RUN),)
+	@echo "runner: not stopped, WATCHTOWER_RUN is set: a run of the runner made this call."
+else
 	@$(stop_runner)
+endif
 	@$(prune_networks)
 	@mkdir -p $(PG)
 	$(COMPOSE) up -d --build --renew-anon-volumes $(SERVICES)
@@ -129,8 +138,14 @@ endif
 ## Stop the runner, then remove the containers, their anonymous node_modules volumes and the
 ## <project>_default network of the stack. The bind mounts (.data/, with the database in .data/pg)
 ## stay. On a stack that is not up, compose down does nothing.
+## With WATCHTOWER_RUN, the runner does not stop: a run of the runner never stops the runner (see
+## UP_RUNNER).
 down:
+ifneq ($(WATCHTOWER_RUN),)
+	@echo "runner: not stopped, WATCHTOWER_RUN is set: a run of the runner made this call."
+else
 	@$(stop_runner)
+endif
 	$(COMPOSE) down -v
 
 ## Restart the runner only. In a worktree too, against the api of the worktree.
