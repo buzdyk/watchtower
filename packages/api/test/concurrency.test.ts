@@ -96,6 +96,8 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
 
   for (const [label, pair] of pairs) {
     describe(label, () => {
+      // No index backs the check of done: without the lock, done does not see the run of the open
+      // transaction, and marks the watch done next to a queued run.
       it("runs the second write after the commit of the first, on its data", async () => {
         const [first, second] = pair();
         const watchId = await idleWatch(first);
@@ -110,14 +112,15 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
           await released;
         });
         await inserted;
-        const started = call(second, "POST", `/watches/${watchId}/runs`, { kind: "scoping", prompt: "Second" });
-        expect(await within(started, 300)).toBe("pending");
+        const done = call(second, "POST", `/watches/${watchId}/done`);
+        expect(await within(done, 300)).toBe("pending");
         release();
         await held;
-        expect(await started).toMatchObject({
+        expect(await done).toMatchObject({
           status: 409,
-          body: { error: "the watch already has a queued, running, waiting or interrupted run" },
+          body: { error: "the watch has a queued, running, waiting or interrupted run" },
         });
+        expect((await call(first, "GET", `/watches/${watchId}`)).body).toMatchObject({ id: watchId, doneAt: null });
       });
 
       it("gives 201 to one of two new runs of one watch at the same time, and 409 to the other", async () => {
