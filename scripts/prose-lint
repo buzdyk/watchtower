@@ -241,7 +241,7 @@ case "${1:-}" in
       function esc(s) { gsub(/%/, "%25", s); gsub(/\r/, "%0D", s); return s }
       function prop(s) { s = esc(s); gsub(/:/, "%3A", s); gsub(/,/, "%2C", s); return s }
       { printf "::warning file=%s,line=%s::%s: %s\n", prop($1), $2, esc($3), esc($5 != "" ? $5 : "\"" $4 "\"") }
-      END { printf "::notice::prose-lint: %d hits\n", NR }' <<<"$out"
+      END { printf "::notice::prose-lint: %d %s\n", NR, (NR == 1 ? "hit" : "hits") }' <<<"$out"
     exit 1 ;;
 
   *)

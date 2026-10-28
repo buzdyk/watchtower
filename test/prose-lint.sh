@@ -190,6 +190,8 @@ check "--github: a symlink to a directory gives no files, so its target file giv
   '[ "$(cd "$tmp/link" && "$OLDPWD/scripts/prose-lint" --github docs/skills/x/SKILL.md .claude/skills/x | grep -c "^::warning")" = 1 ]'
 check "file mode: a directory walk does not follow a symlink to a directory" \
   '[ "$(lint "$tmp/link")" = "1: guard" ]'
+check "--github: a notice gives 1 hit for one hit" \
+  '[ "$(scripts/prose-lint --github "$tmp/dir/a.md" | tail -n 1)" = "::notice::prose-lint: 1 hit" ]'
 for i in $(seq 12); do echo "a guard"; done >"$tmp/src/many.md"
 check "--github: a notice gives the number of all hits" \
   '[ "$(scripts/prose-lint --github "$tmp/src/many.md" | tail -n 1)" = "::notice::prose-lint: 12 hits" ]'
