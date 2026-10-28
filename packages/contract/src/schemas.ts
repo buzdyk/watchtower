@@ -1030,7 +1030,7 @@ export const DraftRun = z.object({ runId: Id });
 // The runner stores the result of a step on the doc. "create" stores the key of the new issue.
 // linearUpdatedAt: the updatedAt of the issue after the write of the step. It becomes the linearUpdatedAt
 // of the doc, so a doc that is saved again does not read the write of the publish as a change in Linear.
-// textHash: on "write", the sha256 hex of `${title}\n${description}` that the write put in Linear. It
+// textHash: on "write", the sha256 hex of `${title}\n${description}` that Linear stored after the write. It
 // becomes the textHash of the member of the issue, so the drift check compares against the text that the
 // publish wrote, also after a save of the doc sets writtenAt to null.
 export const MarkDraftDoc = z
