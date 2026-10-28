@@ -2,8 +2,8 @@
 # scripts/prose-lint : flag Claude-flavoured prose in docs and in code comments.
 #
 # Rules live in scripts/prose-lint.d/patterns (one label + regex per line); add to
-# that file as new tics show up. Three modes: lint files by hand, gate Claude's
-# writes before they reach disk (refusing a flagged file at most twice), or lint
+# that file as new tics show up. Three modes: lint files by hand, check Claude's
+# writes before they reach disk (a flagged file is refused at most twice), or lint
 # the changed files of a PR in CI.
 #
 # Usage:
@@ -16,11 +16,11 @@
 #                                     # then a ::notice with the number of hits
 #   scripts/prose-lint --help
 #
-# Prose files (.md, .mdx, .txt) are linted whole. For code files (.ts, .tsx, .sh,
-# Makefile, and a file with a sh or bash shebang and no extension) only the comment
-# text is linted, with the line number of the source file. The extractors are
-# scripts/prose-lint.d/comments-*.awk. A file of another type, given by name, is
-# linted whole.
+# Prose files (.md, .mdx, .txt) are linted whole. For code files (.ts, .tsx, .sh, .bash,
+# Makefile, makefile, GNUmakefile, .mk, and a file with a sh or bash shebang and no
+# extension) only the comment text is linted, with the line number of the source file.
+# The extractors are scripts/prose-lint.d/comments-*.awk. A file of another type,
+# given by name, is linted whole.
 #
 # Hook behaviour: a flagged write is refused with the hits fed back to Claude so it
 # rewrites. The same file is refused at most PROSE_LINT_MAX_REFUSALS times (default 2)
