@@ -26,7 +26,7 @@ created before that time has the label "file or scope": a `scope` answer for it 
 answer for it stays unsafe.
 
 The store keeps only the `createdAt` of an extraction, not the time of the File. An extraction created before
-the merge and filed after it also gets "file or scope".
+that time and filed after it also gets "file or scope".
 
 ## The decision rule of WT-22
 
