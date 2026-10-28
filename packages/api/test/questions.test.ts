@@ -185,6 +185,23 @@ describe("questions", () => {
     expect((await call("GET", "/wakeups")).body).toHaveLength(1);
   });
 
+  // The answer is the lock of its wakeup: one answer, one wakeup, so one resume (WT-450).
+  it("takes one of two answers that run one after the other, with one wakeup", async () => {
+    const { call, run } = await withRun();
+    const question = (await call("POST", "/questions", questionInput(run.id))).body;
+
+    const results = await Promise.all([
+      call("POST", `/questions/${question.id}/answer`, { optionKey: "a" }),
+      call("POST", `/questions/${question.id}/answer`, { optionKey: "b" }),
+    ]);
+    expect(results.map((r) => r.status).toSorted()).toEqual([200, 409]);
+    const answered = results.find((r) => r.status === 200)!.body;
+    expect((await call("GET", `/questions/${question.id}`)).body.answer.optionKey).toBe(answered.answer.optionKey);
+    expect((await call("GET", "/wakeups")).body).toEqual([
+      expect.objectContaining({ runId: run.id, reason: "question-answered", refId: question.id }),
+    ]);
+  });
+
   it("validates the answer", async () => {
     const { call, run } = await withRun();
     const question = (await call("POST", "/questions", questionInput(run.id))).body;
