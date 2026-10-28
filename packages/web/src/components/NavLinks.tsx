@@ -98,7 +98,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           ))}
         </ul>
       </li>
-      {/* The pages for a look back, not for work: they go last, in a quieter color. */}
+      {/* The pages for a look back and the ops page, not for work on an issue: they go last, in a quieter color. */}
       <li className="nav-minor">
         <ul className="nav-links">
           <li>

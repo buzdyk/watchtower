@@ -992,7 +992,7 @@ button.link-button:disabled {
   margin: var(--space-3) 0 0;
 }
 
-/* The summary of an op has paragraphs. */
+/* A summary, an error and a reason can have paragraphs. */
 .run-summary,
 .run-error,
 .run-reason {
