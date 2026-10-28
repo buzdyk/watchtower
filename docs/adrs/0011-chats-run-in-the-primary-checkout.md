@@ -23,7 +23,8 @@ issues also read `worktrees.root`.
 The runner gives a run none of its tokens (`SECRETS` in `session-env.ts`). The devcontainer
 has a `gh` login and the OAuth login of the Linear MCP server.
 
-`GLOSSARY.md` uses "Chat" for the messages of a watch, the first tab of the watch page.
+Before this ADR, `GLOSSARY.md` used "Chat" for the messages of a watch, the first tab of the
+watch page.
 
 ## Decision
 
