@@ -17,6 +17,7 @@ import {
   samePr,
   unfiledBlock,
   type Activity,
+  type Ask,
   type Extraction,
   type MergedWatchResult,
   type Message,
@@ -30,6 +31,7 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { extractions, fields, issues, questions, runs, sightings, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
+import { listAsks } from "./asks.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { active, insertRun, requireChatFits, selectRuns, toRun } from "./runs.ts";
@@ -56,7 +58,7 @@ export async function lockWatch(store: Store, id: string): Promise<Watch> {
   return row;
 }
 
-// Throws 409 when the user marked the watch done. A done watch gets no new run and no new extraction.
+// Throws 409 when the user marked the watch done. A done watch gets no new run, no new extraction and no new ask.
 export function requireNotDone(watch: Watch) {
   if (watch.doneAt) throw conflict("the watch is done");
 }
@@ -398,6 +400,10 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     .get("/:id/extractions", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));
       return c.json((await listExtractions(db, watch.id)) satisfies Extraction[]);
+    })
+    .get("/:id/asks", async (c) => {
+      const watch = await requireWatch(db, c.req.param("id"));
+      return c.json((await listAsks(db, watch.id)) satisfies Ask[]);
     })
     .post("/:id/done", async (c) => {
       const watch = await db.write((tx) => markDone(tx, c.req.param("id")));

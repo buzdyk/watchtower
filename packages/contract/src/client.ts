@@ -199,6 +199,16 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Oldest first.
       extractions: (watchId: string) =>
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),
+      // Oldest first.
+      asks: (watchId: string) => call("GET", `/watches/${id(watchId)}/asks`, z.array(s.Ask)),
+    },
+    asks: {
+      // The asks of all the watches. Newest first.
+      list: (params: { status?: s.AskStatus } = {}) => call("GET", `/asks${query(params)}`, z.array(s.Ask)),
+      // An open ask on the watch of the run.
+      record: (input: s.RecordAsk) => call("POST", "/asks", s.Ask, input),
+      done: (askId: string) => call("POST", `/asks/${id(askId)}/done`, s.Ask),
+      dismiss: (askId: string) => call("POST", `/asks/${id(askId)}/dismiss`, s.Ask),
     },
     extractions: {
       // The extractions of all the watches. Newest first.
@@ -262,10 +272,11 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
-      // runner-restarted wakeup, or is failed after INTERRUPT_LIMIT of them in a row. 409 when the run is
-      // not running.
-      interrupt: (runId: string, reason: string) =>
-        call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason } satisfies s.InterruptRun),
+      // runner-restarted wakeup, or is failed after INTERRUPT_LIMIT of them in a row. With resumeAt, the turn
+      // ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the run does not fail.
+      // 409 when the run is not running.
+      interrupt: (runId: string, reason: string, more: Omit<s.InterruptRun, "reason"> = {}) =>
+        call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason, ...more } satisfies s.InterruptRun),
       // The runner starts the agent of the run, and then beats while the agent works.
       heartbeat: (runId: string) => call("POST", `/runs/${id(runId)}/heartbeat`, s.Run),
       // The text the agent writes in the run. It goes into the chat of the watch of the run.
@@ -398,7 +409,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("POST", `/drafts/${id(root)}/publish/done`, s.ScopingDraft, input),
     },
     wakeups: {
-      // Without kind: no wakeup of an ops run (the runner). kind ops: only the wakeups of ops runs (the supervisor).
+      // Also the wakeups that are not due yet, each with its dueAt. Without kind: no wakeup of an ops run (the
+      // runner). kind ops: only the wakeups of ops runs (the supervisor).
       pending: (params: s.ClaimQuery = {}) => call("GET", `/wakeups${query(params)}`, z.array(s.Wakeup)),
       ack: (wakeupId: string, input?: s.AckWakeup) => call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup, input),
     },

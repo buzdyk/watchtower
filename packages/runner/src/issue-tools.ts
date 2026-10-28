@@ -19,8 +19,8 @@ export type IssueToolContext = {
   run: RunContext;
   linear: LinearPort;
   github: GitHubPort;
-  // The branch that the PR goes into.
-  base: string;
+  // The branch that the PR goes into, read at each open_pr.
+  base: () => Promise<string>;
 };
 
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
@@ -48,7 +48,7 @@ export function prTitle(key: string, title: string): string {
 // is open and the issue stays In Review, so the tools leave out open_pr and hand_back. WT-193 tracks a
 // hand-back for a handoff run.
 export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = false }: { inReview?: boolean } = {}) {
-  const { client, issue, run: r, linear, github, base } = ctx;
+  const { client, issue, run: r, linear, github } = ctx;
   let handedBack = false;
   // The result of the last open_pr call of this turn: the PR URL, or the error of the tool.
   let pr: { url: string } | { error: string } | null = null;
@@ -69,6 +69,7 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = f
               `The worktree has uncommitted changes: ${dirty.join(", ")}. Commit them on the current branch, then call open_pr again.`,
             );
           }
+          const base = await ctx.base();
           if ((await github.ahead({ cwd: r.worktree, base })) < 1) {
             throw new Error(
               `The branch has no commits ahead of origin/${base}. Commit the change, then call open_pr again.`,

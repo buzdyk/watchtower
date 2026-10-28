@@ -28,7 +28,7 @@ function setup({ handoff = true, secrets = { GH_TOKEN: "gh-secret-123" } } = {})
     watchId: "w1",
     issue: "WT-12",
     linear,
-    work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree }, linear, github, base: "main" },
+    work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree }, linear, github, base: async () => "main" },
     ...(handoff ? { handoff: { prUrl, secrets } } : {}),
   });
   const call = (name: string, args: Record<string, unknown>) =>

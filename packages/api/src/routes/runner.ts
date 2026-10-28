@@ -13,7 +13,8 @@ import { type Api, first } from "../db/index.ts";
 import { runnerReport } from "../db/schema.ts";
 import { now, readBody } from "../http.ts";
 
-// The last report of the state of the claim of the runner. A new report replaces it.
+// The last report of the state of the claim of the runner, and of its pause at a usage limit. A new report
+// replaces it.
 // The runner lease (WT-436) is on the same row: one runner process works at a time.
 export function runnerRoutes(db: Api) {
   const state = async (): Promise<RunnerState> => {
@@ -22,7 +23,10 @@ export function runnerRoutes(db: Api) {
     if (!row?.reportedAt) return { report: null };
     const { claimStopReason: reason, claimStopSince: since, claimRetryAt: retryAt, reportedAt } = row;
     const claimStop = reason !== null && since !== null && retryAt !== null ? { reason, since, retryAt } : null;
-    return { report: { claimStop, reportedAt } satisfies RunnerReport };
+    const { usageLimitSince, usageLimitResetsAt: resetsAt, usageLimitType: limit } = row;
+    const usageLimit =
+      usageLimitSince !== null && resetsAt !== null ? { since: usageLimitSince, resetsAt, limit } : null;
+    return { report: { claimStop, usageLimit, reportedAt } satisfies RunnerReport };
   };
 
   type LeaseRow = { leaseRunner: string | null; leasePid: number | null; leaseExpiresAt: string | null };
@@ -41,11 +45,14 @@ export function runnerRoutes(db: Api) {
     new Hono()
       // The API stamps the time with its own clock, as it does for the report of the checkout.
       .put("/", async (c) => {
-        const { claimStop } = await readBody(c, ReportRunner);
+        const { claimStop, usageLimit } = await readBody(c, ReportRunner);
         const row = {
           claimStopReason: claimStop?.reason ?? null,
           claimStopSince: claimStop?.since ?? null,
           claimRetryAt: claimStop?.retryAt ?? null,
+          usageLimitSince: usageLimit?.since ?? null,
+          usageLimitResetsAt: usageLimit?.resetsAt ?? null,
+          usageLimitType: usageLimit?.limit ?? null,
           reportedAt: now(),
         };
         await db.write((tx) =>

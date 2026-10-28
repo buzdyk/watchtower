@@ -740,6 +740,14 @@ describe("watches in progress", () => {
     expect(within(card).getByRole("link", { name: "No issue: Look at the logs" })).toHaveAttribute("href", "/watches/w3");
   });
 
+  it("shows the blockers that hold the queued dev run of a watch (WT-120)", async () => {
+    const latestRun = run({ kind: "implementation", heldBy: ["WT-7", "WT-8"] });
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun })] }), "/watches/dev");
+    const card = await v.findByRole("article");
+    expect(card).toHaveTextContent("Waiting for WT-7, WT-8");
+    expect(within(card).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/issues/WT-8");
+  });
+
   it("shows the empty text of the section", async () => {
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch()] }), "/watches/handoff");
     expect(await v.findByText("No watches in handoff.")).toBeInTheDocument();

@@ -12,8 +12,8 @@
 #   WORKTREE_SKIP_INSTALL=1  no pnpm install (the tests use it).
 #   WORKTREE_FETCH_TIMEOUT   the seconds that git fetch can take. Default: 60.
 #
-# The install: scripts/install-deps, in the dir of this script. It holds the install lock that
-# the worktrees of /workspace and of repos/watchtower share. See its header.
+# The install: scripts/install-deps, in the dir of this script. It holds the install lock of the
+# pnpm store. Each filesystem has its own store and lock. See its header.
 #
 # The branch:
 #   - a local branch $BRANCH: the worktree uses it. When origin/$BRANCH is ahead of it, the

@@ -28,6 +28,7 @@ describe("runs", () => {
       branch: null,
       prUrl: null,
       baseSha: null,
+      base: null,
       error: null,
       sdkSessionId: null,
       lastHeartbeatAt: null,
@@ -248,6 +249,60 @@ describe("runs", () => {
     const claimed = await client.runs.claim();
     expect(claimed).toMatchObject({ id: first.id, status: "running" });
     expect(claimed?.claimedAt).toBe(claimed?.updatedAt);
+  });
+
+  // WT-120: the runner holds a dev run with two or more open blockers that have a branch.
+  it("skips a held run in the claim until the runner clears heldBy", async () => {
+    const { client } = await setup();
+    const held = await startRun(client, "WT-1");
+    const next = await startRun(client, "WT-2");
+    expect(held.heldBy).toEqual([]);
+    expect((await client.runs.update(held.id, { heldBy: ["WT-7", "WT-8"] })).heldBy).toEqual(["WT-7", "WT-8"]);
+
+    expect(await client.runs.claim()).toMatchObject({ id: next.id, status: "running" });
+    expect(await client.runs.claim()).toBeNull();
+
+    await client.runs.update(held.id, { heldBy: [] });
+    expect(await client.runs.claim()).toMatchObject({ id: held.id, status: "running", heldBy: [] });
+  });
+
+  it("puts a claimed run back in the queue with heldBy and no claim time, and clears heldBy on another status", async () => {
+    const { client } = await setup();
+    const run = await startRun(client, "WT-1");
+    await client.runs.claim();
+
+    const back = await client.runs.update(run.id, { status: "queued", heldBy: ["WT-7", "WT-8"] });
+    expect(back).toMatchObject({ status: "queued", heldBy: ["WT-7", "WT-8"], claimedAt: null });
+    expect(await client.runs.claim()).toBeNull();
+
+    expect(await client.runs.update(run.id, { status: "failed", error: "Stopped." })).toMatchObject({ heldBy: [] });
+  });
+
+  // The hold check of the runner reads the queue, and the claim of another runner can take the run before
+  // the hold check writes heldBy.
+  it("does not hold a run that left the queue (WT-120)", async () => {
+    const { client } = await setup();
+    const run = await startRun(client, "WT-1");
+    await client.runs.claim();
+
+    expect(await client.runs.update(run.id, { heldBy: ["WT-7", "WT-8"] })).toMatchObject({ status: "running", heldBy: [] });
+    expect((await client.runs.get(run.id)).heldBy).toEqual([]);
+  });
+
+  it("clears heldBy on a change to a status other than queued, also when the body sends one (WT-120)", async () => {
+    const { client } = await setup();
+    const run = await startRun(client, "WT-1");
+    await client.runs.update(run.id, { heldBy: ["WT-7"] });
+
+    expect(await client.runs.update(run.id, { status: "failed", heldBy: ["WT-8"] })).toMatchObject({ status: "failed", heldBy: [] });
+    expect((await client.runs.get(run.id)).heldBy).toEqual([]);
+  });
+
+  it("keeps the base of a dev run that the runner sets (WT-120)", async () => {
+    const { client } = await setup();
+    const { run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    expect((await client.runs.update(run.id, { base: "greg/wt-7-work" })).base).toBe("greg/wt-7-work");
+    expect((await client.runs.get(run.id)).base).toBe("greg/wt-7-work");
   });
 
   it("gives two claims at the same time different runs", async () => {
@@ -473,5 +528,24 @@ describe("the active run indexes", () => {
     } finally {
       error.mockRestore();
     }
+  });
+});
+
+describe("failedBefore of a run", () => {
+  const EARLIER = "push_branch failed: the gate found a secret.";
+
+  it("is set by a change to running, kept by a change to another status, and cleared by a change to running without it", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    expect(run.failedBefore).toBeNull();
+    await client.runs.update(run.id, { status: "failed", error: EARLIER });
+    const chat = await client.runs.update(run.id, { status: "running", error: null, failedBefore: { error: EARLIER } });
+    expect(chat).toMatchObject({ status: "running", error: null, failedBefore: { error: EARLIER } });
+    // Only a change to running sets it.
+    const ended = await client.runs.update(run.id, { status: "failed", error: EARLIER, failedBefore: null });
+    expect(ended.failedBefore).toEqual({ error: EARLIER });
+    await client.runs.update(run.id, { status: "done" });
+    const next = await client.runs.update(run.id, { status: "running", error: null });
+    expect(next.failedBefore).toBeNull();
   });
 });

@@ -96,13 +96,16 @@ async function requireNoActiveRun(store: Reader, run: { watchId: string; issue: 
 }
 
 // The runner-restarted wakeups of the run since its last other wakeup. A file-extraction wakeup and a
-// scoping-complete wakeup start no agent turn, so they do not count. A waiting run runs again only on an
+// scoping-complete wakeup start no agent turn, so they do not count. A usage-limit wakeup is not a stop of the
+// runner: it does not count, and it does not start the count again. A waiting run runs again only on an
 // answer or a chat message, and each of them makes a wakeup, so a wait also starts the count again.
 async function interruptsInARow(store: Reader, runId: string): Promise<number> {
   const reasons = await store
     .select({ reason: wakeups.reason })
     .from(wakeups)
-    .where(and(eq(wakeups.runId, runId), notInArray(wakeups.reason, ["file-extraction", "scoping-complete"])))
+    .where(
+      and(eq(wakeups.runId, runId), notInArray(wakeups.reason, ["file-extraction", "scoping-complete", "usage-limit"])),
+    )
     .orderBy(desc(wakeups.createdAt), desc(wakeups.seq));
   const other = reasons.findIndex((w) => w.reason !== "runner-restarted");
   return other === -1 ? reasons.length : other;
@@ -210,7 +213,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       return c.json(rows.map(toRun) satisfies Run[]);
     })
     // The write lock comes before the select of the oldest queued run, so two claims never get the same run.
-    // The WHERE also checks that the run is still queued, as a second check on the claim.
+    // The WHERE also checks that the run is still queued, as a second check on the claim. A held run waits for
+    // its blockers: the claim skips it until the runner clears heldBy.
     .post("/claim", async (c) => {
       const { kind } = validate(ClaimQuery, c.req.query());
       const run = await db.write(async (tx) => {
@@ -218,7 +222,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const oldest = tx
           .select({ id: runs.id })
           .from(runs)
-          .where(and(eq(runs.status, "queued"), ofClaimer(kind)))
+          .where(and(eq(runs.status, "queued"), sql`${runs.heldBy} = '[]'::jsonb`, ofClaimer(kind)))
           .orderBy(asc(runs.createdAt), asc(runs.seq))
           .limit(1);
         const [row] = await tx
@@ -249,10 +253,21 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         }
         // The change to running also sets the heartbeat. A waiting run keeps the heartbeat of its last turn,
         // and the heartbeat check of another runner must not find the new turn stale before its first beat.
+        // It also sets failedBefore for the new turn, null when the input has none, so that the error of an
+        // earlier chat turn on a failed run does not stay. Only a change to running sets failedBefore.
+        const { failedBefore = null, ...set } = input;
         const at = now();
+        const turn = input.status === "running" ? { lastHeartbeatAt: at, failedBefore } : {};
+        // Only a queued run is held. A run that goes back to the queue waits for a new claim.
+        const queue = input.status === "queued" ? { claimedAt: null } : input.status ? { heldBy: [] } : {};
+        // The hold check of the runner reads the queue before it writes heldBy. A run that left the queue since
+        // then is not held: the write of heldBy alone does not change it. A status other than queued clears heldBy,
+        // also when the body sends one.
+        const { heldBy, ...rest } = set;
+        const change = (input.status ?? run.status) === "queued" ? set : rest;
         const [row] = await tx
           .update(runs)
-          .set({ ...input, ...(input.status === "running" ? { lastHeartbeatAt: at } : {}), updatedAt: at })
+          .set({ ...queue, ...change, ...turn, updatedAt: at })
           .where(and(eq(runs.id, run.id), input.status === "running" ? ne(runs.status, "running") : undefined))
           .returning(fields(runs));
         // The global write lock of db.write (ADR 0014, WT-419) runs the writes one after the other on any pool
@@ -268,12 +283,14 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // The runner stopped before the turn of the run ended. The run is interrupted and gets a wakeup, so a
     // poll resumes it, or it fails after INTERRUPT_LIMIT interrupts in a row, so that a run that stops the
     // runner each time does not loop.
+    // With resumeAt, the turn ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the
+    // limit does not count it.
     .post("/:id/interrupt", async (c) => {
-      const { reason } = await readBody(c, InterruptRun);
+      const { reason, resumeAt } = await readBody(c, InterruptRun);
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         if (run.status !== "running") throw conflict(`only a running run can be interrupted; the run is ${run.status}`);
-        if ((await interruptsInARow(tx, run.id)) >= INTERRUPT_LIMIT) {
+        if (!resumeAt && (await interruptsInARow(tx, run.id)) >= INTERRUPT_LIMIT) {
           const error = `Interrupted ${INTERRUPT_LIMIT} times in a row.`;
           const [row] = await tx
             .update(runs)
@@ -282,7 +299,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .returning(fields(runs));
           return withStack(tx, row!);
         }
-        await addWakeup(tx, { reason: "runner-restarted", runId: run.id, refId: run.id });
+        const wakeup = resumeAt
+          ? { reason: "usage-limit" as const, dueAt: resumeAt }
+          : { reason: "runner-restarted" as const };
+        await addWakeup(tx, { ...wakeup, runId: run.id, refId: run.id });
         const [row] = await tx
           .update(runs)
           .set({ status: "interrupted", error: reason, updatedAt: now() })
