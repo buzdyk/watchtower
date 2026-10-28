@@ -18,18 +18,27 @@ export const issueHasActiveRun = (issue: string) =>
   conflict(`issue ${issue} already has a queued, running, waiting or interrupted run`);
 export const watchHasActiveRun = () => conflict("the watch already has a queued, running, waiting or interrupted run");
 
-// The 409 of requireNoActiveRun for a unique violation (23505) of an index on the active runs, or undefined.
-// The store holds the rule, so a write that the check did not stop gets the same error. drizzle puts the error
-// of the driver in `cause`.
-export function activeRunConflict(err: unknown): HttpError | undefined {
-  const pg = err instanceof Error ? (err.cause ?? err) : err;
-  if (typeof pg !== "object" || pg === null) return undefined;
-  const { code, constraint, detail } = pg as { code?: unknown; constraint?: unknown; detail?: unknown };
-  if (code !== "23505") return undefined;
-  if (constraint === "runs_active_watch_unique") return watchHasActiveRun();
-  if (constraint !== "runs_active_issue_unique") return undefined;
-  const issue = typeof detail === "string" ? /^Key \(issue\)=\((.*)\) already exists\.$/.exec(detail)?.[1] : undefined;
-  return issueHasActiveRun(issue ?? "of the run");
+// The unique indexes that back a check of the routes, with the 409 of the check. The write lock runs the check
+// and the write one at a time, so a route does not break them. A write that still breaks one gets 409, as the check gives.
+const uniqueConflicts: Record<string, (detail: unknown) => HttpError> = {
+  runs_active_issue_unique: (detail) =>
+    issueHasActiveRun(
+      (typeof detail === "string" ? /^Key \(issue\)=\((.*)\) already exists\.$/.exec(detail)?.[1] : undefined) ?? "of the run",
+    ),
+  runs_active_watch_unique: () => watchHasActiveRun(),
+  watches_open_issue_unique: () => conflict("the issue already has a watch that is not done"),
+};
+
+// The 409 for a unique violation (SQLSTATE 23505) of one of these indexes, or undefined. drizzle puts the
+// error of the driver in `cause`.
+export function uniqueConflict(err: unknown): HttpError | undefined {
+  for (let e = err; e instanceof Error; e = e.cause) {
+    const { code, constraint, detail } = e as { code?: unknown; constraint?: unknown; detail?: unknown };
+    if (code === "23505" && typeof constraint === "string" && Object.hasOwn(uniqueConflicts, constraint)) {
+      return uniqueConflicts[constraint]!(detail);
+    }
+  }
+  return undefined;
 }
 
 // The part of a zod schema the API uses. zod itself is a dependency of the contract only.

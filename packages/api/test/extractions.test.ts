@@ -449,6 +449,18 @@ describe("scope and dev", () => {
     expect((await startedOn(client)).watches).toEqual([expect.objectContaining({ id: blocker.watch.id })]);
   });
 
+  // The run of the other watch ended, but the watch is not done: a second watch on the issue cannot start.
+  it("links the issue and starts no watch when the issue has a watch that is not done", async () => {
+    const { client, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    await client.extractions.file(e.id, { then: "scope" });
+    const other = await client.watches.create({ issue: "WT-200" });
+    await client.runs.update(other.run.id, { status: "done" });
+    expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", issue: "WT-200", startedWatchId: null });
+    const open = (await client.watches.list({ issue: "WT-200" })).filter((w) => !w.doneAt);
+    expect(open).toEqual([expect.objectContaining({ id: other.watch.id })]);
+  });
+
   // A trigger inserts a rival active run when the link inserts its run, after the check for an active run.
   // The rival is in a watch with no issue. The default rival has the issue of the run and breaks only
   // runs_active_issue_unique. A rival with id "NEW.id" and issue "NULL" breaks only runs_pkey.
