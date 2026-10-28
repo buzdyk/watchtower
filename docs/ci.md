@@ -66,9 +66,10 @@ the VM in the profile `ci`, apart from the default profile. Do these steps on th
    with the URL of `buzdyk/watchtower` and the token from that page. Keep the default labels
    `self-hosted`, `Linux` and `ARM64`. Then install the runner as a service and start it:
    `sudo ./svc.sh install` and `sudo ./svc.sh start`. The service starts when the VM starts.
-   The VM image is a minimal Ubuntu image. In the VM, install the tools that the job uses:
-   `sudo apt-get install -y make git python3`. `pnpm test` runs `test/make.sh`, which calls
-   `make` and `python3`, and the shell tests call `git`.
+   The VM image is a minimal Ubuntu image without the apt package lists. In the VM, get the
+   lists, then install the tools that the job uses:
+   `sudo apt-get update && sudo apt-get install -y make git python3`. `pnpm test` runs
+   `test/make.sh`, which calls `make` and `python3`, and the shell tests call `git`.
 3. Login: add a LaunchAgent in `~/Library/LaunchAgents` that runs Colima at login. Set
    `ProgramArguments` to `/opt/homebrew/bin/colima start ci` and `RunAtLoad` to `true`. launchd
    gives an agent the PATH `/usr/bin:/bin:/usr/sbin:/sbin`, and Colima finds `limactl` through
