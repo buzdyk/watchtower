@@ -1821,8 +1821,8 @@ export function createRunner({
   // The line to log when the watch stays open after the merge of its PR, else null. A watch whose merge the
   // API stored (prMergedAt) gets no new question to GitHub: only the checks of Mark done can still fail.
   // A stacked PR has the branch of another PR as its base (WT-120). Its merge ends the watch only when its
-  // code is on prBase: the chain of its base PRs lands (WT-555). An open stacked PR whose base PR landed
-  // gets the base prBase.
+  // code is on prBase: each base PR of the chain merged after the PR above it merged into its branch, and the
+  // lowest base PR merged into prBase (WT-555). An open stacked PR whose base PR landed gets the base prBase.
   async function endMergedWatch(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
     let mergedAt = w.prMergedAt;
     if (!mergedAt) {
@@ -1831,9 +1831,10 @@ export function createRunner({
       if (pr.state === "MERGED" && pr.base === prBase) {
         mergedAt = pr.mergedAt;
       } else {
-        const chain = await landing(pr.base);
+        // An open PR has no merge time, so the order of the merges does not apply to it.
+        const chain = await landing(pr.base, pr.state === "MERGED" ? { url: prUrl, mergedAt: pr.mergedAt } : null);
         if (pr.state === "OPEN") {
-          if (chain.landed) return await retarget(prUrl, name);
+          if (chain.landed) return await retarget(w, prUrl, name);
           return chain.line && `merged check ${name}: no retarget of ${prUrl}: ${chain.line}`;
         }
         if (!chain.landed) {
@@ -1851,12 +1852,15 @@ export function createRunner({
 
   // Sets the base of an open stacked PR to prBase, after its base PR landed. The merge queue of WT-228 then
   // applies. The line of a failure, else null: the next check tries again.
-  async function retarget(prUrl: string, name: string): Promise<string | null> {
+  async function retarget(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
     try {
       await github.retargetPr({ cwd: worktrees.root, url: prUrl, base: prBase });
     } catch (err) {
       return `merged check ${name}: retarget of ${prUrl} to ${prBase} failed: ${err}`;
     }
+    // The merge check kept "no open PR on prBase" for the commits of the branch and of prBase. The new base does
+    // not change them, so the next merge check asks GitHub again.
+    if (w.issue) noOpenPr.delete(w.issue);
     log(`merged check ${name}: the base PR of ${prUrl} landed, so the runner retargets it to ${prBase}`);
     return null;
   }
@@ -1864,7 +1868,12 @@ export function createRunner({
   // Follows the chain of base PRs from the branch until a PR merged into prBase. landed: the merge time of
   // that PR. Else a line for the log, or null while a base PR is open: a later check looks again. The walk
   // stops after MAX_BASE_LEVELS levels, or at a branch that it saw before, so that a cycle of bases cannot loop.
-  async function landing(branch: string): Promise<{ landed: true; mergedAt: string } | { landed: false; line: string | null }> {
+  // child is the PR that merged into the branch, null for an open PR. A base PR carries the code of the child
+  // only when the child merged at or before the base PR merged.
+  async function landing(
+    branch: string,
+    child: { url: string; mergedAt: string } | null,
+  ): Promise<{ landed: true; mergedAt: string } | { landed: false; line: string | null }> {
     const seen = new Set<string>();
     for (let level = 0; level < MAX_BASE_LEVELS; level++) {
       if (seen.has(branch)) return { landed: false, line: `the chain of base PRs comes back to ${branch}` };
@@ -1874,6 +1883,13 @@ export function createRunner({
       if (pr.state !== "MERGED") {
         return { landed: false, line: pr.state === "OPEN" ? null : `the PR of ${branch}, ${pr.url}, closed without a merge` };
       }
+      if (child && Date.parse(child.mergedAt) > Date.parse(pr.mergedAt)) {
+        return {
+          landed: false,
+          line: `${child.url} merged into ${branch} after the PR of ${branch} merged into ${pr.base}, so its code is not on ${prBase}`,
+        };
+      }
+      child = { url: pr.url, mergedAt: pr.mergedAt };
       if (pr.base === prBase) return { landed: true, mergedAt: pr.mergedAt };
       branch = pr.base;
     }
