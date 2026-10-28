@@ -5,7 +5,10 @@ set -u
 cd "$(dirname "$0")/.."
 # A run of the runner has WATCHTOWER_RUN in its env, and with it no runner starts. The checks
 # below set it only where they test it. pnpm test runs this file with the marker.
-unset WATCHTOWER_RUN
+# WORKTREE_RUNNER=1 in the shell starts a runner in a worktree. The checks below set it only where
+# they test it.
+# The prune checks use the default NET_GRACE of 300 s, not the NET_GRACE of the shell.
+unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE
 tmp=$(mktemp -d)
 mkdir -p "$tmp/docker/ps" "$tmp/docker/created" && : > "$tmp/docker/networks"
 fails=0
@@ -100,7 +103,7 @@ printf 'COMPOSE_PROJECT_NAME=wt-test\nWATCHTOWER_API_PORT=10100\n' > "$tmp/env"
 out=$(COMPOSE_PROJECT_NAME=primary WATCHTOWER_API_PORT=8100 make -n up ENV_FILE="$tmp/env" 2>/dev/null)
 check "the project name of .env wins over the shell" '[[ $out == *"-p wt-test up -d --build"* ]]'
 check "up renews the anonymous node_modules volumes" '[[ $out == *"up -d --build --renew-anon-volumes watchtower-db watchtower-api watchtower-web watchtower-browser"* ]]'
-out=$(COMPOSE_PROJECT_NAME=primary WATCHTOWER_API_PORT=8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" print <<<'print: ; @echo $$WATCHTOWER_API_PORT $$WATCHTOWER_API_URL')
+out=$(env -u WATCHTOWER_API_URL COMPOSE_PROJECT_NAME=primary WATCHTOWER_API_PORT=8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE= print <<<'print: ; @echo $$WATCHTOWER_API_PORT $$WATCHTOWER_API_URL')
 check "the port of .env wins over the shell" '[ "$out" = "10100 http://localhost:10100" ]'
 out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE= print <<<'print: ; @echo $$WATCHTOWER_API_URL')
 check "the primary checkout keeps the API URL of the shell" '[ "$out" = "http://localhost:8100" ]'
