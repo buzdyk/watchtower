@@ -311,6 +311,38 @@ describe("createCheckout", () => {
     });
   });
 
+  it("gives the diverged base and the reason of the check when a check finds main with commits that origin/main does not have", async () => {
+    const { checkout, gitCalls } = setup({ ancestor: false, behind: "2" });
+    expect(await checkout.check("a turn runs in the checkout")).toEqual({
+      status: "skipped",
+      reason: "main has commits that origin/main does not have (a turn runs in the checkout)",
+      commit: OLD,
+      behind: 2,
+    });
+    expect(gitCalls()).toContainEqual(["merge-base", "--is-ancestor", OLD, NEW]);
+    expect(gitCalls().map((a) => a[0])).not.toContain("merge");
+  });
+
+  it("gives only the reason of the check when a check finds main behind origin/main only", async () => {
+    const { checkout, gitCalls } = setup({ behind: "3" });
+    expect(await checkout.check("a turn runs in the checkout")).toMatchObject({ reason: "a turn runs in the checkout", behind: 3 });
+    expect(gitCalls().map((a) => a[0])).toContain("merge-base");
+  });
+
+  it("runs no merge-base in a check after a failed fetch", async () => {
+    const { checkout, gitCalls } = setup({
+      ancestor: false,
+      fetch: Object.assign(new Error("exit 128"), { stderr: "fatal: unable to access" }),
+    });
+    expect(await checkout.check("a turn runs in the checkout")).toEqual({
+      status: "skipped",
+      reason: "a turn runs in the checkout; git fetch failed: fatal: unable to access",
+      commit: OLD,
+      behind: null,
+    });
+    expect(gitCalls().map((a) => a[0])).not.toContain("merge-base");
+  });
+
   it("keeps the reason of a check when the fetch fails, adds the error of the fetch, and gives no count", async () => {
     const { checkout } = setup({ fetch: Object.assign(new Error("exit 128"), { stderr: "fatal: unable to access" }) });
     expect(await checkout.check("a turn runs in the checkout")).toEqual({

@@ -47,6 +47,8 @@ export function createCheckout({
   const gitEnv = { ...env, GIT_TERMINAL_PROMPT: "0" };
   const git = async (args: string[], timeout?: number) =>
     (await exec("git", args, { cwd: repo, env: gitEnv, ...(timeout ? { timeout } : {}) })).stdout.trim();
+  // An update and a check give the same text for a base that has diverged from origin/<base>.
+  const diverged = `${base} has commits that origin/${base} does not have`;
 
   // The api of a compose stack of this checkout runs `tsx watch` on a bind mount, so new files would
   // restart it. A restart of a stack stays manual.
@@ -100,7 +102,7 @@ export function createCheckout({
       try {
         await git(["merge-base", "--is-ancestor", from, to]);
       } catch {
-        return await skipped(`${base} has commits that origin/${base} does not have`, true);
+        return await skipped(diverged, true);
       }
       await git(["merge", "--ff-only", "--quiet", `origin/${base}`]);
       return { status: "updated", from, to };
@@ -120,7 +122,8 @@ export function createCheckout({
 
   // A checkout on its base, with no local changes and at origin/<base> after the fetch, is current. Else
   // the check gives a skip. The reason of the skip gives the blocker of an update first, with the reason
-  // of the check in brackets, and only the reason of the check when no blocker stops an update.
+  // of the check in brackets, and only the reason of the check when no blocker stops an update. A base
+  // that has diverged from origin/<base> is a blocker only after a fetch that succeeded.
   async function check(reason: string): Promise<CheckoutUpdate> {
     const fetchError = await fetch();
     let blocked: string | null = null;
@@ -128,7 +131,13 @@ export function createCheckout({
       blocked = await blocker();
       if (blocked === null && fetchError === null) {
         const head = await git(["rev-parse", "HEAD"]);
-        if (head === (await git(["rev-parse", `origin/${base}`]))) return { status: "current", commit: head };
+        const origin = await git(["rev-parse", `origin/${base}`]);
+        if (head === origin) return { status: "current", commit: head };
+        // A base with commits that origin/<base> does not have also stops an update after the turn.
+        blocked = await git(["merge-base", "--is-ancestor", head, origin]).then(
+          () => null,
+          () => diverged,
+        );
       }
     } catch {
       // A read that fails gives no current checkout, and the skip keeps the reason of the check.
