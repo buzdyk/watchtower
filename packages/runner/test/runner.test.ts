@@ -2,7 +2,7 @@ import type { HookCallback, McpSdkServerConfigWithInstance, SDKMessage } from "@
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError, type Client } from "@watchtower/contract";
+import { ApiRequestError, type Client, RUN_IS_RUNNING } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
 import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps } from "../src/runner.ts";
 import {
@@ -969,7 +969,7 @@ describe("wakeups", () => {
       ...(await fakeClient().client.watches.get(id)),
       runs: [stored({ status: "running" })],
     }));
-    fake.runs.update.mockRejectedValue(new ApiRequestError(409, { error: "the run is running" }));
+    fake.runs.update.mockRejectedValue(new ApiRequestError(409, { error: RUN_IS_RUNNING }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
     fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -982,7 +982,7 @@ describe("wakeups", () => {
       ["run1", { status: "running", error: null }],
     ]);
     expect(fake.wakeups.ack).not.toHaveBeenCalled();
-    expect(logs).toEqual(["chat-reply m1: the run is running. Run run1 resumes when it stops running."]);
+    expect(logs).toEqual([`chat-reply m1: ${RUN_IS_RUNNING}. Run run1 resumes when it stops running.`]);
   });
 
   // The 409 gives the reason, not a second read of the watch: the turn can end between the two reads.
@@ -995,12 +995,12 @@ describe("wakeups", () => {
       ...(await fakeClient().client.watches.get(id)),
       runs: [stored({ status: "waiting" })],
     }));
-    fake.runs.update.mockRejectedValue(new ApiRequestError(409, { error: "the run is running" }));
+    fake.runs.update.mockRejectedValue(new ApiRequestError(409, { error: RUN_IS_RUNNING }));
     fake.wakeups.pending.mockResolvedValue([wakeup()]);
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(logs).toEqual(["question-answered q1: the run is running. Run run1 resumes when it stops running."]);
+    expect(logs).toEqual([`question-answered q1: ${RUN_IS_RUNNING}. Run run1 resumes when it stops running.`]);
   });
 
   it("keeps a waiting run waiting after a chat turn while the answer to its question waits", async () => {
@@ -1839,7 +1839,7 @@ describe("restarts", () => {
       fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
         const change = input as Partial<ReturnType<typeof stored>>;
         if (change.status === "running" && current.status === "running") {
-          throw new ApiRequestError(409, { error: "the run is running" });
+          throw new ApiRequestError(409, { error: RUN_IS_RUNNING });
         }
         const beat = change.status === "running" ? { lastHeartbeatAt: new Date().toISOString() } : {};
         return (current = { ...current, ...change, ...beat });
@@ -1893,7 +1893,7 @@ describe("restarts", () => {
       gate.resolve();
       await Promise.all([a.runner.idle(), b.runner.idle()]);
       expect(a.calls.length + b.calls.length).toBe(1);
-      expect([...a.logs, ...b.logs].filter((l) => l.includes("the run is running"))).toHaveLength(1);
+      expect([...a.logs, ...b.logs].filter((l) => l.includes(RUN_IS_RUNNING))).toHaveLength(1);
       expect(current().status).toBe("done");
     });
 
@@ -1949,7 +1949,7 @@ describe("restarts", () => {
       await r.idle();
       expect(calls).toHaveLength(0);
       expect(pending.map((w) => w.id)).toEqual(["wa"]);
-      expect(logs).toEqual(["question-answered q1: the run is running. Run run1 resumes when it stops running."]);
+      expect(logs).toEqual([`question-answered q1: ${RUN_IS_RUNNING}. Run run1 resumes when it stops running.`]);
 
       // The heartbeat check interrupts the run, and the same poll resumes it with the restart turn. The
       // answer waits for the next poll.

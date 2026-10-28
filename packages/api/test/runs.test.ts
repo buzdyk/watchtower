@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError } from "@watchtower/contract";
+import { ApiRequestError, RUN_IS_RUNNING } from "@watchtower/contract";
 import { agentRun, questionInput, setup, startRun } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
@@ -356,7 +356,7 @@ describe("runs", () => {
       const run = await agentRun(client);
       const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "running", error: null, worktree: "/w" });
       expect(status).toBe(409);
-      expect(body).toEqual({ error: "the run is running" });
+      expect(body).toEqual({ error: RUN_IS_RUNNING });
       expect(await client.runs.get(run.id)).toMatchObject({ status: "running", worktree: null });
     });
 
@@ -370,7 +370,7 @@ describe("runs", () => {
         call("PATCH", `/runs/${run.id}`, { status: "running", error: null }),
       ]);
       expect(results.map((r) => r.status).toSorted()).toEqual([200, 409]);
-      expect(results.find((r) => r.status === 409)!.body).toEqual({ error: "the run is running" });
+      expect(results.find((r) => r.status === 409)!.body).toEqual({ error: RUN_IS_RUNNING });
       expect((await client.runs.get(run.id)).status).toBe("running");
     });
 

@@ -11,6 +11,7 @@ import {
   InterruptRun,
   PutRunStack,
   Run,
+  RUN_IS_RUNNING,
   UpdateRun,
   type Activity,
   type Message,
@@ -30,9 +31,6 @@ import { requireNotDone, requireWatch } from "./watches.ts";
 // A waiting run is active: the answer to its question resumes it. An interrupted run is active: its
 // runner-restarted wakeup resumes it.
 export const active: RunStatus[] = ["queued", "running", "waiting", "interrupted"];
-
-// The error of a change to running on a run that is running.
-export const RUNNING = "the run is running";
 
 const ListQuery = Run.pick({ issue: true, status: true }).partial();
 
@@ -202,7 +200,7 @@ export function runRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_D
       const row = await db.transaction(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         // A run has one agent turn at a time: the change to running is the lock of the turn.
-        if (input.status === "running" && run.status === "running") throw conflict(RUNNING);
+        if (input.status === "running" && run.status === "running") throw conflict(RUN_IS_RUNNING);
         if (input.status && active.includes(input.status)) {
           // A done or failed run that becomes active again, for example on a chat message or an answer,
           // is work in the watch again.
@@ -220,7 +218,7 @@ export function runRoutes(db: Db, { activityRetentionDays = ACTIVITY_RETENTION_D
         // With one connection (ADR 0014), the read check above stops a second change to running. The WHERE
         // protects the lock on a pool of more than one connection: there, another change can come between
         // the read and the update.
-        if (!row) throw conflict(RUNNING);
+        if (!row) throw conflict(RUN_IS_RUNNING);
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
         // watch that waits then gets a chat-reply wakeup for the run.
         if (!run.sdkSessionId && row.sdkSessionId) await wakeForWaitingMessages(tx, row);

@@ -15,6 +15,7 @@ import {
   type ReportDisk,
   type Run,
   RunKind,
+  RUN_IS_RUNNING,
   SCOPED_STATUS,
   UnreadableRunError,
   type Wakeup,
@@ -131,8 +132,6 @@ export type Outcome = "done" | "waiting" | "interrupted" | "failed";
 
 const STOPPED = "The runner stopped before the turn ended.";
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
-// The error of the API on a change to running of a run that is running (RUNNING in the api routes).
-const RUN_IS_RUNNING = "the run is running";
 // The missed heartbeats after which a running run that no runner process runs is interrupted.
 const STALE_BEATS = 3;
 // The longest time that the end of a turn waits for the activity posts. An API that does not answer does
