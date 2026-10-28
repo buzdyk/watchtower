@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNull, lt } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   CreateExtractionHint,
@@ -189,7 +189,17 @@ export function extractionRoutes(db: Db) {
         .from(extractions)
         .innerJoin(watches, eq(watches.id, extractions.watchId))
         .leftJoin(extractionHints, and(eq(extractionHints.extractionId, extractions.id), eq(extractionHints.question, question)))
-        .where(and(eq(extractions.status, "unfiled"), isNull(watches.doneAt), isNull(extractionHints.id)))
+        // A watch can name an issue that the store does not have yet. Its extraction waits for the issue, so Jev
+        // does not read "No parent issue." for it.
+        .leftJoin(issues, eq(issues.key, watches.issue))
+        .where(
+          and(
+            eq(extractions.status, "unfiled"),
+            isNull(watches.doneAt),
+            isNull(extractionHints.id),
+            or(isNull(watches.issue), isNotNull(issues.key)),
+          ),
+        )
         .orderBy(asc(extractions.createdAt), asc(extractions.seq));
       const filing = await pendingFiles(db, rows.map((r) => r.id));
       const out: PendingExtractionHint[] = [];

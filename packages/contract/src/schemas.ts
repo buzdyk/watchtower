@@ -820,7 +820,8 @@ export function extractionDialog(messages: DialogMessage[]): DialogMessage[] {
 // the text that Jev reads.
 export const PendingExtractionHint = z.object({
   extractionId: Id,
-  // The issue of the watch. Null in a watch without an issue, or when the store has no row for the issue.
+  // The issue of the watch. Null in a watch without an issue. An extraction on a watch that names an issue
+  // with no row in the store is not pending.
   issue: z.object({ key: IssueKey, title: z.string(), description: z.string() }).nullable(),
   title: z.string(),
   body: z.string(),

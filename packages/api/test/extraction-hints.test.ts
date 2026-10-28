@@ -54,9 +54,20 @@ describe("extraction hints", () => {
     expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([{ issue: null, worktree: null }]);
   });
 
+  it("lists no extraction while its watch names an issue that the store does not have, and lists it when the issue comes in", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client, "WT-999");
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toEqual([]);
+    await client.issues.upsert([issueInput({ key: "WT-999", title: "Sync the labels", description: "Keep them." })]);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([
+      { extractionId: e.id, issue: { key: "WT-999", title: "Sync the labels", description: "Keep them." } },
+    ]);
+  });
+
   it("gives the dialog before the extraction: the user and the main agent, no subagent, oldest first", async () => {
     const t = await setup();
-    const run = await agentRun(t.client, "WT-1");
+    const run = await agentRun(t.client, null);
     tick();
     await t.client.watches.addMessage(run.watchId, { text: "Fix the sync." });
     tick();
@@ -79,7 +90,7 @@ describe("extraction hints", () => {
 
   it("gives the last 20 messages of the dialog", async () => {
     const t = await setup();
-    const run = await agentRun(t.client, "WT-1");
+    const run = await agentRun(t.client, null);
     for (let i = 0; i < 25; i++) {
       tick();
       await t.client.runs.addMessage(run.id, { text: `m${i}` });
@@ -93,7 +104,7 @@ describe("extraction hints", () => {
   // The runner cuts the dialog after its secret filter, so a cut here can not split a secret.
   it("gives each message whole, also over 8,000 characters", async () => {
     const t = await setup();
-    const run = await agentRun(t.client, "WT-1");
+    const run = await agentRun(t.client, null);
     tick();
     await t.client.runs.addMessage(run.id, { text: "a".repeat(9_000) });
     tick();
