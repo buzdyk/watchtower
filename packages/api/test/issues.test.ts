@@ -6,7 +6,8 @@ afterEach(() => {
 });
 
 describe("issues", () => {
-  it("give only the two tests that send 16400 relations a 60 s timeout", ({ task }) => {
+  // 15_000 is the testTimeout of vitest.config.ts.
+  it("gives only the two tests that send 16400 relations a 60 s timeout", ({ task }) => {
     const tests = (t: RunnerTask): RunnerTestCase[] => (t.type === "suite" ? t.tasks.flatMap(tests) : t.type === "test" ? [t] : []);
     expect(tests(task.suite!).filter((t) => t.timeout !== 15_000).map((t) => [t.name, t.timeout])).toEqual([
       ["stores more relations than Postgres accepts as parameters in one statement", 60_000],
