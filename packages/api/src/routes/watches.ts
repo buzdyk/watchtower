@@ -27,7 +27,7 @@ import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, valida
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
-import { active, insertRun, selectRuns, toRun } from "./runs.ts";
+import { active, insertRun, requireChatFits, selectRuns, toRun } from "./runs.ts";
 import { addSuggestion, listSuggestions } from "./suggestions.ts";
 
 const ListQuery = Watch.pick({ issue: true }).partial();
@@ -60,13 +60,39 @@ async function requireNoOpenWatch(store: Reader, issue: string) {
   if (other) throw conflict(`issue ${issue} already has a watch that is not done: ${other.id}`);
 }
 
+// A watch with a chat run is a chat (ADR 0011).
+export async function isChat(store: Reader, watchId: string): Promise<boolean> {
+  const row = await first(
+    store
+      .select({ id: runs.id })
+      .from(runs)
+      .where(and(eq(runs.watchId, watchId), eq(runs.kind, "chat")))
+      .limit(1),
+  );
+  return Boolean(row);
+}
+
+// Throws 409 when a chat is not done: one chat at a time is open (ADR 0011).
+async function requireNoOpenChat(store: Reader) {
+  const open = await first(
+    store
+      .selectDistinct({ id: watches.id })
+      .from(watches)
+      .innerJoin(runs, eq(runs.watchId, watches.id))
+      .where(and(isNull(watches.doneAt), eq(runs.kind, "chat")))
+      .limit(1),
+  );
+  if (open) throw conflict(`chat ${open.id} is not done: mark it done first`);
+}
+
 // Starts the watch and its first run. An open sighting of the issue becomes watched, with the
-// prompt as its message.
+// prompt as its message. A chat starts only when no other chat is open.
 export async function startWatch(
   store: Store,
   input: { issue: string | null; kind: StartKind; prompt: string },
 ): Promise<StartedWatch> {
   if (input.issue) await requireNoOpenWatch(store, input.issue);
+  if (input.kind === "chat") await requireNoOpenChat(store);
   const at = now();
   const [watch] = await store
     .insert(watches)
@@ -131,11 +157,12 @@ async function markDone(store: Store, id: string): Promise<Watch> {
 }
 
 // The user opens a done watch again, to start more runs or send more messages in it. The runs stay as
-// they are. An open watch stays as it is.
+// they are. An open watch stays as it is. A chat opens again only when no other chat is open.
 async function reopen(store: Store, id: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (!watch.doneAt) return watch;
   if (watch.issue) await requireNoOpenWatch(store, watch.issue);
+  if (await isChat(store, watch.id)) await requireNoOpenChat(store);
   const [row] = await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id)).returning(fields(watches));
   return row!;
 }
@@ -151,6 +178,7 @@ async function issueStatus(store: Reader, issue: string | null): Promise<string 
 async function startRun(store: Store, id: string, input: { kind: StartKind; prompt: string }): Promise<Run> {
   const watch = await requireWatch(store, id);
   requireNotDone(watch);
+  await requireChatFits(store, watch, input.kind);
   if (input.kind === "implementation") {
     if (!watch.issue) throw conflict("a dev run needs a watch with an issue");
     const status = await issueStatus(store, watch.issue);

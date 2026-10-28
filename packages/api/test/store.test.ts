@@ -13,8 +13,8 @@ describe("the store", () => {
     await client.runs.update(run.id, { status: "done" });
 
     const results = await Promise.all([
-      call("POST", `/watches/${watch.id}/runs`, { kind: "scoping", prompt: "Again" }),
-      call("POST", `/watches/${watch.id}/runs`, { kind: "scoping", prompt: "Again" }),
+      call("POST", `/watches/${watch.id}/runs`, { kind: "chat", prompt: "Again" }),
+      call("POST", `/watches/${watch.id}/runs`, { kind: "chat", prompt: "Again" }),
     ]);
     expect(results.map((r) => r.status).toSorted()).toEqual([201, 409]);
     expect((await client.watches.get(watch.id)).runs.filter((r) => r.status === "queued")).toHaveLength(1);

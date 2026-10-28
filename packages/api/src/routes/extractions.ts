@@ -9,10 +9,11 @@ import {
   LinkExtraction,
   RecordExtraction,
   type FileThen,
+  type StartedWatch,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { extractions, fields, type Row, runs, sightings, wakeups, watches } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, notFound, now, readBody, uniqueConflict, validate } from "../http.ts";
 import { addUserMessage, latestRun } from "./messages.ts";
 import { active, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
@@ -55,6 +56,16 @@ async function canStartWatch(store: Reader, issue: string): Promise<boolean> {
     store.select({ id: watches.id }).from(watches).where(and(eq(watches.issue, issue), isNull(watches.doneAt))).limit(1),
   );
   return run === undefined && watch === undefined;
+}
+
+// Starts the watch in a savepoint. Gives null when a rival active run or open watch of the issue breaks the start.
+async function startIfNoActiveRun(tx: Store, input: Parameters<typeof startWatch>[1]): Promise<StartedWatch | null> {
+  try {
+    return await tx.transaction((sp) => startWatch(sp, input));
+  } catch (err) {
+    if (uniqueConflict(err)) return null;
+    throw err;
+  }
 }
 
 // filing: the user filed the extraction and the runner has not linked the Linear issue yet.
@@ -257,10 +268,13 @@ export function extractionRoutes(db: Api) {
         const then = await pendingThen(tx, extraction.id);
         await dismissFiled(tx, extraction, issue);
         // The Linear issue exists, so the link stores it also when the watch cannot start: the extraction is
-        // then filed with no watch. The user works in the open watch of the issue, or starts one.
+        // then filed with no watch. The user works in the open watch of the issue, or starts one. The check skips
+        // the start when the issue has an active run or an open watch. A rival can still come in the transaction
+        // after the check, so the start runs in a savepoint: its conflict rolls back only the start. Any other
+        // error rolls back the link.
         const started =
           then && (await canStartWatch(tx, issue))
-            ? await startWatch(tx, { issue, kind: then === "scope" ? "scoping" : "implementation", prompt: "" })
+            ? await startIfNoActiveRun(tx, { issue, kind: then === "scope" ? "scoping" : "implementation", prompt: "" })
             : null;
         const [row] = await tx
           .update(extractions)

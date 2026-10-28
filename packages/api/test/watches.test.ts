@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runs, watches } from "../src/db/schema.ts";
-import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
+import { agentRun, decisionInput, issueInput, questionInput, scopingWatchWithoutIssue, setup } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -10,7 +10,7 @@ afterEach(() => {
 });
 
 describe("watches", () => {
-  it("starts a watch without an issue from a prompt, with a scoping run", async () => {
+  it("starts a watch without an issue from a prompt, with a chat run", async () => {
     const { call } = await setup();
     const { status, body } = await call("POST", "/watches", { prompt: "Look into the runner logs", issue: null });
     expect(status).toBe(201);
@@ -19,7 +19,7 @@ describe("watches", () => {
     expect(body.run).toMatchObject({
       watchId: body.watch.id,
       issue: null,
-      kind: "scoping",
+      kind: "chat",
       prompt: "Look into the runner logs",
       status: "queued",
     });
@@ -62,7 +62,7 @@ describe("watches", () => {
 
     const { status, body } = await call("POST", "/watches", { prompt: "Build it", kind: "implementation" });
     expect(status).toBe(400);
-    expect(body.error).toBe("an implementation run needs a watch with an issue");
+    expect(body.issues.map((i: { path: string }) => i.path)).toEqual(["kind"]);
     // The transaction leaves no watch without its run.
     expect(await client.watches.list()).toHaveLength(1);
   });
@@ -116,24 +116,24 @@ describe("watches", () => {
   it("allows one queued, running, waiting or interrupted run per watch, with or without an issue", async () => {
     const { client } = await setup();
     const { watch, run } = await client.watches.create({ prompt: "Explore" });
-    expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" }))).toMatchObject({
+    expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "chat", prompt: "Go on" }))).toMatchObject({
       status: 409,
       body: { error: "the watch already has a queued, running, waiting or interrupted run" },
     });
     for (const status of ["running", "waiting"] as const) {
       await client.runs.update(run.id, { status });
-      expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" }))).toMatchObject({
+      expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "chat", prompt: "Go on" }))).toMatchObject({
         status: 409,
       });
     }
     await client.runs.update(run.id, { status: "running" });
     expect((await client.runs.interrupt(run.id, "The runner stopped.")).status).toBe("interrupted");
-    expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" }))).toMatchObject({
+    expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "chat", prompt: "Go on" }))).toMatchObject({
       status: 409,
       body: { error: "the watch already has a queued, running, waiting or interrupted run" },
     });
     await client.runs.update(run.id, { status: "done" });
-    expect((await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" })).status).toBe("queued");
+    expect((await client.runs.create({ watchId: watch.id, kind: "chat", prompt: "Go on" })).status).toBe("queued");
     // A second watch on the same issue does not start a second active run for the issue.
     await client.watches.create({ issue: "WT-1" });
     expect(await errorOf(client.watches.create({ issue: "WT-1" }))).toMatchObject({ status: 409 });
@@ -402,9 +402,9 @@ describe("mark a watch done", () => {
 
 describe("link an issue to a watch", () => {
   it("links the issue to a watch without one, and its runs take the issue", async () => {
-    const { client } = await setup();
+    const { client, db } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-7" })]);
-    const { watch, run } = await client.watches.create({ prompt: "Find the issue about the sync" });
+    const { watch, run } = await scopingWatchWithoutIssue(client, db, "Find the issue about the sync");
     await client.runs.update(run.id, { status: "running" });
 
     const linked = await client.watches.link(watch.id, { issue: "WT-7" });
@@ -421,14 +421,15 @@ describe("link an issue to a watch", () => {
 
   // WT-444: a question of a chat has no issue until the link.
   it("gives the issue to each question of the watch without an issue, and to no other question", async () => {
-    const { client } = await setup();
+    const { client, db } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-7" })]);
     const run = await agentRun(client, null);
     const asked = await client.questions.create(questionInput(run.id));
     const decided = await client.questions.record({ ...decisionInput(run.id), toolCallId: "toolu_d" });
     expect([asked.issue, decided.issue]).toEqual([null, null]);
     await client.runs.update(run.id, { status: "done" });
-    const other = await client.questions.create(questionInput((await agentRun(client, null)).id));
+    const { run: otherRun } = await scopingWatchWithoutIssue(client, db);
+    const other = await client.questions.create(questionInput(otherRun.id));
 
     await client.watches.link(run.watchId, { issue: "WT-7" });
     expect(await client.questions.get(asked.id)).toEqual({ ...asked, issue: "WT-7" });
@@ -678,9 +679,9 @@ describe("start a run in a watch", () => {
     expect((await other.client.watches.get(unsynced.id)).issueStatus).toBeNull();
   });
 
-  it("returns 409 for an implementation run in a watch without an issue", async () => {
-    const { client } = await setup();
-    const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
+  it("returns 409 for an implementation run in a watch without an issue from before chats", async () => {
+    const { client, db } = await setup();
+    const { watch, run } = await scopingWatchWithoutIssue(client, db);
     await client.runs.update(run.id, { status: "done" });
     expect(await errorOf(client.watches.startRun(watch.id, { kind: "implementation", prompt: "Build it" }))).toMatchObject({
       status: 409,
