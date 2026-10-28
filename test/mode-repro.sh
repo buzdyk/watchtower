@@ -1,0 +1,49 @@
+#!/bin/bash
+# Checks scripts/mode-repro in a temp dir: a candidate that cannot run is an error, not a drop,
+# and a chmod that never gives 755 does not loop forever. Few loops keep the test fast.
+set -u
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fails=0
+
+check() {
+  if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
+}
+
+export CHMOD_LOOPS=2 EDIT_LOOPS=3 WATCHTOWER_REPO="$tmp/no-clone"
+mkdir "$tmp/dir"
+# repro runs the script with the PATH in $1 (default: the PATH of the test).
+timeout=$(command -v timeout)
+repro() {
+  out=$(PATH="${1:-$PATH}" "$timeout" 30 "$BASH" scripts/mode-repro "$tmp/dir" 2>&1)
+  rc=$?
+  left=$(find "$tmp/dir" -maxdepth 1 -name 'mode-repro.*' | wc -l)
+}
+
+# fs.chmodSync of node fails each time: no file of the edit candidate is 755 at the start.
+printf 'require("fs").chmodSync = () => { throw Object.assign(new Error("EPERM"), { code: "EPERM" }); };\n' \
+  >"$tmp/no-chmod.js"
+NODE_OPTIONS="--require $tmp/no-chmod.js" repro
+check "a chmod that never gives 755 stops in time" '[ $rc -ne 124 ]'
+check "the edit candidate counts each try as start not 755, not as a drop" \
+  '[ $rc -eq 0 ] && [[ $out == *"edit    not 755 after rewrite 0/0, failed calls 0, start not 755 30"* ]]'
+check "the temp dir is gone after the run" '[ "$left" -eq 0 ]'
+
+# A chmod that changes no mode: the file of sed -i is not 755 at the start.
+mkdir "$tmp/stub"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/stub/chmod"
+"$(command -v chmod)" +x "$tmp/stub/chmod"
+repro "$tmp/stub:$PATH"
+check "sed -i counts a file that is not 755 at the start as start not 755, not as a drop" \
+  '[[ $out == *"sed -i  start not 755 after 10 tries"* ]] && [[ $out != *"sed -i  755 ->"* ]]'
+
+# A PATH with the tools of the script, but no node.
+mkdir "$tmp/bin"
+for t in mktemp stat seq chmod sed mkdir grep rm git; do ln -s "$(command -v "$t")" "$tmp/bin/$t"; done
+repro "$tmp/bin"
+check "an edit candidate without node is an error, exit 2" '[ $rc -eq 2 ] && [[ $out == *"the edit candidate cannot run"* ]]'
+check "an edit candidate without node is not a drop" '[[ $out != *dropped* ]]'
+check "the temp dir is gone after the error" '[ "$left" -eq 0 ]'
+
+[ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

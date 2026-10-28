@@ -9,23 +9,47 @@
 #   edit    the write path of the Write and Edit tools of the agent, EDIT_LOOPS times (default
 #           300): a temp file with the mode of the target, fchmod, then a rename over the target.
 # Then the watcher check: the worktrees of the runner clone with a 100755 => 100644 change.
-# Exit 1 when a candidate drops a bit in a <dir>.
+#
+# sed -i and edit need a 755 file at the start. When chmod 755 does not give 755, they try again
+# with a new file: sed -i 10 times, edit 10 x EDIT_LOOPS times in all. A file that is not 755 at
+# the start is a "start not 755", not a drop.
+#
+# Exit 1 when a candidate drops a bit in a <dir>. Exit 2 on a usage error, or when a candidate
+# cannot run (for example, node is not on PATH). The script removes its temp dir on each exit.
 set -u
 [ $# -gt 0 ] || { echo "usage: scripts/mode-repro <dir>..." >&2; exit 2; }
 loops=${CHMOD_LOOPS:-300}
+edit_loops=${EDIT_LOOPS:-300}
 drops=0
+d=
+trap 'rm -rf "$d"' EXIT
+trap 'exit 2' INT TERM HUP
+
+error() {
+  echo "scripts/mode-repro: $*" >&2
+  exit 2
+}
 
 for base in "$@"; do
   d=$(mktemp -d "$base/mode-repro.XXXXXX") || exit 2
   echo "== $base"
   echo "fs      $(stat -f -c %T "$d")"
 
-  printf '#!/bin/sh\necho one\n' >"$d/sed"
-  chmod 755 "$d/sed"
-  sed -i 's/one/two/' "$d/sed"
-  mode=$(stat -c %a "$d/sed")
-  echo "sed -i  755 -> $mode"
-  [ "$mode" = 755 ] || drops=$((drops + 1))
+  mode=
+  for try in $(seq 1 10); do
+    printf '#!/bin/sh\necho one\n' >"$d/sed"
+    chmod 755 "$d/sed" 2>/dev/null
+    [ "$(stat -c %a "$d/sed")" = 755 ] && { mode=755; break; }
+    rm -f "$d/sed"
+  done
+  if [ -z "$mode" ]; then
+    echo "sed -i  start not 755 after 10 tries"
+  else
+    sed -i 's/one/two/' "$d/sed" || error "sed -i cannot run in $d"
+    mode=$(stat -c %a "$d/sed")
+    echo "sed -i  755 -> $mode"
+    [ "$mode" = 755 ] || drops=$((drops + 1))
+  fi
 
   failed=0 bad=0 errors=0
   for i in $(seq 1 "$loops"); do
@@ -37,17 +61,20 @@ for base in "$@"; do
   echo "chmod   failed calls $failed/$loops, files not 755 $bad/$((loops * 4)), failed creates $errors"
   [ "$bad" -eq 0 ] || drops=$((drops + 1))
 
-  edit=$(node - "$d" "${EDIT_LOOPS:-300}" <<'EOF'
+  edit=$(node - "$d" "$edit_loops" <<'EOF'
 const fs = require("node:fs");
 const [dir, n] = [process.argv[2], Number(process.argv[3])];
-let bad = 0, errors = 0;
-for (let i = 0; i < n; i++) {
-  const f = `${dir}/e${i}`;
+// done: the rewrites. notStart: the files that are not 755 at the start. The tries stop at
+// 10 * n, so a chmod that never gives 755 does not loop forever.
+let bad = 0, errors = 0, done = 0, notStart = 0;
+for (let t = 0; done < n && t < 10 * n; t++) {
+  const f = `${dir}/e${t}`;
   try {
     fs.writeFileSync(f, "#!/bin/sh\n");
     // The start must be 755. A failed chmod here is the chmod candidate, not this one: try again.
     try { fs.chmodSync(f, 0o755); } catch {}
-    if ((fs.statSync(f).mode & 0o777) !== 0o755) { fs.rmSync(f, { force: true }); i--; continue; }
+    if ((fs.statSync(f).mode & 0o777) !== 0o755) { fs.rmSync(f, { force: true }); notStart++; continue; }
+    done++;
     const mode = fs.lstatSync(f).mode;
     const tmp = `${f}.tmp`;
     const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, mode & 0o7777);
@@ -58,9 +85,11 @@ for (let i = 0; i < n; i++) {
     if ((fs.statSync(f).mode & 0o777) !== 0o755) bad++;
   } catch { errors++; } // An EACCES of the mount on open or rename: the tool then writes in place.
 }
-process.stdout.write(`${bad}/${n}, failed calls ${errors}`);
+process.stdout.write(`${bad}/${done}, failed calls ${errors}, start not 755 ${notStart}`);
 EOF
 )
+  rc=$?
+  [ $rc -eq 0 ] && [[ $edit =~ ^[0-9]+/ ]] || error "the edit candidate cannot run in $d: node exit $rc, output '$edit'"
   echo "edit    not 755 after rewrite $edit"
   [ "${edit%%/*}" = 0 ] || drops=$((drops + 1))
   rm -rf "$d"
