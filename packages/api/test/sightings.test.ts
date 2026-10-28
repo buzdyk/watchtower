@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { sightingHints, sightings } from "../src/db/schema.ts";
+import { eq } from "drizzle-orm";
+import { issues, sightingHints, sightings } from "../src/db/schema.ts";
 import { issueInput, setup } from "./helpers.ts";
 
 // The API clock at the first sync of a test, and at the syncs after it.
@@ -124,11 +125,55 @@ describe("sightings", () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1", updatedAt: "2026-10-01T00:00:00.000Z" })]);
     await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: "2026-10-02T00:00:00.000Z" })]);
-    vi.setSystemTime(LATER_SYNC);
-    // An issue of the first sync that changes later is not new.
-    await client.issues.upsert([issueInput({ key: "WT-1", status: "Scoping", updatedAt: after() })]);
 
     expect(await client.sightings.list()).toEqual([]);
+  });
+
+  it("opens one sighting when an issue of the first sync moves to Todo after the first sync", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1", status: "Backlog", updatedAt: "2026-10-01T00:00:00.000Z" })]);
+    vi.setSystemTime(LATER_SYNC);
+    await client.issues.upsert([issueInput({ key: "WT-1", status: "Todo", updatedAt: after() })]);
+
+    expect((await client.sightings.list({ status: "open" })).map((s) => s.issue)).toEqual(["WT-1"]);
+  });
+
+  it("opens no sighting when an issue of the first sync changes after it and keeps its status", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1", updatedAt: "2026-10-01T00:00:00.000Z" })]);
+    vi.setSystemTime(LATER_SYNC);
+    await client.issues.upsert([issueInput({ key: "WT-1", title: "Sync the issues again", updatedAt: after() })]);
+
+    expect(await client.sightings.list()).toEqual([]);
+  });
+
+  it("opens no sighting when a chunk of the first sync gives a stored issue another status", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1", status: "In Progress", updatedAt: "2026-10-01T00:00:00.000Z" })]);
+    // A later chunk of the first sync sends a newer row that Linear changed before the first sync.
+    await client.issues.upsert([issueInput({ key: "WT-1", status: "Todo", updatedAt: "2026-10-02T00:00:00.000Z" })]);
+
+    expect(await client.sightings.list()).toEqual([]);
+  });
+
+  it("keeps an issue of the first sync not sightable when a row comes again with an updatedAt that is not newer", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1", status: "Todo", updatedAt: "2026-10-01T00:00:00.000Z" })]);
+    vi.setSystemTime(LATER_SYNC);
+    // The row is not newer, so the API does not write it.
+    await client.issues.upsert([issueInput({ key: "WT-1", status: "In Progress", updatedAt: "2026-10-01T00:00:00.000Z" })]);
+    // A newer row with the stored status does not set the flag, so the issue in Todo opens no sighting.
+    await client.issues.upsert([issueInput({ key: "WT-1", status: "Todo", updatedAt: after() })]);
+
+    expect(await client.sightings.list()).toEqual([]);
+  });
+
+  it("keeps a sightable issue sightable when a change keeps its status", async () => {
+    const { client, db } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "In Progress", updatedAt: after(1) })]);
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "In Progress", title: "Edit", updatedAt: after(2) })]);
+
+    expect(await db.select({ sightable: issues.sightable }).from(issues).where(eq(issues.key, "WT-2"))).toEqual([{ sightable: true }]);
   });
 
   it("opens a sighting for a new child issue, as for every new issue", async () => {
