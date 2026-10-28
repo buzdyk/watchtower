@@ -67,6 +67,17 @@ describe("the action of the Jev hint (WATCHTOWER_EXTRACTION_AUTO)", () => {
     expect(await userMessages(client, run.watchId)).toEqual([]);
   });
 
+  // A fix after the merge of the PR goes to a merged branch (ADR 0016).
+  it("takes no action on the answer fix after the merge of the PR of the watch", async () => {
+    const { client, run, e } = await recorded();
+    const pr = "https://github.com/buzdyk/watchtower/pull/9";
+    await client.watches.setPr(run.watchId, { prUrl: pr });
+    await client.watches.merged(run.watchId, { prUrl: pr, mergedAt: "2026-10-28T09:00:00.000Z" });
+    await hint(client, e.id, "fix");
+    expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", filing: false, decidedBy: null });
+    expect(await userMessages(client, run.watchId)).toEqual([]);
+  });
+
   it("takes no action on the answer scope or dev, or with no answer", async () => {
     const { client, run } = await recorded();
     for (const answer of ["scope", "dev", null] as const) {

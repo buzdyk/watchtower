@@ -158,14 +158,21 @@ async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionD
   await addUserMessage(tx, extraction.watchId, fixHereMessage(row!));
 }
 
-// With auto, the action of the answer of the hint: File with no changes, Drop, or Fix here when it is available.
+// True when Jev can pick Fix here. After the merge of the PR, a fix goes to a merged branch (ADR 0016), so Jev
+// does not pick it.
+async function jevCanFix(tx: Reader, extraction: Extraction): Promise<boolean> {
+  if ((await requireWatch(tx, extraction.watchId)).prMergedAt) return false;
+  return (await fixHereBlock(tx, extraction)) === null;
+}
+
+// With auto, the action of the answer of the hint: File with no changes, Drop, or Fix here when Jev can pick it.
 // Scope, Dev and no answer leave the extraction unfiled for the user. After a failed filing (error), the user
 // decides (ADR 0016), so no action.
 async function actOnHint(tx: Store, extraction: Extraction, answer: ExtractionHint["answer"]) {
   if (extraction.error) return;
   if (answer === "file") await fileExtraction(tx, extraction, {}, "jev");
   else if (answer === "drop") await dropExtraction(tx, extraction, "jev");
-  else if (answer === "fix" && (await fixHereBlock(tx, extraction)) === null) await fixHere(tx, extraction, "jev");
+  else if (answer === "fix" && (await jevCanFix(tx, extraction))) await fixHere(tx, extraction, "jev");
 }
 
 // A filed extraction is work of a watch, not a new issue for the inbox. The Linear issue gets a
