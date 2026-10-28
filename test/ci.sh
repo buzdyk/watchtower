@@ -1,7 +1,8 @@
 #!/bin/bash
 # Checks the runs-on expression of the job watchtower in .github/workflows/ci.yml for each value
 # of the repo variable CI_RUNNER. node evaluates the expression: && and || of a GitHub expression
-# give the same value as in JavaScript for strings, and format() replaces {0} with its argument.
+# give the same value as in JavaScript for strings and arrays, format() replaces {0} with its argument
+# and fromJSON() parses its argument. An array of labels prints as JSON.
 set -u
 cd "$(dirname "$0")/.."
 fails=0
@@ -21,13 +22,16 @@ runner_for() {
     const vars = { CI_RUNNER: process.argv[1] ?? "" };
     const github = { run_id: "4242" };
     const format = (f, ...a) => f.replace(/\{(\d+)\}/g, (_, i) => String(a[i]));
+    const fromJSON = (s) => JSON.parse(s);
     const ci = (s) => String(s).toLowerCase();
     const expr = m[1].replace(/vars\.CI_RUNNER\s*==\s*('\''[^'\'']*'\'')/g, "ci(vars.CI_RUNNER) === ci($1)");
-    console.log(Function("vars", "github", "format", "ci", "return (" + expr + ")")(vars, github, format, ci));
+    const runner = Function("vars", "github", "format", "fromJSON", "ci", "return (" + expr + ")")(vars, github, format, fromJSON, ci);
+    console.log(typeof runner === "string" ? runner : JSON.stringify(runner));
   ' -- "$@"
 }
 
 runs_on='runs-on=4242/runner=2cpu-linux-x64/image=ubuntu24-full-x64'
+self_hosted='["self-hosted","linux","arm64"]'
 
 check "one runs-on line in the workflow" '[ "$(grep -c "^ *runs-on:" .github/workflows/ci.yml)" = 1 ]'
 check "CI_RUNNER not set: ubuntu-latest" '[ "$(runner_for)" = ubuntu-latest ]'
@@ -36,6 +40,9 @@ check "CI_RUNNER=github: ubuntu-latest" '[ "$(runner_for github)" = ubuntu-lates
 check "CI_RUNNER=runsOn: ubuntu-latest" '[ "$(runner_for runsOn)" = ubuntu-latest ]'
 check "CI_RUNNER=runs-on: the RunsOn label" '[ "$(runner_for runs-on)" = "$runs_on" ]'
 check "CI_RUNNER=RUNS-ON: the RunsOn label" '[ "$(runner_for RUNS-ON)" = "$runs_on" ]'
+check "CI_RUNNER=self-hosted: the self-hosted labels" '[ "$(runner_for self-hosted)" = "$self_hosted" ]'
+check "CI_RUNNER=Self-Hosted: the self-hosted labels" '[ "$(runner_for Self-Hosted)" = "$self_hosted" ]'
+check "CI_RUNNER=selfhosted: ubuntu-latest" '[ "$(runner_for selfhosted)" = ubuntu-latest ]'
 # The version of the image is free to change (WT-494): only the service and its image stay.
 check "the Postgres service stays" 'grep -qx "      postgres:" .github/workflows/ci.yml && grep -qE "^        image: postgres:[^ ]+$" .github/workflows/ci.yml'
 
