@@ -18,7 +18,8 @@ the watch open, so the user files the leftover extractions by hand after each me
 The user files, drops or fixes each extraction. Two exceptions:
 
 - With `WATCHTOWER_EXTRACTION_AUTO=1`, the API files, drops or fixes an extraction when the
-  Jev hint answers File, Drop or Fix here. The user can undo a drop or a fix.
+  Jev hint answers File, Drop or Fix here. The user can undo a drop or a fix. After the merge
+  of the PR, the API does not pick Fix here: the fix goes to a merged branch.
 - The merge of the PR of a watch files its leftover extractions.
 
 Each extraction records who took its last action in `decidedBy`: `user`, `jev` or
