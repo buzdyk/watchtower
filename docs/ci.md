@@ -81,9 +81,10 @@ The script does these steps. Use them as a reference, or when the script fails.
 
 1. Start the profile with no mounts:
    `colima start --profile ci --arch aarch64 --cpu 4 --memory 8 --disk 100 --mount none`.
-   The profile keeps the setting: a later `colima start --profile ci` mounts nothing.
-2. Write `~/Library/LaunchAgents/com.buzdyk.watchtower.colima-ci.plist`. It runs
-   `colima start --profile ci` at login (`RunAtLoad`). Its `PATH` has the dir of `colima`.
+2. Write `~/Library/LaunchAgents/com.buzdyk.watchtower.colima-ci.plist`. At login
+   (`RunAtLoad`), it runs the `colima start` command of step 1, with the same flags: when the VM
+   is lost, the profile comes back with these resources and no mounts. Its `PATH` has the dir of
+   `colima`.
    Load it: `launchctl bootstrap gui/$(id -u) <plist>`.
 3. In the VM (`colima ssh --profile ci`), make the dir of the runner:
    `sudo install -d -o $USER /opt/actions-runner`. Download the runner for `linux-arm64` to it.
