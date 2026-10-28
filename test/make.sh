@@ -78,6 +78,15 @@ out=$(node -e 'fetch(process.argv[1]).then((r) => r.json()).then((runs) => conso
   "http://localhost:$port/runs?status=running" 2>&1)
 check "the fake API answers /runs?status=running on the port that the test read" '[ "$out" = "r-1 r-2 r-3 r-4 r-5" ]'
 
+# A process can exit between the cwd check and the read of its cmdline. The fake proc dir has a pid
+# with a cwd and no cmdline, and a pid of a runner.
+mkdir -p "$tmp/proc/101" "$tmp/proc/102"
+ln -s "$checkout/packages/runner" "$tmp/proc/101/cwd"
+ln -s "$checkout/packages/runner" "$tmp/proc/102/cwd"
+printf 'node\0cli.ts\0serve\0' > "$tmp/proc/102/cmdline"
+out=$(m PROC="$tmp/proc" -f Makefile -f - pids <<<'pids: ; @$(runner_pids)' 2>"$tmp/pids.err")
+check "runner_pids skips a pid with no cmdline, with no error" '[ "$out" = 102 ] && [ ! -s "$tmp/pids.err" ]'
+
 out=$(m runner)
 first=$(cat "$tmp/runner.pid")
 check "runner starts and writes its pid" 'alive "$first" && [[ $out == *"runner: $first"* ]]'

@@ -41,6 +41,8 @@ STOP_TIMEOUT ?= 10
 # worktree has its cwd under .worktrees/, so the stop of this checkout leaves it alive.
 # The test points RUNNER_CWD at a temp dir, so that it does not stop the runner of the checkout.
 RUNNER_CWD ?= $(CURDIR)/packages/runner
+# The proc filesystem that runner_pids scans. The test points it at a fake dir.
+PROC ?= /proc
 # The devcontainer CLI. Set DEVCONTAINER=devcontainer to use an installed binary in place of npx.
 DEVCONTAINER ?= npx --yes @devcontainers/cli@0.89.0
 
@@ -312,9 +314,9 @@ endef
 # command line has "cli.ts serve". It does not depend on the pid file: a runner that another shell
 # started, or that started when the pid file held another pid, has no pid in it.
 define runner_pids
-for p in /proc/[0-9]*; do \
+for p in $(PROC)/[0-9]*; do \
 	[ "$$(readlink "$$p/cwd" 2>/dev/null)" = "$(RUNNER_CWD)" ] || continue; \
-	case "$$(tr '\0' ' ' <"$$p/cmdline" 2>/dev/null)" in *"cli.ts serve"*) echo "$${p#/proc/}" ;; esac; \
+	case "$$(tr '\0' ' ' 2>/dev/null <"$$p/cmdline")" in *"cli.ts serve"*) echo "$${p#$(PROC)/}" ;; esac; \
 done
 endef
 
