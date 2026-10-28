@@ -532,6 +532,13 @@ a {
   color: var(--muted);
 }
 
+/* A line of text under a form, with links in the text. Not a flex row, so the sentence stays in one piece. */
+.form-hint {
+  margin: 0 0 var(--space-2);
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
 .blockers ul {
   display: flex;
   flex-wrap: wrap;

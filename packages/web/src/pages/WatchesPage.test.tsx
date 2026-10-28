@@ -336,7 +336,7 @@ describe("start a chat", () => {
     expect(v.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
   });
 
-  it("gives the links of the form the text link style, not the style of the nav links", async ({ signal }) => {
+  it("gives the links of the form the text link style, not the style of the nav links, in a hint that is one sentence", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient({ inProgress: async () => [openChat] }), "/watches/dev");
     await openForm(user, v);
@@ -349,6 +349,8 @@ describe("start a chat", () => {
     try {
       expect(getComputedStyle(nav).display).toBe("flex");
       expect(getComputedStyle(link).display).not.toBe("flex");
+      // The hint is one sentence: its parts are not the items of a flex row.
+      expect(getComputedStyle(link.closest("p")!).display).not.toBe("flex");
     } finally {
       style.remove();
     }

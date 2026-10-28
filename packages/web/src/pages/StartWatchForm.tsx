@@ -184,7 +184,7 @@ export function StartWatchForm({
         </p>
       )}
       {openChat && !chatConflict && (
-        <p className="card-meta">
+        <p className="form-hint">
           A chat is open:{" "}
           <Link to={chatPath(openChat)} onClick={onLinkClick}>
             {openChat.prompt.trim() || openChat.issue || "Open the chat"}
