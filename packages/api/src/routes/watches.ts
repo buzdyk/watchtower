@@ -82,7 +82,7 @@ export async function isChat(store: Reader, watchId: string): Promise<boolean> {
   return hasRunOfKind(store, watchId, "chat");
 }
 
-// An ops watch holds one ops run: it takes no other run and no issue (ADR 0017).
+// An ops watch holds one ops run: it takes no other run, no issue and no message (ADR 0017).
 export async function isOps(store: Reader, watchId: string): Promise<boolean> {
   return hasRunOfKind(store, watchId, "ops");
 }
