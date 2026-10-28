@@ -26,6 +26,10 @@ PID := $(DATA)/runner.pid
 LOG := $(DATA)/runner.log
 # Seconds to wait after SIGTERM, then SIGKILL.
 STOP_TIMEOUT ?= 10
+# The cwd of a runner process of this checkout: pnpm runs cli.ts in the runner package. A runner of a
+# worktree has its cwd under .worktrees/, so the stop of this checkout leaves it alive.
+# The test points RUNNER_CWD at a temp dir, so that it does not stop the runner of the checkout.
+RUNNER_CWD ?= $(CURDIR)/packages/runner
 # The devcontainer CLI. Set DEVCONTAINER=devcontainer to use an installed binary in place of npx.
 DEVCONTAINER ?= npx --yes @devcontainers/cli@0.89.0
 
@@ -113,11 +117,16 @@ logs:
 	@mkdir -p $(DATA) && touch $(LOG)
 	tail -f $(LOG)
 
-## The compose services with their health, and the runner pid or "not running".
+## The compose services with their health, the runner pid of the pid file, and each runner process of
+## the checkout with its session. "runner: not running" when there is none.
 status:
 	@$(COMPOSE) ps $(SERVICES)
-	@pid=$$(cat $(PID) 2>/dev/null); \
-	if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then echo "runner: $$pid"; else echo "runner: not running"; fi
+	@pid=$$(cat $(PID) 2>/dev/null); pids=$$($(runner_pids)); \
+	if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then echo "runner: $$pid (pid file)"; \
+	elif [ -z "$$pids" ]; then echo "runner: not running"; fi; \
+	for p in $$pids; do \
+		echo "runner process: $$p, session $$(ps -o sid= -p "$$p" | tr -d ' '): $$(tr '\0' ' ' <"/proc/$$p/cmdline" 2>/dev/null)"; \
+	done
 
 ## Create .worktrees/$(NAME) on its branch, with the env files, its own compose project and ports.
 ## NAME=<name> [BRANCH=<branch>] [BASE=<ref>]
@@ -188,21 +197,84 @@ for net in $$nets; do \
 done; true
 endef
 
-# SIGTERM the runner, then wait until its whole session exits. pnpm runs the script in a process
-# group of its own, so the wait and the SIGKILL go by session, not by group.
+# The pids of the runner processes of this checkout: each process whose cwd is RUNNER_CWD and whose
+# command line has "cli.ts serve". It does not depend on the pid file: a runner that another shell
+# started, or that started when the pid file held another pid, has no pid in it (WT-436).
+define runner_pids
+for p in /proc/[0-9]*; do \
+	[ "$$(readlink "$$p/cwd" 2>/dev/null)" = "$(RUNNER_CWD)" ] || continue; \
+	case "$$(tr '\0' ' ' <"$$p/cmdline" 2>/dev/null)" in *"cli.ts serve"*) echo "$${p#/proc/}" ;; esac; \
+done
+endef
+
+# Stop the runner of the pid file and each runner process of the checkout (runner_pids), with their
+# sessions. SIGTERM goes to the leader of each session, then the stop waits until each session exits.
+# After STOP_TIMEOUT it sends SIGKILL to the session, and waits up to 1 s more for it to go. pnpm runs
+# the script in a process group of its own, so the wait and the SIGKILL go by session, not by group.
+# Only the leader gets SIGTERM: pnpm gives it to the runner, and a second SIGTERM would kill the runner
+# before it interrupts its runs.
+# The script of pnpm ("sh -c"), tsx and node have "cli.ts serve" in their command line. pnpm does not.
+# Only the top one of each tree counts. The session of the pid file, and a session whose leader is the
+# top runner process or its parent (pnpm), holds only the runner: setsid started it for the runner. A
+# session whose leader exited can hold other processes: the stop does that as for a terminal. It sends
+# SIGTERM to the process group of each top runner process, and SIGKILL only to the top process and its
+# children, not to the session. A runner that started in a terminal has the session of the shell of the
+# terminal. The stop does not kill that shell: it sends SIGTERM to the process group of the top runner
+# process, then waits, and then sends SIGKILL to the top process and its children. The script of pnpm
+# does not give a SIGTERM to tsx, so SIGTERM to the script only does not stop the runner (WT-436). pnpm
+# starts the script in a process group of its own, and tsx gives a SIGTERM to node only when node did
+# not get it. When the top process does not lead its group, or the group is the group of the make
+# shell, only the top process gets SIGTERM.
+# A session without a terminal whose leader is alive and is not the top runner process or its parent
+# (pnpm) is the session of another process: for example a shell that started the runner in the
+# background. The stop does that as for a terminal, so that it does not give SIGTERM to that leader or
+# SIGKILL to the other processes of its session.
 # Runs that are running when the runner stops are lost until WT-32 resumes them. An api from before
 # the status filter lists every run, so jq keeps only the running ones.
 define stop_runner
-pid=$$(cat $(PID) 2>/dev/null); \
-if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then \
+pid=$$(cat $(PID) 2>/dev/null); sids=""; tops=""; procs=""; others=""; exited=""; \
+if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then sids="$$pid"; fi; \
+tree() { echo "$$1"; for c in $$(pgrep -P "$$1"); do tree "$$c"; done; }; \
+me=$$(ps -o pgid= -p $$$$ | tr -d ' '); \
+term() { g=$$(ps -o pgid= -p "$$1" 2>/dev/null | tr -d ' '); \
+	if [ "$$g" = "$$1" ] && [ "$$g" != "$$me" ]; then kill -TERM "-$$g" 2>/dev/null; else kill -TERM "$$1" 2>/dev/null; fi; }; \
+found=" $$($(runner_pids) | tr '\n' ' ') "; \
+for p in $$found; do \
+	case "$$found" in *" $$(ps -o ppid= -p "$$p" 2>/dev/null | tr -d ' ') "*) continue ;; esac; \
+	sid=$$(ps -o sid= -p "$$p" 2>/dev/null | tr -d ' '); [ -n "$$sid" ] || continue; \
+	tops="$$tops $$p"; \
+	case " $$sids " in *" $$sid "*) continue ;; esac; \
+	tty=$$(ps -o tty= -p "$$sid" 2>/dev/null | tr -d ' '); \
+	ppid=$$(ps -o ppid= -p "$$p" 2>/dev/null | tr -d ' '); \
+	if [ -n "$$tty" ] && [ "$$tty" != "?" ]; then procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
+	elif ! kill -0 "$$sid" 2>/dev/null; then exited="$$exited $$p"; procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
+	elif [ "$$sid" != "$$ppid" ] && [ "$$sid" != "$$p" ]; then \
+		others="$$others $$p"; procs="$$procs $$(tree "$$p" | tr '\n' ' ')"; \
+	else sids="$$sids $$sid"; fi; \
+done; \
+if [ -n "$$sids$$procs" ]; then \
 	running=$$(curl -fsS --max-time 5 $${WATCHTOWER_TOKEN:+-H "Authorization: Bearer $$WATCHTOWER_TOKEN"} \
 		"$$WATCHTOWER_API_URL/runs?status=running" 2>/dev/null \
 		| jq -r '.[] | select(.status == "running") | "  \(.id) \(.issue // "no issue") \(.kind // "from status")"' 2>/dev/null); \
 	if [ -n "$$running" ]; then echo "runner restart stops these running runs:"; echo "$$running"; fi; \
-	echo "runner: stopping $$pid"; \
-	kill -TERM "$$pid" 2>/dev/null; \
-	i=0; while pgrep -s "$$pid" >/dev/null && [ $$i -lt $$(($(STOP_TIMEOUT) * 10)) ]; do sleep 0.1; i=$$((i + 1)); done; \
-	if pgrep -s "$$pid" >/dev/null; then echo "runner: no exit after $(STOP_TIMEOUT) s, SIGKILL"; pkill -KILL -s "$$pid"; fi; \
+	for sid in $$sids; do \
+		echo "runner: stopping $$sid"; \
+		if kill -0 "$$sid" 2>/dev/null; then kill -TERM "$$sid" 2>/dev/null; \
+		else for p in $$tops; do [ "$$(ps -o sid= -p "$$p" 2>/dev/null | tr -d ' ')" = "$$sid" ] && term "$$p"; done; fi; \
+	done; \
+	for p in $$tops; do case " $$procs " in *" $$p "*) \
+		case " $$others " in *" $$p "*) echo "runner: stopping $$p, in the session of another process" ;; *) \
+		case " $$exited " in *" $$p "*) echo "runner: stopping $$p, in a session whose leader exited" ;; \
+		*) echo "runner: stopping $$p, in the session of a terminal" ;; esac ;; esac; term "$$p" ;; esac; done; \
+	left() { for sid in $$sids; do pgrep -s "$$sid" >/dev/null && return 0; done; \
+		for p in $$procs; do kill -0 "$$p" 2>/dev/null && return 0; done; return 1; }; \
+	i=0; while left && [ $$i -lt $$(($(STOP_TIMEOUT) * 10)) ]; do sleep 0.1; i=$$((i + 1)); done; \
+	if left; then \
+		echo "runner: no exit after $(STOP_TIMEOUT) s, SIGKILL"; \
+		for sid in $$sids; do pkill -KILL -s "$$sid"; done; \
+		for p in $$procs; do kill -KILL "$$p" 2>/dev/null; done; \
+		i=0; while left && [ $$i -lt 10 ]; do sleep 0.1; i=$$((i + 1)); done; \
+	fi; \
 fi; \
 rm -f $(PID)
 endef
