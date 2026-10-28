@@ -96,12 +96,14 @@ export function mergePrompt(pr: number, base: string): string {
   return [
     `Merge origin/${base} into the branch of PR #${pr}. The runner fetched origin before this run.`,
     "",
-    `1. Run \`git merge origin/${base}\`. When it is already up to date, say so and stop. Do not push.`,
-    "2. Resolve each conflict. Keep the intent of both sides. When a conflict needs a decision of the user, call ask_question.",
-    "3. Follow the instructions of the repo (AGENTS.md, README.md) for the steps after a merge of the base, for example new migrations on the base.",
-    "4. Run the checks of the repo. Fix what the merge broke, in a separate commit. A failure that the base also has is not yours: call record_extraction for it.",
-    "5. Commit the merge, then call push_branch.",
-    "6. Reply with each conflict and how you resolved it, the results of the checks, and the pushed commit.",
+    "1. When the compose stack of the worktree is up, run `make down` in the worktree. The watchers of the stack hold files, and the merge cannot write them.",
+    `2. Run \`git merge origin/${base}\`. When it is already up to date, say so and stop. Do not push.`,
+    "   When the merge fails with an error that is not a conflict, run `git merge --abort`. Check that `git status` shows no changes from the failed try, then try again. When the error comes back, call ask_question.",
+    "3. Resolve each conflict. Keep the intent of both sides. When a conflict needs a decision of the user, call ask_question.",
+    "4. Follow the instructions of the repo (AGENTS.md, README.md) for the steps after a merge of the base, for example new migrations on the base.",
+    "5. Run the checks of the repo. Fix what the merge broke, in a separate commit. A failure that the base also has is not yours: call record_extraction for it.",
+    "6. Commit the merge, then call push_branch.",
+    "7. Reply with each conflict and how you resolved it, the results of the checks, and the pushed commit.",
   ].join("\n");
 }
 

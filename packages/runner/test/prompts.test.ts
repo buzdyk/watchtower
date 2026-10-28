@@ -106,6 +106,23 @@ describe("merge prompts", () => {
     expect(prompt).toContain("call push_branch");
   });
 
+  it("stop the stack of the worktree with make down before the merge", () => {
+    const prompt = mergePrompt(42, "main");
+    const down = prompt.indexOf("1. When the compose stack of the worktree is up, run `make down` in the worktree.");
+    const merge = prompt.indexOf("2. Run `git merge origin/main`.");
+    expect(down).toBeGreaterThan(-1);
+    expect(merge).toBeGreaterThan(down);
+  });
+
+  it("abort a merge that fails with an error that is not a conflict, then try again once", () => {
+    const prompt = mergePrompt(42, "main");
+    expect(prompt).toContain("When the merge fails with an error that is not a conflict, run `git merge --abort`.");
+    expect(prompt).toContain("Check that `git status` shows no changes from the failed try, then try again.");
+    expect(prompt).toContain("When the error comes back, call ask_question.");
+    expect(prompt.indexOf("git merge --abort")).toBeGreaterThan(prompt.indexOf("2. Run `git merge origin/main`."));
+    expect(prompt.indexOf("git merge --abort")).toBeLessThan(prompt.indexOf("3. Resolve each conflict."));
+  });
+
   it("add the merge lines, not the handoff lines, to a merge run", () => {
     const append = systemAppend(true, true, { pr: 42, merge: true });
     expect(append).toContain("This is a merge run on PR #42.");
