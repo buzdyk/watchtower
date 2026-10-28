@@ -77,7 +77,12 @@ const applied = (db: Db) => rows<{ hash: string; created_at: string }>(db, sql`S
 
 const silent = () => {};
 
-describe("migrations", () => {
+// Each test migrates an empty PGlite of its own: about 5 s on CI, past the 15 s default under heavy load.
+describe("migrations", { timeout: 60_000 }, () => {
+  it("have a 60 s timeout", ({ task }) => {
+    expect(task.timeout).toBe(60_000);
+  });
+
   // drizzle-kit generates a snapshot from the last one. Two branches that each generate a migration
   // from the same snapshot fork the chain, and the branch that merges second must generate again.
   it("have one chain of snapshots, from the first migration to the last", () => {
@@ -149,7 +154,7 @@ describe("migrations", () => {
     addMigrations(before, [{ tag: "20990101000000_earlier", when: 4_000_000_000_000, sql: `CREATE TABLE "earlier" ("id" text);` }]);
     await drizzleMigrate(stock, { migrationsFolder: before });
     expect(await tables(stock)).not.toContain("earlier");
-  }, 30_000);
+  });
 
   it("apply nothing again to a store that the migrator of drizzle-orm migrated", async () => {
     const db = emptyDb();
@@ -269,6 +274,10 @@ describe("migrations", () => {
   });
 
   describe("to timestamptz", () => {
+    it("have the 60 s timeout of the migrations", ({ task }) => {
+      expect(task.timeout).toBe(60_000);
+    });
+
     const before = "20261027175001_question_issue_null";
     // The timestamp columns: each *_at column, activity.at and runner_report.claim_stop_since.
     const timestampColumns = (db: Db) =>
