@@ -46,6 +46,7 @@ export async function branchFilesAt(worktree: string | null, at: string, base: s
 
 // The fields of an extraction that a case and its label need. The export reads the store of the live api, which
 // can run an older version than this file: it does not need the fields that a later change adds, such as hint.
+// decidedBy is optional for the same reason.
 export const StoredExtraction = Extraction.pick({
   id: true,
   watchId: true,
@@ -56,7 +57,7 @@ export const StoredExtraction = Extraction.pick({
   status: true,
   startedWatchId: true,
   createdAt: true,
-});
+}).extend({ decidedBy: Extraction.shape.decidedBy.optional() });
 export type StoredExtraction = z.infer<typeof StoredExtraction>;
 
 // The extractions of all the watches, newest first, as GET /extractions gives them.

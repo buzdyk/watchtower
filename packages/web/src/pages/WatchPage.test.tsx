@@ -875,6 +875,17 @@ describe("watch extractions", () => {
       expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
     });
 
+    it("shows no Fix here after the merge of the PR of the watch", async () => {
+      const user = userEvent.setup();
+      const merged = { ...withRuns(started, run({ ...inWorktree, id: "r2" })), prMergedAt: "2026-10-20T11:00:00.000Z" };
+      extractions(async () => [extraction()], { getWatch: async () => merged });
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+      // The watch with its runs has loaded.
+      await screen.findByRole("log", { name: "Messages", hidden: true });
+      expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
+    });
+
     it("fixes here: the card shows fixing with Back to unfiled only, and the status element announces it", async () => {
       const user = userEvent.setup();
       const client = fixable(async () => [extraction({ id: "e1" })], {
@@ -1028,6 +1039,78 @@ describe("watch extractions", () => {
     expect(within(card).queryByRole("button", { name: "File to Linear" })).not.toBeInTheDocument();
   });
 
+  // WT-397: with WATCHTOWER_EXTRACTION_AUTO=1, Jev can drop or file the extraction while the form is open.
+  it("closes the scope form when the next load shows that Jev dropped or filed the extraction, and names Jev", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let list = [extraction({ id: "e1" })];
+    extractions(async () => list);
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+    for (const [changed, state] of [
+      [{ status: "dropped", decidedBy: "jev" }, "dropped"],
+      [{ filing: true, decidedBy: "jev" }, "filing"],
+    ] as const) {
+      list = [extraction({ id: "e1" })];
+      await reload();
+      await user.click(within(card).getByRole("button", { name: "Scope" }));
+      expect(within(card).getByRole("textbox", { name: "Title" })).toBeInTheDocument();
+
+      list = [extraction({ id: "e1", ...changed })];
+      await reload();
+      expect(within(card).getByText(state)).toBeInTheDocument();
+      expect(within(card).queryByRole("textbox", { name: "Title" })).not.toBeInTheDocument();
+      expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus();
+      expect(within(card).getByRole("status")).toHaveTextContent(`The extraction is ${state} by Jev.`);
+    }
+  });
+
+  // The runner files a leftover extraction when the PR merges (ADR 0016). No other tab filed it.
+  it("closes the file form when the next load shows the merge filing, and names Watch Tower", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let list = [extraction({ id: "e1" })];
+    extractions(async () => list);
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+    await user.click(within(card).getByRole("button", { name: "File" }));
+    list = [extraction({ id: "e1", filing: true, decidedBy: "watchtower" })];
+    await reload();
+    expect(within(card).queryByRole("textbox", { name: "Title" })).not.toBeInTheDocument();
+    expect(within(card).getByRole("status")).toHaveTextContent("The extraction is filing by Watch Tower.");
+  });
+
+  it("keeps the file form open on a dropped extraction when no load changes it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const list = [extraction({ id: "e1", status: "dropped", decidedBy: "jev" })];
+    extractions(async () => list);
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+    await user.click(await within(card).findByRole("button", { name: "File" }));
+    await reload();
+    expect(within(card).getByRole("textbox", { name: "Title" })).toBeInTheDocument();
+    expect(within(card).getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it("closes the file form on a dropped extraction and says that the watch is done when a load shows the watch done", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const list = [extraction({ id: "e1", status: "dropped", decidedBy: "jev" })];
+    let current = withRuns(started);
+    extractions(async () => list, { getWatch: async () => current });
+    await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+    const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+    await user.click(await within(card).findByRole("button", { name: "File" }));
+
+    // Another tab marks the watch done. The extraction does not change.
+    current = { ...current, doneAt: "2026-10-21T12:00:00.000Z" };
+    await reload();
+    await waitFor(() => expect(within(card).queryByRole("textbox", { name: "Title" })).not.toBeInTheDocument());
+    expect(within(card).getByRole("status")).toHaveTextContent(/^The watch is done\.$/);
+    expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus();
+  });
+
   it("does not name another tab when a load shows the extraction as filing while this tab files it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -1061,7 +1144,8 @@ describe("watch extractions", () => {
     expect(client.extractions.drop).toHaveBeenCalledWith("e1");
     await waitFor(() => expect(tab(/^Extractions/)).toHaveAccessibleName(/^Extractions\s*1\s*unfiled$/));
     expect(within(card).getByText("dropped")).toBeInTheDocument();
-    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    // File undoes the drop: it is the only action of a dropped extraction.
+    expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["File"]);
     expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus();
     expect(within(card).getByRole("status")).toHaveTextContent("The extraction is dropped.");
   });

@@ -119,7 +119,7 @@ describe("extractions", () => {
   it("files without changes", async () => {
     const { client, run } = await running();
     const e = await client.extractions.record({ runId: run.id, ...extraction });
-    expect(await client.extractions.file(e.id)).toEqual({ ...e, filing: true });
+    expect(await client.extractions.file(e.id)).toEqual({ ...e, filing: true, decidedBy: "user" });
   });
 
   it("shows a filed extraction as filing until the runner links the Linear issue", async () => {
@@ -217,7 +217,6 @@ describe("extractions", () => {
       status: 409,
       body: { error: "extraction is already dropped" },
     });
-    expect((await call("POST", `/extractions/${e.id}/file`, {})).status).toBe(409);
     expect(await client.wakeups.pending()).toEqual([]);
   });
 
@@ -616,6 +615,20 @@ describe("fix here", () => {
       expect(await userMessages(client, run.watchId)).toEqual([]);
       expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled" });
     }
+  });
+
+  // A fix after the merge of the PR goes to a merged branch (ADR 0016).
+  it("returns 409 and writes no message after the merge of the PR of the watch", async () => {
+    const { call, client, run, e } = await inWorktree();
+    const pr = "https://github.com/buzdyk/watchtower/pull/9";
+    await client.watches.setPr(run.watchId, { prUrl: pr });
+    await client.watches.merged(run.watchId, { prUrl: pr, mergedAt: "2026-10-28T09:00:00.000Z" });
+    expect(await call("POST", `/extractions/${e.id}/fix-here`)).toEqual({
+      status: 409,
+      body: { error: "the PR of the watch merged" },
+    });
+    expect(await userMessages(client, run.watchId)).toEqual([]);
+    expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", decidedBy: null });
   });
 
   it("looks at the latest run of the watch, not at the run of the extraction", async () => {

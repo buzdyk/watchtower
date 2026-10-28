@@ -2596,7 +2596,8 @@ describe("watches that the merge of their PR ends", () => {
     }
   });
 
-  it("file each unfiled extraction to Backlog with the body line, and log one line for each filing", async () => {
+  // WT-397: leftover tells the API that the filing is of the merge, not of the user, and keeps a drop since the list.
+  it("file each unfiled extraction to Backlog with the body line and leftover, and log one line for each filing", async () => {
     const { fake, runner, lines } = leftovers(
       [watchRow()],
       [extraction(), extraction({ id: "e2", team: "NS", body: "Cap the retries." })],
@@ -2605,8 +2606,8 @@ describe("watches that the merge of their PR ends", () => {
     await runner.checkMergedPrs();
     expect(fake.watches.extractions).toHaveBeenCalledWith("w1");
     expect(fake.extractions.file.mock.calls).toEqual([
-      ["e1", { body: filedBody("It stops after one error.") }],
-      ["e2", { body: filedBody("Cap the retries.") }],
+      ["e1", { body: filedBody("It stops after one error."), leftover: true }],
+      ["e2", { body: filedBody("Cap the retries."), leftover: true }],
     ]);
     expect(lines).toEqual([
       `merged check WT-12: ${prUrl} merged, so the runner files extraction e1 to Backlog`,
@@ -2623,8 +2624,8 @@ describe("watches that the merge of their PR ends", () => {
     );
     await runner.checkMergedPrs();
     expect(fake.extractions.file.mock.calls).toEqual([
-      ["e1", { body: `Filed by Watch Tower when ${prUrl} merged.` }],
-      ["e2", { body: `Filed by Watch Tower when ${prUrl} merged.` }],
+      ["e1", { body: `Filed by Watch Tower when ${prUrl} merged.`, leftover: true }],
+      ["e2", { body: `Filed by Watch Tower when ${prUrl} merged.`, leftover: true }],
     ]);
   });
 
