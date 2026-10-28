@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { ChangeEvent, ChangeTopic } from "@watchtower/contract";
+import type { ChangeTopic } from "@watchtower/contract";
+import { CHANGE_RETRY_MS, EVENTS_URL, eventSourceStream, type PortMessage, type Stream, type StreamEvent } from "./stream.ts";
 
 // What the stream of GET /events tells a view. ready: a new connection, so load all the data again, because
 // changes can be missed. lost: the stream failed, so load all the data again, and show the error of a
@@ -12,18 +13,12 @@ export type ChangeSource = { subscribe(listener: (signal: ChangeSignal) => void)
 // long after the first one, then sends them all as one signal, so a view loads once for the transaction.
 export const CHANGE_BATCH_MS = 50;
 
-// The wait before a new EventSource, when the browser closed the last one: it does not connect again after
-// a response that is not a stream, for example a 502 of the proxy while the api is down.
-export const CHANGE_RETRY_MS = 5000;
-
-// One EventSource for the page, open while a view listens. The browser connects again after a drop, and
-// the api then sends ready. The proxy of the web app adds the token: EventSource cannot send a header.
-export function eventSourceChanges(url: string, { batchMs = CHANGE_BATCH_MS, retryMs = CHANGE_RETRY_MS } = {}): ChangeSource {
+// The signals of a stream, open while a view listens. The changes of a transaction come as one signal.
+function batchChanges(stream: Stream, batchMs = CHANGE_BATCH_MS): ChangeSource {
   const listeners = new Set<(signal: ChangeSignal) => void>();
-  let source: EventSource | null = null;
+  let unsubscribe: (() => void) | undefined;
   let pending = new Set<ChangeTopic>();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let retry: ReturnType<typeof setTimeout> | undefined;
   const emit = (signal: ChangeSignal) => {
     for (const listener of [...listeners]) listener(signal);
   };
@@ -33,50 +28,70 @@ export function eventSourceChanges(url: string, { batchMs = CHANGE_BATCH_MS, ret
     pending = new Set();
     if (topics.size) emit({ kind: "change", topics });
   };
-  // Each view loads all its data, so the pending changes are in that load.
-  const reload = (signal: ChangeSignal) => {
+  const clear = () => {
     clearTimeout(timer);
     timer = undefined;
     pending = new Set();
-    emit(signal);
   };
-  const open = () => {
-    retry = undefined;
-    const current = new EventSource(url);
-    source = current;
-    current.addEventListener("ready", () => reload({ kind: "ready" }));
-    current.addEventListener("error", () => {
-      reload({ kind: "lost" });
-      if (current.readyState === EventSource.CLOSED && source === current) retry = setTimeout(open, retryMs);
-    });
-    current.addEventListener("change", (event) => {
-      let topic: ChangeTopic;
-      try {
-        topic = (JSON.parse((event as MessageEvent<string>).data) as ChangeEvent).topic;
-      } catch {
-        return;
-      }
-      pending.add(topic);
+  const receive = (event: StreamEvent) => {
+    if (event.kind === "change") {
+      pending.add(event.topic);
       timer ??= setTimeout(flush, batchMs);
-    });
+      return;
+    }
+    // Each view loads all its data, so the pending changes are in that load.
+    clear();
+    emit(event);
   };
   return {
     subscribe(listener) {
       listeners.add(listener);
-      if (!source) open();
+      unsubscribe ??= stream.subscribe(receive);
       return () => {
         listeners.delete(listener);
-        if (listeners.size || !source) return;
-        source.close();
-        source = null;
-        clearTimeout(retry);
-        retry = undefined;
-        clearTimeout(timer);
-        timer = undefined;
-        pending = new Set();
+        if (listeners.size || !unsubscribe) return;
+        unsubscribe();
+        unsubscribe = undefined;
+        clear();
       };
     },
   };
+}
+
+// One EventSource for the page.
+export function eventSourceChanges(url: string, { batchMs = CHANGE_BATCH_MS, retryMs = CHANGE_RETRY_MS } = {}): ChangeSource {
+  return batchChanges(eventSourceStream(url, { retryMs }), batchMs);
+}
+
+// The stream of the shared worker, through the port of the tab. The tab sends stop when it hides, and
+// start when it shows again from the cache of the browser: the worker then sends ready.
+function workerStream(worker: SharedWorker): Stream {
+  const listeners = new Set<(event: StreamEvent) => void>();
+  const post = (message: PortMessage) => worker.port.postMessage(message);
+  worker.port.onmessage = ({ data }: MessageEvent<StreamEvent>) => {
+    for (const listener of [...listeners]) listener(data);
+  };
+  addEventListener("pagehide", () => listeners.size && post("stop"));
+  addEventListener("pageshow", (event) => event.persisted && listeners.size && post("start"));
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      if (listeners.size === 1) post("start");
+      return () => {
+        if (listeners.delete(listener) && !listeners.size) post("stop");
+      };
+    },
+  };
+}
+
+// The source of the app. A browser opens a maximum of 6 connections to a host over HTTP/1.1, for all its
+// tabs, and each stream holds one. Thus one shared worker holds the stream for all the tabs, and each tab
+// batches the changes. A browser with no SharedWorker, for example Chrome on Android, opens the stream in
+// the tab.
+export function pageChanges(): ChangeSource {
+  if (typeof SharedWorker === "undefined") return eventSourceChanges(EVENTS_URL);
+  const worker = new SharedWorker(new URL("./changesWorker.ts", import.meta.url), { type: "module", name: "watchtower-changes" });
+  return batchChanges(workerStream(worker));
 }
 
 // No signal: a view with topics loads on mount, then after each FALLBACK_LOAD_MS with no load. The app

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type ChangeSignal, eventSourceChanges } from "./changes.tsx";
+import { type ChangeSignal, type ChangeSource, eventSourceChanges, pageChanges } from "./changes.tsx";
+import { eventSourceStream, type StreamEvent, streamHub } from "./stream.ts";
 
 // An EventSource that the test drives.
 class FakeEventSource extends EventTarget {
@@ -29,6 +30,16 @@ class FakeEventSource extends EventTarget {
 const change = (topic: string) => JSON.stringify({ topic });
 const topicsOf = (signal: ChangeSignal) => (signal.kind === "change" ? [...signal.topics].sort() : signal.kind);
 
+// The listeners of a test, so the test can end them: the tab of a test then sends nothing on a later pagehide.
+const subscriptions: (() => void)[] = [];
+
+function listen(source: ChangeSource = eventSourceChanges("/api/events")) {
+  const signals: ChangeSignal[] = [];
+  const unsubscribe = source.subscribe((signal) => signals.push(signal));
+  subscriptions.push(unsubscribe);
+  return { source, signals, unsubscribe, topics: () => signals.map(topicsOf) };
+}
+
 describe("eventSourceChanges", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -39,12 +50,6 @@ describe("eventSourceChanges", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
-
-  function listen(source = eventSourceChanges("/api/events")) {
-    const signals: ChangeSignal[] = [];
-    const unsubscribe = source.subscribe((signal) => signals.push(signal));
-    return { source, signals, unsubscribe, topics: () => signals.map(topicsOf) };
-  }
 
   it("opens one stream for all its listeners, and closes it after the last one goes", () => {
     const one = listen();
@@ -113,5 +118,189 @@ describe("eventSourceChanges", () => {
     unsubscribe();
     vi.advanceTimersByTime(60_000);
     expect(FakeEventSource.all).toHaveLength(2);
+  });
+});
+
+// One end of a MessageChannel that the test drives. A message reaches the other end at once.
+class FakePort extends EventTarget {
+  other!: FakePort;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  postMessage(data: unknown) {
+    this.other.onmessage?.(new MessageEvent("message", { data }));
+  }
+  // The tab of the port goes.
+  close() {
+    this.other.dispatchEvent(new Event("close"));
+  }
+  static pair() {
+    const tab = new FakePort();
+    const worker = new FakePort();
+    tab.other = worker;
+    worker.other = tab;
+    return { tab, worker };
+  }
+}
+
+// A port of the worker, as a tab sees it: the events that the worker sends to it.
+function tabPort(hub: ReturnType<typeof streamHub>) {
+  const { tab, worker } = FakePort.pair();
+  hub.connect(worker as unknown as MessagePort);
+  const events: string[] = [];
+  tab.onmessage = ({ data }: MessageEvent<StreamEvent>) => events.push(data.kind === "change" ? data.topic : data.kind);
+  return { port: tab, events, start: () => tab.postMessage("start"), stop: () => tab.postMessage("stop") };
+}
+
+describe("streamHub", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeEventSource.all = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("opens one stream for two ports, and sends ready, lost and each change to both", () => {
+    const hub = streamHub(eventSourceStream("/api/events"));
+    const one = tabPort(hub);
+    const two = tabPort(hub);
+    expect(FakeEventSource.all).toHaveLength(0);
+    one.start();
+    two.start();
+    expect(FakeEventSource.all.map((s) => s.url)).toEqual(["/api/events"]);
+    const stream = FakeEventSource.all[0]!;
+    stream.send("ready");
+    stream.send("change", change("watches"));
+    stream.fail();
+    expect(one.events).toEqual(["ready", "watches", "lost"]);
+    expect(two.events).toEqual(["ready", "watches", "lost"]);
+  });
+
+  it("sends ready at once to a port that starts while the stream is open", () => {
+    const hub = streamHub(eventSourceStream("/api/events"));
+    const one = tabPort(hub);
+    one.start();
+    const stream = FakeEventSource.all[0]!;
+
+    // Before ready, the port waits for the ready of the stream.
+    const early = tabPort(hub);
+    early.start();
+    expect(early.events).toEqual([]);
+    stream.send("ready");
+    expect(early.events).toEqual(["ready"]);
+
+    const late = tabPort(hub);
+    late.start();
+    expect(late.events).toEqual(["ready"]);
+
+    // After an error, the port waits for the next ready.
+    stream.fail();
+    const lost = tabPort(hub);
+    lost.start();
+    expect(lost.events).toEqual([]);
+    stream.send("ready");
+    expect(lost.events).toEqual(["ready"]);
+    expect(FakeEventSource.all).toHaveLength(1);
+  });
+
+  it("closes the stream after the last port stops or goes, and opens a new one on the next start", () => {
+    const hub = streamHub(eventSourceStream("/api/events"));
+    const one = tabPort(hub);
+    const two = tabPort(hub);
+    one.start();
+    two.start();
+    FakeEventSource.all[0]!.send("ready");
+    one.stop();
+    expect(FakeEventSource.all[0]!.readyState).not.toBe(FakeEventSource.CLOSED);
+    two.port.close();
+    expect(FakeEventSource.all[0]!.readyState).toBe(FakeEventSource.CLOSED);
+
+    // The new stream is not open yet, so the port waits for its ready.
+    one.start();
+    expect(FakeEventSource.all).toHaveLength(2);
+    expect(one.events).toEqual(["ready"]);
+    FakeEventSource.all[1]!.send("ready");
+    expect(one.events).toEqual(["ready", "ready"]);
+  });
+});
+
+describe("pageChanges", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeEventSource.all = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+  });
+  afterEach(() => {
+    for (const unsubscribe of subscriptions.splice(0)) unsubscribe();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  // A SharedWorker that runs the hub of the worker in the test: each tab gets a port to one hub.
+  function stubSharedWorker() {
+    const hub = streamHub(eventSourceStream("/api/events"));
+    const made: { url: string; options?: WorkerOptions }[] = [];
+    vi.stubGlobal(
+      "SharedWorker",
+      class {
+        readonly port: FakePort;
+        constructor(url: URL, options?: WorkerOptions) {
+          made.push({ url: url.href, options });
+          const { tab, worker } = FakePort.pair();
+          hub.connect(worker as unknown as MessagePort);
+          this.port = tab;
+        }
+      },
+    );
+    return made;
+  }
+
+  it("shares one stream of the worker between two tabs, and each tab batches the changes", () => {
+    const made = stubSharedWorker();
+    const one = listen(pageChanges());
+    const two = listen(pageChanges());
+    expect(made.map((w) => [new URL(w.url).pathname.split("/").pop(), w.options])).toEqual([
+      ["changesWorker.ts", { type: "module", name: "watchtower-changes" }],
+      ["changesWorker.ts", { type: "module", name: "watchtower-changes" }],
+    ]);
+    expect(FakeEventSource.all).toHaveLength(1);
+    const stream = FakeEventSource.all[0]!;
+    stream.send("ready");
+    stream.send("change", change("watches"));
+    stream.send("change", change("runs"));
+    vi.advanceTimersByTime(50);
+    stream.fail();
+    expect(one.topics()).toEqual(["ready", ["runs", "watches"], "lost"]);
+    expect(two.topics()).toEqual(["ready", ["runs", "watches"], "lost"]);
+
+    // A view that mounts later in a tab loads on the ready of the worker.
+    const three = listen(pageChanges());
+    expect(three.topics()).toEqual([]);
+    stream.send("ready");
+    const four = listen(pageChanges());
+    expect(four.topics()).toEqual(["ready"]);
+    expect(FakeEventSource.all).toHaveLength(1);
+  });
+
+  it("stops the port of a tab on pagehide, and starts it again when the tab shows from the cache", () => {
+    stubSharedWorker();
+    const { topics } = listen(pageChanges());
+    FakeEventSource.all[0]!.send("ready");
+    dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    expect(FakeEventSource.all[0]!.readyState).toBe(FakeEventSource.CLOSED);
+    dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    expect(FakeEventSource.all).toHaveLength(2);
+    FakeEventSource.all[1]!.send("ready");
+    expect(topics()).toEqual(["ready", "ready"]);
+  });
+
+  it("opens the stream in each tab when the browser has no SharedWorker", () => {
+    vi.stubGlobal("SharedWorker", undefined);
+    const one = listen(pageChanges());
+    listen(pageChanges());
+    expect(FakeEventSource.all.map((s) => s.url)).toEqual(["/api/events", "/api/events"]);
+    FakeEventSource.all[0]!.send("ready");
+    expect(one.topics()).toEqual(["ready"]);
   });
 });
