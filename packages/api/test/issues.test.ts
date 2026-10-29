@@ -35,7 +35,9 @@ describe("issues", () => {
     const all = await client.issues.list();
     expect(all).toHaveLength(3);
     const [stored] = await client.issues.list({ status: "Done" });
-    expect(stored).toEqual({ ...done, syncedAt: expect.any(String), blockers: [] });
+    // The API does not store the createdAt.
+    const { createdAt: _createdAt, ...output } = done;
+    expect(stored).toEqual({ ...output, syncedAt: expect.any(String), blockers: [] });
     expect((await client.issues.list({ status: "Duplicate" }))[0]?.closedAt).toBe("2026-10-03T00:00:00.000Z");
   });
 

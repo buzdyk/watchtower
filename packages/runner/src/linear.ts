@@ -141,6 +141,7 @@ const ISSUES_QUERY = `
         previousIdentifiers
         title
         description
+        createdAt
         updatedAt
         completedAt
         canceledAt
@@ -390,6 +391,7 @@ type IssueNode = {
   previousIdentifiers: string[];
   title: string;
   description: string | null;
+  createdAt: string;
   updatedAt: string;
   completedAt: string | null;
   canceledAt: string | null;
@@ -427,6 +429,7 @@ export function toIssue(node: IssueNode): UpsertIssue {
     description: node.description ?? "",
     prs: node.attachments.nodes.filter((a) => GITHUB_PR.test(a.url)).map((a) => ({ url: a.url, title: a.title })),
     closedAt: node.completedAt ?? node.canceledAt ?? null,
+    createdAt: node.createdAt,
     updatedAt: node.updatedAt,
   };
 }

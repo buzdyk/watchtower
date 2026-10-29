@@ -23,6 +23,9 @@ export function createSync({ client, linear, teams = TEAMS }: SyncDeps) {
     // Each call reads the cursor from the API, so a restart or an emptied store continues from it.
     const cursor = await client.issues.cursor();
     const from: Cursor = { at: cursor.at, keys: new Set(cursor.keys) };
+    // On a fetch of all the issues, the API can set the first sync to this time, so an issue that Linear creates
+    // during the fetch comes after the first sync.
+    const opts = from.at ? {} : { fetchStartedAt: new Date().toISOString() };
     const fetched: UpsertIssue[] = [];
     let after: string | null = null;
     do {
@@ -37,7 +40,7 @@ export function createSync({ client, linear, teams = TEAMS }: SyncDeps) {
     fresh.sort((a, b) => time(a.updatedAt) - time(b.updatedAt));
     for (let i = 0; i < fresh.length; i += CHUNK) {
       signal?.throwIfAborted();
-      await client.issues.upsert(fresh.slice(i, i + CHUNK));
+      await client.issues.upsert(fresh.slice(i, i + CHUNK), opts);
     }
     const blockings: IssueBlocking[] = [];
     after = null;

@@ -335,8 +335,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       stacks: () => call("GET", "/runs/stacks", z.array(s.Run)),
     },
     issues: {
-      // Writes the issues that are new or have a newer updatedAt, and returns the rows it wrote.
-      upsert: (issues: s.UpsertIssue[]) => call("PUT", "/issues", z.array(s.Issue), issues),
+      // Writes the issues that are new or have a newer updatedAt, and returns the rows it wrote. fetchStartedAt:
+      // when the sync started to get all the issues from Linear.
+      upsert: (issues: s.UpsertIssue[], opts: { fetchStartedAt?: string } = {}) =>
+        call("PUT", `/issues${query(opts)}`, z.array(s.Issue), issues),
       list: (params: { status?: string } = {}) => call("GET", `/issues${query(params)}`, z.array(s.Issue)),
       // Only the key and the title of each synced issue, in the order of list.
       titles: () => call("GET", "/issues/titles", z.array(s.IssueTitle)),

@@ -725,12 +725,18 @@ export const isClosed = (issue: Pick<Issue, "status" | "closedAt">) =>
 
 // The API sets syncedAt. The blockers come with SetIssueBlockers.
 export const UpsertIssue = Issue.omit({ syncedAt: true, blockers: true }).extend({
+  // The createdAt of the issue in Linear. The API does not store it.
+  createdAt: Timestamp,
   // The keys the issue had before it moved to another team. The API deletes their rows and does not
   // store these keys.
   previousKeys: z.array(IssueKey).default([]),
 });
 
 export const UpsertIssues = z.array(UpsertIssue);
+
+// The query of PUT /issues. fetchStartedAt: when the sync started to get all the issues from Linear. The first
+// PUT /issues sets the first sync to this time, or to the time of the PUT when it is earlier.
+export const UpsertIssuesQuery = z.object({ fetchStartedAt: Timestamp.optional() });
 
 // One "blocks" relation: blocker blocks issue.
 // The sync sends no title: the API reads it from the synced issues.

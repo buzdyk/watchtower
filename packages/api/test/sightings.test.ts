@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { issues, sightingHints, sightings } from "../src/db/schema.ts";
+import { issues, issueSync, sightingHints, sightings } from "../src/db/schema.ts";
 import { issueInput, setup } from "./helpers.ts";
 
 // The API clock at the first sync of a test, and at the syncs after it.
@@ -540,6 +540,94 @@ describe("sightings", () => {
     expect(missing.status).toBe(404);
     const invalid = await call("POST", `/sightings/${sighting!.id}/decision`, { action: "later" });
     expect(invalid.status).toBe(400);
+  });
+});
+
+describe("the first sync", () => {
+  // A time before the first sync, as for a sync that started to get the Linear pages before its first PUT.
+  const before = (minutes = 1) => new Date(Date.parse(FIRST_SYNC) - minutes * 60_000).toISOString();
+
+  const firstSyncAt = async (db: Awaited<ReturnType<typeof setup>>["db"]) =>
+    (await db.select({ at: issueSync.firstSyncAt }).from(issueSync)).map((r) => new Date(r.at).toISOString());
+
+  it("starts at fetchStartedAt when the first PUT sends it and it is earlier than the clock", async () => {
+    const { client, db } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" })], { fetchStartedAt: before(5) });
+
+    expect(await firstSyncAt(db)).toEqual([before(5)]);
+  });
+
+  it("starts at the clock when fetchStartedAt is later than the clock", async () => {
+    const { client, db } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" })], { fetchStartedAt: after(5) });
+
+    expect(await firstSyncAt(db)).toEqual([FIRST_SYNC]);
+  });
+
+  it("starts at the clock when the first PUT sends no fetchStartedAt", async () => {
+    const { client, db } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" })]);
+
+    expect(await firstSyncAt(db)).toEqual([FIRST_SYNC]);
+  });
+
+  it("does not change when a later PUT sends fetchStartedAt", async () => {
+    const { client, db } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after() })], { fetchStartedAt: before(5) });
+
+    expect(await firstSyncAt(db)).toEqual([FIRST_SYNC]);
+  });
+
+  it("returns 400 on a fetchStartedAt that is not a time", async () => {
+    const { call, db } = await setup();
+    const res = await call("PUT", "/issues?fetchStartedAt=yesterday", [issueInput({ key: "WT-1" })]);
+
+    expect(res.status).toBe(400);
+    expect(await firstSyncAt(db)).toEqual([]);
+  });
+
+  it("opens a sighting for an issue that Linear created during the fetch of the first sync and that a later sync stores", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" })], { fetchStartedAt: before(5) });
+    vi.setSystemTime(LATER_SYNC);
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "Todo", createdAt: before(3), updatedAt: before(2) })]);
+
+    expect(await client.sightings.list({ status: "open" })).toMatchObject([{ issue: "WT-2", status: "open" }]);
+  });
+
+  it("opens no sighting for an issue that Linear created before the first sync and changed after it, stored after a first chunk", async () => {
+    const { client, db } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" })]);
+    vi.setSystemTime(LATER_SYNC);
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "Todo", createdAt: before(60), updatedAt: after() })]);
+
+    expect(await client.sightings.list()).toEqual([]);
+    expect(await db.select({ sightable: issues.sightable }).from(issues).where(eq(issues.key, "WT-2"))).toEqual([{ sightable: false }]);
+  });
+
+  it("makes a new issue sightable only when its createdAt is after the first sync", async () => {
+    const { client, db } = await synced();
+    await client.issues.upsert([
+      issueInput({ key: "WT-2", status: "In Progress", createdAt: after(), updatedAt: after() }),
+      issueInput({ key: "WT-3", status: "In Progress", createdAt: FIRST_SYNC, updatedAt: after() }),
+    ]);
+
+    const rows = await db.select({ key: issues.key, sightable: issues.sightable }).from(issues).orderBy(issues.key);
+    expect(rows).toEqual([
+      { key: "WT-1", sightable: false },
+      { key: "WT-2", sightable: true },
+      { key: "WT-3", sightable: false },
+    ]);
+  });
+
+  it("does not read the createdAt of a stored issue or of a moved issue", async () => {
+    const { client, db } = await synced();
+    // The store has the old issue. The second PUT gives it a new key. It keeps its status, so it does not become sightable.
+    await client.issues.upsert([issueInput({ key: "WT-1", title: "Edit", createdAt: after(), updatedAt: after(1) })]);
+    await client.issues.upsert([issueInput({ key: "NS-9", team: "NS", previousKeys: ["WT-1"], createdAt: after(), updatedAt: after(2) })]);
+
+    expect(await db.select({ key: issues.key, sightable: issues.sightable }).from(issues)).toEqual([{ key: "NS-9", sightable: false }]);
+    expect(await client.sightings.list()).toEqual([]);
   });
 });
 
