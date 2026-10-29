@@ -1563,6 +1563,27 @@ describe("handoff runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
+  it("fetch origin in the worktree of the issue before the agent starts", async () => {
+    const { fake, runner, calls, github } = setup({ queue: [handoffRun()], found: inReview });
+    withPr(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12" });
+    expect(github.fetch.mock.invocationCallOrder[0]).toBeGreaterThan(github.findOpenPr.mock.invocationCallOrder[0]!);
+    expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
+    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+  });
+
+  it("fail with the error of git when the fetch fails, and start no agent", async () => {
+    const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
+    withPr(fake);
+    github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "git fetch failed: fatal: unable to access" }]]);
+  });
+
   it("give a watch with no PR the open PR of the branch, and work on it", async () => {
     const { fake, runner, calls } = setup({ queue: [handoffRun()], found: inReview });
     await runner.claim();
