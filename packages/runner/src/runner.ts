@@ -921,7 +921,8 @@ export function createRunner({
         log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} does not resume for it.`);
         return "done";
       }
-      // The run runs with the turn of another wakeup, which resumes the run: as for a second stop above.
+      // Another turn runs the run: the turn of another wakeup, or of this wakeup from another runner. As for a
+      // second stop above, the wakeup ends.
       if (err.message === RUN_IS_RUNNING && CUT.has(wakeup.reason)) {
         await client.wakeups.ack(wakeup.id);
         blocked.delete(wakeup.id);
