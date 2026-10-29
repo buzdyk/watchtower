@@ -335,14 +335,14 @@ async function linkIssue(store: Store, id: string, issue: string): Promise<Watch
 // The PR of the watch. A new URL replaces the PR and its time. A new PR also clears prMergedAt and mergeDoneAt:
 // the merge of the new PR can end the watch. A new URL of the same PR (samePr), for example after a rename of
 // the repo, keeps them. The same URL again writes nothing. A done watch takes it too: the PR is a record of the
-// watch, and starts no run.
-async function setPr(store: Store, id: string, prUrl: string): Promise<Watch> {
+// watch, and starts no run. The time is openedAt when the caller gives it, else the time of the call.
+async function setPr(store: Store, id: string, prUrl: string, openedAt?: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.prUrl === prUrl) return watch;
   const merge = watch.prUrl && samePr(watch.prUrl, prUrl) ? {} : { prMergedAt: null, mergeDoneAt: null };
   const [row] = await store
     .update(watches)
-    .set({ prUrl, prOpenedAt: now(), ...merge })
+    .set({ prUrl, prOpenedAt: openedAt ?? now(), ...merge })
     .where(eq(watches.id, watch.id))
     .returning(fields(watches));
   return row!;
@@ -448,8 +448,8 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       return c.json(watch satisfies Watch);
     })
     .post("/:id/pr", async (c) => {
-      const { prUrl } = await readBody(c, SetWatchPr);
-      const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl));
+      const { prUrl, openedAt } = await readBody(c, SetWatchPr);
+      const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl, openedAt));
       return c.json(watch satisfies Watch);
     });
 }

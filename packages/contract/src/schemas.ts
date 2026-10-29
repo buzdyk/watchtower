@@ -4,7 +4,11 @@ import { z } from "zod";
 // A change here is a change to all three.
 
 export const Id = z.string().min(1);
-export const Timestamp = z.string().datetime();
+// Postgres has no year 0000, so a timestamp in it gives a 500: the schema refuses it.
+export const Timestamp = z
+  .string()
+  .datetime()
+  .refine((at) => !at.startsWith("0000-"), "a year from 0001 to 9999");
 export const IssueKey = z.string().regex(/^[A-Z]+-\d+$/, "Linear issue key, for example WT-12");
 // The key of a blocker. The blocker can be in a team that Watch Tower does not store, and the key of
 // such a team can have a digit, for example AB2-3. Only an IssueKey has an issue page.
@@ -564,8 +568,10 @@ export const LinkWatch = z.object({ issue: IssueKey });
 // The body of POST /watches/:id/pr: the pull request of the watch. It replaces the PR that the watch had.
 // Only a GitHub pull request URL: the runner compares PRs by their /pull/<n> part, so any other URL makes
 // each handoff and merge run fail. The number <n> has no leading zero.
+// openedAt is the time that the PR opened on GitHub. With no openedAt, the API writes the time of the call.
 export const SetWatchPr = z.object({
   prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
+  openedAt: Timestamp.optional(),
 });
 
 // True when the two URLs name the same PR. The branch is in one repo, so the number names its PR: a rename
