@@ -352,7 +352,7 @@ describe("scope and dev", () => {
     const { watches: started, runs } = await startedOn(client);
     expect(runs).toEqual([expect.objectContaining({ watchId: started[0]!.id, kind: "implementation", prompt: "" })]);
     expect(linked.startedWatchId).toBe(started[0]!.id);
-    // The new issue is not synced yet: the link does not check its status, as a dev run of the user does.
+    // The new issue is not synced yet. The link does not check its status. A dev run of the user checks it.
     expect((await client.watches.get(started[0]!.id)).issueStatus).toBeNull();
   });
 
