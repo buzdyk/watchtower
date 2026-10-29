@@ -54,9 +54,9 @@ When a claimed run has no readable ID, the runner stops the claims and tries aga
 
 ## A running run that the contract cannot read
 
-A run can have a kind or a field that is newer than the contract of the runner. A newer runner on the same api can read and run it. Thus the runner does not interrupt or fail a running run that it cannot read. It does not resume such a run, and does not ack its wakeups, so the wakeups stay pending. `.data/runner.log` says once for each run that the runner skips it. The runner skips an ops run with no log: the supervisor checks the ops runs.
+A run can have a kind or a field that is newer than the contract of the runner. A newer runner on the same api can read and run it. Thus the runner does not interrupt or fail a running run that it cannot read and did not claim. It does not resume such a run, and does not ack its wakeups, so the wakeups stay pending. `.data/runner.log` says once for each run that the runner skips it. The runner skips an ops run with no log: the supervisor checks the ops runs.
 
-The supervisor does the same for the ops runs. It skips the wakeups of an ops run that it cannot read, and goes on to the next wakeup or the claim. At each tick it reads each skipped run again. When the run reads, its wakeups go on.
+The supervisor does the same for the ops runs. It skips the wakeups of an ops run that it cannot read, and goes on to the next wakeup or the claim. At each tick it reads again each skipped run that has a pending wakeup. When the run reads, its wakeups go on.
 
 ## The usage-limit pause
 
