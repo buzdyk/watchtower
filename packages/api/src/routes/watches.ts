@@ -278,18 +278,24 @@ async function issueStatus(store: Reader, issue: string | null): Promise<string 
   return (await first(store.select({ status: issues.status }).from(issues).where(eq(issues.key, issue)).limit(1)))?.status ?? null;
 }
 
-// A run that the user starts in the watch. A dev run needs an issue in DEV_STATUSES: the issue has passed
-// scoping, or an earlier dev run moved it to In Progress. insertRun refuses a watch with an active run.
+// Throws 409 when the issue is not in DEV_STATUSES. insertRun and startWatch do not call it: the Dev link of an
+// extraction starts a dev run on an issue that is not synced yet.
+export async function requireDevStatus(store: Reader, issue: string): Promise<void> {
+  const status = await issueStatus(store, issue);
+  if (!status || !DEV_STATUSES.includes(status)) {
+    throw conflict(`issue ${issue} is ${status === null ? "not synced" : status || "unknown"}: a dev run needs ${DEV_STATUSES.join(" or ")}`);
+  }
+}
+
+// A run that the user starts in the watch. A dev run needs an issue in DEV_STATUSES (requireDevStatus).
+// insertRun refuses a watch with an active run.
 async function startRun(store: Store, id: string, input: { kind: StartKind; prompt: string }): Promise<Run> {
   const watch = await requireWatch(store, id);
   requireNotDone(watch);
   await requireChatFits(store, watch, input.kind);
   if (input.kind === "implementation") {
     if (!watch.issue) throw conflict("a dev run needs a watch with an issue");
-    const status = await issueStatus(store, watch.issue);
-    if (!status || !DEV_STATUSES.includes(status)) {
-      throw conflict(`issue ${watch.issue} has not passed scoping: it is ${status === null ? "not synced" : status || "unknown"}, not ${DEV_STATUSES.join(" or ")}`);
-    }
+    await requireDevStatus(store, watch.issue);
   }
   return insertRun(store, watch, input.kind, input.prompt);
 }
@@ -334,14 +340,14 @@ async function linkIssue(store: Store, id: string, issue: string): Promise<Watch
 // The PR of the watch. A new URL replaces the PR and its time. A new PR also clears prMergedAt and mergeDoneAt:
 // the merge of the new PR can end the watch. A new URL of the same PR (samePr), for example after a rename of
 // the repo, keeps them. The same URL again writes nothing. A done watch takes it too: the PR is a record of the
-// watch, and starts no run.
-async function setPr(store: Store, id: string, prUrl: string): Promise<Watch> {
+// watch, and starts no run. The time is openedAt when the caller gives it, else the time of the call.
+async function setPr(store: Store, id: string, prUrl: string, openedAt?: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.prUrl === prUrl) return watch;
   const merge = watch.prUrl && samePr(watch.prUrl, prUrl) ? {} : { prMergedAt: null, mergeDoneAt: null };
   const [row] = await store
     .update(watches)
-    .set({ prUrl, prOpenedAt: now(), ...merge })
+    .set({ prUrl, prOpenedAt: openedAt ?? now(), ...merge })
     .where(eq(watches.id, watch.id))
     .returning(fields(watches));
   return row!;
@@ -357,7 +363,10 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     // Starts the watch and its first run in one transaction.
     .post("/", async (c) => {
       const input = await readBody(c, CreateWatch);
-      const started = await db.write((tx) => startWatch(tx, input));
+      const started = await db.write(async (tx) => {
+        if (input.kind === "implementation" && input.issue) await requireDevStatus(tx, input.issue);
+        return startWatch(tx, input);
+      });
       return c.json(started satisfies StartedWatch, 201);
     })
     .get("/", async (c) => {
@@ -447,8 +456,8 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       return c.json(watch satisfies Watch);
     })
     .post("/:id/pr", async (c) => {
-      const { prUrl } = await readBody(c, SetWatchPr);
-      const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl));
+      const { prUrl, openedAt } = await readBody(c, SetWatchPr);
+      const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl, openedAt));
       return c.json(watch satisfies Watch);
     });
 }

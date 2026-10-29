@@ -226,4 +226,13 @@ describe("the export of the stored cases", () => {
     const cases = await exportStored(client, rows, "origin/main");
     expect(cases.map((c) => c.id)).toEqual(["e1", "e2", "e3"]);
   });
+
+  it("a stored extraction whose watch issue gets a 404 exports the issue key only", async () => {
+    const client = {
+      watches: { get: async () => watchWithRuns({ issue: "WT-1", runs: [] }), messages: async () => [] },
+      issues: { get: () => Promise.reject(new ApiRequestError(404, { error: "not found" })) },
+    } as unknown as Client;
+    const cases = await exportStored(client, [extraction({ status: "dropped", decidedBy: "user" })], "origin/main");
+    expect(cases.map((c) => c.issue)).toEqual([{ key: "WT-1", title: null, description: null }]);
+  });
 });

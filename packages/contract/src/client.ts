@@ -173,7 +173,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("POST", `/findings/${id(findingId)}/answers`, s.Finding, input),
     },
     watches: {
-      // Starts the watch and its first run. 409 when the issue has a watch that is not done or an active run.
+      // Starts the watch and its first run. 409 when the issue has a watch that is not done or an active run,
+      // and for an implementation run when the issue is not in Todo or In Progress.
       create: (input: s.CreateWatch, options?: RequestOptions) =>
         call("POST", "/watches", s.StartedWatch, input, options),
       // Newest first.
@@ -192,8 +193,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // issue store has no row for the key. 409 when the watch is done, has another issue or is an ops watch,
       // or when the issue is closed or has a watch that is not done or an active run.
       link: (watchId: string, input: s.LinkWatch) => call("POST", `/watches/${id(watchId)}/issue`, s.Watch, input),
-      // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt. A new PR also sets
-      // prMergedAt and mergeDoneAt back to null. A new URL of the same PR, and the same URL again, keep them.
+      // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt: openedAt, else the time
+      // of the call. A new PR also sets prMergedAt and mergeDoneAt back to null. A new URL of the same PR, and
+      // the same URL again, keep them.
       setPr: (watchId: string, input: s.SetWatchPr) => call("POST", `/watches/${id(watchId)}/pr`, s.Watch, input),
       // The runner saw the merge of the PR at prUrl. Sets prMergedAt, and marks the watch done after the
       // checks of Mark done. blocked: the check that failed. The merge marks a watch done only once. When
@@ -268,6 +270,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("POST", `/extractions/${id(extractionId)}/hints`, s.ExtractionHint, input),
     },
     runs: {
+      // A new run in the watch. 409 when the watch is done, when the watch or its issue has an active run, and for
+      // an implementation run when its issue is not in Todo or In Progress.
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),
       // Newest first.
       list: (params: { issue?: string; status?: s.RunStatus } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
@@ -338,6 +342,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // See IssueListQuery. An empty keys sends no filter, so the api gives all the rows.
       list: ({ keys = [], ...params }: { status?: string; keys?: string[] } = {}) =>
         call("GET", `/issues${query({ ...params, keys: keys.join(",") || undefined })}`, z.array(s.Issue)),
+      // Only the key and the title of each synced issue, in the order of list.
+      titles: () => call("GET", "/issues/titles", z.array(s.IssueTitle)),
       // One synced issue. The key is an IssueKey: a key that is not valid gives 400. 404 when the store
       // has no row for the key.
       get: (key: string) => call("GET", `/issues/${id(key)}`, s.Issue),

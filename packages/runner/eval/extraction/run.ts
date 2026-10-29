@@ -100,7 +100,7 @@ export async function exportStored(client: Client, extractions: StoredExtraction
 }
 
 // The issue of the watch, or null when the watch has no issue or the api does not know the issue. An other
-// error stops the export.
+// error stops the export. text gives the key only for an issue that the api does not know.
 export async function parentIssue(client: Pick<Client, "issues">, key: string | null) {
   if (!key) return null;
   return client.issues.get(key).catch((err: unknown) => {
@@ -111,6 +111,8 @@ export async function parentIssue(client: Pick<Client, "issues">, key: string | 
 
 async function text(client: Client, e: StoredExtraction, w: WatchWithRuns, base: string) {
   const issue = await parentIssue(client, w.issue);
+  // As the pending route: an issue with no row in the store has the key only, not "No parent issue".
+  const known = issue && { key: issue.key, title: issue.title, description: issue.description };
   const messages = await client.watches.messages(w.id);
   // The dialog of the pending route: the last DIALOG_MESSAGES messages, whole. jev.extraction cuts it after the
   // secret filter.
@@ -120,7 +122,7 @@ async function text(client: Client, e: StoredExtraction, w: WatchWithRuns, base:
     .map(({ author, text }) => ({ author, text }));
   const worktree = w.runs.find((r) => r.id === e.runId)?.worktree ?? null;
   return {
-    issue: issue && { key: issue.key, title: issue.title, description: issue.description },
+    issue: w.issue ? (known ?? { key: w.issue, title: null, description: null }) : null,
     title: e.title,
     body: e.body,
     team: e.team,

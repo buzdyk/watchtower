@@ -310,7 +310,7 @@ describe("sightings", () => {
     ] as const) {
       const res = await call("POST", `/sightings/${byIssue.get(issue)}/decision`, { action: "dev" });
       expect(res.status).toBe(409);
-      expect(res.body).toEqual({ error: `issue ${issue} has not passed scoping: it is ${status}, not Todo` });
+      expect(res.body).toEqual({ error: `issue ${issue} is ${status}: a dev run needs Todo` });
     }
     expect(await client.watches.list()).toEqual([]);
     expect((await client.sightings.list()).map((s) => s.status)).toEqual(["open", "open"]);

@@ -1,9 +1,12 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { commandEnv, OPS_COMMANDS, parseComposePs, pullFollowUp } from "../src/ops.ts";
+import { commandEnv, FETCH_TIMEOUT_MS, KILL_GRACE_MS, OPS_COMMANDS, parseComposePs, pullFollowUp, spawnExec } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, run, serveRuns } from "./fakes.ts";
 import { callTool, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
@@ -13,6 +16,9 @@ const answered = (optionKey: string, runId = "ops1") =>
   question({ id: `q-${optionKey}`, runId, status: "answered", answer: { optionKey, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:00:00.000Z" } });
 // The command lines of an action, as the fake exec records them.
 const commandLines = (action: OpsAction) => OPS_COMMANDS[action].map((s) => s.join(" "));
+// The fetch that op_check and op_execute of a pull run before they read the checkout. runner and up fetch nothing.
+const FETCH = "git fetch origin main";
+const fetches = (action: OpsAction) => (action === "pull" ? [FETCH] : []);
 
 describe("the ops tools", () => {
   it("are only op_check, op_execute, op_health, ask_question and op_finish", async () => {
@@ -29,11 +35,11 @@ describe("the ops tools", () => {
       const { call, exec } = await opsSetup(action);
       await call(OP_CHECK);
       await call(OP_HEALTH);
-      expect(exec.lines().filter((l) => !isRead(l)), action).toEqual([]);
+      expect(exec.lines().filter((l) => !isRead(l)), action).toEqual(fetches(action));
       expect((await call(OP_EXECUTE)).error, action).toBe(false);
       await call(OP_HEALTH);
       await call(OP_FINISH, { status: "failed", summary: "Test." });
-      expect(exec.lines().filter((l) => !isRead(l)), action).toEqual(commandLines(action));
+      expect(exec.lines().filter((l) => !isRead(l)), action).toEqual([...fetches(action), ...fetches(action), ...commandLines(action)]);
     }
   });
 
@@ -157,7 +163,7 @@ describe("op_execute of pull", () => {
       const res = await call(OP_EXECUTE);
       expect(res).toMatchObject({ error: true });
       expect(res.text).toContain(reason);
-      expect(exec.lines().filter((l) => !isRead(l))).toEqual([]);
+      expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, FETCH]);
     }
   });
 
@@ -179,7 +185,7 @@ describe("op_execute of pull", () => {
     const res = await call(OP_EXECUTE);
     expect(res.json).toMatchObject({ exitCode: 128, failedStep: "git merge --ff-only origin/main" });
     expect(res.json.outputTail).toContain("fatal: Not possible to fast-forward, aborting.");
-    expect(exec.lines().filter((l) => !isRead(l))).toEqual(["git fetch origin main", "git merge --ff-only origin/main"]);
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, FETCH, "git merge --ff-only origin/main"]);
     expect(exec.lines().some((l) => /reset|stash|--force|checkout|rebase/.test(l))).toBe(false);
     const finish = await call(OP_FINISH, { status: "done", summary: "Pulled." });
     expect(finish.error).toBe(true);
@@ -214,6 +220,130 @@ describe("op_execute of pull", () => {
     const finished = tools.finished()!;
     expect(finished.followUp).toBe("up");
     expect(finished.summary).toContain("After the install succeeds, run up.");
+  });
+});
+
+describe("the fetch of a pull", () => {
+  const failedFetch = { [FETCH]: { exitCode: 128, output: "fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com\n" } };
+
+  it("op_check fetches origin main before it reads the checkout, and counts against the fetched origin/main", async () => {
+    const { call, exec } = await opsSetup("pull", { ahead: 0, behind: 0, fetched: { behind: 4 } });
+    const { json } = await call(OP_CHECK);
+    expect(json.checkout).toMatchObject({ ahead: 0, behind: 4 });
+    expect(json.pullBlockers).toEqual([]);
+    expect(exec.lines().indexOf(FETCH)).toBeLessThan(exec.lines().indexOf("git rev-list --left-right --count HEAD...origin/main"));
+  });
+
+  it("op_check gives a blocker with the git output when the fetch fails, and reads the other facts as before", async () => {
+    const { call } = await opsSetup("pull", { branch: "feature", fail: failedFetch });
+    const { json } = await call(OP_CHECK);
+    expect(json.pullBlockers).toEqual([
+      "git cannot fetch origin main: fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com.",
+      "The checkout is on feature, not on main.",
+    ]);
+    expect(json.checkout).toEqual({ branch: "feature", changedFiles: [], ahead: 0, behind: 2 });
+    expect(json.services).toEqual(HEALTHY);
+  });
+
+  it("op_execute runs the command as before when the fetch exits 0 and nothing blocks", async () => {
+    const { call, exec } = await opsSetup("pull");
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, failedStep: null, fastForwarded: true });
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...commandLines("pull")]);
+  });
+
+  it("op_execute refuses when the fetch fails, and runs nothing", async () => {
+    const { call, exec, fake } = await opsSetup("pull", { fail: failedFetch });
+    const res = await call(OP_EXECUTE);
+    expect(res).toMatchObject({
+      error: true,
+      text: "The pull does not run: git cannot fetch origin main: fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com. Nothing ran.",
+    });
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH]);
+    expect(fake.runs.addMessage).not.toHaveBeenCalled();
+  });
+
+  it("gives no ahead blocker and runs the pull when the local commit is on origin/main after the fetch", async () => {
+    const { call, exec } = await opsSetup("pull", { ahead: 1, behind: 0, fetched: { ahead: 0, behind: 3 } });
+    expect((await call(OP_CHECK)).json.pullBlockers).toEqual([]);
+    const res = await call(OP_EXECUTE);
+    expect(res.error).toBe(false);
+    expect(res.json).toMatchObject({ exitCode: 0, fastForwarded: true });
+    expect(exec.lines()).toContain("git merge --ff-only origin/main");
+  });
+
+  it("op_check gives no ahead blocker when the fetch fails, because ahead counts against an old origin/main", async () => {
+    const { call, tools } = await opsSetup("pull", { ahead: 1, fail: failedFetch });
+    const { json } = await call(OP_CHECK);
+    expect(json.pullBlockers).toEqual(["git cannot fetch origin main: fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com."]);
+    expect(json.checkout).toMatchObject({ ahead: 1 });
+    await call(OP_FINISH, { status: "failed", summary: "Failed." });
+    expect(tools.finished()!.summary).not.toContain("commits that origin/main does not have");
+  });
+
+  it("op_finish names the failed fetch of op_execute after a clean op_check", async () => {
+    const { call, tools, exec } = await opsSetup("pull");
+    expect((await call(OP_CHECK)).json.pullBlockers).toEqual([]);
+    exec.state.fail = failedFetch;
+    expect((await call(OP_EXECUTE)).error).toBe(true);
+    await call(OP_FINISH, { status: "failed", summary: "Failed." });
+    expect(tools.finished()!.summary).toBe(
+      "Failed.\n\nThe pull did not run. git cannot fetch origin main: fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com.",
+    );
+  });
+
+  it("op_finish names the failed checkout read of op_execute after a clean op_check", async () => {
+    const { call, tools, exec } = await opsSetup("pull");
+    expect((await call(OP_CHECK)).json.pullBlockers).toEqual([]);
+    exec.state.fail = { "git rev-parse --abbrev-ref HEAD": { exitCode: 128, output: "fatal: not a git repository" } };
+    expect((await call(OP_EXECUTE)).error).toBe(true);
+    await call(OP_FINISH, { status: "failed", summary: "Failed." });
+    expect(tools.finished()!.summary).toContain("The pull did not run. git cannot read the checkout: git rev-parse --abbrev-ref HEAD exited with 128: fatal: not a git repository.");
+  });
+
+  it("op_check gives a blocker when the fetch times out, and the fetch has a timeout of 60 s", async () => {
+    const timedOut = { [FETCH]: { exitCode: 124, output: "git fetch origin main timed out after 60 s\n" } };
+    const { call, exec } = await opsSetup("pull", { fail: timedOut });
+    expect((await call(OP_CHECK)).json.pullBlockers).toEqual(["git cannot fetch origin main: git fetch origin main timed out after 60 s."]);
+    const fetchCall = exec.exec.mock.calls.find(([file, args]) => [file, ...args].join(" ") === FETCH)!;
+    expect(fetchCall[2].timeout).toBe(FETCH_TIMEOUT_MS);
+    expect(FETCH_TIMEOUT_MS).toBe(60_000);
+  });
+
+  it("ends each fetch and checkout reason with one period, also when the git output ends with a period and a newline", async () => {
+    const sshFail = { [FETCH]: { exitCode: 128, output: "fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n" } };
+    const notRepo = { "git rev-parse --abbrev-ref HEAD": { exitCode: 128, output: "fatal: not a git repository\n" } };
+    const { call } = await opsSetup("pull", { fail: { ...sshFail, ...notRepo } });
+    const { json } = await call(OP_CHECK);
+    expect(json.pullBlockers).toEqual([
+      "git cannot fetch origin main: fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.",
+      "git cannot read the checkout: git rev-parse --abbrev-ref HEAD exited with 128: fatal: not a git repository.",
+    ]);
+    expect((await call(OP_EXECUTE)).text).toBe(
+      "The pull does not run: git cannot fetch origin main: fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists. Nothing ran.",
+    );
+    const { call: call2, exec } = await opsSetup("pull", { fail: notRepo });
+    expect((await call2(OP_EXECUTE)).text).toBe(
+      "The pull does not run: git cannot read the checkout: git rev-parse --abbrev-ref HEAD exited with 128: fatal: not a git repository. Nothing ran.",
+    );
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH]);
+  });
+
+  it("names no output in a fetch and checkout reason when git fails with no output", async () => {
+    const silent = { [FETCH]: { exitCode: 128, output: "" }, "git rev-parse --abbrev-ref HEAD": { exitCode: 128, output: "\n" } };
+    const { call } = await opsSetup("pull", { fail: silent });
+    expect((await call(OP_CHECK)).json.pullBlockers).toEqual([
+      "git cannot fetch origin main: git exited with 128.",
+      "git cannot read the checkout: git rev-parse --abbrev-ref HEAD exited with 128: no output.",
+    ]);
+  });
+
+  it("runner and up fetch nothing", async () => {
+    for (const action of ["runner", "up"] as const) {
+      const { call, exec } = await opsSetup(action);
+      await call(OP_CHECK);
+      await call(OP_EXECUTE);
+      expect(exec.lines(), action).not.toContain(FETCH);
+    }
   });
 });
 
@@ -302,7 +432,7 @@ describe("op_execute once", () => {
       expect((await call(OP_EXECUTE)).error).toBe(false);
       const second = await call(OP_EXECUTE);
       expect(second).toMatchObject({ error: true, text: "op_execute already ran in this run. It runs once. Nothing ran." });
-      expect(exec.lines().filter((l) => !isRead(l))).toEqual(commandLines(action));
+      expect(exec.lines().filter((l) => !isRead(l))).toEqual([...fetches(action), ...commandLines(action)]);
     }
   });
 
@@ -488,7 +618,7 @@ describe("op_finish", () => {
     await call(OP_CHECK);
     await call(OP_FINISH, { status: "failed", summary: "The checkout is not on main." });
     expect(tools.finished()!.summary).toBe("The checkout is not on main.\n\nThe pull did not run. The checkout is on feature, not on main.");
-    expect(exec.lines().filter((l) => !isRead(l))).toEqual([]);
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH]);
   });
 
   it("masks the secrets of the summary", async () => {
@@ -507,5 +637,106 @@ describe("parseComposePs", () => {
       { name: "watchtower-db", state: "running", health: null },
     ]);
     expect(parseComposePs("")).toEqual([]);
+  });
+});
+
+describe("spawnExec", () => {
+  // A pid of 0 or NaN would signal the process group of the test.
+  const alive = (pid: number) => {
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // Waits up to ms for the process to stop. True when it stopped.
+  const gone = async (pid: number, ms: number) => {
+    for (let i = 0; i < ms / 50 && alive(pid); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    return !alive(pid);
+  };
+  // A temp dir for the test. Each command of the test writes its pid to the pids file with the code of save. After
+  // the test, also after a failed assert or a timeout of the test, each process of the file gets SIGKILL and the
+  // dir is removed.
+  const scratch = async () => {
+    const dir = await mkdtemp(join(tmpdir(), "spawn-exec-"));
+    const file = join(dir, "pids");
+    const pids = () => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number) : []);
+    onTestFinished(async () => {
+      for (const pid of pids()) if (alive(pid)) process.kill(pid, "SIGKILL");
+      await rm(dir, { recursive: true, force: true });
+    });
+    return { dir, pids, save: `require("node:fs").appendFileSync(${JSON.stringify(file)}, process.pid + "\\n");` };
+  };
+  // A node script that starts a second node with the script, with the same stdout and stderr.
+  const withChild = (script: string) =>
+    `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(script)}], { stdio: ["ignore", "inherit", "inherit"] });`;
+  const opts = (timeout?: number) => ({ cwd: process.cwd(), env: process.env, timeout });
+
+  it("kills a command that runs longer than its timeout, and gives exit 124 with a timed out line", async () => {
+    const { save } = await scratch();
+    const started = Date.now();
+    const res = await spawnExec(process.execPath, ["-e", `${save} console.log("started"); setInterval(() => {}, 1000)`], opts(300));
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(res.exitCode).toBe(124);
+    expect(res.output).toMatch(/timed out after 0\.3 s\n$/);
+  });
+
+  it("sends SIGTERM first at the timeout, so that git can remove its lock files before it exits", async () => {
+    const { dir, save } = await scratch();
+    const cleaned = join(dir, "cleaned");
+    const script = `${save} process.on("SIGTERM", () => { require("node:fs").writeFileSync(${JSON.stringify(cleaned)}, ""); process.exit(143); }); setInterval(() => {}, 1000)`;
+    const res = await spawnExec(process.execPath, ["-e", script], opts(300));
+    expect(res.exitCode).toBe(124);
+    expect(existsSync(cleaned)).toBe(true);
+  });
+
+  it("sends SIGKILL to a command that does not exit on SIGTERM", async () => {
+    const { pids, save } = await scratch();
+    const started = Date.now();
+    const script = `${save} process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)`;
+    const res = await spawnExec(process.execPath, ["-e", script], opts(300));
+    expect(res.exitCode).toBe(124);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(300 + KILL_GRACE_MS);
+    expect(Date.now() - started).toBeLessThan(300 + KILL_GRACE_MS + 3_000);
+    // The process is gone, not only the result: a git that ignores SIGTERM must not keep its lock files.
+    expect(pids()).toHaveLength(1);
+    expect(await gone(pids()[0]!, 1_000)).toBe(true);
+  }, 10_000);
+
+  // A helper of git, as git-remote-https or ssh, is a child process of git.
+  it("sends the SIGTERM of the timeout to the child processes of the command too", async () => {
+    const { pids, save } = await scratch();
+    const script = `${save} ${withChild(`${save} setInterval(() => {}, 1000)`)} setInterval(() => {}, 1000)`;
+    const res = await spawnExec(process.execPath, ["-e", script], opts(1_000));
+    expect(res.exitCode).toBe(124);
+    expect(pids()).toHaveLength(2);
+    for (const pid of pids()) expect(await gone(pid, 1_000), `pid ${pid}`).toBe(true);
+  }, 10_000);
+
+  it("sends SIGKILL after the grace to a child process that does not exit on SIGTERM, also when the command exited", async () => {
+    const { pids, save } = await scratch();
+    const script = `${save} ${withChild(`${save} process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)`)} setInterval(() => {}, 1000)`;
+    const res = await spawnExec(process.execPath, ["-e", script], opts(1_000));
+    expect(res.exitCode).toBe(124);
+    expect(pids()).toHaveLength(2);
+    for (const pid of pids()) expect(await gone(pid, KILL_GRACE_MS + 1_000), `pid ${pid}`).toBe(true);
+  }, 10_000);
+
+  // The stop of make supervisor waits for the session of the supervisor, and its SIGKILL goes to that session. A
+  // command with a timeout must not leave it.
+  it("starts a command in the session and the process group of the caller, also with a timeout", async () => {
+    const ids = (pid: number) => execFileSync("ps", ["-o", "sid=,pgid=", "-p", String(pid)], { encoding: "utf8" }).trim().split(/\s+/);
+    const script = `console.log(require("node:child_process").execFileSync("ps", ["-o", "sid=,pgid=", "-p", String(process.pid)], { encoding: "utf8" }).trim())`;
+    for (const timeout of [undefined, 10_000]) {
+      const res = await spawnExec(process.execPath, ["-e", script], opts(timeout));
+      expect(res.output.trim().split(/\s+/), `timeout ${timeout}`).toEqual(ids(process.pid));
+    }
+  });
+
+  it("gives the exit code and the output of a command that ends before its timeout", async () => {
+    const res = await spawnExec(process.execPath, ["-e", "console.log('ok'); process.exit(3)"], { cwd: process.cwd(), env: process.env, timeout: 10_000 });
+    expect(res).toEqual({ exitCode: 3, output: "ok\n" });
   });
 });

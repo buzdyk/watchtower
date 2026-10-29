@@ -133,7 +133,7 @@ export function sightingRoutes(db: Api) {
         } else {
           if (input.action === "dev" && sighting.issueStatus !== SCOPED_STATUS) {
             throw conflict(
-              `issue ${sighting.issue} has not passed scoping: it is ${sighting.issueStatus ?? "not synced"}, not ${SCOPED_STATUS}`,
+              `issue ${sighting.issue} is ${sighting.issueStatus ?? "not synced"}: a dev run needs ${SCOPED_STATUS}`,
             );
           }
           const kind = input.action === "dev" ? "implementation" : "scoping";

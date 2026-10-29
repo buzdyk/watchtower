@@ -25,6 +25,8 @@ export type ExecState = {
   services: RunStackService[];
   // The result of a command line that fails, by its line.
   fail: Record<string, ExecResult>;
+  // The state that git fetch origin main gives, as origin/main moves: for example ahead 0 after the fetch.
+  fetched: Partial<Omit<ExecState, "fetched" | "fail">>;
 };
 
 // A stand-in for the commands. It records each command line with its cwd and env.
@@ -38,6 +40,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     files: ["packages/api/src/app.ts"],
     services: HEALTHY,
     fail: {},
+    fetched: {},
     ...over,
   };
   const calls: { line: string; cwd: string; env: NodeJS.ProcessEnv }[] = [];
@@ -51,7 +54,10 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     if (line === "git status --porcelain --untracked-files=no") return out(state.changed.map((f) => ` M ${f}\n`).join(""));
     if (line === "git rev-list --left-right --count HEAD...origin/main") return out(`${state.ahead}\t${state.behind}\n`);
     if (line === "git rev-parse HEAD") return out(`${state.head}\n`);
-    if (line === "git fetch origin main") return out("");
+    if (line === "git fetch origin main") {
+      Object.assign(state, state.fetched);
+      return out("");
+    }
     if (line === "git merge --ff-only origin/main") {
       if (state.behind === 0) return out("Already up to date.\n");
       state.head = "b".repeat(40);

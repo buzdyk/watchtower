@@ -11,4 +11,9 @@ describe("READS", () => {
   it("gives issue_blockers for the watch view", () => {
     expect(READS.watch).toContain("issue_blockers");
   });
+
+  // GET /issues/titles reads only the key and the title of the issues, not the blockers.
+  it("gives only issues for the issue titles", () => {
+    expect(READS.issueTitles).toEqual(["issues"]);
+  });
 });

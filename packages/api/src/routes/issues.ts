@@ -7,6 +7,7 @@ import {
   IssueKey,
   IssueListQuery,
   IssueSyncStatus,
+  type IssueTitle,
   SetIssueBlockers,
   UpsertIssues,
 } from "@watchtower/contract";
@@ -36,6 +37,9 @@ const relation = (issue: string, blocker: string) => `${issue} ${blocker}`;
 // The columns of the contract Issue.
 const { sightable: _sightable, ...stored } = fields(issues);
 const issueColumns = { ...stored, blockers: blockersOf(issues.key) };
+
+// The order of GET /issues and GET /issues/titles: the newest update first, and the key breaks a tie.
+const listOrder = [desc(issues.updatedAt), desc(issues.key)] as const;
 
 // When the API stored the first issues. The first call sets it.
 async function firstSync(store: Store, at: string): Promise<string> {
@@ -224,6 +228,15 @@ export function issueRoutes(db: Api) {
       const lastSyncAt = (await first(db.select().from(issueSyncStatus).limit(1)))?.lastSyncAt ?? null;
       return c.json({ lastSyncAt } satisfies IssueSyncStatus);
     })
+    // Only the key and the title of each synced issue, in the order of GET /issues. Before "/:key", so that
+    // "titles" is not read as a key.
+    .get("/titles", async (c) => {
+      const rows = await db
+        .select({ key: issues.key, title: issues.title })
+        .from(issues)
+        .orderBy(...listOrder);
+      return c.json(rows satisfies IssueTitle[]);
+    })
     // One synced issue. 404 when the store has no row for the key.
     .get("/:key", async (c) => {
       const key = validate(IssueKey, c.req.param("key"));
@@ -237,7 +250,7 @@ export function issueRoutes(db: Api) {
         .select(issueColumns)
         .from(issues)
         .where(and(status ? eq(issues.status, status) : undefined, keys ? inArray(issues.key, keys) : undefined))
-        .orderBy(desc(issues.updatedAt), desc(issues.key));
+        .orderBy(...listOrder);
       return c.json(rows satisfies Issue[]);
     });
 }

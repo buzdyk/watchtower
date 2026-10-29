@@ -76,6 +76,11 @@ function rawRunning(err: UnreadableRunError): RunningRun {
   return { id: err.runId, kind: text(raw.kind), issue: text(raw.issue), watchId: text(raw.watchId), unreadable: true };
 }
 
+// The text as one sentence: with a period at the end, but not a second one after the period of git output.
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+const fetchReason = (error: string) => sentence(`git cannot fetch origin main: ${error}`);
+const checkoutReason = (error: string) => sentence(`git cannot read the checkout: ${error}`);
+
 const ONCE = "op_execute already ran in this run. It runs once. Nothing ran.";
 // A call while another call runs: the first call can still refuse, so this call does not say that it ran.
 const IN_PROGRESS = "Another op_execute call is in progress. Nothing ran.";
@@ -134,10 +139,11 @@ export function createOpsTools({
   };
 
   // Why the pull must not run: another branch, changed tracked files, or commits that origin/main does not have.
-  const pullBlockers = (c: CheckoutFacts): string[] => [
+  // fetched false: the fetch failed, so ahead counts against an old origin/main, and no blocker comes from it.
+  const pullBlockers = (c: CheckoutFacts, fetched = true): string[] => [
     ...(c.branch !== "main" ? [`The checkout is on ${c.branch}, not on main.`] : []),
     ...(c.changedFiles.length ? [`The checkout has changes to tracked files: ${c.changedFiles.join(", ")}.`] : []),
-    ...(c.ahead > 0 ? [`The checkout has ${c.ahead} commits that origin/main does not have.`] : []),
+    ...(fetched && c.ahead > 0 ? [`The checkout has ${c.ahead} commits that origin/main does not have.`] : []),
   ];
 
   // True when the user answered GO_ON to a question of this run.
@@ -150,13 +156,23 @@ export function createOpsTools({
 
   const check = tool(
     OP_CHECK,
-    `Read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes nothing.`,
+    action === "pull"
+      ? "Fetch origin main, then read the state for the pull action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes no file."
+      : `Read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes nothing.`,
     {},
     async () => {
       const running = await runningRuns();
+      // A pull counts the commits ahead against the origin/main of now, not of the last fetch.
+      const fetchError = action === "pull" ? await ops.fetch().then(() => null, (err: Error) => err.message) : null;
       const checkout = await ops.checkout().catch((err: Error) => ({ error: err.message }));
       const services = await ops.services().catch((err: Error) => ({ error: err.message }));
-      const blockers = action === "pull" ? ("error" in checkout ? [`git cannot read the checkout: ${checkout.error}`] : pullBlockers(checkout)) : [];
+      const blockers =
+        action === "pull"
+          ? [
+              ...(fetchError !== null ? [fetchReason(fetchError)] : []),
+              ...("error" in checkout ? [checkoutReason(checkout.error)] : pullBlockers(checkout, fetchError === null)),
+            ]
+          : [];
       lastCheck = { blockers };
       return ok({
         action,
@@ -182,8 +198,17 @@ export function createOpsTools({
       try {
         if (await ranBefore()) return refuse(ONCE);
         if (action === "pull") {
+          const fetchError = await ops.fetch().then(() => null, (err: Error) => err.message);
+          // lastCheck gets the reason too, so that the summary of op_finish has it.
+          if (fetchError !== null) {
+            lastCheck = { blockers: [fetchReason(fetchError)] };
+            return refuse(`The pull does not run: ${fetchReason(fetchError)} Nothing ran.`);
+          }
           const checkout = await ops.checkout().catch((err: Error) => err);
-          if (checkout instanceof Error) return refuse(`The pull does not run: git cannot read the checkout: ${checkout.message}. Nothing ran.`);
+          if (checkout instanceof Error) {
+            lastCheck = { blockers: [checkoutReason(checkout.message)] };
+            return refuse(`The pull does not run: ${checkoutReason(checkout.message)} Nothing ran.`);
+          }
           const blockers = pullBlockers(checkout);
           if (blockers.length) {
             lastCheck = { blockers };

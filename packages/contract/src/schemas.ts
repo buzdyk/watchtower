@@ -4,7 +4,11 @@ import { z } from "zod";
 // A change here is a change to all three.
 
 export const Id = z.string().min(1);
-export const Timestamp = z.string().datetime();
+// Postgres has no year 0000, so a timestamp in it gives a 500: the schema refuses it.
+export const Timestamp = z
+  .string()
+  .datetime()
+  .refine((at) => !at.startsWith("0000-"), "a year from 0001 to 9999");
 export const IssueKey = z.string().regex(/^[A-Z]+-\d+$/, "Linear issue key, for example WT-12");
 // The key of a blocker. The blocker can be in a team that Watch Tower does not store, and the key of
 // such a team can have a digit, for example AB2-3. Only an IssueKey has an issue page.
@@ -562,8 +566,10 @@ export const LinkWatch = z.object({ issue: IssueKey });
 // The body of POST /watches/:id/pr: the pull request of the watch. It replaces the PR that the watch had.
 // Only a GitHub pull request URL: the runner compares PRs by their /pull/<n> part, so any other URL makes
 // each handoff and merge run fail. The number <n> has no leading zero.
+// openedAt is the time that the PR opened on GitHub. With no openedAt, the API writes the time of the call.
 export const SetWatchPr = z.object({
   prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
+  openedAt: Timestamp.optional(),
 });
 
 // True when the two URLs name the same PR. The branch is in one repo, so the number names its PR: a rename
@@ -720,6 +726,9 @@ export const IssueListQuery = z.object({ status: z.string().optional(), keys: Is
 // GET /watches, newest first. issue and issues both apply. issues: only the watches of these issues, in any state.
 // No filter gives all the watches.
 export const WatchListQuery = z.object({ issue: IssueKey.optional(), issues: IssueKeyList.optional() });
+
+// Only the key and the title of a synced issue.
+export const IssueTitle = Issue.pick({ key: true, title: true });
 
 // The Linear statuses of a closed issue. An issue in another status is closed when it has a closedAt: a team can
 // name its own completed status, for example "Released".
@@ -1007,8 +1016,9 @@ export function extractionDialog(messages: DialogMessage[]): DialogMessage[] {
 export const PendingExtractionHint = z.object({
   extractionId: Id,
   // The issue of the watch. Null in a watch without an issue. An extraction on a watch that names an issue
-  // with no row in the store is not pending.
-  issue: z.object({ key: IssueKey, title: z.string(), description: z.string() }).nullable(),
+  // with no row in the store is not pending until it is ISSUE_WAIT_MS old (packages/api). Then the issue has
+  // the key only: its title and description are null.
+  issue: z.object({ key: IssueKey, title: z.string().nullable(), description: z.string().nullable() }).nullable(),
   title: z.string(),
   body: z.string(),
   team: Team,
@@ -1202,7 +1212,7 @@ export const Sighting = z.object({
 });
 
 // Scope starts a watch on the issue with a scoping run, and dev with a dev run. A dev run needs the issue in
-// SCOPED_STATUS, as on a watch. Dismiss takes the sighting out of the inbox and starts nothing.
+// SCOPED_STATUS. Dismiss takes the sighting out of the inbox and starts nothing.
 export const SightingAction = z.enum(["dismiss", "scope", "dev"]);
 
 // The message of a decision is optional. A blank message is stored as null.
@@ -1447,6 +1457,7 @@ export type IssuePr = z.infer<typeof IssuePr>;
 export type IssueBlocker = z.infer<typeof IssueBlocker>;
 export type IssueBlocking = z.infer<typeof IssueBlocking>;
 export type Issue = z.infer<typeof Issue>;
+export type IssueTitle = z.infer<typeof IssueTitle>;
 export type UpsertIssue = z.input<typeof UpsertIssue>;
 export type IssueCursor = z.infer<typeof IssueCursor>;
 export type IssueSyncStatus = z.infer<typeof IssueSyncStatus>;

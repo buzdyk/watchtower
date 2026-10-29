@@ -6,6 +6,7 @@ import { topicsOf } from "../topics.ts";
 import { Blockers } from "./Blockers.tsx";
 import { FailedMark } from "./FailedMark.tsx";
 import { IssueIconLink, PrIconLink } from "./IconLinks.tsx";
+import { PrMergedBadge } from "./PrMergedBadge.tsx";
 import { IssueLink } from "./IssueLink.tsx";
 
 // The key, the title and the Linear status of the issue. A 404 tells that the issue is not synced, so
@@ -13,13 +14,21 @@ import { IssueLink } from "./IssueLink.tsx";
 // last answer. With no answer, the key gets the failed mark. underTitle shows directly below the
 // heading, or below the title line with titleLine. The blockers show below the status, and the children
 // below them. With titleLine, the heading shows the title, or the key with no title, then an issue icon
-// link and a PR icon link when prUrl is set. The type accepts prUrl only with titleLine.
+// link and a PR icon link when prUrl is set. prMerged adds a PR merged badge after the PR link. The type
+// accepts prUrl and prMerged only with titleLine.
 type IssueHeaderProps = { issue: string; underTitle?: ReactNode; children?: ReactNode } & (
-  | { titleLine: true; prUrl: string | null }
-  | { titleLine?: false; prUrl?: never }
+  | { titleLine: true; prUrl: string | null; prMerged?: boolean }
+  | { titleLine?: false; prUrl?: never; prMerged?: never }
 );
 
-export function IssueHeader({ issue, titleLine = false, prUrl = null, underTitle, children }: IssueHeaderProps) {
+export function IssueHeader({
+  issue,
+  titleLine = false,
+  prUrl = null,
+  prMerged = false,
+  underTitle,
+  children,
+}: IssueHeaderProps) {
   const client = useClient();
   // Null when the store has no row for the key.
   const { data, error } = useLive(
@@ -40,6 +49,7 @@ export function IssueHeader({ issue, titleLine = false, prUrl = null, underTitle
           </h1>
           <IssueIconLink issue={issue} />
           {prUrl && <PrIconLink url={prUrl} />}
+          {prUrl && prMerged && <PrMergedBadge />}
         </div>
       ) : (
         <h1 id="page-title" tabIndex={-1}>
