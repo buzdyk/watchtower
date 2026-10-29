@@ -188,6 +188,38 @@ describe("suggestion cards", () => {
     expect(within(c).queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("reads only the issues and the watches of the suggested keys, each key once", async () => {
+    const stored = [issue({ key: "WT-20", title: "Prove runs", status: "Todo" }), issue({ key: "WT-7", title: "Sync", status: "Backlog" })];
+    const client = page(
+      [
+        suggestion({
+          items: [
+            { issue: "WT-20", summary: "It unblocks the proofs in runs." },
+            { issue: "WT-7", summary: "It is the next step." },
+          ],
+        }),
+        suggestion({ id: "s2", items: [{ issue: "WT-20", summary: "It is still the next step." }], createdAt: "2026-10-20T10:03:00.000Z" }),
+      ],
+      {
+        // The api filters: only the rows of the keys.
+        issues: async ({ keys } = {}) => (keys ? stored.filter((i) => keys.includes(i.key)) : stored),
+        watches: async ({ issues } = {}) =>
+          [watch({ id: "w5", issue: "WT-20" }), watch({ id: "w6", issue: "WT-30" })].filter((w) => !issues || issues.includes(w.issue!)),
+      },
+    );
+    const sync = await card("WT-7");
+    expect(await within(sync).findByText("Sync")).toBeInTheDocument();
+    expect(within(sync).getByText("Backlog")).toBeInTheDocument();
+    const prove = (await screen.findAllByRole("article", { name: "WT-20 suggestion" }))[0]!;
+    expect(within(prove).getByText("Prove runs")).toBeInTheDocument();
+    expect(within(prove).getByText("Todo")).toBeInTheDocument();
+    expect(within(prove).getByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute("href", "/watches/w5");
+    // IssueTitlesProvider reads all the issues with no params. That read is not the read of the cards.
+    expect(client.issues.list).toHaveBeenCalledWith({ keys: ["WT-20", "WT-7"] });
+    expect(client.issues.list.mock.calls.filter(([params]) => params !== undefined)).toEqual([[{ keys: ["WT-20", "WT-7"] }]]);
+    expect(client.watches.list.mock.calls).toEqual([[{ issues: ["WT-20", "WT-7"] }]]);
+  });
+
   it("starts a watch when each watch of the issue is done", async () => {
     page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo" })],
@@ -730,6 +762,36 @@ describe("suggestion cards", () => {
     await reload();
     await waitFor(() => expect(factsNotes()).toEqual([]));
     expect(within(c).getByRole("button", { name: "Start dev" })).toBeInTheDocument();
+  });
+
+  it("drops the last facts and shows the alert when a load with a new key cannot load them", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let lists = [suggestion()];
+    let fail = false;
+    page([], {
+      getWatch: async () => withSuggestions(...lists),
+      // IssueTitlesProvider reads all the issues with no params. That read is not the read of the cards.
+      issues: async ({ keys } = {}) => {
+        if (keys && fail) throw new Error("down");
+        return [issue({ key: "WT-20", title: "Prove runs", status: "Todo" }), issue({ key: "WT-7", title: "Sync", status: "Backlog" })];
+      },
+    });
+    const c = await card("WT-20");
+    expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
+    lists = [
+      suggestion(),
+      suggestion({ id: "s2", items: [{ issue: "WT-7", summary: "It is the next step." }], createdAt: "2026-10-20T10:03:00.000Z" }),
+    ];
+    fail = true;
+    await reload();
+    const sync = await card("WT-7");
+    // The last facts have only WT-20, so they do not tell about WT-7.
+    await waitFor(() =>
+      expect(factsNotes()).toEqual([["alert", "Could not load the issues. The cards show the key and the summary only."]]),
+    );
+    expect(within(sync).getByText("It is the next step.")).toBeInTheDocument();
+    // The WT-20 card also loses its facts, so it has no start.
+    expect(within(await card("WT-20")).queryByRole("button", { name: "Start dev" })).not.toBeInTheDocument();
   });
 
   it("shows one alert above the chat for two lists when no load gave facts, and a later load removes it", async () => {

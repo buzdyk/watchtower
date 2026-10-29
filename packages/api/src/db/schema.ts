@@ -327,6 +327,9 @@ export const messages = pgTable(
     subagentId: text("subagent_id"),
     subagentLabel: text("subagent_label"),
     createdAt: timestamptz("created_at").notNull(),
+    // When Back to unfiled withdrew the Fix here message before an agent got it. No run gets a withdrawn
+    // message.
+    withdrawnAt: timestamptz("withdrawn_at"),
   },
   (t) => [index("messages_watch_idx").on(t.watchId)],
 );
@@ -420,6 +423,8 @@ export const extractions = pgTable(
     decidedBy: text("decided_by").$type<ExtractionDecider>(),
     // The agent tool call that made the row.
     toolCallId: text("tool_call_id"),
+    // The user message of the last Fix here. Null before Fix here, and for a Fix here from before the column.
+    fixMessageId: text("fix_message_id").references(() => messages.id),
     createdAt: timestamptz("created_at").notNull(),
     // When the extraction got filed, dropped or fixed. Null while it is unfiled or fixing.
     decidedAt: timestamptz("decided_at"),
