@@ -146,7 +146,7 @@ async function toExtractions(store: Reader, rows: ExtractionRow[]): Promise<Extr
   const ids = rows.map((r) => r.id);
   const pending = await pendingFiles(store, ids);
   const hints = await currentHints(store, ids);
-  return rows.map(({ toolCallId: _t, ...row }) => ({
+  return rows.map(({ toolCallId: _t, fixMessageId: _m, ...row }) => ({
     ...row,
     filing: row.status === "unfiled" && pending.has(row.id),
     hint: hints.get(row.id) ?? null,
@@ -210,7 +210,28 @@ async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionD
     .set({ status: "fixing", error: null, decidedBy })
     .where(eq(extractions.id, extraction.id))
     .returning(fields(extractions));
-  await addUserMessage(tx, extraction.watchId, fixHereMessage(row!));
+  const message = await addUserMessage(tx, extraction.watchId, fixHereMessage(row!));
+  await tx.update(extractions).set({ fixMessageId: message.id }).where(eq(extractions.id, extraction.id));
+}
+
+// Back to unfiled withdraws the Fix here message while no agent has it: no chat-reply wakeup delivered it.
+// A chat-reply wakeup of the message with no ack gets an ack with delivered false, so the runner does not
+// pick it up. A message that an agent got stays, and a late fix_extraction gets 409. A Fix here from before
+// fixMessageId changes no message.
+async function withdrawFixMessage(tx: Store, messageId: string | null) {
+  if (!messageId) return;
+  const ofMessage = and(eq(wakeups.reason, "chat-reply"), eq(wakeups.refId, messageId));
+  const delivered = await first(
+    tx
+      .select({ id: wakeups.id })
+      .from(wakeups)
+      .where(and(ofMessage, isNotNull(wakeups.ackedAt), eq(wakeups.delivered, true)))
+      .limit(1),
+  );
+  if (delivered) return;
+  const at = now();
+  await tx.update(wakeups).set({ ackedAt: at, delivered: false }).where(and(ofMessage, isNull(wakeups.ackedAt)));
+  await tx.update(messages).set({ withdrawnAt: at }).where(and(eq(messages.id, messageId), isNull(messages.withdrawnAt)));
 }
 
 // With auto, the action of the answer of the hint: File with no changes, Drop, or Fix here when it is available.
@@ -436,13 +457,16 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
       return c.json(row satisfies Extraction);
     })
     // Back to unfiled: the fix did not come, so the fixing extraction is unfiled again. File, Drop and Fix
-    // here then work again, and a late fix_extraction gets 409. 409 for each status other than fixing, also
-    // for a repeat call. 409 on a done watch: a done watch has no unfiled extraction. The user reopens it first.
+    // here then work again, and a late fix_extraction gets 409. The Fix here message is withdrawn while no
+    // agent has it (withdrawFixMessage). 409 for each status other than fixing, also for a repeat call. 409
+    // on a done watch: a done watch has no unfiled extraction. The user reopens it first.
     .post("/:id/unfix", async (c) => {
       const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         if (extraction.status !== "fixing") throw conflict(`extraction is ${extraction.status}, not fixing`);
         requireNotDone(await requireWatch(tx, extraction.watchId));
+        const [fix] = await tx.select({ messageId: extractions.fixMessageId }).from(extractions).where(eq(extractions.id, extraction.id));
+        await withdrawFixMessage(tx, fix!.messageId);
         const [row] = await tx
           .update(extractions)
           .set({ status: "unfiled", error: null, decidedBy: null })

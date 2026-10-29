@@ -35,6 +35,8 @@ export const Message = z.object({
   // Null for a user message and for the main agent.
   subagent: MessageSubagent.nullable(),
   createdAt: Timestamp,
+  // When Back to unfiled withdrew the Fix here message before an agent got it. Null for each other message.
+  withdrawnAt: Timestamp.nullable(),
 });
 
 export const CreateMessage = z.object({

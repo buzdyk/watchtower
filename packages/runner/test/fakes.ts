@@ -182,6 +182,7 @@ export function message(over: Partial<Message> = {}): Message {
     text: "Use SQLite.",
     subagent: null,
     createdAt: now,
+    withdrawnAt: null,
     ...over,
   };
 }

@@ -1,8 +1,9 @@
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { type Client, EXTRACTION_PAGE_MAX } from "@watchtower/contract";
-import { extractions, watches } from "../src/db/schema.ts";
+import { extractions, wakeups, watches } from "../src/db/schema.ts";
 import { fixHereMessage } from "../src/routes/extractions.ts";
+import { giveBackMessage } from "../src/routes/messages.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
 
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error.", team: "WT" } as const;
@@ -799,6 +800,84 @@ describe("fix here", () => {
         status: 409,
         body: { error: "extraction is unfiled, not fixing" },
       });
+    });
+
+    // The withdrawnAt of the one user message of the watch: the Fix here message.
+    const withdrawnAt = async (client: Client, watchId: string) => (await userMessages(client, watchId))[0]!.withdrawnAt;
+    const chatReplies = async (client: Client) => (await client.wakeups.pending()).filter((w) => w.reason === "chat-reply");
+
+    it("withdraws the Fix here message that the runner gave back, so Mark done works and no run gets it (WT-438)", async () => {
+      const { call, client, run, e } = await inWorktree();
+      await client.runs.update(run.id, { status: "done" });
+      await client.extractions.fixHere(e.id);
+      // The runner cannot resume the run and gives the message back. It waits for a run again.
+      const [wakeup] = await chatReplies(client);
+      await client.wakeups.ack(wakeup!.id, { delivered: false });
+      expect(await call("POST", `/watches/${run.watchId}/done`)).toEqual({
+        status: 409,
+        body: { error: "a message waits for the agent" },
+      });
+      await client.extractions.unfix(e.id);
+      expect(await withdrawnAt(client, run.watchId)).not.toBeNull();
+      // The unfiled extraction blocks Mark done for its own reason, so the user drops it.
+      await client.extractions.drop(e.id);
+      expect((await call("POST", `/watches/${run.watchId}/done`)).status).toBe(200);
+      expect(await chatReplies(client)).toEqual([]);
+    });
+
+    it("withdraws the Fix here message when no run had a session, and a run that gets a session later does not get it", async () => {
+      const { client, run } = await running();
+      await client.runs.update(run.id, { worktree: "/wt/WT-1", branch: "wt-1" });
+      const e = await client.extractions.record({ runId: run.id, ...extraction });
+      await client.extractions.fixHere(e.id);
+      expect(await chatReplies(client)).toEqual([]);
+      await client.extractions.unfix(e.id);
+      expect(await withdrawnAt(client, run.watchId)).not.toBeNull();
+      await client.runs.update(run.id, { sdkSessionId: "sdk-1" });
+      expect(await chatReplies(client)).toEqual([]);
+    });
+
+    it("acks the chat-reply wakeup that waits with delivered false, so the runner does not pick it up", async () => {
+      const { client, db, run, e } = await inWorktree();
+      await client.extractions.fixHere(e.id);
+      const [wakeup] = await chatReplies(client);
+      await client.extractions.unfix(e.id);
+      expect(await chatReplies(client)).toEqual([]);
+      expect(await withdrawnAt(client, run.watchId)).not.toBeNull();
+      const [row] = await db.select().from(wakeups).where(eq(wakeups.id, wakeup!.id));
+      expect(row).toMatchObject({ delivered: false, ackedAt: expect.any(String) });
+      expect((await client.inProgress.list()).find((w) => w.id === run.watchId)).toMatchObject({ messageWaits: false });
+    });
+
+    it("keeps the Fix here message that a wakeup delivered", async () => {
+      const { call, client, run, e } = await inWorktree();
+      await client.extractions.fixHere(e.id);
+      const [wakeup] = await chatReplies(client);
+      await client.wakeups.ack(wakeup!.id);
+      await client.extractions.unfix(e.id);
+      expect(await withdrawnAt(client, run.watchId)).toBeNull();
+      expect((await call("POST", `/extractions/${e.id}/fixed`, { runId: run.id, sha })).status).toBe(409);
+    });
+
+    it("changes no message for a Fix here from before fixMessageId", async () => {
+      const { client, db, run, e } = await inWorktree();
+      await client.extractions.fixHere(e.id);
+      await db.update(extractions).set({ fixMessageId: null }).where(eq(extractions.id, e.id));
+      await client.extractions.unfix(e.id);
+      expect(await withdrawnAt(client, run.watchId)).toBeNull();
+      expect(await chatReplies(client)).toHaveLength(1);
+    });
+
+    it("gives a withdrawn message to no run on a later give back", async () => {
+      const { client, db, run, e } = await inWorktree();
+      await client.runs.update(run.id, { status: "done" });
+      await client.extractions.fixHere(e.id);
+      await client.extractions.unfix(e.id);
+      const r2 = await client.watches.startRun(run.watchId, { kind: "scoping", prompt: "Scope more." });
+      await client.runs.update(r2.id, { status: "running", sdkSessionId: "sdk-2" });
+      const [message] = await userMessages(client, run.watchId);
+      await db.transaction((tx) => giveBackMessage(tx, { runId: run.id }, message!.id));
+      expect(await chatReplies(client)).toEqual([]);
     });
 
     it("returns 409 on a done watch, and works after the user reopens the watch", async () => {

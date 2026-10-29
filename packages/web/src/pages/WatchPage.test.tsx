@@ -349,6 +349,21 @@ describe("watch chat", () => {
     expect(user.querySelector(".message-text")).toHaveTextContent("Is **this** bold?");
   });
 
+  it("shows a withdrawn message as muted, with a withdrawn tag", async () => {
+    chat(async () => [], {
+      messages: async () => [
+        message({ id: "m1", author: "user", runId: null, text: "Fix the extraction.", withdrawnAt: "2026-10-20T10:03:00.000Z" }),
+        message({ id: "m2", author: "user", runId: null, text: "Go on.", createdAt: "2026-10-20T10:04:00.000Z" }),
+      ],
+    });
+    const withdrawn = (await screen.findByText("Fix the extraction.")).closest("article")!;
+    const sent = screen.getByText("Go on.").closest("article")!;
+    expect(withdrawn).toHaveClass("message-withdrawn");
+    expect(within(withdrawn).getByText("withdrawn")).toHaveClass("badge");
+    expect(sent).not.toHaveClass("message-withdrawn");
+    expect(within(sent).queryByText("withdrawn")).toBeNull();
+  });
+
   it("shows the prompt of a run, a question and its answer as plain text", async () => {
     const prompted = run({ ...started, prompt: "Read **the logs**." });
     const client = fakeClient({

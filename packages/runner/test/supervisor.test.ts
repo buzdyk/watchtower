@@ -570,7 +570,7 @@ describe("the supervisor", () => {
     const restart: Wakeup = wakeup({ id: "wk2", runId: "ops1", reason: "runner-restarted", refId: "ops1" });
     s.fake.wakeups.pending.mockResolvedValue([restart]);
     s.fake.runs.get.mockResolvedValue(opsRun({ status: "interrupted", sdkSessionId: "sdk-ops" }));
-    s.fake.watches.messages.mockResolvedValue([{ id: "m1", watchId: "wops", author: "agent", runId: "ops1", text: "The supervisor runs `make up`.", subagent: null, createdAt: "2026-10-28T10:00:00.000Z" }]);
+    s.fake.watches.messages.mockResolvedValue([{ id: "m1", watchId: "wops", author: "agent", runId: "ops1", text: "The supervisor runs `make up`.", subagent: null, createdAt: "2026-10-28T10:00:00.000Z", withdrawnAt: null }]);
     await tickAndWait(s.supervisor);
     expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wk2");
     expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
@@ -615,7 +615,7 @@ describe("the supervisor", () => {
     ]);
     s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk2", runId: "ops1", reason: "runner-restarted", refId: "ops1" })]);
     s.fake.runs.get.mockResolvedValue(opsRun({ status: "interrupted", sdkSessionId: null }));
-    s.fake.watches.messages.mockResolvedValue([{ id: "m1", watchId: "wops", author: "agent", runId: "ops1", text: "The supervisor runs `make up`.", subagent: null, createdAt: "2026-10-28T10:00:00.000Z" }]);
+    s.fake.watches.messages.mockResolvedValue([{ id: "m1", watchId: "wops", author: "agent", runId: "ops1", text: "The supervisor runs `make up`.", subagent: null, createdAt: "2026-10-28T10:00:00.000Z", withdrawnAt: null }]);
     await tickAndWait(s.supervisor);
     expect(s.calls).toHaveLength(1);
     expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);

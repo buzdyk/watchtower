@@ -1192,7 +1192,7 @@ function ChatLog({ idPrefix, watchId, entries, facts, focusId, box, onAnswered, 
                 />
               ) : e.kind === "message" ? (
                 e.message.author === "user" ? (
-                  <UserMessage text={e.message.text} createdAt={e.message.createdAt} />
+                  <UserMessage text={e.message.text} createdAt={e.message.createdAt} withdrawn={e.message.withdrawnAt !== null} />
                 ) : (
                   <AgentMessage message={e.message} />
                 )
@@ -1298,12 +1298,15 @@ function entryKey(e: Entry): string {
   return e.kind === "message" ? e.message.id : e.question.id;
 }
 
-function UserMessage({ text, createdAt }: { text: string; createdAt: string }) {
+// A withdrawn message: Back to unfiled withdrew the Fix here message before an agent got it. It stays in the
+// chat, muted, with a tag.
+function UserMessage({ text, createdAt, withdrawn = false }: { text: string; createdAt: string; withdrawn?: boolean }) {
   return (
-    <article className="card message message-user" aria-label="Your message">
+    <article className={withdrawn ? "card message message-user message-withdrawn" : "card message message-user"} aria-label="Your message">
       <p className="card-meta">
         <span>You</span>
         <time dateTime={createdAt}>{formatDate(createdAt)}</time>
+        {withdrawn && <span className="badge">withdrawn</span>}
       </p>
       <p className="message-text">{text.trim()}</p>
     </article>
