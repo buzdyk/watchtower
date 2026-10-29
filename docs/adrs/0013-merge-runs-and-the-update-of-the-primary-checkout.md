@@ -81,16 +81,17 @@ The runner fast-forwards the primary checkout to `origin/<base>`:
 Each update reads the local blockers first, with no fetch: the branch, changes to tracked files,
 then a compose stack that runs. These reads do not wait in the queue of the fetches. When one of
 them stops the fast-forward, the update returns at once, and a run that starts in the checkout
-does not wait for GitHub. The fetch of `origin/<base>` and the count then run in the background,
-in the queue of the fetches, and the skip reports after them. The background never
+does not wait for GitHub. A read that fails, such as a `docker compose ls` that times out, is also
+a blocker, and its error is the reason. The fetch of `origin/<base>` and the count then run in the
+background, in the queue of the fetches, and the skip reports after them. The background never
 fast-forwards. After the fetch, the skip reads the branch and the changes to tracked files again,
-and their blocker is the reason. With no such blocker, a checkout at `origin/<base>` is current.
-While the background skip runs, an update starts no fast-forward. The next update after the skip
-reads the checkout again. When no local blocker stops the fast-forward, or a read of the local
-blockers fails, the update fetches `origin/<base>` first and then reads the checkout. A fetch
-moves only refs. A skip says how many commits of `origin/<base>` the checkout does not have, as of
-this fetch. After a failed fetch, the skip has no count, and its reason gives the error of the
-fetch.
+and their blocker is the reason. With no such blocker, a checkout at `origin/<base>` is current,
+except after a read that failed: then the skip stays. While the background skip runs, an update
+starts no fast-forward. The next update after the skip reads the checkout again. When no local
+blocker stops the fast-forward, the update fetches `origin/<base>` first and then reads the
+checkout. A fetch moves only refs. A skip says how many commits of `origin/<base>` the checkout
+does not have, as of this fetch. After a failed fetch, the skip has no count, and its reason gives
+the error of the fetch.
 
 An update moves only files. It does not restart the runner or a compose stack. A restart stays
 manual until the runner recovers the runs that a restart stops (WT-32).
