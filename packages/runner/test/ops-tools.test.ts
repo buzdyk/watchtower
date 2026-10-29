@@ -359,6 +359,19 @@ describe("op_execute once", () => {
     await tools.executing();
   });
 
+  it("executing resolves when the op_execute in progress refuses", { timeout: 1_000 }, async () => {
+    const { tools, fake, exec } = await opsSetup("up");
+    let list!: (runs: typeof running) => void;
+    fake.runs.list.mockReturnValue(new Promise((resolve) => (list = resolve)));
+    const call = callTool(tools, OP_EXECUTE);
+    await vi.waitFor(() => expect(list).toBeDefined());
+    const waiting = tools.executing();
+    list(running);
+    expect((await call).error).toBe(true);
+    await waiting;
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([]);
+  });
+
   it("runs when a text of the agent starts with the words of the note", async () => {
     const { call, fake, exec } = await opsSetup("up");
     fake.watches.messages.mockResolvedValue([message({ author: "agent", runId: "ops1", text: "The supervisor runs `make up` after the check." })]);
