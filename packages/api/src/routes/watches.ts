@@ -265,7 +265,7 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
     if (!watch.issue) throw conflict("a dev run needs a watch with an issue");
     const status = await issueStatus(store, watch.issue);
     if (!status || !DEV_STATUSES.includes(status)) {
-      throw conflict(`issue ${watch.issue} has not passed scoping: it is ${status ?? "not synced"}, not ${DEV_STATUSES.join(" or ")}`);
+      throw conflict(`issue ${watch.issue} has not passed scoping: it is ${status === null ? "not synced" : status || "unknown"}, not ${DEV_STATUSES.join(" or ")}`);
     }
   }
   return insertRun(store, watch, input.kind, input.prompt);

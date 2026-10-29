@@ -866,6 +866,14 @@ describe("start a run in a watch", () => {
     expect((await other.client.watches.get(unsynced.id)).issueStatus).toBeNull();
   });
 
+  it("returns 409 for an implementation run when the issue has an empty status", async () => {
+    const { client, watch } = await scoped("");
+    expect(await errorOf(client.watches.startRun(watch.id, { kind: "implementation", prompt: "" }))).toMatchObject({
+      status: 409,
+      body: { error: "issue WT-1 has not passed scoping: it is unknown, not Todo or In Progress" },
+    });
+  });
+
   it("returns 409 for an implementation run in a watch without an issue from before chats", async () => {
     const { client, db } = await setup();
     const { watch, run } = await scopingWatchWithoutIssue(client, db);
