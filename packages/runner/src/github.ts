@@ -18,8 +18,15 @@ export type GitHubPort = {
   behind: (input: { cwd: string; branch: string; base: string }) => Promise<number>;
   // True when a merge of origin/<base> into origin/<branch> has conflicts. Git makes no commit and changes no file.
   conflicts: (input: { cwd: string; branch: string; base: string }) => Promise<boolean>;
-  // Returns the URL of the PR. Returns the open PR of the branch when there is one.
-  openDraftPr: (input: { cwd: string; branch: string; base: string; title: string; body: string }) => Promise<string>;
+  // Returns the URL of the PR. Returns the open PR of the branch when there is one, with the time that it opened
+  // (createdAt). createdAt is null for a new PR.
+  openDraftPr: (input: {
+    cwd: string;
+    branch: string;
+    base: string;
+    title: string;
+    body: string;
+  }) => Promise<{ url: string; createdAt: string | null }>;
   // The open PR of the branch, its base branch (baseRefName) and the time that it opened (createdAt). Null when the
   // branch has no open PR.
   findOpenPr: (input: { cwd: string; branch: string }) => Promise<OpenPr | null>;
@@ -98,6 +105,15 @@ export function createGitHub({
       }
       throw new Error(`${file} ${args[0]} failed: ${stderr?.trim() || String(err)}`);
     }
+  }
+
+  // The open time goes into the API as the time of the PR, so a time that Date.parse cannot read is an error.
+  // The API takes only the ISO form in UTC.
+  function openTime(open: { url: string; createdAt: unknown }): string {
+    if (typeof open.createdAt !== "string" || Number.isNaN(Date.parse(open.createdAt))) {
+      throw new Error(`gh pr view gave the open time ${JSON.stringify(open.createdAt)} for ${open.url}`);
+    }
+    return new Date(open.createdAt).toISOString();
   }
 
   // Null only when gh finds no PR for the branch. Another failure of gh, such as a bad token, throws.
@@ -186,12 +202,7 @@ export function createGitHub({
     async findOpenPr({ cwd, branch }) {
       const open = await openPr(cwd, branch);
       if (!open) return null;
-      // The open time goes into the API as the time of the PR, so a time that Date.parse cannot read is an error.
-      // The API takes only the ISO form in UTC.
-      if (typeof open.createdAt !== "string" || Number.isNaN(Date.parse(open.createdAt))) {
-        throw new Error(`gh pr view gave the open time ${JSON.stringify(open.createdAt)} for ${open.url}`);
-      }
-      return { ...open, createdAt: new Date(open.createdAt).toISOString() };
+      return { ...open, createdAt: openTime(open) };
     },
 
     async pushHead({ cwd, branch }) {
@@ -250,7 +261,7 @@ export function createGitHub({
 
     async openDraftPr({ cwd, branch, base, title, body }) {
       const existing = await openPr(cwd, branch);
-      if (existing) return existing.url;
+      if (existing) return { url: existing.url, createdAt: openTime(existing) };
       const out = await run(
         "gh",
         ["pr", "create", "--draft", "--base", base, "--head", branch, "--title", title, "--body", body],
@@ -258,7 +269,7 @@ export function createGitHub({
       );
       const url = out.trim().split("\n").at(-1)?.trim();
       if (!url) throw new Error("gh pr create did not print the PR URL.");
-      return url;
+      return { url, createdAt: null };
     },
   };
 }

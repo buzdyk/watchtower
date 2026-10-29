@@ -1233,7 +1233,7 @@ describe("implementation runs", () => {
     });
     fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
     github.openDraftPr
-      .mockResolvedValueOnce("https://github.com/buzdyk/watchtower/pull/9")
+      .mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/9", createdAt: null })
       .mockRejectedValueOnce(new Error("gh pr list failed: HTTP 502"));
     await runner.claim();
     await runner.idle();

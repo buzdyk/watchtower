@@ -246,7 +246,10 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     behind: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => 0),
     conflicts: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => false),
     openDraftPr: vi.fn(
-      async (_input: { cwd: string; branch: string; base: string; title: string; body: string }) => prUrl,
+      async (_input: { cwd: string; branch: string; base: string; title: string; body: string }) => ({
+        url: prUrl,
+        createdAt: null as string | null,
+      }),
     ),
     findOpenPr: vi.fn(
       async (_input: { cwd: string; branch: string }): Promise<OpenPr | null> => ({
