@@ -19,18 +19,20 @@ fails=0
 # The fake API returns four running runs: one without an issue, one without a kind and an ops run.
 # It also returns a done run, as an api without the status filter does. It listens on port 0: the kernel
 # gives a free port, and the fake API writes it to $tmp/api.port. A rename makes the write atomic.
+# Under /slow, it answers the same runs after 2 s. Under /error, it answers 500. Other paths get [].
 node -e '
 require("http").createServer((req, res) => {
   res.setHeader("content-type", "application/json");
-  res.end(req.url === "/runs?status=running"
-    ? JSON.stringify([
-        { id: "r-1", issue: "WT-1", kind: "implementation", status: "running" },
-        { id: "r-2", issue: null, kind: "scoping", status: "running" },
-        { id: "r-3", issue: "WT-3", kind: null, status: "running" },
-        { id: "r-4", issue: "WT-4", kind: "scoping", status: "done" },
-        { id: "r-5", issue: null, kind: "ops", status: "running" },
-      ])
-    : "[]");
+  const runs = JSON.stringify([
+    { id: "r-1", issue: "WT-1", kind: "implementation", status: "running" },
+    { id: "r-2", issue: null, kind: "scoping", status: "running" },
+    { id: "r-3", issue: "WT-3", kind: null, status: "running" },
+    { id: "r-4", issue: "WT-4", kind: "scoping", status: "done" },
+    { id: "r-5", issue: null, kind: "ops", status: "running" },
+  ]);
+  if (req.url === "/slow/runs?status=running") setTimeout(() => res.end(runs), 2000);
+  else if (req.url === "/error/runs?status=running") { res.statusCode = 500; res.end("{}"); }
+  else res.end(req.url === "/runs?status=running" ? runs : "[]");
 }).listen(0, function () {
   const fs = require("fs");
   fs.writeFileSync(process.argv[1] + ".tmp", String(this.address().port));
@@ -59,10 +61,11 @@ mkdir -p "$checkout/packages/runner" "$checkout/.worktrees/wt-1/packages/runner"
 export STUB_CWD="$checkout/packages/runner"
 
 # The checkout of the test can be a worktree. m runs as the primary checkout unless WORKTREE=1.
+# The fake API answers at once. LIST_TIMEOUT=30 keeps the list under load (WT-510).
 m() {
   make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" WATCHTOWER_API_URL="http://localhost:$port" WORKTREE= \
     DOCKER="sh test/stub-docker.sh $tmp/docker" RUNNER="sh test/stub-runner.sh $tmp ${STUB:-}" SUPERVISOR="sh test/stub-supervisor.sh $tmp" \
-    STOP_TIMEOUT=1 "$@"
+    STOP_TIMEOUT=1 LIST_TIMEOUT=30 "$@"
 }
 check() {
   if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
@@ -107,6 +110,26 @@ check "a restart lists no ops run: the runner does not run it" '[[ $out != *"r-5
 check "a restart stops the old session, child too" '[ "$(session_count "$first")" -eq 0 ]'
 check "a restart starts one new runner" 'alive "$second" && [ "$second" != "$first" ]'
 check "one runner from this pid file" '[ "$(stubs)" -eq 1 ]'
+
+# The stop without a list (WT-510). The fake API answers /slow after 2 s, /error with 500, and [] on
+# other paths.
+no_list="runner: no list of the running runs: the api did not answer in 1 s or answered with an error"
+listless() {
+  old=$(cat "$tmp/runner.pid")
+  out=$(m runner "$@")
+  new=$(cat "$tmp/runner.pid")
+}
+restarted() { [ "$(session_count "$old")" -eq 0 ] && alive "$new" && [ "$new" != "$old" ] && [ "$(stubs)" -eq 1 ]; }
+listless WATCHTOWER_API_URL="http://localhost:$port/slow" LIST_TIMEOUT=1
+check "a restart with no answer in LIST_TIMEOUT says why it has no list" '[[ $out == *"$no_list"* && $out != *"stops these running runs"* ]]'
+check "a restart with no answer in LIST_TIMEOUT still stops the old runner" 'restarted'
+listless WATCHTOWER_API_URL="http://localhost:$port/slow" LIST_TIMEOUT=3
+check "a restart with an answer in LIST_TIMEOUT lists the running runs" '[[ $out == *"stops these running runs:"* && $out == *"r-1 WT-1 implementation"* && $out != *"no list"* ]]'
+listless WATCHTOWER_API_URL="http://localhost:$port/error" LIST_TIMEOUT=1
+check "a restart with an error answer says why it has no list" '[[ $out == *"$no_list"* && $out != *"stops these running runs"* ]]'
+check "a restart with an error answer still stops the old runner" 'restarted'
+listless WATCHTOWER_API_URL="http://localhost:$port/none"
+check "a restart with no running run prints no list line" '[[ $out != *"running runs"* ]] && restarted'
 
 m runner >/dev/null; m runner >/dev/null
 check "repeated restarts leave one runner" '[ "$(stubs)" -eq 1 ]'
