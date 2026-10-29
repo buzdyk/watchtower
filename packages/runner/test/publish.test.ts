@@ -1060,9 +1060,9 @@ describe("changedIssues", () => {
       expect(changedIssues(d(), now("WT-12", over))).toEqual(["WT-12"]);
     });
 
-    // Someone changed the title after the check, so the write gave no hash: the member keeps the hash of the read.
-    it("counts a member whose write gave no hash when the title differs from the read", () => {
-      expect(changedIssues(d(null), now("WT-12", { title: "Edited in Linear", description: spec }))).toEqual(["WT-12"]);
+    // The write gave no hash: the member keeps the hash of the read, and the text of the write differs from it.
+    it("counts a member whose write gave no hash", () => {
+      expect(changedIssues(d(null), now("WT-12", { description: spec }))).toEqual(["WT-12"]);
     });
 
     it("does not count a cancel doc with a publish whose issue is Canceled with the same text", () => {
