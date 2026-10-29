@@ -239,6 +239,36 @@ describe("issues", () => {
     expect((await client.issues.get("WT-1")).title).toBe("Real");
   });
 
+  it("sends only the key and the title of each synced issue, in the order of the list", async () => {
+    const { call, client } = await setup();
+    expect(await call("GET", "/issues/titles")).toEqual({ status: 200, body: [] });
+    await client.issues.upsert([
+      issueInput({ key: "WT-1", title: "First", description: "Long text.", labels: ["api"], updatedAt: "2026-10-01T00:00:00.000Z" }),
+      issueInput({ key: "WT-2", title: "Second", updatedAt: "2026-10-03T00:00:00.000Z" }),
+      issueInput({ key: "NS-3", team: "NS", title: "Third", updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+    const { status, body } = await call("GET", "/issues/titles");
+    expect(status).toBe(200);
+    expect(body).toEqual([
+      { key: "WT-2", title: "Second" },
+      { key: "NS-3", title: "Third" },
+      { key: "WT-1", title: "First" },
+    ]);
+    expect(body.map((t: { key: string }) => t.key)).toEqual((await client.issues.list()).map((i) => i.key));
+    expect(await client.issues.titles()).toEqual(body);
+    // The /titles route does not take the place of /:key.
+    expect((await client.issues.get("WT-1")).title).toBe("First");
+  });
+
+  it("breaks a tie of updatedAt by the key, as GET /issues does", async () => {
+    const { call, client } = await setup();
+    const at = "2026-10-01T00:00:00.000Z";
+    await client.issues.upsert([issueInput({ key: "WT-1", updatedAt: at }), issueInput({ key: "WT-2", updatedAt: at })]);
+    const { body } = await call("GET", "/issues/titles");
+    expect(body.map((t: { key: string }) => t.key)).toEqual(["WT-2", "WT-1"]);
+    expect(body.map((t: { key: string }) => t.key)).toEqual((await client.issues.list()).map((i) => i.key));
+  });
+
   it("answers 404 for a key with no row, and 400 for a key that is not valid", async () => {
     const { call } = await setup();
     expect(await call("GET", "/issues/WT-404")).toEqual({ status: 404, body: { error: "issue not found" } });

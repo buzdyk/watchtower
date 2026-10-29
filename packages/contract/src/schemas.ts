@@ -713,6 +713,9 @@ export const Issue = z.object({
   blockers: z.array(IssueBlocker),
 });
 
+// Only the key and the title of a synced issue.
+export const IssueTitle = Issue.pick({ key: true, title: true });
+
 // The Linear statuses of a closed issue. An issue in another status is closed when it has a closedAt: a team can
 // name its own completed status, for example "Released".
 export const CLOSED_STATUSES = ["Done", "Canceled", "Duplicate"];
@@ -1440,6 +1443,7 @@ export type IssuePr = z.infer<typeof IssuePr>;
 export type IssueBlocker = z.infer<typeof IssueBlocker>;
 export type IssueBlocking = z.infer<typeof IssueBlocking>;
 export type Issue = z.infer<typeof Issue>;
+export type IssueTitle = z.infer<typeof IssueTitle>;
 export type UpsertIssue = z.input<typeof UpsertIssue>;
 export type IssueCursor = z.infer<typeof IssueCursor>;
 export type IssueSyncStatus = z.infer<typeof IssueSyncStatus>;

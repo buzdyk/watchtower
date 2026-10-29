@@ -4,6 +4,7 @@ import type { ChangeTopic } from "@watchtower/contract";
 // change of a table of its reads. A table too many costs a load. A table too few leaves the view old.
 export const READS = {
   issues: ["issues", "issue_blockers"],
+  issueTitles: ["issues"],
   syncStatus: ["issue_sync_status"],
   questions: ["questions", "runs"],
   sightings: ["sightings", "sighting_hints", "issues", "issue_blockers"],
