@@ -12,10 +12,9 @@ export function noAnswer(err: unknown): boolean {
   return err instanceof TypeError && /fetch failed|network|ECONNREFUSED|ECONNRESET|socket/i.test(`${err.message} ${String(err.cause ?? "")}`);
 }
 
-// Sends a post of the run, such as an activity or a chat message, with a timeout on each try. When the api does
-// not answer, the post is tried again after each wait of POST_WAITS_MS. An answer with an error, or no answer on
-// the last try, rejects with its error: the caller logs it and drops the post. A post that the api wrote but did
-// not answer can show twice: a duplicate row is better than a gap with no sign.
+// Sends a post with a timeout on each try. When the api does not answer, the post is tried again after each
+// wait of POST_WAITS_MS. An answer with an error, or no answer on the last try, rejects with its error. A post
+// that the api wrote but did not answer can show twice: a duplicate row is better than a gap with no sign.
 export async function retryPost<T>(post: (options: RequestOptions) => Promise<T>): Promise<T> {
   for (let tries = 0; ; tries += 1) {
     try {

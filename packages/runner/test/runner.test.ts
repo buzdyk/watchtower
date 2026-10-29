@@ -125,7 +125,6 @@ describe("startRun", () => {
     };
     const posted = ["run1", { text: "Found the route.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS }];
 
-    // Starts the run with fake timers, moves the clock by ms, and returns the outcome of the run.
     async function startWith(fake: ReturnType<typeof setup>["fake"], runner: ReturnType<typeof setup>["runner"], ms: number) {
       vi.useFakeTimers();
       try {

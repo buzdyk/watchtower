@@ -339,7 +339,6 @@ describe("activityLog", () => {
     expect(fake.runs.addActivity).toHaveBeenCalledTimes(2);
   });
 
-  // The pinning test of WT-384: a post that the api does not answer is tried again, not dropped.
   it("tries a post again when the api does not answer, and keeps the row", async () => {
     const { fake, client } = fakeClient();
     fake.runs.addActivity.mockRejectedValueOnce(new TypeError("fetch failed"));
