@@ -20,6 +20,7 @@ import {
   type Run,
   RunKind,
   RUN_IS_RUNNING,
+  WAKEUP_NOT_PENDING,
   SCOPED_STATUS,
   samePr,
   UnreadableBodyError,
@@ -889,10 +890,27 @@ export function createRunner({
     // when the change succeeds. It sets failedBefore of the turn, and a change without it clears it. 409 when
     // the run is running, the watch is done or another run of it is active: the run stays as it is, and the
     // agent does not resume.
+    // The change carries the wakeup that starts the turn, the first of a batch of answers, and this runner:
+    // the lock is on that wakeup. 409 when another runner ended its turn after the read above. A retry of this
+    // runner after a lost response gets the run as it is, and the turn starts.
     try {
-      await client.runs.update(r.id, { status: "running", error: null, ...(failed ? { failedBefore: failed } : {}) });
+      await client.runs.update(r.id, {
+        status: "running",
+        error: null,
+        wakeupId: wakeups[0]!.id,
+        runner: lease.runner,
+        ...(failed ? { failedBefore: failed } : {}),
+      });
     } catch (err) {
       if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
+      // Another turn took the wakeup and acked it. The run stays as it is, and the next poll does not list
+      // the wakeup.
+      if (err.message === WAKEUP_NOT_PENDING) {
+        const w = wakeups[0]!;
+        blocked.delete(w.id);
+        log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} does not resume for it.`);
+        return "done";
+      }
       // A done watch never lets the run run again. The runner gives a chat message back, and drops an
       // answer. The api refuses done while an answer waits for its run, so only an answer that is
       // older than that check gets here. A chat message also goes back when a later run of the watch exists:

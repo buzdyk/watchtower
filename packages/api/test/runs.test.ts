@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, RUN_IS_RUNNING } from "@watchtower/contract";
+import { ApiRequestError, type Client, RUN_IS_RUNNING, WAKEUP_NOT_PENDING } from "@watchtower/contract";
 import { agentRun, questionInput, scopingWatchWithoutIssue, setup, startRun } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
@@ -478,6 +478,164 @@ describe("runs", () => {
       expect(await call("PATCH", `/runs/${run.id}`, { status: "done" })).toMatchObject({
         status: 200,
         body: { status: "done" },
+      });
+    });
+
+    // The change to running carries the wakeup of the turn: the lock is on the wakeup, and a retry of a change
+    // whose response was lost gets the run as it is.
+    describe("with a wakeup", () => {
+      // An interrupted run, with the runner-restarted wakeup of the interrupt.
+      async function interruptedRun(client: Client, issue = "WT-1") {
+        const run = await agentRun(client, issue);
+        await client.runs.interrupt(run.id, "The runner stopped.");
+        const wakeup = (await client.wakeups.pending()).find((w) => w.runId === run.id)!;
+        return { run, wakeupId: wakeup.id };
+      }
+      const turnWakeupOf = async (db: Awaited<ReturnType<typeof setup>>["db"], runId: string) =>
+        (await db.execute<{ turn_wakeup_id: string | null }>(sql`SELECT turn_wakeup_id FROM runs WHERE id = ${runId}`)).rows[0]!
+          .turn_wakeup_id;
+      const turnRunnerOf = async (db: Awaited<ReturnType<typeof setup>>["db"], runId: string) =>
+        (await db.execute<{ turn_runner: string | null }>(sql`SELECT turn_runner FROM runs WHERE id = ${runId}`)).rows[0]!.turn_runner;
+      const RUNNER = "00000000-0000-4000-8000-00000000000a";
+      const OTHER_RUNNER = "00000000-0000-4000-8000-00000000000b";
+
+      it("gives 409 for an acked wakeup or a wakeup of another run, and changes nothing", async () => {
+        const { call, client, db } = await setup();
+        const acked = await interruptedRun(client, "WT-1");
+        await client.wakeups.ack(acked.wakeupId);
+        const other = await interruptedRun(client, "WT-2");
+
+        for (const [run, wakeupId] of [
+          [acked.run, acked.wakeupId],
+          [acked.run, other.wakeupId],
+        ] as const) {
+          const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "running", error: null, worktree: "/w", wakeupId });
+          expect(status).toBe(409);
+          expect(body).toEqual({ error: WAKEUP_NOT_PENDING });
+        }
+        expect(await client.runs.get(acked.run.id)).toMatchObject({ status: "interrupted", worktree: null });
+        expect(await turnWakeupOf(db, acked.run.id)).toBeNull();
+        expect((await client.wakeups.pending()).map((w) => w.id)).toEqual([other.wakeupId]);
+      });
+
+      // Runner B reads the wakeup. Runner A ends the turn of the wakeup: it acks it, and the run waits again.
+      // Then B sends the change to running.
+      it("gives 409 for a wakeup that was acked between the read and the change", async () => {
+        const { call, client } = await setup();
+        const { run, wakeupId } = await interruptedRun(client);
+        const read = (await client.wakeups.pending()).find((w) => w.id === wakeupId)!;
+        await client.runs.update(run.id, { status: "running", error: null, wakeupId });
+        await client.wakeups.ack(wakeupId);
+        await client.questions.create(questionInput(run.id));
+
+        const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "running", error: null, wakeupId: read.id });
+        expect(status).toBe(409);
+        expect(body).toEqual({ error: WAKEUP_NOT_PENDING });
+        expect((await client.runs.get(run.id)).status).toBe("waiting");
+      });
+
+      it("gives the run as it is to a retry with the wakeup and the runner of the turn, with the heartbeat now", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date("2026-10-20T09:00:00.000Z"));
+        const { call, client } = await setup();
+        const { run, wakeupId } = await interruptedRun(client);
+        const first = await client.runs.update(run.id, { status: "running", error: null, wakeupId, runner: RUNNER });
+        expect(first).toMatchObject({ status: "running", lastHeartbeatAt: "2026-10-20T09:00:00.000Z" });
+
+        vi.setSystemTime(new Date("2026-10-20T09:01:30.000Z"));
+        const retry = { status: "running", error: null, worktree: "/w", wakeupId, runner: RUNNER };
+        const { status, body } = await call("PATCH", `/runs/${run.id}`, retry);
+        expect(status).toBe(200);
+        expect(body).toEqual({ ...first, lastHeartbeatAt: "2026-10-20T09:01:30.000Z" });
+      });
+
+      // Runner B read the wakeup while the turn of runner A had not acked it yet: B starts no second turn.
+      it("gives 409 RUN_IS_RUNNING for the wakeup of the turn from another runner or from no runner", async () => {
+        const { call, client } = await setup();
+        const { run, wakeupId } = await interruptedRun(client);
+        await client.runs.update(run.id, { status: "running", error: null, wakeupId, runner: RUNNER });
+
+        for (const runner of [{ runner: OTHER_RUNNER }, {}]) {
+          const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "running", error: null, wakeupId, ...runner });
+          expect(status).toBe(409);
+          expect(body).toEqual({ error: RUN_IS_RUNNING });
+        }
+      });
+
+      it("gives 409 RUN_IS_RUNNING on a run that is running for another wakeup or for no wakeup", async () => {
+        const { call, client } = await setup();
+        // Running for another wakeup: the first wakeup stays pending, a second interrupt adds a second one, and
+        // the run runs for the second.
+        const { run, wakeupId: firstId } = await interruptedRun(client, "WT-1");
+        await client.runs.update(run.id, { status: "running", error: null, wakeupId: firstId });
+        await client.runs.interrupt(run.id, "The runner stopped.");
+        const secondId = (await client.wakeups.pending()).find((w) => w.runId === run.id && w.id !== firstId)!.id;
+        await client.runs.update(run.id, { status: "running", error: null, wakeupId: secondId });
+        // Running for no wakeup.
+        const bare = await interruptedRun(client, "WT-2");
+        await client.runs.update(bare.run.id, { status: "running", error: null });
+
+        for (const [runId, wakeupId] of [
+          [run.id, firstId],
+          [bare.run.id, bare.wakeupId],
+        ]) {
+          const { status, body } = await call("PATCH", `/runs/${runId}`, { status: "running", error: null, wakeupId });
+          expect(status).toBe(409);
+          expect(body).toEqual({ error: RUN_IS_RUNNING });
+        }
+      });
+
+      it("keeps the checks of a run that is not running, and stores the wakeup on success", async () => {
+        const { call, client, db } = await setup();
+        const { run, wakeupId } = await interruptedRun(client);
+        await db.execute(sql`UPDATE watches SET done_at = now() WHERE id = ${run.watchId}`);
+        expect(await call("PATCH", `/runs/${run.id}`, { status: "running", error: null, wakeupId })).toEqual({
+          status: 409,
+          body: { error: "the watch is done" },
+        });
+        expect(await turnWakeupOf(db, run.id)).toBeNull();
+
+        await db.execute(sql`UPDATE watches SET done_at = NULL WHERE id = ${run.watchId}`);
+        const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "running", error: null, wakeupId, runner: RUNNER });
+        expect(status).toBe(200);
+        expect(body).toMatchObject({ status: "running" });
+        // Run does not show the wakeup and the runner of the turn.
+        expect(body).not.toHaveProperty("turnWakeupId");
+        expect(body).not.toHaveProperty("turnRunner");
+        expect(await turnWakeupOf(db, run.id)).toBe(wakeupId);
+        expect(await turnRunnerOf(db, run.id)).toBe(RUNNER);
+      });
+
+      it("clears the wakeup of the turn on a change to running without it, and on another status", async () => {
+        const { client, db } = await setup();
+        const { run, wakeupId } = await interruptedRun(client);
+        await client.runs.update(run.id, { status: "running", error: null, wakeupId, runner: RUNNER });
+        await client.runs.update(run.id, { status: "done" });
+        expect(await turnWakeupOf(db, run.id)).toBeNull();
+        expect(await turnRunnerOf(db, run.id)).toBeNull();
+
+        await client.runs.update(run.id, { status: "failed", error: "x" });
+        await client.runs.update(run.id, { status: "running", error: null });
+        expect(await turnWakeupOf(db, run.id)).toBeNull();
+        // A write without a status keeps it.
+        await client.runs.update(run.id, { status: "failed", error: "x" });
+        await client.runs.update(run.id, { status: "running", error: null, wakeupId });
+        await client.runs.update(run.id, { sdkSessionId: "sdk-2" });
+        expect(await turnWakeupOf(db, run.id)).toBe(wakeupId);
+      });
+
+      it("gives 400 for a wakeup without the change to running, and for a runner without a wakeup", async () => {
+        const { call, client } = await setup();
+        const { run, wakeupId } = await interruptedRun(client);
+        for (const [body, path] of [
+          [{ wakeupId }, "wakeupId"],
+          [{ status: "done", wakeupId }, "wakeupId"],
+          [{ status: "running", runner: RUNNER }, "runner"],
+        ] as const) {
+          const res = await call("PATCH", `/runs/${run.id}`, body);
+          expect(res.status).toBe(400);
+          expect(res.body.issues.map((i: { path: string }) => i.path)).toEqual([path]);
+        }
       });
     });
 

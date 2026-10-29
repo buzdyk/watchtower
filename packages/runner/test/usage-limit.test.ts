@@ -336,7 +336,7 @@ describe("a usage limit", () => {
     await runner.poll();
     await runner.idle();
     await runner.claim();
-    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null });
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null, wakeupId: "wk1", runner: expect.any(String) });
     expect(fake.runs.claim).toHaveBeenCalled();
     expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
     expect(logs).toContain("usage limit: the limit is reset. Runs start again.");
@@ -478,6 +478,8 @@ describe("a usage limit", () => {
       expect(fake.runs.update).toHaveBeenCalledWith("run1", {
         status: "running",
         error: null,
+        wakeupId: "wc",
+        runner: expect.any(String),
         failedBefore: { error: EARLIER },
       });
       expect(store.current).toMatchObject({ status: "interrupted", failedBefore: { error: EARLIER } });
@@ -568,7 +570,7 @@ describe("a usage limit", () => {
       store.pending.push(wakeup({ id: "wc2", reason: "chat-reply", refId: "m1" }));
       await runner.poll();
       await runner.idle();
-      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null });
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null, wakeupId: "wc2", runner: expect.any(String) });
       expect(store.current.failedBefore).toBeNull();
     });
   });
