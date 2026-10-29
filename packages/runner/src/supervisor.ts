@@ -299,8 +299,11 @@ export function createSupervisor({
       log(`ops run ${r.id}: ${r.opsAction} ${finished.status}${finished.followUp ? `, follow-up ${finished.followUp}` : ""}`);
       return;
     }
-    // The API set the run waiting when the agent asked.
-    if (tools.asked()) return;
+    // The run waits for the answer only after the turn, so an answer during the turn starts no second turn.
+    if (tools.asked()) {
+      await client.runs.update(r.id, { status: "waiting" }).catch((err) => log(`wait run ${r.id}: ${err}`));
+      return;
+    }
     if (abortController.signal.aborted) {
       await client.runs.interrupt(r.id, SUPERVISOR_STOPPED).catch((err) => log(`interrupt ${r.id}: ${err}`));
       return;

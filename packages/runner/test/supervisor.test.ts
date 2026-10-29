@@ -102,8 +102,10 @@ async function askThenAnswer(action: "runner" | "up", key: string, second: Turn)
   s.fake.runs.list.mockResolvedValue(running);
   await tickAndWait(s.supervisor);
   expect(s.fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "ops1", recommendation: STOP }));
-  // The API set the run waiting. The supervisor does not end it.
-  expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ status: expect.anything() }));
+  // The supervisor sets the run waiting after the turn, and does not end it.
+  expect(s.fake.runs.update.mock.calls.filter(([id, u]) => id === "ops1" && "status" in (u as object))).toEqual([
+    ["ops1", { status: "waiting" }],
+  ]);
   s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
   s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(key)]));
   s.fake.questions.get.mockResolvedValue(answeredWith(key));

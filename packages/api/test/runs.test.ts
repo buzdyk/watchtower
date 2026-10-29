@@ -116,6 +116,7 @@ describe("runs", () => {
     await client.runs.claim();
     expect(await second()).toMatchObject({ status: 409 });
     await client.questions.create(questionInput(run.id));
+    await client.runs.update(run.id, { status: "waiting" });
     expect((await client.runs.get(run.id)).status).toBe("waiting");
     expect(await second()).toMatchObject({ status: 409 });
     await client.runs.update(run.id, { status: "running" });
@@ -221,6 +222,7 @@ describe("runs", () => {
     expect(await second()).toMatchObject(taken);
     // A run that waits for an answer is still active.
     await client.questions.create(questionInput(run.id));
+    await client.runs.update(run.id, { status: "waiting" });
     expect((await client.runs.get(run.id)).status).toBe("waiting");
     expect(await second()).toMatchObject(taken);
     // A run that the runner resumes after a restart is still active.
@@ -416,6 +418,7 @@ describe("runs", () => {
       const { call, client } = await setup();
       const waiting = await agentRun(client, "WT-1");
       await client.questions.create(questionInput(waiting.id));
+      await client.runs.update(waiting.id, { status: "waiting" });
       const interrupted = await agentRun(client, "WT-2");
       await client.runs.interrupt(interrupted.id, "The runner stopped.");
       const done = await agentRun(client, "WT-3");
@@ -443,6 +446,7 @@ describe("runs", () => {
       const { call, client } = await setup();
       const run = await agentRun(client);
       await client.questions.create(questionInput(run.id));
+      await client.runs.update(run.id, { status: "waiting" });
 
       const results = await Promise.all([
         call("PATCH", `/runs/${run.id}`, { status: "running", error: null }),
@@ -461,6 +465,7 @@ describe("runs", () => {
       const { client } = await setup();
       const run = await agentRun(client);
       await client.questions.create(questionInput(run.id));
+      await client.runs.update(run.id, { status: "waiting" });
       expect(await client.runs.get(run.id)).toMatchObject({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:00:00.000Z" });
 
       vi.setSystemTime(new Date("2026-10-20T10:00:00.000Z"));

@@ -19,7 +19,9 @@ describe("contract client", () => {
       ],
       recommendation: "sqlite",
     });
-    expect((await client.runs.get(run.id)).status).toBe("waiting");
+    expect((await client.runs.get(run.id)).status).toBe("running");
+    // The runner sets the run waiting after the turn.
+    await client.runs.update(run.id, { status: "waiting" });
     await client.questions.answer(question.id, { optionKey: "sqlite" });
     expect(await client.questions.list({ status: "answered", issue: "WT-16" })).toHaveLength(1);
     expect((await client.questions.get(question.id)).answer?.optionKey).toBe("sqlite");

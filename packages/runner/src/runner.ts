@@ -194,7 +194,6 @@ export type Outcome = "done" | "waiting" | "interrupted" | "failed";
 type TurnEnd = {
   outcome: Outcome;
   error: string | null;
-  asked: boolean;
   usageLimit?: { resumeAt: number; limit: string | null };
   prUrl?: string;
   handedBack?: boolean;
@@ -1057,8 +1056,10 @@ export function createRunner({
     }
   }
 
-  // A turn of the agent, then the run ends done or failed, or waits. A run that asked a question is
-  // waiting already: the API set it. The beats of the run start before the turn: the beats of stopBeats from
+  // A turn of the agent, then the run ends done or failed, or waits. A run that asked a question gets waiting
+  // only now, after the turn: until then an answer's change to running gets 409, and no second turn starts on
+  // the session. When the update fails, the run stays running with no beats, and the heartbeat check
+  // interrupts it. The beats of the run start before the turn: the beats of stopBeats from
   // the change to running, or else new beats. The turn stops them at its end, before the activity flush.
   async function run(r: Working, prompt: string, cwd: string, options: TurnOptions = {}): Promise<Outcome> {
     const stop = options.stopBeats ?? beat(r.id);
@@ -1068,7 +1069,7 @@ export function createRunner({
     } finally {
       stop();
     }
-    const { outcome, error, asked, usageLimit, prUrl, handedBack } = ended;
+    const { outcome, error, usageLimit, prUrl, handedBack } = ended;
     if (outcome === "interrupted") {
       // The API sets the run interrupted with a runner-restarted wakeup, or failed after too many in a row.
       // At a usage limit, the wakeup is usage-limit, due at resumeAt, and the run does not fail. The pause
@@ -1082,18 +1083,16 @@ export function createRunner({
       });
       return stored?.status === "failed" ? "failed" : outcome;
     }
-    if (!asked) {
-      const update = outcome === "failed" ? { status: outcome, error } : { status: outcome };
-      const stored = await client.runs.update(r.id, update).then(
-        () => true,
-        (err) => {
-          log(`end run ${r.id}: ${err}`);
-          return false;
-        },
-      );
-      if (stored && outcome === "done" && r.kind === "implementation" && !handedBack && handoffAfterDev === "auto") {
-        await queueHandoff(r, prUrl);
-      }
+    const update = outcome === "failed" ? { status: outcome, error } : { status: outcome };
+    const stored = await client.runs.update(r.id, update).then(
+      () => true,
+      (err) => {
+        log(`end run ${r.id}: ${err}`);
+        return false;
+      },
+    );
+    if (stored && outcome === "done" && r.kind === "implementation" && !handedBack && handoffAfterDev === "auto") {
+      await queueHandoff(r, prUrl);
     }
     return outcome;
   }
@@ -1353,10 +1352,10 @@ export function createRunner({
     }
     if (error === null && !stopped) await afterTurn?.();
 
-    // The API set the run waiting when the agent asked, so a stop after the question is a normal pause.
-    if (tools.asked()) return { outcome: "waiting", error: null, asked: true };
+    // A stop after the question is a normal pause: run() sets the run waiting.
+    if (tools.asked()) return { outcome: "waiting", error: null };
     // A hand back ends the run, also when the stop comes before the turn ends.
-    if (stopped && !tools.handedBack()) return { outcome: "interrupted", error, asked: false };
+    if (stopped && !tools.handedBack()) return { outcome: "interrupted", error };
     // A Claude usage limit stopped the turn. The run is interrupted, also in a chat turn on a waiting run, and
     // resumes after the reset. A query that goes on after a rejected event (for example on overage) and ends
     // with no error is a normal turn.
@@ -1364,7 +1363,7 @@ export function createRunner({
       const resumeAt = resumeTime(rejected?.resetsAt);
       const limit = rejected?.rateLimitType ?? null;
       const text = `The turn stopped at a Claude usage limit: ${error.replace(/\.+$/, "")}. The run resumes at ${new Date(resumeAt).toISOString()}.`;
-      return { outcome: "interrupted", error: text, asked: false, usageLimit: { resumeAt, limit } };
+      return { outcome: "interrupted", error: text, usageLimit: { resumeAt, limit } };
     }
     // The question of the agent is still open, so the run waits for its answer again, also after a
     // failed chat turn: the answer resumes it. The draft is not complete. A hand back ends the run.
@@ -1380,25 +1379,25 @@ export function createRunner({
         const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.${wait}`, env);
         await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
       }
-      return { outcome: "waiting", error: null, asked: false };
+      return { outcome: "waiting", error: null };
     }
     // A chat message to a done or failed handoff run whose PR merged or closed. The run keeps its status,
     // a failed run keeps its earlier error, and the chat tells the user that the agent did not reply.
     if (chat && notStarted && (r.status === "done" || failed) && error) {
       const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.`, env);
       await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
-      if (failed) return { outcome: "failed", error: failed.error, asked: false };
-      return { outcome: "done", error: null, asked: false };
+      if (failed) return { outcome: "failed", error: failed.error };
+      return { outcome: "done", error: null };
     }
     // The chat turn did not fix the failed run: it opened no PR and did not hand back. A failed open_pr
     // call gives its own error below. A chat turn does not fix a failed handoff or merge run.
     const fixed = r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null);
     if (failed && (r.kind === "implementation" || onPr) && !fixed) {
-      return { outcome: "failed", error: failed.error, asked: false };
+      return { outcome: "failed", error: failed.error };
     }
     // An implementation run ends with a PR or a hand back. An earlier turn can have opened the PR.
     if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, chat);
-    if (error && !tools.handedBack()) return { outcome: "failed", error, asked: false };
+    if (error && !tools.handedBack()) return { outcome: "failed", error };
     // The run that holds the draft waits for the publish, and the publish ends the run done. A clean draft
     // publishes with no click. A draft that the API refuses waits for the user. A turn after the publish
     // leaves the run done. A draft that is out of date cannot publish, so the run ends done, for example
@@ -1410,13 +1409,13 @@ export function createRunner({
       });
       if (!draft?.completedAt && !draft?.outdated) {
         if (draft && !draft.publishing) await autoPublish(r.issue, r.id);
-        return { outcome: "waiting", error: null, asked: false };
+        return { outcome: "waiting", error: null };
       }
     }
     // The PR that open_pr gave in the turn, and the hand back of the turn, for the handoff run after a dev run.
     const opened = tools.pr();
     const prUrl = opened && "url" in opened ? { prUrl: opened.url } : {};
-    return { outcome: "done", error: null, asked: false, handedBack: tools.handedBack(), ...prUrl };
+    return { outcome: "done", error: null, handedBack: tools.handedBack(), ...prUrl };
   }
 
   // Posts the note in the messages of the watch, once for each run: no message of the run is one of

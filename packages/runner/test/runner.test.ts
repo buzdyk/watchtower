@@ -506,7 +506,7 @@ describe("startRun", () => {
     });
   });
 
-  it("stops the turn after ask_question and leaves the run waiting, as the API set it", async () => {
+  it("stops the turn after ask_question and sets the run waiting after the turn", async () => {
     let hookOutput: unknown;
     const { fake, runner } = setup(async function* ({ options, call }) {
       yield init("sdk-1");
@@ -527,7 +527,30 @@ describe("startRun", () => {
     expect(await runner.startRun(claimed, start)).toBe("waiting");
     expect(hookOutput).toMatchObject({ continue: false });
     expect(fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1" }));
-    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.anything() }));
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+  });
+
+  // The run stays running with no beats, and the heartbeat check of a runner interrupts it.
+  it("logs a failed update to waiting after ask_question, as it logs a failed end of a run", async () => {
+    const { fake, runner, logs } = setup(async function* ({ call }) {
+      yield init("sdk-1");
+      await call("ask_question", {
+        question: "Q?",
+        options: [
+          { key: "a", label: "A" },
+          { key: "b", label: "B" },
+        ],
+        recommendation: "a",
+      });
+      yield result();
+    });
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as { status?: string }).status === "waiting") throw new Error("down");
+      return run({ id });
+    });
+    expect(await runner.startRun(claimed, start)).toBe("waiting");
+    expect(logs).toContain("end run run1: Error: down");
+    expect(fake.runs.interrupt).not.toHaveBeenCalled();
   });
 
   it("does not stop the turn when ask_question failed", async () => {
@@ -1956,7 +1979,7 @@ describe("restarts", () => {
     await runner.stop();
     expect(await run).toBe("waiting");
     expect(fake.runs.interrupt).not.toHaveBeenCalled();
-    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.anything() }));
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
   it("ends failed when the API fails the run at the interrupt limit", async () => {
@@ -2269,6 +2292,8 @@ describe("restarts", () => {
         pending.push(wakeup({ id: "wr", reason: "runner-restarted", refId: id }));
         return (current = { ...current, status: "interrupted", error: reason });
       });
+      // As in the API: a question leaves the run status as it is. The runner sets the run waiting after the turn.
+      fake.questions.create.mockImplementation(async () => question({ status: "open", answer: null }));
       fake.wakeups.pending.mockImplementation(async () => [...pending]);
       fake.wakeups.ack.mockImplementation(async (id: string) => {
         const i = pending.findIndex((w) => w.id === id);
@@ -2314,6 +2339,52 @@ describe("restarts", () => {
       await Promise.all([a.runner.idle(), b.runner.idle()]);
       expect(a.calls.length + b.calls.length).toBe(1);
       expect([...a.logs, ...b.logs].filter((l) => l.includes(RUN_IS_RUNNING))).toHaveLength(1);
+      expect(current().status).toBe("done");
+    });
+
+    // The run of a question stays running until its turn ends. An answer that comes while the turn of runner A
+    // is live must not give runner B a second turn on the session.
+    it("starts no turn for an answer while the turn of the question is live in another runner", async () => {
+      const { client, pending, run: current } = store(stored({ status: "waiting" }), [wakeup()]);
+      const gate = deferred();
+      let turns = 0;
+      const script: Script = async function* ({ call }) {
+        yield init("sdk-1");
+        if (turns++ === 0) {
+          await call("ask_question", {
+            question: "SQLite or Postgres?",
+            options: [
+              { key: "a", label: "SQLite" },
+              { key: "b", label: "Postgres" },
+            ],
+            recommendation: "a",
+          });
+          await gate.promise;
+        }
+        yield result();
+      };
+      const a = runner(client, script);
+      const b = runner(client, script);
+
+      await a.runner.poll();
+      await vi.waitFor(() => expect(a.calls).toHaveLength(1));
+      // The answer comes while the turn is live. The change to running of B gets 409, and the wakeup stays.
+      pending.push(wakeup({ id: "w2", refId: "q2" }));
+      await b.runner.poll();
+      await b.runner.idle();
+      expect(b.calls).toHaveLength(0);
+      expect(current().status).toBe("running");
+      expect(pending.map((w) => w.id)).toEqual(["w2"]);
+      expect(b.logs.filter((l) => l.includes(RUN_IS_RUNNING))).toHaveLength(1);
+
+      // The turn ends, and A sets the run waiting. The next polls start one answer turn.
+      gate.resolve();
+      await a.runner.idle();
+      expect(current().status).toBe("waiting");
+      await Promise.all([a.runner.poll(), b.runner.poll()]);
+      await Promise.all([a.runner.idle(), b.runner.idle()]);
+      expect(a.calls.length + b.calls.length).toBe(2);
+      expect(pending).toEqual([]);
       expect(current().status).toBe("done");
     });
 
