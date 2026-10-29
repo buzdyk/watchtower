@@ -13,6 +13,9 @@ const answered = (optionKey: string, runId = "ops1") =>
   question({ id: `q-${optionKey}`, runId, status: "answered", answer: { optionKey, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:00:00.000Z" } });
 // The command lines of an action, as the fake exec records them.
 const commandLines = (action: OpsAction) => OPS_COMMANDS[action].map((s) => s.join(" "));
+// The fetch that op_check and op_execute of a pull run before they read the checkout. runner and up fetch nothing.
+const FETCH = "git fetch origin main";
+const fetches = (action: OpsAction) => (action === "pull" ? [FETCH] : []);
 
 describe("the ops tools", () => {
   it("are only op_check, op_execute, op_health, ask_question and op_finish", async () => {
@@ -29,11 +32,11 @@ describe("the ops tools", () => {
       const { call, exec } = await opsSetup(action);
       await call(OP_CHECK);
       await call(OP_HEALTH);
-      expect(exec.lines().filter((l) => !isRead(l)), action).toEqual([]);
+      expect(exec.lines().filter((l) => !isRead(l)), action).toEqual(fetches(action));
       expect((await call(OP_EXECUTE)).error, action).toBe(false);
       await call(OP_HEALTH);
       await call(OP_FINISH, { status: "failed", summary: "Test." });
-      expect(exec.lines().filter((l) => !isRead(l)), action).toEqual(commandLines(action));
+      expect(exec.lines().filter((l) => !isRead(l)), action).toEqual([...fetches(action), ...fetches(action), ...commandLines(action)]);
     }
   });
 
@@ -157,7 +160,7 @@ describe("op_execute of pull", () => {
       const res = await call(OP_EXECUTE);
       expect(res).toMatchObject({ error: true });
       expect(res.text).toContain(reason);
-      expect(exec.lines().filter((l) => !isRead(l))).toEqual([]);
+      expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, FETCH]);
     }
   });
 
@@ -179,7 +182,7 @@ describe("op_execute of pull", () => {
     const res = await call(OP_EXECUTE);
     expect(res.json).toMatchObject({ exitCode: 128, failedStep: "git merge --ff-only origin/main" });
     expect(res.json.outputTail).toContain("fatal: Not possible to fast-forward, aborting.");
-    expect(exec.lines().filter((l) => !isRead(l))).toEqual(["git fetch origin main", "git merge --ff-only origin/main"]);
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, FETCH, "git merge --ff-only origin/main"]);
     expect(exec.lines().some((l) => /reset|stash|--force|checkout|rebase/.test(l))).toBe(false);
     const finish = await call(OP_FINISH, { status: "done", summary: "Pulled." });
     expect(finish.error).toBe(true);
@@ -214,6 +217,65 @@ describe("op_execute of pull", () => {
     const finished = tools.finished()!;
     expect(finished.followUp).toBe("up");
     expect(finished.summary).toContain("After the install succeeds, run up.");
+  });
+});
+
+describe("the fetch of a pull", () => {
+  const failedFetch = { [FETCH]: { exitCode: 128, output: "fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com\n" } };
+
+  it("op_check fetches origin main before it reads the checkout, and counts against the fetched origin/main", async () => {
+    const { call, exec } = await opsSetup("pull", { ahead: 0, behind: 0, fetched: { behind: 4 } });
+    const { json } = await call(OP_CHECK);
+    expect(json.checkout).toMatchObject({ ahead: 0, behind: 4 });
+    expect(json.pullBlockers).toEqual([]);
+    expect(exec.lines().indexOf(FETCH)).toBeLessThan(exec.lines().indexOf("git rev-list --left-right --count HEAD...origin/main"));
+  });
+
+  it("op_check gives a blocker with the git output when the fetch fails, and reads the other facts as before", async () => {
+    const { call } = await opsSetup("pull", { branch: "feature", fail: failedFetch });
+    const { json } = await call(OP_CHECK);
+    expect(json.pullBlockers).toEqual([
+      "git cannot fetch origin main: fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com",
+      "The checkout is on feature, not on main.",
+    ]);
+    expect(json.checkout).toEqual({ branch: "feature", changedFiles: [], ahead: 0, behind: 2 });
+    expect(json.services).toEqual(HEALTHY);
+  });
+
+  it("op_execute runs the command as before when the fetch exits 0 and nothing blocks", async () => {
+    const { call, exec } = await opsSetup("pull");
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, failedStep: null, fastForwarded: true });
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...commandLines("pull")]);
+  });
+
+  it("op_execute refuses when the fetch fails, and runs nothing", async () => {
+    const { call, exec, fake } = await opsSetup("pull", { fail: failedFetch });
+    const res = await call(OP_EXECUTE);
+    expect(res).toMatchObject({
+      error: true,
+      text: "The pull does not run: git cannot fetch origin main: fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com. Nothing ran.",
+    });
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH]);
+    expect(fake.runs.addMessage).not.toHaveBeenCalled();
+  });
+
+  // The pinning test: the local commit is on origin/main only after the fetch.
+  it("gives no ahead blocker and runs the pull when the local commit is on origin/main after the fetch", async () => {
+    const { call, exec } = await opsSetup("pull", { ahead: 1, behind: 0, fetched: { ahead: 0, behind: 3 } });
+    expect((await call(OP_CHECK)).json.pullBlockers).toEqual([]);
+    const res = await call(OP_EXECUTE);
+    expect(res.error).toBe(false);
+    expect(res.json).toMatchObject({ exitCode: 0, fastForwarded: true });
+    expect(exec.lines()).toContain("git merge --ff-only origin/main");
+  });
+
+  it("runner and up fetch nothing", async () => {
+    for (const action of ["runner", "up"] as const) {
+      const { call, exec } = await opsSetup(action);
+      await call(OP_CHECK);
+      await call(OP_EXECUTE);
+      expect(exec.lines(), action).not.toContain(FETCH);
+    }
   });
 });
 
@@ -302,7 +364,7 @@ describe("op_execute once", () => {
       expect((await call(OP_EXECUTE)).error).toBe(false);
       const second = await call(OP_EXECUTE);
       expect(second).toMatchObject({ error: true, text: "op_execute already ran in this run. It runs once. Nothing ran." });
-      expect(exec.lines().filter((l) => !isRead(l))).toEqual(commandLines(action));
+      expect(exec.lines().filter((l) => !isRead(l))).toEqual([...fetches(action), ...commandLines(action)]);
     }
   });
 
@@ -488,7 +550,7 @@ describe("op_finish", () => {
     await call(OP_CHECK);
     await call(OP_FINISH, { status: "failed", summary: "The checkout is not on main." });
     expect(tools.finished()!.summary).toBe("The checkout is not on main.\n\nThe pull did not run. The checkout is on feature, not on main.");
-    expect(exec.lines().filter((l) => !isRead(l))).toEqual([]);
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH]);
   });
 
   it("masks the secrets of the summary", async () => {

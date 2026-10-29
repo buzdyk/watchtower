@@ -150,13 +150,23 @@ export function createOpsTools({
 
   const check = tool(
     OP_CHECK,
-    `Read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes nothing.`,
+    action === "pull"
+      ? "Fetch origin main, then read the state for the pull action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes no file."
+      : `Read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes nothing.`,
     {},
     async () => {
       const running = await runningRuns();
+      // A pull counts the commits ahead against the origin/main of now, not of the last fetch.
+      const fetchError = action === "pull" ? await ops.fetch().then(() => null, (err: Error) => err.message) : null;
       const checkout = await ops.checkout().catch((err: Error) => ({ error: err.message }));
       const services = await ops.services().catch((err: Error) => ({ error: err.message }));
-      const blockers = action === "pull" ? ("error" in checkout ? [`git cannot read the checkout: ${checkout.error}`] : pullBlockers(checkout)) : [];
+      const blockers =
+        action === "pull"
+          ? [
+              ...(fetchError !== null ? [`git cannot fetch origin main: ${fetchError}`] : []),
+              ...("error" in checkout ? [`git cannot read the checkout: ${checkout.error}`] : pullBlockers(checkout)),
+            ]
+          : [];
       lastCheck = { blockers };
       return ok({
         action,
@@ -182,6 +192,8 @@ export function createOpsTools({
       try {
         if (await ranBefore()) return refuse(ONCE);
         if (action === "pull") {
+          const fetchError = await ops.fetch().then(() => null, (err: Error) => err.message);
+          if (fetchError !== null) return refuse(`The pull does not run: git cannot fetch origin main: ${fetchError}. Nothing ran.`);
           const checkout = await ops.checkout().catch((err: Error) => err);
           if (checkout instanceof Error) return refuse(`The pull does not run: git cannot read the checkout: ${checkout.message}. Nothing ran.`);
           const blockers = pullBlockers(checkout);

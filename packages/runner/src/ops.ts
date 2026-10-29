@@ -76,6 +76,13 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     return output;
   }
 
+  // Fetches origin main, so that the counts of checkout() are against the origin/main of now. Throws with the
+  // tail of the git output when git fails.
+  async function fetch(): Promise<void> {
+    const { exitCode, output } = await run("git", "fetch", "origin", "main");
+    if (exitCode !== 0) throw new Error(tail(output.trim(), 500) || `git exited with ${exitCode}`);
+  }
+
   async function checkout(): Promise<CheckoutFacts> {
     const branch = await git("rev-parse", "--abbrev-ref", "HEAD");
     const changedFiles = lines(await gitRaw("status", "--porcelain", "--untracked-files=no")).map((l) => l.slice(3));
@@ -146,7 +153,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     }
   }
 
-  return { checkout, services, runnerPid, runnerLogTail, execute };
+  return { fetch, checkout, services, runnerPid, runnerLogTail, execute };
 }
 
 // The follow-up of a pull from the files that it changed (ADR 0017). A change to the image or the
