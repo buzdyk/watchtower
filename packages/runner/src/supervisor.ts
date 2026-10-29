@@ -32,6 +32,8 @@ export const NO_FINISH = "The agent ended the turn without op_finish.";
 // Ops page does not restart the supervisor, so the supervisor claims the ops runs also with another contract.
 export const SUPERVISOR_CONTRACT =
   "supervisor: the contract of this supervisor is not the contract of the api. Restart the supervisor: make supervisor";
+// The log line when a SIGINT or SIGTERM comes again while the stop waits.
+export const SUPERVISOR_STOP_WAITS = "supervisor: the stop waits for the ops command in progress";
 // The missed heartbeats after which a running ops run that this supervisor does not run is interrupted, as in
 // the runner.
 const STALE_BEATS = 3;
@@ -468,6 +470,19 @@ export function createSupervisor({
   }
 
   return { tick, serve, idle, stop, interruptStale };
+}
+
+// The first SIGINT or SIGTERM calls stop. Each next signal only logs: with a listener, the signal does not get the
+// default action, which kills the supervisor and its ops command at once.
+export function stopOnSignals(signals: Pick<NodeJS.EventEmitter, "on">, stop: () => void, log: (line: string) => void = console.error): void {
+  let stopping = false;
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    signals.on(signal, () => {
+      if (stopping) return log(SUPERVISOR_STOP_WAITS);
+      stopping = true;
+      stop();
+    });
+  }
 }
 
 // The client with each call tried again, each retryMs, until the api answers. make up recreates the api, and

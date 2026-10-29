@@ -11,7 +11,7 @@ import { jevFromEnv } from "./jev.ts";
 import { createLinear } from "./linear.ts";
 import { createOps, spawnExec } from "./ops.ts";
 import { createRunner, serveUntilStop } from "./runner.ts";
-import { createSupervisor, patientClient } from "./supervisor.ts";
+import { createSupervisor, patientClient, stopOnSignals } from "./supervisor.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
@@ -129,11 +129,7 @@ async function supervise(): Promise<void> {
     ops: createOps({ exec: spawnExec, cwd: checkout }),
     cwd: checkout,
   });
-  for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.once(signal, () => {
-      void supervisor.stop().then(() => shutdown.abort());
-    });
-  }
+  stopOnSignals(process, () => void supervisor.stop().then(() => shutdown.abort()));
   console.error(`supervisor: pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
   await supervisor.serve(shutdown.signal);
 }

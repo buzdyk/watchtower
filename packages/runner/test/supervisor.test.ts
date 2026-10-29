@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import type { HookCallback, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   ApiRequestError,
@@ -25,7 +26,9 @@ import {
   patientClient,
   SUPERVISOR_CONTRACT,
   SUPERVISOR_NO_HEARTBEAT,
+  SUPERVISOR_STOP_WAITS,
   SUPERVISOR_STOPPED,
+  stopOnSignals,
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { assistant, fakeClient, init, question, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
@@ -1130,5 +1133,21 @@ describe("patientClient", () => {
     for (const status of [502, 503, 504]) expect(noAnswer(new ApiRequestError(status, null))).toBe(true);
     for (const status of [400, 404, 409, 500]) expect(noAnswer(new ApiRequestError(status, null))).toBe(false);
     expect(noAnswer(new Error("Invalid input"))).toBe(false);
+  });
+});
+
+describe("stopOnSignals", () => {
+  it("stops once on the first signal, and only logs on a signal again", () => {
+    const signals = new EventEmitter();
+    const stop = vi.fn();
+    const log = vi.fn();
+    stopOnSignals(signals, stop, log);
+    signals.emit("SIGTERM");
+    signals.emit("SIGINT");
+    signals.emit("SIGTERM");
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls).toEqual([[SUPERVISOR_STOP_WAITS], [SUPERVISOR_STOP_WAITS]]);
+    expect(signals.listenerCount("SIGTERM")).toBe(1);
+    expect(signals.listenerCount("SIGINT")).toBe(1);
   });
 });
