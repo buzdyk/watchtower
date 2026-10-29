@@ -50,7 +50,9 @@ A disk that the runner cannot read does not hold the runs. When the statfs of a 
 
 When `/var/lib/docker` is low, the runner runs `make prune` (see `docs/stack.md`) in the background. The prune runs in the checkout of the runner cli, with the default `PRUNE_AGE`. The poll does not wait for it. The prune touches no running container, named volume, image or bind mount. So it is safe while the agent stacks build and run. With `WATCHTOWER_DISK_MIN_FREE_GIB=0`, no prune runs.
 
-After the prune, `.data/runner.log` has its exit code and the end of its output. Then the runner checks the disks again, and the hold ends when the disk has space. While a prune runs, and for 1 hour after it ends, the runner starts no other prune. A low `/` starts no prune, because the prune frees only the docker disk. When the runner stops, it kills the prune and the docker command that the prune runs. A SIGKILL of the runner does not stop the prune, because the prune runs in a session of its own. The prune then runs to its end, as a prune of a person does. A person can still run `make prune`.
+After the prune, `.data/runner.log` has its exit code and the end of its output. Then the runner checks the disks again, and the hold ends when the disk has space. While a prune runs, and for 1 hour after it ends, the runner starts no other prune. A low `/` starts no prune, because the prune frees only the docker disk. A person can still run `make prune`.
+
+When the prune does not end in 30 minutes, the runner kills it. A full docker disk can make dockerd hang. The log then has exit code 124, and the runner checks the disks again. When the runner stops, it kills the prune and the docker command that the prune runs. A SIGKILL of the runner does not kill the prune at once. The prune stops at its next line of output, because no process reads its output.
 
 ## The claim backoff
 
