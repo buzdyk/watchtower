@@ -534,7 +534,9 @@ describe("runs", () => {
         const read = (await client.wakeups.pending()).find((w) => w.id === wakeupId)!;
         await client.runs.update(run.id, { status: "running", error: null, wakeupId });
         await client.wakeups.ack(wakeupId);
+        // The question leaves the run running: the end of the turn of A sets it waiting.
         await client.questions.create(questionInput(run.id));
+        await client.runs.update(run.id, { status: "waiting" });
 
         const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "running", error: null, wakeupId: read.id });
         expect(status).toBe(409);
