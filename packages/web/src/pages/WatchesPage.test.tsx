@@ -834,6 +834,28 @@ describe("watches in progress", () => {
     expect(waiting.querySelectorAll("p.card-meta .badge")).toHaveLength(3);
   });
 
+  it("shows PR merged after the PR link of a watch whose PR merged, also after a reopen, and not on an open PR", async () => {
+    const pr = "https://github.com/buzdyk/watchtower/pull/7";
+    const v = view(
+      fakeClient({
+        inProgress: async () => [
+          inProgressWatch({ id: "w1", prUrl: pr, prMergedAt: "2026-10-20T11:00:00.000Z" }),
+          inProgressWatch({ id: "w2", issue: "WT-2", prUrl: pr }),
+          // The merge closed the watch and the user reopened it.
+          inProgressWatch({ id: "w3", issue: "WT-3", prUrl: pr, prMergedAt: "2026-10-20T11:00:00.000Z", mergeDoneAt: "2026-10-20T11:00:00.000Z" }),
+        ],
+      }),
+      "/watches",
+    );
+    const [merged, open, reopened] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement, HTMLElement];
+    for (const card of [merged, reopened]) {
+      const header = card.querySelector("p.card-meta") as HTMLElement;
+      const badge = within(header).getByText("PR merged");
+      expect(within(header).getByRole("link", { name: "Pull request #7" }).nextElementSibling).toBe(badge);
+    }
+    expect(open).not.toHaveTextContent("PR merged");
+  });
+
   it("loads again on a change of a table it reads, and not on another one", async () => {
     const client = fakeClient({ inProgress: async () => [inProgressWatch()] });
     const v = view(client, "/watches");
@@ -943,6 +965,30 @@ describe("done list", () => {
     expect(within(withIssue).getByRole("link", { name: "WT-2: Store the runs" })).toHaveAttribute("href", "/watches/w2");
     expect(within(withIssue).getAllByText("Store the runs")).toHaveLength(1);
     expect(within(chat).getByRole("link", { name: "No issue: Look at the logs" })).toHaveAttribute("href", "/watches/w1");
+  });
+
+  it("shows Closed on merge after the done time only when the merge set doneAt", async () => {
+    const at = "2026-10-20T12:00:00.000Z";
+    const merged = "2026-10-20T11:00:00.000Z";
+    const v = view(
+      fakeClient({
+        done: async () => [
+          watchRow({ id: "w1", issue: "WT-1", doneAt: at, prMergedAt: at, mergeDoneAt: at }),
+          // The user reopened the watch after the merge closed it, and marked it done later.
+          watchRow({ id: "w2", issue: "WT-2", doneAt: at, prMergedAt: merged, mergeDoneAt: merged }),
+          // The user marked the watch done.
+          watchRow({ id: "w3", issue: "WT-3", doneAt: at, prMergedAt: merged }),
+          watchRow({ id: "w4", issue: "WT-4", doneAt: at }),
+        ],
+      }),
+      "/watches/done",
+    );
+    const [onMerge, reopened, marked, plain] = (await v.findAllByRole("article")) as HTMLElement[];
+    const header = onMerge!.querySelector("p.card-meta") as HTMLElement;
+    expect(header).toHaveTextContent(/^WT-1Done .+Closed on merge$/);
+    for (const card of [reopened, marked, plain]) expect(card).not.toHaveTextContent("Closed on merge");
+    // A done watch shows no PR merged badge.
+    for (const card of [onMerge, reopened, marked]) expect(card).not.toHaveTextContent("PR merged");
   });
 
   it("shows the PR of a done watch as its number", async () => {
@@ -1102,7 +1148,7 @@ describe("bulk actions", () => {
     const user = setupUser(signal);
     const client = fakeClient({ inProgress: async () => scoping() });
     client.watches.startRun.mockImplementation(async (id) => {
-      if (id === "w2") throw new ApiRequestError(409, { error: "issue WT-2 has not passed scoping: it is Scoping, not Todo or In Progress" });
+      if (id === "w2") throw new ApiRequestError(409, { error: "issue WT-2 is Scoping: a dev run needs Todo or In Progress" });
       return run({ id: `r-${id}`, watchId: id, kind: "implementation" });
     });
     const v = view(client, "/watches/scoping");
@@ -1115,7 +1161,7 @@ describe("bulk actions", () => {
     }
     const alert = await v.findByRole("alert");
     expect(alert).toHaveTextContent("Started dev on 2 watches.");
-    expect(alert).toHaveTextContent("Failed: WT-2: issue WT-2 has not passed scoping");
+    expect(alert).toHaveTextContent("Failed: WT-2: issue WT-2 is Scoping: a dev run needs Todo or In Progress");
     expect(cardLabels(v.getAllByRole("article"))).toEqual(["WT-2 watch"]);
     expect(v.getByRole("checkbox", { name: "Select WT-2" })).toBeChecked();
     expect(v.getByText("1 selected")).toBeInTheDocument();

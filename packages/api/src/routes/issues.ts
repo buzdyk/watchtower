@@ -5,7 +5,9 @@ import {
   type IssueBlocking,
   IssueCursor,
   IssueKey,
+  IssueListQuery,
   IssueSyncStatus,
+  type IssueTitle,
   SetIssueBlockers,
   UpsertIssues,
 } from "@watchtower/contract";
@@ -15,8 +17,6 @@ import { notFound, now, readBody, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
 import { active } from "./runs.ts";
 import { sight } from "./sightings.ts";
-
-const ListQuery = Issue.pick({ status: true }).partial();
 
 // The millisecond precision of toISOString(), so a time that a route reads back is equal to the stored time.
 const iso = (at: string) => new Date(at).toISOString();
@@ -37,6 +37,9 @@ const relation = (issue: string, blocker: string) => `${issue} ${blocker}`;
 // The columns of the contract Issue.
 const { sightable: _sightable, ...stored } = fields(issues);
 const issueColumns = { ...stored, blockers: blockersOf(issues.key) };
+
+// The order of GET /issues and GET /issues/titles: the newest update first, and the key breaks a tie.
+const listOrder = [desc(issues.updatedAt), desc(issues.key)] as const;
 
 // When the API stored the first issues. The first call sets it.
 async function firstSync(store: Store, at: string): Promise<string> {
@@ -225,6 +228,15 @@ export function issueRoutes(db: Api) {
       const lastSyncAt = (await first(db.select().from(issueSyncStatus).limit(1)))?.lastSyncAt ?? null;
       return c.json({ lastSyncAt } satisfies IssueSyncStatus);
     })
+    // Only the key and the title of each synced issue, in the order of GET /issues. Before "/:key", so that
+    // "titles" is not read as a key.
+    .get("/titles", async (c) => {
+      const rows = await db
+        .select({ key: issues.key, title: issues.title })
+        .from(issues)
+        .orderBy(...listOrder);
+      return c.json(rows satisfies IssueTitle[]);
+    })
     // One synced issue. 404 when the store has no row for the key.
     .get("/:key", async (c) => {
       const key = validate(IssueKey, c.req.param("key"));
@@ -233,12 +245,12 @@ export function issueRoutes(db: Api) {
       return c.json(row satisfies Issue);
     })
     .get("/", async (c) => {
-      const { status } = validate(ListQuery, c.req.query());
+      const { status, keys } = validate(IssueListQuery, c.req.query());
       const rows = await db
         .select(issueColumns)
         .from(issues)
-        .where(status ? eq(issues.status, status) : undefined)
-        .orderBy(desc(issues.updatedAt), desc(issues.key));
+        .where(and(status ? eq(issues.status, status) : undefined, keys ? inArray(issues.key, keys) : undefined))
+        .orderBy(...listOrder);
       return c.json(rows satisfies Issue[]);
     });
 }

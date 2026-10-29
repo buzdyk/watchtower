@@ -699,5 +699,46 @@ out=$(WORKTREE_RUNNER=1 w up 2>&1)
 check "make up with the env of a worktree supervisor keeps a runner alive" 'alive "$(cat "$tmp/runner.pid")" && [ "$(stubs)" -eq 1 ]'
 m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
 
+# Make exports each variable of its command line to its commands. The runner and the supervisor get none
+# of them, also not one that the Makefile does not read (FOO), and no MAKE_ name of the state of make.
+# The WATCHTOWER_ names stay (WT-187).
+: > "$tmp/runner.log"; : > "$tmp/supervisor.log"
+out=$(MAKE_TERMOUT=/dev/null MAKE_TERMERR=/dev/null m COMPOSE=true up STOP_TIMEOUT=5 FOO=1 2>&1)
+logged "^stub runner "
+for _ in $(seq 30); do grep -q "^stub supervisor " "$tmp/supervisor.log" && break; sleep 0.1; done
+check "up with command-line variables starts a runner and a supervisor" 'alive "$(cat "$tmp/runner.pid")" && [ "$(sups)" -eq 1 ]'
+check "the runner gets no command-line variable of make, and keeps WATCHTOWER_API_URL" '! grep "^stub env " "$tmp/runner.log" && grep -q "api http://localhost:$port$" "$tmp/runner.log"'
+check "the supervisor gets no command-line variable of make, and keeps WATCHTOWER_API_URL" '! grep "^stub env " "$tmp/supervisor.log" && grep -q "^stub supervisor .* api http://localhost:$port$" "$tmp/supervisor.log"'
+m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
+
+# Make exports only a command-line variable with a name of the shell. Another name does not go into
+# the env -u of the start: with X&true there, the shell starts env in the background, and env shows
+# the whole env, with the token, on the terminal (WT-187).
+: > "$tmp/runner.log"; : > "$tmp/supervisor.log"
+out=$(WATCHTOWER_TOKEN=t-187 m COMPOSE=true up 'X&true=1' FOO=1 2>&1)
+logged "^stub runner "
+for _ in $(seq 30); do grep -q "^stub supervisor " "$tmp/supervisor.log" && break; sleep 0.1; done
+check "up with a command-line variable that is not a name of the shell starts a runner and a supervisor" 'alive "$(cat "$tmp/runner.pid")" && [ "$(sups)" -eq 1 ] && grep -q "^stub runner " "$tmp/runner.log"'
+check "up with a command-line variable that is not a name of the shell shows no env" '! grep -q "^WATCHTOWER_TOKEN=" <<<"$out"'
+check "up with a command-line variable that is not a name of the shell removes FOO" '! grep "^stub env FOO" "$tmp/runner.log" "$tmp/supervisor.log"'
+m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
+
+# The state of make can also come from the shell env, not from the command line. The start removes it
+# then too. e runs as m, with the state of make in the shell env, in the temp repo: a primary checkout,
+# so the supervisor gets no WORKTREE_RUNNER=1. The Makefile sets WORKTREE, and make exports that value.
+e() {
+  WORKTREE=1 WORKTREE_RUNNER=1 DATA="$tmp" ENV_FILE="$tmp/env" PRIMARY_ENV_FILE="$tmp/primary-env" \
+    MAKE_TERMOUT=/dev/null MAKE_TERMERR=/dev/null make --no-print-directory -C "$tmp/repo" -f "$PWD/Makefile" \
+    RUNNER_CWD="$checkout/packages/runner" WATCHTOWER_API_URL="http://localhost:$port" STOP_TIMEOUT=1 \
+    RUNNER="sh $PWD/test/stub-runner.sh $tmp" SUPERVISOR="sh $PWD/test/stub-supervisor.sh $tmp" "$@"
+}
+: > "$tmp/runner.log"; : > "$tmp/supervisor.log"
+e runner >/dev/null
+logged "^stub runner "
+check "runner with the state of make in the shell env starts a runner without it" 'grep -q "^stub runner .* api http://localhost:$port$" "$tmp/runner.log" && ! grep "^stub env " "$tmp/runner.log"'
+e supervisor >/dev/null
+for _ in $(seq 30); do grep -q "^stub supervisor " "$tmp/supervisor.log" && break; sleep 0.1; done
+check "supervisor with the state of make in the shell env starts a supervisor without it" 'grep -q "^stub supervisor .* api http://localhost:$port$" "$tmp/supervisor.log" && ! grep "^stub env " "$tmp/supervisor.log"'
+pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

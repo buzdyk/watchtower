@@ -1,8 +1,8 @@
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createClient, CreateWatch } from "@watchtower/contract";
 import { createCheckout } from "./checkout.ts";
+import { cliCheckout } from "./cli-checkout.ts";
 import { CONFIG_PATH, type Config, configLog, loadConfig } from "./config.ts";
 import { createDisk, minFreeFromEnv } from "./disk.ts";
 import { sseChanges } from "./events.ts";
@@ -95,7 +95,8 @@ async function serve(): Promise<void> {
     worktrees,
     prBase,
     checkout: createCheckout({ repo, base: prBase }),
-    disk: createDisk({ minFree }),
+    // make prune runs in the checkout of this cli, as the ops commands of the supervisor do.
+    disk: createDisk({ minFree, pruneCwd: cliCheckout() }),
     maxRuns,
     mergeMain: config.mergeMain,
     handoffAfterDev: config.handoffAfterDev,
@@ -120,7 +121,7 @@ async function supervise(): Promise<void> {
   // The same guard as the Makefile: a run of the runner never starts a second supervisor. Its ops commands
   // drop WATCHTOWER_RUN (commandEnv), so they could start a runner.
   if (process.env.WATCHTOWER_RUN) fail("supervise: WATCHTOWER_RUN is set: a run of the runner never starts a supervisor.");
-  const checkout = fileURLToPath(new URL("../../../", import.meta.url)).replace(/\/$/, "");
+  const checkout = cliCheckout();
   const shutdown = new AbortController();
   const supervisor = createSupervisor({
     client: patientClient(client, { signal: shutdown.signal }),

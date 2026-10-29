@@ -13,6 +13,7 @@ import {
   SetWatchPr,
   StartWatchRun,
   Watch,
+  WatchListQuery,
   isClosed,
   samePr,
   unfiledBlock,
@@ -48,8 +49,6 @@ import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { active, insertRun, requireChatFits, selectRuns, toRun } from "./runs.ts";
 import { addSuggestion, listSuggestions } from "./suggestions.ts";
-
-const ListQuery = Watch.pick({ issue: true }).partial();
 
 export async function requireWatch(store: Reader, id: string): Promise<Watch> {
   const row = await first(store.select(fields(watches)).from(watches).where(eq(watches.id, id)).limit(1));
@@ -279,18 +278,24 @@ async function issueStatus(store: Reader, issue: string | null): Promise<string 
   return (await first(store.select({ status: issues.status }).from(issues).where(eq(issues.key, issue)).limit(1)))?.status ?? null;
 }
 
-// A run that the user starts in the watch. A dev run needs an issue in DEV_STATUSES: the issue has passed
-// scoping, or an earlier dev run moved it to In Progress. insertRun refuses a watch with an active run.
+// Throws 409 when the issue is not in DEV_STATUSES. insertRun and startWatch do not call it: the Dev link of an
+// extraction starts a dev run on an issue that is not synced yet.
+export async function requireDevStatus(store: Reader, issue: string): Promise<void> {
+  const status = await issueStatus(store, issue);
+  if (!status || !DEV_STATUSES.includes(status)) {
+    throw conflict(`issue ${issue} is ${status === null ? "not synced" : status || "unknown"}: a dev run needs ${DEV_STATUSES.join(" or ")}`);
+  }
+}
+
+// A run that the user starts in the watch. A dev run needs an issue in DEV_STATUSES (requireDevStatus).
+// insertRun refuses a watch with an active run.
 async function startRun(store: Store, id: string, input: { kind: StartKind; prompt: string }): Promise<Run> {
   const watch = await requireWatch(store, id);
   requireNotDone(watch);
   await requireChatFits(store, watch, input.kind);
   if (input.kind === "implementation") {
     if (!watch.issue) throw conflict("a dev run needs a watch with an issue");
-    const status = await issueStatus(store, watch.issue);
-    if (!status || !DEV_STATUSES.includes(status)) {
-      throw conflict(`issue ${watch.issue} has not passed scoping: it is ${status === null ? "not synced" : status || "unknown"}, not ${DEV_STATUSES.join(" or ")}`);
-    }
+    await requireDevStatus(store, watch.issue);
   }
   return insertRun(store, watch, input.kind, input.prompt);
 }
@@ -358,15 +363,18 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     // Starts the watch and its first run in one transaction.
     .post("/", async (c) => {
       const input = await readBody(c, CreateWatch);
-      const started = await db.write((tx) => startWatch(tx, input));
+      const started = await db.write(async (tx) => {
+        if (input.kind === "implementation" && input.issue) await requireDevStatus(tx, input.issue);
+        return startWatch(tx, input);
+      });
       return c.json(started satisfies StartedWatch, 201);
     })
     .get("/", async (c) => {
-      const { issue } = validate(ListQuery, c.req.query());
+      const { issue, issues } = validate(WatchListQuery, c.req.query());
       const rows = await db
         .select(fields(watches))
         .from(watches)
-        .where(issue ? eq(watches.issue, issue) : undefined)
+        .where(and(issue ? eq(watches.issue, issue) : undefined, issues ? inArray(watches.issue, issues) : undefined))
         .orderBy(desc(watches.createdAt), desc(watches.seq));
       return c.json(rows satisfies Watch[]);
     })

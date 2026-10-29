@@ -28,7 +28,7 @@ The command runs in the checkout of the supervisor. Its env has no `WATCHTOWER_R
 
 The supervisor claims the ops runs and their wakeups, one run at a time. For each run it starts an Agent SDK session with only these tools:
 
-- `op_check` reads the running runs, the branch, the changed tracked files, the commits ahead of and behind `origin/main`, the compose services and the runner pid. A running run that the contract cannot read is in the list with `unreadable: true`.
+- `op_check` reads the running runs, the branch, the changed tracked files, the commits ahead of and behind `origin/main`, the compose services and the runner pid. For a pull, it first runs `git fetch origin main`. A running run that the contract cannot read is in the list with `unreadable: true`. When the fetch fails, the commits ahead count against an old `origin/main`, so they give no blocker.
 - `op_execute` runs the command of the action once in a run. Before it runs, it posts "The supervisor runs `<command>`." in the chat of the watch. A later turn finds that message, so the command does not run again after a restart of the supervisor.
 - `op_health` reads the compose services, `GET /health` of the api and the runner lease. After `up` it waits up to 3 minutes for each service to be healthy. After `runner` it waits up to 1 minute for a new runner lease.
 - `ask_question` asks the user, as in the other runs.
@@ -39,7 +39,7 @@ The session has no built-in tools and no settings, and a hook denies each other 
 `op_execute` refuses:
 
 - `runner` and `up` while other runs are running, unless the user answered `go-on` to a question of this run.
-- `pull` when the checkout is on another branch, has changes to tracked files, or has commits that `origin/main` does not have.
+- `pull` when `git fetch origin main` fails, or when the checkout is on another branch, has changes to tracked files, or has commits that `origin/main` does not have.
 - a second call in a run.
 
 `op_finish` refuses `done` when the command did not exit 0, and for `runner` and `up` when the last `op_health` after `op_execute` did not give a healthy result. The supervisor adds the facts to the summary: the failed step, the end of the output, the end of `.data/runner.log`, and the follow-up. The run gets the summary in `summary`, the follow-up of a pull in `opsFollowUp`, and on a failure the summary in `error`. Only a pull names a follow-up: `runner` and `up` name none. The summary also goes in the chat of the watch.

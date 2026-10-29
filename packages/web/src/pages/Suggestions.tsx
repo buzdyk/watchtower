@@ -7,9 +7,10 @@ import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
 
 // What the cards need besides the list: the synced issues, the watch that is not done of each issue, and the issues
-// with a watch in any state. loadId: each load gives a new id. A copy of the facts, for example after a start on a
-// card, keeps the id.
+// with a watch in any state. keys: the keys of the load. loadId: each load gives a new id. A copy of the facts, for
+// example after a start on a card, keeps the keys and the id.
 export type PickFacts = {
+  keys: Set<string>;
   issues: Map<string, Issue>;
   openWatches: Map<string, Watch>;
   watchedIssues: Set<string>;
@@ -18,10 +19,11 @@ export type PickFacts = {
 
 let lastLoadId = 0;
 
-// Throws when the issues or the watches do not load.
-export async function loadPickFacts(client: WebClient): Promise<PickFacts> {
+// Reads only the issues and the watches of keys: the keys of the cards. Throws when the issues or the watches do
+// not load.
+export async function loadPickFacts(client: WebClient, keys: string[]): Promise<PickFacts> {
   const loadId = ++lastLoadId;
-  const [issues, watches] = await Promise.all([client.issues.list(), client.watches.list()]);
+  const [issues, watches] = await Promise.all([client.issues.list({ keys }), client.watches.list({ issues: keys })]);
   const openWatches = new Map<string, Watch>();
   const watchedIssues = new Set<string>();
   // Newest first, so the first watch of an issue is its newest.
@@ -30,7 +32,7 @@ export async function loadPickFacts(client: WebClient): Promise<PickFacts> {
     watchedIssues.add(w.issue);
     if (!w.doneAt && !openWatches.has(w.issue)) openWatches.set(w.issue, w);
   }
-  return { issues: new Map(issues.map((i) => [i.key, i])), openWatches, watchedIssues, loadId };
+  return { keys: new Set(keys), issues: new Map(issues.map((i) => [i.key, i])), openWatches, watchedIssues, loadId };
 }
 
 // The Linear status of an issue that waits for work, and the kind of the watch that starts it.
@@ -44,8 +46,8 @@ type ListProps = {
   suggestion: Suggestion;
   // The watch of the chat.
   watchId: string;
-  // Null when no load gave facts. The cards then show the key and the summary only. The chat shows the note of a
-  // failed load, one for all the lists.
+  // Null when no load gave facts for each key of the cards. The cards then show the key and the summary only. The
+  // chat shows the note of a failed load, one for all the lists.
   facts: PickFacts | null;
   // Gets the watch that a card started.
   onStarted: (watch: Watch) => void;
@@ -125,8 +127,9 @@ type CardProps = {
 // A watch of the issue that is not done gets a link or a line, not a button. onStarted shows a started watch on each
 // card of the issue at once, so a second click starts nothing. Link this watch links the issue to the watch of the
 // chat. A 409 on Start dev (or a start of scoping) or on Link this watch means that another watch of the issue is not
-// done. The next load that finds that watch gives its link the focus when no other element has the focus. A watch that
-// the card showed at the 409 starts no wait. The next start or link, or a load without a watch of the issue, ends it.
+// done. The next load that finds that watch gives its link the focus when no other element has the focus. A watch
+// that the card showed at the 409 starts no wait. The next start or link, or a load without a watch of the issue,
+// ends it. A 409 on Start dev can also mean that the issue is not in Todo or In Progress.
 function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onStarted, onLink, onFailed }: CardProps) {
   const client = useClient();
   const link = useRef<HTMLAnchorElement>(null);

@@ -24,6 +24,7 @@ import { BoxToggle, boxKey, useBoxOpen, useChatBoxes, type Box } from "../compon
 import { DiskHold } from "../components/DiskHold.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
+import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { PrIconLink } from "../components/IconLinks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
@@ -47,9 +48,9 @@ type Entry =
   | { kind: "question"; question: Question }
   | { kind: "suggestion"; suggestion: Suggestion };
 
-// facts: for the cards of the suggestions. Null when the watch has no suggestion, or no load gave facts.
-// A failed load keeps the last facts. factsFailed: the last load of the facts failed. Only a watch with a
-// suggestion loads them. watchLoad: the number of the load that gave the watch.
+// facts: for the cards of the suggestions. Null when the watch has no suggestion, or no load gave facts for each
+// key of the cards. A failed load keeps the last facts when they have each key. factsFailed: the last load of the
+// facts failed. Only a watch with a suggestion loads them. watchLoad: the number of the load that gave the watch.
 type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null; factsFailed: boolean; watchLoad: number };
 
 // The messages of one subagent, newest first.
@@ -106,14 +107,21 @@ function WatchChat({ watchId }: { watchId: string }) {
   // Each load of the watch gets a number when it starts: the loads of the page and the one-off loads after an action.
   // A one-off load that ends after a newer load is dropped, so it does not put an older watch on the page.
   const watchLoads = useRef(0);
+  // Each direct write of the watch on the page. A one-off load that started before a write is dropped, so it
+  // does not put the watch from before the write on the page.
+  const watchWrites = useRef(0);
   const state = useLive(() => {
     const load = ++watchLoads.current;
     return loadChat(client, watchId, () => facts.current).then((chat) => ({ ...chat, watchLoad: load }));
   }, topicsOf("watch", "messages", "questions"));
   const reloadWatch = () => {
     const load = ++watchLoads.current;
+    const writes = watchWrites.current;
     client.watches.get(watchId).then(
-      (watch) => state.update((chat) => (load < chat.watchLoad ? chat : { ...chat, watch, watchLoad: load })),
+      (watch) =>
+        state.update((chat) =>
+          load < chat.watchLoad || writes !== watchWrites.current ? chat : { ...chat, watch, watchLoad: load },
+        ),
       () => {},
     );
   };
@@ -145,12 +153,12 @@ function WatchChat({ watchId }: { watchId: string }) {
   const gone = (q: Question) => {
     client.questions.get(q.id).then(answered, () => {});
   };
-  // Fix here writes a user message, so Mark done can wait for the agent. The watch tells if it does, as
-  // after a sent message.
+  // Fix here writes a user message, so Mark done can wait for the agent. Back to unfiled can withdraw that
+  // message, so Mark done can stop waiting. The watch tells if it waits, as after a sent message.
   const changed = (extraction: Extraction) => {
     extractions.update((list) => list.map((e) => (e.id === extraction.id ? extraction : e)));
     unfiledExtractions.update((list) => withChange(list, extraction));
-    if (extraction.status !== "fixing") return;
+    if (extraction.status !== "fixing" && extraction.status !== "unfiled") return;
     reloadWatch();
   };
   const askChanged = (ask: Ask) => {
@@ -259,7 +267,10 @@ function WatchChat({ watchId }: { watchId: string }) {
         },
       };
     });
-  const changeWatch = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
+  const changeWatch = (watch: Watch) => {
+    watchWrites.current += 1;
+    state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
+  };
   // The linked issue shows at once: the header, the Draft tab and the cards of the issue. The watch then
   // gives its runs with the issue. The form or the button of the link goes from the page, so the heading of
   // the issue gets the focus. The header shows before the focus moves, because the heading is new.
@@ -277,12 +288,15 @@ function WatchChat({ watchId }: { watchId: string }) {
     state.data && !state.data.watch.issue && !state.data.watch.doneAt && !isOps(state.data.watch) ? linkIssue : null;
   // The new run shows at once. The watch then tells what waits, as after a sent message.
   const runStarted = (run: Run) => {
+    watchWrites.current += 1;
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, run], latestRunUnstarted: false } }));
     reloadWatch();
   };
   // The new run shows at once and hides Start dev run, and disables Hand off, Merge main and Mark done, so the page does not wait for the next load.
-  const handedOff = (r: Run) =>
+  const handedOff = (r: Run) => {
+    watchWrites.current += 1;
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, r] } }));
+  };
   // A sent message can make Mark done wait for the agent. The watch tells if it does, so the page
   // does not wait for the next load. A failed load keeps the last watch until that load.
   const sent = (message: Message) => {
@@ -291,6 +305,8 @@ function WatchChat({ watchId }: { watchId: string }) {
   };
   // The PR of the watch shows in the header as an icon link, not on its run cards.
   const prUrl = state.data?.watch.prUrl ?? null;
+  // A watch can stay open after the merge of its PR. A done watch shows the done line instead.
+  const prMerged = Boolean(state.data?.watch.prMergedAt && !state.data.watch.doneAt);
   // Mark done and Resume are in the Actions tab, so the header tells on each tab that the watch is done.
   // The line gets the focus after Mark done.
   const doneAt = state.data?.watch.doneAt ?? null;
@@ -310,7 +326,7 @@ function WatchChat({ watchId }: { watchId: string }) {
     <section className="page" aria-labelledby="page-title">
       {/* A new header for each key, so the data of an old key does not show. */}
       {issue ? (
-        <IssueHeader key={issue} issue={issue} titleLine prUrl={prUrl} underTitle={doneLine}>
+        <IssueHeader key={issue} issue={issue} titleLine prUrl={prUrl} prMerged={prMerged} underTitle={doneLine}>
           {chat && (
             <p className="card-meta">
               <span>Chat</span>
@@ -322,6 +338,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           <div className="title-line">
             <h1 id="page-title">{chat ? "Chat" : "Watch"}</h1>
             {prUrl && <PrIconLink url={prUrl} />}
+            {prUrl && prMerged && <PrMergedBadge />}
           </div>
           {doneLine}
           {state.data && (
@@ -1192,7 +1209,7 @@ function ChatLog({ idPrefix, watchId, entries, facts, focusId, box, onAnswered, 
                 />
               ) : e.kind === "message" ? (
                 e.message.author === "user" ? (
-                  <UserMessage text={e.message.text} createdAt={e.message.createdAt} />
+                  <UserMessage text={e.message.text} createdAt={e.message.createdAt} withdrawn={e.message.withdrawnAt !== null} />
                 ) : (
                   <AgentMessage message={e.message} />
                 )
@@ -1257,18 +1274,20 @@ function FactsNote({ chat }: { chat: Chat }) {
   );
 }
 
-// last: the facts of the page. A failed load of the facts keeps them.
+// last: the facts of the page. A failed load of the facts keeps them only when they have each key of the cards. The
+// facts of a load have only the issues of its keys, so they do not tell about a key of a new list.
 async function loadChat(
   client: WebClient,
   watchId: string,
   last: () => PickFacts | null,
 ): Promise<Omit<Chat, "watchLoad">> {
   const [watch, messages] = await Promise.all([client.watches.get(watchId), client.watches.messages(watchId)]);
+  const keys = suggestedKeys(watch.suggestions);
   const [perRun, loaded] = await Promise.all([
     Promise.all(watch.runs.map((run) => runEntries(client, run))),
-    watch.suggestions.length ? loadPickFacts(client).catch(() => undefined) : null,
+    watch.suggestions.length ? loadPickFacts(client, keys).catch(() => undefined) : null,
   ]);
-  const facts = loaded === undefined ? last() : loaded;
+  const facts = loaded === undefined ? kept(last(), keys) : loaded;
   const factsFailed = loaded === undefined;
   const entries: Entry[] = [
     ...perRun.flat(),
@@ -1277,6 +1296,15 @@ async function loadChat(
   ];
   // Newest first. The reverse of the oldest-first sort keeps entries with the same time in reverse order too.
   return { watch, entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))).reverse(), facts, factsFailed };
+}
+
+function kept(last: PickFacts | null, keys: string[]): PickFacts | null {
+  return last && keys.every((key) => last.keys.has(key)) ? last : null;
+}
+
+// The keys of the cards of all the lists, each key once.
+function suggestedKeys(suggestions: Suggestion[]): string[] {
+  return [...new Set(suggestions.flatMap((s) => s.items.map((item) => item.issue)))];
 }
 
 async function runEntries(client: WebClient, run: Run): Promise<Entry[]> {
@@ -1298,12 +1326,14 @@ function entryKey(e: Entry): string {
   return e.kind === "message" ? e.message.id : e.question.id;
 }
 
-function UserMessage({ text, createdAt }: { text: string; createdAt: string }) {
+// A withdrawn message went to no agent: Back to unfiled withdrew it.
+function UserMessage({ text, createdAt, withdrawn = false }: { text: string; createdAt: string; withdrawn?: boolean }) {
   return (
-    <article className="card message message-user" aria-label="Your message">
+    <article className={withdrawn ? "card message message-user message-withdrawn" : "card message message-user"} aria-label="Your message">
       <p className="card-meta">
         <span>You</span>
         <time dateTime={createdAt}>{formatDate(createdAt)}</time>
+        {withdrawn && <span className="badge">withdrawn</span>}
       </p>
       <p className="message-text">{text.trim()}</p>
     </article>

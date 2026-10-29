@@ -322,3 +322,35 @@ describe("extractions.list", () => {
     expect(url(c)).toBe("http://api/extractions");
   });
 });
+
+describe("issues.list", () => {
+  const url = (c: ReturnType<typeof client>) => c.fetch.mock.calls[0]![0];
+
+  it("sends the keys as a comma list", async () => {
+    const c = client(200, []);
+    await c.api.issues.list({ keys: ["WT-1", "WT-2"] });
+    expect(url(c)).toBe("http://api/issues?keys=WT-1%2CWT-2");
+  });
+
+  it("sends no keys for an empty keys, so the api gives all the rows and not 400", async () => {
+    const c = client(200, []);
+    expect(await c.api.issues.list({ keys: [] })).toEqual([]);
+    expect(url(c)).toBe("http://api/issues");
+  });
+});
+
+describe("watches.list", () => {
+  const url = (c: ReturnType<typeof client>) => c.fetch.mock.calls[0]![0];
+
+  it("sends the issues as a comma list", async () => {
+    const c = client(200, []);
+    await c.api.watches.list({ issues: ["WT-1", "WT-2"] });
+    expect(url(c)).toBe("http://api/watches?issues=WT-1%2CWT-2");
+  });
+
+  it("sends no issues for an empty issues, so the api gives all the watches and not 400", async () => {
+    const c = client(200, []);
+    expect(await c.api.watches.list({ issues: [] })).toEqual([]);
+    expect(url(c)).toBe("http://api/watches");
+  });
+});

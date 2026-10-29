@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { ExtractionAction, extractionHintAnswer, type Extraction, type RunKind } from "@watchtower/contract";
+import { ExtractionAction, extractionHintAnswer, PendingExtractionHint, type Extraction, type RunKind } from "@watchtower/contract";
 import { z } from "zod";
 import type { ExtractionInput } from "../../src/jev.ts";
 
@@ -11,7 +11,8 @@ export const Case = z.object({
   also: z.array(ExtractionAction).default([]),
   // stored: exported from the store. planted: written by hand.
   source: z.enum(["stored", "planted"]),
-  issue: z.object({ key: z.string(), title: z.string(), description: z.string() }).nullable(),
+  // The issue of the pending route: an issue with no row in the store has the key only.
+  issue: PendingExtractionHint.shape.issue,
   title: z.string(),
   body: z.string(),
   team: z.enum(["NS", "WT"]),

@@ -828,6 +828,11 @@ button.primary:disabled {
   margin-bottom: 0;
 }
 
+.title-line .badge {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .icon-link {
   display: inline-flex;
   flex-shrink: 0;
@@ -1030,6 +1035,12 @@ button.link-button:disabled {
 
 .message-user {
   border-color: var(--accent);
+}
+
+/* A withdrawn message: no agent gets it. */
+.message-withdrawn {
+  color: var(--muted);
+  border-color: var(--border);
 }
 
 /* An agent message is Markdown. Its blocks have a gap between them and none at the edges of the card. */
