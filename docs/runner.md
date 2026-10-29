@@ -50,7 +50,25 @@ A disk that the runner cannot read does not hold the runs. When the statfs of a 
 
 ## The claim backoff
 
-When a claimed run has no readable ID, the runner stops the claims and tries again after 1 minute. Each stop in a row doubles the wait, up to 1 hour. The Dashboard shows the stop, its cause and the next try.
+The runner stops the claims and tries again after 1 minute when:
+
+- a claimed run has no readable ID
+- the claim response body cannot be read as JSON
+- the api has another contract version.
+
+Each stop in a row doubles the wait, up to 1 hour. A version stop and a stop for an unreadable claim each have their own series. The Dashboard shows the stop, its cause and the next try.
+
+Before each claim, the runner reads `GET /health`. When its `contract` is not the `CONTRACT_VERSION` of the runner, the runner stops the claims, and the Dashboard says to restart the runner. The api reloads the contract after a checkout update, and the runner does not. An api that does not answer in 5 s, that answers with an error, or that sends no version, does not stop the claims. At the next try, when the two versions are the same, the stop clears and the runner claims. When the runner cannot read the version at the next try, it claims, and the stop stays until the claim gives a readable run or no run. `.data/runner.log` says once that the runner cannot read the version, and says it again only after a read that succeeds. The version is a hash of the JSON Schema of each contract schema. The function of a refine or of a transform is not in the JSON Schema, so a change to it does not change the version. The version covers only the schemas: a shared constant such as `LEASE_TTL_MS` is not in the version, so a change to it does not change the version.
+
+The supervisor reads the version before each claim of an ops run, and it does not stop the claims: see [supervisor.md](supervisor.md#the-contract-version).
+
+## A running run that the contract cannot read
+
+A run can have a kind or a field that is newer than the contract of the runner. A newer runner on the same api can read and run it. Thus the runner does not interrupt or fail a running run that it cannot read and did not claim. It does not resume such a run, and does not ack its wakeups, so the wakeups stay pending. `.data/runner.log` says once for each run that the runner skips it. The runner skips an ops run with no log: the supervisor checks the ops runs.
+
+The supervisor does the same for the ops runs. It skips the wakeups of an ops run that it cannot read, and goes on to the next wakeup or the claim. At each tick it reads again each skipped run that has a pending wakeup. When the run reads, its wakeups go on.
+
+The check of the queue skips a queued run that the runner cannot read: the runner cannot read its hold. The order of a dev run reads the other runs of the issue and of its blockers. An unreadable run counts there as a dev run when its raw kind is `implementation` or missing and its raw branch is a string. The order then uses its raw branch and base.
 
 ## The usage-limit pause
 
@@ -79,9 +97,15 @@ The runner records each tool call of a run, each end of a turn, and the start an
 
 When the push gate denies a tool call, the record keeps the call with the result Denied. A record also keeps a hash of the input and a hash of the output. It never keeps the contents of a file or the output of a tool. The API shows a record for 30 days, and deletes it when the next record comes in after that. To change the limit, set `WATCHTOWER_ACTIVITY_RETENTION_DAYS` in `.env`, to a number of days up to 36500.
 
+When the API does not answer the post of a record or of a chat message, the runner tries the post again after 1 s and after 2 s. Each try stops after 5 s. After the 3rd try, the runner logs the error and drops the post. An answer with an error drops the post at once. A post that the API wrote but did not answer can show twice.
+
 ## Questions
 
 Agents post questions through the `watchtower` tools, not the API ([ADR 0004](adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)). Each question belongs to a run. The user answers it in the inbox or on the page of its watch.
+
+The run stays running until the turn of the question ends. Then the runner sets the run waiting. An answer that comes before then gets 409 on its change to running. The API refuses with 409 a change to waiting of a run that is not running. Thus a late end of a turn does not make an ended or interrupted run active again. A waiting run stays waiting, and a retry of the change gets 200.
+
+When the change to waiting fails, the run stays running with no heartbeat, and the heartbeat check interrupts it. The restart turn then also gets the pending answers of the run, unless the run has another open question. When the supervisor resumes an interrupted ops run with an open question, it sets the run waiting with no turn, and the answer resumes it.
 
 ## The stream
 

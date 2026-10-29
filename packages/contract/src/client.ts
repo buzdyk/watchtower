@@ -37,17 +37,32 @@ export class UnreadableBodyError extends Error {
   }
 }
 
-// The claim set a run running, and the contract of the caller cannot read it: for example a run kind that
-// is newer than the caller. runId is the ID from the raw response, or null when it has no readable ID.
+// The API gave a run that the contract of the caller cannot read: for example a run kind that is newer than
+// the caller. runId is the ID from the raw run, or null when it has no readable ID.
 export class UnreadableRunError extends Error {
   constructor(
     readonly runId: string | null,
     readonly raw: unknown,
     readonly parseError: z.ZodError,
   ) {
-    super(`The claimed run ${runId ?? "without an ID"} does not parse: ${parseError.message}`);
+    super(`The run ${runId ?? "without an ID"} does not parse: ${parseError.message}`);
     this.name = "UnreadableRunError";
   }
+}
+
+// The run of the raw JSON, or UnreadableRunError when it does not parse.
+function readRun(json: unknown): s.Run | UnreadableRunError {
+  const parsed = s.Run.safeParse(json);
+  if (parsed.success) return parsed.data;
+  const rawId = json !== null && typeof json === "object" ? (json as { id?: unknown }).id : undefined;
+  const runId = s.Id.safeParse(rawId);
+  return new UnreadableRunError(runId.success ? runId.data : null, json, parsed.error);
+}
+
+function readRunOrThrow(json: unknown): s.Run {
+  const r = readRun(json);
+  if (r instanceof UnreadableRunError) throw r;
+  return r;
 }
 
 export type ClientOptions = {
@@ -127,8 +142,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
   const id = (value: string) => encodeURIComponent(value);
 
   return {
-    // GET /health answers when the api runs.
-    health: (options?: RequestOptions) => call("GET", "/health", z.object({ ok: z.literal(true) }), undefined, options),
+    // GET /health answers when the api runs. contract is the CONTRACT_VERSION of the api. It is optional, so
+    // that a client can read an api that does not send it.
+    health: (options?: RequestOptions) =>
+      call("GET", "/health", z.object({ ok: z.literal(true), contract: z.string().optional() }), undefined, options),
     questions: {
       create: (input: s.CreateQuestion) => call("POST", "/questions", s.Question, input),
       // A decision the agent took without asking: an answered question, with no wakeup.
@@ -163,8 +180,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       list: (params: { issue?: string } = {}) => call("GET", `/watches${query(params)}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
       // The user ends the watch. 409 while a run of the watch is queued, running, waiting or interrupted, a
-      // question of one of its runs is open, a message waits for the agent, an answer waits for its run, or an
-      // extraction is unfiled.
+      // question of one of its runs is open, a review of one of its runs has a finding with no answer, a message
+      // waits for the agent, an answer waits for its run, or an extraction is unfiled.
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
       // The user opens a done watch again. An open watch stays as it is. 409 when another watch on the issue
       // is not done.
@@ -182,7 +199,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       merged: (watchId: string, input: s.MergedWatch) =>
         call("POST", `/watches/${id(watchId)}/merged`, s.MergedWatchResult, input),
       // A new run in the watch. 409 when the watch is done or has an active run, and for an implementation
-      // run when the watch has no issue or its issue is not in Todo: it has not passed scoping. 400 when the
+      // run when the watch has no issue or its issue is not in Todo or In Progress. 400 when the
       // watch is an ops watch.
       startRun: (watchId: string, input: s.StartWatchRun) =>
         call("POST", `/watches/${id(watchId)}/runs`, s.Run, input),
@@ -252,18 +269,31 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),
       // Newest first.
       list: (params: { issue?: string; status?: s.RunStatus } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
-      get: (runId: string) => call("GET", `/runs/${id(runId)}`, s.Run),
+      // The same list, read one run at a time: a run that does not parse goes into unreadable, and the other
+      // runs stay in runs, in the order of the API. For a caller that must go on past a run that a newer
+      // contract wrote.
+      listReadable: async (
+        params: { issue?: string; status?: s.RunStatus } = {},
+      ): Promise<{ runs: s.Run[]; unreadable: UnreadableRunError[] }> => {
+        const rows = z.array(z.unknown()).parse(await request("GET", `/runs${query(params)}`));
+        const runs: s.Run[] = [];
+        const unreadable: UnreadableRunError[] = [];
+        for (const row of rows) {
+          const r = readRun(row);
+          if (r instanceof UnreadableRunError) unreadable.push(r);
+          else runs.push(r);
+        }
+        return { runs, unreadable };
+      },
+      // UnreadableRunError when the run does not parse.
+      get: async (runId: string): Promise<s.Run> => readRunOrThrow(await request("GET", `/runs/${id(runId)}`)),
       // The oldest queued run, now running. Null on a 204: no run is queued. UnreadableRunError when the run does
       // not parse. UnreadableBodyError when the body is not JSON. Without kind: never an ops run (the runner).
       // kind ops: only an ops run (the supervisor).
       claim: async (params: s.ClaimQuery = {}): Promise<s.Run | null> => {
         const json = await request("POST", `/runs/claim${query(params)}`);
         if (json === undefined) return null;
-        const parsed = s.Run.safeParse(json);
-        if (parsed.success) return parsed.data;
-        const rawId = json !== null && typeof json === "object" ? (json as { id?: unknown }).id : undefined;
-        const runId = s.Id.safeParse(rawId);
-        throw new UnreadableRunError(runId.success ? runId.data : null, json, parsed.error);
+        return readRunOrThrow(json);
       },
       // Fails a run that the caller cannot read, for example after an UnreadableRunError. The response
       // holds the same run, so the client does not read it.
@@ -272,7 +302,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       },
       // A change to running also sets the heartbeat. 409 when the input sets a running run running, or when
       // it sets the run active and the watch is done or another run of the watch or of its issue is active.
-      // For an ops run, also 409 when another ops run is active.
+      // For an ops run, also 409 when another ops run is active. A change to waiting gets 409 when the run is
+      // not running, for example interrupted or done. On a waiting run, it changes nothing: a retry gets 200.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
@@ -284,11 +315,11 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The runner starts the agent of the run, and then beats while the agent works.
       heartbeat: (runId: string) => call("POST", `/runs/${id(runId)}/heartbeat`, s.Run),
       // The text the agent writes in the run. It goes into the chat of the watch of the run.
-      addMessage: (runId: string, input: s.CreateAgentMessage) =>
-        call("POST", `/runs/${id(runId)}/messages`, s.Message, input),
+      addMessage: (runId: string, input: s.CreateAgentMessage, options?: RequestOptions) =>
+        call("POST", `/runs/${id(runId)}/messages`, s.Message, input, options),
       // A tool call, an end of a turn, or a start or end of a subagent in the run.
-      addActivity: (runId: string, input: s.CreateActivity) =>
-        call("POST", `/runs/${id(runId)}/activity`, s.Activity, input),
+      addActivity: (runId: string, input: s.CreateActivity, options?: RequestOptions) =>
+        call("POST", `/runs/${id(runId)}/activity`, s.Activity, input, options),
       // Newest first, at most limit rows.
       activity: (runId: string, params: { limit?: number } = {}) =>
         call("GET", `/runs/${id(runId)}/activity${query(params)}`, z.array(s.Activity)),

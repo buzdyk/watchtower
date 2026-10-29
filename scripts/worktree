@@ -10,6 +10,7 @@
 #   BRANCH  the branch. Default: $NAME.
 #   BASE    the start of a new branch. Default: origin/main. Any ref, e.g. refs/pr/<n>.
 #   WORKTREE_SKIP_INSTALL=1  no pnpm install (the tests use it).
+#   WORKTREE_SKIP_FETCH=1    no git fetch origin: the caller fetched.
 #   WORKTREE_FETCH_TIMEOUT   the seconds that git fetch can take. Default: 60.
 #
 # The install: scripts/install-deps, in the dir of this script. It holds the install lock of the
@@ -154,7 +155,7 @@ undo() {
 }
 trap undo EXIT
 
-if git remote get-url origin >/dev/null 2>&1; then
+if [[ "${WORKTREE_SKIP_FETCH:-}" != 1 ]] && git remote get-url origin >/dev/null 2>&1; then
   # No password prompt, and a time limit: a fetch that waits must not stop the runner.
   GIT_TERMINAL_PROMPT=0 timeout "${WORKTREE_FETCH_TIMEOUT:-60}" git fetch --quiet origin ||
     echo "WARN: git fetch origin failed or took too long; the script uses the refs that it has." >&2

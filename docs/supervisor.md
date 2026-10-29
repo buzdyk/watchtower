@@ -26,7 +26,7 @@ The command runs in the checkout of the supervisor. Its env has no `WATCHTOWER_R
 
 The supervisor claims the ops runs and their wakeups, one run at a time. For each run it starts an Agent SDK session with only these tools:
 
-- `op_check` reads the running runs, the branch, the changed tracked files, the commits ahead of and behind `origin/main`, the compose services and the runner pid.
+- `op_check` reads the running runs, the branch, the changed tracked files, the commits ahead of and behind `origin/main`, the compose services and the runner pid. A running run that the contract cannot read is in the list with `unreadable: true`.
 - `op_execute` runs the command of the action once in a run. Before it runs, it posts "The supervisor runs `<command>`." in the chat of the watch. A later turn finds that message, so the command does not run again after a restart of the supervisor.
 - `op_health` reads the compose services, `GET /health` of the api and the runner lease. After `up` it waits up to 3 minutes for each service to be healthy. After `runner` it waits up to 1 minute for a new runner lease.
 - `ask_question` asks the user, as in the other runs.
@@ -52,15 +52,23 @@ The session has no built-in tools and no settings, and a hook denies each other 
 
 The supervisor sets the follow-up of a pull from these rules, not from the agent. A pull that fails before the fast-forward names no follow-up.
 
-When the fast-forward changes `packages/runner/src/supervisor.ts`, `ops.ts`, `ops-tools.ts`, `prompts.ts` or a file in `packages/contract`, the summary says "The pull changed the supervisor. Run `make supervisor` to load the new supervisor." `make supervisor` is not an ops action, so it is not a follow-up.
+When the fast-forward changes a file in `packages/runner/src` or in `packages/contract`, the summary says "The pull changed the supervisor. Run `make supervisor` to load the new supervisor." `make supervisor` is not an ops action, so it is not a follow-up.
 
 The pull never resets, stashes or forces. When the fast-forward succeeds and `make install` fails, the run fails and says that the fast-forward happened. A new pull then runs the install again. The new pull changes no files and names no follow-up, so the failed run names it: in `opsFollowUp`, and in the summary as "After the install succeeds, run up."
 
+## The contract version
+
+Before each claim of an ops run, the supervisor reads `GET /health`, as the runner does: see [runner.md](runner.md#the-claim-backoff). The api reloads the contract after a checkout update, and the supervisor does not. When the `contract` of the api is not the `CONTRACT_VERSION` of the supervisor, `.data/supervisor.log` says "supervisor: the contract of this supervisor is not the contract of the api. Restart the supervisor: make supervisor". The supervisor claims also then: the ops runs restart the stack, and a stop of the claims would block the Ops page. The `runner` action does not restart the supervisor, so run `make supervisor` in a shell.
+
+The log says this line once. It says the line again only after a read of the same version and then a read of another version. The read has no retries, and it waits up to 5 s. When the api does not answer, answers with an error, or sends no version, the supervisor claims with no check. The log says once that the supervisor cannot read the version, and says it again only after a read that succeeds.
+
 ## Restarts and the api
 
-When the api does not answer, the supervisor tries each api call again every 2 seconds until the api answers. `make up` recreates the api, and `tsx watch` restarts it after a pull.
+When the api does not answer, the supervisor tries each api call again every 2 s until the api answers. The reads of `op_health` and of the contract version have no retries. `make up` recreates the api, and `tsx watch` restarts it after a pull. A post of a chat message or of an activity record that gets no answer in 5 s is the exception: it gets at most 3 tries, as in the runner (see the activity log in [runner.md](runner.md)).
 
-When the supervisor stops, it interrupts the run of its turn. When it crashes, its run stays running with no heartbeat. The next supervisor interrupts an ops run after 3 missed heartbeats (90 seconds). The `runner-restarted` wakeup of the interrupt resumes the run. A command that ran in the cut turn has no result in the new turn, so the run then fails with the state that `op_health` reads.
+When the supervisor stops, it interrupts the run of its turn. A turn that asked a question sets the run waiting instead.
+
+When the supervisor crashes, its run stays running with no heartbeat. The next supervisor interrupts an ops run after 3 missed heartbeats (90 seconds). The `runner-restarted` wakeup of the interrupt resumes the run, and the restart turn also gets the pending answers of the run. A run with an open question gets no restart turn: the supervisor sets it waiting, and the answer resumes it. The supervisor does not interrupt an ops run that its contract cannot read, and the wakeups of that run stay pending until the run reads: see [runner.md](runner.md#a-running-run-that-the-contract-cannot-read). A command that ran in the cut turn has no result in the new turn, so the run then fails with the state that `op_health` reads.
 
 A run with no Agent SDK session has no turn to resume. Example: the supervisor tried a claim again after the api claimed the run, and no turn started. Then the supervisor starts a new turn with the prompt of the action. The note of `op_execute` in the chat keeps the command to one run.
 

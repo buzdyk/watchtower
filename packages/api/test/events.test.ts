@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangeFeed, type Listen } from "../src/changes.ts";
 import type { Db } from "../src/db/index.ts";
-import { setup, TOKEN } from "./helpers.ts";
+import { agentRun, setup, TOKEN } from "./helpers.ts";
 
 type Frame = { event: string; data: string } | { comment: string };
 
@@ -126,6 +126,18 @@ describe("GET /events", () => {
     const stream = await connect(app);
     expect(await stream.next()).toEqual([ready]);
     expect(await client.runs.claim()).toBeNull();
+    await mark(db);
+    expect(await stream.next()).toEqual([change("issue_sync")]);
+  });
+
+  // The client sends a change to waiting again after a timeout. The api leaves the waiting run as it is.
+  it("sends no change of the runs for a change to waiting of a waiting run", async () => {
+    const { app, db, client } = await setup();
+    const run = await agentRun(client);
+    await client.runs.update(run.id, { status: "waiting" });
+    const stream = await connect(app);
+    expect(await stream.next()).toEqual([ready]);
+    expect((await client.runs.update(run.id, { status: "waiting" })).status).toBe("waiting");
     await mark(db);
     expect(await stream.next()).toEqual([change("issue_sync")]);
   });

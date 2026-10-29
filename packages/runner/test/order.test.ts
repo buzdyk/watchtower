@@ -14,6 +14,7 @@ import {
   issue,
   result,
   run,
+  serveRuns,
   wakeup,
   type Script,
 } from "./fakes.ts";
@@ -148,7 +149,7 @@ describe("the order of a dev run", () => {
   it("no open blocker: the worktree starts off origin/main", async () => {
     const { runner, worktrees, github } = setup();
     await claimOnce(runner);
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
     expect(github.remoteBranches).not.toHaveBeenCalled();
     expect(github.openDraftPr.mock.calls[0]![0].base).toBe("main");
   });
@@ -156,7 +157,7 @@ describe("the order of a dev run", () => {
   it("every blocker is Done or Canceled: the worktree starts off origin/main", async () => {
     const { runner, worktrees } = setup({ blockers: [blocker("WT-7", "Done"), blocker("WT-8", "Canceled")], branches: ["WT-7", "WT-8"] });
     await claimOnce(runner);
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
   });
 
   it.each([
@@ -173,6 +174,7 @@ describe("the order of a dev run", () => {
       key: "WT-12",
       branch: "greg/wt-12-store-the-runs",
       base: "origin/greg/wt-7-work",
+      fetched: true,
     });
     expect(github.ahead.mock.calls[0]![0].base).toBe("greg/wt-7-work");
     expect(github.openDraftPr.mock.calls[0]![0].base).toBe("greg/wt-7-work");
@@ -181,14 +183,14 @@ describe("the order of a dev run", () => {
   it("one open blocker with no branch: the worktree starts off origin/main, and the run is not held", async () => {
     const { fake, runner, worktrees } = setup({ blockers: [blocker("WT-7")] });
     await claimOnce(runner);
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
     expect(fake.runs.update.mock.calls.some(([, input]) => (input as { heldBy?: string[] }).heldBy)).toBe(false);
   });
 
   it("one open blocker whose branch origin does not have: the worktree starts off origin/main", async () => {
     const { runner, worktrees } = setup({ blockers: [blocker("WT-7")], branches: ["WT-7"], remote: ["main"] });
     await claimOnce(runner);
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
   });
 
   it("two open blockers with a branch: the check of the queue holds the run, and heldBy names them", async () => {
@@ -231,6 +233,7 @@ describe("the order of a dev run", () => {
       key: "WT-12",
       branch: "greg/wt-12-store-the-runs",
       base: "origin/greg/wt-8-work",
+      fetched: true,
     });
   });
 
@@ -244,7 +247,7 @@ describe("the order of a dev run", () => {
     state.queued = [held];
     await claimOnce(runner);
     expect(fake.runs.update.mock.calls[0]).toEqual(["run1", { heldBy: [] }]);
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
   });
 
   it("a blocker in the other team (NS) is no base and does not hold the run", async () => {
@@ -253,7 +256,7 @@ describe("the order of a dev run", () => {
     const mixed = setup({ blockers: [blocker("NS-7"), blocker("WT-8")], branches: ["NS-7", "WT-8"] });
     expect(await mixed.order.of(run({ kind: "implementation" }))).toEqual({ base: "greg/wt-8-work", heldBy: [] });
     await claimOnce(runner);
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
   });
 
   it.each(["scoping", "chat"] as const)("a %s run of a blocked issue is not held and runs in the primary checkout", async (kind) => {
@@ -276,7 +279,7 @@ describe("the order of a dev run", () => {
     // A new dev run of an issue whose earlier dev run made the branch: the worktree keeps the branch and its base.
     const again = setup({ ...blocked, earlier: [run({ id: "run0", kind: "implementation", status: "failed", branch: "greg/wt-12-store-the-runs" })] });
     await claimOnce(again.runner);
-    expect(again.worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
+    expect(again.worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
   });
 
   it("a stacked run keeps its base in the API: the claim sets it on the run", async () => {
@@ -319,6 +322,7 @@ describe("the order of a dev run", () => {
       key: "WT-12",
       branch: "greg/wt-12-store-the-runs",
       base: "origin/greg/wt-7-work",
+      fetched: true,
     });
     expect(again.fake.runs.update.mock.calls[0]![1]).toMatchObject({ base: "greg/wt-7-work" });
     expect(again.github.openDraftPr.mock.calls[0]![0].base).toBe("greg/wt-7-work");
@@ -341,6 +345,7 @@ describe("the order of a dev run", () => {
       key: "WT-12",
       branch: "greg/wt-12-store-the-runs",
       base: "origin/greg/wt-7-work",
+      fetched: true,
     });
     expect(github.openDraftPr.mock.calls[0]![0].base).toBe("greg/wt-7-work");
   });
@@ -403,7 +408,7 @@ describe("the order of a dev run", () => {
       earlier: [stackedRun({ id: "run0", status: "failed" })],
     });
     await claimOnce(runner);
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
     expect(fake.runs.update.mock.calls[0]).toEqual(["run1", { branch: "greg/wt-12-store-the-runs", base: null }]);
     expect(github.openDraftPr.mock.calls[0]![0].base).toBe("main");
   });
@@ -452,6 +457,7 @@ describe("the order of a dev run", () => {
       key: "WT-12",
       branch: "greg/wt-12-store-the-runs",
       base: "origin/greg/wt-7-work",
+      fetched: true,
     });
 
     // The checkout has the branch: the run takes the base of run0.
@@ -462,6 +468,7 @@ describe("the order of a dev run", () => {
       key: "WT-12",
       branch: "greg/wt-12-store-the-runs",
       base: "origin/greg/wt-7-work",
+      fetched: true,
     });
   });
 
@@ -606,5 +613,50 @@ describe("the order of a dev run", () => {
     remote.state.earlier = [stackedRun({ status: "done" })];
     remote.github.remoteBranches.mockRejectedValue(new Error("git ls-remote: timeout"));
     await hinted(remote);
+  });
+});
+
+// A run that the contract cannot read (WT-240): a newer runner made it, with a kind or a status that this
+// contract does not know. The order and the check of the queue read the other runs and go on.
+describe("a run that the contract cannot read", () => {
+  const unknownKind = (issue: string, over: Record<string, unknown> = {}) => ({
+    ...run({ id: `deploy-${issue}`, issue, status: "done" }),
+    kind: "deploy",
+    ...over,
+  });
+  // A dev run of the issue with a branch and a status that this contract does not know.
+  const newerDev = (issue: string) => ({
+    ...run({ id: `newer-${issue}`, issue, kind: "implementation", branch: branchOf(issue), base: "greg/wt-3-work" }),
+    status: "paused",
+  });
+  const devRun = (issue: string, over: Partial<Run> = {}) =>
+    run({ id: `dev-${issue}`, issue, kind: "implementation", status: "done", branch: branchOf(issue), ...over });
+
+  it("the base of the issue skips a run of an unknown kind and takes the base of the dev run", async () => {
+    const { fake, order } = setup({ remote: ["main", "greg/wt-7-work"] });
+    serveRuns(fake, [unknownKind("WT-12"), devRun("WT-12", { base: "greg/wt-7-work" })]);
+    expect(await order.issueBase("WT-12")).toBe("greg/wt-7-work");
+  });
+
+  it("an unreadable dev run with a branch counts with its raw branch and base", async () => {
+    const { fake, order } = setup({ remote: ["main", "greg/wt-3-work"] });
+    serveRuns(fake, [unknownKind("WT-12"), newerDev("WT-12")]);
+    expect(await order.issueBase("WT-12")).toBe("greg/wt-3-work");
+  });
+
+  it("the check of the queue holds a run on a blocker whose dev run it cannot read, next to a run of an unknown kind", async () => {
+    const queued = run({ kind: "implementation", status: "queued", claimedAt: null });
+    const { fake, runner } = setup({ queue: [], blockers: [blocker("WT-7"), blocker("WT-8")], branches: ["WT-7", "WT-8"] });
+    serveRuns(fake, [queued, unknownKind("WT-7"), devRun("WT-7"), newerDev("WT-8")]);
+    await claimOnce(runner);
+    expect(fake.runs.update.mock.calls).toEqual([["run1", { heldBy: ["WT-7", "WT-8"] }]]);
+  });
+
+  it("the check of the queue skips a queued run that it cannot read and holds the others", async () => {
+    const queued = run({ kind: "implementation", status: "queued", claimedAt: null });
+    const { fake, runner } = setup({ queue: [], blockers: [blocker("WT-7"), blocker("WT-8")], branches: ["WT-7", "WT-8"] });
+    serveRuns(fake, [unknownKind("WT-30", { status: "queued" }), queued, devRun("WT-7"), devRun("WT-8")]);
+    await claimOnce(runner);
+    expect(fake.runs.update.mock.calls).toEqual([["run1", { heldBy: ["WT-7", "WT-8"] }]]);
   });
 });

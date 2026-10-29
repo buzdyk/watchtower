@@ -550,8 +550,11 @@ export const StartWatchRun = z.object({
 });
 
 // The Linear status in which an issue has passed scoping: it has its spec. The publish of a draft moves the
-// issue to it, the runner starts a dev run on it, and POST /watches/:id/runs starts a dev run only then.
+// issue to it, and the runner starts a dev run on it. DEV_STATUSES holds it.
 export const SCOPED_STATUS = "Todo";
+
+// The Linear statuses in which a dev run can start: the issue has passed scoping, or an earlier dev run started on it.
+export const DEV_STATUSES: readonly string[] = [SCOPED_STATUS, "In Progress"];
 
 // The body of POST /watches/:id/issue: the Linear issue of a watch that started without one.
 export const LinkWatch = z.object({ issue: IssueKey });
@@ -629,8 +632,22 @@ export const UpdateRun = z
     // Only on an ops run. The API drops them on the other kinds.
     summary: z.string().min(1).nullable(),
     opsFollowUp: OpsAction.nullable(),
+    // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
+    // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
+    wakeupId: Id,
+    // The runner process that sends the change: the runner of its lease. Only with wakeupId. A second runner
+    // that read the same wakeup is not a retry: it gets 409 RUN_IS_RUNNING.
+    runner: z.uuid(),
   })
-  .partial();
+  .partial()
+  .refine((input) => input.wakeupId === undefined || input.status === "running", {
+    message: "wakeupId needs status running",
+    path: ["wakeupId"],
+  })
+  .refine((input) => input.runner === undefined || input.wakeupId !== undefined, {
+    message: "runner needs wakeupId",
+    path: ["runner"],
+  });
 
 // The runner stopped before the turn of a running run ended. reason: why, for the error of the run.
 // resumeAt: the turn ended at a Claude usage limit. The wakeup is usage-limit, due at resumeAt. It is not
@@ -643,6 +660,12 @@ export const INTERRUPT_LIMIT = 3;
 
 // The error of the 409 of a change to running on a run that is running.
 export const RUN_IS_RUNNING = "the run is running";
+
+// The error of the 409 of a change to waiting on a run that is not running. An ended or interrupted run does
+// not become waiting. A waiting run stays waiting, with no 409.
+export const RUN_IS_NOT_RUNNING = "the run is not running";
+// The error of the 409 of a change to running whose wakeupId is not a pending wakeup of the run.
+export const WAKEUP_NOT_PENDING = "the wakeup is not pending";
 
 // --- Issues ----------------------------------------------------------------
 
@@ -772,9 +795,10 @@ export const DiskState = z.object({ report: DiskReport.nullable() });
 
 // --- Runner ------------------------------------------------------------------
 
-// The claim of the runner stopped: a claimed run had no readable ID, so the runner could not fail it.
-// Each claim then sets one more run running for good, so the runner waits before it claims again.
-// Queued runs wait until then.
+// The claim of the runner stopped. The causes: a claimed run had no readable ID, so the runner could not
+// fail it, or the claim response body could not be read, or the contract of the runner is not the
+// contract of the api (GET /health). A claim of an unreadable run sets one more run running until the
+// stale check interrupts it (WT-217), so the runner waits before it claims again. Queued runs wait until then.
 export const ClaimStop = z.object({
   // The error of the claim that stopped it.
   reason: z.string().min(1),

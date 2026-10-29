@@ -7,9 +7,9 @@ import {
   CreateSuggestion,
   CreateWatch,
   LinkWatch,
+  DEV_STATUSES,
   DONE_WAITS,
   MergedWatch,
-  SCOPED_STATUS,
   SetWatchPr,
   StartWatchRun,
   Watch,
@@ -28,7 +28,19 @@ import {
   type WatchWithRuns,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { extractions, fields, issues, questions, runs, sightings, wakeups, watches } from "../db/schema.ts";
+import {
+  extractions,
+  fields,
+  findingAnswers,
+  findings,
+  issues,
+  questions,
+  reviews,
+  runs,
+  sightings,
+  wakeups,
+  watches,
+} from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
@@ -167,9 +179,10 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
 
 // The check of Mark done that keeps the watch open, with the text of its 409. Null when all the checks pass.
 // A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An
-// open question blocks, because its answer resumes the run. A message that waits for the agent blocks, because
-// it resumes the run. An answer that waits for its run blocks, because the resume of a done watch fails. An
-// extraction that the runner files is still unfiled. The unfiled check is last, and the merged-PR check of the
+// open question blocks, because its answer resumes the run. A finding with no answer in a review of a run of the
+// watch blocks in the same way. A message that waits for the agent blocks, because it resumes the run. An answer
+// that waits for its run blocks, because the resume of a done watch fails. An extraction that the runner files is
+// still unfiled. The unfiled check is last, and the merged-PR check of the
 // runner matches its text with isUnfiledBlock: when it is the block, the runner files the leftover extractions
 // (ADR 0016).
 export async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
@@ -190,6 +203,17 @@ export async function doneBlocker(store: Store, watch: Watch): Promise<string | 
       .limit(1),
   );
   if (question) return "a run of the watch has an open question";
+  const finding = await first(
+    store
+      .select({ id: findings.id })
+      .from(findings)
+      .innerJoin(reviews, eq(reviews.id, findings.reviewId))
+      .innerJoin(runs, eq(runs.id, reviews.reviewerRunId))
+      .leftJoin(findingAnswers, eq(findingAnswers.findingId, findings.id))
+      .where(and(eq(runs.watchId, watch.id), isNull(findingAnswers.id)))
+      .limit(1),
+  );
+  if (finding) return "a review of the watch has a finding with no answer";
   if (await messageWaits(store, watch.id)) return DONE_WAITS.messageWaits;
   if (await answerWaits(store, watch.id)) return DONE_WAITS.answerWaits;
   const unfiled = await first(
@@ -255,8 +279,8 @@ async function issueStatus(store: Reader, issue: string | null): Promise<string 
   return (await first(store.select({ status: issues.status }).from(issues).where(eq(issues.key, issue)).limit(1)))?.status ?? null;
 }
 
-// A run that the user starts in the watch. A dev run needs an issue that has passed scoping: the issue is
-// in Todo. insertRun refuses a watch with an active run.
+// A run that the user starts in the watch. A dev run needs an issue in DEV_STATUSES: the issue has passed
+// scoping, or an earlier dev run moved it to In Progress. insertRun refuses a watch with an active run.
 async function startRun(store: Store, id: string, input: { kind: StartKind; prompt: string }): Promise<Run> {
   const watch = await requireWatch(store, id);
   requireNotDone(watch);
@@ -264,8 +288,8 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
   if (input.kind === "implementation") {
     if (!watch.issue) throw conflict("a dev run needs a watch with an issue");
     const status = await issueStatus(store, watch.issue);
-    if (status !== SCOPED_STATUS) {
-      throw conflict(`issue ${watch.issue} has not passed scoping: it is ${status ?? "not synced"}, not ${SCOPED_STATUS}`);
+    if (!status || !DEV_STATUSES.includes(status)) {
+      throw conflict(`issue ${watch.issue} has not passed scoping: it is ${status === null ? "not synced" : status || "unknown"}, not ${DEV_STATUSES.join(" or ")}`);
     }
   }
   return insertRun(store, watch, input.kind, input.prompt);

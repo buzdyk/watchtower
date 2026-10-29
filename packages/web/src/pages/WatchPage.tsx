@@ -4,9 +4,9 @@ import { Link, Navigate, useParams } from "react-router";
 import {
   ApiRequestError,
   CreateMessage,
+  DEV_STATUSES,
   DONE_WAITS,
   LinkWatch,
-  SCOPED_STATUS,
   SetWatchPr,
   StartKind,
   type Ask,
@@ -721,7 +721,7 @@ function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run
 
   return (
     <>
-      {!running && watch.issueStatus === SCOPED_STATUS && (
+      {!running && DEV_STATUSES.includes(watch.issueStatus ?? "") && (
         <StartDevRun watchId={watch.id} sending={sending} onSending={setSending} onStarted={onStarted} />
       )}
       <div className="watch-end">
@@ -752,9 +752,10 @@ function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run
   );
 }
 
-// An implementation run on the issue, after the scoping run: the issue is in Todo and no run of the watch is
-// active. The message is optional: it is the first user message of the run. The new run hides the form.
-// IssueRuns keeps the sending state, so a start of any run disables the form and the run buttons.
+// An implementation run on the issue, after the scoping run or a failed dev run: the issue is in DEV_STATUSES
+// and no run of the watch is active. The message is optional: it is the first user message of the run. The
+// new run hides the form. IssueRuns keeps the sending state, so a start of any run disables the form and the
+// run buttons.
 function StartDevRun({
   watchId,
   sending,

@@ -1,7 +1,8 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import { type Client, OpsAction, type Run, type RunnerLease, type RunStackService } from "@watchtower/contract";
+import { type Client, OpsAction, type Run, type RunnerLease, type RunStackService, type UnreadableRunError } from "@watchtower/contract";
 import { z } from "zod";
 import { changesSupervisor, commandText, type CheckoutFacts, type ExecuteResult, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
+import { unreadableLine } from "./runner.ts";
 import { maskStrings } from "./run-env.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
 
@@ -55,6 +56,7 @@ export type OpsToolContext = {
   mask?: (text: string) => string;
   healthWaitMs?: Record<OpsAction, number>;
   healthPollMs?: number;
+  log?: (line: string) => void;
 };
 
 export type OpsToolset = {
@@ -63,6 +65,16 @@ export type OpsToolset = {
   // The input of op_finish, with the facts of the run in the summary. Null until the agent calls it.
   finished: () => OpsFinish | null;
 };
+
+// A running run as op_check shows it. unreadable: the contract cannot read the run, and the other fields are the
+// raw fields, or null when they are not strings.
+type RunningRun = { id: string | null; kind: string | null; issue: string | null; watchId: string | null; unreadable?: true };
+
+function rawRunning(err: UnreadableRunError): RunningRun {
+  const raw = (err.raw !== null && typeof err.raw === "object" ? err.raw : {}) as Record<string, unknown>;
+  const text = (v: unknown) => (typeof v === "string" ? v : null);
+  return { id: err.runId, kind: text(raw.kind), issue: text(raw.issue), watchId: text(raw.watchId), unreadable: true };
+}
 
 const ONCE = "op_execute already ran in this run. It runs once. Nothing ran.";
 // A call while another call runs: the first call can still refuse, so this call does not say that it ran.
@@ -85,6 +97,7 @@ export function createOpsTools({
   mask = (text) => text,
   healthWaitMs = HEALTH_WAIT_MS,
   healthPollMs = HEALTH_POLL_MS,
+  log = console.error,
 }: OpsToolContext): OpsToolset {
   const action = r.opsAction;
   let asked = false;
@@ -101,9 +114,24 @@ export function createOpsTools({
   const ok = (value: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(maskStrings(value, mask)) }] });
   const refuse = (text: string): CallToolResult => ({ content: [{ type: "text", text: mask(text) }], isError: true });
 
-  // The running runs other than this one.
-  const runningRuns = async () =>
-    (await client.runs.list({ status: "running" })).filter((x) => x.id !== r.id && x.status === "running");
+  // The IDs of the unreadable running runs that this toolset logged: each logs once. Null for a run without an ID.
+  const unreadableLogged = new Set<string | null>();
+
+  // The running runs other than this one. A run that the contract cannot read stays in the list with the raw
+  // fields that it has, so that op_execute still refuses while it runs: a newer runner can run it.
+  const runningRuns = async (): Promise<RunningRun[]> => {
+    const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
+    const readable = runs
+      .filter((x) => x.id !== r.id && x.status === "running")
+      .map((x) => ({ id: x.id, kind: x.kind, issue: x.issue, watchId: x.watchId }));
+    const others = unreadable.filter((err) => err.runId !== r.id);
+    for (const err of others) {
+      if (unreadableLogged.has(err.runId)) continue;
+      unreadableLogged.add(err.runId);
+      log(`ops run ${r.id}: ${unreadableLine(err)}. The check counts it as a running run.`);
+    }
+    return [...readable, ...others.map(rawRunning)];
+  };
 
   // Why the pull must not run: another branch, changed tracked files, or commits that origin/main does not have.
   const pullBlockers = (c: CheckoutFacts): string[] => [
@@ -125,7 +153,7 @@ export function createOpsTools({
     `Read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes nothing.`,
     {},
     async () => {
-      const running = (await runningRuns()).map((x) => ({ id: x.id, kind: x.kind, issue: x.issue, watchId: x.watchId }));
+      const running = await runningRuns();
       const checkout = await ops.checkout().catch((err: Error) => ({ error: err.message }));
       const services = await ops.services().catch((err: Error) => ({ error: err.message }));
       const blockers = action === "pull" ? ("error" in checkout ? [`git cannot read the checkout: ${checkout.error}`] : pullBlockers(checkout)) : [];
@@ -164,7 +192,7 @@ export function createOpsTools({
         } else {
           const running = await runningRuns();
           if (running.length && !(await approved())) {
-            const list = running.map((x) => `${x.id} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"})`).join(", ");
+            const list = running.map((x) => `${x.id ?? "a run without an ID"} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"}${x.unreadable ? ", unreadable" : ""})`).join(", ");
             return refuse(
               `${commandText(action)} does not run: these runs are running: ${list}. Ask the user with the options ${GO_ON} and ${STOP} first. Nothing ran.`,
             );

@@ -1,3 +1,4 @@
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   Ask,
@@ -18,6 +19,7 @@ import type {
   IssueSyncStatus,
   MarkDraftDoc,
   MergedWatchResult,
+  RequestOptions,
   ReportCheckout,
   ReportDisk,
   ReportRunner,
@@ -37,7 +39,7 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { CreateActivity, SetWatchPr, extractionHintAnswer, hintAnswer } from "@watchtower/contract";
+import { CreateActivity, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
@@ -266,15 +268,18 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
 export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
   return {
     root: "/repo",
-    ensureWorktree: vi.fn(async (_input: { key: string; branch: string; base?: string }) => path),
+    ensureWorktree: vi.fn(async (_input: { key: string; branch: string; base?: string; fetched?: boolean }) => path),
   };
 }
 
-// A primary checkout that is current. A check gives a skip with its reason, 2 commits behind origin.
+// A primary checkout that is current, with no local blocker. A check, and a skip after a local blocker, give
+// a skip with the reason, 2 commits behind origin.
 export function fakeCheckout(update?: CheckoutPort["update"]) {
   return {
     base: "main",
     update: vi.fn<CheckoutPort["update"]>(update ?? (async () => ({ status: "current", commit: "3333333cccc" }))),
+    blocked: vi.fn<CheckoutPort["blocked"]>(async () => null),
+    skip: vi.fn<CheckoutPort["skip"]>(async (reason) => ({ status: "skipped", reason, commit: "3333333cccc", behind: 2 })),
     check: vi.fn<CheckoutPort["check"]>(async (reason) => ({ status: "skipped", reason, commit: "3333333cccc", behind: 2 })),
   };
 }
@@ -368,7 +373,12 @@ export function fakeClient() {
     },
     runs: {
       list: vi.fn(async (_params?: { issue?: string; status?: string }): Promise<Run[]> => []),
-      get: vi.fn(async (id: string) => run({ id })),
+      // The same rows as list, all readable, unless a test serves raw rows with serveRuns.
+      listReadable: vi.fn(async (params?: { issue?: string; status?: RunStatus }) => ({
+        runs: await fake.runs.list(params),
+        unreadable: [] as UnreadableRunError[],
+      })),
+      get: vi.fn(async (id: string): Promise<Run> => run({ id })),
       claim: vi.fn(async (): Promise<Run | null> => null),
       create: vi.fn(async (input: { watchId: string; kind: string; baseSha?: string | null }) =>
         run({ id: "run9", watchId: input.watchId, kind: "merge", status: "queued", baseSha: input.baseSha ?? null }),
@@ -379,10 +389,10 @@ export function fakeClient() {
       interrupt: vi.fn(async (id: string, reason: string, _more?: { resumeAt?: string }) =>
         run({ id, status: "interrupted", error: reason }),
       ),
-      addMessage: vi.fn(async (runId: string, input: { text: string }) =>
+      addMessage: vi.fn(async (runId: string, input: { text: string }, _options?: RequestOptions) =>
         message({ author: "agent", runId, text: input.text }),
       ),
-      addActivity: vi.fn(async (runId: string, input: CreateActivity): Promise<Activity> => ({
+      addActivity: vi.fn(async (runId: string, input: CreateActivity, _options?: RequestOptions): Promise<Activity> => ({
         ...CreateActivity.parse(input),
         id: "a1",
         runId,
@@ -465,7 +475,7 @@ export function fakeClient() {
     disk: {
       report: vi.fn(async (input: ReportDisk) => ({ report: { ...input, reportedAt: now } })),
     },
-    health: vi.fn(async (_options?: unknown) => ({ ok: true as const })),
+    health: vi.fn(async (_options?: unknown): Promise<{ ok: true; contract?: string }> => ({ ok: true, contract: CONTRACT_VERSION })),
     supervisor: {
       report: vi.fn(async (input: { pid: number }) => ({ ...input, reportedAt: now })),
     },
@@ -562,6 +572,29 @@ export function fakeClient() {
     },
   };
   return { fake, client: fake as unknown as Client, lease };
+}
+
+// The runs of a fake api as raw JSON, read by the real client: list parses the whole list strictly, and
+// listReadable and get parse each row, as the contract does. Thus a row with an unknown kind is unreadable, and
+// list throws on it. The list filters by issue and by status. get answers 404 for a run that is not in rows.
+export function serveRuns(fake: ReturnType<typeof fakeClient>["fake"], rows: unknown[]): void {
+  const field = (x: unknown, key: string) => (x !== null && typeof x === "object" ? (x as Record<string, unknown>)[key] : undefined);
+  const api = createClient({
+    baseUrl: "http://api",
+    fetch: (async (url: string) => {
+      const { pathname: path, searchParams } = new URL(url);
+      if (path === "/runs") {
+        const match = (key: string) => (x: unknown) => searchParams.get(key) === null || field(x, key) === searchParams.get(key);
+        return Response.json(rows.filter(match("issue")).filter(match("status")));
+      }
+      const runId = decodeURIComponent(path.slice("/runs/".length));
+      const found = rows.find((x) => field(x, "id") === runId);
+      return found === undefined ? Response.json({ error: "run not found" }, { status: 404 }) : Response.json(found);
+    }) as unknown as typeof fetch,
+  });
+  fake.runs.list.mockImplementation((params) => api.runs.list(params as { issue?: string; status?: RunStatus }));
+  fake.runs.listReadable.mockImplementation((params) => api.runs.listReadable(params));
+  fake.runs.get.mockImplementation((id) => api.runs.get(id));
 }
 
 export type Script = (ctx: {

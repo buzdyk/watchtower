@@ -3,11 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { ApiRequestError, type InProgressWatch, Run, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
 import type { LinearIssue } from "../src/linear.ts";
 import { textHash } from "../src/publish.ts";
-import { createRunner, GH_LOGIN_NOTE, linearNote, type RunnerDeps } from "../src/runner.ts";
+import { CONTRACT_STOP, createRunner, GH_LOGIN_NOTE, linearNote, type RunnerDeps } from "../src/runner.ts";
+import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { chatReplyPrompt } from "../src/prompts.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import type { ExecFn } from "../src/worktree.ts";
@@ -59,6 +61,7 @@ function setup({
   now,
   heartbeatMs,
   log = () => {},
+  shared,
 }: {
   script?: Script;
   found?: LinearIssue;
@@ -76,8 +79,10 @@ function setup({
   now?: () => number;
   heartbeatMs?: number;
   log?: (message: string) => void;
+  // The fake api of another setup, for a second runner on the same api.
+  shared?: Pick<ReturnType<typeof fakeClient>, "fake" | "client">;
 } = {}) {
-  const { fake, client } = fakeClient();
+  const { fake, client } = shared ?? fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
   const q = fakeQuery(script);
   const linear = fakeLinear(found);
@@ -108,7 +113,7 @@ function setup({
   // A stored run that the runner resumes, as the API gives it back.
   const stored = (over: Partial<Run> = {}) => run({ status: "waiting", sdkSessionId: "sdk-1", lastHeartbeatAt: run().createdAt, ...over });
   return {
-    stored, fake, runner, calls: q.calls, linear, worktrees, github, runUpdates };
+    stored, fake, client, runner, calls: q.calls, linear, worktrees, github, runUpdates };
 }
 
 describe("claim", () => {
@@ -120,6 +125,7 @@ describe("claim", () => {
     expect(worktrees.ensureWorktree).toHaveBeenCalledWith({
       key: "WT-12",
       branch: "greg/wt-12-store-the-runs",
+      fetched: true,
     });
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "In Progress");
     expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
@@ -154,6 +160,38 @@ describe("claim", () => {
     await runner.idle();
     expect(calls[0]!.options.tools).toContain("Edit");
     expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Progress");
+  });
+
+  it.each(["Canceled", "Scoping", "Backlog", "Done", "In Review"])(
+    "fails an implementation run on an issue in %s, with no worktree and no status change",
+    async (status) => {
+      const { fake, runner, calls, linear, worktrees, runUpdates } = setup({
+        queue: [run({ kind: "implementation" })],
+        found: issue({ status }),
+      });
+      await runner.claim();
+      await runner.idle();
+      expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+      expect(linear.setStatus).not.toHaveBeenCalled();
+      expect(fake.runs.heartbeat).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+      expect(runUpdates()).toEqual([
+        ["run1", { status: "failed", error: `WT-12 has status ${status}. A dev run needs Todo or In Progress.` }],
+      ]);
+    },
+  );
+
+  it("fails an implementation run on an issue with no status, and names the status unknown", async () => {
+    const { runner, worktrees, runUpdates } = setup({
+      queue: [run({ kind: "implementation" })],
+      found: issue({ status: "" }),
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(runUpdates()).toEqual([
+      ["run1", { status: "failed", error: "WT-12 has status unknown. A dev run needs Todo or In Progress." }],
+    ]);
   });
 
   it.each(["In Progress", "In Review", "Done", "Backlog"])(
@@ -316,12 +354,13 @@ describe("claim", () => {
     const first = setup({ script: asks, queue: [run()] });
     await first.runner.claim();
     await first.runner.idle();
-    // The API set the run waiting when it stored the question.
+    // The runner sets the run waiting after the turn of the question.
     expect(first.fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1" }));
     expect(first.runUpdates().map(([, update]) => update)).toEqual([
       { branch: "greg/wt-12-store-the-runs", base: null },
       { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" },
       { sdkSessionId: "sdk-1" },
+      { status: "waiting" },
     ]);
 
     const second = setup({ queue: [], script: async function* () { yield result(); } });
@@ -332,7 +371,7 @@ describe("claim", () => {
     expect(second.calls[0]!.options.resume).toBe("sdk-1");
     // The answer is in. The run then waits for the publish of its draft.
     expect(second.runUpdates()).toEqual([
-      ["run1", { status: "running", error: null }],
+      ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
       ["run1", { status: "waiting" }],
     ]);
   });
@@ -431,7 +470,7 @@ describe("claim", () => {
     fake.runs.claim.mockRejectedValueOnce(err);
     await runner.claim();
     expect(fake.runs.failUnreadable).toHaveBeenCalledWith("run1", err.message);
-    expect(err.message).toContain("The claimed run run1 does not parse");
+    expect(err.message).toContain("The run run1 does not parse");
   });
 
   it("fails a run of a known kind that does not parse with the parse error", async () => {
@@ -621,6 +660,204 @@ describe("claim", () => {
       [{ claimStop: null, usageLimit: null }],
     ]);
     expect(fake.runs.claim).toHaveBeenCalledTimes(3);
+  });
+
+  describe("the contract version before a claim", () => {
+    it("claims when the api has the contract of this runner", async () => {
+      const { fake, runner } = setup();
+      await runner.claim();
+      await runner.idle();
+      expect(fake.health).toHaveBeenCalledTimes(1);
+      expect(fake.health).toHaveBeenCalledWith({ timeoutMs: 5_000 });
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done" });
+      expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }]]);
+    });
+
+    it("stops claiming with the restart reason when the api has another contract, and reports the stop", async () => {
+      const log = vi.fn();
+      let clock = Date.parse("2026-10-26T09:00:00.000Z");
+      const { fake, runner } = setup({ log, now: () => clock });
+      fake.health.mockResolvedValue({ ok: true, contract: "other" });
+      await runner.claim();
+      expect(fake.runs.claim).not.toHaveBeenCalled();
+      expect(CONTRACT_STOP).toBe(
+        "The contract of this runner is not the contract of the api. Restart the runner: make runner, or the runner action of the Ops page",
+      );
+      expect(fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: { reason: CONTRACT_STOP, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:01:00.000Z" },
+        usageLimit: null,
+      });
+      expect(log).toHaveBeenCalledWith(`claim: ${CONTRACT_STOP}. The runner stops claiming runs until 2026-10-26T09:01:00.000Z.`);
+
+      // Inside the wait the runner does not read the version again. After it, the check backs off as a stop does.
+      clock += 59_999;
+      await runner.claim();
+      expect(fake.health).toHaveBeenCalledTimes(1);
+      clock += 1;
+      await runner.claim();
+      expect(fake.health).toHaveBeenCalledTimes(2);
+      expect(fake.runs.claim).not.toHaveBeenCalled();
+      expect(fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: { reason: CONTRACT_STOP, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:03:00.000Z" },
+        usageLimit: null,
+      });
+    });
+
+    it("clears the version stop and claims when the api has the contract of this runner again", async () => {
+      const log = vi.fn();
+      let clock = 0;
+      const { fake, runner } = setup({ log, now: () => clock });
+      fake.health.mockResolvedValueOnce({ ok: true, contract: "other" });
+      await runner.claim();
+      expect(fake.runs.claim).not.toHaveBeenCalled();
+      clock = 60_000;
+      // The claim fails after the clear: the new stop starts a new series, not the series of the version stop.
+      fake.runs.claim.mockReset().mockRejectedValueOnce(unreadable({ id: 7 }));
+      await runner.claim();
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("The runner claims runs again."));
+      expect(fake.runner.report.mock.calls.map(([r]) => r.claimStop?.reason ?? null)).toEqual([
+        null,
+        CONTRACT_STOP,
+        null,
+        expect.stringMatching(/^The claimed run without an ID does not parse: /),
+      ]);
+      expect(fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: expect.objectContaining({ since: new Date(60_000).toISOString(), retryAt: new Date(120_000).toISOString() }),
+        usageLimit: null,
+      });
+    });
+
+    it("claims when GET /health fails", async () => {
+      const log = vi.fn();
+      const { fake, runner } = setup({ log });
+      fake.health.mockRejectedValueOnce(new Error("ECONNREFUSED"));
+      await runner.claim();
+      await runner.idle();
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done" });
+      expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }]]);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("the runner cannot read the contract version of the api"));
+    });
+
+    it("logs a failed read of the version once, and again after a read that succeeds", async () => {
+      const log = vi.fn();
+      const { fake, runner } = setup({ log, queue: [] });
+      const lines = () =>
+        log.mock.calls.map(([l]) => l as string).filter((l) => l.includes("cannot read the contract version of the api"));
+      fake.health.mockRejectedValueOnce(new Error("ECONNREFUSED")).mockRejectedValueOnce(new Error("ECONNREFUSED"));
+      await runner.claim();
+      await runner.claim();
+      expect(fake.runs.claim).toHaveBeenCalledTimes(2);
+      expect(lines()).toEqual([
+        "claim: the runner cannot read the contract version of the api, so it claims without the check: Error: ECONNREFUSED",
+      ]);
+      await runner.claim();
+      fake.health.mockRejectedValueOnce(new Error("ECONNRESET"));
+      await runner.claim();
+      expect(lines()).toHaveLength(2);
+      expect(lines()[1]).toContain("ECONNRESET");
+    });
+
+    it("claims when GET /health has no contract", async () => {
+      const { fake, runner } = setup();
+      fake.health.mockResolvedValueOnce({ ok: true });
+      await runner.claim();
+      await runner.idle();
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done" });
+      expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }]]);
+    });
+
+    it("lets the claim handle its error when GET /health fails", async () => {
+      const { fake, runner } = setup({ queue: [] });
+      fake.health.mockRejectedValueOnce(new Error("health: ECONNREFUSED"));
+      fake.runs.claim.mockRejectedValueOnce(new Error("claim: ECONNREFUSED"));
+      await expect(runner.claim()).rejects.toThrow("claim: ECONNREFUSED");
+      expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["fails", () => Promise.reject(new Error("health: ECONNREFUSED"))],
+      ["has no contract", () => Promise.resolve({ ok: true as const })],
+    ])("keeps the version stop and its series when GET /health %s after the wait", async (_, health) => {
+      const log = vi.fn();
+      let clock = 0;
+      const { fake, runner } = setup({ log, queue: [], now: () => clock });
+      fake.health.mockResolvedValueOnce({ ok: true, contract: "other" });
+      await runner.claim();
+      clock = 60_000;
+      fake.health.mockImplementationOnce(health);
+      fake.runs.claim.mockRejectedValueOnce(new Error("claim: ECONNREFUSED"));
+      await expect(runner.claim()).rejects.toThrow("claim: ECONNREFUSED");
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining("The runner claims runs again."));
+      expect(fake.runner.report.mock.calls.map(([r]) => r.claimStop?.reason ?? null)).toEqual([null, CONTRACT_STOP]);
+      fake.health.mockResolvedValueOnce({ ok: true, contract: "other" });
+      await runner.claim();
+      expect(fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: { reason: CONTRACT_STOP, since: new Date(0).toISOString(), retryAt: new Date(180_000).toISOString() },
+        usageLimit: null,
+      });
+    });
+
+    it("starts a new series for a stop for an unreadable claim after a version stop", async () => {
+      let clock = 0;
+      const { fake, runner } = setup({ queue: [], now: () => clock });
+      fake.health.mockResolvedValueOnce({ ok: true, contract: "other" });
+      await runner.claim();
+      clock = 60_000;
+      fake.health.mockResolvedValueOnce({ ok: true });
+      fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
+      await runner.claim();
+      expect(fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: {
+          reason: expect.stringMatching(/^The claimed run without an ID does not parse: /),
+          since: new Date(60_000).toISOString(),
+          retryAt: new Date(120_000).toISOString(),
+        },
+        usageLimit: null,
+      });
+    });
+
+    it("starts a new series for a version stop after a stop for an unreadable claim", async () => {
+      let clock = 0;
+      const { fake, runner } = setup({ queue: [], now: () => clock });
+      fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
+      await runner.claim();
+      expect(fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: expect.objectContaining({ since: new Date(0).toISOString(), retryAt: new Date(60_000).toISOString() }),
+        usageLimit: null,
+      });
+      clock = 60_000;
+      fake.health.mockResolvedValueOnce({ ok: true, contract: "other" });
+      await runner.claim();
+      expect(fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: { reason: CONTRACT_STOP, since: new Date(60_000).toISOString(), retryAt: new Date(120_000).toISOString() },
+        usageLimit: null,
+      });
+    });
+
+    it("a restarted runner has no stop, and compares again before its first claim", async () => {
+      const first = setup();
+      first.fake.health.mockResolvedValue({ ok: true, contract: "other" });
+      await first.runner.claim();
+      expect(first.fake.runs.claim).not.toHaveBeenCalled();
+
+      expect(first.fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: expect.objectContaining({ reason: CONTRACT_STOP }),
+        usageLimit: null,
+      });
+
+      // A new process: a new runner on the same api, which now has the contract of the runner. The api still
+      // has the stop of the first runner, and run1 is still in the queue.
+      const { fake } = first;
+      fake.health.mockClear().mockResolvedValue({ ok: true, contract: CONTRACT_VERSION });
+      fake.runner.report.mockClear();
+      const { runner } = setup({ queue: [], shared: first });
+      await runner.claim();
+      await runner.idle();
+      expect(fake.health).toHaveBeenCalledTimes(1);
+      expect(fake.runs.claim).toHaveBeenCalled();
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done" });
+      expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }]]);
+    });
   });
 
   it("serve claims runs until it stops", async () => {
@@ -1125,9 +1362,120 @@ describe("implementation runs", () => {
     await runner.idle();
     expect(runUpdates()[0]).toEqual([
       "run1",
-      { status: "running", error: null, chatBefore: { status: "failed", error: "The agent ended without a PR." } },
+      { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "failed", error: "The agent ended without a PR." } },
     ]);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
+  });
+
+  it("leave a failed run failed, with its earlier error, after a chat turn that fails, and tell the user in the chat and the log", async () => {
+    const logs: string[] = [];
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      env: { LINEAR_TOKEN: "lin_api_secret" },
+      log: (line) => logs.push(line),
+      script: async function* () {
+        yield init("sdk-1");
+        throw new Error("overloaded lin_api_secret.");
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
+    expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded [redacted]." }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(logs).toEqual(["turn of run run1: Error: overloaded [redacted]. The run stays failed with its earlier error."]);
+  });
+
+  it("leave a failed run failed, with its earlier error, after the restart turn of its chat turn fails, and tell the user", async () => {
+    const logs: string[] = [];
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      log: (line) => logs.push(line),
+      script: async function* () {
+        yield init("sdk-1");
+        throw new Error("overloaded");
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({
+        kind: "implementation",
+        status: "interrupted",
+        chatBefore: { status: "failed", error: "The agent ended without a PR." },
+        branch: "greg/wt-12",
+        worktree: "/wt",
+      }),
+    );
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded." }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(logs).toEqual(["turn of run run1: Error: overloaded. The run stays failed with its earlier error."]);
+  });
+
+  // The agent replied before the error, so the note does not say that it could not reply.
+  it("leave a failed run failed after a chat turn that replies and then fails, and say that the turn failed", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      env: { LINEAR_TOKEN: "lin_api_secret" },
+      script: async function* () {
+        yield init("sdk-1");
+        yield assistant([{ type: "text", text: "Because X." }]);
+        throw new Error("overloaded lin_api_secret.");
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
+    expect(fake.runs.addMessage.mock.calls).toEqual([
+      ["run1", { text: "Because X.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: "The turn of the agent failed: Error: overloaded [redacted]." }, { timeoutMs: POST_TIMEOUT_MS }],
+    ]);
+  });
+
+  it("leave a failed run waiting after a chat turn that asks", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("ask_question", {
+          question: "Push again?",
+          options: [
+            { key: "a", label: "Yes" },
+            { key: "b", label: "No" },
+          ],
+          recommendation: "a",
+        });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1" }));
+    // The runner sets the run waiting after the turn of the question.
+    expect(runUpdates()).toEqual([
+      [
+        "run1",
+        { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "failed", error: "The agent ended without a PR." } },
+      ],
+      ["run1", { status: "waiting" }],
+    ]);
+    expect(fake.runs.addMessage).not.toHaveBeenCalledWith("run1", expect.objectContaining({ text: expect.stringMatching(/could not reply/) }));
   });
 
   it("end a failed run done after a chat turn that opens the PR", async () => {
@@ -1536,7 +1884,7 @@ describe("handoff runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
     expect(calls[0]!.prompt).toBe("/handoff-pr 9");
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
@@ -1567,16 +1915,17 @@ describe("handoff runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12" });
-    expect(github.fetch.mock.invocationCallOrder[0]).toBeGreaterThan(github.findOpenPr.mock.invocationCallOrder[0]!);
-    expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
+    // The first fetch is the one in the root, before make worktree.
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.invocationCallOrder[1]).toBeGreaterThan(github.findOpenPr.mock.invocationCallOrder[0]!);
+    expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.prompt).toBe("/handoff-pr 9");
   });
 
   it("fail with the error of git when the fetch fails, and start no agent", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
     withPr(fake);
-    github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
+    github.fetch.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
@@ -1858,7 +2207,7 @@ describe("handoff runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).toHaveBeenCalled();
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
@@ -1873,7 +2222,7 @@ describe("handoff runs", () => {
     expect(calls).toHaveLength(0);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: greg/wt-12 has no open PR. It still waits for your answer.",
-    });
+    }, { timeoutMs: POST_TIMEOUT_MS });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
   });
 
@@ -1897,7 +2246,7 @@ describe("handoff runs", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
   });
 
@@ -1941,9 +2290,10 @@ describe("merge runs", () => {
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
     await runner.claim();
     await runner.idle();
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
-    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12" });
-    expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    // The first fetch is the one in the root, before make worktree.
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.prompt).toContain("Merge origin/main into the branch of PR #9.");
     expect(calls[0]!.prompt).toContain("call push_branch");
     expect(calls[0]!.prompt).toContain("Message from the user:\n\nKeep the new route of main.");
@@ -1954,7 +2304,7 @@ describe("merge runs", () => {
       { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", baseSha: MAIN_SHA },
     ]);
     expect(github.head).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", ref: "origin/main" });
-    expect(github.head.mock.invocationCallOrder[0]).toBeGreaterThan(github.fetch.mock.invocationCallOrder[0]!);
+    expect(github.head.mock.invocationCallOrder[0]).toBeGreaterThan(github.fetch.mock.invocationCallOrder[1]!);
     // The agent ends: the run is done, and the issue keeps its status.
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
     expect(linear.setStatus).not.toHaveBeenCalled();
@@ -1994,6 +2344,36 @@ describe("merge runs", () => {
     expect(github.pushHead).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
   });
 
+  it("push through push_branch only after an update of the checkout settles: the push writes the refs of origin", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout(async () => {
+      await pending.promise;
+      return { status: "current", commit: "3333333cccc" };
+    });
+    let pushedBeforeUpdate: boolean | undefined;
+    const { runner, github } = setup({
+      queue: [mergeRun()],
+      found: inReview,
+      checkout,
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        const update = runner.updateCheckout(true);
+        const push = call("push_branch", {});
+        await settled();
+        pushedBeforeUpdate = github.pushHead.mock.calls.length > 0;
+        pending.resolve();
+        await update;
+        await push;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(pushedBeforeUpdate).toBe(false);
+    expect(github.pushHead).toHaveBeenCalledTimes(1);
+    expect(checkout.update.mock.invocationCallOrder.at(-1)).toBeLessThan(github.pushHead.mock.invocationCallOrder[0]!);
+  });
+
   it("deny git push and gh pr edit, with reasons that name push_branch", async () => {
     let gate: Options["hooks"];
     const { runner } = setup({
@@ -2026,14 +2406,15 @@ describe("merge runs", () => {
     expect(calls[0]!.prompt).toContain("Merge origin/main into the branch of PR #9.");
   });
 
-  it("fail when the open PR of the branch is not the PR of the watch, and fetch nothing and start no agent", async () => {
+  it("fail when the open PR of the branch is not the PR of the watch, and fetch nothing in the worktree and start no agent", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
     github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main" });
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(github.fetch).not.toHaveBeenCalled();
+    // Only the fetch in the root before make worktree.
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
     expect(fake.watches.setPr).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
       [
@@ -2046,24 +2427,26 @@ describe("merge runs", () => {
     ]);
   });
 
-  it("fail when the branch has no open PR, and fetch nothing and start no agent", async () => {
+  it("fail when the branch has no open PR, and fetch nothing in the worktree and start no agent", async () => {
     const { runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
     github.findOpenPr.mockResolvedValueOnce(null);
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(github.fetch).not.toHaveBeenCalled();
+    // Only the fetch in the root before make worktree.
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
     expect(runUpdates()).toEqual([["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR." }]]);
   });
 
-  it("fail a merge run on a PR whose base is not main, before the fetch and the agent", async () => {
+  it("fail a merge run on a PR whose base is not main, before the fetch in the worktree and the agent", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
     github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11" });
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(github.fetch).not.toHaveBeenCalled();
+    // Only the fetch in the root before make worktree.
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
     expect(runUpdates()).toEqual([
       [
         "run1",
@@ -2096,7 +2479,9 @@ describe("merge runs", () => {
 
   it("fail with the error of git when the fetch fails, and start no agent", async () => {
     const { runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
-    github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
+    github.fetch.mockImplementation(async ({ cwd }) => {
+      if (cwd !== "/repo") throw new Error("git fetch failed: fatal: unable to access");
+    });
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
@@ -2532,20 +2917,21 @@ describe("merge runs that the runner queues", () => {
 
   it("start the fetch of a merge run only after the fetch of a check ends", async () => {
     const pending = deferred();
-    const { fake, runner, github, calls } = behind([watchRow()]);
+    const { fake, runner, github, calls, linear, worktrees } = behind([watchRow()]);
     fake.runs.claim.mockResolvedValueOnce(run({ kind: "merge" }));
     github.fetch.mockImplementationOnce(() => pending.promise);
     const check = runner.queueMerges();
     await runner.claim();
-    // The merge run asks for the open PR just before its fetch. The fetch waits for the end of the macrotask.
-    await vi.waitFor(() => expect(github.findOpenPr).toHaveBeenCalled());
-    await new Promise((r) => setImmediate(r));
+    // The merge run reads its issue just before the fetch in the root that comes before make worktree.
+    await vi.waitFor(() => expect(linear.getIssue).toHaveBeenCalled());
+    await settled();
     expect(github.fetch).toHaveBeenCalledTimes(1);
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
     expect(calls).toHaveLength(0);
     pending.resolve();
     await check;
     await runner.idle();
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
     expect(calls).toHaveLength(1);
   });
 
@@ -2562,6 +2948,41 @@ describe("merge runs that the runner queues", () => {
     await Promise.all([check, update]);
     expect(checkout.update).toHaveBeenCalledTimes(1);
     expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(checkout.update.mock.invocationCallOrder[0]!);
+  });
+
+  it("start the skip of a local blocker only after the fetch of a check ends", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout();
+    checkout.blocked.mockResolvedValue("the checkout has uncommitted changes");
+    const { runner, github } = behind([watchRow()], { checkout });
+    github.fetch.mockImplementationOnce(() => pending.promise);
+    const check = runner.queueMerges();
+    await runner.updateCheckout(true);
+    await settled();
+    expect(checkout.skip).not.toHaveBeenCalled();
+    pending.resolve();
+    await check;
+    await vi.waitFor(() => expect(checkout.skip).toHaveBeenCalledTimes(1));
+    expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(checkout.skip.mock.invocationCallOrder[0]!);
+  });
+
+  it("start the fetch of a check only after the skip of a local blocker ends", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout();
+    checkout.blocked.mockResolvedValue("the checkout has uncommitted changes");
+    checkout.skip.mockImplementation(async (reason) => {
+      await pending.promise;
+      return { status: "skipped", reason, commit: "3333333cccc", behind: 2 };
+    });
+    const { runner, github } = behind([watchRow()], { checkout });
+    await runner.updateCheckout(true);
+    const check = runner.queueMerges();
+    await settled();
+    expect(checkout.skip).toHaveBeenCalledTimes(1);
+    expect(github.fetch).not.toHaveBeenCalled();
+    pending.resolve();
+    await check;
+    expect(github.fetch).toHaveBeenCalled();
   });
 
   it("do not update the checkout after stop when the update waits for a fetch", async () => {
@@ -2843,6 +3264,7 @@ describe("watches that the merge of their PR ends", () => {
     for (const blocked of [
       "the watch has a queued, running, waiting or interrupted run",
       "a run of the watch has an open question",
+      "a review of the watch has a finding with no answer",
       "a message waits for the agent",
       "an answer waits for its run",
     ]) {
@@ -3355,6 +3777,89 @@ describe("the primary checkout", () => {
     expect(checkout.update).toHaveBeenCalledTimes(1);
   });
 
+  // make worktree skips its own fetch: the runner fetches in the root in the queue of the fetches, so that two
+  // fetches do not lock the same ref.
+  it("makes the worktree of a dev run only after an update of the checkout settles, and with fetched", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout(async () => {
+      await pending.promise;
+      return { status: "current", commit: "3333333cccc" };
+    });
+    const { runner, linear, worktrees, github, calls } = setup({ checkout });
+    const update = runner.updateCheckout(true);
+    await runner.claim();
+    await vi.waitFor(() => expect(linear.getIssue).toHaveBeenCalledWith("WT-12"));
+    await settled();
+    expect(github.fetch).not.toHaveBeenCalled();
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    pending.resolve();
+    await update;
+    await runner.idle();
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
+    expect(checkout.update.mock.invocationCallOrder[0]).toBeLessThan(github.fetch.mock.invocationCallOrder[0]!);
+    expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(worktrees.ensureWorktree.mock.invocationCallOrder[0]!);
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("logs a failed fetch before make worktree as a WARN line, and makes the worktree on the refs that it has", async () => {
+    const log = vi.fn();
+    const { runner, worktrees, github, calls, runUpdates } = setup({ log, env: { GH_TOKEN: "ghp_secret" } });
+    github.fetch.mockRejectedValueOnce(new Error("git fetch failed: cannot lock ref ghp_secret"));
+    await runner.claim();
+    await runner.idle();
+    expect(log).toHaveBeenCalledWith("make worktree NAME=wt-12: WARN: git fetch origin failed: git fetch failed: cannot lock ref [redacted]");
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    expect(calls).toHaveLength(1);
+    expect(runUpdates().filter(([, u]) => (u as { status?: string }).status === "failed")).toEqual([]);
+  });
+
+  it("pushes for open_pr only after an update of the checkout settles: the push writes the refs of origin", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout(async () => {
+      await pending.promise;
+      return { status: "current", commit: "3333333cccc" };
+    });
+    let pushedBeforeUpdate: boolean | undefined;
+    const { runner, github } = setup({
+      checkout,
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        const update = runner.updateCheckout(true);
+        const open = call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        await settled();
+        pushedBeforeUpdate = github.push.mock.calls.length > 0;
+        pending.resolve();
+        await update;
+        await open;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(pushedBeforeUpdate).toBe(false);
+    expect(github.push).toHaveBeenCalledTimes(1);
+    expect(checkout.update.mock.invocationCallOrder.at(-1)).toBeLessThan(github.push.mock.invocationCallOrder[0]!);
+  });
+
+  it("gives the masked error of a failed fetch in the error of the run when make worktree then fails", async () => {
+    const { runner, worktrees, github, calls, runUpdates } = setup({ env: { GH_TOKEN: "ghp_secret" } });
+    github.fetch.mockRejectedValueOnce(new Error("git fetch failed: cannot lock ref ghp_secret"));
+    worktrees.ensureWorktree.mockRejectedValueOnce(new Error("BASE 'origin/x' is not a commit."));
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates().filter(([, u]) => (u as { status?: string }).status === "failed")).toEqual([
+      [
+        "run1",
+        {
+          status: "failed",
+          error: "BASE 'origin/x' is not a commit. (before make worktree, git fetch origin failed: git fetch failed: cannot lock ref [redacted])",
+        },
+      ],
+    ]);
+  });
+
   it("does not update for a run in a worktree", async () => {
     const checkout = fakeCheckout();
     const { runner } = setup({ checkout });
@@ -3418,6 +3923,7 @@ describe("the primary checkout", () => {
     );
     expect(checkout.check).toHaveBeenCalledWith("a turn runs in the checkout");
     expect(checkout.update).not.toHaveBeenCalled();
+    expect(checkout.blocked).toHaveBeenCalledTimes(1);
     gate.resolve();
     await runner.stop();
   });
@@ -3577,7 +4083,7 @@ describe("the primary checkout", () => {
     const update = runner.updateCheckout(true);
     await runner.poll();
     // The turn starts after the change to running. Its agent waits for the update.
-    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null }));
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }));
     await settled();
     expect(order).toEqual([]);
     pending.resolve();
@@ -3612,12 +4118,14 @@ describe("the primary checkout", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     const update = runner.updateCheckout(true);
     await runner.poll();
-    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null }));
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }));
     await settled();
     expect(order).toEqual([]);
     hung.resolve();
     await update;
     await runner.idle();
+    // blocked() throws at the timeout. The error is a blocker, so docker runs one time and the agent
+    // does not wait for the fetch.
     expect(order).toEqual(["docker killed", "agent"]);
     await runner.stop();
     expect(fake.checkout.report).toHaveBeenCalledWith({
@@ -3627,6 +4135,153 @@ describe("the primary checkout", () => {
       behind: 3,
       reason: "docker compose ls timed out after 15s",
     });
+    const steps = exec.mock.calls.map(([file, args]) => (file === "docker" ? "docker" : args[0]));
+    expect(steps.filter((step) => step === "docker")).toHaveLength(1);
+    expect(steps.indexOf("fetch")).toBeLessThan(steps.indexOf("rev-list"));
+    expect(steps).not.toContain("merge");
+  });
+
+  it("skips a checkout at origin/main when the read of the stacks times out, and starts the agent before the fetch settles", async () => {
+    const fetched = deferred();
+    // A docker that execFile kills at the timeout. HEAD is at origin/main, and the fetch waits for fetched.
+    const exec = vi.fn<ExecFn>(async (file, args) => {
+      if (file === "docker") {
+        throw Object.assign(new Error("Command failed: docker compose ls --format json"), { killed: true, signal: null, code: 255 });
+      }
+      if (args[0] === "fetch") await fetched.promise;
+      if (args[0] === "rev-parse") return { stdout: args[1] === "--abbrev-ref" ? "main\n" : "1111111aaaa\n", stderr: "" };
+      if (args[0] === "rev-list") return { stdout: "0\n", stderr: "" };
+      return { stdout: "", stderr: "" };
+    });
+    const checkout = createCheckout({ repo: "/repo", base: "main", env: { PATH: "/bin" }, exec });
+    const { fake, runner, calls } = setup({ found: scoping, checkout });
+    await runner.claim();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(fake.checkout.report).not.toHaveBeenCalled();
+    fetched.resolve();
+    await runner.idle();
+    await runner.stop();
+    expect(fake.checkout.report).toHaveBeenCalledTimes(1);
+    expect(fake.checkout.report).toHaveBeenCalledWith({
+      status: "skipped",
+      base: "main",
+      commit: "1111111aaaa",
+      behind: 0,
+      reason: "docker compose ls timed out after 15s",
+    });
+  });
+
+  // A git that answers at once, except a fetch that waits for fetched. Docker lists a stack of the checkout that is up.
+  function stackUpExec(fetched: Promise<void>, fetchError?: Error) {
+    return vi.fn<ExecFn>(async (file, args) => {
+      if (file === "docker") return { stdout: JSON.stringify([{ Name: "watchtower", Status: "running(3)", ConfigFiles: "/repo/compose.yaml" }]), stderr: "" };
+      if (args[0] === "fetch") {
+        await fetched;
+        if (fetchError) throw fetchError;
+      }
+      if (args[0] === "rev-parse") return { stdout: args[1] === "--abbrev-ref" ? "main\n" : `${args[1] === "HEAD" ? "1111111aaaa" : "2222222bbbb"}\n`, stderr: "" };
+      if (args[0] === "rev-list") return { stdout: "3\n", stderr: "" };
+      return { stdout: "", stderr: "" };
+    });
+  }
+
+  it("starts a scoping run before the fetch settles when a compose stack of the checkout is up, and reports the count after the fetch", async () => {
+    const fetched = deferred();
+    const exec = stackUpExec(fetched.promise);
+    const checkout = createCheckout({ repo: "/repo", base: "main", env: { PATH: "/bin" }, exec });
+    const { fake, runner, calls } = setup({ found: scoping, checkout });
+    await runner.claim();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]!.options.cwd).toBe("/repo");
+    expect(fake.checkout.report).not.toHaveBeenCalled();
+    fetched.resolve();
+    await runner.idle();
+    await runner.stop();
+    expect(fake.checkout.report).toHaveBeenCalledWith({
+      status: "skipped",
+      base: "main",
+      commit: "1111111aaaa",
+      behind: 3,
+      reason: "a compose stack of the checkout is up, and new files would restart it",
+    });
+    expect(exec.mock.calls.map(([, args]) => args[0])).not.toContain("merge");
+  });
+
+  it("returns at once on a local blocker when the fetch fails, and reports a skip with no count and the error of the fetch", async () => {
+    const fetched = deferred();
+    const exec = stackUpExec(fetched.promise, Object.assign(new Error("exit 128"), { stderr: "fatal: unable to access" }));
+    const checkout = createCheckout({ repo: "/repo", base: "main", env: { PATH: "/bin" }, exec });
+    const { fake, runner } = setup({ checkout });
+    await runner.updateCheckout(true);
+    expect(fake.checkout.report).not.toHaveBeenCalled();
+    fetched.resolve();
+    await runner.stop();
+    expect(fake.checkout.report).toHaveBeenCalledWith({
+      status: "skipped",
+      base: "main",
+      commit: "1111111aaaa",
+      behind: null,
+      reason: "a compose stack of the checkout is up, and new files would restart it; git fetch failed: fatal: unable to access",
+    });
+  });
+
+  it("runs the skip of a local blocker in the queue of the fetches, and starts no second update while it runs", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout();
+    checkout.blocked.mockResolvedValue("the checkout has uncommitted changes");
+    checkout.skip.mockImplementation(async (reason) => {
+      await pending.promise;
+      return { status: "skipped", reason, commit: "3333333cccc", behind: 2 };
+    });
+    const { fake, runner } = setup({ checkout });
+    await runner.updateCheckout(true);
+    await runner.updateCheckout(true);
+    expect(checkout.blocked).toHaveBeenCalledTimes(1);
+    expect(checkout.skip).toHaveBeenCalledTimes(1);
+    expect(checkout.update).not.toHaveBeenCalled();
+    let stopped = false;
+    const stop = runner.stop().then(() => (stopped = true));
+    await settled();
+    expect(stopped).toBe(false);
+    pending.resolve();
+    await stop;
+    expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "the checkout has uncommitted changes", behind: 2 }));
+  });
+
+  it("waits for the fetch and the update when no local blocker stops the fast-forward", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout(async () => {
+      await pending.promise;
+      return { status: "updated", from: "1111111aaaa", to: "2222222bbbb" };
+    });
+    const { runner } = setup({ checkout });
+    let done = false;
+    const update = runner.updateCheckout(true).then(() => (done = true));
+    await settled();
+    expect(checkout.blocked).toHaveBeenCalledTimes(1);
+    expect(done).toBe(false);
+    pending.resolve();
+    await update;
+    expect(checkout.skip).not.toHaveBeenCalled();
+    expect(checkout.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns at once when the read of the local blockers fails, and skips with the error in the queue of the fetches", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout();
+    checkout.blocked.mockRejectedValue(new Error("docker compose ls timed out after 15s"));
+    checkout.skip.mockImplementation(async (reason) => {
+      await pending.promise;
+      return { status: "skipped", reason, commit: "1111111aaaa", behind: 3 };
+    });
+    const { fake, runner } = setup({ checkout });
+    await runner.updateCheckout(true);
+    expect(checkout.update).not.toHaveBeenCalled();
+    expect(checkout.skip).toHaveBeenCalledWith("docker compose ls timed out after 15s", true);
+    expect(fake.checkout.report).not.toHaveBeenCalled();
+    pending.resolve();
+    await runner.stop();
+    expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "docker compose ls timed out after 15s", behind: 3 }));
   });
 
   it("updates at most once in checkoutMs on the serve tick, and logs a skip with the same reason once", async () => {
@@ -3781,12 +4436,13 @@ describe("the primary checkout", () => {
       return endedAtFetch;
     }
 
-    // The merge run asks for the open PR just before its fetch. After settled(), a fetch that does not wait in the
-    // queue has started.
+    // The merge run reads its issue just before the fetch in the root that comes before make worktree. After
+    // settled(), a fetch that does not wait in the queue has started.
     async function expectNoFetch(s: ReturnType<typeof setup>, agents: number) {
-      await vi.waitFor(() => expect(s.github.findOpenPr).toHaveBeenCalled());
+      await vi.waitFor(() => expect(s.linear.getIssue).toHaveBeenCalledWith("WT-12"));
       await settled();
       expect(s.github.fetch).not.toHaveBeenCalled();
+      expect(s.worktrees.ensureWorktree).not.toHaveBeenCalled();
       expect(s.calls).toHaveLength(agents);
     }
 
@@ -3807,8 +4463,8 @@ describe("the primary checkout", () => {
       await update;
       await s.runner.idle();
       expect(checkout.update).toHaveBeenCalledTimes(1);
-      expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo/.worktrees/wt-12" }]]);
-      expect(endedAtFetch).toEqual([true]);
+      expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+      expect(endedAtFetch).toEqual([true, true]);
       expect(log.mock.calls.filter(([m]) => m === failure)).toHaveLength(fail ? 1 : 0);
       expect(s.calls).toHaveLength(1);
       expect(s.calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
@@ -3854,8 +4510,8 @@ describe("the primary checkout", () => {
         await expectNoFetch(s, 1);
         checkoutFetch.release();
         await vi.waitFor(() => expect(s.calls).toHaveLength(2));
-        expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo/.worktrees/wt-12" }]]);
-        expect(endedAtFetch).toEqual([true]);
+        expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+        expect(endedAtFetch).toEqual([true, true]);
         expect(log.mock.calls.filter(([m]) => m === failure)).toHaveLength(fail ? 1 : 0);
         expect(s.calls[1]!.options.cwd).toBe("/repo/.worktrees/wt-12");
       } finally {
@@ -4391,7 +5047,8 @@ describe("chats", () => {
   const linkNotes = (fake: ReturnType<typeof setup>["fake"]) =>
     fake.runs.addMessage.mock.calls.filter(([, m]) => m.text.startsWith("This watch is now on"));
   const notes = (fake: ReturnType<typeof setup>["fake"]) =>
-    fake.runs.addMessage.mock.calls.filter(([, m]) => m.text === GH_LOGIN_NOTE || m.text.startsWith("The linear MCP server"));
+    fake.runs.addMessage.mock.calls
+      .filter(([, m]) => m.text === GH_LOGIN_NOTE || m.text.startsWith("The linear MCP server"));
 
   it("updates the checkout first, then works in the repo root on the message as it is, with no branch and no worktree", async () => {
     const checkout = fakeCheckout();
@@ -4480,7 +5137,7 @@ describe("chats", () => {
     });
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().filter(([, u]) => "status" in (u as object))).toEqual([]);
+    expect(runUpdates().filter(([, u]) => "status" in (u as object))).toEqual([["run1", { status: "waiting" }]]);
   });
 
   it("gives the session GH_TOKEN and LINEAR_TOKEN of the runner env, no other secret, and WATCHTOWER_RUN", async () => {
@@ -4517,7 +5174,7 @@ describe("chats", () => {
     });
     await runner.claim();
     await runner.idle();
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The token is [redacted].", subagent: null });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The token is [redacted].", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
   });
 
   it("gives a chat without an issue the tools of a watch without an issue, suggest_issues included, and no draft tools", async () => {
@@ -4550,7 +5207,7 @@ describe("chats", () => {
     }
     // The first turn on the issue gets the key, and the note marks the line as given for the run.
     expect(calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("This chat is on WT-7 now.")}`);
-    expect(linkNotes(fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+    expect(linkNotes(fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
   });
 
   // A resume of the chat run run1 on a chat message, after its watch got WT-7 by a link.
@@ -4679,7 +5336,7 @@ describe("chats", () => {
     expect(linkNotes(s.fake)).toEqual([]);
     await resumeLinked(s);
     expect(s.calls[2]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
-    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
   });
 
   it("posts the note once when the turn gets two init messages", async () => {
@@ -4694,7 +5351,7 @@ describe("chats", () => {
     await s.runner.claim();
     await s.runner.idle();
     await resumeLinked(s);
-    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
   });
 
   // A new chat run on a watch that has its issue.
@@ -4716,7 +5373,7 @@ describe("chats", () => {
     expect(append(s.calls[0]!.options)).toMatch(keyLine);
     // A first message "/adr" still runs the skill.
     expect(s.calls[0]!.prompt).toBe("/adr Chats in the checkout");
-    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
     expect(seen).toEqual([0, 1]);
     expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
@@ -4755,7 +5412,7 @@ describe("chats", () => {
     await resumeLinked(s);
     expect(append(s.calls[1]!.options)).toMatch(keyLine);
     expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
-    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
   });
 
   it.each(["scoping", "implementation", "handoff", "merge"] as const)(
@@ -4799,7 +5456,7 @@ describe("chats", () => {
     expect(linkNotes(s.fake)).toEqual([]);
     await resumeLinked(s);
     expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
-    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
   });
 
   it("logs a failed post of the note on the first turn of a new chat run, goes on, and gives the line next turn", async () => {
@@ -4813,7 +5470,7 @@ describe("chats", () => {
     await resumeLinked(s);
     expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
     expect(linkNotes(s.fake)).toHaveLength(2);
-    expect(linkNotes(s.fake)[1]).toEqual(["run1", { text: "This watch is now on WT-7." }]);
+    expect(linkNotes(s.fake)[1]).toEqual(["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]);
   });
 
   // Each resume gives the issue line, not only a chat message. A restart resumes only an interrupted run.
@@ -4838,7 +5495,7 @@ describe("chats", () => {
     const { fake, runner, stored } = setup({ queue: [chat()], env: { PATH: "/bin" }, script: chatDone });
     await runner.claim();
     await runner.idle();
-    expect(notes(fake)).toEqual([["run1", { text: GH_LOGIN_NOTE }]]);
+    expect(notes(fake)).toEqual([["run1", { text: GH_LOGIN_NOTE }, { timeoutMs: POST_TIMEOUT_MS }]]);
     // The next turn finds the note in the messages of the watch.
     fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: "done", worktree: null }));
     fake.watches.messages.mockResolvedValue([
@@ -4871,7 +5528,7 @@ describe("chats", () => {
     const { fake, runner, stored } = setup({ queue: [chat()], env, script });
     await runner.claim();
     await runner.idle();
-    expect(notes(fake)).toEqual([["run1", { text: linearNote(status) }]]);
+    expect(notes(fake)).toEqual([["run1", { text: linearNote(status) }, { timeoutMs: POST_TIMEOUT_MS }]]);
     fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: "done", worktree: null }));
     fake.watches.messages.mockResolvedValue([
       message({ id: "m0", author: "agent", runId: "run1", text: linearNote(status)! }),
@@ -4903,7 +5560,7 @@ describe("chats", () => {
     const { fake, runner, stored } = setup({ queue: [chat()], env, script });
     await runner.claim();
     await runner.idle();
-    expect(notes(fake)).toEqual([["run1", { text: linearNote("needs-auth") }]]);
+    expect(notes(fake)).toEqual([["run1", { text: linearNote("needs-auth") }, { timeoutMs: POST_TIMEOUT_MS }]]);
     fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: "done", worktree: null }));
     fake.watches.messages.mockResolvedValue([
       message({ id: "m0", author: "agent", runId: "run1", text: linearNote("needs-auth")! }),
@@ -4926,7 +5583,7 @@ describe("chats", () => {
     fake.watches.messages.mockResolvedValue([message({ id: "m0", author: "agent", runId: "run1", text: "The linear MCP server is up." })]);
     await runner.claim();
     await runner.idle();
-    expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }]]);
+    expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }, { timeoutMs: POST_TIMEOUT_MS }]]);
   });
 
   it("posts the Linear note when a message of the person in the run has the text of the note", async () => {
@@ -4939,7 +5596,7 @@ describe("chats", () => {
     fake.watches.messages.mockResolvedValue([message({ id: "m0", author: "user", runId: "run1", text: linearNote("failed")! })]);
     await runner.claim();
     await runner.idle();
-    expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }]]);
+    expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }, { timeoutMs: POST_TIMEOUT_MS }]]);
   });
 
   it("ends a chat turn done when the read of the messages for a note fails", async () => {
@@ -5089,7 +5746,7 @@ describe("serve on the changes of the store", () => {
     // The other run ended.
     stream.send({ kind: "change", topic: "runs" });
     await vi.waitFor(() => expect(calls).toEqual(["turn"]));
-    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null });
+    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) });
     await end(done);
   });
 
@@ -5130,7 +5787,7 @@ describe("serve on the changes of the store", () => {
 
     stream.send({ kind: "ready" });
     await vi.waitFor(() => expect(calls).toEqual(["turn"]));
-    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null });
+    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) });
     await end(done);
   });
 
@@ -5149,7 +5806,7 @@ describe("serve on the changes of the store", () => {
 
     stream.send({ kind: "lost" });
     await vi.waitFor(() => expect(calls).toEqual(["turn"]));
-    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null });
+    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) });
     await end(done);
   });
 

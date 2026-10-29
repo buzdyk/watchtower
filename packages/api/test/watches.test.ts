@@ -1,7 +1,18 @@
+import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runs, watches } from "../src/db/schema.ts";
-import { agentRun, decisionInput, issueInput, questionInput, scopingWatchWithoutIssue, setup } from "./helpers.ts";
+import {
+  agentRun,
+  answerInput,
+  decisionInput,
+  findingInput,
+  issueInput,
+  questionInput,
+  reviewInput,
+  scopingWatchWithoutIssue,
+  setup,
+} from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -190,8 +201,9 @@ describe("mark a watch done", () => {
     });
     // The question is answered, so no open question blocks. The run waits for its resume.
     const question = await client.questions.create(questionInput(run.id));
+    // The runner sets the run waiting after the turn of the question.
+    await client.runs.update(run.id, { status: "waiting" });
     await client.questions.answer(question.id, { optionKey: "a", text: null });
-    expect((await client.runs.get(run.id)).status).toBe("waiting");
     expect(await errorOf(client.watches.done(watch.id))).toMatchObject({
       status: 409,
       body: { error: "the watch has a queued, running, waiting or interrupted run" },
@@ -437,7 +449,7 @@ describe("mark a watch done on the merge of its PR", () => {
   });
 
   it("sets prMergedAt and keeps the watch open with the reason of each check of Mark done that fails", async () => {
-    const { client, watch, run } = await withPr();
+    const { client, db, watch, run } = await withPr();
     const blocked = async () => (await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).blocked;
 
     expect(await blocked()).toBe("the watch has a queued, running, waiting or interrupted run");
@@ -450,6 +462,19 @@ describe("mark a watch done on the merge of its PR", () => {
     await client.runs.update(run.id, { status: "done" });
     expect(await blocked()).toBe("an answer waits for its run");
     expect(await client.watches.get(watch.id)).toMatchObject({ prMergedAt: mergedAt, mergeDoneAt: null, doneAt: null });
+    for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+
+    // No route starts a review run yet, so the test writes it to the store, in the watch.
+    const at = new Date().toISOString();
+    const [reviewer] = await db
+      .insert(runs)
+      .values({ id: randomUUID(), watchId: watch.id, issue: watch.issue, kind: "review", status: "done", sdkSessionId: "sdk-review", createdAt: at, updatedAt: at })
+      .returning({ id: runs.id });
+    const review = await client.reviews.create(reviewInput(reviewer!.id));
+    const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
+    expect(await blocked()).toBe("a review of the watch has a finding with no answer");
+    await client.findings.answer(finding.id, { ...answerInput(run.id), triage: "answer" });
+    expect(await blocked()).toBe("an answer waits for its run");
     for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
 
     await client.watches.addMessage(watch.id, { text: "One more thing." });
@@ -835,11 +860,25 @@ describe("start a run in a watch", () => {
     expect(await client.watches.startRun(watch.id, { kind: "implementation" })).toMatchObject({ prompt: "", status: "queued" });
   });
 
-  it("returns 409 for an implementation run when the issue is not in Todo or not synced, and not for a scoping run", async () => {
+  // A dev run that failed leaves its issue in In Progress.
+  it("queues an implementation run on a watch whose issue is In Progress after a failed dev run", async () => {
+    const { client, watch } = await scoped("In Progress");
+    const failed = await client.watches.startRun(watch.id, { kind: "implementation", prompt: "" });
+    await client.runs.update(failed.id, { status: "failed" });
+    const got = await client.watches.startRun(watch.id, { kind: "implementation", prompt: "Again" });
+    expect(got).toMatchObject({ watchId: watch.id, kind: "implementation", prompt: "Again", status: "queued" });
+    expect((await client.watches.get(watch.id)).runs.map((r) => [r.kind, r.status])).toEqual([
+      ["scoping", "done"],
+      ["implementation", "failed"],
+      ["implementation", "queued"],
+    ]);
+  });
+
+  it("returns 409 for an implementation run when the issue is not in Todo or In Progress or not synced, and not for a scoping run", async () => {
     const { client, watch } = await scoped("Scoping");
     expect(await errorOf(client.watches.startRun(watch.id, { kind: "implementation", prompt: "" }))).toMatchObject({
       status: 409,
-      body: { error: "issue WT-1 has not passed scoping: it is Scoping, not Todo" },
+      body: { error: "issue WT-1 has not passed scoping: it is Scoping, not Todo or In Progress" },
     });
     expect(await client.watches.startRun(watch.id, { kind: "scoping", prompt: "Go on" })).toMatchObject({ kind: "scoping" });
     const other = await setup();
@@ -847,9 +886,17 @@ describe("start a run in a watch", () => {
     await other.client.runs.update(run.id, { status: "done" });
     expect(await errorOf(other.client.watches.startRun(unsynced.id, { kind: "implementation", prompt: "" }))).toMatchObject({
       status: 409,
-      body: { error: "issue WT-2 has not passed scoping: it is not synced, not Todo" },
+      body: { error: "issue WT-2 has not passed scoping: it is not synced, not Todo or In Progress" },
     });
     expect((await other.client.watches.get(unsynced.id)).issueStatus).toBeNull();
+  });
+
+  it("returns 409 for an implementation run when the issue has an empty status", async () => {
+    const { client, watch } = await scoped("");
+    expect(await errorOf(client.watches.startRun(watch.id, { kind: "implementation", prompt: "" }))).toMatchObject({
+      status: 409,
+      body: { error: "issue WT-1 has not passed scoping: it is unknown, not Todo or In Progress" },
+    });
   });
 
   it("returns 409 for an implementation run in a watch without an issue from before chats", async () => {

@@ -5,7 +5,7 @@ import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
 import { commandEnv, OPS_COMMANDS, parseComposePs, pullFollowUp } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
-import { message, question, run } from "./fakes.ts";
+import { message, question, run, serveRuns } from "./fakes.ts";
 import { callTool, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
 
 const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
@@ -69,6 +69,31 @@ describe("op_check", () => {
       services: HEALTHY,
       runnerPid: null,
     });
+  });
+
+  it("counts a running run that the contract cannot read, with its raw fields, and logs it once", async () => {
+    const logs: string[] = [];
+    const { call, fake, exec } = await opsSetup("up", {}, { log: (line) => logs.push(line) });
+    serveRuns(fake, [{ ...run({ id: "newer", issue: "WT-8", status: "running" }), kind: "deploy" }, ...running]);
+    expect((await call(OP_CHECK)).json.runningRuns).toEqual([
+      { id: "dev1", kind: "implementation", issue: "WT-7", watchId: "w1" },
+      { id: "newer", kind: "deploy", issue: "WT-8", watchId: "w1", unreadable: true },
+    ]);
+    const res = await call(OP_EXECUTE);
+    expect(res.error).toBe(true);
+    expect(res.text).toContain("these runs are running: dev1 (implementation, WT-7), newer (deploy, WT-8, unreadable)");
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([]);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/^ops run ops1: The run newer does not parse: kind: .+\. The check counts it as a running run\.$/);
+  });
+
+  it("counts an unreadable running run without an ID", async () => {
+    const { call, fake } = await opsSetup("up", {}, { log: () => {} });
+    serveRuns(fake, [{ kind: "deploy", status: "running" }]);
+    expect((await call(OP_CHECK)).json.runningRuns).toEqual([{ id: null, kind: "deploy", issue: null, watchId: null, unreadable: true }]);
+    const res = await call(OP_EXECUTE);
+    expect(res.error).toBe(true);
+    expect(res.text).toContain("these runs are running: a run without an ID (deploy, no issue, unreadable)");
   });
 
   it("gives the blockers of a pull: another branch, changed tracked files, commits that origin/main does not have", async () => {
@@ -235,12 +260,15 @@ describe("the follow-up of a pull", () => {
 describe("a pull that changes the supervisor", () => {
   const fact = "The pull changed the supervisor. Run `make supervisor` to load the new supervisor.";
 
-  it("says in the summary to run make supervisor, for each file that the supervisor loads and for the contract", async () => {
+  it("says in the summary to run make supervisor, for each file of the code of the runner package and for the contract", async () => {
     for (const f of [
       "packages/runner/src/supervisor.ts",
       "packages/runner/src/ops.ts",
       "packages/runner/src/ops-tools.ts",
       "packages/runner/src/prompts.ts",
+      "packages/runner/src/runner.ts",
+      "packages/runner/src/contract-check.ts",
+      "packages/runner/src/disk.ts",
       "packages/contract/src/schemas.ts",
     ]) {
       const { call, tools } = await opsSetup("pull", { files: [f, "docs/stack.md"] });
@@ -260,7 +288,7 @@ describe("a pull that changes the supervisor", () => {
   });
 
   it("does not say it when the pull changed no file that the supervisor loads", async () => {
-    const { call, tools } = await opsSetup("pull", { files: ["packages/runner/src/runner.ts", "packages/api/src/app.ts"] });
+    const { call, tools } = await opsSetup("pull", { files: ["packages/runner/test/runs.test.ts", "packages/runner/eval/extraction/run.ts", "packages/api/src/app.ts"] });
     await call(OP_EXECUTE);
     await call(OP_FINISH, { status: "done", summary: "Pulled." });
     expect(tools.finished()!.summary).not.toContain("make supervisor");

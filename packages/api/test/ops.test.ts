@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Client, DONE_WAITS, INTERRUPT_LIMIT, type OpsState, Run, type SupervisorReport } from "@watchtower/contract";
+import { type Client, DONE_WAITS, INTERRUPT_LIMIT, type OpsState, Run, RUN_IS_NOT_RUNNING, type SupervisorReport } from "@watchtower/contract";
 import type { Store } from "../src/db/index.ts";
 import { runs, watches } from "../src/db/schema.ts";
 import { addUserMessage } from "../src/routes/messages.ts";
@@ -18,6 +18,9 @@ describe("ops", () => {
     const { call, client } = await setup();
     const res = await call("POST", "/ops", { action: "pull" });
     expect(res.status).toBe(201);
+    // Run does not show the wakeup and the runner of the turn.
+    expect(res.body).not.toHaveProperty("turnWakeupId");
+    expect(res.body).not.toHaveProperty("turnRunner");
     const run = Run.parse(res.body);
     expect(run).toMatchObject({ kind: "ops", opsAction: "pull", status: "queued", issue: null, prompt: "", stack: null });
     const watch = await client.watches.get(run.watchId);
@@ -83,9 +86,11 @@ describe("ops", () => {
     // The 409 names the active ops run in its error, also when that run has an error of its own.
     await client.runs.update(b.id, { error: "The supervisor restarted." });
     const busy = `another ops run is active: ${b.id}`;
-    for (const status of ["running", "queued", "waiting"]) {
+    for (const status of ["running", "queued"]) {
       expect(await call("PATCH", `/runs/${a.id}`, { status }), status).toMatchObject({ status: 409, body: { error: busy } });
     }
+    // Only a running run can wait.
+    expect(await call("PATCH", `/runs/${a.id}`, { status: "waiting" })).toEqual({ status: 409, body: { error: RUN_IS_NOT_RUNNING } });
     await expect(client.runs.update(a.id, { status: "running" })).rejects.toThrow(busy);
     expect((await client.runs.get(a.id)).status).toBe("done");
     // A change that does not make the run active is not stopped.

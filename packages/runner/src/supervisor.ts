@@ -8,10 +8,13 @@ import {
   UnreadableRunError,
   type Wakeup,
 } from "@watchtower/contract";
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
+import { contractReader } from "./contract-check.ts";
 import { createOpsTools, OP_FINISH, OPS_TOOLS, type OpsToolset } from "./ops-tools.ts";
 import type { OpsPort } from "./ops.ts";
+import { noAnswer, retryPost } from "./post.ts";
 import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
-import { ACTIVITY_FLUSH_MS, type QueryFn } from "./runner.ts";
+import { ACTIVITY_FLUSH_MS, type QueryFn, rawKind, unreadableLine } from "./runner.ts";
 import { masked, sessionEnv } from "./run-env.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION } from "./tools.ts";
@@ -25,6 +28,10 @@ const TOOL_TIMEOUT_MS = 60 * 60_000;
 export const SUPERVISOR_STOPPED = "The supervisor stopped before the turn ended.";
 export const SUPERVISOR_NO_HEARTBEAT = "No heartbeat. The supervisor stopped without a clean shutdown.";
 export const NO_FINISH = "The agent ended the turn without op_finish.";
+// The log line when the contract of the supervisor is not the contract of the api. The runner action of the
+// Ops page does not restart the supervisor, so the supervisor claims the ops runs also with another contract.
+export const SUPERVISOR_CONTRACT =
+  "supervisor: the contract of this supervisor is not the contract of the api. Restart the supervisor: make supervisor";
 // The missed heartbeats after which a running ops run that this supervisor does not run is interrupted, as in
 // the runner.
 const STALE_BEATS = 3;
@@ -77,8 +84,27 @@ export function createSupervisor({
   const mask = (text: string) => masked(text, env);
   // The claimed runs that the supervisor cannot read and did not fail yet: the ID and the error.
   const unfailed = new Map<string, string>();
+  // The IDs of the runs that the supervisor cannot read and logged, for the life of the process: each such run
+  // logs once. A run without a readable ID logs as null. The supervisor does not interrupt or fail such a run,
+  // and does not ack its wakeups: a newer supervisor on the same api can read it.
+  const unreadableLogged = new Set<string | null>();
+  // The IDs of the runs whose resume found them unreadable. nextWakeup skips their wakeups, and reads each such
+  // run again at each tick: a run that now reads leaves the set, and its wakeups go on.
+  const unreadableSkipped = new Set<string>();
   // The log line of the last failed stale check, until a check succeeds. The same failure at each poll logs once.
   let staleError: string | null = null;
+  // IDs of the wakeups whose turn started, and whose ack failed. The prompt of the turn has them, so a tick acks
+  // them and starts no turn.
+  const delivered = new Set<string>();
+  // The contract version of the api, before each ops claim. It reads through probe: patientClient tries again
+  // while the api is down.
+  const apiContract = contractReader(
+    probe,
+    log,
+    (err) => `supervisor: the supervisor cannot read the contract version of the api, so it claims without the check: ${err}`,
+  );
+  // True after a read of another contract version, until a read of the same version. The line logs once.
+  let otherContract = false;
 
   // One tick: the heartbeat check, then one wakeup or one claim when no run is in progress.
   // An error of the heartbeat check does not stop the wakeups and the claim.
@@ -93,8 +119,12 @@ export function createSupervisor({
     }
     await failUnfailed();
     if (busy || stopped) return;
+    // A stop can come while the tick waits on the api. The tick then starts no run: stop() does not wait for it.
     const next = await nextWakeup();
+    if (stopped) return;
     if (next) return track(next.id, () => resume(next));
+    await checkContract();
+    if (stopped) return;
     let r: Run | null;
     try {
       r = await client.runs.claim({ kind: "ops" });
@@ -108,6 +138,17 @@ export function createSupervisor({
       return;
     }
     if (r) return track(r.id, () => start(r));
+  }
+
+  // The check of the contract version before an ops claim. Another version logs SUPERVISOR_CONTRACT and the
+  // claim goes on: the ops runs restart the stack, and a stop of the claim would block them. An unknown version
+  // keeps the state.
+  async function checkContract(): Promise<void> {
+    const contract = await apiContract();
+    if (contract === null) return;
+    const other = contract !== CONTRACT_VERSION;
+    if (other && !otherContract) log(SUPERVISOR_CONTRACT);
+    otherContract = other;
   }
 
   // A run stays in unfailed until its fail succeeds or answers 404. A failed fail tries again at the next tick.
@@ -136,7 +177,14 @@ export function createSupervisor({
   // A crash of the supervisor leaves its ops run running. The run is interrupted after STALE_BEATS heartbeats
   // with no sign of life, and its runner-restarted wakeup resumes it.
   async function interruptStale(): Promise<void> {
-    for (const r of await client.runs.list({ status: "running" })) {
+    const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
+    // The runner checks each run that is not an ops run, also a run of a kind that the supervisor does not know.
+    // A run in unfailed is a run that the supervisor fails later. Neither logs.
+    for (const err of unreadable) {
+      if ((err.runId !== null && unfailed.has(err.runId)) || rawKind(err) !== "ops") continue;
+      skipUnreadable("interrupt stale", err);
+    }
+    for (const r of runs) {
       if (r.kind !== "ops" || r.id === current) continue;
       const alive = r.lastHeartbeatAt ?? r.claimedAt;
       if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
@@ -151,8 +199,26 @@ export function createSupervisor({
 
   // The wakeup that resumes a run now: a runner-restarted wakeup first, then an answer to a run with no open
   // question. A chat message goes back: the ops agent reads only its answers. The other reasons need no turn.
+  // The wakeups of a run that the supervisor cannot read stay pending, and the next wakeup or the claim goes on.
   async function nextWakeup(): Promise<Wakeup | null> {
-    const pending = await client.wakeups.pending({ kind: "ops" });
+    const all = await client.wakeups.pending({ kind: "ops" });
+    const ids = new Set(all.map((w) => w.id));
+    for (const id of delivered) if (!ids.has(id)) delivered.delete(id);
+    for (const w of all.filter((w) => delivered.has(w.id))) {
+      try {
+        await client.wakeups.ack(w.id);
+        delivered.delete(w.id);
+      } catch (err) {
+        log(`ack ${w.reason} ${w.refId}: ${err}`);
+      }
+    }
+    // A run that reads, or another error, leaves the set: resume then reads the run, as for each wakeup.
+    for (const runId of unreadableSkipped) {
+      if (!all.some((w) => w.runId === runId)) continue;
+      const err = await client.runs.get(runId).then(() => null, (e: unknown) => e);
+      if (!(err instanceof UnreadableRunError)) unreadableSkipped.delete(runId);
+    }
+    const pending = all.filter((w) => !delivered.has(w.id) && !unreadableSkipped.has(w.runId));
     for (const w of pending) {
       if (w.reason === "chat-reply") await client.wakeups.ack(w.id, { delivered: false });
       else if (w.reason !== "runner-restarted" && w.reason !== "question-answered") await client.wakeups.ack(w.id);
@@ -163,6 +229,13 @@ export function createSupervisor({
       if ((await client.questions.list({ runId: w.runId, status: "open" })).length === 0) return w;
     }
     return null;
+  }
+
+  // Logs a run that the supervisor cannot read, once for each run ID in the life of the process.
+  function skipUnreadable(where: string, err: UnreadableRunError, runId = err.runId): void {
+    if (unreadableLogged.has(runId)) return;
+    unreadableLogged.add(runId);
+    log(`${where}: ${unreadableLine(err, runId)}. The supervisor skips the run: a newer supervisor can read it.`);
   }
 
   async function start(claimed: Run): Promise<void> {
@@ -177,26 +250,43 @@ export function createSupervisor({
   }
 
   async function resume(w: Wakeup): Promise<void> {
-    const found = await client.runs.get(w.runId);
-    const action = OpsAction.safeParse(found.opsAction);
-    const restart = w.reason === "runner-restarted";
-    // One turn gets each pending answer of the run, and at least the answer of this wakeup.
-    const answers = restart
-      ? []
-      : (await client.wakeups.pending({ kind: "ops" })).filter((x) => x.runId === w.runId && x.reason === "question-answered");
-    const wakeups = restart || !answers.some((x) => x.id === w.id) ? [w, ...answers.filter((x) => x.id !== w.id)] : answers;
-    // Only an interrupted run has a turn to resume after a stop.
-    if ((restart && found.status !== "interrupted") || found.kind !== "ops" || !action.success) {
-      for (const x of wakeups) await client.wakeups.ack(x.id);
+    let found: Run;
+    try {
+      found = await client.runs.get(w.runId);
+    } catch (err) {
+      // No turn and no ack: the wakeup stays pending, and nextWakeup skips it until the run reads.
+      if (!(err instanceof UnreadableRunError)) throw err;
+      skipUnreadable("resume", err, w.runId);
+      unreadableSkipped.add(w.runId);
       return;
     }
-    const answered = restart ? null : answersPrompt(await Promise.all(wakeups.map((x) => client.questions.get(x.refId))));
+    const action = OpsAction.safeParse(found.opsAction);
+    const restart = w.reason === "runner-restarted";
+    // One turn gets each pending answer of the run, and at least the answer of this wakeup. A restart turn also
+    // gets them: nextWakeup gives it first, and an answer can come while the run is running with no turn, for
+    // example when the change to waiting failed.
+    const answers = (await client.wakeups.pending({ kind: "ops" })).filter(
+      (x) => x.runId === w.runId && x.reason === "question-answered" && !delivered.has(x.id),
+    );
+    const others = answers.filter((x) => x.id !== w.id);
+    // Only an interrupted run has a turn to resume after a stop. The answers of a restart that ends here stay
+    // pending: their own wakeups resume the run.
+    if ((restart && found.status !== "interrupted") || found.kind !== "ops" || !action.success) {
+      for (const x of restart ? [w] : [w, ...others]) await client.wakeups.ack(x.id);
+      return;
+    }
+    // The stop came after a question of the agent and before the change to waiting. A restart turn does not
+    // know of the question and asks again, so the run waits with no turn, and the answer resumes it. Its answer
+    // turn then gets all the answers.
+    const asked = restart && (await client.questions.list({ runId: found.id, status: "open" })).length > 0;
+    const wakeups = restart && asked ? [w] : !restart && answers.some((x) => x.id === w.id) ? answers : [w, ...others];
+    const given = wakeups.filter((x) => x.reason === "question-answered");
+    const answered = given.length > 0 ? answersPrompt(await Promise.all(given.map((x) => client.questions.get(x.refId)))) : null;
     // A run with no Agent SDK session gets a new turn with the ops prompt. Example: patientClient tried a claim
     // again after the api claimed the run, and no turn started. The note check of op_execute keeps the command
     // to one run.
-    const prompt = found.sdkSessionId
-      ? (answered ?? OPS_RESTART_PROMPT)
-      : [opsPrompt(action.data), ...(answered ? [answered] : [])].join("\n\n");
+    const first = found.sdkSessionId ? (restart ? [OPS_RESTART_PROMPT] : []) : [opsPrompt(action.data)];
+    const prompt = [...first, ...(answered ? [answered] : [])].join("\n\n");
     try {
       await client.runs.update(found.id, { status: "running", error: null });
     } catch (err) {
@@ -207,9 +297,23 @@ export function createSupervisor({
       }
       throw err;
     }
-    await turn({ ...found, opsAction: action.data }, prompt, found.sdkSessionId ?? null, () =>
-      Promise.all(wakeups.map((x) => client.wakeups.ack(x.id))).then(() => {}),
-    );
+    // Only a running run can wait, so the change to running comes first: it is also the lock of the run.
+    if (asked) {
+      await client.runs.update(found.id, { status: "waiting" }).catch((err) => log(`wait run ${found.id}: ${err}`));
+      for (const x of wakeups) await client.wakeups.ack(x.id);
+      return;
+    }
+    // The prompt has each wakeup, so a failed ack does not fail the turn: a later tick acks the wakeup and
+    // starts no turn.
+    await turn({ ...found, opsAction: action.data }, prompt, found.sdkSessionId ?? null, async () => {
+      const acks = await Promise.allSettled(wakeups.map((x) => client.wakeups.ack(x.id)));
+      acks.forEach((ack, i) => {
+        if (ack.status === "fulfilled") return;
+        const x = wakeups[i]!;
+        delivered.add(x.id);
+        log(`ack ${x.reason} ${x.refId}: ${ack.reason}. A later tick acks it.`);
+      });
+    });
   }
 
   // A turn of the ops agent, then the run ends with the report of op_finish, waits for an answer, or is
@@ -218,7 +322,7 @@ export function createSupervisor({
     const abortController = new AbortController();
     controllers.add(abortController);
     const beats = beat(r.id, abortController.signal);
-    const tools: OpsToolset = opsTools({ client, probe, run: r, ops, mask });
+    const tools: OpsToolset = opsTools({ client, probe, run: r, ops, mask, log });
     const activity = activityLog({ client, runId: r.id, mask, log });
     const stopAfter: HookCallback = async () =>
       tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : tools.finished() ? { continue: false, stopReason: "The ops run ended." } : {};
@@ -272,7 +376,7 @@ export function createSupervisor({
               .filter((t) => t !== "")
               .join("\n\n"),
           );
-          if (text) await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
+          if (text) await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
         } else if (message.type === "result") {
           error = message.subtype === "success" ? (message.is_error ? message.result || "error" : null) : message.subtype;
         }
@@ -289,7 +393,7 @@ export function createSupervisor({
     flushWait.abort();
     const finished = tools.finished();
     if (finished) {
-      await client.runs.addMessage(r.id, { text: finished.summary }).catch((err) => log(`message ${r.id}: ${err}`));
+      await retryPost((o) => client.runs.addMessage(r.id, { text: finished.summary }, o)).catch((err) => log(`message ${r.id}: ${err}`));
       await client.runs.update(r.id, {
         status: finished.status,
         summary: finished.summary,
@@ -299,8 +403,11 @@ export function createSupervisor({
       log(`ops run ${r.id}: ${r.opsAction} ${finished.status}${finished.followUp ? `, follow-up ${finished.followUp}` : ""}`);
       return;
     }
-    // The API set the run waiting when the agent asked.
-    if (tools.asked()) return;
+    // The run waits for the answer only after the turn, so an answer during the turn starts no second turn.
+    if (tools.asked()) {
+      await client.runs.update(r.id, { status: "waiting" }).catch((err) => log(`wait run ${r.id}: ${err}`));
+      return;
+    }
     if (abortController.signal.aborted) {
       await client.runs.interrupt(r.id, SUPERVISOR_STOPPED).catch((err) => log(`interrupt ${r.id}: ${err}`));
       return;
@@ -355,15 +462,10 @@ export function createSupervisor({
   return { tick, serve, idle, stop, interruptStale };
 }
 
-// True for an error of a call that the api did not answer: no connection, a timeout, or a proxy with no api.
-export function noAnswer(err: unknown): boolean {
-  if (err instanceof ApiTimeoutError) return true;
-  if (err instanceof ApiRequestError) return [502, 503, 504].includes(err.status);
-  return err instanceof TypeError && /fetch failed|network|ECONNREFUSED|ECONNRESET|socket/i.test(`${err.message} ${String(err.cause ?? "")}`);
-}
-
 // The client with each call tried again, each retryMs, until the api answers. make up recreates the api, and
-// tsx watch restarts it after a pull. An answer with an error is no retry. The signal ends the tries.
+// tsx watch restarts it after a pull. An answer with an error is no retry. The signal ends the tries. A call
+// with a timeoutMs that times out is no retry: the api can be slow and can have written the row. The caller
+// decides on a retry.
 export function patientClient(
   client: Client,
   { retryMs = API_RETRY_MS, signal, log = console.error }: { retryMs?: number; signal?: AbortSignal; log?: (line: string) => void } = {},
@@ -383,6 +485,7 @@ export function patientClient(
                 return result;
               } catch (err) {
                 if (!noAnswer(err) || signal?.aborted) throw err;
+                if (err instanceof ApiTimeoutError && hasTimeout(args)) throw err;
                 if (!down) log(`api: no answer (${err}). The supervisor tries again each ${retryMs / 1000} s.`);
                 down = true;
                 await sleep(retryMs, signal);
@@ -394,6 +497,12 @@ export function patientClient(
       },
     });
   return wrap(client);
+}
+
+// True when the last argument of the call is request options with a timeoutMs.
+function hasTimeout(args: unknown[]): boolean {
+  const last = args.at(-1);
+  return typeof last === "object" && last !== null && typeof (last as { timeoutMs?: unknown }).timeoutMs === "number";
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {

@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, createClient, UnreadableBodyError, UnreadableRunError } from "./client.ts";
+import { CreateActivity } from "./schemas.ts";
 
 const run = {
   id: "run1",
@@ -74,7 +75,7 @@ describe("runs.claim", () => {
     const err = await client(200, null).api.runs.claim().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(UnreadableRunError);
     expect((err as UnreadableRunError).raw).toBeNull();
-    expect((err as UnreadableRunError).message).toMatch(/^The claimed run without an ID does not parse: /);
+    expect((err as UnreadableRunError).message).toMatch(/^The run without an ID does not parse: /);
   });
 
   it("throws UnreadableBodyError for a 200 whose body is cut off", async () => {
@@ -126,6 +127,38 @@ describe("a 2xx body that is not JSON", () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+});
+
+describe("runs.listReadable", () => {
+  const run2 = { ...run, id: "run2", issue: "WT-13" };
+
+  it("gives back all the runs in the order of the api when all parse", async () => {
+    const { fetch, api } = client(200, [run2, run]);
+    expect(await api.runs.listReadable({ status: "running" })).toEqual({ runs: [run2, run], unreadable: [] });
+    expect(fetch.mock.calls[0]![0]).toBe("http://api/runs?status=running");
+  });
+
+  it("puts a run that does not parse in unreadable, with its raw ID, and keeps the other runs", async () => {
+    const { runs, unreadable } = await client(200, [run2, { ...run, kind: "deploy" }, { kind: "deploy" }]).api.runs.listReadable();
+    expect(runs).toEqual([run2]);
+    expect(unreadable.map((e) => e.runId)).toEqual(["run1", null]);
+    expect(unreadable[0]).toBeInstanceOf(UnreadableRunError);
+    expect(unreadable[0]!.raw).toMatchObject({ kind: "deploy" });
+    expect(unreadable[0]!.message).toMatch(/^The run run1 does not parse: /);
+  });
+});
+
+describe("runs.get", () => {
+  it("returns the run", async () => {
+    expect(await client(200, run).api.runs.get("run1")).toEqual(run);
+  });
+
+  it("throws UnreadableRunError with the run ID when the body does not parse", async () => {
+    const err = await client(200, { ...run, kind: "deploy" }).api.runs.get("run1").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnreadableRunError);
+    expect((err as UnreadableRunError).runId).toBe("run1");
+    expect((err as UnreadableRunError).message).toMatch(/^The run run1 does not parse: /);
   });
 });
 
@@ -249,6 +282,27 @@ describe("watches.create", () => {
     });
     const api = createClient({ baseUrl: "http://api", fetch: fetch as unknown as typeof globalThis.fetch });
     expect(await api.watches.create(input, { timeoutMs: 1000 }).catch((e: unknown) => e)).toBe(failure);
+  });
+});
+
+describe("runs.addActivity and runs.addMessage", () => {
+  // A fetch that never answers. It stops like a real fetch when the signal aborts.
+  const silent = vi.fn(
+    (_url: string, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+      }),
+  );
+  const api = createClient({ baseUrl: "http://api", fetch: silent as unknown as typeof globalThis.fetch });
+
+  it("stops the post and throws ApiTimeoutError when the API does not answer within timeoutMs", async () => {
+    const activity = CreateActivity.parse({ kind: "stop", at: run.createdAt });
+    const posts = [
+      api.runs.addActivity("run1", activity, { timeoutMs: 20 }),
+      api.runs.addMessage("run1", { text: "hi" }, { timeoutMs: 20 }),
+    ];
+    for (const post of posts) expect(await post.catch((e: unknown) => e)).toBeInstanceOf(ApiTimeoutError);
+    expect(silent.mock.calls.map(([url]) => url)).toEqual(["http://api/runs/run1/activity", "http://api/runs/run1/messages"]);
   });
 });
 
