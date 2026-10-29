@@ -51,7 +51,8 @@ export type Toolset = {
   asked: () => boolean;
   // True after hand_back moved the issue to Scoping. The run must then end.
   handedBack: () => boolean;
-  // The result of the last open_pr call of this turn. Null when the turn did not call it.
+  // The result of the last open_pr call of this turn, with the PR that gh gave when a write after it failed.
+  // Null when the turn did not call it.
   pr: () => { url: string } | { error: string; opened?: string } | null;
 };
 

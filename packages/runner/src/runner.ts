@@ -1414,7 +1414,7 @@ export function createRunner({
       }
     }
     // The PR that open_pr gave in the turn, and the hand back of the turn, for the handoff run after a dev run.
-    // A call with a failed write after the open gives no PR: the run ends done only when it holds that PR.
+    // A call that failed after gh gave the PR gives no PR here: the handoff reads the PR of the run from the watch.
     const opened = tools.pr();
     const prUrl = opened && "url" in opened ? { prUrl: opened.url } : {};
     return { outcome: "done", error: null, asked: false, handedBack: tools.handedBack(), ...prUrl };

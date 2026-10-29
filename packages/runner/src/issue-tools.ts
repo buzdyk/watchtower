@@ -51,7 +51,7 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = f
   const { client, issue, run: r, linear, github } = ctx;
   let handedBack = false;
   // The result of the last open_pr call of this turn: the PR URL, or the error of the tool and the PR that gh
-  // opened before the error.
+  // gave before the error.
   let pr: { url: string } | { error: string; opened?: string } | null = null;
 
   const tools: SdkMcpToolDefinition<any>[] = [
