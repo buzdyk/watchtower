@@ -1663,14 +1663,11 @@ export function createRunner({
     }
   }
 
-  // A crash leaves a run running with no agent at work. When no process of this runner runs it and its
-  // last sign of life is older than STALE_BEATS heartbeats, the runner interrupts it, so a poll resumes it.
-  // The last sign of life is the last heartbeat, else the claim: a crash before the first heartbeat of
-  // startRun leaves a run with no heartbeat. Its resume fails it with no Agent SDK session. The runner that
-  // claimed a run beats from the claim, so a slow start in another runner does not go stale.
-  // The supervisor checks the ops runs, so the runner skips them (ADR 0017). It also skips a run that it cannot
-  // read: a newer runner on the same API can run it. An unreadable ops run is the run of the supervisor, and a
-  // run in unfailed is a run that this runner fails later, so neither logs.
+  // A crash leaves a run running with no agent. When no process of this runner runs it and its last heartbeat,
+  // else its claim, is older than STALE_BEATS heartbeats, the runner interrupts it, so a poll resumes it. A crash
+  // before the first heartbeat leaves no Agent SDK session, so the resume fails the run. The runner skips the ops
+  // runs (ADR 0017) and a run that it cannot read: a newer runner can run it. An unreadable ops run or a run in
+  // unfailed does not log.
   async function interruptStale(): Promise<void> {
     const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
     for (const err of unreadable) {
