@@ -79,6 +79,8 @@ The runner records each tool call of a run, each end of a turn, and the start an
 
 When the push gate denies a tool call, the record keeps the call with the result Denied. A record also keeps a hash of the input and a hash of the output. It never keeps the contents of a file or the output of a tool. The API shows a record for 30 days, and deletes it when the next record comes in after that. To change the limit, set `WATCHTOWER_ACTIVITY_RETENTION_DAYS` in `.env`, to a number of days up to 36500.
 
+When the API does not answer the post of a record or of a chat message, the runner tries the post again after 1 s and after 2 s. Each try stops after 5 s. After the 3rd try, the runner logs the error and drops the post. An answer with an error drops the post at once. A post that the API wrote but did not answer can show twice.
+
 ## Questions
 
 Agents post questions through the `watchtower` tools, not the API ([ADR 0004](adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)). Each question belongs to a run. The user answers it in the inbox or on the page of its watch.
