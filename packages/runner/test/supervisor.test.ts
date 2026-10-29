@@ -16,7 +16,7 @@ import {
   SUPERVISOR_STOPPED,
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
-import { fakeClient, init, question, result, run, settled, wakeup } from "./fakes.ts";
+import { fakeClient, init, question, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
 import { callTool, fakeExec, isRead, tempCheckout } from "./ops-fakes.ts";
 
 type Turn = (ctx: {
@@ -352,12 +352,67 @@ describe("the supervisor", () => {
     ]);
   });
 
+  describe("a run that the contract cannot read", () => {
+    const at = Date.parse("2026-10-28T10:00:00.000Z");
+    const old = new Date(at - 91_000).toISOString();
+    // An ops run with an action that is newer than this supervisor.
+    const newer = (status: Run["status"]) => ({ ...opsRun({ id: "ops9", status, lastHeartbeatAt: old, sdkSessionId: "sdk-9" }), opsAction: "reboot" });
+    const lines = (log: ReturnType<typeof vi.fn>) =>
+      log.mock.calls.map(([l]) => l as string).filter((l) => l.includes("The run ops9 does not parse"));
+
+    it("interrupts the stale readable run, leaves the unreadable run as it is, and logs it once", async () => {
+      const s = await setup([], { now: () => at });
+      serveRuns(s.fake, [newer("running"), opsRun({ lastHeartbeatAt: old })]);
+      await s.supervisor.tick();
+      await s.supervisor.tick();
+      expect(s.fake.runs.interrupt.mock.calls).toEqual([
+        ["ops1", SUPERVISOR_NO_HEARTBEAT],
+        ["ops1", SUPERVISOR_NO_HEARTBEAT],
+      ]);
+      expect(s.fake.runs.update).not.toHaveBeenCalled();
+      expect(s.fake.runs.failUnreadable).not.toHaveBeenCalled();
+      expect(lines(s.log)).toHaveLength(1);
+      expect(lines(s.log)[0]).toMatch(/^interrupt stale: The run ops9 does not parse: opsAction: .+\. The supervisor skips the run/);
+      expect(s.log.mock.calls.filter(([l]) => String(l).startsWith("interrupt stale: Error"))).toEqual([]);
+    });
+
+    it("leaves a runner-restarted wakeup of the unreadable run pending, and goes on to the claim at the next tick", async () => {
+      const s = await setup([], { now: () => at });
+      serveRuns(s.fake, [newer("interrupted")]);
+      s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk9", runId: "ops9", reason: "runner-restarted" })]);
+      await tickAndWait(s.supervisor);
+      expect(s.fake.runs.claim).not.toHaveBeenCalled();
+      await tickAndWait(s.supervisor);
+      await tickAndWait(s.supervisor);
+      expect(s.fake.runs.claim.mock.calls).toEqual([[{ kind: "ops" }], [{ kind: "ops" }]]);
+      expect(s.calls).toEqual([]);
+      expect(s.fake.wakeups.ack).not.toHaveBeenCalled();
+      expect(s.fake.runs.update).not.toHaveBeenCalled();
+      expect(lines(s.log)).toHaveLength(1);
+      expect(lines(s.log)[0]).toMatch(/^resume: /);
+      expect(s.log.mock.calls.filter(([l]) => String(l).startsWith("ops run ops9:"))).toEqual([]);
+    });
+
+    it("resumes the next wakeup after a skipped wakeup of the unreadable run", async () => {
+      const s = await setup([], { now: () => at });
+      serveRuns(s.fake, [newer("interrupted"), opsRun({ status: "done" })]);
+      s.fake.wakeups.pending.mockResolvedValue([
+        wakeup({ id: "wk9", runId: "ops9", reason: "runner-restarted" }),
+        wakeup({ id: "wk1", runId: "ops1", reason: "runner-restarted" }),
+      ]);
+      await tickAndWait(s.supervisor);
+      await tickAndWait(s.supervisor);
+      // ops1 is not interrupted, so its restart wakeup is acked with no turn.
+      expect(s.fake.wakeups.ack.mock.calls).toEqual([["wk1"]]);
+    });
+  });
+
   it("fails a claimed run that it cannot read, and claims again at the next tick", async () => {
     const s = await setup([]);
     const parseError = new z.ZodError([{ code: "custom", path: ["opsAction"], message: "Invalid input", input: "reboot" }]);
     s.fake.runs.claim.mockRejectedValueOnce(new UnreadableRunError("ops9", { id: "ops9", opsAction: "reboot" }, parseError));
     await s.supervisor.tick();
-    expect(s.fake.runs.failUnreadable).toHaveBeenCalledWith("ops9", expect.stringContaining("The claimed run ops9 does not parse"));
+    expect(s.fake.runs.failUnreadable).toHaveBeenCalledWith("ops9", expect.stringContaining("The run ops9 does not parse"));
     await s.supervisor.tick();
     expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
   });

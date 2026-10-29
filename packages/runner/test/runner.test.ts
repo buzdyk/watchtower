@@ -21,6 +21,7 @@ import {
   result,
   review,
   run,
+  serveRuns,
   wakeup,
   type Script,
 } from "./fakes.ts";
@@ -2156,6 +2157,56 @@ describe("restarts", () => {
     // Without kind, the API gives no ops run and no wakeup of an ops run.
     expect(fake.wakeups.pending.mock.calls).toEqual([[]]);
     expect(fake.runs.claim.mock.calls).toEqual([[]]);
+  });
+
+  describe("a run that the contract cannot read", () => {
+    const at = new Date(0).toISOString();
+    // A running run of a kind that is newer than this runner, next to a stale readable run.
+    const rows = [
+      { ...run({ id: "newer", lastHeartbeatAt: at, claimedAt: at, status: "running" }), kind: "deploy" },
+      run({ id: "stale", lastHeartbeatAt: at, claimedAt: at, status: "running" }),
+    ];
+    const unreadableLines = (logs: string[]) => logs.filter((l) => l.includes("The run newer does not parse"));
+
+    it("interrupts the stale readable run, leaves the unreadable run as it is, and logs it once", async () => {
+      const { fake, runner, clock, logs } = setup(async function* () {
+        yield result();
+      }, 1_000);
+      serveRuns(fake, rows);
+      clock.now = 60_000;
+      await runner.poll();
+      await runner.poll();
+      expect(fake.runs.interrupt.mock.calls).toEqual([
+        ["stale", "No heartbeat. The runner stopped without a clean shutdown."],
+        ["stale", "No heartbeat. The runner stopped without a clean shutdown."],
+      ]);
+      expect(fake.runs.update).not.toHaveBeenCalled();
+      expect(fake.runs.failUnreadable).not.toHaveBeenCalled();
+      expect(unreadableLines(logs)).toHaveLength(1);
+      expect(unreadableLines(logs)[0]).toMatch(
+        /^heartbeat check: The run newer does not parse: kind: .+\. The runner skips the run: a newer runner can read it\.$/,
+      );
+      expect(logs.filter((l) => l.startsWith("heartbeat check:"))).toHaveLength(1);
+    });
+
+    it("starts no turn and does not ack a wakeup of the unreadable run, and logs it once", async () => {
+      const { fake, runner, calls, logs } = setup(async function* () {
+        yield result();
+      });
+      serveRuns(fake, [{ ...run({ id: "newer", status: "interrupted", sdkSessionId: "sdk-1" }), kind: "deploy" }]);
+      fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "newer", reason: "runner-restarted" })]);
+      await runner.poll();
+      await runner.idle();
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toEqual([]);
+      expect(fake.wakeups.ack).not.toHaveBeenCalled();
+      expect(fake.runs.update).not.toHaveBeenCalled();
+      expect(fake.runs.interrupt).not.toHaveBeenCalled();
+      expect(unreadableLines(logs)).toHaveLength(1);
+      expect(unreadableLines(logs)[0]).toMatch(/^resume: /);
+      expect(logs.filter((l) => l.startsWith("resume "))).toEqual([]);
+    });
   });
 
   it("does not interrupt a run that this process runs, and goes on after a 409", async () => {

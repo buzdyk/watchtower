@@ -11,7 +11,7 @@ import {
 import { createOpsTools, OP_FINISH, OPS_TOOLS, type OpsToolset } from "./ops-tools.ts";
 import type { OpsPort } from "./ops.ts";
 import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
-import { ACTIVITY_FLUSH_MS, type QueryFn } from "./runner.ts";
+import { ACTIVITY_FLUSH_MS, type QueryFn, unreadableLine } from "./runner.ts";
 import { masked, sessionEnv } from "./session-env.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION } from "./tools.ts";
@@ -77,6 +77,10 @@ export function createSupervisor({
   const mask = (text: string) => masked(text, env);
   // The claimed runs that the supervisor cannot read and did not fail yet: the ID and the error.
   const unfailed = new Map<string, string>();
+  // The IDs of the runs that the supervisor cannot read and logged, for the life of the process: each such run
+  // logs once, and nextWakeup skips its wakeups. A run without a readable ID logs as null. The supervisor does
+  // not interrupt or fail such a run, and does not ack its wakeups: a newer supervisor on the same api can read it.
+  const unreadableLogged = new Set<string | null>();
   // The log line of the last failed stale check, until a check succeeds. The same failure at each poll logs once.
   let staleError: string | null = null;
 
@@ -136,7 +140,9 @@ export function createSupervisor({
   // A crash of the supervisor leaves its ops run running. The run is interrupted after STALE_BEATS heartbeats
   // with no sign of life, and its runner-restarted wakeup resumes it.
   async function interruptStale(): Promise<void> {
-    for (const r of await client.runs.list({ status: "running" })) {
+    const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
+    for (const err of unreadable) skipUnreadable("interrupt stale", err);
+    for (const r of runs) {
       if (r.kind !== "ops" || r.id === current) continue;
       const alive = r.lastHeartbeatAt ?? r.claimedAt;
       if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
@@ -151,8 +157,9 @@ export function createSupervisor({
 
   // The wakeup that resumes a run now: a runner-restarted wakeup first, then an answer to a run with no open
   // question. A chat message goes back: the ops agent reads only its answers. The other reasons need no turn.
+  // The wakeups of a run that the supervisor cannot read stay pending, and the next wakeup or the claim goes on.
   async function nextWakeup(): Promise<Wakeup | null> {
-    const pending = await client.wakeups.pending({ kind: "ops" });
+    const pending = (await client.wakeups.pending({ kind: "ops" })).filter((w) => !unreadableLogged.has(w.runId));
     for (const w of pending) {
       if (w.reason === "chat-reply") await client.wakeups.ack(w.id, { delivered: false });
       else if (w.reason !== "runner-restarted" && w.reason !== "question-answered") await client.wakeups.ack(w.id);
@@ -163,6 +170,13 @@ export function createSupervisor({
       if ((await client.questions.list({ runId: w.runId, status: "open" })).length === 0) return w;
     }
     return null;
+  }
+
+  // Logs a run that the supervisor cannot read, once for each run ID in the life of the process.
+  function skipUnreadable(where: string, err: UnreadableRunError, runId = err.runId): void {
+    if (unreadableLogged.has(runId)) return;
+    unreadableLogged.add(runId);
+    log(`${where}: ${unreadableLine(err, runId)}. The supervisor skips the run: a newer supervisor can read it.`);
   }
 
   async function start(claimed: Run): Promise<void> {
@@ -177,7 +191,15 @@ export function createSupervisor({
   }
 
   async function resume(w: Wakeup): Promise<void> {
-    const found = await client.runs.get(w.runId);
+    let found: Run;
+    try {
+      found = await client.runs.get(w.runId);
+    } catch (err) {
+      // No turn and no ack: the wakeup stays pending, and nextWakeup skips it from now on.
+      if (!(err instanceof UnreadableRunError)) throw err;
+      skipUnreadable("resume", err, w.runId);
+      return;
+    }
     const action = OpsAction.safeParse(found.opsAction);
     const restart = w.reason === "runner-restarted";
     // One turn gets each pending answer of the run, and at least the answer of this wakeup.
@@ -218,7 +240,7 @@ export function createSupervisor({
     const abortController = new AbortController();
     controllers.add(abortController);
     const beats = beat(r.id, abortController.signal);
-    const tools: OpsToolset = opsTools({ client, probe, run: r, ops, mask });
+    const tools: OpsToolset = opsTools({ client, probe, run: r, ops, mask, log });
     const activity = activityLog({ client, runId: r.id, mask, log });
     const stopAfter: HookCallback = async () =>
       tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : tools.finished() ? { continue: false, stopReason: "The ops run ended." } : {};

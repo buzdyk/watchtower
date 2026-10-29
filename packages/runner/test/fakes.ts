@@ -37,7 +37,7 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { CreateActivity, SetWatchPr, extractionHintAnswer, hintAnswer } from "@watchtower/contract";
+import { CreateActivity, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
@@ -368,7 +368,12 @@ export function fakeClient() {
     },
     runs: {
       list: vi.fn(async (_params?: { issue?: string; status?: string }): Promise<Run[]> => []),
-      get: vi.fn(async (id: string) => run({ id })),
+      // The same rows as list, all readable, unless a test serves raw rows with serveRuns.
+      listReadable: vi.fn(async (params?: { issue?: string; status?: RunStatus }) => ({
+        runs: await fake.runs.list(params),
+        unreadable: [] as UnreadableRunError[],
+      })),
+      get: vi.fn(async (id: string): Promise<Run> => run({ id })),
       claim: vi.fn(async (): Promise<Run | null> => null),
       create: vi.fn(async (input: { watchId: string; kind: string; baseSha?: string | null }) =>
         run({ id: "run9", watchId: input.watchId, kind: "merge", status: "queued", baseSha: input.baseSha ?? null }),
@@ -562,6 +567,23 @@ export function fakeClient() {
     },
   };
   return { fake, client: fake as unknown as Client, lease };
+}
+
+// The runs of a fake api as raw JSON, read by the real client: listReadable and get parse each row as the
+// contract does, so a row with an unknown kind is unreadable. The list filters by status. get answers a run that is not in rows with run().
+export function serveRuns(fake: ReturnType<typeof fakeClient>["fake"], rows: unknown[]): void {
+  const api = createClient({
+    baseUrl: "http://api",
+    fetch: (async (url: string) => {
+      const { pathname: path, searchParams } = new URL(url);
+      const status = searchParams.get("status");
+      if (path === "/runs") return Response.json(rows.filter((x) => status === null || (x as { status?: unknown }).status === status));
+      const runId = decodeURIComponent(path.slice("/runs/".length));
+      return Response.json(rows.find((x) => (x as { id?: unknown }).id === runId) ?? run({ id: runId }));
+    }) as unknown as typeof fetch,
+  });
+  fake.runs.listReadable.mockImplementation((params) => api.runs.listReadable(params));
+  fake.runs.get.mockImplementation((id) => api.runs.get(id));
 }
 
 export type Script = (ctx: {
