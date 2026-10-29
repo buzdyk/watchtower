@@ -26,6 +26,7 @@ import {
   UnreadableRunError,
   type Wakeup,
 } from "@watchtower/contract";
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, toReport } from "./checkout.ts";
 import { DEFAULT_CONFIG, type HandoffAfterDev, type MergeMain } from "./config.ts";
@@ -223,6 +224,13 @@ export const WAKE_TOPICS: ReadonlySet<string> = new Set(["runs", "wakeups"]);
 
 // The longest wait before a claim after a stop.
 const CLAIM_RETRY_MAX_MS = 60 * 60_000;
+
+// The reason of the claim stop when the contract of the runner is not the contract of the api.
+export const CONTRACT_STOP =
+  "The contract of this runner is not the contract of the api. Restart the runner: make runner, or the runner action of the Ops page.";
+
+// The longest wait for GET /health before a claim.
+const HEALTH_TIMEOUT_MS = 5_000;
 
 // The pause at a Claude usage limit when the SDK gives no reset time, or a reset time that is less than
 // USAGE_LIMIT_MIN_MS ahead.
@@ -556,6 +564,15 @@ export function createRunner({
     const diskFull = await diskHeld();
     if (paused || diskFull) return;
     if (claimStop && now() < claimStop.retryAt) return;
+    if (await otherContract()) {
+      await stopClaim(CONTRACT_STOP);
+      return;
+    }
+    if (claimStop?.reason === CONTRACT_STOP) {
+      log("claim: the contract of the api is the contract of this runner. The runner claims runs again.");
+      claimStop = null;
+      await reportClaim();
+    }
     while (working.size < maxRuns) {
       let r: Run | null;
       try {
@@ -646,6 +663,20 @@ export function createRunner({
     log(`claim: ${err.message}`);
     unfailed.set(err.runId, error);
     await failUnfailed();
+  }
+
+  // True when GET /health gives a contract version that is not the version of this runner. The api reloads
+  // the contract after a checkout update, and the runner keeps the contract that it started with, so the
+  // check runs before each claim. An api that does not answer, or that sends no version, gives false: the
+  // claim handles its error as before.
+  async function otherContract(): Promise<boolean> {
+    try {
+      const { contract } = await client.health({ timeoutMs: HEALTH_TIMEOUT_MS });
+      return contract !== undefined && contract !== CONTRACT_VERSION;
+    } catch (err) {
+      log(`claim: the runner cannot read the contract version of the api. It claims as before: ${err}`);
+      return false;
+    }
   }
 
   // The claim gave no run that the runner can fail by its ID. The runner stops claiming, and backs off

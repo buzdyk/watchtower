@@ -1,3 +1,4 @@
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { Hono } from "hono";
 import { bearerAuth } from "./auth.ts";
 import type { ChangeFeed } from "./changes.ts";
@@ -41,7 +42,7 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   // The routes write only through db.write.
   const db = api(store);
 
-  app.get("/health", (c) => c.json({ ok: true }));
+  app.get("/health", (c) => c.json({ ok: true, contract: CONTRACT_VERSION }));
   if (token) app.use("*", bearerAuth(token));
   // Postgres does not store the character U+0000, so a path or query parameter with it gets a 400 and not a 500.
   // The URL parser writes U+0000 in the path as %00. The check reads the raw path, so a bad % escape cannot throw.

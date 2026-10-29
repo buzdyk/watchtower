@@ -127,8 +127,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
   const id = (value: string) => encodeURIComponent(value);
 
   return {
-    // GET /health answers when the api runs.
-    health: (options?: RequestOptions) => call("GET", "/health", z.object({ ok: z.literal(true) }), undefined, options),
+    // GET /health answers when the api runs. contract is the CONTRACT_VERSION of the api. It is optional, so
+    // that a client can read an api that does not send it.
+    health: (options?: RequestOptions) =>
+      call("GET", "/health", z.object({ ok: z.literal(true), contract: z.string().optional() }), undefined, options),
     questions: {
       create: (input: s.CreateQuestion) => call("POST", "/questions", s.Question, input),
       // A decision the agent took without asking: an answered question, with no wakeup.

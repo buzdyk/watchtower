@@ -1,3 +1,4 @@
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   Ask,
@@ -465,7 +466,7 @@ export function fakeClient() {
     disk: {
       report: vi.fn(async (input: ReportDisk) => ({ report: { ...input, reportedAt: now } })),
     },
-    health: vi.fn(async (_options?: unknown) => ({ ok: true as const })),
+    health: vi.fn(async (_options?: unknown): Promise<{ ok: true; contract?: string }> => ({ ok: true, contract: CONTRACT_VERSION })),
     supervisor: {
       report: vi.fn(async (input: { pid: number }) => ({ ...input, reportedAt: now })),
     },
