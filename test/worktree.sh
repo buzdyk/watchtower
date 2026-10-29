@@ -508,7 +508,7 @@ out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_HANG_FETCH=1 WORKTREE_FETCH_TIMEOUT=1 mw
 check "a fetch that hangs: a warning and the worktree, in less than 15 s" \
   '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/slow" ] && [[ $out == *"WARN: git fetch origin"* ]] && [ $((SECONDS - start)) -lt 15 ]'
 
-# WORKTREE_SKIP_FETCH=1: the caller fetched (the runner, in its fetch queue). The script runs no fetch.
+# WORKTREE_SKIP_FETCH=1: the caller fetched. The script runs no fetch.
 out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" GIT_STUB_HANG_FETCH=1 WORKTREE_SKIP_FETCH=1 mw NAME=nofetch 2>&1); rc=$?
 check "WORKTREE_SKIP_FETCH=1: no git fetch, no warning, and the worktree" \
   '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/nofetch" ] && [ ! -e "$tmp/fetches" ] && [[ $out != *WARN* ]]'

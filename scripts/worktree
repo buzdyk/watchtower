@@ -10,8 +10,7 @@
 #   BRANCH  the branch. Default: $NAME.
 #   BASE    the start of a new branch. Default: origin/main. Any ref, e.g. refs/pr/<n>.
 #   WORKTREE_SKIP_INSTALL=1  no pnpm install (the tests use it).
-#   WORKTREE_SKIP_FETCH=1    no git fetch origin: the caller fetched (the runner fetches in its
-#                            fetch queue, so that two fetches do not lock the same ref).
+#   WORKTREE_SKIP_FETCH=1    no git fetch origin: the caller fetched.
 #   WORKTREE_FETCH_TIMEOUT   the seconds that git fetch can take. Default: 60.
 #
 # The install: scripts/install-deps, in the dir of this script. It holds the install lock of the
