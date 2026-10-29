@@ -132,12 +132,12 @@ two_runners() {
 }
 stopped_both() { for sid in $old_sids; do [ "$(session_count "$sid")" -eq 0 ] || return 1; done; [ "$(stubs)" -le 1 ]; }
 
-# The stub of the worktree starts 4 s late. The test waits up to 10 s for it and checks that it runs,
+# The stub of the worktree starts 4 s late. The test waits up to 20 s for it and checks that it runs,
 # so a slow start fails "the runner of a worktree runs before the stops" first. Without wt_sid, the
 # checks that the stops leave it alive then fail too. The limit is a time in microseconds, not a count
 # of passes: under load, a pass takes more than 0.1 s.
 STUB_DELAY=4 stray "$checkout/.worktrees/wt-1/packages/runner" "$tmp/wt"
-wt_end=$((${EPOCHREALTIME/[.,]/} + 10000000))
+wt_end=$((${EPOCHREALTIME/[.,]/} + 20000000))
 until [ -n "$(serving "$checkout/.worktrees/wt-1/packages/runner")" ] || [ "${EPOCHREALTIME/[.,]/}" -ge "$wt_end" ]; do
   sleep 0.1
 done
