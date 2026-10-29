@@ -236,15 +236,24 @@ const USAGE_LIMIT_MIN_MS = 60_000;
 
 // The wakeups whose turn completes a turn that was cut: a stop of the runner, or a usage limit.
 const CUT = new Set<string>(["runner-restarted", "usage-limit"]);
+// The wakeups of an answer of the user.
+const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
 
 // The block of an answer or chat-reply wakeup whose change to running got a 409. watchId and issue: the watch
 // and the issue of the run. While a running run has the same watch or the same issue, each change to running
 // gets a 409. seen: the count of runs changes at the start of the resume, or null when serve read no stream then.
-type Block = { watchId: string; issue: string | null; seen: number | null };
+// noted: the chat has the note of the wakeup.
+type Block = { watchId: string; issue: string | null; seen: number | null; noted: boolean };
 
 // A pause of the runner at a usage limit, in milliseconds by the clock of the runner. limit: the
 // rateLimitType of the SDK, or null when the runner does not know it.
 type Pause = { since: number; until: number; limit: string | null };
+
+// The start of the chat note of a failed turn. A turn that put text of the agent in the chat replied, so the
+// note does not say that the agent could not reply.
+function failedTurn(replied: boolean): string {
+  return replied ? "The turn of the agent failed" : "The agent could not reply";
+}
 
 const SERVER = "watchtower";
 // The wakeups that start no agent turn.
@@ -986,16 +995,31 @@ export function createRunner({
         }
         return "done";
       }
-      // The run is running, or another run is active. The wakeup stays pending, and a later poll resumes the
-      // run. A running run with no turn gets no heartbeat: the heartbeat check interrupts it, and its
-      // runner-restarted wakeup goes first. The error of the 409 gives the case, as the watch can change
-      // after the update. One log line for each wakeup, not one for each poll.
+      // The run is running, or another run is active: the wakeup stays pending, and a later poll tries it again.
+      // The error of the 409 gives the case. One log line for each wakeup. A message or an answer of the user
+      // gets one note for each batch, marked when its post succeeds. A restart or usage-limit wakeup gets none.
+      // A 409 on a run that was not running at the read is a race with the resume of another runner: no note.
       const until = err.message === RUN_IS_RUNNING ? "it stops running" : "the other run ends";
+      const many = wakeups.length > 1;
+      const answers = many ? "Your answers wait" : "Your answer waits";
+      const what = wakeup.reason === "chat-reply" ? "Your message waits" : ANSWERED.has(wakeup.reason) ? answers : null;
+      const raced = err.message === RUN_IS_RUNNING && r.status !== "running";
+      let unnoted = false;
       for (const w of wakeups) {
-        const logged = blocked.has(w.id);
-        blocked.set(w.id, { watchId: r.watchId, issue: r.issue, seen });
-        if (logged) continue;
+        const block = blocked.get(w.id);
+        if (!block?.noted) unnoted = true;
+        blocked.set(w.id, { watchId: r.watchId, issue: r.issue, seen, noted: block?.noted ?? false });
+        if (block) continue;
         log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} resumes when ${until}.`);
+      }
+      if (what !== null && !raced && unnoted) {
+        const text = `${what}: ${err.message}. The agent gets ${many && what === answers ? "them" : "it"} when ${until}.`;
+        if (await postNote(r.id, text)) {
+          for (const w of wakeups) {
+            const block = blocked.get(w.id);
+            if (block) block.noted = true;
+          }
+        }
       }
       return "done";
     }
@@ -1277,6 +1301,8 @@ export function createRunner({
     let error: string | null = null;
     // True when the agent did not start: the handoff or merge run has no PR to work on.
     let notStarted = false;
+    // True when the chat has text of the agent from this turn. Text of a subagent does not count.
+    let replied = false;
     // A turn in the primary checkout waits for an update that runs, and no update starts during the turn.
     const inCheckout = cwd === worktrees.root;
     if (inCheckout) inRoot.add(r.id);
@@ -1427,7 +1453,12 @@ export function createRunner({
           const text = masked(assistantText(message), env);
           const subagent = subagentOf(subagents, message);
           // The chat is the chat of the watch of the run.
-          if (text) await retryPost((o) => client.runs.addMessage(r.id, { text, subagent }, o)).catch((err) => log(`message ${r.id}: ${err}`));
+          if (text) {
+            await retryPost((o) => client.runs.addMessage(r.id, { text, subagent }, o)).then(
+              () => (replied ||= message.parent_tool_use_id === null),
+              (err) => log(`message ${r.id}: ${err}`),
+            );
+          }
         } else if (message.type === "result") {
           const failed = resultError(message);
           error = failed === null ? null : masked(failed, env);
@@ -1477,7 +1508,7 @@ export function createRunner({
     if (keepWaiting && !tools.handedBack()) {
       if (error) {
         log(`chat turn of run ${r.id}: ${error}. The run waits again.`);
-        // The user sees in the chat that the agent did not reply, and what the run waits for. A run can wait
+        // The user sees in the chat that the turn failed, and what the run waits for. A run can wait
         // with no question open: for the turn of an answer, or for the publish of the draft of a scoping run
         // on an issue. For example, the user answered while the run was interrupted, and the restart turn
         // failed.
@@ -1487,7 +1518,7 @@ export function createRunner({
           : scoping && r.issue
             ? await draftWait(r.issue, r.id)
             : await answerWait(r.id);
-        const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.${wait}`, env);
+        const text = masked(`${failedTurn(replied)}: ${error.replace(/\.+$/, "")}.${wait}`, env);
         await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
       }
       return { outcome: "waiting", error: null, asked: false };
@@ -1503,7 +1534,14 @@ export function createRunner({
     // The chat turn did not fix the failed run: it opened no PR and did not hand back. A failed open_pr
     // call gives its own error below. A chat turn does not fix a failed handoff or merge run.
     const fixed = r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null);
+    // The new error goes to the log and to the chat, so the user sees that the turn failed.
     if (failed && (r.kind === "implementation" || onPr) && !fixed) {
+      if (error) {
+        const said = error.replace(/\.+$/, "");
+        log(`turn of run ${r.id}: ${said}. The run stays failed with its earlier error.`);
+        const text = masked(`${failedTurn(replied)}: ${said}.`, env);
+        await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
+      }
       return { outcome: "failed", error: failed.error, asked: false };
     }
     // An implementation run ends with a PR or a hand back. An earlier turn can have opened the PR.
@@ -1562,8 +1600,12 @@ export function createRunner({
   }
 
   // Posts the note in the messages of the watch. A failed post logs, and the turn goes on.
-  async function postNote(runId: string, text: string): Promise<void> {
-    await retryPost((o) => client.runs.addMessage(runId, { text }, o)).catch((err) => log(`note ${runId}: ${err}`));
+  // True when the post succeeds.
+  async function postNote(runId: string, text: string): Promise<boolean> {
+    return retryPost((o) => client.runs.addMessage(runId, { text }, o)).then(
+      () => true,
+      (err) => (log(`note ${runId}: ${err}`), false),
+    );
   }
 
   // The sentence of the chat after a failed chat turn of a scoping run with no open question. The sentence
