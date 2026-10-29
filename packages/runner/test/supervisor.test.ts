@@ -16,7 +16,7 @@ import {
   SUPERVISOR_STOPPED,
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
-import { fakeClient, init, question, result, run, settled, wakeup } from "./fakes.ts";
+import { assistant, fakeClient, init, question, result, run, settled, wakeup } from "./fakes.ts";
 import { callTool, fakeExec, isRead, tempCheckout } from "./ops-fakes.ts";
 
 type Turn = (ctx: {
@@ -117,6 +117,7 @@ describe("the supervisor", () => {
     const s = await setup([
       async function* ({ call }) {
         yield init("sdk-ops");
+        yield assistant([{ type: "text", text: "I start the stack." }]);
         await call(OP_EXECUTE);
         await call(OP_HEALTH);
         await call(OP_FINISH, { status: "done", summary: "The stack is up." });
@@ -126,6 +127,7 @@ describe("the supervisor", () => {
     s.fake.runs.claim.mockResolvedValueOnce(opsRun());
     await tickAndWait(s.supervisor);
     expect(s.fake.runs.claim).toHaveBeenCalledWith({ kind: "ops" });
+    expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: "I start the stack." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(s.fake.wakeups.pending).toHaveBeenCalledWith({ kind: "ops" });
     const { prompt, options } = s.calls[0]!;
     expect(prompt).toBe(opsPrompt("up"));
