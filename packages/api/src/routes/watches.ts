@@ -7,9 +7,9 @@ import {
   CreateSuggestion,
   CreateWatch,
   LinkWatch,
+  DEV_STATUSES,
   DONE_WAITS,
   MergedWatch,
-  SCOPED_STATUS,
   SetWatchPr,
   StartWatchRun,
   Watch,
@@ -255,8 +255,8 @@ async function issueStatus(store: Reader, issue: string | null): Promise<string 
   return (await first(store.select({ status: issues.status }).from(issues).where(eq(issues.key, issue)).limit(1)))?.status ?? null;
 }
 
-// A run that the user starts in the watch. A dev run needs an issue that has passed scoping: the issue is
-// in Todo. insertRun refuses a watch with an active run.
+// A run that the user starts in the watch. A dev run needs an issue in DEV_STATUSES: the issue has passed
+// scoping, or an earlier dev run moved it to In Progress. insertRun refuses a watch with an active run.
 async function startRun(store: Store, id: string, input: { kind: StartKind; prompt: string }): Promise<Run> {
   const watch = await requireWatch(store, id);
   requireNotDone(watch);
@@ -264,8 +264,8 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
   if (input.kind === "implementation") {
     if (!watch.issue) throw conflict("a dev run needs a watch with an issue");
     const status = await issueStatus(store, watch.issue);
-    if (status !== SCOPED_STATUS) {
-      throw conflict(`issue ${watch.issue} has not passed scoping: it is ${status ?? "not synced"}, not ${SCOPED_STATUS}`);
+    if (!status || !DEV_STATUSES.includes(status)) {
+      throw conflict(`issue ${watch.issue} has not passed scoping: it is ${status ?? "not synced"}, not ${DEV_STATUSES.join(" or ")}`);
     }
   }
   return insertRun(store, watch, input.kind, input.prompt);

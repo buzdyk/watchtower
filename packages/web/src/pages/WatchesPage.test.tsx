@@ -1102,7 +1102,7 @@ describe("bulk actions", () => {
     const user = setupUser(signal);
     const client = fakeClient({ inProgress: async () => scoping() });
     client.watches.startRun.mockImplementation(async (id) => {
-      if (id === "w2") throw new ApiRequestError(409, { error: "issue WT-2 has not passed scoping: it is Scoping, not Todo" });
+      if (id === "w2") throw new ApiRequestError(409, { error: "issue WT-2 has not passed scoping: it is Scoping, not Todo or In Progress" });
       return run({ id: `r-${id}`, watchId: id, kind: "implementation" });
     });
     const v = view(client, "/watches/scoping");

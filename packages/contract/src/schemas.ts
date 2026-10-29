@@ -550,8 +550,11 @@ export const StartWatchRun = z.object({
 });
 
 // The Linear status in which an issue has passed scoping: it has its spec. The publish of a draft moves the
-// issue to it, the runner starts a dev run on it, and POST /watches/:id/runs starts a dev run only then.
+// issue to it, and the runner starts a dev run on it. POST /watches/:id/runs gates on DEV_STATUSES.
 export const SCOPED_STATUS = "Todo";
+
+// The Linear statuses in which a dev run can start: the issue has passed scoping, or an earlier dev run started on it.
+export const DEV_STATUSES: readonly string[] = [SCOPED_STATUS, "In Progress"];
 
 // The body of POST /watches/:id/issue: the Linear issue of a watch that started without one.
 export const LinkWatch = z.object({ issue: IssueKey });
