@@ -109,27 +109,13 @@ async function hasRunOfKind(store: Reader, watchId: string, kind: "chat" | "ops"
   return Boolean(row);
 }
 
-// Throws 409 when a chat is not done: one chat at a time is open (ADR 0011).
-async function requireNoOpenChat(store: Reader) {
-  const open = await first(
-    store
-      .selectDistinct({ id: watches.id })
-      .from(watches)
-      .innerJoin(runs, eq(runs.watchId, watches.id))
-      .where(and(isNull(watches.doneAt), eq(runs.kind, "chat")))
-      .limit(1),
-  );
-  if (open) throw conflict(`chat ${open.id} is not done: mark it done first`);
-}
-
 // Starts the watch and its first run. An open sighting of the issue becomes watched, with the
-// prompt as its message. A chat starts only when no other chat is open.
+// prompt as its message. More than one chat can be open (ADR 0019).
 export async function startWatch(
   store: Store,
   input: { issue: string | null; kind: StartKind; prompt: string },
 ): Promise<StartedWatch> {
   if (input.issue) await requireNoOpenWatch(store, input.issue);
-  if (input.kind === "chat") await requireNoOpenChat(store);
   const at = now();
   const [watch] = await store
     .insert(watches)
@@ -262,12 +248,11 @@ async function markMerged(store: Store, id: string, prUrl: string, mergedAt: str
 }
 
 // The user opens a done watch again, to start more runs or send more messages in it. The runs stay as
-// they are. An open watch stays as it is. A chat opens again only when no other chat is open.
+// they are. An open watch stays as it is.
 async function reopen(store: Store, id: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (!watch.doneAt) return watch;
   if (watch.issue) await requireNoOpenWatch(store, watch.issue);
-  if (await isChat(store, watch.id)) await requireNoOpenChat(store);
   const [row] = await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id)).returning(fields(watches));
   return row!;
 }
