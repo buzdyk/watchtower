@@ -2543,6 +2543,41 @@ describe("merge runs that the runner queues", () => {
     expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(checkout.update.mock.invocationCallOrder[0]!);
   });
 
+  it("start the skip of a local blocker only after the fetch of a check ends", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout();
+    checkout.blocked.mockResolvedValue("the checkout has uncommitted changes");
+    const { runner, github } = behind([watchRow()], { checkout });
+    github.fetch.mockImplementationOnce(() => pending.promise);
+    const check = runner.queueMerges();
+    await runner.updateCheckout(true);
+    await settled();
+    expect(checkout.skip).not.toHaveBeenCalled();
+    pending.resolve();
+    await check;
+    await vi.waitFor(() => expect(checkout.skip).toHaveBeenCalledTimes(1));
+    expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(checkout.skip.mock.invocationCallOrder[0]!);
+  });
+
+  it("start the fetch of a check only after the skip of a local blocker ends", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout();
+    checkout.blocked.mockResolvedValue("the checkout has uncommitted changes");
+    checkout.skip.mockImplementation(async (reason) => {
+      await pending.promise;
+      return { status: "skipped", reason, commit: "3333333cccc", behind: 2 };
+    });
+    const { runner, github } = behind([watchRow()], { checkout });
+    await runner.updateCheckout(true);
+    const check = runner.queueMerges();
+    await settled();
+    expect(checkout.skip).toHaveBeenCalledTimes(1);
+    expect(github.fetch).not.toHaveBeenCalled();
+    pending.resolve();
+    await check;
+    expect(github.fetch).toHaveBeenCalled();
+  });
+
   it("do not update the checkout after stop when the update waits for a fetch", async () => {
     const pending = deferred();
     const checkout = fakeCheckout();
@@ -3598,7 +3633,7 @@ describe("the primary checkout", () => {
     hung.resolve();
     await update;
     await runner.idle();
-    // blocked() throws on the timeout, so the update runs as without blocked(), and lists the stacks again.
+    // blocked() throws on the timeout, and the update lists the stacks again.
     expect(order).toEqual(["docker killed", "docker killed", "agent"]);
     await runner.stop();
     expect(fake.checkout.report).toHaveBeenCalledWith({
@@ -3675,6 +3710,7 @@ describe("the primary checkout", () => {
     const { fake, runner } = setup({ checkout });
     await runner.updateCheckout(true);
     await runner.updateCheckout(true);
+    expect(checkout.blocked).toHaveBeenCalledTimes(1);
     expect(checkout.skip).toHaveBeenCalledTimes(1);
     expect(checkout.update).not.toHaveBeenCalled();
     let stopped = false;

@@ -1786,12 +1786,11 @@ export function createRunner({
       .finally(() => (hinting = undefined));
   }
 
-  // Fast-forwards the primary checkout in the background, at most once each checkoutMs. force skips the
-  // wait, for a run that starts there. At most one update at a time, and none during a turn there: then
-  // the runner only checks the checkout. A failed update leaves the checkout as it is, and the run reads
-  // it as it is. The runner reads the local blockers first, out of the queue of the fetches: when one stops
-  // the fast-forward, the update returns at once, and the fetch, the count and the report of the skip come
-  // after, in the queue (skipCheckout). A read of the blockers that fails gives the update as before.
+  // Fast-forwards the primary checkout in the background, at most once each checkoutMs. force skips the wait,
+  // for a run that starts there. At most one update at a time, and none during a turn there: then the runner
+  // only checks the checkout. A failed update leaves the checkout as it is. The update reads the local blockers
+  // first, out of the queue of the fetches. A blocker returns the update at once, and skipCheckout fetches,
+  // counts and reports in the queue. A failed read gives a full update.
   function updateCheckout(force = false): Promise<void> {
     if (!checkout || checkoutStopped) return Promise.resolve();
     if (updating) return updating;
