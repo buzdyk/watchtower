@@ -270,7 +270,14 @@ endef
 # sessionEnv of the runner removes the same state of make from the env of the agent.
 MAKE_STATE := MAKEFLAGS MFLAGS MAKELEVEL MAKEOVERRIDES MAKE_TERMOUT MAKE_TERMERR WORKTREE WORKTREE_RUNNER DATA ENV_FILE \
 	PRIMARY_ENV_FILE
-UNSET_ENV = $(addprefix -u ,$(sort $(MAKE_STATE) $(filter-out WATCHTOWER_%,$(foreach v,$(.VARIABLES),$(if $(filter command line,$(origin $(v))),$(v))))))
+# $(call strip_chars,x,chars) is x without each of the chars.
+strip_chars = $(if $(2),$(call strip_chars,$(subst $(firstword $(2)),,$(1)),$(wordlist 2,$(words $(2)),$(2))),$(1))
+NAME_CHARS := _ a b c d e f g h i j k l m n o p q r s t u v w x y z A B C D E F G H I J K L M N O P Q R S T U V W X Y Z \
+	0 1 2 3 4 5 6 7 8 9
+# $(call shell_name,x) is x when x is a name of the shell, [A-Za-z_][A-Za-z0-9_]*, else empty.
+shell_name = $(if $(call strip_chars,$(1),$(NAME_CHARS)),,$(if $(filter 0% 1% 2% 3% 4% 5% 6% 7% 8% 9%,$(1)),,$(1)))
+COMMAND_LINE_NAMES = $(foreach v,$(.VARIABLES),$(if $(filter command line,$(origin $(v))),$(call shell_name,$(v))))
+UNSET_ENV = $(addprefix -u ,$(sort $(MAKE_STATE) $(filter-out WATCHTOWER_%,$(COMMAND_LINE_NAMES))))
 
 define start_runner
 if [ -n "$(NO_RUNNER_PORT)" ]; then \

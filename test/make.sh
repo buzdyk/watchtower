@@ -700,5 +700,16 @@ check "the runner gets no command-line variable of make, and keeps WATCHTOWER_AP
 check "the supervisor gets no command-line variable of make, and keeps WATCHTOWER_API_URL" '! grep "^stub env " "$tmp/supervisor.log" && grep -q "^stub supervisor .* api http://localhost:$port$" "$tmp/supervisor.log"'
 m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
 
+# Make exports only a command-line variable with a name of the shell. Another name does not go into
+# the env -u of the start: with X&true there, the shell starts env in the background, and env shows
+# the whole env, with the token, on the terminal (WT-187).
+: > "$tmp/runner.log"; : > "$tmp/supervisor.log"
+out=$(WATCHTOWER_TOKEN=t-187 m COMPOSE=true up 'X&true=1' FOO=1 2>&1)
+logged "^stub runner "
+for _ in $(seq 30); do grep -q "^stub supervisor " "$tmp/supervisor.log" && break; sleep 0.1; done
+check "up with a command-line variable that is not a name of the shell starts a runner and a supervisor" 'alive "$(cat "$tmp/runner.pid")" && [ "$(sups)" -eq 1 ] && grep -q "^stub runner " "$tmp/runner.log"'
+check "up with a command-line variable that is not a name of the shell shows no env" '! grep -q "^WATCHTOWER_TOKEN=" <<<"$out"'
+check "up with a command-line variable that is not a name of the shell removes FOO" '! grep "^stub env FOO" "$tmp/runner.log" "$tmp/supervisor.log"'
+m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
