@@ -496,8 +496,8 @@ describe("runs", () => {
     });
   });
 
-  // Only the turn of a running run sets it waiting. A late change of a turn that another runner interrupted
-  // must not make an interrupted or ended run active again, so that an answer starts no second turn.
+  // Only a running run becomes waiting. A late change of a turn that another runner interrupted, or of a run that
+  // ended, does not make the run active again. Then an answer starts no second turn. A waiting run stays waiting.
   describe("the change to waiting", () => {
     it("sets a running run waiting", async () => {
       const { client } = await setup();
@@ -505,7 +505,7 @@ describe("runs", () => {
       expect((await client.runs.update(run.id, { status: "waiting" })).status).toBe("waiting");
     });
 
-    it("gives 409 on an interrupted, failed, done or waiting run, and changes nothing", async () => {
+    it("gives 409 on an interrupted, failed or done run, and changes nothing", async () => {
       const { call, client } = await setup();
       const interrupted = await agentRun(client, "WT-1");
       await client.runs.interrupt(interrupted.id, "The runner stopped.");
@@ -513,20 +513,29 @@ describe("runs", () => {
       await client.runs.update(failed.id, { status: "failed", error: "Linear is down" });
       const done = await agentRun(client, "WT-3");
       await client.runs.update(done.id, { status: "done" });
-      const waiting = await agentRun(client, "WT-4");
-      await client.runs.update(waiting.id, { status: "waiting" });
 
       for (const [run, before] of [
         [interrupted, "interrupted"],
         [failed, "failed"],
         [done, "done"],
-        [waiting, "waiting"],
       ] as const) {
         const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "waiting", worktree: "/w" });
         expect(status).toBe(409);
         expect(body).toEqual({ error: RUN_IS_NOT_RUNNING });
         expect(await client.runs.get(run.id)).toMatchObject({ status: before, worktree: null });
       }
+    });
+
+    // The client sends the change again after a timeout, and the first change can be in the store.
+    it("leaves a waiting run as it is for a change to waiting, with 200", async () => {
+      const { call, client } = await setup();
+      const run = await agentRun(client);
+      const waiting = await client.runs.update(run.id, { status: "waiting" });
+
+      const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "waiting", worktree: "/w" });
+      expect(status).toBe(200);
+      expect(body).toEqual(waiting);
+      expect(await client.runs.get(run.id)).toEqual(waiting);
     });
   });
 });

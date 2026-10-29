@@ -279,8 +279,11 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const run = await requireRun(tx, c.req.param("id"));
         // A run has one agent turn at a time: the change to running is the lock of the turn.
         if (input.status === "running" && run.status === "running") throw conflict(RUN_IS_RUNNING);
-        // Only the turn of a running run sets it waiting, at the end of the turn. A late change of a turn that
-        // another runner interrupted, or of a run that ended, does not make the run active again.
+        // Only a running run becomes waiting. A late change of a turn that another runner interrupted, or of a
+        // run that ended, does not make the run active again. A waiting run stays waiting with no write and no
+        // change event: the client sends a change again after a timeout, and the first change can be in the
+        // store. The other keys of the body do not change the run.
+        if (input.status === "waiting" && run.status === "waiting") return withStack(tx, run);
         if (input.status === "waiting" && run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
         if (input.status && active.includes(input.status)) {
           // A done or failed run that becomes active again, for example on a chat message or an answer,

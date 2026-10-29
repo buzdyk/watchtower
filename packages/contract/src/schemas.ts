@@ -644,8 +644,8 @@ export const INTERRUPT_LIMIT = 3;
 // The error of the 409 of a change to running on a run that is running.
 export const RUN_IS_RUNNING = "the run is running";
 
-// The error of the 409 of a change to waiting on a run that is not running. Only the turn of a run sets it
-// waiting, so an ended or interrupted run does not become waiting.
+// The error of the 409 of a change to waiting on a run that is not running. An ended or interrupted run does
+// not become waiting. A waiting run stays waiting, with no 409.
 export const RUN_IS_NOT_RUNNING = "the run is not running";
 
 // --- Issues ----------------------------------------------------------------
