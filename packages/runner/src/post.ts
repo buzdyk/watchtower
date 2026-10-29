@@ -1,6 +1,6 @@
 import { ApiRequestError, ApiTimeoutError, type RequestOptions } from "@watchtower/contract";
 
-// The timeout of each try of a post. A try with no answer in this time is tried again.
+// The timeout of each try of a post.
 export const POST_TIMEOUT_MS = 5_000;
 // The waits between the tries of a post: 3 tries take at most 18 s, inside ACTIVITY_FLUSH_MS.
 export const POST_WAITS_MS = [1_000, 2_000];

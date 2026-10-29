@@ -58,7 +58,7 @@ The pull never resets, stashes or forces. When the fast-forward succeeds and `ma
 
 ## Restarts and the api
 
-When the api does not answer, the supervisor tries each api call again every 2 seconds until the api answers. `make up` recreates the api, and `tsx watch` restarts it after a pull. A post of a chat message or of an activity record that gets no answer in 5 s is the exception: it gets at most 3 tries, as in the runner (see the activity log in [runner.md](runner.md)).
+When the api does not answer, the supervisor tries each api call again every 2 s until the api answers. `make up` recreates the api, and `tsx watch` restarts it after a pull. A post of a chat message or of an activity record that gets no answer in 5 s is the exception: it gets at most 3 tries, as in the runner (see the activity log in [runner.md](runner.md)).
 
 When the supervisor stops, it interrupts the run of its turn. When it crashes, its run stays running with no heartbeat. The next supervisor interrupts an ops run after 3 missed heartbeats (90 seconds). The `runner-restarted` wakeup of the interrupt resumes the run. A command that ran in the cut turn has no result in the new turn, so the run then fails with the state that `op_health` reads.
 
