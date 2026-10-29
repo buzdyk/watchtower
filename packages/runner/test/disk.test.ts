@@ -328,13 +328,22 @@ describe("the prune of createDisk", () => {
 
   it("kills a real make prune that does not end in the time limit, and the prune settles with exit code 124", async () => {
     const dir = await sleepingPrune();
-    const disk = createDisk({ minFree: MIN_FREE, pruneCwd: dir, pruneTimeoutMs: 300 });
+    const disk = createDisk({ minFree: MIN_FREE, pruneCwd: dir, pruneTimeoutMs: 1500 });
     const started = Date.now();
-    const result = await disk.prune!();
+    const pruning = disk.prune!();
+    // The pid is read while the prune runs: the file can be empty for a moment, and pid 0 is the group of the test.
+    const pid = await vi.waitFor(
+      async () => {
+        const pid = Number(await readFile(join(dir, "child.pid"), "utf8"));
+        expect(pid).toBeGreaterThan(0);
+        return pid;
+      },
+      { timeout: 1500 },
+    );
+    const result = await pruning;
     expect(Date.now() - started).toBeLessThan(5000);
     expect(result).toEqual({ exitCode: 124, output: expect.stringMatching(/make prune did not end in .* min\n$/) });
     expect(result.output).not.toContain("The operation was aborted");
-    const pid = Number(await readFile(join(dir, "child.pid"), "utf8"));
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" })));
   });
 
@@ -343,6 +352,22 @@ describe("the prune of createDisk", () => {
     const hung = createDisk({ minFree: MIN_FREE, pruneCwd: "/cli", exec: abortable(vi.fn()), pruneTimeoutMs: 60_000 });
     const pruning = hung.prune!();
     hung.stop!();
+    expect(await pruning).toEqual({ exitCode: 127, output: "The operation was aborted\n" });
+  });
+
+  it("gives the abort error for a stop, also when the time limit ends before the prune settles", async () => {
+    // An exec that settles 100 ms after its abort: the time limit of 50 ms ends after the stop and before the settle.
+    const late: Exec = (_file, _args, { signal }) =>
+      new Promise((resolve) => {
+        signal!.addEventListener(
+          "abort",
+          () => setTimeout(() => resolve({ exitCode: 127, output: "The operation was aborted\n" }), 100),
+          { once: true },
+        );
+      });
+    const disk = createDisk({ minFree: MIN_FREE, pruneCwd: "/cli", exec: late, pruneTimeoutMs: 50 });
+    const pruning = disk.prune!();
+    disk.stop!();
     expect(await pruning).toEqual({ exitCode: 127, output: "The operation was aborted\n" });
   });
 
