@@ -1163,6 +1163,116 @@ describe("implementation runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
   });
 
+  it("leave a failed run failed, with its earlier error, after a chat turn that fails, and tell the user in the chat and the log", async () => {
+    const logs: string[] = [];
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      env: { LINEAR_TOKEN: "lin_api_secret" },
+      log: (line) => logs.push(line),
+      script: async function* () {
+        yield init("sdk-1");
+        throw new Error("overloaded lin_api_secret.");
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
+    expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded [redacted]." }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(logs).toEqual(["turn of run run1: Error: overloaded [redacted]. The run stays failed with its earlier error."]);
+  });
+
+  it("leave a failed run failed, with its earlier error, after the restart turn of its chat turn fails, and tell the user", async () => {
+    const logs: string[] = [];
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      log: (line) => logs.push(line),
+      script: async function* () {
+        yield init("sdk-1");
+        throw new Error("overloaded");
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({
+        kind: "implementation",
+        status: "interrupted",
+        chatBefore: { status: "failed", error: "The agent ended without a PR." },
+        branch: "greg/wt-12",
+        worktree: "/wt",
+      }),
+    );
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded." }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(logs).toEqual(["turn of run run1: Error: overloaded. The run stays failed with its earlier error."]);
+  });
+
+  // The agent replied before the error, so the note does not say that it could not reply.
+  it("leave a failed run failed after a chat turn that replies and then fails, and say that the turn failed", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      env: { LINEAR_TOKEN: "lin_api_secret" },
+      script: async function* () {
+        yield init("sdk-1");
+        yield assistant([{ type: "text", text: "Because X." }]);
+        throw new Error("overloaded lin_api_secret.");
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
+    expect(fake.runs.addMessage.mock.calls).toEqual([
+      ["run1", { text: "Because X.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: "The turn of the agent failed: Error: overloaded [redacted]." }, { timeoutMs: POST_TIMEOUT_MS }],
+    ]);
+  });
+
+  it("leave a failed run waiting after a chat turn that asks", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("ask_question", {
+          question: "Push again?",
+          options: [
+            { key: "a", label: "Yes" },
+            { key: "b", label: "No" },
+          ],
+          recommendation: "a",
+        });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1" }));
+    // The API set the run waiting when it stored the question. The runner sends no end status.
+    expect(runUpdates()).toEqual([
+      [
+        "run1",
+        { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "failed", error: "The agent ended without a PR." } },
+      ],
+    ]);
+    expect(fake.runs.addMessage).not.toHaveBeenCalledWith("run1", expect.objectContaining({ text: expect.stringMatching(/could not reply/) }));
+  });
+
   it("end a failed run done after a chat turn that opens the PR", async () => {
     const { fake, runner, runUpdates, stored } = setup({
       queue: [],
