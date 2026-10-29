@@ -42,8 +42,7 @@ const issueColumns = { ...stored, blockers: blockersOf(issues.key) };
 // The order of GET /issues and GET /issues/titles: the newest update first, and the key breaks a tie.
 const listOrder = [desc(issues.updatedAt), desc(issues.key)] as const;
 
-// When the first sync started. The first call sets it: to fetchStartedAt, when the sync sends it and it is
-// earlier than at, else to at.
+// When the first sync started. The first call sets it to the earlier of fetchStartedAt and at.
 async function firstSync(store: Store, at: string, fetchStartedAt: string | undefined): Promise<string> {
   const row = await first(store.select().from(issueSync).limit(1));
   if (row) return row.firstSyncAt;

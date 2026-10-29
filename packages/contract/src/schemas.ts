@@ -751,7 +751,7 @@ export const UpsertIssue = Issue.omit({ syncedAt: true, blockers: true }).extend
 export const UpsertIssues = z.array(UpsertIssue);
 
 // The query of PUT /issues. fetchStartedAt: when the sync started to get all the issues from Linear. The first
-// PUT /issues sets the first sync to this time, or to the time of the PUT when it is earlier.
+// PUT /issues sets the first sync to the earlier of fetchStartedAt and the time of the PUT.
 export const UpsertIssuesQuery = z.object({ fetchStartedAt: Timestamp.optional() });
 
 // One "blocks" relation: blocker blocks issue.
