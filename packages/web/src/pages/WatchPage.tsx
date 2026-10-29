@@ -292,7 +292,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   };
   // The PR of the watch shows in the header as an icon link, not on its run cards.
   const prUrl = state.data?.watch.prUrl ?? null;
-  // An open watch can stay open after the merge of its PR. A done watch shows the done line instead.
+  // A watch can stay open after the merge of its PR. A done watch shows the done line instead.
   const prMerged = Boolean(state.data?.watch.prMergedAt && !state.data.watch.doneAt);
   // Mark done and Resume are in the Actions tab, so the header tells on each tab that the watch is done.
   // The line gets the focus after Mark done.

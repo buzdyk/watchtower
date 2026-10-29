@@ -1,4 +1,4 @@
-// The PR of an open watch merged. A done watch shows its done line instead.
+// The PR of the watch merged.
 export function PrMergedBadge() {
   return <span className="badge badge-done">PR merged</span>;
 }
