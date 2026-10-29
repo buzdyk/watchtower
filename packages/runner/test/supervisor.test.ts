@@ -58,7 +58,10 @@ const opsRun = (over: Partial<Run> = {}) =>
   run({ id: "ops1", watchId: "wops", issue: null, kind: "ops", opsAction: "up", status: "running", ...over });
 const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
 
-async function setup(turns: Turn[], over: { exec?: Parameters<typeof fakeExec>[0]; now?: () => number; probe?: Client } = {}) {
+async function setup(
+  turns: Turn[],
+  over: { exec?: Parameters<typeof fakeExec>[0]; now?: () => number; probe?: Client; heartbeatMs?: number } = {},
+) {
   const { fake, client, lease } = fakeClient();
   const exec = fakeExec(over.exec);
   const cwd = await tempCheckout();
@@ -75,6 +78,7 @@ async function setup(turns: Turn[], over: { exec?: Parameters<typeof fakeExec>[0
     log,
     ...(over.now ? { now: over.now } : {}),
     ...(over.probe ? { probe: over.probe } : {}),
+    ...(over.heartbeatMs ? { heartbeatMs: over.heartbeatMs } : {}),
   });
   return { fake, client, lease, exec, cwd, supervisor, calls: q.calls, log };
 }
@@ -347,6 +351,43 @@ describe("the supervisor", () => {
     await settled();
     await s.supervisor.stop();
     expect(release).toBeDefined();
+    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED);
+  });
+
+  it("waits on a stop for the op_execute in progress, with the heartbeat, then aborts the query and interrupts the run", async () => {
+    let aborted = false;
+    const s = await setup(
+      [
+        async function* ({ options, call }) {
+          yield init("sdk-ops");
+          options.abortController!.signal.addEventListener("abort", () => (aborted = true));
+          await call(OP_EXECUTE);
+          await new Promise<void>((resolve) => options.abortController!.signal.addEventListener("abort", () => resolve()));
+          throw new Error("aborted");
+        },
+      ],
+      { heartbeatMs: 1 },
+    );
+    const real = s.exec.exec.getMockImplementation()!;
+    let finish!: () => void;
+    s.exec.exec.mockImplementation(async (file, args, o) => {
+      if ([file, ...args].join(" ") !== "make up") return real(file, args, o);
+      await new Promise<void>((resolve) => (finish = resolve));
+      return { exitCode: 0, output: "make up: ok\n" };
+    });
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await s.supervisor.tick();
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    let stopped = false;
+    const stop = s.supervisor.stop().then(() => (stopped = true));
+    const beats = s.fake.runs.heartbeat.mock.calls.length;
+    await vi.waitFor(() => expect(s.fake.runs.heartbeat.mock.calls.length).toBeGreaterThan(beats + 2));
+    expect(stopped).toBe(false);
+    expect(aborted).toBe(false);
+    expect(s.fake.runs.interrupt).not.toHaveBeenCalled();
+    finish();
+    await stop;
+    expect(aborted).toBe(true);
     expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED);
   });
 

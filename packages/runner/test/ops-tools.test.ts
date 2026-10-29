@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
 import { commandEnv, OPS_COMMANDS, parseComposePs, pullFollowUp } from "../src/ops.ts";
@@ -335,6 +335,28 @@ describe("op_execute once", () => {
     const res = await callTool(make(), OP_EXECUTE);
     expect(res.error).toBe(true);
     expect(exec.lines().filter((l) => l === "make up")).toHaveLength(1);
+  });
+
+  it("executing resolves at once with no op_execute, and after the command of the op_execute in progress", async () => {
+    const { tools, exec } = await opsSetup("up");
+    await tools.executing();
+    const real = exec.exec.getMockImplementation()!;
+    let finish!: () => void;
+    exec.exec.mockImplementation(async (file, args, o) => {
+      if ([file, ...args].join(" ") !== "make up") return real(file, args, o);
+      await new Promise<void>((resolve) => (finish = resolve));
+      return { exitCode: 0, output: "make up: ok\n" };
+    });
+    const call = callTool(tools, OP_EXECUTE);
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    let done = false;
+    const waiting = tools.executing().then(() => (done = true));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(done).toBe(false);
+    finish();
+    await waiting;
+    expect((await call).error).toBe(false);
+    await tools.executing();
   });
 
   it("runs when a text of the agent starts with the words of the note", async () => {

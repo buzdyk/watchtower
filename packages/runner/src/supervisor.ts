@@ -79,7 +79,8 @@ export function createSupervisor({
   // The work on the one ops run of this process: a start or a resume.
   let busy: Promise<void> | null = null;
   let current: string | null = null;
-  const controllers = new Set<AbortController>();
+  // The controller of each turn in progress, with the ops tools of the turn.
+  const controllers = new Map<AbortController, OpsToolset>();
   let stopped = false;
   const mask = (text: string) => masked(text, env);
   // The claimed runs that the supervisor cannot read and did not fail yet: the ID and the error.
@@ -320,9 +321,9 @@ export function createSupervisor({
   // interrupted.
   async function turn(r: OpsRun, prompt: string, resumeId: string | null, onStart?: () => Promise<void>): Promise<void> {
     const abortController = new AbortController();
-    controllers.add(abortController);
     const beats = beat(r.id, abortController.signal);
     const tools: OpsToolset = opsTools({ client, probe, run: r, ops, mask, log });
+    controllers.set(abortController, tools);
     const activity = activityLog({ client, runId: r.id, mask, log });
     const stopAfter: HookCallback = async () =>
       tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : tools.finished() ? { continue: false, stopReason: "The ops run ended." } : {};
@@ -452,10 +453,13 @@ export function createSupervisor({
     while (busy) await busy;
   }
 
-  // Stops the turn in progress. Its run is interrupted, and the next supervisor resumes it.
+  // Stops the turn in progress. Its run is interrupted, and the next supervisor resumes it. An op_execute in
+  // progress ends first: an abort does not stop its command, and a SIGKILL of the supervisor can stop make up
+  // between the stop and the start of the runner. The heartbeat goes on until the abort.
   async function stop(): Promise<void> {
     stopped = true;
-    for (const c of controllers) c.abort();
+    await Promise.all([...controllers.values()].map((tools) => tools.executing()));
+    for (const c of controllers.keys()) c.abort();
     await idle();
   }
 
