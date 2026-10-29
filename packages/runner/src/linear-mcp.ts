@@ -11,7 +11,7 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { isLinearRead, LINEAR_SERVER } from "./gate.ts";
-import { maskStrings } from "./session-env.ts";
+import { maskStrings } from "./run-env.ts";
 
 // The Linear MCP server, as the runner sees it. The runner holds the token, and the agent of a run never gets it.
 export type LinearMcpPort = {

@@ -10,7 +10,7 @@ In the devcontainer, `gh` and git get their GitHub auth only from the `GH_TOKEN`
 repo is private.
 
 The runner removes `GH_TOKEN` and `GITHUB_TOKEN` from the env of each session (`SECRETS` in
-`session-env.ts`, [ADR 0007](0007-runner-implementation-runs-commit-and-push.md)). So the
+`run-env.ts`, [ADR 0007](0007-runner-implementation-runs-commit-and-push.md)). So the
 agent of a run cannot fetch `origin` or read a PR. A handoff run
 ([ADR 0009](0009-runner-handoff-runs.md)) needs both: `/handoff-pr` merges `origin/<base>`,
 and the review lens reads the PR, its diff and its open threads with `gh`. A chat
