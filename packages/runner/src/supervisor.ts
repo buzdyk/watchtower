@@ -359,7 +359,7 @@ export function createSupervisor({
 // The client with each call tried again, each retryMs, until the api answers. make up recreates the api, and
 // tsx watch restarts it after a pull. An answer with an error is no retry. The signal ends the tries. A call
 // with a timeoutMs that times out is no retry: the api can be slow and can have written the row. The caller
-// owns this case, and retryPost gives it at most 3 tries.
+// decides on a retry.
 export function patientClient(
   client: Client,
   { retryMs = API_RETRY_MS, signal, log = console.error }: { retryMs?: number; signal?: AbortSignal; log?: (line: string) => void } = {},
