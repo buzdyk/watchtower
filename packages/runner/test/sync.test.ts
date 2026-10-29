@@ -243,7 +243,7 @@ describe("sync", () => {
     await sync();
 
     expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-2"]);
-    expect(store.upsert).toHaveBeenLastCalledWith([expect.objectContaining({ key: "WT-3" })]);
+    expect(store.upsert).toHaveBeenLastCalledWith([expect.objectContaining({ key: "WT-3" })], {});
     expect([...store.rows.keys()].sort()).toEqual(["WT-1", "WT-3"]);
   });
 
