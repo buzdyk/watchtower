@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiTimeoutError, type Client, type InProgressWatch } from "@watchtower/contract";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
-import { createRunner, serveUntilStop } from "../src/runner.ts";
+import { createRunner, LEASE_RENEW_MS, serveUntilStop } from "../src/runner.ts";
 import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, result, run, settled, type Script } from "./fakes.ts";
 
 const A = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
@@ -74,6 +74,13 @@ function expectTakeBeforeEachPoll(fake: ReturnType<typeof fakeClient>["fake"]) {
   });
 }
 
+// The count of the takes before each poll, after the previous poll.
+function takesBeforeEachPoll(fake: ReturnType<typeof fakeClient>["fake"]): number[] {
+  const takes = fake.runner.lease.mock.invocationCallOrder;
+  const polls = fake.wakeups.pending.mock.invocationCallOrder;
+  return polls.map((poll, i) => takes.filter((take) => take > (polls[i - 1] ?? 0) && take < poll).length);
+}
+
 const leaseCalls = (fake: ReturnType<typeof fakeClient>["fake"], who: { runner: string }) =>
   fake.runner.lease.mock.calls.filter(([input]) => input.runner === who.runner).length;
 
@@ -91,7 +98,7 @@ describe("the runner lease", () => {
     stop.abort();
     expect(await serving).toBe("stopped");
     await a.runner.stop();
-    // Each work: a take, then the poll, then the claim.
+    // A take before each poll, and before the first claim.
     expectTakeBeforeEachPoll(fake);
     expect(fake.runner.lease.mock.invocationCallOrder[0]!).toBeLessThan(fake.runs.claim.mock.invocationCallOrder[0]!);
     expect(lease.holder).toEqual({ ...A, expiresAt: expect.any(String) });
@@ -113,6 +120,10 @@ describe("the runner lease", () => {
     expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(fake.runner.lease.mock.calls.length).toBeGreaterThan(fake.wakeups.pending.mock.calls.length);
     expectTakeBeforeEachPoll(fake);
+    // A renew-only take does not stand in for the take of a working tick: one take before the first poll,
+    // and pollMs / LEASE_RENEW_MS takes between two polls, the last one on the working tick.
+    const gaps = fake.wakeups.pending.mock.calls.length - 1;
+    expect(takesBeforeEachPoll(fake)).toEqual([1, ...Array(gaps).fill(30_000 / LEASE_RENEW_MS)]);
   });
 
   it("waits while another runner holds the lease, logs the pid of the holder once, and takes it on its release", async () => {

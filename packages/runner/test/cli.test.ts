@@ -69,7 +69,12 @@ describe("cli run", () => {
   }, 120_000);
 
   it("starts no chat with an issue", async () => {
-    await expect(cli(["run", "WT-1", "--kind", "chat"])).rejects.toThrow();
+    // The exit of the cli, not the kill at childMs: a killed child has no code, and killed is true.
+    await expect(cli(["run", "WT-1", "--kind", "chat"])).rejects.toMatchObject({
+      code: 1,
+      killed: false,
+      stderr: expect.stringMatching(/^Usage:\n/),
+    });
   }, 60_000);
 });
 
