@@ -773,6 +773,28 @@ describe("set the PR of a watch", () => {
     });
   });
 
+  it("writes openedAt as the time of a new PR, and keeps the time for the same PR again with or without openedAt", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-26T10:00:00.000Z"));
+    const { client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const openedAt = "2026-10-20T08:30:00.000Z";
+    expect(await client.watches.setPr(watch.id, { prUrl: pr, openedAt })).toMatchObject({ prUrl: pr, prOpenedAt: openedAt });
+    vi.setSystemTime(new Date("2026-10-26T11:00:00.000Z"));
+    expect(await client.watches.setPr(watch.id, { prUrl: pr })).toMatchObject({ prOpenedAt: openedAt });
+    expect(await client.watches.setPr(watch.id, { prUrl: pr, openedAt: "2026-10-21T08:30:00.000Z" })).toMatchObject({
+      prOpenedAt: openedAt,
+    });
+    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: pr, prOpenedAt: openedAt });
+  });
+
+  it("rejects an openedAt that is not a timestamp", async () => {
+    const { call, client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    expect((await call("POST", `/watches/${watch.id}/pr`, { prUrl: pr, openedAt: "yesterday" })).status).toBe(400);
+    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: null, prOpenedAt: null });
+  });
+
   it("sets the PR of a done watch, and the Done list gives it", async () => {
     const { client } = await setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1" });

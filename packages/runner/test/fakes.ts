@@ -54,11 +54,13 @@ import type {
 } from "../src/linear.ts";
 import type { CheckoutPort } from "../src/checkout.ts";
 import { epicMember } from "../src/publish.ts";
-import type { PrState } from "../src/github.ts";
+import type { OpenPr, PrState } from "../src/github.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
 const now = "2026-10-23T10:00:00.000Z";
+// The time that the PR of the fake GitHub opened (createdAt), before the runs of the tests.
+export const PR_OPENED_AT = "2026-10-22T09:00:00.000Z";
 // The commit of origin/main in the fake GitHub.
 export const MAIN_SHA = "a".repeat(40);
 
@@ -247,9 +249,10 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
       async (_input: { cwd: string; branch: string; base: string; title: string; body: string }) => prUrl,
     ),
     findOpenPr: vi.fn(
-      async (_input: { cwd: string; branch: string }): Promise<{ url: string; base: string } | null> => ({
+      async (_input: { cwd: string; branch: string }): Promise<OpenPr | null> => ({
         url: prUrl,
         base: "main",
+        createdAt: PR_OPENED_AT,
       }),
     ),
     pushHead: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
@@ -405,13 +408,14 @@ export function fakeClient() {
     watches: {
       get: vi.fn(async (id: string): Promise<WatchWithRuns> => watchWithRuns({ id })),
       // The rule of the API: a URL that is not a GitHub pull request URL fails, as the 400 of the route does.
-      setPr: vi.fn(async (id: string, input: { prUrl: string }) => ({
+      // With no openedAt, the time of the call.
+      setPr: vi.fn(async (id: string, input: SetWatchPr) => ({
         id,
         issue: "WT-12",
         createdAt: now,
         doneAt: null,
         prUrl: SetWatchPr.parse(input).prUrl,
-        prOpenedAt: now,
+        prOpenedAt: SetWatchPr.parse(input).openedAt ?? now,
         prMergedAt: null,
         mergeDoneAt: null,
       })),

@@ -559,8 +559,11 @@ export const LinkWatch = z.object({ issue: IssueKey });
 // The body of POST /watches/:id/pr: the pull request of the watch. It replaces the PR that the watch had.
 // Only a GitHub pull request URL: the runner compares PRs by their /pull/<n> part, so any other URL makes
 // each handoff and merge run fail. The number <n> has no leading zero.
+// openedAt is the time that the PR opened on GitHub. The runner sends it when it takes a PR that a user opened.
+// With no openedAt, the API writes the time of the call.
 export const SetWatchPr = z.object({
   prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
+  openedAt: Timestamp.optional(),
 });
 
 // True when the two URLs name the same PR. The branch is in one repo, so the number names its PR: a rename

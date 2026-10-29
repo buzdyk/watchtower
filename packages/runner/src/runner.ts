@@ -36,7 +36,7 @@ import { contractReader } from "./contract-check.ts";
 import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import type { ChangeStream } from "./events.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
-import type { GitHubPort, PrState } from "./github.ts";
+import type { GitHubPort, OpenPr, PrState } from "./github.ts";
 import { createBranchFiles } from "./branch-files.ts";
 import { createHints } from "./hints.ts";
 import type { JevPort } from "./jev.ts";
@@ -1698,14 +1698,15 @@ export function createRunner({
 
   // The open PR of the branch, when it is the PR of the watch. A watch with no PR takes the open PR of the
   // branch, for example a PR that a user opened. Throws when the branch has no open PR, or another one.
+  // The watch takes the time that the PR opened on GitHub, not the time of the run.
   // After a rename or a move of the repo, gh gives the PR a new URL. The run works on that URL, and the watch
   // keeps its URL and the time of the open: GitHub redirects the old URL.
-  async function watchPr(watchId: string, cwd: string, branch: string): Promise<{ url: string; base: string }> {
+  async function watchPr(watchId: string, cwd: string, branch: string): Promise<OpenPr> {
     const open = await github.findOpenPr({ cwd, branch });
     if (!open) throw new Error(`${branch} has no open PR.`);
     const { prUrl } = await client.watches.get(watchId);
     if (!prUrl) {
-      await client.watches.setPr(watchId, { prUrl: open.url });
+      await client.watches.setPr(watchId, { prUrl: open.url, openedAt: open.createdAt });
       return open;
     }
     if (!samePr(open.url, prUrl)) throw new Error(`The open PR of ${branch} changed from ${prUrl} to ${open.url}.`);

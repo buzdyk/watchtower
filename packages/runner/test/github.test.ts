@@ -126,11 +126,25 @@ describe("createGitHub", () => {
   });
 
   it("finds the open PR of the branch with its base, and null for a closed PR or none", async () => {
-    const open = setup({ stdout: '{"url":"https://github.com/o/r/pull/4","state":"OPEN","baseRefName":"greg/wt-11"}' });
-    expect(await open.github.findOpenPr(pr)).toEqual({ url: "https://github.com/o/r/pull/4", base: "greg/wt-11" });
-    expect(open.exec).toHaveBeenCalledWith("gh", ["pr", "view", "greg/wt-12", "--json", "url,state,baseRefName"], { cwd: "/wt", env });
+    const open = setup({
+      stdout: '{"url":"https://github.com/o/r/pull/4","state":"OPEN","baseRefName":"greg/wt-11","createdAt":"2026-10-20T08:30:00Z"}',
+    });
+    expect(await open.github.findOpenPr(pr)).toEqual({
+      url: "https://github.com/o/r/pull/4",
+      base: "greg/wt-11",
+      createdAt: "2026-10-20T08:30:00.000Z",
+    });
+    expect(open.exec).toHaveBeenCalledWith("gh", ["pr", "view", "greg/wt-12", "--json", "url,state,baseRefName,createdAt"], { cwd: "/wt", env });
     expect(await setup({ stdout: '{"url":"https://github.com/o/r/pull/4","state":"MERGED"}' }).github.findOpenPr(pr)).toBeNull();
     expect(await setup(new Error("no pull requests found")).github.findOpenPr(pr)).toBeNull();
+  });
+
+  it("throws for an open PR with no open time that Date.parse can read", async () => {
+    const stdout = (createdAt: string) => `{"url":"https://github.com/o/r/pull/4","state":"OPEN","baseRefName":"main"${createdAt}}`;
+    await expect(setup({ stdout: stdout("") }).github.findOpenPr(pr)).rejects.toThrow(
+      "gh pr view gave the open time undefined for https://github.com/o/r/pull/4",
+    );
+    await expect(setup({ stdout: stdout(',"createdAt":"soon"') }).github.findOpenPr(pr)).rejects.toThrow('gave the open time "soon"');
   });
 
   it("reads only the not-found error of gh as no PR, and throws the other errors with the stderr of gh", async () => {
