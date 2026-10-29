@@ -74,7 +74,7 @@ describe("runs.claim", () => {
     const err = await client(200, null).api.runs.claim().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(UnreadableRunError);
     expect((err as UnreadableRunError).raw).toBeNull();
-    expect((err as UnreadableRunError).message).toMatch(/^The claimed run without an ID does not parse: /);
+    expect((err as UnreadableRunError).message).toMatch(/^The run without an ID does not parse: /);
   });
 
   it("throws UnreadableBodyError for a 200 whose body is cut off", async () => {
@@ -126,6 +126,38 @@ describe("a 2xx body that is not JSON", () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+});
+
+describe("runs.listReadable", () => {
+  const run2 = { ...run, id: "run2", issue: "WT-13" };
+
+  it("gives back all the runs in the order of the api when all parse", async () => {
+    const { fetch, api } = client(200, [run2, run]);
+    expect(await api.runs.listReadable({ status: "running" })).toEqual({ runs: [run2, run], unreadable: [] });
+    expect(fetch.mock.calls[0]![0]).toBe("http://api/runs?status=running");
+  });
+
+  it("puts a run that does not parse in unreadable, with its raw ID, and keeps the other runs", async () => {
+    const { runs, unreadable } = await client(200, [run2, { ...run, kind: "deploy" }, { kind: "deploy" }]).api.runs.listReadable();
+    expect(runs).toEqual([run2]);
+    expect(unreadable.map((e) => e.runId)).toEqual(["run1", null]);
+    expect(unreadable[0]).toBeInstanceOf(UnreadableRunError);
+    expect(unreadable[0]!.raw).toMatchObject({ kind: "deploy" });
+    expect(unreadable[0]!.message).toMatch(/^The run run1 does not parse: /);
+  });
+});
+
+describe("runs.get", () => {
+  it("returns the run", async () => {
+    expect(await client(200, run).api.runs.get("run1")).toEqual(run);
+  });
+
+  it("throws UnreadableRunError with the run ID when the body does not parse", async () => {
+    const err = await client(200, { ...run, kind: "deploy" }).api.runs.get("run1").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnreadableRunError);
+    expect((err as UnreadableRunError).runId).toBe("run1");
+    expect((err as UnreadableRunError).message).toMatch(/^The run run1 does not parse: /);
   });
 });
 

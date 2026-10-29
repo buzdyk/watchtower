@@ -84,9 +84,20 @@ export function createOrder({
 
   const onOrigin = async (base: string | null, pass: Pass) => (base && (await pass.remote()).has(base) ? base : null);
 
-  // The newest dev run of the issue with a branch, other than the run.
-  async function earlierRun(issue: string, runId?: string) {
-    return lastDevRun((await client.runs.list({ issue })).filter((r) => r.id !== runId));
+  // The branch and the base of the newest dev run of the issue with a branch, other than the run. A run that the
+  // contract cannot read comes after the runs that it can read. It counts when its raw kind is implementation or
+  // missing and its raw branch is a string: a newer runner made it, and its branch and its base still hold.
+  async function earlierRun(issue: string, runId?: string): Promise<{ branch: string; base: string | null } | null> {
+    const { runs, unreadable } = await client.runs.listReadable({ issue });
+    const read = lastDevRun(runs.filter((r) => r.id !== runId));
+    if (read?.branch) return { branch: read.branch, base: read.base };
+    for (const err of unreadable) {
+      if (runId !== undefined && err.runId === runId) continue;
+      const raw = (err.raw ?? {}) as { kind?: unknown; branch?: unknown; base?: unknown };
+      if ((raw.kind ?? "implementation") !== "implementation" || typeof raw.branch !== "string" || !raw.branch) continue;
+      return { branch: raw.branch, base: typeof raw.base === "string" ? raw.base : null };
+    }
+    return null;
   }
 
   // True when the primary checkout or origin has the branch.
@@ -104,7 +115,7 @@ export function createOrder({
     // before make worktree makes the branch. When make failed before that, the checkout and origin do not have the
     // branch, and the blockers give the order again.
     const earlier = await earlierRun(run.issue, run.id);
-    if (earlier?.branch && (await branchExists(earlier.branch, pass))) {
+    if (earlier && (await branchExists(earlier.branch, pass))) {
       return { base: await onOrigin(earlier.base, pass), heldBy: [] };
     }
     let found;
@@ -125,7 +136,7 @@ export function createOrder({
     const open = found.filter((b) => !isClosed(b) && teamOf(b.key) === team);
     if (open.length === 0) return free;
     const blockers = await Promise.all(
-      open.map(async (b) => ({ key: b.key, branch: lastDevBranch(await client.runs.list({ issue: b.key })) })),
+      open.map(async (b) => ({ key: b.key, branch: (await earlierRun(b.key))?.branch ?? null })),
     );
     if (blockers.every((b) => b.branch === null)) return free;
     return pickOrder(blockers, await pass.remote());

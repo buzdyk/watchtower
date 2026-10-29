@@ -431,7 +431,7 @@ describe("claim", () => {
     fake.runs.claim.mockRejectedValueOnce(err);
     await runner.claim();
     expect(fake.runs.failUnreadable).toHaveBeenCalledWith("run1", err.message);
-    expect(err.message).toContain("The claimed run run1 does not parse");
+    expect(err.message).toContain("The run run1 does not parse");
   });
 
   it("fails a run of a known kind that does not parse with the parse error", async () => {

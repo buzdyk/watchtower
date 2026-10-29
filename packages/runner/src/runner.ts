@@ -378,10 +378,13 @@ export function createRunner({
   // The end of the pause that the runner logged last, or null when it logged no pause or the end of one.
   let loggedPause: number | null = null;
   // Run ID to the error of each claimed run that this runner cannot read and did not fail yet: the PATCH
-  // failed. Nothing else ends such a run. The API does not claim a running run again. interruptStale does not
-  // interrupt it, but only because runs.list reads each run strictly: the unreadable run makes the list throw,
-  // and the heartbeat check fails until failUnfailed fails the run. Each claim tries the PATCH again.
+  // failed. Nothing else ends such a run. The API does not claim a running run again. interruptStale skips an
+  // unreadable run, so the run stays running until failUnfailed fails it. Each claim tries the PATCH again.
   const unfailed = new Map<string, string>();
+  // The IDs of the runs that this runner cannot read and logged, for the life of the process: each such run logs
+  // once. A run without a readable ID logs as null. The runner does not interrupt or fail such a run, and does
+  // not ack its wakeups: a newer runner on the same API can read it.
+  const unreadableLogged = new Set<string | null>();
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
   const issueSync = createSync({ client, linear });
@@ -616,11 +619,12 @@ export function createRunner({
 
   // Holds each queued dev run with two or more open blockers that have a branch, and frees each held run that
   // has fewer. The claim skips a held run, so the claim after this check gets a free run. A check that fails
-  // leaves the run as it is, and the next poll checks it again.
+  // leaves the run as it is, and the next poll checks it again. The check skips a queued run that the runner cannot
+  // read: it cannot read its hold. A newer runner holds it, or the claim of this runner fails it.
   async function holdQueued(): Promise<void> {
     let queued: Run[];
     try {
-      queued = await client.runs.list({ status: "queued" });
+      ({ runs: queued } = await client.runs.listReadable({ status: "queued" }));
     } catch (err) {
       log(`hold check: the runner cannot list the queued runs: ${err}`);
       return;
@@ -852,7 +856,15 @@ export function createRunner({
       );
       wakeups = answered.some((w) => w.id === wakeup.id) ? answered : [wakeup];
     }
-    const found = await client.runs.get(wakeup.runId);
+    let found: Run;
+    try {
+      found = await client.runs.get(wakeup.runId);
+    } catch (err) {
+      // No turn and no ack: the wakeup waits for a runner that can read the run.
+      if (!(err instanceof UnreadableRunError)) throw err;
+      skipUnreadable("resume", err, wakeup.runId);
+      return "waiting";
+    }
     // A run from before the kind was stored: an implementation run has a branch.
     const r = { ...found, kind: found.kind ?? (found.branch ? "implementation" : "scoping") } satisfies Run;
     // Only an interrupted run has a turn to resume. A run of a second stop, before the ack of the first
@@ -1726,11 +1738,17 @@ export function createRunner({
   // The last sign of life is the last heartbeat, else the claim: a crash before the first heartbeat of
   // startRun leaves a run with no heartbeat. Its resume fails it with no Agent SDK session. The runner that
   // claimed a run beats from the claim, so a slow start in another runner does not go stale.
-  // The supervisor checks the ops runs, so the runner skips them (ADR 0017).
-  // Returns the runs that are running after the check.
+  // The supervisor checks the ops runs, so the runner skips them (ADR 0017). It skips a run that it cannot
+  // read: a newer runner can run it. An unreadable ops run or a run in unfailed does not log.
+  // Returns the readable runs that are running after the check.
   async function interruptStale(): Promise<Run[]> {
+    const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
+    for (const err of unreadable) {
+      if ((err.runId !== null && unfailed.has(err.runId)) || rawKind(err) === "ops") continue;
+      skipUnreadable("heartbeat check", err);
+    }
     const running = new Map<string, Run>();
-    for (const r of await client.runs.list({ status: "running" })) {
+    for (const r of runs) {
       running.set(r.id, r);
       if (r.kind === "ops" || active.has(r.id) || claimedIds.has(r.id)) continue;
       const alive = r.lastHeartbeatAt ?? r.claimedAt;
@@ -1758,6 +1776,13 @@ export function createRunner({
     const blocks = (o: Run) => o.watchId === block.watchId || (block.issue !== null && o.issue === block.issue);
     if (running?.some(blocks)) return true;
     return streamed && block.seen === runsSeen;
+  }
+
+  // Logs a run that this runner cannot read, once for each run ID in the life of the process.
+  function skipUnreadable(where: string, err: UnreadableRunError, runId = err.runId): void {
+    if (unreadableLogged.has(runId)) return;
+    unreadableLogged.add(runId);
+    log(`${where}: ${unreadableLine(err, runId)}. The runner skips the run: a newer runner can read it.`);
   }
 
   // Starts a sync of the Linear issues in the background, so that a slow or failed Linear call does
@@ -2397,8 +2422,22 @@ const BRIEF_MAX = 500;
 
 // The parse error of the claimed run on one line, for example "id: Invalid input: expected string".
 function unparsed(err: UnreadableRunError): string {
-  const issues = err.parseError.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message));
-  return `The claimed run ${err.runId ?? "without an ID"} does not parse: ${issues.join("; ")}`;
+  return `The claimed run ${err.runId ?? "without an ID"} does not parse: ${parseIssues(err)}`;
+}
+
+// The error of a run that does not parse, on one line, for a log.
+export function unreadableLine(err: UnreadableRunError, runId = err.runId): string {
+  return `The run ${runId ?? "without an ID"} does not parse: ${parseIssues(err)}`;
+}
+
+// The kind of the raw run that does not parse, or null when it has no kind of type string.
+export function rawKind(err: UnreadableRunError): string | null {
+  const kind = err.raw !== null && typeof err.raw === "object" ? (err.raw as { kind?: unknown }).kind : undefined;
+  return typeof kind === "string" ? kind : null;
+}
+
+function parseIssues(err: UnreadableRunError): string {
+  return err.parseError.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; ");
 }
 
 // The first line of the text that is not blank, with a maximum of BRIEF_MAX characters. A 5xx page

@@ -52,6 +52,14 @@ A disk that the runner cannot read does not hold the runs. When the statfs of a 
 
 When a claimed run has no readable ID, the runner stops the claims and tries again after 1 minute. Each stop in a row doubles the wait, up to 1 hour. The Dashboard shows the stop, its cause and the next try.
 
+## A running run that the contract cannot read
+
+A run can have a kind or a field that is newer than the contract of the runner. A newer runner on the same api can read and run it. Thus the runner does not interrupt or fail a running run that it cannot read and did not claim. It does not resume such a run, and does not ack its wakeups, so the wakeups stay pending. `.data/runner.log` says once for each run that the runner skips it. The runner skips an ops run with no log: the supervisor checks the ops runs.
+
+The supervisor does the same for the ops runs. It skips the wakeups of an ops run that it cannot read, and goes on to the next wakeup or the claim. At each tick it reads again each skipped run that has a pending wakeup. When the run reads, its wakeups go on.
+
+The check of the queue skips a queued run that the runner cannot read: the runner cannot read its hold. The order of a dev run reads the other runs of the issue and of its blockers. An unreadable run counts there as a dev run when its raw kind is `implementation` or missing and its raw branch is a string. The order then uses its raw branch and base.
+
 ## The usage-limit pause
 
 When a turn stops at a Claude usage limit, the run is interrupted with a usage-limit wakeup. The wakeup is due at the reset: the `resetsAt` of the Agent SDK, or 15 minutes from now when the SDK gives none or one less than 1 minute ahead. Until then, the runner claims no run and resumes no run. A publish and the filing of an extraction go on. A restart of the runner keeps the pause, because the runner reads it from the pending wakeups. The Dashboard shows the reset time.
