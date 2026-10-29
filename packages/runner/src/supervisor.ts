@@ -1,6 +1,7 @@
 import { createSdkMcpServer, type HookCallback, type Options } from "@anthropic-ai/claude-agent-sdk";
 import {
   ApiRequestError,
+  ApiTimeoutError,
   type Client,
   OpsAction,
   type Run,
@@ -356,7 +357,9 @@ export function createSupervisor({
 }
 
 // The client with each call tried again, each retryMs, until the api answers. make up recreates the api, and
-// tsx watch restarts it after a pull. An answer with an error is no retry. The signal ends the tries.
+// tsx watch restarts it after a pull. An answer with an error is no retry. The signal ends the tries. A call
+// with a timeoutMs that times out is no retry: the api can be slow and can have written the row. The caller
+// owns this case, and retryPost gives it at most 3 tries.
 export function patientClient(
   client: Client,
   { retryMs = API_RETRY_MS, signal, log = console.error }: { retryMs?: number; signal?: AbortSignal; log?: (line: string) => void } = {},
@@ -376,6 +379,7 @@ export function patientClient(
                 return result;
               } catch (err) {
                 if (!noAnswer(err) || signal?.aborted) throw err;
+                if (err instanceof ApiTimeoutError && hasTimeout(args)) throw err;
                 if (!down) log(`api: no answer (${err}). The supervisor tries again each ${retryMs / 1000} s.`);
                 down = true;
                 await sleep(retryMs, signal);
@@ -387,6 +391,12 @@ export function patientClient(
       },
     });
   return wrap(client);
+}
+
+// True when the last argument of the call is request options with a timeoutMs.
+function hasTimeout(args: unknown[]): boolean {
+  const last = args.at(-1);
+  return typeof last === "object" && last !== null && typeof (last as { timeoutMs?: unknown }).timeoutMs === "number";
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {

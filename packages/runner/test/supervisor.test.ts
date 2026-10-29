@@ -4,7 +4,7 @@ import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 import { createOpsTools, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, type OpsToolset } from "../src/ops-tools.ts";
 import { createOps } from "../src/ops.ts";
-import { noAnswer, POST_TIMEOUT_MS } from "../src/post.ts";
+import { noAnswer, POST_TIMEOUT_MS, retryPost } from "../src/post.ts";
 import { OPS_RESTART_PROMPT, opsPrompt } from "../src/prompts.ts";
 import type { QueryFn } from "../src/runner.ts";
 import {
@@ -528,6 +528,38 @@ describe("patientClient", () => {
     });
     const client = patientClient(createClient({ baseUrl: "http://api", fetch: fetch as typeof globalThis.fetch }), { retryMs: 1, signal: stop.signal, log: () => {} });
     await expect(client.runs.list()).rejects.toThrow("fetch failed");
+  });
+
+  it("does not try again a call with a timeoutMs that times out: retryPost gives it 3 tries", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fake, client: api } = fakeClient();
+      fake.runs.addMessage.mockRejectedValue(new ApiTimeoutError(POST_TIMEOUT_MS));
+      const client = patientClient(api, { retryMs: 1, log: () => {} });
+      const post = retryPost((o) => client.runs.addMessage("ops1", { text: "Hi." }, o));
+      const done = expect(post).rejects.toBeInstanceOf(ApiTimeoutError);
+      await vi.runAllTimersAsync();
+      await done;
+      expect(fake.runs.addMessage).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tries again a call with a timeoutMs that gets no connection, until the api answers", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fake, client: api } = fakeClient();
+      for (let i = 0; i < 5; i += 1) fake.runs.addMessage.mockRejectedValueOnce(new TypeError("fetch failed"));
+      const client = patientClient(api, { retryMs: 1, log: () => {} });
+      const post = retryPost((o) => client.runs.addMessage("ops1", { text: "Hi." }, o));
+      await vi.runAllTimersAsync();
+      await expect(post).resolves.toBeDefined();
+      expect(fake.runs.addMessage).toHaveBeenCalledTimes(6);
+      expect(fake.runs.addMessage).toHaveBeenLastCalledWith("ops1", { text: "Hi." }, { timeoutMs: POST_TIMEOUT_MS });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("counts no connection, a timeout and a 502, 503 or 504 as no answer", () => {
