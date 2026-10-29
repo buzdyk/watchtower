@@ -2426,6 +2426,19 @@ describe("watch header", () => {
     expect(screen.queryByText("PR merged")).not.toBeInTheDocument();
   });
 
+  it("keeps PR merged on one line next to a long title", async () => {
+    renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(run()), prUrl: "https://github.com/buzdyk/watchtower/pull/9", prMergedAt: "2026-10-21T11:00:00.000Z", doneAt: null }) }), "/watches/w1");
+    const badge = await screen.findByText("PR merged");
+    const line = badge.parentElement!;
+    // jsdom does no layout. In a flex line with no wrap, a badge that can shrink breaks its text onto two lines.
+    const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]*)\{([^{}]*)\}/g)]
+      .filter(([, selectors = ""]) => selectors.split(",").some((s) => s.trim() === `.${line.className} .badge`))
+      .map(([, , body]) => body)
+      .join(";");
+    expect(rules).toMatch(/flex-shrink:\s*0/);
+    expect(rules).toMatch(/white-space:\s*nowrap/);
+  });
+
   it("shows no done line in the header of an open watch, and drops it after Resume", async () => {
     const user = userEvent.setup();
     const done = { ...withRuns(run({ status: "done" })), doneAt: "2026-10-21T12:00:00.000Z" as string | null };
