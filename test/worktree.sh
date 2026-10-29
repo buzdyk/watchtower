@@ -512,6 +512,7 @@ check "a fetch that hangs: a warning and the worktree, in less than 15 s" \
 out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" GIT_STUB_HANG_FETCH=1 WORKTREE_SKIP_FETCH=1 mw NAME=nofetch 2>&1); rc=$?
 check "WORKTREE_SKIP_FETCH=1: no git fetch, no warning, and the worktree" \
   '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/nofetch" ] && [ ! -e "$tmp/fetches" ] && [[ $out != *WARN* ]]'
+rm -f "$tmp/fetches"
 out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" mw NAME=withfetch 2>&1); rc=$?
 check "no WORKTREE_SKIP_FETCH: one git fetch" \
   '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/withfetch" ] && [ "$(cat "$tmp/fetches" 2>/dev/null)" = fetch ]'
