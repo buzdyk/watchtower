@@ -8,6 +8,7 @@ import { createCheckout } from "../src/checkout.ts";
 import type { LinearIssue } from "../src/linear.ts";
 import { textHash } from "../src/publish.ts";
 import { createRunner, GH_LOGIN_NOTE, linearNote, type RunnerDeps } from "../src/runner.ts";
+import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { chatReplyPrompt } from "../src/prompts.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import type { ExecFn } from "../src/worktree.ts";
@@ -1858,7 +1859,7 @@ describe("handoff runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).toHaveBeenCalled();
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
@@ -1873,7 +1874,7 @@ describe("handoff runs", () => {
     expect(calls).toHaveLength(0);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: greg/wt-12 has no open PR. It still waits for your answer.",
-    });
+    }, { timeoutMs: POST_TIMEOUT_MS });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
   });
 
@@ -1897,7 +1898,7 @@ describe("handoff runs", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
   });
 
@@ -4576,7 +4577,8 @@ describe("chats", () => {
   const linkNotes = (fake: ReturnType<typeof setup>["fake"]) =>
     fake.runs.addMessage.mock.calls.filter(([, m]) => m.text.startsWith("This watch is now on"));
   const notes = (fake: ReturnType<typeof setup>["fake"]) =>
-    fake.runs.addMessage.mock.calls.filter(([, m]) => m.text === GH_LOGIN_NOTE || m.text.startsWith("The linear MCP server"));
+    fake.runs.addMessage.mock.calls
+      .filter(([, m]) => m.text === GH_LOGIN_NOTE || m.text.startsWith("The linear MCP server"));
 
   it("updates the checkout first, then works in the repo root on the message as it is, with no branch and no worktree", async () => {
     const checkout = fakeCheckout();
@@ -4702,7 +4704,7 @@ describe("chats", () => {
     });
     await runner.claim();
     await runner.idle();
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The token is [redacted].", subagent: null });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The token is [redacted].", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
   });
 
   it("gives a chat without an issue the tools of a watch without an issue, suggest_issues included, and no draft tools", async () => {
@@ -4735,7 +4737,7 @@ describe("chats", () => {
     }
     // The first turn on the issue gets the key, and the note marks the line as given for the run.
     expect(calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("This chat is on WT-7 now.")}`);
-    expect(linkNotes(fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+    expect(linkNotes(fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
   });
 
   // A resume of the chat run run1 on a chat message, after its watch got WT-7 by a link.
@@ -4864,7 +4866,7 @@ describe("chats", () => {
     expect(linkNotes(s.fake)).toEqual([]);
     await resumeLinked(s);
     expect(s.calls[2]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
-    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
   });
 
   it("posts the note once when the turn gets two init messages", async () => {
@@ -4879,7 +4881,7 @@ describe("chats", () => {
     await s.runner.claim();
     await s.runner.idle();
     await resumeLinked(s);
-    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
   });
 
   // A new chat run on a watch that has its issue.
@@ -4901,7 +4903,7 @@ describe("chats", () => {
     expect(append(s.calls[0]!.options)).toMatch(keyLine);
     // A first message "/adr" still runs the skill.
     expect(s.calls[0]!.prompt).toBe("/adr Chats in the checkout");
-    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
     expect(seen).toEqual([0, 1]);
     expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
@@ -4940,7 +4942,7 @@ describe("chats", () => {
     await resumeLinked(s);
     expect(append(s.calls[1]!.options)).toMatch(keyLine);
     expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
-    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
   });
 
   it.each(["scoping", "implementation", "handoff", "merge"] as const)(
@@ -4984,7 +4986,7 @@ describe("chats", () => {
     expect(linkNotes(s.fake)).toEqual([]);
     await resumeLinked(s);
     expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
-    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }]]);
+    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
   });
 
   it("logs a failed post of the note on the first turn of a new chat run, goes on, and gives the line next turn", async () => {
@@ -4998,7 +5000,7 @@ describe("chats", () => {
     await resumeLinked(s);
     expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
     expect(linkNotes(s.fake)).toHaveLength(2);
-    expect(linkNotes(s.fake)[1]).toEqual(["run1", { text: "This watch is now on WT-7." }]);
+    expect(linkNotes(s.fake)[1]).toEqual(["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]);
   });
 
   // Each resume gives the issue line, not only a chat message. A restart resumes only an interrupted run.
@@ -5023,7 +5025,7 @@ describe("chats", () => {
     const { fake, runner, stored } = setup({ queue: [chat()], env: { PATH: "/bin" }, script: chatDone });
     await runner.claim();
     await runner.idle();
-    expect(notes(fake)).toEqual([["run1", { text: GH_LOGIN_NOTE }]]);
+    expect(notes(fake)).toEqual([["run1", { text: GH_LOGIN_NOTE }, { timeoutMs: POST_TIMEOUT_MS }]]);
     // The next turn finds the note in the messages of the watch.
     fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: "done", worktree: null }));
     fake.watches.messages.mockResolvedValue([
@@ -5056,7 +5058,7 @@ describe("chats", () => {
     const { fake, runner, stored } = setup({ queue: [chat()], env, script });
     await runner.claim();
     await runner.idle();
-    expect(notes(fake)).toEqual([["run1", { text: linearNote(status) }]]);
+    expect(notes(fake)).toEqual([["run1", { text: linearNote(status) }, { timeoutMs: POST_TIMEOUT_MS }]]);
     fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: "done", worktree: null }));
     fake.watches.messages.mockResolvedValue([
       message({ id: "m0", author: "agent", runId: "run1", text: linearNote(status)! }),
@@ -5088,7 +5090,7 @@ describe("chats", () => {
     const { fake, runner, stored } = setup({ queue: [chat()], env, script });
     await runner.claim();
     await runner.idle();
-    expect(notes(fake)).toEqual([["run1", { text: linearNote("needs-auth") }]]);
+    expect(notes(fake)).toEqual([["run1", { text: linearNote("needs-auth") }, { timeoutMs: POST_TIMEOUT_MS }]]);
     fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: "done", worktree: null }));
     fake.watches.messages.mockResolvedValue([
       message({ id: "m0", author: "agent", runId: "run1", text: linearNote("needs-auth")! }),
@@ -5111,7 +5113,7 @@ describe("chats", () => {
     fake.watches.messages.mockResolvedValue([message({ id: "m0", author: "agent", runId: "run1", text: "The linear MCP server is up." })]);
     await runner.claim();
     await runner.idle();
-    expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }]]);
+    expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }, { timeoutMs: POST_TIMEOUT_MS }]]);
   });
 
   it("posts the Linear note when a message of the person in the run has the text of the note", async () => {
@@ -5124,7 +5126,7 @@ describe("chats", () => {
     fake.watches.messages.mockResolvedValue([message({ id: "m0", author: "user", runId: "run1", text: linearNote("failed")! })]);
     await runner.claim();
     await runner.idle();
-    expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }]]);
+    expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }, { timeoutMs: POST_TIMEOUT_MS }]]);
   });
 
   it("ends a chat turn done when the read of the messages for a note fails", async () => {

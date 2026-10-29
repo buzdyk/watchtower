@@ -4,11 +4,11 @@ import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 import { createOpsTools, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, type OpsToolset } from "../src/ops-tools.ts";
 import { createOps } from "../src/ops.ts";
+import { noAnswer, POST_TIMEOUT_MS, retryPost } from "../src/post.ts";
 import { OPS_RESTART_PROMPT, opsPrompt } from "../src/prompts.ts";
 import type { QueryFn } from "../src/runner.ts";
 import {
   createSupervisor,
-  noAnswer,
   NO_FINISH,
   OPS_TOOL_NAMES,
   patientClient,
@@ -16,7 +16,7 @@ import {
   SUPERVISOR_STOPPED,
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
-import { fakeClient, init, question, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
+import { assistant, fakeClient, init, question, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
 import { callTool, fakeExec, isRead, tempCheckout } from "./ops-fakes.ts";
 
 type Turn = (ctx: {
@@ -117,6 +117,7 @@ describe("the supervisor", () => {
     const s = await setup([
       async function* ({ call }) {
         yield init("sdk-ops");
+        yield assistant([{ type: "text", text: "I start the stack." }]);
         await call(OP_EXECUTE);
         await call(OP_HEALTH);
         await call(OP_FINISH, { status: "done", summary: "The stack is up." });
@@ -126,6 +127,7 @@ describe("the supervisor", () => {
     s.fake.runs.claim.mockResolvedValueOnce(opsRun());
     await tickAndWait(s.supervisor);
     expect(s.fake.runs.claim).toHaveBeenCalledWith({ kind: "ops" });
+    expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: "I start the stack." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(s.fake.wakeups.pending).toHaveBeenCalledWith({ kind: "ops" });
     const { prompt, options } = s.calls[0]!;
     expect(prompt).toBe(opsPrompt("up"));
@@ -152,7 +154,7 @@ describe("the supervisor", () => {
 
     expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { sdkSessionId: "sdk-ops" });
     expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", { status: "done", summary: "The stack is up.", opsFollowUp: null, error: null });
-    expect(s.fake.runs.addMessage).toHaveBeenLastCalledWith("ops1", { text: "The stack is up." });
+    expect(s.fake.runs.addMessage).toHaveBeenLastCalledWith("ops1", { text: "The stack is up." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["make up"]);
     // The supervisor does not end the watch of an ops run: the api ends it with the run (WT-556).
     expect(s.fake.watches.done).not.toHaveBeenCalled();
@@ -667,6 +669,38 @@ describe("patientClient", () => {
     });
     const client = patientClient(createClient({ baseUrl: "http://api", fetch: fetch as typeof globalThis.fetch }), { retryMs: 1, signal: stop.signal, log: () => {} });
     await expect(client.runs.list()).rejects.toThrow("fetch failed");
+  });
+
+  it("does not try again a call with a timeoutMs that times out: retryPost gives it 3 tries", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fake, client: api } = fakeClient();
+      fake.runs.addMessage.mockRejectedValue(new ApiTimeoutError(POST_TIMEOUT_MS));
+      const client = patientClient(api, { retryMs: 1, log: () => {} });
+      const post = retryPost((o) => client.runs.addMessage("ops1", { text: "Hi." }, o));
+      const done = expect(post).rejects.toBeInstanceOf(ApiTimeoutError);
+      await vi.runAllTimersAsync();
+      await done;
+      expect(fake.runs.addMessage).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tries again a call with a timeoutMs that gets no connection, until the api answers", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fake, client: api } = fakeClient();
+      for (let i = 0; i < 5; i += 1) fake.runs.addMessage.mockRejectedValueOnce(new TypeError("fetch failed"));
+      const client = patientClient(api, { retryMs: 1, log: () => {} });
+      const post = retryPost((o) => client.runs.addMessage("ops1", { text: "Hi." }, o));
+      await vi.runAllTimersAsync();
+      await expect(post).resolves.toBeDefined();
+      expect(fake.runs.addMessage).toHaveBeenCalledTimes(6);
+      expect(fake.runs.addMessage).toHaveBeenLastCalledWith("ops1", { text: "Hi." }, { timeoutMs: POST_TIMEOUT_MS });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("counts no connection, a timeout and a 502, 503 or 504 as no answer", () => {

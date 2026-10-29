@@ -58,6 +58,7 @@ import {
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./session-env.ts";
 import { branchFilesOf, createOrder } from "./order.ts";
+import { retryPost } from "./post.ts";
 import { createSync } from "./sync.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
@@ -1422,7 +1423,7 @@ export function createRunner({
           const text = masked(assistantText(message), env);
           const subagent = subagentOf(subagents, message);
           // The chat is the chat of the watch of the run.
-          if (text) await client.runs.addMessage(r.id, { text, subagent }).catch((err) => log(`message ${r.id}: ${err}`));
+          if (text) await retryPost((o) => client.runs.addMessage(r.id, { text, subagent }, o)).catch((err) => log(`message ${r.id}: ${err}`));
         } else if (message.type === "result") {
           const failed = resultError(message);
           error = failed === null ? null : masked(failed, env);
@@ -1483,7 +1484,7 @@ export function createRunner({
             ? await draftWait(r.issue, r.id)
             : await answerWait(r.id);
         const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.${wait}`, env);
-        await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
+        await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
       }
       return { outcome: "waiting", error: null, asked: false };
     }
@@ -1491,7 +1492,7 @@ export function createRunner({
     // a failed run keeps its earlier error, and the chat tells the user that the agent did not reply.
     if (chat && notStarted && (chatBefore?.status === "done" || failed) && error) {
       const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.`, env);
-      await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
+      await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
       if (failed) return { outcome: "failed", error: failed.error, asked: false };
       return { outcome: "done", error: null, asked: false };
     }
@@ -1558,7 +1559,7 @@ export function createRunner({
 
   // Posts the note in the messages of the watch. A failed post logs, and the turn goes on.
   async function postNote(runId: string, text: string): Promise<void> {
-    await client.runs.addMessage(runId, { text }).catch((err) => log(`note ${runId}: ${err}`));
+    await retryPost((o) => client.runs.addMessage(runId, { text }, o)).catch((err) => log(`note ${runId}: ${err}`));
   }
 
   // The sentence of the chat after a failed chat turn of a scoping run with no open question. The sentence

@@ -18,6 +18,7 @@ import type {
   IssueSyncStatus,
   MarkDraftDoc,
   MergedWatchResult,
+  RequestOptions,
   ReportCheckout,
   ReportDisk,
   ReportRunner,
@@ -387,10 +388,10 @@ export function fakeClient() {
       interrupt: vi.fn(async (id: string, reason: string, _more?: { resumeAt?: string }) =>
         run({ id, status: "interrupted", error: reason }),
       ),
-      addMessage: vi.fn(async (runId: string, input: { text: string }) =>
+      addMessage: vi.fn(async (runId: string, input: { text: string }, _options?: RequestOptions) =>
         message({ author: "agent", runId, text: input.text }),
       ),
-      addActivity: vi.fn(async (runId: string, input: CreateActivity): Promise<Activity> => ({
+      addActivity: vi.fn(async (runId: string, input: CreateActivity, _options?: RequestOptions): Promise<Activity> => ({
         ...CreateActivity.parse(input),
         id: "a1",
         runId,
