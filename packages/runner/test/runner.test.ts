@@ -1015,6 +1015,24 @@ describe("wakeups", () => {
     });
   });
 
+  // A text that the chat did not get is not a reply of the agent.
+  it("says that the agent could not reply when the post of its text failed before the error", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield assistant([{ type: "text", text: "Because X." }]);
+      throw new Error("overloaded");
+    });
+    openQuestion(fake);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    fake.runs.addMessage.mockRejectedValueOnce(new Error("api down"));
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.addMessage.mock.calls).toEqual([
+      ["run1", { text: "Because X.", subagent: null }],
+      ["run1", { text: "The agent could not reply: Error: overloaded. It still waits for your answer." }],
+    ]);
+  });
+
   // A run without an issue has no draft. With no question open, it waits for the turn of an answer.
   it("says that the answer resumes a run without an issue when its chat turn fails with no question open", async () => {
     const { fake, runner } = setup(async function* () {
