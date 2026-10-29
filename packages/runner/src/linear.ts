@@ -417,9 +417,12 @@ const TEAM_KEY = new RegExp(`^(${Team.options.join("|")})-\\d+$`);
 
 export function toIssue(node: IssueNode): UpsertIssue {
   const parent = node.parent?.identifier ?? null;
+  const previousKeys = node.previousIdentifiers.filter((k) => TEAM_KEY.test(k));
   return {
     key: node.identifier,
-    previousKeys: node.previousIdentifiers.filter((k) => TEAM_KEY.test(k)),
+    previousKeys,
+    // True when TEAM_KEY drops a previous key: the issue moved in from a team that Watch Tower does not store.
+    movedIn: previousKeys.length < node.previousIdentifiers.length,
     team: node.team.key as Team,
     title: node.title,
     status: node.state?.name ?? "",

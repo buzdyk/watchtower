@@ -380,6 +380,7 @@ describe("toIssue", () => {
     expect(toIssue(node)).toEqual({
       key: "WT-5",
       previousKeys: [],
+      movedIn: false,
       team: "WT",
       title: "Ship it",
       status: "In Progress",
@@ -405,6 +406,14 @@ describe("toIssue", () => {
     expect(toIssue({ ...node, parent: { identifier: "AB2-3" } }).parent).toBeNull();
     expect(toIssue({ ...node, parent: { identifier: "OPS-9" } }).parent).toBeNull();
     expect(toIssue({ ...node, parent: { identifier: "NS-1" } }).parent).toBe("NS-1");
+  });
+
+  it.each([
+    [["OPS-5"], [], true],
+    [["WT-3"], ["WT-3"], false],
+    [[], [], false],
+  ])("gives previousIdentifiers %j the previous keys %j and movedIn %s", (previousIdentifiers, previousKeys, movedIn) => {
+    expect(toIssue({ ...node, identifier: "WT-9", previousIdentifiers })).toMatchObject({ previousKeys, movedIn });
   });
 
   it.each([

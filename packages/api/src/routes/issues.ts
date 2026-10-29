@@ -63,7 +63,7 @@ export function issueRoutes(db: Api) {
       const written = await db.write(async (tx) => {
         const firstSyncAt = await firstSync(tx, at, fetchStartedAt);
         const written: Issue[] = [];
-        for (const { previousKeys, createdAt, ...issue } of input) {
+        for (const { previousKeys, createdAt, movedIn, ...issue } of input) {
           // An issue that moved back has its key in previousKeys too.
           const gone = previousKeys.filter((k) => k !== issue.key);
           const goneRows = gone.length
@@ -125,13 +125,17 @@ export function issueRoutes(db: Api) {
             syncedAt: at,
           };
           const { key: _key, ...changes } = row;
-          // A new issue is sightable when Linear created it after the first sync started. A stored or moved issue
-          // becomes sightable when a change after the first sync gives it another status, and never stops being
-          // sightable. A moved issue keeps the flag of its previous rows.
+          // A new issue is sightable when Linear created it after the first sync started. An issue that moved in
+          // from a team that Watch Tower does not store keeps its old createdAt, so it is sightable when Linear
+          // changed it after the first sync started. A stored or moved issue becomes sightable when a change after
+          // the first sync gives it another status, and never stops being sightable. A moved issue keeps the flag
+          // of its previous rows.
           const sightable = goneRows.length
             ? goneRows.some((r) => r.sightable) ||
               (row.updatedAt > firstSyncAt && goneRows.every((r) => r.status !== row.status))
-            : iso(createdAt) > firstSyncAt;
+            : movedIn
+              ? row.updatedAt > firstSyncAt
+              : iso(createdAt) > firstSyncAt;
           const rows = await tx
             .insert(issues)
             .values({ ...row, sightable })

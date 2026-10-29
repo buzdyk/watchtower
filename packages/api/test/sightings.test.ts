@@ -605,6 +605,15 @@ describe("the first sync", () => {
     expect(await db.select({ sightable: issues.sightable }).from(issues).where(eq(issues.key, "WT-2"))).toEqual([{ sightable: false }]);
   });
 
+  it("opens a sighting for an issue that moved in from a team that is not stored and that Linear changed after the first sync", async () => {
+    const { client, db } = await synced();
+    // Linear keeps the old createdAt of the issue after the move.
+    await client.issues.upsert([issueInput({ key: "WT-9", status: "Todo", createdAt: before(60), updatedAt: after(), movedIn: true })]);
+
+    expect(await client.sightings.list({ status: "open" })).toMatchObject([{ issue: "WT-9", status: "open" }]);
+    expect(await db.select({ sightable: issues.sightable }).from(issues).where(eq(issues.key, "WT-9"))).toEqual([{ sightable: true }]);
+  });
+
   it("makes a new issue sightable only when its createdAt is after the first sync", async () => {
     const { client, db } = await synced();
     await client.issues.upsert([
