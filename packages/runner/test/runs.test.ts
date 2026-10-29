@@ -703,6 +703,25 @@ describe("claim", () => {
       expect(log).toHaveBeenCalledWith(expect.stringContaining("the runner cannot read the contract version of the api"));
     });
 
+    it("logs a failed read of the version once, and again after a read that succeeds", async () => {
+      const log = vi.fn();
+      const { fake, runner } = setup({ log, queue: [] });
+      const lines = () =>
+        log.mock.calls.map(([l]) => l as string).filter((l) => l.includes("cannot read the contract version of the api"));
+      fake.health.mockRejectedValueOnce(new Error("ECONNREFUSED")).mockRejectedValueOnce(new Error("ECONNREFUSED"));
+      await runner.claim();
+      await runner.claim();
+      expect(fake.runs.claim).toHaveBeenCalledTimes(2);
+      expect(lines()).toEqual([
+        "claim: the runner cannot read the contract version of the api, so it claims without the check: Error: ECONNREFUSED",
+      ]);
+      await runner.claim();
+      fake.health.mockRejectedValueOnce(new Error("ECONNRESET"));
+      await runner.claim();
+      expect(lines()).toHaveLength(2);
+      expect(lines()[1]).toContain("ECONNRESET");
+    });
+
     it("claims when GET /health has no contract", async () => {
       const { fake, runner } = setup();
       fake.health.mockResolvedValueOnce({ ok: true });
