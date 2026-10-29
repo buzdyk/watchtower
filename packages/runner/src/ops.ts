@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { OpsAction, RunStackService } from "@watchtower/contract";
-import { MAKE_STATE } from "./session-env.ts";
+import { MAKE_STATE } from "./run-env.ts";
 
 // The result of a command: its exit code, and its stdout and stderr in the order that they came.
 export type ExecResult = { exitCode: number; output: string };
