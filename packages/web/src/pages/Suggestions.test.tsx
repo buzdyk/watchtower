@@ -214,8 +214,7 @@ describe("suggestion cards", () => {
     expect(within(prove).getByText("Prove runs")).toBeInTheDocument();
     expect(within(prove).getByText("Todo")).toBeInTheDocument();
     expect(within(prove).getByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute("href", "/watches/w5");
-    // The read of the cards has the keys. The titles next to the issue keys of the app read all the issues with no
-    // params: that read is not the read of the cards.
+    // IssueTitlesProvider reads all the issues with no params. That read is not the read of the cards.
     expect(client.issues.list).toHaveBeenCalledWith({ keys: ["WT-20", "WT-7"] });
     expect(client.issues.list.mock.calls.filter(([params]) => params !== undefined)).toEqual([[{ keys: ["WT-20", "WT-7"] }]]);
     expect(client.watches.list.mock.calls).toEqual([[{ issues: ["WT-20", "WT-7"] }]]);

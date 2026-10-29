@@ -48,7 +48,7 @@ describe("issues", () => {
     ]);
     const keys = (rows: { key: string }[]) => rows.map((i) => i.key);
 
-    // WT-9 has no row, so it is not in the result.
+    // A key with no row is not in the result.
     expect(keys(await client.issues.list({ keys: ["WT-1", "WT-9", "WT-3"] }))).toEqual(["WT-3", "WT-1"]);
     expect(keys(await client.issues.list({ keys: ["WT-1", "WT-2"], status: "Todo" }))).toEqual(["WT-1"]);
     expect(keys(await client.issues.list())).toEqual(["WT-3", "WT-2", "WT-1"]);
