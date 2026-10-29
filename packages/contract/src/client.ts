@@ -59,7 +59,6 @@ function readRun(json: unknown): s.Run | UnreadableRunError {
   return new UnreadableRunError(runId.success ? runId.data : null, json, parsed.error);
 }
 
-// The run, or a throw of UnreadableRunError.
 function readRunOrThrow(json: unknown): s.Run {
   const r = readRun(json);
   if (r instanceof UnreadableRunError) throw r;
