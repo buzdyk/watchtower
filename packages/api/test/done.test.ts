@@ -156,6 +156,22 @@ describe("mark done with an answer that waits", () => {
     expect((await client.watches.get(author.watchId)).doneAt).toBeNull();
   });
 
+  it("sets doneAt once every answer wakeup has an ack, and an answer in another watch does not block", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client, "WT-1");
+    const other = await agentRun(client, "WT-2");
+    for (const r of [run, other]) {
+      const question = await client.questions.create(questionInput(r.id));
+      await client.questions.answer(question.id, { optionKey: "a", text: null });
+    }
+    const [mine] = (await client.wakeups.pending()).filter((w) => w.runId === run.id);
+    await client.wakeups.ack(mine!.id);
+    await client.runs.update(run.id, { status: "done" });
+    expect((await client.watches.done(run.watchId)).doneAt).not.toBeNull();
+  });
+});
+
+describe("mark done with a finding that has no answer", () => {
   it("returns 409 while a review of a run of the watch has a finding with no answer", async () => {
     const { client, db } = await setup();
     const author = await client.runs.update((await agentRun(client, "WT-1")).id, { status: "done" });
@@ -199,19 +215,5 @@ describe("mark done with an answer that waits", () => {
     await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
     await client.runs.update(reviewer, { status: "done" });
     expect((await client.watches.done(author.watchId)).doneAt).not.toBeNull();
-  });
-
-  it("sets doneAt once every answer wakeup has an ack, and an answer in another watch does not block", async () => {
-    const { client } = await setup();
-    const run = await agentRun(client, "WT-1");
-    const other = await agentRun(client, "WT-2");
-    for (const r of [run, other]) {
-      const question = await client.questions.create(questionInput(r.id));
-      await client.questions.answer(question.id, { optionKey: "a", text: null });
-    }
-    const [mine] = (await client.wakeups.pending()).filter((w) => w.runId === run.id);
-    await client.wakeups.ack(mine!.id);
-    await client.runs.update(run.id, { status: "done" });
-    expect((await client.watches.done(run.watchId)).doneAt).not.toBeNull();
   });
 });
