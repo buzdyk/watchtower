@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { OpsAction, RunStackService } from "@watchtower/contract";
@@ -78,7 +79,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
 
   async function gitRaw(...args: string[]): Promise<string> {
     const { exitCode, output } = await run("git", ...args);
-    if (exitCode !== 0) throw new Error(`git ${args.join(" ")} exited with ${exitCode}: ${tail(output.trim(), 500)}`);
+    if (exitCode !== 0) throw new Error(`git ${args.join(" ")} exited with ${exitCode}: ${tail(output.trim(), 500) || "no output"}`);
     return output;
   }
 
@@ -213,23 +214,86 @@ function lines(text: string): string[] {
   return text.split("\n").map((l) => l.trimEnd()).filter((l) => l !== "");
 }
 
+// The child processes of a command, at each depth, as /proc gives them. Each pid has its start time (field 22 of
+// /proc/<pid>/stat), so that a signal does not go to a new process with a reused pid. Without /proc, the tree is
+// empty.
+type Tree = Map<number, string>;
+
+function startTime(pid: number): string | null {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function childPids(pid: number): number[] {
+  try {
+    return readdirSync(`/proc/${pid}/task`).flatMap((tid) =>
+      readFileSync(`/proc/${pid}/task/${tid}/children`, "utf8").split(" ").filter(Boolean).map(Number),
+    );
+  } catch {
+    return [];
+  }
+}
+
+// Adds each pid and its child processes, at each depth, to tree. A pid that is not alive, or that has a start time
+// that is not its start time in tree, is not added.
+function collect(tree: Tree, pids: number[]): Tree {
+  const queue = [...pids];
+  while (queue.length > 0) {
+    const pid = queue.shift()!;
+    const start = startTime(pid);
+    if (start === null || (tree.has(pid) && tree.get(pid) !== start)) continue;
+    tree.set(pid, start);
+    queue.push(...childPids(pid).filter((c) => !tree.has(c)));
+  }
+  return tree;
+}
+
+// Sends the signal to each process of the tree that still has its start time. A pid that is not a positive integer
+// would signal a process group. An error of the kill is not thrown: it comes from a timer, and it would stop the
+// supervisor. ESRCH: the process is gone.
+function signalTree(tree: Tree, sig: NodeJS.Signals): void {
+  for (const [pid, start] of tree) {
+    if (!Number.isInteger(pid) || pid <= 0 || startTime(pid) !== start) continue;
+    try {
+      process.kill(pid, sig);
+    } catch {
+      // The process is gone.
+    }
+  }
+}
+
 // Runs a command with no shell, and keeps the end of its output. A command that does not start exits 127. A
 // command that runs longer than its timeout gets SIGTERM, as with the timeout of execFile: git then removes its lock
-// files before it exits. A command that does not exit KILL_GRACE_MS after SIGTERM gets SIGKILL. The result of a
-// timeout is exit 124 with a "timed out" line at the end. After a timeout, the result does not wait for close: a
-// child process of the command can keep the pipes open.
+// files before it exits. Each signal of a timeout goes to the command and to its child processes: a helper of git,
+// as git-remote-https or ssh, then stops with git. KILL_GRACE_MS after SIGTERM, each of these processes that did
+// not exit gets SIGKILL, also when the command exited: a helper that does not exit on SIGTERM then stops too. The
+// command stays in the session of the caller: the stop of make supervisor waits for the session, and its SIGKILL
+// goes to the session. The result of a timeout is exit 124 with a "timed out" line at the end. After a timeout,
+// the result does not wait for close: a child process of the command can keep the pipes open.
 export const spawnExec: Exec = (file, args, { cwd, env, timeout }) =>
   new Promise((resolve) => {
     let output = "";
     let timedOut = false;
-    let kill: NodeJS.Timeout | null = null;
     const keep = (chunk: Buffer) => {
       output = (output + chunk.toString("utf8")).slice(-4 * OUTPUT_TAIL);
     };
     const child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    // The child processes of the command that get the signals of the timeout. The command gets them from
+    // child.kill: after the command exits, child.kill sends nothing, also when its pid is reused.
+    const tree: Tree = new Map();
+    const running = () => child.exitCode === null && child.signalCode === null && child.pid !== undefined;
+    const signalAll = (sig: NodeJS.Signals) => {
+      collect(tree, [...tree.keys(), ...(running() ? childPids(child.pid!) : [])]);
+      child.kill(sig);
+      signalTree(tree, sig);
+    };
+    // The SIGKILL of a timeout stays: a child process of the command can run after the command exits.
     const done = (result: ExecResult) => {
       if (timer) clearTimeout(timer);
-      if (kill) clearTimeout(kill);
       resolve(result);
     };
     const timeoutResult = () => {
@@ -240,9 +304,10 @@ export const spawnExec: Exec = (file, args, { cwd, env, timeout }) =>
     const timer = timeout
       ? setTimeout(() => {
           timedOut = true;
-          child.kill("SIGTERM");
-          kill = setTimeout(() => {
-            child.kill("SIGKILL");
+          signalAll("SIGTERM");
+          setTimeout(() => {
+            // signalAll reads the tree again: a process that started after the SIGTERM gets SIGKILL too.
+            signalAll("SIGKILL");
             timeoutResult();
           }, KILL_GRACE_MS);
         }, timeout)
