@@ -5,9 +5,8 @@
 ARG PLAYWRIGHT_VERSION=1.56.1
 FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble
 ARG PLAYWRIGHT_VERSION
-# WT-566: system-ui resolved to WenQuanYi Zen Hei, which has no bold face, so bold text showed at
-# regular weight. DejaVu Sans comes first for sans-serif, the fallback of system-ui. The check fails
-# the build if system-ui bold does not resolve to a Bold face.
+# WT-566: system-ui falls back to sans-serif. Without DejaVu Sans, sans-serif is WenQuanYi Zen Hei,
+# which has no bold face, so bold text shows at regular weight. DejaVu Sans has a bold face.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/* \
