@@ -21,7 +21,7 @@ const run = {
   opsFollowUp: null,
   heldBy: [],
   error: null,
-  failedBefore: null,
+  chatBefore: null,
   sdkSessionId: null,
   lastHeartbeatAt: null,
   createdAt: "2026-10-26T10:00:00.000Z",

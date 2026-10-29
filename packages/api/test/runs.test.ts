@@ -552,21 +552,33 @@ describe("the active run indexes", () => {
   });
 });
 
-describe("failedBefore of a run", () => {
+describe("chatBefore of a run", () => {
   const EARLIER = "push_branch failed: the gate found a secret.";
 
   it("is set by a change to running, kept by a change to another status, and cleared by a change to running without it", async () => {
     const { client } = await setup();
     const run = await agentRun(client);
-    expect(run.failedBefore).toBeNull();
+    expect(run.chatBefore).toBeNull();
     await client.runs.update(run.id, { status: "failed", error: EARLIER });
-    const chat = await client.runs.update(run.id, { status: "running", error: null, failedBefore: { error: EARLIER } });
-    expect(chat).toMatchObject({ status: "running", error: null, failedBefore: { error: EARLIER } });
+    const before = { status: "failed", error: EARLIER } as const;
+    const chat = await client.runs.update(run.id, { status: "running", error: null, chatBefore: before });
+    expect(chat).toMatchObject({ status: "running", error: null, chatBefore: before });
+    expect(await client.runs.get(run.id)).toMatchObject({ chatBefore: before });
     // Only a change to running sets it.
-    const ended = await client.runs.update(run.id, { status: "failed", error: EARLIER, failedBefore: null });
-    expect(ended.failedBefore).toEqual({ error: EARLIER });
+    const ended = await client.runs.update(run.id, { status: "failed", error: EARLIER, chatBefore: null });
+    expect(ended.chatBefore).toEqual(before);
     await client.runs.update(run.id, { status: "done" });
     const next = await client.runs.update(run.id, { status: "running", error: null });
-    expect(next.failedBefore).toBeNull();
+    expect(next.chatBefore).toBeNull();
+  });
+
+  it("stores the status done or waiting with a null error", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    for (const status of ["done", "waiting"] as const) {
+      await client.runs.update(run.id, { status });
+      const turn = await client.runs.update(run.id, { status: "running", error: null, chatBefore: { status, error: null } });
+      expect(turn.chatBefore).toEqual({ status, error: null });
+    }
   });
 });

@@ -917,6 +917,137 @@ describe("implementation runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
+  it("fail the run with the push error when a later open_pr call fails after the first one opened the PR", async () => {
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+    const { fake, runner, github, runUpdates, stored } = setup({
+      handoffAfterDev: "auto",
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ prUrl }));
+    // The watch holds the PR of the run: a done run would queue a handoff run.
+    fake.watches.get.mockImplementation(async (id: string) =>
+      watchWithRuns({
+        id,
+        prUrl,
+        prOpenedAt: run().createdAt,
+        runs: [run({ kind: "implementation", status: "done", prUrl })],
+      }),
+    );
+    github.push.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("git push failed: rejected"));
+    await runner.claim();
+    await runner.idle();
+    expect(github.push).toHaveBeenCalledTimes(2);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("end done when the agent hands back after a failed open_pr on a run with a PR", async () => {
+    const { fake, runner, github, runUpdates, stored } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        await call("hand_back", { gap: "No store chosen." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
+    github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("end done when a later open_pr pushes to the PR of the run and the read of the watch fails", async () => {
+    let second = false;
+    const { fake, runner, github, runUpdates, stored } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        second = true;
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        second = false;
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
+    fake.watches.get.mockImplementation(async (id: string) => {
+      if (second) throw new Error("api 503");
+      return watchWithRuns({ id });
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(github.push).toHaveBeenCalledTimes(2);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("end done when a later open_pr pushes to the branch of the run's PR and gh fails", async () => {
+    const { fake, runner, github, runUpdates, stored } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
+    github.openDraftPr
+      .mockResolvedValueOnce("https://github.com/buzdyk/watchtower/pull/9")
+      .mockRejectedValueOnce(new Error("gh pr list failed: HTTP 502"));
+    await runner.claim();
+    await runner.idle();
+    expect(github.push).toHaveBeenCalledTimes(2);
+    expect(github.openDraftPr).toHaveBeenCalledTimes(2);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("fail the run when open_pr opens a PR other than the PR of the run and the write to the watch fails", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/1" }));
+    fake.watches.setPr.mockRejectedValueOnce(new Error("HTTP 503"));
+    await runner.claim();
+    await runner.idle();
+    const error = "The PR https://github.com/buzdyk/watchtower/pull/9 is open. HTTP 503";
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error }]);
+  });
+
+  it("fail a chat turn on a done run with a PR when its open_pr push fails", async () => {
+    const { fake, runner, github, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({
+        kind: "implementation",
+        status: "done",
+        branch: "greg/wt-12",
+        worktree: "/wt",
+        prUrl: "https://github.com/buzdyk/watchtower/pull/9",
+      }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Rename the table." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
+    await runner.poll();
+    await runner.idle();
+    expect(github.push).toHaveBeenCalledTimes(1);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
+  });
+
   it("end done when the PR opens and the move to In Review fails", async () => {
     const { runner, linear, runUpdates } = setup();
     linear.setStatus.mockResolvedValueOnce("2026-10-22T09:00:00.000Z").mockRejectedValueOnce(new Error("Linear 500"));
@@ -994,7 +1125,7 @@ describe("implementation runs", () => {
     await runner.idle();
     expect(runUpdates()[0]).toEqual([
       "run1",
-      { status: "running", error: null, failedBefore: { error: "The agent ended without a PR." } },
+      { status: "running", error: null, chatBefore: { status: "failed", error: "The agent ended without a PR." } },
     ]);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
   });
@@ -1713,6 +1844,9 @@ describe("handoff runs", () => {
   it("keep a waiting handoff run waiting after a chat message when its PR merged", async () => {
     const { fake, runner, calls, github, runUpdates } = resumeHandoff({ status: "waiting" }, "chat-reply");
     github.findOpenPr.mockResolvedValueOnce(null);
+    fake.questions.list.mockImplementation(async (params) =>
+      params?.status === "open" ? [question({ status: "open", answer: null })] : [],
+    );
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
@@ -4884,6 +5018,132 @@ describe("serve on the changes of the store", () => {
     release();
     await vi.waitFor(() => expect(fake.runs.claim).toHaveBeenCalledTimes(2));
     await end();
+  });
+
+  // An answer wakeup whose run is done while another run of the watch waits: no run beats, and only a change
+  // of the runs can end the block.
+  function blockedServing() {
+    const { fake, client } = fakeClient();
+    const stream = fakeChanges();
+    const calls: string[] = [];
+    const runner = createRunner({
+      client,
+      query: () =>
+        (async function* () {
+          calls.push("turn");
+          yield result();
+        })(),
+      linear: fakeLinear(),
+      github: fakeGitHub(),
+      worktrees: fakeWorktrees(),
+      pollMs: 5,
+      changes: stream.changes,
+      log: () => {},
+    });
+    fake.runs.get.mockResolvedValue(run({ kind: "scoping", status: "done", sdkSessionId: "sdk-1", worktree: "/repo" }));
+    fake.wakeups.pending.mockResolvedValue([wakeup()]);
+    // The ack ends the wakeup.
+    fake.wakeups.ack.mockImplementation(async () => (fake.wakeups.pending.mockResolvedValue([]), wakeup()));
+    const stop = new AbortController();
+    const start = () => runner.serve(stop.signal);
+    const end = async (done: Promise<unknown>) => (stop.abort(), await done, await runner.stop());
+    return { fake, stream, calls, start, end };
+  }
+
+  const conflict = () => new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" });
+
+  it("tries a blocked wakeup again only after a change of the runs, with no call on the polls before it", async () => {
+    const { fake, stream, calls, start, end } = blockedServing();
+    fake.runs.update.mockRejectedValueOnce(conflict());
+    const done = start();
+    await stream.open;
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledTimes(1));
+    const polls = fake.wakeups.pending.mock.calls.length;
+    await vi.waitFor(() => expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThan(polls + 4));
+    expect(fake.runs.update).toHaveBeenCalledTimes(1);
+    expect(fake.runs.get).toHaveBeenCalledTimes(1);
+    expect(fake.watches.get).toHaveBeenCalledTimes(1);
+
+    // The other run ended.
+    stream.send({ kind: "change", topic: "runs" });
+    await vi.waitFor(() => expect(calls).toEqual(["turn"]));
+    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null });
+    await end(done);
+  });
+
+  // The run that blocks the wakeup is a running run of another watch on the same issue. Each heartbeat of that run
+  // is a change of the runs, but the poll reads it as running, so the wakeup makes no call.
+  it("skips a blocked wakeup with no call while a running run of another watch has the same issue", async () => {
+    const { fake, stream, start, end } = blockedServing();
+    const other = run({ id: "run9", watchId: "w9", issue: "WT-12", lastHeartbeatAt: new Date().toISOString() });
+    fake.runs.list.mockResolvedValue([other]);
+    fake.runs.update.mockRejectedValue(
+      new ApiRequestError(409, { error: "issue WT-12 already has a queued, running, waiting or interrupted run" }),
+    );
+    const done = start();
+    await stream.open;
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledTimes(1));
+    for (let i = 0; i < 3; i++) {
+      stream.send({ kind: "change", topic: "runs" });
+      const polls = fake.wakeups.pending.mock.calls.length;
+      await vi.waitFor(() => expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThan(polls + 2));
+    }
+    expect(fake.runs.update).toHaveBeenCalledTimes(1);
+    await end(done);
+  });
+
+  it("tries a blocked wakeup again after a new connection of the stream, which can miss changes", async () => {
+    const { fake, stream, calls, start, end } = blockedServing();
+    fake.runs.update.mockRejectedValueOnce(conflict());
+    const done = start();
+    await stream.open;
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalled());
+    // The polls before the new connection skip the wakeup, so only the ready ends the block.
+    const polls = fake.wakeups.pending.mock.calls.length;
+    await vi.waitFor(() => expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThan(polls + 4));
+    expect(fake.runs.update).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual([]);
+
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(calls).toEqual(["turn"]));
+    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null });
+    await end(done);
+  });
+
+  // With no connection, the stream gives no change of the runs. The stream can also stay down, so the polls try
+  // the wakeup again, as with no stream.
+  it("tries a blocked wakeup again when the connection of the stream is lost, before a new connection", async () => {
+    const { fake, stream, calls, start, end } = blockedServing();
+    fake.runs.update.mockRejectedValueOnce(conflict());
+    const done = start();
+    await stream.open;
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalled());
+    const polls = fake.wakeups.pending.mock.calls.length;
+    await vi.waitFor(() => expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThan(polls + 4));
+    expect(fake.runs.update).toHaveBeenCalledTimes(1);
+
+    stream.send({ kind: "lost" });
+    await vi.waitFor(() => expect(calls).toEqual(["turn"]));
+    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null });
+    await end(done);
+  });
+
+  // The change of the runs comes after the reads of the resume and before its 409 is handled: it is not lost.
+  it("tries a blocked wakeup again when the runs change during the resume that found the block", async () => {
+    const { fake, stream, calls, start, end } = blockedServing();
+    fake.runs.update.mockImplementationOnce(async () => {
+      stream.send({ kind: "change", topic: "runs" });
+      throw conflict();
+    });
+    const done = start();
+    await stream.open;
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(calls).toEqual(["turn"]));
+    await end(done);
   });
 
   it("polls after pollMs with no change", async () => {
