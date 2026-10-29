@@ -338,6 +338,7 @@ found=" $$($(supervisor_pids) | tr '\n' ' ') "; procs=""; tops=""; for p in $$fo
 done; \
 if [ -n "$$sid$$procs" ]; then \
 	echo "supervisor: stopping$${sid:+ $$sid}$$tops"; \
+	echo "supervisor: waits up to $(SUPERVISOR_STOP_TIMEOUT) s for an ops command in progress"; \
 	[ -z "$$sid" ] || kill -TERM "$$sid" 2>/dev/null; \
 	for p in $$tops; do kill -TERM "$$p" 2>/dev/null; done; \
 	left() { { [ -n "$$sid" ] && pgrep -s "$$sid" >/dev/null; } && return 0; for p in $$procs; do kill -0 "$$p" 2>/dev/null && return 0; done; return 1; }; \

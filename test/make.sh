@@ -662,6 +662,7 @@ rm -f "$tmp/supervisor-stop"
 out=$(m supervisor)
 new=$(cat "$tmp/supervisor.pid")
 check "supervisor restarts it: a clean stop of the old session, and one new supervisor" '[ "$(session_count "$sup")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && alive "$new" && [ "$new" != "$sup" ] && [ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: stopping $sup"* ]]'
+check "supervisor says how long the stop waits for an ops command" '[[ $out == *"supervisor: waits up to 1 s for an ops command in progress"* ]]'
 pkill -KILL -s "$new"; for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
 out=$(m COMPOSE=true up)
 check "up starts the supervisor when it does not run" 'alive "$(cat "$tmp/supervisor.pid")" && [ "$(cat "$tmp/supervisor.pid")" != "$new" ] && [ "$(sups)" -eq 1 ]'
