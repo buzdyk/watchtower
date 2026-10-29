@@ -179,6 +179,7 @@ export const answerInput = (authorRunId: string) => ({
 // Starts a watch on the issue and returns its first run.
 export const startRun = async (client: Client, issue: string) => (await client.watches.create({ issue })).run;
 
+// The createdAt is the updatedAt when the test does not give it.
 export const issueInput = (over: Partial<UpsertIssue> = {}): UpsertIssue => ({
   key: "WT-1",
   team: "WT",
@@ -190,6 +191,7 @@ export const issueInput = (over: Partial<UpsertIssue> = {}): UpsertIssue => ({
   prs: [],
   closedAt: null,
   updatedAt: "2026-10-01T00:00:00.000Z",
+  createdAt: over.updatedAt ?? "2026-10-01T00:00:00.000Z",
   ...over,
 });
 

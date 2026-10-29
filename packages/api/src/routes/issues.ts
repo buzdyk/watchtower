@@ -11,6 +11,7 @@ import {
   RemoveIssues,
   SetIssueBlockers,
   UpsertIssues,
+  UpsertIssuesQuery,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
@@ -42,12 +43,13 @@ const issueColumns = { ...stored, blockers: blockersOf(issues.key) };
 // The order of GET /issues and GET /issues/titles: the newest update first, and the key breaks a tie.
 const listOrder = [desc(issues.updatedAt), desc(issues.key)] as const;
 
-// When the API stored the first issues. The first call sets it.
-async function firstSync(store: Store, at: string): Promise<string> {
+// When the first sync started. The first call sets it to the earlier of fetchStartedAt and at.
+async function firstSync(store: Store, at: string, fetchStartedAt: string | undefined): Promise<string> {
   const row = await first(store.select().from(issueSync).limit(1));
   if (row) return row.firstSyncAt;
-  await store.insert(issueSync).values({ id: 1, firstSyncAt: at });
-  return at;
+  const start = fetchStartedAt && iso(fetchStartedAt) < at ? iso(fetchStartedAt) : at;
+  await store.insert(issueSync).values({ id: 1, firstSyncAt: start });
+  return start;
 }
 
 export function issueRoutes(db: Api) {
@@ -56,12 +58,13 @@ export function issueRoutes(db: Api) {
     // An issue that moved to another team gets a new key. The rows of its previous keys go, and
     // their children, watches, runs, questions and the items of the issue lists point to the new key.
     .put("/", async (c) => {
+      const { fetchStartedAt } = validate(UpsertIssuesQuery, c.req.query());
       const input = await readBody(c, UpsertIssues);
       const at = now();
       const written = await db.write(async (tx) => {
-        const firstSyncAt = await firstSync(tx, at);
+        const firstSyncAt = await firstSync(tx, at, fetchStartedAt);
         const written: Issue[] = [];
-        for (const { previousKeys, ...issue } of input) {
+        for (const { previousKeys, createdAt, movedIn, ...issue } of input) {
           // An issue that moved back has its key in previousKeys too.
           const gone = previousKeys.filter((k) => k !== issue.key);
           const goneRows = gone.length
@@ -123,13 +126,17 @@ export function issueRoutes(db: Api) {
             syncedAt: at,
           };
           const { key: _key, ...changes } = row;
-          // A new issue is sightable when Linear changed it after the first sync. A stored or moved issue becomes
-          // sightable when a change after the first sync gives it another status, and never stops being sightable.
-          // A moved issue keeps the flag of its previous rows.
+          // A new issue is sightable when Linear created it after the first sync started. An issue that moved in
+          // from a team that Watch Tower does not store keeps its old createdAt, so it is sightable when Linear
+          // changed it after the first sync started. A stored or moved issue becomes sightable when a change after
+          // the first sync gives it another status, and never stops being sightable. A moved issue keeps the flag
+          // of its previous rows.
           const sightable = goneRows.length
             ? goneRows.some((r) => r.sightable) ||
               (row.updatedAt > firstSyncAt && goneRows.every((r) => r.status !== row.status))
-            : row.updatedAt > firstSyncAt;
+            : movedIn
+              ? row.updatedAt > firstSyncAt
+              : iso(createdAt) > firstSyncAt;
           const rows = await tx
             .insert(issues)
             .values({ ...row, sightable })

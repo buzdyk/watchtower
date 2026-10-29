@@ -6,6 +6,7 @@ const node = {
   previousIdentifiers: [],
   title: "Ship it",
   description: null,
+  createdAt: "2026-10-05T00:00:00.000Z",
   updatedAt: "2026-10-06T00:00:00.000Z",
   completedAt: null,
   canceledAt: null,
@@ -113,7 +114,12 @@ describe("listIssues", () => {
     });
     expect(body.query).toContain("includeArchived: true");
     expect(body.query).toContain("previousIdentifiers");
-    expect(res).toEqual({ issues: [expect.objectContaining({ key: "WT-5" })], gone: [], next: "c2" });
+    expect(body.query).toContain("createdAt");
+    expect(res).toEqual({
+      issues: [expect.objectContaining({ key: "WT-5", createdAt: "2026-10-05T00:00:00.000Z" })],
+      gone: [],
+      next: "c2",
+    });
   });
 
   it("asks for all the issues without a cursor, and gives no next page after the last one", async () => {

@@ -916,6 +916,7 @@ describe("sync after a publish", () => {
         description: i.description,
         prs: [],
         closedAt: null,
+        createdAt: i.updatedAt,
         updatedAt: i.updatedAt,
       })),
       gone: [],
@@ -938,6 +939,7 @@ describe("sync after a publish", () => {
     await vi.waitFor(() =>
       expect(fake.issues.upsert).toHaveBeenCalledWith(
         expect.arrayContaining([expect.objectContaining({ key: "WT-12", status: "Todo" })]),
+        expect.anything(),
       ),
     );
     await end();
@@ -958,6 +960,7 @@ describe("sync after a publish", () => {
     await vi.waitFor(() =>
       expect(fake.issues.upsert).toHaveBeenCalledWith(
         expect.arrayContaining([expect.objectContaining({ key: "WT-12", status: "Todo" })]),
+        expect.anything(),
       ),
     );
     await end();
