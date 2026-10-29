@@ -227,10 +227,10 @@ const USAGE_LIMIT_MIN_MS = 60_000;
 // The wakeups whose turn completes a turn that was cut: a stop of the runner, or a usage limit.
 const CUT = new Set<string>(["runner-restarted", "usage-limit"]);
 
-// The block of an answer or chat-reply wakeup whose change to running got a 409. running: the ID of the
-// running run that blocks it, or null when the runner does not know one. seen: the count of runs changes at
-// the start of the resume, or null when serve read no stream then.
-type Block = { running: string | null; seen: number | null };
+// The block of an answer or chat-reply wakeup whose change to running got a 409. watchId and issue: the watch
+// and the issue of the run. While a running run has the same watch or the same issue, each change to running
+// gets a 409. seen: the count of runs changes at the start of the resume, or null when serve read no stream then.
+type Block = { watchId: string; issue: string | null; seen: number | null };
 
 // A pause of the runner at a usage limit, in milliseconds by the clock of the runner. limit: the
 // rateLimitType of the SDK, or null when the runner does not know it.
@@ -923,14 +923,10 @@ export function createRunner({
       // run. A running run with no turn gets no heartbeat: the heartbeat check interrupts it, and its
       // runner-restarted wakeup goes first. The error of the 409 gives the case, as the watch can change
       // after the update. One log line for each wakeup, not one for each poll.
-      // The running run that blocks the wakeup: the run, or another running run of the watch. While it runs,
-      // each change to running gets a 409.
-      const isRunning = err.message === RUN_IS_RUNNING;
-      const until = isRunning ? "it stops running" : "the other run ends";
-      const blocker = isRunning ? r.id : (watch.runs.find((o) => o.id !== r.id && o.status === "running")?.id ?? null);
+      const until = err.message === RUN_IS_RUNNING ? "it stops running" : "the other run ends";
       for (const w of wakeups) {
         const logged = blocked.has(w.id);
-        blocked.set(w.id, { running: blocker, seen });
+        blocked.set(w.id, { watchId: r.watchId, issue: r.issue, seen });
         if (logged) continue;
         log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} resumes when ${until}.`);
       }
@@ -1678,11 +1674,11 @@ export function createRunner({
   // startRun leaves a run with no heartbeat. Its resume fails it with no Agent SDK session. The runner that
   // claimed a run beats from the claim, so a slow start in another runner does not go stale.
   // The supervisor checks the ops runs, so the runner skips them (ADR 0017).
-  // Returns the IDs of the runs that are running after the check.
-  async function interruptStale(): Promise<Set<string>> {
-    const running = new Set<string>();
+  // Returns the runs that are running after the check.
+  async function interruptStale(): Promise<Run[]> {
+    const running = new Map<string, Run>();
     for (const r of await client.runs.list({ status: "running" })) {
-      running.add(r.id);
+      running.set(r.id, r);
       if (r.kind === "ops" || active.has(r.id) || claimedIds.has(r.id)) continue;
       const alive = r.lastHeartbeatAt ?? r.claimedAt;
       if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
@@ -1695,17 +1691,19 @@ export function createRunner({
       }
       running.delete(r.id);
     }
-    return running;
+    return [...running.values()];
   }
 
-  // True when a poll skips the blocked wakeup with no call, as the block cannot be gone yet: the run that
-  // blocks it is in running, the runs that this poll read as running. Or the stream of serve gave no change
-  // of the runs since the start of the resume that found the block. A heartbeat is a change of the runs, so
-  // the count holds the wakeup only while no run beats. running is null when the poll could not read the runs.
-  function stillBlocked(wakeupId: string, running: Set<string> | null): boolean {
+  // True when a poll skips the blocked wakeup with no call, as the block cannot be gone yet. A run in running,
+  // the runs that this poll read as running, has the watch or the issue of the blocked run. This run can be the
+  // blocked run, or a run of another watch on the same issue. Or the stream of serve gave no change of the runs
+  // since the start of the resume that found the block. A heartbeat is a change of the runs, so the count holds
+  // the wakeup only while no run beats. running is null when the poll could not read the runs.
+  function stillBlocked(wakeupId: string, running: Run[] | null): boolean {
     const block = blocked.get(wakeupId);
     if (!block) return false;
-    if (block.running !== null && running?.has(block.running)) return true;
+    const blocks = (o: Run) => o.watchId === block.watchId || (block.issue !== null && o.issue === block.issue);
+    if (running?.some(blocks)) return true;
     return streamed && block.seen === runsSeen;
   }
 

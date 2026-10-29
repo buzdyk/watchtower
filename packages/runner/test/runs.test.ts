@@ -4938,6 +4938,28 @@ describe("serve on the changes of the store", () => {
     await end(done);
   });
 
+  // The run that blocks the wakeup is a running run of another watch on the same issue. Each heartbeat of that run
+  // is a change of the runs, but the poll reads it as running, so the wakeup makes no call.
+  it("skips a blocked wakeup with no call while a running run of another watch has the same issue", async () => {
+    const { fake, stream, start, end } = blockedServing();
+    const other = run({ id: "run9", watchId: "w9", issue: "WT-12", lastHeartbeatAt: new Date().toISOString() });
+    fake.runs.list.mockResolvedValue([other]);
+    fake.runs.update.mockRejectedValue(
+      new ApiRequestError(409, { error: "issue WT-12 already has a queued, running, waiting or interrupted run" }),
+    );
+    const done = start();
+    await stream.open;
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledTimes(1));
+    for (let i = 0; i < 3; i++) {
+      stream.send({ kind: "change", topic: "runs" });
+      const polls = fake.wakeups.pending.mock.calls.length;
+      await vi.waitFor(() => expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThan(polls + 2));
+    }
+    expect(fake.runs.update).toHaveBeenCalledTimes(1);
+    await end(done);
+  });
+
   it("tries a blocked wakeup again after a new connection of the stream, which can miss changes", async () => {
     const { fake, stream, calls, start, end } = blockedServing();
     fake.runs.update.mockRejectedValueOnce(conflict());
