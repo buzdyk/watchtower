@@ -50,7 +50,7 @@ export type IssuePage = { issues: UpsertIssue[]; gone: string[]; next: string | 
 export type ListIssuesInput = {
   teams: readonly Team[];
   // Only the issues with this updatedAt or a later one. Null: all the issues of the teams. When it is set,
-  // the query has no team filter, so that it gets the issues that moved out of the teams.
+  // the pages of the teams come first, then the pages of the other teams, for the issues that moved out.
   updatedSince: string | null;
   // The cursor of the page to get. Null: the first page.
   after: string | null;
@@ -101,7 +101,8 @@ export type SaveDocumentInput = {
 
 export type LinearPort = {
   // All the issues of the teams, in all statuses and archived ones too, but not deleted ones. With
-  // updatedSince, also the keys of the deleted issues and of the issues that moved out of the teams. Linear
+  // updatedSince, also the keys of the deleted issues and of the issues that moved out of the teams: the
+  // pages of the other teams come last, with no issues, and give only the gone keys. Linear
   // gives only the issues that the user of the API key can read: an issue that moved to a private team of
   // which the user is not a member, or that Linear purged from the trash, does not come, and its row stays.
   listIssues: (input: ListIssuesInput) => Promise<IssuePage>;
@@ -161,6 +162,20 @@ const ISSUES_QUERY = `
     }
   }
 `;
+
+// The issues of the other teams, for an incremental sync. Linear has no filter for the previous keys, so
+// the query gets each issue of the other teams that changed, but only its previous keys.
+const MOVED_QUERY = `
+  query WatchtowerMovedIssues($filter: IssueFilter!, $after: String) {
+    issues(filter: $filter, after: $after, first: 250, orderBy: updatedAt, includeArchived: true) {
+      nodes { previousIdentifiers }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+`;
+
+// The start of the cursor of a page of MOVED_QUERY. The cursor of a page of ISSUES_QUERY has no start.
+const MOVED = "moved:";
 
 // All the relations of the workspace. Linear has no filter for them.
 const RELATIONS_QUERY = `
@@ -408,9 +423,11 @@ type IssueNode = {
   attachments: { nodes: { url: string; title: string }[] };
 };
 
-type IssuesData = {
-  issues: { nodes: IssueNode[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
-};
+type PageInfo = { hasNextPage: boolean; endCursor: string | null };
+
+type IssuesData = { issues: { nodes: IssueNode[]; pageInfo: PageInfo } };
+
+type MovedData = { issues: { nodes: { previousIdentifiers: string[] }[]; pageInfo: PageInfo } };
 
 const GITHUB_PR = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
 
@@ -419,20 +436,9 @@ const GITHUB_PR = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
 // drops these keys.
 const TEAM_KEY = new RegExp(`^(${Team.options.join("|")})-\\d+$`);
 
-// Sorts the nodes of an incremental sync. An issue of the teams that is not deleted goes to issues. For a
-// deleted issue or one in another team, its current and previous keys that have a team prefix go to gone.
-// A node with no such key was never stored, so it is left out.
-function sortNodes(nodes: IssueNode[], teams: readonly Team[]): Pick<IssuePage, "issues" | "gone"> {
-  const ofTeams = (key: string) => teams.some((t) => key.startsWith(`${t}-`)) && TEAM_KEY.test(key);
-  const issues: UpsertIssue[] = [];
-  const gone: string[] = [];
-  for (const node of nodes) {
-    const inTeams = teams.some((t) => t === node.team.key);
-    if (inTeams && !node.trashed) issues.push(toIssue(node));
-    else gone.push(...[...(inTeams ? [node.identifier] : []), ...node.previousIdentifiers].filter(ofTeams));
-  }
-  return { issues, gone };
-}
+// The keys that have the prefix of one of the teams. A key of another team was never stored.
+const keysOf = (keys: string[], teams: readonly Team[]) =>
+  keys.filter((key) => teams.some((t) => key.startsWith(`${t}-`)) && TEAM_KEY.test(key));
 
 export function toIssue(node: IssueNode): UpsertIssue {
   const parent = node.parent?.identifier ?? null;
@@ -495,13 +501,28 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
 
   return {
     async listIssues({ teams, updatedSince, after, signal }) {
-      const filter = updatedSince ? { updatedAt: { gte: updatedSince } } : { team: { key: { in: teams } } };
+      const since = updatedSince ? { updatedAt: { gte: updatedSince } } : {};
+      if (updatedSince && after?.startsWith(MOVED)) {
+        // An issue of another team that has a previous key of the teams moved out of the teams.
+        const filter = { team: { key: { nin: teams } }, ...since };
+        const variables = { filter, after: after.slice(MOVED.length) || null };
+        const data = await request<MovedData>(MOVED_QUERY, variables, "list the issues of the other teams", signal);
+        if (!data) throw new Error("Linear sent no issues.");
+        const { nodes, pageInfo } = data.issues;
+        const gone = nodes.flatMap((n) => keysOf(n.previousIdentifiers, teams));
+        return { issues: [], gone, next: pageInfo.hasNextPage && pageInfo.endCursor ? MOVED + pageInfo.endCursor : null };
+      }
+      const filter = { team: { key: { in: teams } }, ...since };
       const data = await request<IssuesData>(ISSUES_QUERY, { filter, after }, "list the issues", signal);
       if (!data) throw new Error("Linear sent no issues.");
       const { nodes, pageInfo } = data.issues;
-      const next = pageInfo.hasNextPage ? pageInfo.endCursor : null;
-      if (!updatedSince) return { issues: nodes.filter((n) => !n.trashed).map(toIssue), gone: [], next };
-      const { issues, gone } = sortNodes(nodes, teams);
+      const issues = nodes.filter((n) => !n.trashed).map(toIssue);
+      // A deleted issue of the teams gives its key and its previous keys of the teams. The first sync
+      // gives no gone keys: no row was stored before it.
+      const deleted = updatedSince ? nodes.filter((n) => n.trashed) : [];
+      const gone = deleted.flatMap((n) => keysOf([n.identifier, ...n.previousIdentifiers], teams));
+      // After the last page of the teams, an incremental sync goes on to the pages of the other teams.
+      const next = pageInfo.hasNextPage ? pageInfo.endCursor : updatedSince ? MOVED : null;
       return { issues, gone, next };
     },
 

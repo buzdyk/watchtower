@@ -99,7 +99,7 @@ describe("listBlockings", () => {
 });
 
 describe("listIssues", () => {
-  it("asks for the issues of all the teams since the cursor, archived ones too", async () => {
+  it("asks for the issues of the teams since the cursor, archived ones too", async () => {
     const requests = stubFetch(page([node], { hasNextPage: true, endCursor: "c2" }));
     const linear = createLinear("lin_api_test");
 
@@ -108,7 +108,7 @@ describe("listIssues", () => {
     const [{ body, init }] = requests as [(typeof requests)[0]];
     expect(new Headers(init.headers).get("Authorization")).toBe("lin_api_test");
     expect(body.variables).toEqual({
-      filter: { updatedAt: { gte: "2026-10-01T00:00:00.000Z" } },
+      filter: { team: { key: { in: ["NS", "WT"] } }, updatedAt: { gte: "2026-10-01T00:00:00.000Z" } },
       after: "c1",
     });
     expect(body.query).toContain("includeArchived: true");
@@ -126,14 +126,12 @@ describe("listIssues", () => {
     expect(res.gone).toEqual([]);
   });
 
-  it("gives the keys with a team prefix of the deleted issues and the issues that moved out, since the cursor", async () => {
+  it("gives the keys with a team prefix of the deleted issues of the teams, since the cursor", async () => {
     stubFetch(
       page([
         node,
         { ...node, identifier: "WT-7", previousIdentifiers: ["NS-2", "XY-1", "WT-3"], trashed: true },
-        { ...node, identifier: "XY-9", previousIdentifiers: ["WT-8", "AB2-3", "NS-4"], team: { key: "XY" } },
-        { ...node, identifier: "XY-10", previousIdentifiers: ["XY-1", "AB2-3"], team: { key: "XY" } },
-        { ...node, identifier: "XY-11", team: { key: "XY" }, trashed: true },
+        { ...node, identifier: "NS-8", previousIdentifiers: ["AB2-3"], team: { key: "NS" }, trashed: true },
       ]),
     );
 
@@ -144,14 +142,51 @@ describe("listIssues", () => {
     });
 
     expect(res.issues.map((i) => i.key)).toEqual(["WT-5"]);
-    expect(res.gone).toEqual(["WT-7", "NS-2", "WT-3", "WT-8", "NS-4"]);
+    expect(res.gone).toEqual(["WT-7", "NS-2", "WT-3", "NS-8"]);
   });
 
-  it("gives no key of a team that the sync does not read", async () => {
-    stubFetch(page([{ ...node, identifier: "NS-9", previousIdentifiers: ["WT-1", "NS-1"], team: { key: "NS" }, trashed: true }]));
+  it("goes on to the issues of the other teams after the last page of the teams, since the cursor", async () => {
+    stubFetch(page([node], { hasNextPage: false, endCursor: "c2" }));
 
-    const res = await createLinear("lin_api_test").listIssues({ teams: ["WT"], updatedSince: "2026-10-01T00:00:00.000Z", after: null });
+    const res = await createLinear("lin_api_test").listIssues({ teams: ["WT"], updatedSince: "2026-10-01T00:00:00.000Z", after: "c1" });
 
+    expect(res.next).toBe("moved:");
+  });
+
+  it("gives the keys with a team prefix of the issues that moved out, with only their previous keys", async () => {
+    const requests = stubFetch(
+      page(
+        [
+          { previousIdentifiers: ["WT-8", "AB2-3", "NS-4"] },
+          { previousIdentifiers: ["XY-1", "AB2-3"] },
+          { previousIdentifiers: [] },
+        ],
+        { hasNextPage: true, endCursor: "m2" },
+      ),
+    );
+    const linear = createLinear("lin_api_test");
+
+    const res = await linear.listIssues({ teams: ["NS", "WT"], updatedSince: "2026-10-01T00:00:00.000Z", after: "moved:" });
+
+    const [{ body }] = requests as [(typeof requests)[0]];
+    expect(body.variables).toEqual({
+      filter: { team: { key: { nin: ["NS", "WT"] } }, updatedAt: { gte: "2026-10-01T00:00:00.000Z" } },
+      after: null,
+    });
+    expect(body.query).toContain("includeArchived: true");
+    expect(body.query).not.toContain("description");
+    expect(res).toEqual({ issues: [], gone: ["WT-8", "NS-4"], next: "moved:m2" });
+  });
+
+  it("asks for the next page of the other teams, and gives no next page after the last one", async () => {
+    const requests = stubFetch(page([{ previousIdentifiers: ["WT-1", "NS-1"] }], { hasNextPage: false, endCursor: "m3" }));
+
+    const res = await createLinear("lin_api_test").listIssues({ teams: ["WT"], updatedSince: "2026-10-01T00:00:00.000Z", after: "moved:m2" });
+
+    expect(requests[0]!.body.variables).toEqual({
+      filter: { team: { key: { nin: ["WT"] } }, updatedAt: { gte: "2026-10-01T00:00:00.000Z" } },
+      after: "m2",
+    });
     expect(res).toEqual({ issues: [], gone: ["WT-1"], next: null });
   });
 
