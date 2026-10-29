@@ -324,6 +324,9 @@ export function createSupervisor({
     const beats = beat(r.id, abortController.signal);
     const tools: OpsToolset = opsTools({ client, probe, run: r, ops, mask, log });
     controllers.set(abortController, tools);
+    // A stop can come before the turn is in controllers: in the heartbeat of start, or in the api reads of
+    // resume. The turn then runs no query, and its run is interrupted.
+    if (stopped) abortController.abort();
     const activity = activityLog({ client, runId: r.id, mask, log });
     const stopAfter: HookCallback = async () =>
       tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : tools.finished() ? { continue: false, stopReason: "The ops run ended." } : {};
@@ -364,6 +367,7 @@ export function createSupervisor({
     let error: string | null = null;
     let sdkSessionId = resumeId;
     try {
+      abortController.signal.throwIfAborted();
       const messages = query({ prompt, options });
       await onStart?.();
       for await (const message of messages) {
