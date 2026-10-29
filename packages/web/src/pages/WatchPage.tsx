@@ -47,9 +47,9 @@ type Entry =
   | { kind: "question"; question: Question }
   | { kind: "suggestion"; suggestion: Suggestion };
 
-// facts: for the cards of the suggestions. Null when the watch has no suggestion, or no load gave facts.
-// A failed load keeps the last facts. factsFailed: the last load of the facts failed. Only a watch with a
-// suggestion loads them. watchLoad: the number of the load that gave the watch.
+// facts: for the cards of the suggestions. Null when the watch has no suggestion, or no load gave facts for each
+// key of the cards. A failed load keeps the last facts when they have each key. factsFailed: the last load of the
+// facts failed. Only a watch with a suggestion loads them. watchLoad: the number of the load that gave the watch.
 type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null; factsFailed: boolean; watchLoad: number };
 
 // The messages of one subagent, newest first.

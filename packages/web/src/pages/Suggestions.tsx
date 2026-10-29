@@ -46,8 +46,8 @@ type ListProps = {
   suggestion: Suggestion;
   // The watch of the chat.
   watchId: string;
-  // Null when no load gave facts. The cards then show the key and the summary only. The chat shows the note of a
-  // failed load, one for all the lists.
+  // Null when no load gave facts for each key of the cards. The cards then show the key and the summary only. The
+  // chat shows the note of a failed load, one for all the lists.
   facts: PickFacts | null;
   // Gets the watch that a card started.
   onStarted: (watch: Watch) => void;
