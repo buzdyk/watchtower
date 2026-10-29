@@ -6,6 +6,7 @@ import {
   IssueCursor,
   IssueKey,
   IssueSyncStatus,
+  type IssueTitle,
   SetIssueBlockers,
   UpsertIssues,
 } from "@watchtower/contract";
@@ -221,6 +222,15 @@ export function issueRoutes(db: Api) {
     .get("/sync", async (c) => {
       const lastSyncAt = (await first(db.select().from(issueSyncStatus).limit(1)))?.lastSyncAt ?? null;
       return c.json({ lastSyncAt } satisfies IssueSyncStatus);
+    })
+    // Only the key and the title of each synced issue, in the order of GET /issues. Before "/:key", so that
+    // "titles" is not read as a key.
+    .get("/titles", async (c) => {
+      const rows = await db
+        .select({ key: issues.key, title: issues.title })
+        .from(issues)
+        .orderBy(desc(issues.updatedAt), desc(issues.key));
+      return c.json(rows satisfies IssueTitle[]);
     })
     // One synced issue. 404 when the store has no row for the key.
     .get("/:key", async (c) => {

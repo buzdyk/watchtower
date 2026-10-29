@@ -212,6 +212,10 @@ export function fakeClient(overrides: {
     },
     issues: {
       list: vi.fn<WebClient["issues"]["list"]>(overrides.issues ?? (() => Promise.resolve([]))),
+      // The key and the title of each issue of the issues override.
+      titles: vi.fn<WebClient["issues"]["titles"]>(async () =>
+        (overrides.issues ? await overrides.issues() : []).map(({ key, title }) => ({ key, title })),
+      ),
       syncStatus: vi.fn<WebClient["issues"]["syncStatus"]>(
         overrides.syncStatus ?? (() => Promise.resolve({ lastSyncAt: null })),
       ),

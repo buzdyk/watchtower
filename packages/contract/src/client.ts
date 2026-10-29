@@ -334,6 +334,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Writes the issues that are new or have a newer updatedAt, and returns the rows it wrote.
       upsert: (issues: s.UpsertIssue[]) => call("PUT", "/issues", z.array(s.Issue), issues),
       list: (params: { status?: string } = {}) => call("GET", `/issues${query(params)}`, z.array(s.Issue)),
+      // Only the key and the title of each synced issue, in the order of list.
+      titles: () => call("GET", "/issues/titles", z.array(s.IssueTitle)),
       // One synced issue. The key is an IssueKey: a key that is not valid gives 400. 404 when the store
       // has no row for the key.
       get: (key: string) => call("GET", `/issues/${id(key)}`, s.Issue),

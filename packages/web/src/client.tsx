@@ -9,7 +9,7 @@ export type WebClient = {
   extractions: Pick<Client["extractions"], "list" | "get" | "file" | "drop" | "fixHere" | "unfix">;
   asks: Pick<Client["asks"], "list" | "done" | "dismiss">;
   sightings: Pick<Client["sightings"], "list" | "decide">;
-  issues: Pick<Client["issues"], "list" | "get" | "syncStatus">;
+  issues: Pick<Client["issues"], "list" | "titles" | "get" | "syncStatus">;
   inProgress: Pick<Client["inProgress"], "list">;
   done: Pick<Client["done"], "list">;
   drafts: Pick<Client["drafts"], "get" | "complete">;
