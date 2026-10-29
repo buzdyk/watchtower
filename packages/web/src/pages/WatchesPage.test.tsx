@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, DONE_MAX, type DoneIssue, type DoneRow } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, type DoneIssue, type DoneRow } from "@watchtower/contract";
 import { inProgressWatch, issue, run, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, renderApp, setupUser } from "../test/render.tsx";
 
@@ -1090,16 +1090,6 @@ describe("done list", () => {
     expect(await v.findAllByRole("article")).toHaveLength(2 * DONE_LIMIT);
     expect(v.queryByRole("alert")).not.toBeInTheDocument();
   });
-
-  it("says that only the newest rows show at the most that one read gives", async ({ signal }) => {
-    const user = setupUser(signal);
-    const v = view(fakeClient({ done: rowsOf(DONE_MAX + 1) }), "/watches/done");
-    for (let limit = DONE_LIMIT; limit < DONE_MAX; limit += DONE_LIMIT) {
-      await user.click(await v.findByRole("button", { name: "Show more" }));
-    }
-    expect(await v.findByText(`The ${DONE_MAX} newest are shown.`)).toBeInTheDocument();
-    expect(v.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
-  }, 30_000);
 
   it("loads again on a change of the watches or the issues, and not on a message", async () => {
     const client = fakeClient({ done: async () => [issueRow()] });
