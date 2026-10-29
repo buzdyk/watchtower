@@ -569,19 +569,25 @@ export function fakeClient() {
   return { fake, client: fake as unknown as Client, lease };
 }
 
-// The runs of a fake api as raw JSON, read by the real client: listReadable and get parse each row as the
-// contract does, so a row with an unknown kind is unreadable. The list filters by status. get answers a run that is not in rows with run().
+// The runs of a fake api as raw JSON, read by the real client: list parses the whole list strictly, and
+// listReadable and get parse each row, as the contract does. Thus a row with an unknown kind is unreadable, and
+// list throws on it. The list filters by issue and by status. get answers 404 for a run that is not in rows.
 export function serveRuns(fake: ReturnType<typeof fakeClient>["fake"], rows: unknown[]): void {
+  const field = (x: unknown, key: string) => (x !== null && typeof x === "object" ? (x as Record<string, unknown>)[key] : undefined);
   const api = createClient({
     baseUrl: "http://api",
     fetch: (async (url: string) => {
       const { pathname: path, searchParams } = new URL(url);
-      const status = searchParams.get("status");
-      if (path === "/runs") return Response.json(rows.filter((x) => status === null || (x as { status?: unknown }).status === status));
+      if (path === "/runs") {
+        const match = (key: string) => (x: unknown) => searchParams.get(key) === null || field(x, key) === searchParams.get(key);
+        return Response.json(rows.filter(match("issue")).filter(match("status")));
+      }
       const runId = decodeURIComponent(path.slice("/runs/".length));
-      return Response.json(rows.find((x) => (x as { id?: unknown }).id === runId) ?? run({ id: runId }));
+      const found = rows.find((x) => field(x, "id") === runId);
+      return found === undefined ? Response.json({ error: "run not found" }, { status: 404 }) : Response.json(found);
     }) as unknown as typeof fetch,
   });
+  fake.runs.list.mockImplementation((params) => api.runs.list(params as { issue?: string; status?: RunStatus }));
   fake.runs.listReadable.mockImplementation((params) => api.runs.listReadable(params));
   fake.runs.get.mockImplementation((id) => api.runs.get(id));
 }
