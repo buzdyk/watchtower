@@ -1158,14 +1158,12 @@ export function createRunner({
     const chatRun = r.kind === "chat";
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013).
     const onPr = r.kind === "handoff" || r.kind === "merge";
-    // A resume turn that begins after stop() is aborted at once, so the flag stops a resume turn when the stop
-    // comes before or during the PR check. The controller is in controllers before the PR check. A first turn is
-    // not aborted by the flag: it runs, and stop() waits for it. In a first turn, runPr gives the PR that the
-    // start checked, and does not wait.
+    // stop() aborts the controllers, and its flag aborts a resume turn that begins later. A first turn after
+    // stop() runs, and stop() waits for it. runPr gives a first turn the PR of its start at once.
     const abortController = new AbortController();
     controllers.add(abortController);
     if (turnsStopped && before) abortController.abort();
-    // runPr does not throw, so the finally below always removes the controller.
+    // runPr catches its errors.
     const pr = onPr ? await runPr(r, cwd) : undefined;
     const handoff = pr && "url" in pr ? { prUrl: pr.url, pr: prNumber(pr.url), merge: r.kind === "merge" } : undefined;
     const stopAfterQuestion: HookCallback = async () =>
