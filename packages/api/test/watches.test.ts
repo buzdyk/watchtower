@@ -1,7 +1,18 @@
+import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runs, watches } from "../src/db/schema.ts";
-import { agentRun, decisionInput, issueInput, questionInput, scopingWatchWithoutIssue, setup } from "./helpers.ts";
+import {
+  agentRun,
+  answerInput,
+  decisionInput,
+  findingInput,
+  issueInput,
+  questionInput,
+  reviewInput,
+  scopingWatchWithoutIssue,
+  setup,
+} from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -437,7 +448,7 @@ describe("mark a watch done on the merge of its PR", () => {
   });
 
   it("sets prMergedAt and keeps the watch open with the reason of each check of Mark done that fails", async () => {
-    const { client, watch, run } = await withPr();
+    const { client, db, watch, run } = await withPr();
     const blocked = async () => (await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).blocked;
 
     expect(await blocked()).toBe("the watch has a queued, running, waiting or interrupted run");
@@ -450,6 +461,19 @@ describe("mark a watch done on the merge of its PR", () => {
     await client.runs.update(run.id, { status: "done" });
     expect(await blocked()).toBe("an answer waits for its run");
     expect(await client.watches.get(watch.id)).toMatchObject({ prMergedAt: mergedAt, mergeDoneAt: null, doneAt: null });
+    for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+
+    // No route starts a review run yet, so the test writes it to the store, in the watch.
+    const at = new Date().toISOString();
+    const [reviewer] = await db
+      .insert(runs)
+      .values({ id: randomUUID(), watchId: watch.id, issue: watch.issue, kind: "review", status: "done", sdkSessionId: "sdk-review", createdAt: at, updatedAt: at })
+      .returning({ id: runs.id });
+    const review = await client.reviews.create(reviewInput(reviewer!.id));
+    const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
+    expect(await blocked()).toBe("a review of the watch has a finding with no answer");
+    await client.findings.answer(finding.id, { ...answerInput(run.id), triage: "answer" });
+    expect(await blocked()).toBe("an answer waits for its run");
     for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
 
     await client.watches.addMessage(watch.id, { text: "One more thing." });
