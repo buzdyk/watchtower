@@ -14,6 +14,7 @@ import {
   lowDisks,
   minFreeFromEnv,
   PRUNE_COOLDOWN_MS,
+  PRUNE_TIMEOUT_MS,
   type Statfs,
   statfsInChild,
 } from "../src/disk.ts";
@@ -325,6 +326,26 @@ describe("the prune of createDisk", () => {
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" })));
   });
 
+  it("kills a real make prune that does not end in the time limit, and the prune settles with exit code 124", async () => {
+    const dir = await sleepingPrune();
+    const disk = createDisk({ minFree: MIN_FREE, pruneCwd: dir, pruneTimeoutMs: 300 });
+    const started = Date.now();
+    const result = await disk.prune!();
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(result).toEqual({ exitCode: 124, output: expect.stringMatching(/make prune did not end in .* min\n$/) });
+    expect(result.output).not.toContain("The operation was aborted");
+    const pid = Number(await readFile(join(dir, "child.pid"), "utf8"));
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" })));
+  });
+
+  it("has a time limit of 30 minutes, and a stop before it gives the abort error", async () => {
+    expect(PRUNE_TIMEOUT_MS).toBe(30 * 60_000);
+    const hung = createDisk({ minFree: MIN_FREE, pruneCwd: "/cli", exec: abortable(vi.fn()), pruneTimeoutMs: 60_000 });
+    const pruning = hung.prune!();
+    hung.stop!();
+    expect(await pruning).toEqual({ exitCode: 127, output: "The operation was aborted\n" });
+  });
+
   it("lets the runner process exit after stop, while the prune runs a command in the shell of the recipe", async () => {
     const dir = await sleepingPrune();
     const script = join(dir, "runner.mts");
@@ -346,6 +367,17 @@ disk.stop();
     expect(Date.now() - Number(stdout)).toBeLessThan(2000);
   }, 15_000);
 });
+
+// An exec that never ends by itself: it settles as spawnExec does when its signal aborts.
+function abortable(calls: (signal: AbortSignal) => void): Exec {
+  return (_file, _args, { signal }) =>
+    new Promise((resolve) => {
+      calls(signal!);
+      signal!.addEventListener("abort", () => resolve({ exitCode: 127, output: "The operation was aborted\n" }), {
+        once: true,
+      });
+    });
+}
 
 // A temp checkout with a Makefile whose prune runs more than one command in its shell, as make prune does.
 // The child of the shell writes its pid to child.pid and sleeps. The test kills a child that stays alive.
@@ -874,6 +906,30 @@ describe("the prune of the runner on a low docker disk", () => {
     await runner.claim();
     await runner.stop();
     expect(logs).not.toContain(PRUNE_LOG);
+  });
+
+  it("logs a prune that does not end in the time limit, checks again, and starts no prune until the cooldown ends", async () => {
+    const signals: AbortSignal[] = [];
+    const port = createDisk({ minFree: MIN_FREE, pruneCwd: "/cli", exec: abortable((s) => signals.push(s)), pruneTimeoutMs: 50 });
+    const { runner, logs, clock, disk } = setup({ ...port, check: async () => full });
+    clock.now = 1000;
+    await runner.claim();
+    expect(signals).toHaveLength(1);
+    await vi.waitFor(() => expect(disk.check).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    expect(signals[0]!.aborted).toBe(true);
+    expect(logs).toEqual([
+      expect.stringContaining("/var/lib/docker has 2.0 GiB free"),
+      PRUNE_LOG,
+      "disk: make prune exited with code 124",
+      expect.stringMatching(/^disk: make prune did not end in .* min$/),
+    ]);
+    clock.now = 1000 + PRUNE_COOLDOWN_MS - 1;
+    await runner.claim();
+    expect(signals).toHaveLength(1);
+    clock.now = 1000 + PRUNE_COOLDOWN_MS;
+    await runner.claim();
+    expect(signals).toHaveLength(2);
+    await runner.stop();
   });
 
   it("kills the prune on stop and does not wait for it, and logs and checks nothing after it", async () => {

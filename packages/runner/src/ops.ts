@@ -208,9 +208,9 @@ function lines(text: string): string[] {
 }
 
 // Runs a command with no shell, and keeps the end of its output. A command that does not start exits 127.
-// With a signal, the command runs in its own process group. An abort sends SIGTERM to the group, so that the
-// children of the command stop too, and the result settles at once with exit code 127 and the abort error. A child
-// that keeps the pipes open does not keep the runner process alive.
+// With a signal, the command runs in its own process group. An abort sends SIGTERM to the group, and the result
+// settles at once with exit code 127 and the abort error. A child that keeps the pipes open does not keep this
+// process alive.
 export const spawnExec: Exec = (file, args, { cwd, env, signal }) =>
   new Promise((resolve) => {
     let output = "";

@@ -1997,7 +1997,8 @@ export function createRunner({
 
   // On a low docker disk, runs make prune in the background, then checks the disks again. The prune frees
   // only the docker disk, so a low / starts no prune. One prune at a time, and none for PRUNE_COOLDOWN_MS
-  // after the last one ended.
+  // after the last one ended. The port settles the prune by its time limit, so a hung prune does not stop the
+  // prunes for good.
   function startPrune(port: DiskPort): void {
     const prune = port.prune;
     if (!prune || port.minFree <= 0 || pruning || now() - lastPruneEndedAt < PRUNE_COOLDOWN_MS) return;
