@@ -8,7 +8,9 @@ The supervisor runs the ops runs: the three fixed actions of the web app ([ADR 0
 
 Its pid is in `.data/supervisor.pid`, and its log is `.data/supervisor.log`. `make status` shows it. A change to the code of the supervisor takes effect only after `make supervisor`.
 
-`make supervisor` during a command (`op_execute`) waits for the command, up to `SUPERVISOR_STOP_TIMEOUT` (600 s). The heartbeat of the run goes on. Then the supervisor stops the query of the agent, the run is interrupted, and the next supervisor resumes it. After `SUPERVISOR_STOP_TIMEOUT`, `SIGKILL` kills the supervisor and its command. A `make up` that is killed between the stop and the start of the runner can leave no runner. Then run the action again, or run `make up`.
+`make supervisor` during a command (`op_execute`) waits for the command, up to `SUPERVISOR_STOP_TIMEOUT` (600 s). The heartbeat of the run goes on. When the command ends, the supervisor stops the query of the agent, the run is interrupted, and the next supervisor resumes it. After `SUPERVISOR_STOP_TIMEOUT`, `SIGKILL` kills the supervisor and its command. A `make up` that is killed between the stop and the start of the runner can leave no runner. Then run the action again, or run `make up`.
+
+`make supervisor` shows the time that it waits. A second `SIGINT` or `SIGTERM` during the wait does not kill the supervisor: the supervisor logs a line and continues to wait.
 
 The supervisor reports `PUT /supervisor` with its pid each minute. The web app disables the ops buttons when it has no current report.
 

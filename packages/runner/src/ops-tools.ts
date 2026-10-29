@@ -64,7 +64,7 @@ export type OpsToolset = {
   asked: () => boolean;
   // The input of op_finish, with the facts of the run in the summary. Null until the agent calls it.
   finished: () => OpsFinish | null;
-  // Resolves when no op_execute runs, at once when none runs. A stop of the supervisor waits for it.
+  // Resolves when the op_execute in progress ends, at once when none runs. A stop of the supervisor waits for it.
   executing: () => Promise<void>;
 };
 
@@ -178,7 +178,7 @@ export function createOpsTools({
     `Run the one fixed command of the ${action} action: ${commandText(action)}. It runs once in a run. It checks the conditions of the action again, and refuses when one fails.`,
     {},
     async () => {
-      // The flag is set before the first await, so a concurrent call refuses too.
+      // executing is set before the first await, so a concurrent call refuses too.
       if (executing) return refuse(IN_PROGRESS);
       if (executed) return refuse(ONCE);
       let done!: () => void;
