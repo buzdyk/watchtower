@@ -3453,7 +3453,7 @@ describe("start dev run", () => {
     const client = fakeClient({
       getWatch: async () => scoped(),
       startWatchRun: async () => {
-        throw new ApiRequestError(409, { error: "issue WT-12 has not passed scoping: it is Scoping, not Todo or In Progress" });
+        throw new ApiRequestError(409, { error: "issue WT-12 is Scoping: a dev run needs Todo or In Progress" });
       },
     });
     renderApp(client, "/watches/w1");
@@ -3462,7 +3462,7 @@ describe("start dev run", () => {
     await user.type(within(form()).getByLabelText("Message (optional)"), "Keep it small");
     await user.click(startDev());
     expect(await actions().findByRole("alert")).toHaveTextContent(
-      "Could not start the dev run: issue WT-12 has not passed scoping: it is Scoping, not Todo or In Progress",
+      "Could not start the dev run: issue WT-12 is Scoping: a dev run needs Todo or In Progress",
     );
     expect(startDev()).toBeEnabled();
     expect(within(form()).getByLabelText("Message (optional)")).toHaveValue("Keep it small");

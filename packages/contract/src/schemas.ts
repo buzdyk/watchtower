@@ -1198,7 +1198,7 @@ export const Sighting = z.object({
 });
 
 // Scope starts a watch on the issue with a scoping run, and dev with a dev run. A dev run needs the issue in
-// SCOPED_STATUS, as on a watch. Dismiss takes the sighting out of the inbox and starts nothing.
+// SCOPED_STATUS. Dismiss takes the sighting out of the inbox and starts nothing.
 export const SightingAction = z.enum(["dismiss", "scope", "dev"]);
 
 // The message of a decision is optional. A blank message is stored as null.
