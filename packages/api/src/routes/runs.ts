@@ -32,7 +32,6 @@ import { doneBlocker, isChat, isOps, requireNotDone, requireWatch } from "./watc
 // The statuses of an active run. See activeRunStatuses.
 export const active = activeRunStatuses;
 
-
 type RunRow = Row<typeof runs>;
 
 export async function requireRun(store: Reader, id: string): Promise<RunRow> {
