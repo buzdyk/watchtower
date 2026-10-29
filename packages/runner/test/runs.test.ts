@@ -332,7 +332,7 @@ describe("claim", () => {
     expect(second.calls[0]!.options.resume).toBe("sdk-1");
     // The answer is in. The run then waits for the publish of its draft.
     expect(second.runUpdates()).toEqual([
-      ["run1", { status: "running", error: null }],
+      ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
       ["run1", { status: "waiting" }],
     ]);
   });
@@ -1125,7 +1125,7 @@ describe("implementation runs", () => {
     await runner.idle();
     expect(runUpdates()[0]).toEqual([
       "run1",
-      { status: "running", error: null, chatBefore: { status: "failed", error: "The agent ended without a PR." } },
+      { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "failed", error: "The agent ended without a PR." } },
     ]);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
   });
@@ -3577,7 +3577,7 @@ describe("the primary checkout", () => {
     const update = runner.updateCheckout(true);
     await runner.poll();
     // The turn starts after the change to running. Its agent waits for the update.
-    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null }));
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }));
     await settled();
     expect(order).toEqual([]);
     pending.resolve();
@@ -3612,7 +3612,7 @@ describe("the primary checkout", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     const update = runner.updateCheckout(true);
     await runner.poll();
-    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null }));
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }));
     await settled();
     expect(order).toEqual([]);
     hung.resolve();
@@ -5089,7 +5089,7 @@ describe("serve on the changes of the store", () => {
     // The other run ended.
     stream.send({ kind: "change", topic: "runs" });
     await vi.waitFor(() => expect(calls).toEqual(["turn"]));
-    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null });
+    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) });
     await end(done);
   });
 
@@ -5130,7 +5130,7 @@ describe("serve on the changes of the store", () => {
 
     stream.send({ kind: "ready" });
     await vi.waitFor(() => expect(calls).toEqual(["turn"]));
-    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null });
+    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) });
     await end(done);
   });
 
@@ -5149,7 +5149,7 @@ describe("serve on the changes of the store", () => {
 
     stream.send({ kind: "lost" });
     await vi.waitFor(() => expect(calls).toEqual(["turn"]));
-    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null });
+    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) });
     await end(done);
   });
 
