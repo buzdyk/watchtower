@@ -15,7 +15,7 @@ import type { OpsPort } from "./ops.ts";
 import { noAnswer, retryPost } from "./post.ts";
 import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
 import { ACTIVITY_FLUSH_MS, type QueryFn, rawKind, unreadableLine } from "./runner.ts";
-import { masked, sessionEnv } from "./session-env.ts";
+import { masked, sessionEnv } from "./run-env.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION } from "./tools.ts";
 
@@ -93,6 +93,9 @@ export function createSupervisor({
   const unreadableSkipped = new Set<string>();
   // The log line of the last failed stale check, until a check succeeds. The same failure at each poll logs once.
   let staleError: string | null = null;
+  // IDs of the wakeups whose turn started, and whose ack failed. The prompt of the turn has them, so a tick acks
+  // them and starts no turn.
+  const delivered = new Set<string>();
   // The contract version of the api, before each ops claim. It reads through probe: patientClient tries again
   // while the api is down.
   const apiContract = contractReader(
@@ -199,13 +202,23 @@ export function createSupervisor({
   // The wakeups of a run that the supervisor cannot read stay pending, and the next wakeup or the claim goes on.
   async function nextWakeup(): Promise<Wakeup | null> {
     const all = await client.wakeups.pending({ kind: "ops" });
+    const ids = new Set(all.map((w) => w.id));
+    for (const id of delivered) if (!ids.has(id)) delivered.delete(id);
+    for (const w of all.filter((w) => delivered.has(w.id))) {
+      try {
+        await client.wakeups.ack(w.id);
+        delivered.delete(w.id);
+      } catch (err) {
+        log(`ack ${w.reason} ${w.refId}: ${err}`);
+      }
+    }
     // A run that reads, or another error, leaves the set: resume then reads the run, as for each wakeup.
     for (const runId of unreadableSkipped) {
       if (!all.some((w) => w.runId === runId)) continue;
       const err = await client.runs.get(runId).then(() => null, (e: unknown) => e);
       if (!(err instanceof UnreadableRunError)) unreadableSkipped.delete(runId);
     }
-    const pending = all.filter((w) => !unreadableSkipped.has(w.runId));
+    const pending = all.filter((w) => !delivered.has(w.id) && !unreadableSkipped.has(w.runId));
     for (const w of pending) {
       if (w.reason === "chat-reply") await client.wakeups.ack(w.id, { delivered: false });
       else if (w.reason !== "runner-restarted" && w.reason !== "question-answered") await client.wakeups.ack(w.id);
@@ -249,23 +262,31 @@ export function createSupervisor({
     }
     const action = OpsAction.safeParse(found.opsAction);
     const restart = w.reason === "runner-restarted";
-    // One turn gets each pending answer of the run, and at least the answer of this wakeup.
-    const answers = restart
-      ? []
-      : (await client.wakeups.pending({ kind: "ops" })).filter((x) => x.runId === w.runId && x.reason === "question-answered");
-    const wakeups = restart || !answers.some((x) => x.id === w.id) ? [w, ...answers.filter((x) => x.id !== w.id)] : answers;
-    // Only an interrupted run has a turn to resume after a stop.
+    // One turn gets each pending answer of the run, and at least the answer of this wakeup. A restart turn also
+    // gets them: nextWakeup gives it first, and an answer can come while the run is running with no turn, for
+    // example when the change to waiting failed.
+    const answers = (await client.wakeups.pending({ kind: "ops" })).filter(
+      (x) => x.runId === w.runId && x.reason === "question-answered" && !delivered.has(x.id),
+    );
+    const others = answers.filter((x) => x.id !== w.id);
+    // Only an interrupted run has a turn to resume after a stop. The answers of a restart that ends here stay
+    // pending: their own wakeups resume the run.
     if ((restart && found.status !== "interrupted") || found.kind !== "ops" || !action.success) {
-      for (const x of wakeups) await client.wakeups.ack(x.id);
+      for (const x of restart ? [w] : [w, ...others]) await client.wakeups.ack(x.id);
       return;
     }
-    const answered = restart ? null : answersPrompt(await Promise.all(wakeups.map((x) => client.questions.get(x.refId))));
+    // The stop came after a question of the agent and before the change to waiting. A restart turn does not
+    // know of the question and asks again, so the run waits with no turn, and the answer resumes it. Its answer
+    // turn then gets all the answers.
+    const asked = restart && (await client.questions.list({ runId: found.id, status: "open" })).length > 0;
+    const wakeups = restart && asked ? [w] : !restart && answers.some((x) => x.id === w.id) ? answers : [w, ...others];
+    const given = wakeups.filter((x) => x.reason === "question-answered");
+    const answered = given.length > 0 ? answersPrompt(await Promise.all(given.map((x) => client.questions.get(x.refId)))) : null;
     // A run with no Agent SDK session gets a new turn with the ops prompt. Example: patientClient tried a claim
     // again after the api claimed the run, and no turn started. The note check of op_execute keeps the command
     // to one run.
-    const prompt = found.sdkSessionId
-      ? (answered ?? OPS_RESTART_PROMPT)
-      : [opsPrompt(action.data), ...(answered ? [answered] : [])].join("\n\n");
+    const first = found.sdkSessionId ? (restart ? [OPS_RESTART_PROMPT] : []) : [opsPrompt(action.data)];
+    const prompt = [...first, ...(answered ? [answered] : [])].join("\n\n");
     try {
       await client.runs.update(found.id, { status: "running", error: null });
     } catch (err) {
@@ -276,9 +297,23 @@ export function createSupervisor({
       }
       throw err;
     }
-    await turn({ ...found, opsAction: action.data }, prompt, found.sdkSessionId ?? null, () =>
-      Promise.all(wakeups.map((x) => client.wakeups.ack(x.id))).then(() => {}),
-    );
+    // Only a running run can wait, so the change to running comes first: it is also the lock of the run.
+    if (asked) {
+      await client.runs.update(found.id, { status: "waiting" }).catch((err) => log(`wait run ${found.id}: ${err}`));
+      for (const x of wakeups) await client.wakeups.ack(x.id);
+      return;
+    }
+    // The prompt has each wakeup, so a failed ack does not fail the turn: a later tick acks the wakeup and
+    // starts no turn.
+    await turn({ ...found, opsAction: action.data }, prompt, found.sdkSessionId ?? null, async () => {
+      const acks = await Promise.allSettled(wakeups.map((x) => client.wakeups.ack(x.id)));
+      acks.forEach((ack, i) => {
+        if (ack.status === "fulfilled") return;
+        const x = wakeups[i]!;
+        delivered.add(x.id);
+        log(`ack ${x.reason} ${x.refId}: ${ack.reason}. A later tick acks it.`);
+      });
+    });
   }
 
   // A turn of the ops agent, then the run ends with the report of op_finish, waits for an answer, or is
@@ -368,8 +403,11 @@ export function createSupervisor({
       log(`ops run ${r.id}: ${r.opsAction} ${finished.status}${finished.followUp ? `, follow-up ${finished.followUp}` : ""}`);
       return;
     }
-    // The API set the run waiting when the agent asked.
-    if (tools.asked()) return;
+    // The run waits for the answer only after the turn, so an answer during the turn starts no second turn.
+    if (tools.asked()) {
+      await client.runs.update(r.id, { status: "waiting" }).catch((err) => log(`wait run ${r.id}: ${err}`));
+      return;
+    }
     if (abortController.signal.aborted) {
       await client.runs.interrupt(r.id, SUPERVISOR_STOPPED).catch((err) => log(`interrupt ${r.id}: ${err}`));
       return;

@@ -27,6 +27,7 @@ import {
   init,
   issue,
   MAIN_SHA,
+  PR_OPENED_AT,
   message,
   question,
   result,
@@ -354,12 +355,13 @@ describe("claim", () => {
     const first = setup({ script: asks, queue: [run()] });
     await first.runner.claim();
     await first.runner.idle();
-    // The API set the run waiting when it stored the question.
+    // The runner sets the run waiting after the turn of the question.
     expect(first.fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1" }));
     expect(first.runUpdates().map(([, update]) => update)).toEqual([
       { branch: "greg/wt-12-store-the-runs", base: null },
       { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" },
       { sdkSessionId: "sdk-1" },
+      { status: "waiting" },
     ]);
 
     const second = setup({ queue: [], script: async function* () { yield result(); } });
@@ -1232,7 +1234,7 @@ describe("implementation runs", () => {
     });
     fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
     github.openDraftPr
-      .mockResolvedValueOnce("https://github.com/buzdyk/watchtower/pull/9")
+      .mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/9", createdAt: null })
       .mockRejectedValueOnce(new Error("gh pr list failed: HTTP 502"));
     await runner.claim();
     await runner.idle();
@@ -1466,12 +1468,13 @@ describe("implementation runs", () => {
     await runner.poll();
     await runner.idle();
     expect(fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1" }));
-    // The API set the run waiting when it stored the question. The runner sends no end status.
+    // The runner sets the run waiting after the turn of the question.
     expect(runUpdates()).toEqual([
       [
         "run1",
         { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "failed", error: "The agent ended without a PR." } },
       ],
+      ["run1", { status: "waiting" }],
     ]);
     expect(fake.runs.addMessage).not.toHaveBeenCalledWith("run1", expect.objectContaining({ text: expect.stringMatching(/could not reply/) }));
   });
@@ -1756,8 +1759,8 @@ describe("handoff runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
-  it("queue no second handoff run when a chat turn ends the dev run done again, in each status of the handoff run", async () => {
-    for (const status of ["queued", "running", "waiting", "interrupted", "done", "failed"] as const) {
+  it("queue no second handoff run when a chat turn ends the dev run done again, in each status of the handoff run but failed", async () => {
+    for (const status of ["queued", "running", "waiting", "interrupted", "done"] as const) {
       const { fake, runner, runUpdates, stored } = setup({
         queue: [],
         script: async function* () {
@@ -1825,10 +1828,10 @@ describe("handoff runs that the runner queues", () => {
     expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
   });
 
-  it("queue no second handoff run when the handoff run that gave the watch its PR started before prOpenedAt", async () => {
+  it("queue no second handoff run when a handoff run that started before prOpenedAt was active after it", async () => {
     const { fake, runner } = setup({ queue: [run({ kind: "implementation" })] });
-    // The handoff run started at t0 - 60s, found the PR that the user opened, and gave it to the watch at
-    // t0 - 59s. The dev run then gets the same PR from open_pr.
+    // The handoff run started at t0 - 60s. The PR got its time at t0 - 59s, for example from the web form.
+    // The dev run then gets the same PR from open_pr.
     const t0 = Date.parse(at);
     const iso = (ms: number) => new Date(t0 + ms).toISOString();
     fake.watches.get.mockResolvedValue(
@@ -1844,6 +1847,48 @@ describe("handoff runs that the runner queues", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("queue no second handoff run when the handoff run that gave the watch its PR started after the PR opened on GitHub", async () => {
+    const { fake, runner } = setup({ queue: [run({ kind: "implementation" })] });
+    // A user opened the PR at t0 - 1h. The handoff run started at t0 - 60s and gave the PR to the watch with
+    // its GitHub open time. The dev run then gets the same PR from open_pr.
+    const t0 = Date.parse(at);
+    const iso = (ms: number) => new Date(t0 + ms).toISOString();
+    fake.watches.get.mockResolvedValue(
+      watchWithRuns({
+        prUrl,
+        prOpenedAt: iso(-3_600_000),
+        runs: [
+          run({ kind: "implementation", status: "done", prUrl }),
+          run({ id: "run0", kind: "handoff", status: "done", createdAt: iso(-60_000), updatedAt: iso(-30_000) }),
+        ],
+      }),
+    );
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("queue a handoff run when a handoff run failed after the PR opened on GitHub and before the watch took the PR", async () => {
+    const { fake, runner } = setup({ queue: [run({ kind: "implementation" })] });
+    // A user opened the PR at t0 - 1h and closed it. A handoff run failed at t0 - 30min. The user opened the PR
+    // again, and a merge run gave the PR to the watch with its GitHub open time. The dev run then ends done.
+    const t0 = Date.parse(at);
+    const iso = (ms: number) => new Date(t0 + ms).toISOString();
+    fake.watches.get.mockResolvedValue(
+      watchWithRuns({
+        prUrl,
+        prOpenedAt: iso(-3_600_000),
+        runs: [
+          run({ kind: "implementation", status: "done", prUrl }),
+          run({ id: "run0", kind: "handoff", status: "failed", createdAt: iso(-1_900_000), updatedAt: iso(-1_800_000) }),
+        ],
+      }),
+    );
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
   });
 
   it("log one line when the API refuses the handoff run, and leave the dev run done", async () => {
@@ -1901,7 +1946,7 @@ describe("handoff runs", () => {
   it("run /handoff-pr on a stacked PR, whose base is not main", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
     withPr(fake);
-    github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11" });
+    github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11", createdAt: PR_OPENED_AT });
     await runner.claim();
     await runner.idle();
     expect(calls[0]!.prompt).toBe("/handoff-pr 9");
@@ -1934,14 +1979,23 @@ describe("handoff runs", () => {
     const { fake, runner, calls } = setup({ queue: [handoffRun()], found: inReview });
     await runner.claim();
     await runner.idle();
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT });
     expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+  });
+
+  it("send to setPr the time that the PR opened on GitHub, not the time of the run, for a watch with no PR", async () => {
+    const { fake, runner, github } = setup({ queue: [handoffRun()], found: inReview });
+    const createdAt = "2026-10-01T07:15:00.000Z";
+    github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "main", createdAt });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: createdAt });
   });
 
   it("fail when the open PR of the branch is not the PR of the watch, and start no agent", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
     withPr(fake);
-    github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main" });
+    github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main", createdAt: PR_OPENED_AT });
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
@@ -1968,7 +2022,7 @@ describe("handoff runs", () => {
       },
     });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/old/watchtower/pull/9" }));
-    github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "main" });
+    github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "main", createdAt: PR_OPENED_AT });
     await runner.claim();
     await runner.idle();
     expect(calls[0]!.prompt).toBe("/handoff-pr 9");
@@ -2152,7 +2206,7 @@ describe("handoff runs", () => {
 
   it("resume a handoff run on a stacked PR, whose base is not main", async () => {
     const { runner, calls, github } = resumeHandoff({});
-    github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11" });
+    github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11", createdAt: PR_OPENED_AT });
     await runner.poll();
     await runner.idle();
     expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__update_pr");
@@ -2163,7 +2217,7 @@ describe("handoff runs", () => {
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: null }));
     await runner.poll();
     await runner.idle();
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT });
     expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__update_pr");
   });
 
@@ -2179,7 +2233,7 @@ describe("handoff runs", () => {
 
   it("fail a resume of a handoff run whose branch has another open PR, and start no agent", async () => {
     const { runner, calls, github, runUpdates } = resumeHandoff({});
-    github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main" });
+    github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main", createdAt: PR_OPENED_AT });
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
@@ -2356,6 +2410,8 @@ describe("merge runs", () => {
       script: async function* ({ call }) {
         yield init("sdk-1");
         const update = runner.updateCheckout(true);
+        // The update reads the blockers out of the queue of the fetches. It joins the queue first, then the push.
+        await settled();
         const push = call("push_branch", {});
         await settled();
         pushedBeforeUpdate = github.pushHead.mock.calls.length > 0;
@@ -2400,14 +2456,14 @@ describe("merge runs", () => {
     const { fake, runner, calls } = setup({ queue: [mergeRun()], found: inReview });
     await runner.claim();
     await runner.idle();
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT });
     expect(calls[0]!.prompt).toContain("Merge origin/main into the branch of PR #9.");
   });
 
   it("fail when the open PR of the branch is not the PR of the watch, and fetch nothing in the worktree and start no agent", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
-    github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main" });
+    github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main", createdAt: PR_OPENED_AT });
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
@@ -2439,7 +2495,7 @@ describe("merge runs", () => {
   it("fail a merge run on a PR whose base is not main, before the fetch in the worktree and the agent", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
-    github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11" });
+    github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11", createdAt: PR_OPENED_AT });
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
@@ -2460,7 +2516,7 @@ describe("merge runs", () => {
     for (const base of ["develop", "main"]) {
       const { fake, runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview, prBase: "develop" });
       fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
-      github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base });
+      github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base, createdAt: PR_OPENED_AT });
       await runner.claim();
       await runner.idle();
       if (base === "develop") {
@@ -2511,7 +2567,7 @@ describe("merge runs", () => {
     fake.runs.get.mockResolvedValue(stored({ kind: "merge", branch: "greg/wt-12-store-the-runs", worktree: "/repo/.worktrees/wt-12" }));
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
-    github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11" });
+    github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11", createdAt: PR_OPENED_AT });
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
@@ -2633,7 +2689,7 @@ describe("merge runs that the runner queues", () => {
   it("queue no merge run when the open PR of the branch is not the PR of the watch, and log it once", async () => {
     const lines: string[] = [];
     const { fake, runner, github, later } = behind([watchRow({ prUrl })], { log: (line) => lines.push(line) });
-    github.findOpenPr.mockResolvedValue({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main" });
+    github.findOpenPr.mockResolvedValue({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main", createdAt: PR_OPENED_AT });
     await runner.queueMerges();
     later();
     await runner.queueMerges();
@@ -2646,7 +2702,7 @@ describe("merge runs that the runner queues", () => {
   it("queue no merge run on a PR whose base is not main, log it once, and ask GitHub again only when a commit moves", async () => {
     const lines: string[] = [];
     const { fake, runner, github, later } = behind([watchRow()], { log: (line) => lines.push(line) });
-    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "greg/wt-11" });
+    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "greg/wt-11", createdAt: PR_OPENED_AT });
     await runner.queueMerges();
     later();
     await runner.queueMerges();
@@ -2671,14 +2727,14 @@ describe("merge runs that the runner queues", () => {
   it("queue a merge run on a PR whose base is prBase, and skip a PR whose base is main, when prBase is not main", async () => {
     const lines: string[] = [];
     const { fake, runner, github, later } = behind([watchRow()], { prBase: "develop", log: (line) => lines.push(line) });
-    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "main" });
+    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "main", createdAt: PR_OPENED_AT });
     await runner.queueMerges();
     expect(github.head).toHaveBeenCalledWith({ cwd: "/repo", ref: "origin/develop" });
     expect(github.behind).toHaveBeenCalledWith({ cwd: "/repo", branch, base: "develop" });
     expect(fake.runs.create).not.toHaveBeenCalled();
     expect(lines).toContain(`merge check WT-12: the base of ${prUrl} is main, not develop`);
     // The PR gets the base develop, and develop moves.
-    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "develop" });
+    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "develop", createdAt: PR_OPENED_AT });
     github.head.mockResolvedValue("c".repeat(40));
     later();
     await runner.queueMerges();
@@ -2687,7 +2743,7 @@ describe("merge runs that the runner queues", () => {
 
   it("queue a merge run after the merged check retargets a stacked PR, with no new commit", async () => {
     const { fake, runner, github, later } = behind([watchRow()]);
-    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "greg/wt-11" });
+    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "greg/wt-11", createdAt: PR_OPENED_AT });
     await runner.queueMerges();
     expect(fake.runs.create).not.toHaveBeenCalled();
     // The base PR landed: the merged check retargets the PR to main.
@@ -2695,7 +2751,7 @@ describe("merge runs that the runner queues", () => {
     github.branchPrs.mockResolvedValue([{ url: "https://github.com/buzdyk/watchtower/pull/8", state: "MERGED", mergedAt: run().createdAt, base: "main" }]);
     await runner.checkMergedPrs();
     expect(github.retargetPr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, base: "main" });
-    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "main" });
+    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "main", createdAt: PR_OPENED_AT });
     later();
     await runner.queueMerges();
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
@@ -2706,7 +2762,7 @@ describe("merge runs that the runner queues", () => {
     const answer = deferred();
     github.findOpenPr.mockImplementationOnce(async () => {
       await answer.promise;
-      return { url: prUrl, base: "greg/wt-11" };
+      return { url: prUrl, base: "greg/wt-11", createdAt: PR_OPENED_AT };
     });
     const queueing = runner.queueMerges();
     await vi.waitFor(() => expect(github.findOpenPr).toHaveBeenCalledTimes(1));
@@ -2718,7 +2774,7 @@ describe("merge runs that the runner queues", () => {
     answer.resolve();
     await queueing;
     expect(fake.runs.create).not.toHaveBeenCalled();
-    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "main" });
+    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "main", createdAt: PR_OPENED_AT });
     later();
     await runner.queueMerges();
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
@@ -2726,11 +2782,11 @@ describe("merge runs that the runner queues", () => {
 
   it("queue a merge run after GitHub retargets a stacked PR by itself, with no new commit", async () => {
     const { fake, runner, github, later } = behind([watchRow()]);
-    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "greg/wt-11" });
+    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "greg/wt-11", createdAt: PR_OPENED_AT });
     await runner.queueMerges();
     expect(fake.runs.create).not.toHaveBeenCalled();
     // GitHub deleted the branch of the merged base PR and set the base of the PR to main. The runner did not retarget.
-    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "main" });
+    github.findOpenPr.mockResolvedValue({ url: prUrl, base: "main", createdAt: PR_OPENED_AT });
     github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "main" });
     await runner.checkMergedPrs();
     expect(github.retargetPr).not.toHaveBeenCalled();
@@ -2743,7 +2799,7 @@ describe("merge runs that the runner queues", () => {
     const other = "https://github.com/buzdyk/watchtower/pull/11";
     const lines: string[] = [];
     const { fake, runner, github, later } = behind([watchRow()], { log: (line) => lines.push(line) });
-    github.findOpenPr.mockResolvedValue({ url: other, base: "main" });
+    github.findOpenPr.mockResolvedValue({ url: other, base: "main", createdAt: PR_OPENED_AT });
     await runner.queueMerges();
     await runner.checkMergedPrs();
     later();
@@ -2759,7 +2815,7 @@ describe("merge runs that the runner queues", () => {
     const answer = deferred();
     github.findOpenPr.mockImplementationOnce(async () => {
       await answer.promise;
-      return { url: other, base: "main" };
+      return { url: other, base: "main", createdAt: PR_OPENED_AT };
     });
     const queueing = runner.queueMerges();
     await vi.waitFor(() => expect(github.findOpenPr).toHaveBeenCalledTimes(1));
@@ -3262,6 +3318,7 @@ describe("watches that the merge of their PR ends", () => {
     for (const blocked of [
       "the watch has a queued, running, waiting or interrupted run",
       "a run of the watch has an open question",
+      "a review of the watch has a finding with no answer",
       "a message waits for the agent",
       "an answer waits for its run",
     ]) {
@@ -5134,7 +5191,7 @@ describe("chats", () => {
     });
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().filter(([, u]) => "status" in (u as object))).toEqual([]);
+    expect(runUpdates().filter(([, u]) => "status" in (u as object))).toEqual([["run1", { status: "waiting" }]]);
   });
 
   it("gives the session GH_TOKEN and LINEAR_TOKEN of the runner env, no other secret, and WATCHTOWER_RUN", async () => {

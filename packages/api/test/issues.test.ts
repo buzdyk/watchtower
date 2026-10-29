@@ -140,6 +140,31 @@ describe("issues", () => {
     expect((await client.watches.list({ issue: "WT-5" })).map((w) => w.id)).toEqual([open.watchId]);
   });
 
+  it("lists the runs of a watch that moved to the new key, also its active run that stays on the previous key", async () => {
+    const { client } = await setup();
+    const before = await startRun(client, "NS-12");
+    await client.runs.update(before.id, { status: "done" });
+    // The run of WT-4 moves to NS-12, and its watch stays on WT-4: NS-12 has a watch that is not done.
+    const first = await startRun(client, "WT-4");
+    await client.issues.upsert([
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-4"], updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+    await client.watches.done(before.watchId);
+    // The watch of WT-5 moves to NS-12, and its run stays on WT-5: NS-12 has an active run.
+    const stuck = await startRun(client, "WT-5");
+    await client.issues.upsert([
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-03T00:00:00.000Z" }),
+    ]);
+    expect((await client.watches.list({ issue: "NS-12" })).map((w) => w.id).sort()).toEqual(
+      [before.watchId, stuck.watchId].sort(),
+    );
+    expect((await client.runs.get(stuck.id)).issue).toBe("WT-5");
+
+    expect((await client.runs.list({ issue: "NS-12" })).map((r) => r.id)).toEqual([stuck.id, first.id, before.id]);
+    expect((await client.runs.list({ issue: "WT-5" })).map((r) => r.id)).toEqual([stuck.id]);
+    expect((await client.runs.list({ issue: "WT-4" })).map((r) => r.id)).toEqual([first.id]);
+  });
+
   it("keeps the row of an issue that moved back to its team when it did not change", async () => {
     const { client } = await setup();
     const [first] = await client.issues.upsert([issueInput({ key: "WT-5" })]);

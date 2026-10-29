@@ -28,7 +28,19 @@ import {
   type WatchWithRuns,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { extractions, fields, issues, questions, runs, sightings, wakeups, watches } from "../db/schema.ts";
+import {
+  extractions,
+  fields,
+  findingAnswers,
+  findings,
+  issues,
+  questions,
+  reviews,
+  runs,
+  sightings,
+  wakeups,
+  watches,
+} from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
@@ -167,9 +179,10 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
 
 // The check of Mark done that keeps the watch open, with the text of its 409. Null when all the checks pass.
 // A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An
-// open question blocks, because its answer resumes the run. A message that waits for the agent blocks, because
-// it resumes the run. An answer that waits for its run blocks, because the resume of a done watch fails. An
-// extraction that the runner files is still unfiled. The unfiled check is last, and the merged-PR check of the
+// open question blocks, because its answer resumes the run. A finding with no answer in a review of a run of the
+// watch blocks in the same way. A message that waits for the agent blocks, because it resumes the run. An answer
+// that waits for its run blocks, because the resume of a done watch fails. An extraction that the runner files is
+// still unfiled. The unfiled check is last, and the merged-PR check of the
 // runner matches its text with isUnfiledBlock: when it is the block, the runner files the leftover extractions
 // (ADR 0016).
 export async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
@@ -190,6 +203,17 @@ export async function doneBlocker(store: Store, watch: Watch): Promise<string | 
       .limit(1),
   );
   if (question) return "a run of the watch has an open question";
+  const finding = await first(
+    store
+      .select({ id: findings.id })
+      .from(findings)
+      .innerJoin(reviews, eq(reviews.id, findings.reviewId))
+      .innerJoin(runs, eq(runs.id, reviews.reviewerRunId))
+      .leftJoin(findingAnswers, eq(findingAnswers.findingId, findings.id))
+      .where(and(eq(runs.watchId, watch.id), isNull(findingAnswers.id)))
+      .limit(1),
+  );
+  if (finding) return "a review of the watch has a finding with no answer";
   if (await messageWaits(store, watch.id)) return DONE_WAITS.messageWaits;
   if (await answerWaits(store, watch.id)) return DONE_WAITS.answerWaits;
   const unfiled = await first(
@@ -319,14 +343,14 @@ async function linkIssue(store: Store, id: string, issue: string): Promise<Watch
 // The PR of the watch. A new URL replaces the PR and its time. A new PR also clears prMergedAt and mergeDoneAt:
 // the merge of the new PR can end the watch. A new URL of the same PR (samePr), for example after a rename of
 // the repo, keeps them. The same URL again writes nothing. A done watch takes it too: the PR is a record of the
-// watch, and starts no run.
-async function setPr(store: Store, id: string, prUrl: string): Promise<Watch> {
+// watch, and starts no run. The time is openedAt when the caller gives it, else the time of the call.
+async function setPr(store: Store, id: string, prUrl: string, openedAt?: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.prUrl === prUrl) return watch;
   const merge = watch.prUrl && samePr(watch.prUrl, prUrl) ? {} : { prMergedAt: null, mergeDoneAt: null };
   const [row] = await store
     .update(watches)
-    .set({ prUrl, prOpenedAt: now(), ...merge })
+    .set({ prUrl, prOpenedAt: openedAt ?? now(), ...merge })
     .where(eq(watches.id, watch.id))
     .returning(fields(watches));
   return row!;
@@ -435,8 +459,8 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       return c.json(watch satisfies Watch);
     })
     .post("/:id/pr", async (c) => {
-      const { prUrl } = await readBody(c, SetWatchPr);
-      const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl));
+      const { prUrl, openedAt } = await readBody(c, SetWatchPr);
+      const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl, openedAt));
       return c.json(watch satisfies Watch);
     });
 }

@@ -180,8 +180,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       list: (params: { issue?: string } = {}) => call("GET", `/watches${query(params)}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
       // The user ends the watch. 409 while a run of the watch is queued, running, waiting or interrupted, a
-      // question of one of its runs is open, a message waits for the agent, an answer waits for its run, or an
-      // extraction is unfiled.
+      // question of one of its runs is open, a review of one of its runs has a finding with no answer, a message
+      // waits for the agent, an answer waits for its run, or an extraction is unfiled.
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
       // The user opens a done watch again. An open watch stays as it is. 409 when another watch on the issue
       // is not done.
@@ -190,8 +190,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // issue store has no row for the key. 409 when the watch is done, has another issue or is an ops watch,
       // or when the issue is closed or has a watch that is not done or an active run.
       link: (watchId: string, input: s.LinkWatch) => call("POST", `/watches/${id(watchId)}/issue`, s.Watch, input),
-      // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt. A new PR also sets
-      // prMergedAt and mergeDoneAt back to null. A new URL of the same PR, and the same URL again, keep them.
+      // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt: openedAt, else the time
+      // of the call. A new PR also sets prMergedAt and mergeDoneAt back to null. A new URL of the same PR, and
+      // the same URL again, keep them.
       setPr: (watchId: string, input: s.SetWatchPr) => call("POST", `/watches/${id(watchId)}/pr`, s.Watch, input),
       // The runner saw the merge of the PR at prUrl. Sets prMergedAt, and marks the watch done after the
       // checks of Mark done. blocked: the check that failed. The merge marks a watch done only once. When
@@ -302,7 +303,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       },
       // A change to running also sets the heartbeat. 409 when the input sets a running run running, or when
       // it sets the run active and the watch is done or another run of the watch or of its issue is active.
-      // For an ops run, also 409 when another ops run is active.
+      // For an ops run, also 409 when another ops run is active. A change to waiting gets 409 when the run is
+      // not running, for example interrupted or done. On a waiting run, it changes nothing: a retry gets 200.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a

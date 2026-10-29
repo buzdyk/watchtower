@@ -80,7 +80,7 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = f
           const decisions = await recordedDecisions(client, r.id, issue);
           await github.push({ cwd: r.worktree, branch: r.branch });
           pushed = true;
-          const prUrl = await github.openDraftPr({
+          const { url: prUrl, createdAt } = await github.openDraftPr({
             cwd: r.worktree,
             branch: r.branch,
             base,
@@ -92,9 +92,12 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = f
           opened = prUrl;
           // The watch holds the PR. The run keeps the record that it opened the PR. The watch comes first: a failed
           // write to the watch must not give the run a new PR. For a PR that the watch has, with a new URL after a
-          // move of the repo, the watch keeps its URL and time.
+          // move of the repo, the watch keeps its URL and time. A PR that the user opened gives its open time on
+          // GitHub. A new PR gives none, and the API writes the time of the call.
           const current = (await client.watches.get(r.watchId)).prUrl;
-          if (!current || !samePr(current, prUrl)) await client.watches.setPr(r.watchId, { prUrl });
+          if (!current || !samePr(current, prUrl)) {
+            await client.watches.setPr(r.watchId, createdAt ? { prUrl, openedAt: createdAt } : { prUrl });
+          }
           held = true;
           await client.runs.update(r.id, { prUrl });
           await linear.setStatus(issue, "In Review");

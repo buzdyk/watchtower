@@ -52,9 +52,9 @@ describe("interrupt", () => {
     const { client } = await setup();
     const run = await agentRun(client);
     for (let i = 0; i < 3; i++) await interruptAndResume(client, run.id);
-    // The run asks, so it waits. The answer wakes it.
+    // The run asks, and it waits after the turn. The answer wakes it.
     const q = await client.questions.create(questionInput(run.id));
-    expect((await client.runs.get(run.id)).status).toBe("waiting");
+    await client.runs.update(run.id, { status: "waiting" });
     await client.questions.answer(q.id, { optionKey: "a" });
     for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
     await client.runs.update(run.id, { status: "running", error: null });

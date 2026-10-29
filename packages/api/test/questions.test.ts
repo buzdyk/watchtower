@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ApiRequestError } from "@watchtower/contract";
-import { questions } from "../src/db/schema.ts";
+import { eq } from "drizzle-orm";
+import { ApiRequestError, RUN_IS_RUNNING } from "@watchtower/contract";
+import { questions, watches } from "../src/db/schema.ts";
 import type { PGlite, Transaction } from "@electric-sql/pglite";
 import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
 
@@ -11,7 +12,7 @@ async function withRun() {
 }
 
 describe("questions", () => {
-  it("creates an open question with the run ID and sets the run to waiting", async () => {
+  it("creates an open question with the run ID, and the run stays running", async () => {
     const { call, run } = await withRun();
     const { status, body } = await call("POST", "/questions", questionInput(run.id));
     expect(status).toBe(201);
@@ -27,7 +28,8 @@ describe("questions", () => {
         { key: "b", label: "Postgres", description: null },
       ],
     });
-    expect((await call("GET", `/runs/${run.id}`)).body.status).toBe("waiting");
+    // The runner sets the run waiting after the turn ends.
+    expect((await call("GET", `/runs/${run.id}`)).body.status).toBe("running");
     expect((await call("GET", `/questions/${body.id}`)).body).toEqual(body);
   });
 
@@ -38,13 +40,13 @@ describe("questions", () => {
     expect(body.issue).toBe("WT-1");
   });
 
-  it("stores an open question with a null issue in a watch without an issue, and the run waits", async () => {
+  it("stores an open question with a null issue in a watch without an issue, and the run stays running", async () => {
     const { call, client } = await setup();
     const run = await agentRun(client, null);
     const { status, body } = await call("POST", "/questions", { ...questionInput(run.id), issue: "WT-9" });
     expect(status).toBe(201);
     expect(body).toMatchObject({ runId: run.id, watchId: run.watchId, issue: null, status: "open", answer: null });
-    expect((await client.runs.get(run.id)).status).toBe("waiting");
+    expect((await client.runs.get(run.id)).status).toBe("running");
 
     // The answer wakes the run, as in a watch with an issue.
     await client.questions.answer(body.id, { optionKey: "b" });
@@ -74,6 +76,30 @@ describe("questions", () => {
     const question = await client.questions.create(questionInput(run.id));
     expect(question).toMatchObject({ runId: run.id, status: "open" });
     expect((await client.runs.get(run.id)).status).toBe("done");
+  });
+
+  it("reopens a done watch for a question of its running run", async () => {
+    const { client, db, run } = await withRun();
+    await db.update(watches).set({ doneAt: "2026-10-21T12:00:00.000Z" }).where(eq(watches.id, run.watchId));
+    await client.questions.create(questionInput(run.id));
+    expect((await client.watches.get(run.watchId)).doneAt).toBeNull();
+    expect((await client.runs.get(run.id)).status).toBe("running");
+  });
+
+  // The turn of the question is still live, so a second runner must not start a turn on the session.
+  it("refuses the change to running while the turn of the question is live, and wakes the run once it waits", async () => {
+    const { call, client, run } = await withRun();
+    const question = await client.questions.create(questionInput(run.id));
+    await client.questions.answer(question.id, { optionKey: "a", text: null });
+    expect(await call("PATCH", `/runs/${run.id}`, { status: "running", error: null })).toEqual({
+      status: 409,
+      body: { error: RUN_IS_RUNNING },
+    });
+    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ runId: run.id, refId: question.id })]);
+
+    // The turn ends: the runner sets the run waiting, and the change to running succeeds.
+    await client.runs.update(run.id, { status: "waiting" });
+    expect((await client.runs.update(run.id, { status: "running", error: null })).status).toBe("running");
   });
 
   it("returns 404 when the run does not exist", async () => {
@@ -387,7 +413,8 @@ describe("ADR link", () => {
   });
 });
 
-// A create of a question and a link of an issue lock the watch row before they read its issue or write a run.
+// A create of a question locks the watch row before it reads the issue. A link of an issue locks it before it
+// writes the runs and the questions.
 // PGlite has one connection and cannot run the race, so each test reads pg_locks in the transaction just before
 // the write to questions or runs. A `for update` holds a RowShareLock on watches; a plain select and the update
 // of the watch do not. An insert that refers to the watch (a run, a message) also takes a RowShareLock for the
@@ -433,13 +460,13 @@ describe("watch row lock", () => {
     expect(seen).toEqual([expect.arrayContaining(["RowShareLock"])]);
   });
 
-  // A link locks the watch and then writes the runs, so a create must take the locks in the same order.
-  it("POST /questions locks the watch before it writes the run", async () => {
+  // The runner sets the run waiting after the turn, so a create writes no run.
+  it("POST /questions does not write the run", async () => {
     const { client, db } = await setup();
     const run = await agentRun(client, null);
     const seen = watchLocksBefore(db.$client, /^update "runs"/);
     await client.questions.create(questionInput(run.id));
-    expect(seen[0]).toEqual(expect.arrayContaining(["RowShareLock"]));
+    expect(seen).toEqual([]);
   });
 
   it("POST /watches/:id/issue locks the watch before it gives the issue to its questions", async () => {

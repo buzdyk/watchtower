@@ -1,7 +1,19 @@
+import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runs, watches } from "../src/db/schema.ts";
-import { agentRun, decisionInput, issueInput, questionInput, scopingWatchWithoutIssue, setup, syncTodo } from "./helpers.ts";
+import {
+  agentRun,
+  answerInput,
+  decisionInput,
+  findingInput,
+  issueInput,
+  questionInput,
+  reviewInput,
+  scopingWatchWithoutIssue,
+  setup,
+  syncTodo,
+} from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -193,8 +205,9 @@ describe("mark a watch done", () => {
     });
     // The question is answered, so no open question blocks. The run waits for its resume.
     const question = await client.questions.create(questionInput(run.id));
+    // The runner sets the run waiting after the turn of the question.
+    await client.runs.update(run.id, { status: "waiting" });
     await client.questions.answer(question.id, { optionKey: "a", text: null });
-    expect((await client.runs.get(run.id)).status).toBe("waiting");
     expect(await errorOf(client.watches.done(watch.id))).toMatchObject({
       status: 409,
       body: { error: "the watch has a queued, running, waiting or interrupted run" },
@@ -441,7 +454,7 @@ describe("mark a watch done on the merge of its PR", () => {
   });
 
   it("sets prMergedAt and keeps the watch open with the reason of each check of Mark done that fails", async () => {
-    const { client, watch, run } = await withPr();
+    const { client, db, watch, run } = await withPr();
     const blocked = async () => (await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).blocked;
 
     expect(await blocked()).toBe("the watch has a queued, running, waiting or interrupted run");
@@ -454,6 +467,19 @@ describe("mark a watch done on the merge of its PR", () => {
     await client.runs.update(run.id, { status: "done" });
     expect(await blocked()).toBe("an answer waits for its run");
     expect(await client.watches.get(watch.id)).toMatchObject({ prMergedAt: mergedAt, mergeDoneAt: null, doneAt: null });
+    for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+
+    // No route starts a review run yet, so the test writes it to the store, in the watch.
+    const at = new Date().toISOString();
+    const [reviewer] = await db
+      .insert(runs)
+      .values({ id: randomUUID(), watchId: watch.id, issue: watch.issue, kind: "review", status: "done", sdkSessionId: "sdk-review", createdAt: at, updatedAt: at })
+      .returning({ id: runs.id });
+    const review = await client.reviews.create(reviewInput(reviewer!.id));
+    const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
+    expect(await blocked()).toBe("a review of the watch has a finding with no answer");
+    await client.findings.answer(finding.id, { ...answerInput(run.id), triage: "answer" });
+    expect(await blocked()).toBe("an answer waits for its run");
     for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
 
     await client.watches.addMessage(watch.id, { text: "One more thing." });
@@ -524,6 +550,14 @@ describe("mark a watch done on the merge of its PR", () => {
     expect((await call("POST", `/watches/${watch.id}/merged`, { prUrl: pr, mergedAt: "yesterday" })).status).toBe(400);
     expect((await call("POST", `/watches/${watch.id}/merged`, { mergedAt })).status).toBe(400);
     expect((await call("POST", `/watches/${watch.id}/merged`, { prUrl: "https://example.com/9", mergedAt })).status).toBe(400);
+  });
+
+  it("rejects a mergedAt in the year 0000, which Postgres does not store, and leaves the watch open", async () => {
+    const { call, client, watch, run } = await withPr();
+    // The run is done: a merge with a valid mergedAt ends the watch.
+    await client.runs.update(run.id, { status: "done" });
+    expect((await call("POST", `/watches/${watch.id}/merged`, { prUrl: pr, mergedAt: "0000-01-01T00:00:00Z" })).status).toBe(400);
+    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: pr, prMergedAt: null, mergeDoneAt: null, doneAt: null });
   });
 
   it("clears prMergedAt and mergeDoneAt on a new PR, so the merge of the new PR can end the watch", async () => {
@@ -775,6 +809,35 @@ describe("set the PR of a watch", () => {
       prUrl: other,
       prOpenedAt: "2026-10-26T11:00:00.000Z",
     });
+  });
+
+  it("writes openedAt as the time of a new PR, and keeps the time for the same PR again with or without openedAt", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-26T10:00:00.000Z"));
+    const { client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const openedAt = "2026-10-20T08:30:00.000Z";
+    expect(await client.watches.setPr(watch.id, { prUrl: pr, openedAt })).toMatchObject({ prUrl: pr, prOpenedAt: openedAt });
+    vi.setSystemTime(new Date("2026-10-26T11:00:00.000Z"));
+    expect(await client.watches.setPr(watch.id, { prUrl: pr })).toMatchObject({ prOpenedAt: openedAt });
+    expect(await client.watches.setPr(watch.id, { prUrl: pr, openedAt: "2026-10-21T08:30:00.000Z" })).toMatchObject({
+      prOpenedAt: openedAt,
+    });
+    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: pr, prOpenedAt: openedAt });
+  });
+
+  it("rejects an openedAt that is not a timestamp", async () => {
+    const { call, client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    expect((await call("POST", `/watches/${watch.id}/pr`, { prUrl: pr, openedAt: "yesterday" })).status).toBe(400);
+    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: null, prOpenedAt: null });
+  });
+
+  it("rejects an openedAt in the year 0000, which Postgres does not store", async () => {
+    const { call, client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    expect((await call("POST", `/watches/${watch.id}/pr`, { prUrl: pr, openedAt: "0000-01-01T00:00:00Z" })).status).toBe(400);
+    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: null, prOpenedAt: null });
   });
 
   it("sets the PR of a done watch, and the Done list gives it", async () => {

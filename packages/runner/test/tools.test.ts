@@ -458,6 +458,15 @@ describe("issue tools", () => {
     expect(JSON.parse(text(res))).toEqual({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
   });
 
+  it("open_pr gives the watch the time that a PR opened on GitHub, when the branch has an open PR", async () => {
+    const { fake, github, call } = issueSetup();
+    const createdAt = "2026-10-01T07:15:00.000Z";
+    github.openDraftPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/9", createdAt });
+    const res = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+    expect(res.isError).toBeUndefined();
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9", openedAt: createdAt });
+  });
+
   it("open_pr lists the decisions this run took without asking, oldest first", async () => {
     const { fake, github, call } = issueSetup();
     const agent = (id: string, q: string, optionKey: string, runId = "run1") =>
