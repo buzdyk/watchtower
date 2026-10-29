@@ -14,7 +14,7 @@ outer='trap "" INT; sh -c "$STUB_INNER" cli.ts serve inner; :'
 (cd "${STUB_CWD:-.}" && exec python3 -c 'import os, sys; os.setpgid(0, 0); os.execvp("sh", ["sh", "-c", sys.argv[1], "cli.ts", "serve"])' "$outer") &
 child=$!
 [ "${2:-}" = ignore-term ] || trap 'kill -TERM -- "-$child" 2>/dev/null' TERM
-env | grep -E '^(WORKTREE|WORKTREE_RUNNER|MAKEFLAGS|MFLAGS|MAKELEVEL|DATA|ENV_FILE|PRIMARY_ENV_FILE)=' | sed 's/^/stub env /'
+env | grep -E '^(WORKTREE|WORKTREE_RUNNER|MAKEFLAGS|MFLAGS|MAKELEVEL|DATA|ENV_FILE|PRIMARY_ENV_FILE|RUNNER|SUPERVISOR|RUNNER_CWD|DOCKER|COMPOSE|STOP_TIMEOUT|FOO)=' | sed 's/^/stub env /'
 # This line comes after the trap: it marks the stub as ready.
 echo "stub runner $$ api $WATCHTOWER_API_URL"
 while kill -0 "$child" 2>/dev/null; do wait "$child"; done

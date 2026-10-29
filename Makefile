@@ -261,9 +261,16 @@ endef
 
 # setsid makes the runner the leader of a new session, so a closed terminal does not stop it.
 # The session leader writes its own pid: setsid forks when it is already a process group leader.
-# env -u removes the state of make from the env of the runner. Without it, the runner gives
-# WORKTREE_RUNNER=1, DATA, ENV_FILE and PRIMARY_ENV_FILE to the agent of a run. Then a make up of
-# the agent in its worktree starts a runner, or stops the runner of this checkout.
+# The names that env -u removes from the env of the runner and the supervisor: the state of make,
+# and each variable of the make command line. Make exports a command-line variable to its commands,
+# so without the removal the runner gives it to the agent of a run: with WORKTREE_RUNNER=1, DATA,
+# ENV_FILE or PRIMARY_ENV_FILE, a make up of the agent in its worktree starts a runner, or stops the
+# runner of this checkout. The WATCHTOWER_ names stay: the runner reads its config from them. A
+# variable of the shell env stays too: the runner needs its tokens, HOME and the devcontainer env.
+# sessionEnv of the runner removes the same state of make from the env of the agent.
+MAKE_STATE := MAKEFLAGS MFLAGS MAKELEVEL WORKTREE WORKTREE_RUNNER DATA ENV_FILE PRIMARY_ENV_FILE
+UNSET_ENV = $(addprefix -u ,$(sort $(MAKE_STATE) $(filter-out WATCHTOWER_%,$(foreach v,$(.VARIABLES),$(if $(filter command line,$(origin $(v))),$(v))))))
+
 define start_runner
 if [ -n "$(NO_RUNNER_PORT)" ]; then \
 	echo "runner: not started, $(ENV_FILE) has no WATCHTOWER_API_PORT. A worktree runner needs the port of the worktree api." >&2; \
@@ -274,14 +281,14 @@ if [ -n "$(PRIMARY_RUNNER_PORT)" ]; then \
 	exit 1; \
 fi; \
 mkdir -p $(DATA); \
-env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -u ENV_FILE -u PRIMARY_ENV_FILE \
+env $(UNSET_ENV) \
 	setsid sh -c 'echo $$$$ > $(PID); exec nohup $(RUNNER)' </dev/null >>$(LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(PID) ] && break; sleep 0.1; done; \
 echo "runner: $$(cat $(PID)), log in $(LOG)"
 endef
 
-# The supervisor starts as the runner does: detached in a session of its own, with no state of make in
-# its env, and only against the api of this checkout. A command of an ops action runs in that session.
+# The supervisor starts as the runner does: detached in a session of its own, without the names of
+# UNSET_ENV in its env, and only against the api of this checkout. A command of an ops action runs in that session.
 # A runner that make up or make runner starts there leads its own session, so a stop of the supervisor
 # leaves it alive. In a worktree, the supervisor gets WORKTREE_RUNNER=1: its make up then starts a runner.
 define start_supervisor
@@ -294,7 +301,7 @@ if [ -n "$(PRIMARY_RUNNER_PORT)" ]; then \
 	exit 1; \
 fi; \
 mkdir -p $(DATA); rm -f $(SUPERVISOR_PID); \
-env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -u ENV_FILE -u PRIMARY_ENV_FILE \
+env $(UNSET_ENV) \
 	$(if $(WORKTREE),WORKTREE_RUNNER=1) setsid sh -c 'echo $$$$ > $(SUPERVISOR_PID); exec nohup $(SUPERVISOR)' </dev/null >>$(SUPERVISOR_LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(SUPERVISOR_PID) ] && break; sleep 0.1; done; \
 echo "supervisor: $$(cat $(SUPERVISOR_PID)), log in $(SUPERVISOR_LOG)"

@@ -1,6 +1,6 @@
 import type { RunKind } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { masked, SECRETS, sessionEnv } from "../src/session-env.ts";
+import { MAKE_STATE, masked, SECRETS, sessionEnv } from "../src/session-env.ts";
 
 const env = Object.fromEntries([...SECRETS.map((k) => [k, `${k}-value`]), ["PATH", "/bin"], ["WATCHTOWER_API_URL", "http://api"]]);
 
@@ -41,6 +41,12 @@ describe("sessionEnv", () => {
 
   it.each(["0", ""])("disables the background tasks when the runner env sets it to %j", (value) => {
     expect(sessionEnv({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: value }, "implementation").CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe("1");
+  });
+
+  it.each(MAKE_STATE)("gives the agent no %s of the make command that started the runner", (key) => {
+    const out = sessionEnv({ PATH: "/bin", [key]: "1" }, "implementation");
+    expect(out).not.toHaveProperty(key);
+    expect(out.PATH).toBe("/bin");
   });
 
   it("keeps a runner env var that has the name of an Object method", () => {

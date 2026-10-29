@@ -688,5 +688,16 @@ out=$(WORKTREE_RUNNER=1 w up 2>&1)
 check "make up with the env of a worktree supervisor keeps a runner alive" 'alive "$(cat "$tmp/runner.pid")" && [ "$(stubs)" -eq 1 ]'
 m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
 
+# Make exports each variable of its command line to its commands. The runner and the supervisor get none
+# of them, also not one that the Makefile does not read (FOO). The WATCHTOWER_ names stay (WT-187).
+: > "$tmp/runner.log"; : > "$tmp/supervisor.log"
+out=$(m COMPOSE=true up STOP_TIMEOUT=5 FOO=1 2>&1)
+logged "^stub runner "
+for _ in $(seq 30); do grep -q "^stub supervisor " "$tmp/supervisor.log" && break; sleep 0.1; done
+check "up with command-line variables starts a runner and a supervisor" 'alive "$(cat "$tmp/runner.pid")" && [ "$(sups)" -eq 1 ]'
+check "the runner gets no command-line variable of make, and keeps WATCHTOWER_API_URL" '! grep "^stub env " "$tmp/runner.log" && grep -q "api http://localhost:$port$" "$tmp/runner.log"'
+check "the supervisor gets no command-line variable of make, and keeps WATCHTOWER_API_URL" '! grep "^stub env " "$tmp/supervisor.log" && grep -q "^stub supervisor .* api http://localhost:$port$" "$tmp/supervisor.log"'
+m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
+
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
