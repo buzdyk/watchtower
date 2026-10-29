@@ -614,6 +614,22 @@ describe("the first sync", () => {
     expect(await db.select({ sightable: issues.sightable }).from(issues).where(eq(issues.key, "WT-9"))).toEqual([{ sightable: true }]);
   });
 
+  it("opens no sighting for an issue that moved in from a team that is not stored and that Linear did not change after the first sync", async () => {
+    const { client, db } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-9", status: "Todo", createdAt: before(60), updatedAt: before(1), movedIn: true })]);
+
+    expect(await client.sightings.list()).toEqual([]);
+    expect(await db.select({ sightable: issues.sightable }).from(issues).where(eq(issues.key, "WT-9"))).toEqual([{ sightable: false }]);
+  });
+
+  it("starts at a fetchStartedAt without milliseconds that is earlier than the clock in the same second", async () => {
+    vi.setSystemTime("2026-10-24T10:00:00.500Z");
+    const { client, db } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" })], { fetchStartedAt: "2026-10-24T10:00:00Z" });
+
+    expect(await firstSyncAt(db)).toEqual(["2026-10-24T10:00:00.000Z"]);
+  });
+
   it("makes no issue sightable whose createdAt without milliseconds equals a fetchStartedAt without milliseconds", async () => {
     const { client, db } = await setup();
     const start = before(5).replace(".000Z", "Z");
