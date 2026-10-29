@@ -6,7 +6,7 @@ import { ClientProvider } from "../client.tsx";
 import { IssueTitlesProvider } from "../issueTitles.tsx";
 import { run } from "../test/fixtures.ts";
 import { fakeClient } from "../test/render.tsx";
-import { RunCard } from "./RunCard.tsx";
+import { AgentWorking, RunCard } from "./RunCard.tsx";
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
@@ -168,5 +168,48 @@ describe("run card heartbeat", () => {
     const c = card(run({ status, lastHeartbeatAt: secondsAgo(3 * 60) }));
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
     expect(c).not.toHaveTextContent(/heartbeat/i);
+  });
+});
+
+describe("agent at work", () => {
+  afterEach(cleanup);
+  const card = () => screen.getByRole("complementary", { name: "Agent at work" });
+
+  it("shows the session, the status and the heartbeat age of a running run", () => {
+    render(<AgentWorking run={run({ status: "running", lastHeartbeatAt: minutesAgo(1), sdkSessionId: "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d" })} />);
+    expect(card()).toHaveTextContent(/^Agent 1a2b3c4drunning.*1 minute agoThe agent is at work\.$/);
+    expect(screen.getByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
+    expect(screen.getByText("1a2b3c4d").parentElement).toHaveAttribute("title", "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d");
+  });
+
+  it("says that a running run has no heartbeat yet", () => {
+    render(<AgentWorking run={run({ status: "running", lastHeartbeatAt: null, sdkSessionId: null })} />);
+    expect(card()).toHaveTextContent(/^AgentrunningStarting\. No heartbeat yet\.$/);
+  });
+
+  it("does not say that the agent works when the heartbeat is late", () => {
+    render(<AgentWorking run={run({ status: "running", lastHeartbeatAt: minutesAgo(5), sdkSessionId: null })} />);
+    expect(card()).toHaveTextContent(/5 minutes agoNo heartbeat for more than 2 minutes\.$/);
+    expect(screen.getByRole("img", { name: /^Unhealthy, last heartbeat/ })).toBeInTheDocument();
+  });
+
+  it("says that no runner has claimed a queued run", () => {
+    render(<AgentWorking run={run({ status: "queued" })} />);
+    expect(card()).toHaveTextContent("Queued. No runner has claimed the run yet.");
+  });
+
+  it("says that the runner resumes an interrupted run", () => {
+    render(<AgentWorking run={run({ status: "interrupted" })} />);
+    expect(card()).toHaveTextContent("Interrupted. The runner resumes the run.");
+  });
+
+  it.each(["done", "failed", "waiting"] as const)("shows nothing for a %s run", (status) => {
+    const { container } = render(<AgentWorking run={run({ status, lastHeartbeatAt: minutesAgo(1) })} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("shows nothing for a watch with no run", () => {
+    const { container } = render(<AgentWorking run={undefined} />);
+    expect(container).toBeEmptyDOMElement();
   });
 });
