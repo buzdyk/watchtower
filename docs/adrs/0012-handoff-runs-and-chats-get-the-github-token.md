@@ -1,5 +1,7 @@
 # 0012. Handoff runs and chats get the GitHub token
 
+[ADR 0019](0019-chats-are-read-only.md) takes `GH_TOKEN` from a chat. Only a handoff run gets it.
+
 Status: accepted
 Date: 2026-10-25
 
