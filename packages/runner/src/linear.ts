@@ -102,7 +102,7 @@ export type SaveDocumentInput = {
 export type LinearPort = {
   // All the issues of the teams, in all statuses and archived ones too, but not deleted ones. With
   // updatedSince, also the keys of the deleted issues and of the issues that moved out of the teams. Linear
-  // gives only the issues that the user of the key can read: an issue that moved to a private team of
+  // gives only the issues that the user of the API key can read: an issue that moved to a private team of
   // which the user is not a member, or that Linear purged from the trash, does not come, and its row stays.
   listIssues: (input: ListIssuesInput) => Promise<IssuePage>;
   // All the "blocks" relations to the issues of the teams. The blocker can be in any team.
