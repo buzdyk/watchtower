@@ -205,8 +205,8 @@ install:
 ## Free the space of the docker-in-docker: remove the containers that stopped more than PRUNE_AGE
 ## ago (default 72h), the build cache older than PRUNE_AGE, and the anonymous volumes that no
 ## container uses. [PRUNE_AGE=<N>h|<N>m|<N>s]
-## A person runs it. With WATCHTOWER_RUN, it fails: an agent must not remove the data of other
-## stacks. See docs/stack.md.
+## A person runs it, or the runner on a low docker disk. With WATCHTOWER_RUN, it fails: an agent
+## must not remove the data of other stacks. See docs/stack.md.
 prune:
 	@if [ -n "$(WATCHTOWER_RUN)" ]; then \
 		echo "prune: not run, WATCHTOWER_RUN is set: a run of the runner never removes the data of other stacks." >&2; \

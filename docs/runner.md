@@ -46,7 +46,9 @@ The runner fast-forwards its primary checkout to `origin/main` once each minute,
 
 Before each claim, and before it resumes a run on a wakeup, the runner reads the free space of the disks of `/var/lib/docker` and `/`. When one disk has less than `WATCHTOWER_DISK_MIN_FREE_GIB` GiB free (default 5, 0 holds no run), the runner claims no run and resumes no run. The wakeups stay pending, and the runs that run go on. A publish and the filing of an extraction go on, because they write only to Linear.
 
-A disk that the runner cannot read does not hold the runs. When the statfs of a disk does not answer in 10 s, the runner stops the read and shows a disk error. `.data/runner.log` says when a hold starts and ends. The Dashboard shows the free space of each disk, why no run starts, and an error of a disk. With no report for 5 minutes, it says so. The runner does not prune the disk.
+A disk that the runner cannot read does not hold the runs. When the statfs of a disk does not answer in 10 s, the runner stops the read and shows a disk error. `.data/runner.log` says when a hold starts and ends. The Dashboard shows the free space of each disk, why no run starts, and an error of a disk. With no report for 5 minutes, it says so.
+
+When `/var/lib/docker` is the low disk, the runner runs `make prune` (see `docs/stack.md`) in the background, in the checkout of the runner cli, with the default `PRUNE_AGE`. The poll does not wait for it. The prune touches no running container, named volume, image or bind mount, so it is safe while the agent stacks build and run. After the prune, `.data/runner.log` has its exit code and the end of its output, and the runner checks the disks again: the hold ends when the disk has space. While a prune runs, and for 1 hour after it ends, the runner starts no other prune. A low `/` starts no prune, because the prune frees only the docker disk. With `WATCHTOWER_DISK_MIN_FREE_GIB=0`, no prune runs. When the runner stops, it kills the prune. A person still can run `make prune`.
 
 ## The claim backoff
 
