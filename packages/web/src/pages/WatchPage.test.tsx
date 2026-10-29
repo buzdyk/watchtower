@@ -3715,6 +3715,119 @@ describe("link an issue to the watch", () => {
   });
 });
 
+describe("a load of the watch that ends after a write of the page", () => {
+  const pr = "https://github.com/buzdyk/watchtower/pull/9";
+  const doneAt = "2026-10-21T12:00:00.000Z";
+  const unlinked = () => ({
+    ...watch({ issue: null }),
+    messageWaits: false,
+    answerWaits: false,
+    latestRunUnstarted: false,
+    issueStatus: null,
+    suggestions: [],
+    runs: [run({ issue: null, status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })],
+  });
+  const linked = () => ({ ...unlinked(), issue: "WT-7", runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] });
+  // The second load is the load after the link. It is held open until the test ends it with the watch from
+  // before the next write. The loads after it do not end.
+  const page = (more: Parameters<typeof fakeClient>[0] = {}, first = unlinked, second = linked) => {
+    const held = { resolve: () => {} };
+    let calls = 0;
+    const client = fakeClient({
+      getWatch: () => {
+        calls += 1;
+        if (calls === 1) return Promise.resolve(first());
+        if (calls === 2) return new Promise((done) => (held.resolve = () => done(second())));
+        return new Promise(() => {});
+      },
+      linkWatch: async (_id, input) => watch({ issue: input.issue }),
+      getIssue: async () => issue({ key: "WT-7", title: "Retry the sync" }),
+      extractions: async () => [],
+      ...more,
+    });
+    renderApp(client, "/watches/w1");
+    return { client, held };
+  };
+  const link = async (user: ReturnType<typeof userEvent.setup>) => {
+    await openActions();
+    const f = await actions().findByRole("form", { name: "Link an issue" });
+    await user.type(within(f).getByLabelText("Issue key"), "WT-7");
+    await user.click(within(f).getByRole("button", { name: "Link issue" }));
+    await screen.findByRole("heading", { level: 1, name: "Retry the sync" });
+  };
+  const header = () => screen.getByRole("heading", { level: 1 }).closest("header")!;
+
+  it("keeps the new PR in the header when the load after the link ends with no PR", async () => {
+    const user = userEvent.setup();
+    const { client, held } = page({ setWatchPr: async (_id, input) => watch({ issue: "WT-7", prUrl: input.prUrl }) });
+    await link(user);
+    await waitFor(() => expect(client.watches.get).toHaveBeenCalledTimes(2));
+    await user.click(await actions().findByRole("button", { name: "Set PR" }));
+    await user.type(within(actions().getByRole("form", { name: "Set the PR" })).getByLabelText("Pull request URL"), pr);
+    await user.click(within(actions().getByRole("form", { name: "Set the PR" })).getByRole("button", { name: "Save" }));
+    expect(await within(header()).findByRole("link", { name: "Pull request #9" })).toBeInTheDocument();
+
+    await act(async () => held.resolve());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(within(header()).getByRole("link", { name: "Pull request #9" })).toBeInTheDocument();
+  });
+
+  it("keeps the done line in the header when the load after the link ends with the watch open", async () => {
+    const user = userEvent.setup();
+    const { client, held } = page({ doneWatch: async () => watch({ issue: "WT-7", doneAt }) });
+    await link(user);
+    await waitFor(() => expect(client.watches.get).toHaveBeenCalledTimes(2));
+    const markDone = actions().getByRole("button", { name: /^Mark done/ });
+    await waitFor(() => expect(markDone).toBeEnabled());
+    await user.click(markDone);
+    await user.click(actions().getByRole("button", { name: "Confirm" }));
+    expect(await within(header()).findByText(`${formatDate(doneAt)}`)).toBeInTheDocument();
+
+    await act(async () => held.resolve());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(within(header()).getByText(formatDate(doneAt))).toHaveAttribute("dateTime", doneAt);
+    expect(actions().queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps the merge run when the load after the link ends without it", async () => {
+    const user = userEvent.setup();
+    const { client, held } = page({ createRun: async () => run({ id: "r2", issue: "WT-7", kind: "merge", status: "queued" }) });
+    await link(user);
+    await waitFor(() => expect(client.watches.get).toHaveBeenCalledTimes(2));
+    const mergeMain = () => actions().getByRole("button", { name: /^Merge main/ });
+    await waitFor(() => expect(mergeMain()).toBeEnabled());
+    await user.click(mergeMain());
+    await waitFor(() => expect(mergeMain()).toBeDisabled());
+
+    await act(async () => held.resolve());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(mergeMain()).toBeDisabled();
+  });
+
+  // The load after Run again does not end, so the page has no newer load when the load after the link ends.
+  it("keeps the new run when the load after the link ends without it", async () => {
+    const user = userEvent.setup();
+    const failed = run({ issue: null, status: "failed" });
+    const waits = () => ({ ...unlinked(), messageWaits: true, latestRunUnstarted: true, runs: [failed] });
+    const { client, held } = page(
+      { createRun: async () => run({ id: "r2", issue: "WT-7", createdAt: "2026-10-20T10:10:00.000Z" }) },
+      waits,
+      () => ({ ...waits(), issue: "WT-7" }),
+    );
+    await link(user);
+    await waitFor(() => expect(client.watches.get).toHaveBeenCalledTimes(2));
+    await user.click(await actions().findByRole("button", { name: "Run again" }));
+    await waitFor(() => expect(actions().queryByRole("button", { name: "Run again" })).not.toBeInTheDocument());
+    expect(client.watches.get).toHaveBeenCalledTimes(3);
+
+    await act(async () => held.resolve());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(actions().queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
+    await openRuns();
+    expect(screen.getByRole("article", { name: "WT-7 scoping" })).toBeVisible();
+  });
+});
+
 describe("set the PR of the watch", () => {
   const pr = "https://github.com/buzdyk/watchtower/pull/9";
   const other = "https://github.com/buzdyk/watchtower/pull/11";
