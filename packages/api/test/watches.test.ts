@@ -522,6 +522,14 @@ describe("mark a watch done on the merge of its PR", () => {
     expect((await call("POST", `/watches/${watch.id}/merged`, { prUrl: "https://example.com/9", mergedAt })).status).toBe(400);
   });
 
+  it("rejects a mergedAt in the year 0000, which Postgres does not store, and leaves the watch open", async () => {
+    const { call, client, watch, run } = await withPr();
+    // The run is done: a merge with a valid mergedAt ends the watch.
+    await client.runs.update(run.id, { status: "done" });
+    expect((await call("POST", `/watches/${watch.id}/merged`, { prUrl: pr, mergedAt: "0000-01-01T00:00:00Z" })).status).toBe(400);
+    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: pr, prMergedAt: null, mergeDoneAt: null, doneAt: null });
+  });
+
   it("clears prMergedAt and mergeDoneAt on a new PR, so the merge of the new PR can end the watch", async () => {
     const { client, watch, run } = await withPr();
     await client.runs.update(run.id, { status: "done" });
@@ -792,6 +800,13 @@ describe("set the PR of a watch", () => {
     const { call, client } = await setup();
     const { watch } = await client.watches.create({ issue: "WT-1" });
     expect((await call("POST", `/watches/${watch.id}/pr`, { prUrl: pr, openedAt: "yesterday" })).status).toBe(400);
+    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: null, prOpenedAt: null });
+  });
+
+  it("rejects an openedAt in the year 0000, which Postgres does not store", async () => {
+    const { call, client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    expect((await call("POST", `/watches/${watch.id}/pr`, { prUrl: pr, openedAt: "0000-01-01T00:00:00Z" })).status).toBe(400);
     expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: null, prOpenedAt: null });
   });
 
