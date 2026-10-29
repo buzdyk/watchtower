@@ -5089,7 +5089,7 @@ describe("serve on the changes of the store", () => {
     // The other run ended.
     stream.send({ kind: "change", topic: "runs" });
     await vi.waitFor(() => expect(calls).toEqual(["turn"]));
-    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null });
+    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) });
     await end(done);
   });
 
@@ -5130,7 +5130,7 @@ describe("serve on the changes of the store", () => {
 
     stream.send({ kind: "ready" });
     await vi.waitFor(() => expect(calls).toEqual(["turn"]));
-    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null });
+    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) });
     await end(done);
   });
 
@@ -5149,7 +5149,7 @@ describe("serve on the changes of the store", () => {
 
     stream.send({ kind: "lost" });
     await vi.waitFor(() => expect(calls).toEqual(["turn"]));
-    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null });
+    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) });
     await end(done);
   });
 

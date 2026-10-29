@@ -585,7 +585,7 @@ describe("a usage limit", () => {
       store.pending.push(wakeup({ id: "wa", reason: "question-answered", refId: "q1" }));
       await runner.poll();
       await runner.idle();
-      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null });
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null, wakeupId: "wa", runner: expect.any(String) });
       expect(store.current.chatBefore).toBeNull();
     });
   });
@@ -629,7 +629,7 @@ describe("a usage limit", () => {
       await second.runner.idle();
       expect(second.calls[0]!.prompt).toMatch(RESTART);
       expect(second.fake.runs.update.mock.calls).toEqual([
-        ["run1", { status: "running", error: null, chatBefore: { status: "done", error: null } }],
+        ["run1", { status: "running", error: null, wakeupId: "wk1", runner: expect.any(String), chatBefore: { status: "done", error: null } }],
         ["run1", { status: "done" }],
       ]);
       expect(first.store.current).toMatchObject({ status: "done", error: null });
@@ -659,6 +659,8 @@ describe("a usage limit", () => {
       expect(fake.runs.update).toHaveBeenCalledWith("run1", {
         status: "running",
         error: null,
+        wakeupId: "wk1",
+        runner: expect.any(String),
         chatBefore: { status: "done", error: null },
       });
       expect(store.current).toMatchObject({ status: "done", error: null });
@@ -684,7 +686,7 @@ describe("a usage limit", () => {
       await second.runner.idle();
       expect(second.calls[0]!.prompt).toMatch(RESTART);
       expect(second.fake.runs.update.mock.calls).toEqual([
-        ["run1", { status: "running", error: null, chatBefore: { status: "waiting", error: null } }],
+        ["run1", { status: "running", error: null, wakeupId: "wk1", runner: expect.any(String), chatBefore: { status: "waiting", error: null } }],
         ["run1", { status: "waiting" }],
       ]);
       expect(first.store.current.status).toBe("waiting");
@@ -693,7 +695,7 @@ describe("a usage limit", () => {
       await second.runner.idle();
       expect(second.calls).toHaveLength(2);
       expect(second.calls[1]!.prompt).toContain("Keep it local.");
-      expect(second.fake.runs.update).toHaveBeenNthCalledWith(3, "run1", { status: "running", error: null });
+      expect(second.fake.runs.update).toHaveBeenNthCalledWith(3, "run1", { status: "running", error: null, wakeupId: "wa", runner: expect.any(String) });
       expect(first.store.current).toMatchObject({ status: "done", error: null, chatBefore: null });
       expect(first.store.pending).toEqual([]);
     });
@@ -749,7 +751,7 @@ describe("a usage limit", () => {
       await second.runner.poll();
       await second.runner.idle();
       expect(second.fake.runs.update.mock.calls).toEqual([
-        ["run1", { status: "running", error: null }],
+        ["run1", { status: "running", error: null, wakeupId: "wk1", runner: expect.any(String) }],
         ["run1", { status: "failed", error: "The agent ended without a PR." }],
       ]);
     });
@@ -770,7 +772,7 @@ describe("a usage limit", () => {
         `The runner restarted before your last turn ended. Check the state of the worktree, then continue the work.\n${QUESTION_OPEN}`,
       );
       expect(second.fake.runs.update.mock.calls).toEqual([
-        ["run1", { status: "running", error: null }],
+        ["run1", { status: "running", error: null, wakeupId: "wk1", runner: expect.any(String) }],
         ["run1", { status: "waiting" }],
       ]);
     });
