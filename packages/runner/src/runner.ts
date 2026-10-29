@@ -226,14 +226,16 @@ const USAGE_LIMIT_MIN_MS = 60_000;
 
 // The wakeups whose turn completes a turn that was cut: a stop of the runner, or a usage limit.
 const CUT = new Set<string>(["runner-restarted", "usage-limit"]);
+// The wakeups of an answer of the user.
+const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
 
 // A pause of the runner at a usage limit, in milliseconds by the clock of the runner. limit: the
 // rateLimitType of the SDK, or null when the runner does not know it.
 type Pause = { since: number; until: number; limit: string | null };
 
 // A wakeup whose run got a 409 on the change to running. seen: the holders of the run at the 409, or null when
-// the runner did not know the active runs then.
-type Blocked = { run: Pick<Run, "id" | "watchId" | "issue">; seen: string | null };
+// the runner did not know the active runs then. noted: the chat has the note of the wakeup.
+type Blocked = { run: Pick<Run, "id" | "watchId" | "issue">; seen: string | null; noted: boolean };
 
 // The active runs that can hold the run: the run itself when it is running, and each other run of its watch or
 // of its issue. Each status change sets updatedAt, and a heartbeat does not. Null when no run holds it.
@@ -929,17 +931,24 @@ export function createRunner({
       // run. A running run with no turn gets no heartbeat: the heartbeat check interrupts it, and its
       // runner-restarted wakeup goes first. The error of the 409 gives the case, as the watch can change
       // after the update. One log line for each wakeup, not one for each poll.
-      // The user also gets one note in the chat for each wakeup.
+      // A message or an answer of the user also gets one note in the chat, for the 409 that first blocks it. A
+      // batch of answers gets one note. A restart or usage-limit wakeup gets no note: the user sent nothing.
+      // A run that was not running at the read, and is running at the update, had a resume of another runner
+      // between the two: that turn can have the wakeup, so the note waits for a 409 on a run read as running.
       const until = err.message === RUN_IS_RUNNING ? "it stops running" : "the other run ends";
       const seen = activeRuns && holders(r, activeRuns);
+      const what = wakeup.reason === "chat-reply" ? "Your message" : ANSWERED.has(wakeup.reason) ? "Your answer" : null;
+      const raced = err.message === RUN_IS_RUNNING && r.status !== "running";
+      const note = what !== null && !raced;
+      let unnoted = false;
       for (const w of wakeups) {
-        const first = !blocked.has(w.id);
-        blocked.set(w.id, { run: r, seen });
-        if (!first) continue;
+        const was = blocked.get(w.id);
+        if (note && !was?.noted) unnoted = true;
+        blocked.set(w.id, { run: r, seen, noted: note || !!was?.noted });
+        if (was) continue;
         log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} resumes when ${until}.`);
-        const what = w.reason === "chat-reply" ? "Your message" : "Your answer";
-        await postNote(r.id, `${what} waits: ${err.message}. The agent gets it when ${until}.`);
       }
+      if (unnoted) await postNote(r.id, `${what} waits: ${err.message}. The agent gets it when ${until}.`);
       return "done";
     }
     for (const w of wakeups) blocked.delete(w.id);

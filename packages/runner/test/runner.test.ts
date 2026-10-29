@@ -1159,7 +1159,8 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });    expect(fake.runs.addMessage).not.toHaveBeenCalled();
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
+    expect(fake.runs.addMessage).not.toHaveBeenCalled();
   });
 
   it("keeps the wakeup of an answer pending when another run is active, and logs it once", async () => {
@@ -1242,7 +1243,7 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
   });
 
-  it("tries a blocked wakeup on each poll when the read of the active runs fails", async () => {
+  it("tries a blocked wakeup again when the read of the active runs fails", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();
     });
@@ -1265,12 +1266,108 @@ describe("wakeups", () => {
       yield result();
     });
     fake.runs.get.mockResolvedValue(stored({ status: "done" }));
-    fake.runs.update.mockRejectedValueOnce(new ApiRequestError(409, { error: "issue WT-12 already has a queued, running, waiting or interrupted run" }));
+    const conflict = new ApiRequestError(409, { error: "issue WT-12 already has a queued, running, waiting or interrupted run" });
+    fake.runs.update.mockRejectedValueOnce(conflict);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "review-answered", refId: "r1" })]);
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    expect(fake.runs.addMessage.mock.calls).toEqual([
+      ["run1", { text: `Your answer waits: ${conflict.message}. The agent gets it when the other run ends.` }],
+    ]);
+  });
+
+  // The user sent nothing for a restart wakeup, so the chat gets no note. The log has the 409.
+  it("logs a blocked restart wakeup and posts no note", async () => {
+    const { fake, runner, calls, logs } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "interrupted" }));
+    const conflict = new ApiRequestError(409, { error: "issue WT-12 already has a queued, running, waiting or interrupted run" });
+    fake.runs.update.mockRejectedValue(conflict);
+    fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "runner-restarted", refId: "run1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    expect(logs).toEqual([`runner-restarted run1: ${conflict.message}. Run run1 resumes when the other run ends.`]);
+    expect(fake.runs.addMessage).not.toHaveBeenCalled();
+  });
+
+  // A turn takes each pending answer of the run, so the answers get the 409 together, and one note.
+  it("posts one note for a batch of blocked answers", async () => {
+    const { fake, runner, calls, logs } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "running" }));
+    fake.runs.update.mockRejectedValue(new ApiRequestError(409, { error: RUN_IS_RUNNING }));
+    fake.wakeups.pending.mockResolvedValue([
+      wakeup({ id: "w1", refId: "q1" }),
+      wakeup({ id: "w2", refId: "q2" }),
+      wakeup({ id: "w3", refId: "q3" }),
+    ]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(logs.filter((l) => l.includes(RUN_IS_RUNNING))).toHaveLength(3);
+    expect(fake.runs.addMessage.mock.calls).toEqual([
+      ["run1", { text: `Your answer waits: ${RUN_IS_RUNNING}. The agent gets it when it stops running.` }],
+    ]);
+
+    // A later poll gets the 409 again, and posts no note.
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.update.mock.calls.length).toBeGreaterThan(1);
+    expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
+  });
+
+  // The run itself holds its wakeup: the poll skips the wakeup until the run changes.
+  it("makes no call for a wakeup whose run is running, on a quiet poll", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    const running = stored({ status: "running", updatedAt: "2026-10-23T10:00:00.000Z" });
+    fake.runs.get.mockResolvedValue(running);
+    fake.runs.list.mockResolvedValue([running]);
+    fake.runs.update.mockRejectedValue(new ApiRequestError(409, { error: RUN_IS_RUNNING }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.update).toHaveBeenCalledTimes(1);
+    expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
+
+    // A quiet poll: only the list of the active runs and the list of the wakeups.
+    const before = callsOf(fake);
+    await runner.poll();
+    await runner.idle();
+    expect(callsOf(fake) - before).toBe(2);
+    expect(fake.runs.update).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(0);
+  });
+
+  // Another run of the watch holds the run, also on another issue.
+  it("makes no call for a wakeup whose watch has another active run, on a quiet poll", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "done" }));
+    fake.runs.list.mockResolvedValue([run({ id: "run2", issue: "WT-13", status: "running" })]);
+    const conflict = new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" });
+    fake.runs.update.mockRejectedValue(conflict);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.update).toHaveBeenCalledTimes(1);
+
+    const before = callsOf(fake);
+    await runner.poll();
+    await runner.idle();
+    expect(callsOf(fake) - before).toBe(2);
+    expect(fake.runs.update).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(0);
   });
 
   it("acks the wakeup of an answer and resumes no run when the watch is done", async () => {
@@ -2405,6 +2502,28 @@ describe("restarts", () => {
       expect(a.calls.length + b.calls.length).toBe(1);
       expect([...a.logs, ...b.logs].filter((l) => l.includes(RUN_IS_RUNNING))).toHaveLength(1);
       expect(current().status).toBe("done");
+    });
+
+    // Both runners read the run as done. The change to running of runner A takes the message into its turn, so
+    // the 409 of runner B is no news for the user.
+    it("posts no note for a message that the turn of another runner took", async () => {
+      const { fake, client } = store(stored({ status: "done" }), [wakeup({ reason: "chat-reply", refId: "m1" })]);
+      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more thing." })]);
+      const gate = deferred();
+      const script: Script = async function* () {
+        yield init("sdk-1");
+        await gate.promise;
+        yield result();
+      };
+      const a = runner(client, script);
+      const b = runner(client, script);
+      await Promise.all([a.runner.poll(), b.runner.poll()]);
+      await vi.waitFor(() => expect(a.calls.length + b.calls.length).toBe(1));
+      gate.resolve();
+      await Promise.all([a.runner.idle(), b.runner.idle()]);
+      expect(a.calls.length + b.calls.length).toBe(1);
+      expect([...a.logs, ...b.logs].filter((l) => l.includes(RUN_IS_RUNNING))).toHaveLength(1);
+      expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /waits/.test(m.text))).toEqual([]);
     });
 
     // A waiting run keeps the heartbeat of its last turn. The turn of runner A sends its first heartbeat only
