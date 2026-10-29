@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PublishFailure } from "@watchtower/contract";
-import { agentRun, issueInput, questionInput, setup } from "./helpers.ts";
+import { agentRun, issueInput, questionInput, setup, syncTodo } from "./helpers.ts";
 
 const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
 const members = [
@@ -383,6 +383,7 @@ describe("draft publish", () => {
     await rooted();
     expect((await client.drafts.get("WT-1")).outdated).toBeNull();
     await client.runs.update(run.id, { status: "done" });
+    await syncTodo(client);
     await client.runs.create({ watchId: run.watchId, kind: "implementation" });
     const outdated = "a dev run on WT-1 started after the scoping run";
     expect((await client.drafts.get("WT-1")).outdated).toBe(outdated);
@@ -394,6 +395,7 @@ describe("draft publish", () => {
   it("is not out of date for a dev run that started before the scoping run of the draft", async () => {
     const { client, run, later } = await opened();
     await client.runs.update(run.id, { status: "done" });
+    await syncTodo(client);
     const dev = await client.runs.create({ watchId: run.watchId, kind: "implementation" });
     await client.runs.update(dev.id, { status: "done" });
     const next = await later();
