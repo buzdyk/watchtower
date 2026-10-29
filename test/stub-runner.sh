@@ -7,9 +7,11 @@
 # the script of pnpm waits on tsx. The outer process has no TERM trap, so SIGTERM to it kills only the
 # outer process. The inner process is the runner: on SIGTERM it writes its pid to the file
 # $1/clean-stop and exits. Both have "cli.ts serve" in their command line, as tsx and node do.
+# With STUB_DELAY set, the stub sleeps that many seconds before it starts the script, as a slow start does.
 if [ "${2:-}" = ignore-term ]; then trap '' TERM; inner='while :; do sleep 0.1; done'
 else inner='trap "echo \$\$ >> \"\$STUB_DIR/clean-stop\"; exit 0" TERM; while :; do sleep 0.1; done'; fi
 export STUB_DIR="$1" STUB_INNER="$inner"
+[ -z "${STUB_DELAY:-}" ] || sleep "$STUB_DELAY"
 outer='trap "" INT; sh -c "$STUB_INNER" cli.ts serve inner; :'
 (cd "${STUB_CWD:-.}" && exec python3 -c 'import os, sys; os.setpgid(0, 0); os.execvp("sh", ["sh", "-c", sys.argv[1], "cli.ts", "serve"])' "$outer") &
 child=$!

@@ -127,9 +127,12 @@ two_runners() {
 }
 stopped_both() { for sid in $old_sids; do [ "$(session_count "$sid")" -eq 0 ] || return 1; done; [ "$(stubs)" -le 1 ]; }
 
-stray "$checkout/.worktrees/wt-1/packages/runner" "$tmp/wt"
-for _ in $(seq 30); do [ -n "$(serving "$checkout/.worktrees/wt-1/packages/runner")" ] && break; sleep 0.1; done
+# The stub of the worktree starts 4 s late, more than the old wait of 3 s (WT-516). The test waits up
+# to 10 s for it, and then checks that it runs, so a slow start gives one failure.
+STUB_DELAY=4 stray "$checkout/.worktrees/wt-1/packages/runner" "$tmp/wt"
+for _ in $(seq 100); do [ -n "$(serving "$checkout/.worktrees/wt-1/packages/runner")" ] && break; sleep 0.1; done
 wt_sid=$(sessions_of "$checkout/.worktrees/wt-1/packages/runner")
+check "the runner of a worktree runs before the stops" '[[ $wt_sid =~ ^[0-9]+$ ]] && [ "$(session_count "$wt_sid")" -gt 0 ]'
 
 two_runners
 old_sids=$(sessions_of "$STUB_CWD")
