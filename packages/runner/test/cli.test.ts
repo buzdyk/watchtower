@@ -78,11 +78,11 @@ function serve(env: Record<string, string>): Promise<unknown> {
 const guard = "serve: WATCHTOWER_RUN is set: a run of the runner never starts a runner.\n";
 
 describe("cli serve", () => {
-  it("fails in a run of the runner, before the token check", async () => {
+  it("fails in a run of the runner with a token", async () => {
     expect(await serve({ WATCHTOWER_RUN: "1", LINEAR_TOKEN: "x" })).toMatchObject({ code: 1, stderr: guard });
   }, 20_000);
 
-  it("fails in a run of the runner also without a token", async () => {
+  it("fails in a run of the runner without a token, before the token check", async () => {
     expect(await serve({ WATCHTOWER_RUN: "1", LINEAR_TOKEN: "" })).toMatchObject({ code: 1, stderr: guard });
   }, 20_000);
 
