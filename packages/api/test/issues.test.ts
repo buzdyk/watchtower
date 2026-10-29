@@ -6,10 +6,11 @@ afterEach(() => {
 });
 
 describe("issues", () => {
-  // 15_000 is the testTimeout of vitest.config.ts.
+  // The pin has the testTimeout of the run, and it reads every test of the file, also a test
+  // outside this describe.
   it("gives only the two tests that send 16400 relations a 60 s timeout", ({ task }) => {
     const tests = (t: RunnerTask): RunnerTestCase[] => (t.type === "suite" ? t.tasks.flatMap(tests) : t.type === "test" ? [t] : []);
-    expect(tests(task.suite!).filter((t) => t.timeout !== 15_000).map((t) => [t.name, t.timeout])).toEqual([
+    expect(tests(task.file).filter((t) => t.timeout !== task.timeout).map((t) => [t.name, t.timeout])).toEqual([
       ["stores more relations than Postgres accepts as parameters in one statement", 60_000],
       ["updates and deletes more relations than Postgres accepts as parameters in one statement", 60_000],
     ]);
