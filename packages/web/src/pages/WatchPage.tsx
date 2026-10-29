@@ -153,12 +153,12 @@ function WatchChat({ watchId }: { watchId: string }) {
   const gone = (q: Question) => {
     client.questions.get(q.id).then(answered, () => {});
   };
-  // Fix here writes a user message, so Mark done can wait for the agent. The watch tells if it does, as
-  // after a sent message.
+  // Fix here writes a user message, so Mark done can wait for the agent. Back to unfiled can withdraw that
+  // message, so Mark done can stop waiting. The watch tells if it waits, as after a sent message.
   const changed = (extraction: Extraction) => {
     extractions.update((list) => list.map((e) => (e.id === extraction.id ? extraction : e)));
     unfiledExtractions.update((list) => withChange(list, extraction));
-    if (extraction.status !== "fixing") return;
+    if (extraction.status !== "fixing" && extraction.status !== "unfiled") return;
     reloadWatch();
   };
   const askChanged = (ask: Ask) => {
@@ -1209,7 +1209,7 @@ function ChatLog({ idPrefix, watchId, entries, facts, focusId, box, onAnswered, 
                 />
               ) : e.kind === "message" ? (
                 e.message.author === "user" ? (
-                  <UserMessage text={e.message.text} createdAt={e.message.createdAt} />
+                  <UserMessage text={e.message.text} createdAt={e.message.createdAt} withdrawn={e.message.withdrawnAt !== null} />
                 ) : (
                   <AgentMessage message={e.message} />
                 )
@@ -1315,12 +1315,14 @@ function entryKey(e: Entry): string {
   return e.kind === "message" ? e.message.id : e.question.id;
 }
 
-function UserMessage({ text, createdAt }: { text: string; createdAt: string }) {
+// A withdrawn message went to no agent: Back to unfiled withdrew it.
+function UserMessage({ text, createdAt, withdrawn = false }: { text: string; createdAt: string; withdrawn?: boolean }) {
   return (
-    <article className="card message message-user" aria-label="Your message">
+    <article className={withdrawn ? "card message message-user message-withdrawn" : "card message message-user"} aria-label="Your message">
       <p className="card-meta">
         <span>You</span>
         <time dateTime={createdAt}>{formatDate(createdAt)}</time>
+        {withdrawn && <span className="badge">withdrawn</span>}
       </p>
       <p className="message-text">{text.trim()}</p>
     </article>
