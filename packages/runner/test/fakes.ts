@@ -137,7 +137,7 @@ export function run(over: Partial<Run> = {}): Run {
     baseSha: null,
     base: null,
     error: null,
-    failedBefore: null,
+    chatBefore: null,
     sdkSessionId: null,
     lastHeartbeatAt: null,
     createdAt: now,
