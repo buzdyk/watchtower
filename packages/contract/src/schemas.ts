@@ -830,6 +830,12 @@ export const RunnerState = z.object({ report: RunnerReport.nullable(), lease: Ru
 
 // --- Ops ---------------------------------------------------------------------
 
+// The query of GET /runs. status active: each queued, running, waiting or interrupted run.
+export const ListRunsQuery = z
+  .object({ issue: IssueKey, status: z.union([RunStatus, z.literal("active")]) })
+  .partial();
+export type ListRunsQuery = z.infer<typeof ListRunsQuery>;
+
 // The query of POST /runs/claim and GET /wakeups. kind=ops: only ops runs and their wakeups, for the
 // supervisor. Without kind: no ops run and no wakeup of an ops run, for the runner.
 export const ClaimQuery = z.object({ kind: z.literal("ops").optional() });

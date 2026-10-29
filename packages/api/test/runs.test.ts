@@ -178,7 +178,7 @@ describe("runs", () => {
     }
   });
 
-  it("lists newest first, filters by issue and gets one run", async () => {
+  it("lists newest first, filters by issue, by status and by active, and gets one run", async () => {
     const { client } = await setup();
     const first = await startRun(client, "WT-1");
     const second = await startRun(client, "WT-2");
@@ -188,6 +188,8 @@ describe("runs", () => {
     expect((await client.runs.list({ status: "running" })).map((r) => r.id)).toEqual([first.id]);
     expect((await client.runs.list({ issue: "WT-2", status: "running" })).map((r) => r.id)).toEqual([]);
     expect(await client.runs.get(second.id)).toEqual(second);
+    await client.runs.update(second.id, { status: "done" });
+    expect((await client.runs.list({ status: "active" })).map((r) => r.id)).toEqual([first.id]);
   });
 
   it("returns 404 for an unknown run", async () => {

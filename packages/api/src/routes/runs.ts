@@ -10,6 +10,7 @@ import {
   CreateRun,
   INTERRUPT_LIMIT,
   InterruptRun,
+  ListRunsQuery,
   PutRunStack,
   Run,
   RUN_IS_RUNNING,
@@ -31,7 +32,6 @@ import { doneBlocker, isChat, isOps, requireNotDone, requireWatch } from "./watc
 // The statuses of an active run. See activeRunStatuses.
 export const active = activeRunStatuses;
 
-const ListQuery = Run.pick({ issue: true, status: true }).partial();
 
 type RunRow = Row<typeof runs>;
 
@@ -225,9 +225,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       return c.json(row satisfies Run, 201);
     })
     .get("/", async (c) => {
-      const { issue, status } = validate(ListQuery, c.req.query());
+      const { issue, status } = validate(ListRunsQuery, c.req.query());
+      const byStatus = status === "active" ? inArray(runs.status, active) : status ? eq(runs.status, status) : undefined;
       const rows = await selectRuns(db)
-        .where(and(issue ? eq(runs.issue, issue) : undefined, status ? eq(runs.status, status) : undefined))
+        .where(and(issue ? eq(runs.issue, issue) : undefined, byStatus))
         .orderBy(desc(runs.createdAt), desc(runs.seq));
       return c.json(rows.map(toRun) satisfies Run[]);
     })
