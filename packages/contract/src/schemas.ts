@@ -757,6 +757,9 @@ export const UpsertIssues = z.array(UpsertIssue);
 // PUT /issues sets the first sync to the earlier of fetchStartedAt and the time of the PUT.
 export const UpsertIssuesQuery = z.object({ fetchStartedAt: Timestamp.optional() });
 
+// The keys of the issues that Linear deleted or moved out of the teams. The API deletes their rows.
+export const RemoveIssues = z.array(IssueKey);
+
 // One "blocks" relation: blocker blocks issue.
 // The sync sends no title: the API reads it from the synced issues.
 export const IssueBlocking = z.object({ issue: IssueKey, blocker: IssueBlocker.omit({ title: true }) });

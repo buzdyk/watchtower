@@ -64,6 +64,8 @@ export type OpsToolset = {
   asked: () => boolean;
   // The input of op_finish, with the facts of the run in the summary. Null until the agent calls it.
   finished: () => OpsFinish | null;
+  // Resolves when the op_execute in progress ends, at once when none runs.
+  executing: () => Promise<void>;
 };
 
 // A running run as op_check shows it. unreadable: the contract cannot read the run, and the other fields are the
@@ -111,7 +113,8 @@ export function createOpsTools({
   // The result of op_execute in this process. A restart of the supervisor loses it: the command then has no
   // result that the agent can report as done.
   let executed: ExecuteResult | null = null;
-  let executing = false;
+  // The op_execute in progress, null when none runs.
+  let executing: Promise<void> | null = null;
   let leaseBefore: RunnerLease | null = null;
   let healthSince: number | null = null;
   let lastHealth: OpsHealth | null = null;
@@ -191,10 +194,11 @@ export function createOpsTools({
     `Run the one fixed command of the ${action} action: ${commandText(action)}. It runs once in a run. It checks the conditions of the action again, and refuses when one fails.`,
     {},
     async () => {
-      // The flag is set before the first await, so a concurrent call refuses too.
+      // executing is set before the first await, so a concurrent call refuses too.
       if (executing) return refuse(IN_PROGRESS);
       if (executed) return refuse(ONCE);
-      executing = true;
+      let done!: () => void;
+      executing = new Promise((resolve) => (done = resolve));
       try {
         if (await ranBefore()) return refuse(ONCE);
         if (action === "pull") {
@@ -227,7 +231,8 @@ export function createOpsTools({
         await client.runs.addMessage(r.id, { text: executeNote(action) });
         executed = await ops.execute(action);
       } finally {
-        executing = false;
+        executing = null;
+        done();
       }
       const followUp = action === "pull" && (executed.exitCode === 0 || executed.fastForwarded) ? pullFollowUp(executed.changedFiles ?? []) : undefined;
       return ok({ ...executed, ...(followUp !== undefined ? { followUp } : {}) });
@@ -354,6 +359,9 @@ export function createOpsTools({
     tools: [check, execute, health, askQuestionTool(client, r.id, () => (asked = true)), finish],
     asked: () => asked,
     finished: () => finished,
+    executing: async () => {
+      while (executing) await executing;
+    },
   };
 }
 

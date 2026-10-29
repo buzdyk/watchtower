@@ -341,6 +341,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // when the sync started to get all the issues from Linear.
       upsert: (issues: s.UpsertIssue[], opts: { fetchStartedAt?: string } = {}) =>
         call("PUT", `/issues${query(opts)}`, z.array(s.Issue), issues),
+      // Deletes the rows of the issues that Linear deleted or moved out of the teams, and returns the keys
+      // of the rows it deleted. A key with no row is not in the answer.
+      remove: (keys: string[]) => call("POST", "/issues/remove", z.array(s.IssueKey), keys),
       // See IssueListQuery. An empty keys sends no filter, so the api gives all the rows.
       list: ({ keys = [], ...params }: { status?: string; keys?: string[] } = {}) =>
         call("GET", `/issues${query({ ...params, keys: keys.join(",") || undefined })}`, z.array(s.Issue)),

@@ -32,6 +32,9 @@ export const NO_FINISH = "The agent ended the turn without op_finish.";
 // Ops page does not restart the supervisor, so the supervisor claims the ops runs also with another contract.
 export const SUPERVISOR_CONTRACT =
   "supervisor: the contract of this supervisor is not the contract of the api. Restart the supervisor: make supervisor";
+// The log line when a SIGINT or SIGTERM comes again while the stop waits. The stop also waits when no ops command
+// runs: for the abort of the turn and the interrupt of its run.
+export const SUPERVISOR_STOP_WAITS = "supervisor: the stop goes on. It waits for an ops command in progress and for the end of the turn";
 // The missed heartbeats after which a running ops run that this supervisor does not run is interrupted, as in
 // the runner.
 const STALE_BEATS = 3;
@@ -79,7 +82,8 @@ export function createSupervisor({
   // The work on the one ops run of this process: a start or a resume.
   let busy: Promise<void> | null = null;
   let current: string | null = null;
-  const controllers = new Set<AbortController>();
+  // The controller of each turn in progress, with the ops tools of the turn.
+  const controllers = new Map<AbortController, OpsToolset>();
   let stopped = false;
   const mask = (text: string) => masked(text, env);
   // The claimed runs that the supervisor cannot read and did not fail yet: the ID and the error.
@@ -320,9 +324,12 @@ export function createSupervisor({
   // interrupted.
   async function turn(r: OpsRun, prompt: string, resumeId: string | null, onStart?: () => Promise<void>): Promise<void> {
     const abortController = new AbortController();
-    controllers.add(abortController);
     const beats = beat(r.id, abortController.signal);
     const tools: OpsToolset = opsTools({ client, probe, run: r, ops, mask, log });
+    controllers.set(abortController, tools);
+    // A stop can come after the stop checks of tick and before the turn is in controllers. The turn then runs no
+    // query, and its run is interrupted.
+    if (stopped) abortController.abort();
     const activity = activityLog({ client, runId: r.id, mask, log });
     const stopAfter: HookCallback = async () =>
       tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : tools.finished() ? { continue: false, stopReason: "The ops run ended." } : {};
@@ -363,6 +370,7 @@ export function createSupervisor({
     let error: string | null = null;
     let sdkSessionId = resumeId;
     try {
+      abortController.signal.throwIfAborted();
       const messages = query({ prompt, options });
       await onStart?.();
       for await (const message of messages) {
@@ -452,14 +460,30 @@ export function createSupervisor({
     while (busy) await busy;
   }
 
-  // Stops the turn in progress. Its run is interrupted, and the next supervisor resumes it.
+  // Stops the turn in progress. Its run is interrupted, and the next supervisor resumes it. An op_execute in
+  // progress ends first: an abort does not stop its command, and a SIGKILL of the supervisor can stop make up
+  // between the stop and the start of the runner. The heartbeat goes on until the abort.
   async function stop(): Promise<void> {
     stopped = true;
-    for (const c of controllers) c.abort();
+    await Promise.all([...controllers.values()].map((tools) => tools.executing()));
+    for (const c of controllers.keys()) c.abort();
     await idle();
   }
 
   return { tick, serve, idle, stop, interruptStale };
+}
+
+// The first SIGINT or SIGTERM calls stop. Each next signal only logs: with a listener, the signal does not get the
+// default action, which kills the supervisor and its ops command at once.
+export function stopOnSignals(signals: Pick<NodeJS.EventEmitter, "on">, stop: () => void, log: (line: string) => void = console.error): void {
+  let stopping = false;
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    signals.on(signal, () => {
+      if (stopping) return log(SUPERVISOR_STOP_WAITS);
+      stopping = true;
+      stop();
+    });
+  }
 }
 
 // The client with each call tried again, each retryMs, until the api answers. make up recreates the api, and

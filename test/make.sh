@@ -62,7 +62,7 @@ export STUB_CWD="$checkout/packages/runner"
 m() {
   make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" WATCHTOWER_API_URL="http://localhost:$port" WORKTREE= \
     DOCKER="sh test/stub-docker.sh $tmp/docker" RUNNER="sh test/stub-runner.sh $tmp ${STUB:-}" SUPERVISOR="sh test/stub-supervisor.sh $tmp" \
-    STOP_TIMEOUT=1 "$@"
+    STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 "$@"
 }
 check() {
   if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
@@ -348,7 +348,7 @@ w() {
   WATCHTOWER_API_URL=http://localhost:8100 make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" ENV_FILE="$tmp/wt-env" \
     PRIMARY_ENV_FILE="${PRIMARY_ENV:-$tmp/primary-env}" \
     WORKTREE=1 DOCKER="sh test/stub-docker.sh $tmp/docker" COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh $tmp" \
-    SUPERVISOR="sh test/stub-supervisor.sh $tmp" STOP_TIMEOUT=1 "$@"
+    SUPERVISOR="sh test/stub-supervisor.sh $tmp" STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 "$@"
 }
 out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE=1 print <<<'print: ; @echo $$WATCHTOWER_API_URL')
 check "in a worktree, the URL of the worktree wins over the shell" '[ "$out" = "http://localhost:10100" ]'
@@ -662,6 +662,17 @@ rm -f "$tmp/supervisor-stop"
 out=$(m supervisor)
 new=$(cat "$tmp/supervisor.pid")
 check "supervisor restarts it: a clean stop of the old session, and one new supervisor" '[ "$(session_count "$sup")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && alive "$new" && [ "$new" != "$sup" ] && [ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: stopping $sup"* ]]'
+check "supervisor says how long the stop waits for an ops command" '[[ $out == *"supervisor: waits up to 1 s for an ops command in progress"* ]]'
+# A supervisor that waits for its ops command ignores SIGTERM. SIGKILL comes after SUPERVISOR_STOP_TIMEOUT, not
+# after STOP_TIMEOUT.
+m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp stubborn" >/dev/null
+stubborn=$(cat "$tmp/supervisor.pid")
+for _ in $(seq 30); do [ -s "$tmp/supervisor-stubborn" ] && break; sleep 0.1; done
+check "the stubborn stub supervisor is ready" '[ -s "$tmp/supervisor-stubborn" ]'
+start=$SECONDS
+out=$(m supervisor STOP_TIMEOUT=30 SUPERVISOR_STOP_TIMEOUT=1)
+took=$((SECONDS - start)); new=$(cat "$tmp/supervisor.pid")
+check "supervisor kills a supervisor that ignores SIGTERM after SUPERVISOR_STOP_TIMEOUT, and starts one" '[[ $out == *"supervisor: no exit after 1 s, SIGKILL"* ]] && [ "$took" -lt 10 ] && [ "$(session_count "$stubborn")" -eq 0 ] && alive "$new" && [ "$new" != "$stubborn" ] && [ "$(sups)" -eq 1 ]'
 pkill -KILL -s "$new"; for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
 out=$(m COMPOSE=true up)
 check "up starts the supervisor when it does not run" 'alive "$(cat "$tmp/supervisor.pid")" && [ "$(cat "$tmp/supervisor.pid")" != "$new" ] && [ "$(sups)" -eq 1 ]'

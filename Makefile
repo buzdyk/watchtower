@@ -39,7 +39,9 @@ LOG := $(DATA)/runner.log
 SUPERVISOR ?= pnpm --filter @watchtower/runner start supervise
 SUPERVISOR_PID := $(DATA)/supervisor.pid
 SUPERVISOR_LOG := $(DATA)/supervisor.log
-# Seconds to wait after SIGTERM, then SIGKILL.
+# Seconds that make supervisor waits after SIGTERM, then SIGKILL. Longer than the longest ops command.
+SUPERVISOR_STOP_TIMEOUT ?= 600
+# Seconds that the stop of the runner waits after SIGTERM, then SIGKILL.
 STOP_TIMEOUT ?= 10
 # The cwd of a runner process of this checkout: pnpm runs cli.ts in the runner package. A runner of a
 # worktree has its cwd under .worktrees/, so the stop of this checkout leaves it alive.
@@ -338,7 +340,8 @@ endef
 
 # Stop the supervisor of the pid file and each supervisor process of the checkout. The pid file counts only
 # when its session has a supervisor process. SIGTERM goes to that session leader and to the top supervisor
-# process of each other tree. After STOP_TIMEOUT, SIGKILL goes to each process that is left.
+# process of each other tree. The supervisor waits for its ops command before it exits. After
+# SUPERVISOR_STOP_TIMEOUT, SIGKILL goes to each process that is left.
 define stop_supervisor
 pid=$$(cat $(SUPERVISOR_PID) 2>/dev/null); sid=""; \
 if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null && pgrep -s "$$pid" -f "cli.ts supervise" >/dev/null; then sid=$$pid; fi; \
@@ -350,12 +353,13 @@ found=" $$($(supervisor_pids) | tr '\n' ' ') "; procs=""; tops=""; for p in $$fo
 done; \
 if [ -n "$$sid$$procs" ]; then \
 	echo "supervisor: stopping$${sid:+ $$sid}$$tops"; \
+	echo "supervisor: waits up to $(SUPERVISOR_STOP_TIMEOUT) s for an ops command in progress"; \
 	[ -z "$$sid" ] || kill -TERM "$$sid" 2>/dev/null; \
 	for p in $$tops; do kill -TERM "$$p" 2>/dev/null; done; \
 	left() { { [ -n "$$sid" ] && pgrep -s "$$sid" >/dev/null; } && return 0; for p in $$procs; do kill -0 "$$p" 2>/dev/null && return 0; done; return 1; }; \
-	i=0; while left && [ $$i -lt $$(($(STOP_TIMEOUT) * 10)) ]; do sleep 0.1; i=$$((i + 1)); done; \
+	i=0; while left && [ $$i -lt $$(($(SUPERVISOR_STOP_TIMEOUT) * 10)) ]; do sleep 0.1; i=$$((i + 1)); done; \
 	if left; then \
-		echo "supervisor: no exit after $(STOP_TIMEOUT) s, SIGKILL"; \
+		echo "supervisor: no exit after $(SUPERVISOR_STOP_TIMEOUT) s, SIGKILL"; \
 		[ -z "$$sid" ] || pkill -KILL -s "$$sid"; \
 		for p in $$procs; do kill -KILL "$$p" 2>/dev/null; done; \
 	fi; \
