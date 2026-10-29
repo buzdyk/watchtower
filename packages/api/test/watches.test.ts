@@ -67,6 +67,8 @@ describe("watches", () => {
       done.watch.id,
     ]);
     expect(ids(await client.watches.list({ issues: ["WT-2", "WT-3"], issue: "WT-3" }))).toEqual([outside.watch.id]);
+    // Both filters hold: WT-3 is not in issues, so no watch is in the result.
+    expect(ids(await client.watches.list({ issues: ["WT-2"], issue: "WT-3" }))).toEqual([]);
     expect(ids(await client.watches.list())).toEqual([
       chat.watch.id,
       outside.watch.id,
