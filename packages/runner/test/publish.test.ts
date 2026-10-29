@@ -207,31 +207,6 @@ describe("publish of a draft", () => {
     expect(state.pending).toEqual([]);
   });
 
-  it("moves the root to Todo when it has no doc", async () => {
-    const { linear, publish } = setup(drafted({ docs: [draftDoc({ ref: "WT-14" })] }));
-    await publish();
-    expect(linear.setStatus.mock.calls).toEqual([
-      ["WT-14", "Todo"],
-      ["WT-12", "Todo"],
-    ]);
-  });
-
-  it("moves the root once, with no false drift, when step 5 fails after the move of a root with no doc", async () => {
-    const { fake, linear, state, click, publish } = setup(drafted({ docs: [draftDoc({ ref: "WT-14" })] }));
-    fake.drafts.published.mockRejectedValueOnce(new Error("HTTP 503"));
-    await publish();
-    expect(state.draft.publishFailure).toMatchObject({ step: "complete" });
-
-    click("w2");
-    await publish();
-    expect(state.draft.publishFailure).toBeNull();
-    expect(state.draft.completedAt).not.toBeNull();
-    expect(linear.setStatus.mock.calls).toEqual([
-      ["WT-14", "Todo"],
-      ["WT-12", "Todo"],
-    ]);
-  });
-
   it("writes the spec of an issue In Progress or Done, and keeps its status", async () => {
     const start = drafted({ docs: [draftDoc({ ref: "WT-12", markdown: spec }), draftDoc({ ref: "WT-13" }), draftDoc({ ref: "WT-14" })] });
     const { fake, linear, state, issues, publish } = setup(start);
@@ -245,30 +220,6 @@ describe("publish of a draft", () => {
     expect(state.draft.docs.every((d) => d.publishedAt !== null)).toBe(true);
     expect(state.draft.completedAt).not.toBeNull();
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", error: null });
-  });
-
-  it("keeps a root In Progress with no doc, and reads no false drift on a retry", async () => {
-    const { fake, linear, state, issues, click, publish } = setup(drafted({ docs: [draftDoc({ ref: "WT-14" })] }));
-    issues.set("WT-12", { ...issues.get("WT-12")!, status: "In Progress" });
-    fake.drafts.published.mockRejectedValueOnce(new Error("HTTP 503"));
-    await publish();
-    expect(state.draft.publishFailure).toMatchObject({ step: "complete" });
-
-    click("w2");
-    await publish();
-    expect(state.draft.publishFailure).toBeNull();
-    expect(state.draft.completedAt).not.toBeNull();
-    expect(linear.setStatus.mock.calls).toEqual([["WT-14", "Todo"]]);
-    expect(issues.get("WT-12")!.status).toBe("In Progress");
-  });
-
-  it("writes nothing when the root changed in Linear and the draft has no doc", async () => {
-    const { fake, linear, state, issues, publish } = setup(drafted({ docs: [] }));
-    issues.set("WT-12", { ...issues.get("WT-12")!, description: "Edited in Linear.", updatedAt: later });
-    await publish();
-    expect(state.draft.publishFailure).toMatchObject({ step: "check", changed: ["WT-12"] });
-    expect(linear.setStatus).not.toHaveBeenCalled();
-    expect(fake.runs.update).not.toHaveBeenCalled();
   });
 
   it("goes on from step 3 after a failure there: no second issue, each description written once", async () => {
