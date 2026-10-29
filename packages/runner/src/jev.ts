@@ -2,7 +2,7 @@ import { ExtractionAction, extractionDialog, type DialogMessage, type PendingExt
 import { z } from "zod";
 import extraction from "./jev-extraction.json" with { type: "json" };
 import routing from "./jev-routing.json" with { type: "json" };
-import { masked } from "./session-env.ts";
+import { masked } from "./run-env.ts";
 
 // Jev (TypeSafe) is a judgment model: it gets a state and typed questions, and it gives
 // probabilities. The routing schema is a copy of schemas/v3/routing.json of the routing spike (WT-22).
@@ -59,8 +59,13 @@ const Response = z.object({
 export const routingState = ({ title, description }: RoutingInput) => `Title: ${title}\n\nDescription:\n${description}`;
 
 // The parts of the extraction state, after the context.
+// An issue with a null title or description is not in the store of the api: Jev reads its key only.
 export const parentIssueText = (issue: ExtractionInput["issue"]) =>
-  issue ? `Parent issue ${issue.key}: ${issue.title}\n\nDescription:\n${issue.description}` : "No parent issue.";
+  !issue
+    ? "No parent issue."
+    : issue.title === null || issue.description === null
+      ? `Parent issue ${issue.key} (its text is not in the store).`
+      : `Parent issue ${issue.key}: ${issue.title}\n\nDescription:\n${issue.description}`;
 
 export const extractionText = ({ title, body, team }: Pick<ExtractionInput, "title" | "body" | "team">) =>
   `Extraction: ${title}\n\nTeam: ${team}\n\nBody:\n${body}`;

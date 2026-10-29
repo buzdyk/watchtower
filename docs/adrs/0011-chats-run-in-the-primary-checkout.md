@@ -21,7 +21,7 @@ servers other than the servers of the runner (`strictMcpConfig`). The push gate 
 [ADR 0007](0007-runner-implementation-runs-commit-and-push.md) applies. The scoping runs of
 issues also read `worktrees.root`.
 
-The runner gives a run none of its tokens (`SECRETS` in `session-env.ts`). The devcontainer
+The runner gives a run none of its tokens (`SECRETS` in `run-env.ts`). The devcontainer
 has a `gh` login. It has no OAuth login for Linear: the `linear` server of `.mcp.json` sends
 `LINEAR_TOKEN` of `.devcontainer/.env` in a header.
 

@@ -140,6 +140,31 @@ describe("issues", () => {
     expect((await client.watches.list({ issue: "WT-5" })).map((w) => w.id)).toEqual([open.watchId]);
   });
 
+  it("lists the runs of a watch that moved to the new key, also its active run that stays on the previous key", async () => {
+    const { client } = await setup();
+    const before = await startRun(client, "NS-12");
+    await client.runs.update(before.id, { status: "done" });
+    // The run of WT-4 moves to NS-12, and its watch stays on WT-4: NS-12 has a watch that is not done.
+    const first = await startRun(client, "WT-4");
+    await client.issues.upsert([
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-4"], updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+    await client.watches.done(before.watchId);
+    // The watch of WT-5 moves to NS-12, and its run stays on WT-5: NS-12 has an active run.
+    const stuck = await startRun(client, "WT-5");
+    await client.issues.upsert([
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-03T00:00:00.000Z" }),
+    ]);
+    expect((await client.watches.list({ issue: "NS-12" })).map((w) => w.id).sort()).toEqual(
+      [before.watchId, stuck.watchId].sort(),
+    );
+    expect((await client.runs.get(stuck.id)).issue).toBe("WT-5");
+
+    expect((await client.runs.list({ issue: "NS-12" })).map((r) => r.id)).toEqual([stuck.id, first.id, before.id]);
+    expect((await client.runs.list({ issue: "WT-5" })).map((r) => r.id)).toEqual([stuck.id]);
+    expect((await client.runs.list({ issue: "WT-4" })).map((r) => r.id)).toEqual([first.id]);
+  });
+
   it("keeps the row of an issue that moved back to its team when it did not change", async () => {
     const { client } = await setup();
     const [first] = await client.issues.upsert([issueInput({ key: "WT-5" })]);
@@ -212,6 +237,36 @@ describe("issues", () => {
     const body = JSON.stringify([issueInput({ key: "WT-1", title: "Real" })]).replace('"title":"Real"', '"title":"Real","ti\\u0000tle":"Other"');
     expect((await call("PUT", "/issues", body)).status).toBe(200);
     expect((await client.issues.get("WT-1")).title).toBe("Real");
+  });
+
+  it("sends only the key and the title of each synced issue, in the order of the list", async () => {
+    const { call, client } = await setup();
+    expect(await call("GET", "/issues/titles")).toEqual({ status: 200, body: [] });
+    await client.issues.upsert([
+      issueInput({ key: "WT-1", title: "First", description: "Long text.", labels: ["api"], updatedAt: "2026-10-01T00:00:00.000Z" }),
+      issueInput({ key: "WT-2", title: "Second", updatedAt: "2026-10-03T00:00:00.000Z" }),
+      issueInput({ key: "NS-3", team: "NS", title: "Third", updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+    const { status, body } = await call("GET", "/issues/titles");
+    expect(status).toBe(200);
+    expect(body).toEqual([
+      { key: "WT-2", title: "Second" },
+      { key: "NS-3", title: "Third" },
+      { key: "WT-1", title: "First" },
+    ]);
+    expect(body.map((t: { key: string }) => t.key)).toEqual((await client.issues.list()).map((i) => i.key));
+    expect(await client.issues.titles()).toEqual(body);
+    // The /titles route does not take the place of /:key.
+    expect((await client.issues.get("WT-1")).title).toBe("First");
+  });
+
+  it("breaks a tie of updatedAt by the key, as GET /issues does", async () => {
+    const { call, client } = await setup();
+    const at = "2026-10-01T00:00:00.000Z";
+    await client.issues.upsert([issueInput({ key: "WT-1", updatedAt: at }), issueInput({ key: "WT-2", updatedAt: at })]);
+    const { body } = await call("GET", "/issues/titles");
+    expect(body.map((t: { key: string }) => t.key)).toEqual(["WT-2", "WT-1"]);
+    expect(body.map((t: { key: string }) => t.key)).toEqual((await client.issues.list()).map((i) => i.key));
   });
 
   it("answers 404 for a key with no row, and 400 for a key that is not valid", async () => {

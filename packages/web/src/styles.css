@@ -828,6 +828,11 @@ button.primary:disabled {
   margin-bottom: 0;
 }
 
+.title-line .badge {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .icon-link {
   display: inline-flex;
   flex-shrink: 0;

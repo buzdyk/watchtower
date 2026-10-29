@@ -13,7 +13,7 @@ text that it gets. Each new use of Jev sends more text:
   paths of the files that the branch changes.
 - Evals (WT-400) and the checks of WT-47 add more text of the same kinds.
 
-The runner masks the values of its own secrets (`SECRETS` in `packages/runner/src/session-env.ts`)
+The runner masks the values of its own secrets (`SECRETS` in `packages/runner/src/run-env.ts`)
 in the text that agents write (WT-89). That mask does not catch other secrets, for example a key
 in a file of a target repo that an agent quotes in a message, or a token in the text of an issue.
 

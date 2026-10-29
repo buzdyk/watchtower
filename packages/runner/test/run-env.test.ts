@@ -1,6 +1,6 @@
 import type { RunKind } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { masked, SECRETS, sessionEnv } from "../src/session-env.ts";
+import { masked, SECRETS, sessionEnv } from "../src/run-env.ts";
 
 const env = Object.fromEntries([...SECRETS.map((k) => [k, `${k}-value`]), ["PATH", "/bin"], ["WATCHTOWER_API_URL", "http://api"]]);
 

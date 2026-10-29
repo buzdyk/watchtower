@@ -192,3 +192,8 @@ export const issueInput = (over: Partial<UpsertIssue> = {}): UpsertIssue => ({
   updatedAt: "2026-10-01T00:00:00.000Z",
   ...over,
 });
+
+// Syncs the issue in Todo: a dev run through POST /runs or POST /watches needs the issue in DEV_STATUSES.
+export const syncTodo = async (client: Client, issue = "WT-1") => {
+  await client.issues.upsert([issueInput({ key: issue, status: "Todo" })]);
+};
