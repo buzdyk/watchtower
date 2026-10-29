@@ -600,6 +600,73 @@ describe("the supervisor", () => {
     expect(s.calls).toHaveLength(2);
   });
 
+  // A second runner-restarted wakeup of a run that waits again. Its ack does not take the answer of the run.
+  it("keeps a pending answer pending when it acks a runner-restarted wakeup of a run that is not interrupted", async () => {
+    const prompts: string[] = [];
+    const s = await setup([
+      async function* ({ prompt }) {
+        prompts.push(prompt);
+        yield init("sdk-ops");
+        yield result();
+      },
+    ]);
+    const pending = [
+      wakeup({ id: "wr", runId: "ops1", reason: "runner-restarted", refId: "ops1" }),
+      wakeup({ id: "wk1", runId: "ops1", refId: "q1" }),
+    ];
+    s.fake.runs.get.mockResolvedValue(opsRun({ status: "waiting", sdkSessionId: "sdk-ops" }));
+    s.fake.questions.list.mockResolvedValue([]);
+    s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
+    s.fake.wakeups.pending.mockImplementation(async () => [...pending]);
+    s.fake.wakeups.ack.mockImplementation(async (id: string) => pending.splice(pending.findIndex((w) => w.id === id), 1)[0]!);
+
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toEqual([]);
+    expect(pending.map((w) => w.id)).toEqual(["wk1"]);
+
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(1);
+    expect(prompts[0]).toContain(`Chosen option: ${GO_ON} (Go on)`);
+    expect(pending).toEqual([]);
+  });
+
+  // The run has another open question, so the restart sets it waiting with no turn. The answer of the first
+  // question stays pending, and the answer turn of the last question gets both answers.
+  it("keeps a pending answer pending in the restart of an ops run with another open question", async () => {
+    const s = await setup([
+      async function* () {
+        yield init("sdk-ops");
+        yield result();
+      },
+    ]);
+    let current = opsRun({ status: "interrupted", sdkSessionId: "sdk-ops" });
+    const open = [question({ id: "q2", runId: "ops1", issue: null, status: "open", answer: null })];
+    const pending = [
+      wakeup({ id: "wr", runId: "ops1", reason: "runner-restarted", refId: "ops1" }),
+      wakeup({ id: "wk1", runId: "ops1", refId: "q1" }),
+    ];
+    s.fake.runs.get.mockImplementation(async () => current);
+    s.fake.runs.update.mockImplementation(async (_id: string, input: unknown) => (current = { ...current, ...(input as Partial<Run>) }));
+    s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [...open] : []));
+    s.fake.questions.get.mockImplementation(async (id: string) => ({ ...answeredWith(GO_ON), id }));
+    s.fake.wakeups.pending.mockImplementation(async () => [...pending]);
+    s.fake.wakeups.ack.mockImplementation(async (id: string) => pending.splice(pending.findIndex((w) => w.id === id), 1)[0]!);
+
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toEqual([]);
+    expect(current.status).toBe("waiting");
+    expect(pending.map((w) => w.id)).toEqual(["wk1"]);
+
+    // The user answers the open question.
+    open.length = 0;
+    pending.push(wakeup({ id: "wk2", runId: "ops1", refId: "q2" }));
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(1);
+    expect(s.fake.questions.get).toHaveBeenCalledWith("q1");
+    expect(s.fake.questions.get).toHaveBeenCalledWith("q2");
+    expect(pending).toEqual([]);
+  });
+
   it("gives a chat message back, and acks a runner-restarted wakeup of a run that is not interrupted", async () => {
     const s = await setup([]);
     s.fake.wakeups.pending.mockResolvedValue([
