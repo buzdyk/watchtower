@@ -126,7 +126,7 @@ describe("listIssues", () => {
     expect(res.gone).toEqual([]);
   });
 
-  it("gives the keys of the teams of the deleted issues and the issues that moved out, since the cursor", async () => {
+  it("gives the keys with a team prefix of the deleted issues and the issues that moved out, since the cursor", async () => {
     stubFetch(
       page([
         node,

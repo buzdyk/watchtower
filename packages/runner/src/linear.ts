@@ -42,8 +42,9 @@ export type LinearIssue = {
 // An issue after a write: the text that Linear stored, which the drift check of the next publish reads.
 export type WrittenIssue = { updatedAt: string; title: string; description: string };
 
-// One page of the issues of the teams, in no fixed order. gone: the keys of the teams of the issues on the
-// page that Linear deleted or moved out of the teams. Only an incremental sync fills it.
+// One page of the issues of the teams, in no fixed order. gone: for each issue on the page that Linear
+// deleted or moved out of the teams, its current and previous keys that have a team prefix. Only an
+// incremental sync fills it.
 export type IssuePage = { issues: UpsertIssue[]; gone: string[]; next: string | null };
 
 export type ListIssuesInput = {
@@ -100,7 +101,9 @@ export type SaveDocumentInput = {
 
 export type LinearPort = {
   // All the issues of the teams, in all statuses and archived ones too, but not deleted ones. With
-  // updatedSince, also the keys of the deleted issues and of the issues that moved out of the teams.
+  // updatedSince, also the keys of the deleted issues and of the issues that moved out of the teams. Linear
+  // gives only the issues that the user of the key can read: an issue that moved to a private team of
+  // which the user is not a member, or that Linear purged from the trash, does not come, and its row stays.
   listIssues: (input: ListIssuesInput) => Promise<IssuePage>;
   // All the "blocks" relations to the issues of the teams. The blocker can be in any team.
   listBlockings: (input: ListBlockingsInput) => Promise<BlockingPage>;
@@ -416,9 +419,9 @@ const GITHUB_PR = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
 // drops these keys.
 const TEAM_KEY = new RegExp(`^(${Team.options.join("|")})-\\d+$`);
 
-// The nodes of an incremental sync: the issues of the teams, and the keys of the teams of the deleted
-// issues and of the issues that moved out of the teams. A node of another team with no key of the teams
-// was never stored, so it is left out.
+// Sorts the nodes of an incremental sync. An issue of the teams that is not deleted goes to issues. For a
+// deleted issue or one in another team, its current and previous keys that have a team prefix go to gone.
+// A node with no such key was never stored, so it is left out.
 function sortNodes(nodes: IssueNode[], teams: readonly Team[]): Pick<IssuePage, "issues" | "gone"> {
   const ofTeams = (key: string) => teams.some((t) => key.startsWith(`${t}-`)) && TEAM_KEY.test(key);
   const issues: UpsertIssue[] = [];

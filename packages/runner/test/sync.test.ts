@@ -21,12 +21,13 @@ function linearIssue(over: Partial<UpsertIssue> = {}): UpsertIssue {
   };
 }
 
-// A gone issue of the fake Linear: the key of the teams of an issue that Linear deleted or moved out of
-// the teams, and the updatedAt of that change.
+// A gone issue of the fake Linear: a stored key of an issue that Linear deleted or moved out of the teams,
+// and the updatedAt of that change.
 type Gone = { key: string; updatedAt: string };
 
 // A stand-in for Linear: the issues of the teams, two on each page, with the updatedAt filter, and the
-// "blocks" relations, two on each page. With updatedSince, the first page gives the gone keys since then.
+// "blocks" relations, two on each page. With updatedSince, the gone keys since then come two on each page
+// too, and the last page gives the rest.
 function fakeLinearIssues(issues: UpsertIssue[], blockings: IssueBlocking[] = []) {
   const state = { issues, blockings, gone: [] as Gone[] };
   const listIssues = vi.fn(async ({ teams, updatedSince, after }: ListIssuesInput) => {
@@ -34,7 +35,9 @@ function fakeLinearIssues(issues: UpsertIssue[], blockings: IssueBlocking[] = []
     const matching = state.issues.filter((i) => teams.includes(i.team) && since(i.updatedAt));
     const start = after ? Number(after) : 0;
     const next = start + 2 < matching.length ? String(start + 2) : null;
-    const gone = updatedSince && !after ? state.gone.filter((g) => since(g.updatedAt)).map((g) => g.key) : [];
+    const last = Math.max(Math.ceil(matching.length / 2) - 1, 0);
+    const onPage = (j: number) => Math.min(Math.floor(j / 2), last) === start / 2;
+    const gone = updatedSince ? state.gone.filter((g) => since(g.updatedAt)).map((g) => g.key).filter((_, j) => onPage(j)) : [];
     return { issues: matching.slice(start, start + 2), gone, next };
   });
   const listBlockings = vi.fn(async ({ after }: ListBlockingsInput) => {
@@ -204,6 +207,25 @@ describe("sync", () => {
     expect([...store.rows.keys()]).toEqual(["WT-3"]);
     const order = (fn: { mock: { invocationCallOrder: number[] } }) => fn.mock.invocationCallOrder.at(-1)!;
     expect(order(store.upsert)).toBeGreaterThan(order(store.remove));
+  });
+
+  it("removes the gone keys of all the pages in one call", async () => {
+    const { state, linear } = fakeLinearIssues([linearIssue({ key: "WT-1" }), linearIssue({ key: "WT-2" }), linearIssue({ key: "WT-3" })]);
+    const store = fakeStore();
+    const { sync } = createSync({ client: store.client, linear });
+    await sync();
+
+    // Three issues change, so the sync reads two pages, and each page gives gone keys.
+    const later = "2026-10-05T00:00:00.000Z";
+    state.issues = ["WT-4", "WT-5", "WT-6"].map((key) => linearIssue({ key, updatedAt: later }));
+    state.gone = ["WT-1", "WT-2", "WT-3"].map((key) => ({ key, updatedAt: later }));
+    linear.listIssues.mockClear();
+    await sync();
+
+    expect(linear.listIssues).toHaveBeenCalledTimes(2);
+    expect((await linear.listIssues.mock.results[1]!.value).gone).toEqual(["WT-3"]);
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-1", "WT-2", "WT-3"]);
+    expect([...store.rows.keys()].sort()).toEqual(["WT-4", "WT-5", "WT-6"]);
   });
 
   it("stores nothing when the remove fails, and removes the same issues on the next sync", async () => {
