@@ -119,10 +119,9 @@ export function issueRoutes(db: Api) {
             syncedAt: at,
           };
           const { key: _key, ...changes } = row;
-          // A new issue is sightable when Linear changed it after the first sync. A stored issue becomes
-          // sightable when a change after the first sync gives it another status, and never stops being
-          // sightable. A moved issue keeps the flag of its previous rows, and becomes sightable by the
-          // rule of a stored issue: a change after the first sync gives it another status.
+          // A new issue is sightable when Linear changed it after the first sync. A stored or moved issue becomes
+          // sightable when a change after the first sync gives it another status, and never stops being sightable.
+          // A moved issue keeps the flag of its previous rows.
           const sightable = goneRows.length
             ? goneRows.some((r) => r.sightable) ||
               (row.updatedAt > firstSyncAt && goneRows.every((r) => r.status !== row.status))
