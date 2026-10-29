@@ -1539,20 +1539,21 @@ export function createRunner({
     }
   }
 
-  // Null when the run has a PR. Else the error of the last open_pr call, or that the agent ended without a PR.
-  // A chat turn that did not call open_pr needs no PR: the agent can have handed back in an earlier turn.
+  // The error of the last open_pr call of the turn, also when the run has a PR: a failed push leaves the PR
+  // without the last commits. Else null when the run has a PR, or that the agent ended without a PR. A chat
+  // turn that did not call open_pr needs no PR: the agent can have handed back in an earlier turn.
   async function missingPr(r: Run, tools: Toolset, chat: boolean): Promise<string | null> {
     const pr = tools.pr();
     if (pr && "url" in pr) return null;
-    if (!pr && chat) return null;
+    if (pr) return masked(pr.error, env);
+    if (chat) return null;
     let prUrl: string | null;
     try {
       prUrl = (await client.runs.get(r.id)).prUrl;
     } catch (err) {
       return masked(`The agent ended, and the runner could not read the PR of the run: ${message(err)}`, env);
     }
-    if (prUrl) return null;
-    return pr ? masked(pr.error, env) : "The agent ended without a PR.";
+    return prUrl ? null : "The agent ended without a PR.";
   }
 
   // One agent for each run at a time.

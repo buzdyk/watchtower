@@ -917,6 +917,50 @@ describe("implementation runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
+  it("fail the run with the push error when a later open_pr call fails after the first one opened the PR", async () => {
+    const { fake, runner, github, runUpdates, stored } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
+    github.push.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("git push failed: rejected"));
+    await runner.claim();
+    await runner.idle();
+    expect(github.push).toHaveBeenCalledTimes(2);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
+  });
+
+  it("fail a chat turn on a done run with a PR when its open_pr push fails", async () => {
+    const { fake, runner, github, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({
+        kind: "implementation",
+        status: "done",
+        branch: "greg/wt-12",
+        worktree: "/wt",
+        prUrl: "https://github.com/buzdyk/watchtower/pull/9",
+      }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Rename the table." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
+    await runner.poll();
+    await runner.idle();
+    expect(github.push).toHaveBeenCalledTimes(1);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
+  });
+
   it("end done when the PR opens and the move to In Review fails", async () => {
     const { runner, linear, runUpdates } = setup();
     linear.setStatus.mockResolvedValueOnce("2026-10-22T09:00:00.000Z").mockRejectedValueOnce(new Error("Linear 500"));
