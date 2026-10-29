@@ -4966,9 +4966,16 @@ describe("serve on the changes of the store", () => {
     const done = start();
     await stream.open;
     stream.send({ kind: "ready" });
-    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalled());
+    // The polls before the new connection skip the wakeup, so only the ready ends the block.
+    const polls = fake.wakeups.pending.mock.calls.length;
+    await vi.waitFor(() => expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThan(polls + 4));
+    expect(fake.runs.update).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual([]);
+
     stream.send({ kind: "ready" });
     await vi.waitFor(() => expect(calls).toEqual(["turn"]));
+    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null });
     await end(done);
   });
 
