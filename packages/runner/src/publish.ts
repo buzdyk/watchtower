@@ -76,6 +76,12 @@ export function changedIssues(draft: ScopingDraft, epic: LinearIssue[]): string[
     }
   }
   for (const { key } of epic.slice(1)) if (!members.has(key) && !created.has(key)) out.push(key);
+  // The issue of a "new-" doc that left the epic: deleted, archived or under another parent. A published doc
+  // has no write left.
+  const children = new Set(epic.slice(1).map((i) => i.key));
+  for (const d of draft.docs) {
+    if (d.linearKey && d.publishedAt === null && !children.has(d.linearKey) && !out.includes(d.linearKey)) out.push(d.linearKey);
+  }
   return out;
 }
 
