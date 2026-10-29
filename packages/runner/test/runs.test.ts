@@ -3,11 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { ApiRequestError, type InProgressWatch, Run, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
 import type { LinearIssue } from "../src/linear.ts";
 import { textHash } from "../src/publish.ts";
-import { createRunner, GH_LOGIN_NOTE, linearNote, type RunnerDeps } from "../src/runner.ts";
+import { CONTRACT_STOP, createRunner, GH_LOGIN_NOTE, linearNote, type RunnerDeps } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { chatReplyPrompt } from "../src/prompts.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
@@ -60,6 +61,7 @@ function setup({
   now,
   heartbeatMs,
   log = () => {},
+  shared,
 }: {
   script?: Script;
   found?: LinearIssue;
@@ -77,8 +79,10 @@ function setup({
   now?: () => number;
   heartbeatMs?: number;
   log?: (message: string) => void;
+  // The fake api of another setup, for a second runner on the same api.
+  shared?: Pick<ReturnType<typeof fakeClient>, "fake" | "client">;
 } = {}) {
-  const { fake, client } = fakeClient();
+  const { fake, client } = shared ?? fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
   const q = fakeQuery(script);
   const linear = fakeLinear(found);
@@ -109,7 +113,7 @@ function setup({
   // A stored run that the runner resumes, as the API gives it back.
   const stored = (over: Partial<Run> = {}) => run({ status: "waiting", sdkSessionId: "sdk-1", lastHeartbeatAt: run().createdAt, ...over });
   return {
-    stored, fake, runner, calls: q.calls, linear, worktrees, github, runUpdates };
+    stored, fake, client, runner, calls: q.calls, linear, worktrees, github, runUpdates };
 }
 
 describe("claim", () => {
@@ -655,6 +659,204 @@ describe("claim", () => {
       [{ claimStop: null, usageLimit: null }],
     ]);
     expect(fake.runs.claim).toHaveBeenCalledTimes(3);
+  });
+
+  describe("the contract version before a claim", () => {
+    it("claims when the api has the contract of this runner", async () => {
+      const { fake, runner } = setup();
+      await runner.claim();
+      await runner.idle();
+      expect(fake.health).toHaveBeenCalledTimes(1);
+      expect(fake.health).toHaveBeenCalledWith({ timeoutMs: 5_000 });
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done" });
+      expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }]]);
+    });
+
+    it("stops claiming with the restart reason when the api has another contract, and reports the stop", async () => {
+      const log = vi.fn();
+      let clock = Date.parse("2026-10-26T09:00:00.000Z");
+      const { fake, runner } = setup({ log, now: () => clock });
+      fake.health.mockResolvedValue({ ok: true, contract: "other" });
+      await runner.claim();
+      expect(fake.runs.claim).not.toHaveBeenCalled();
+      expect(CONTRACT_STOP).toBe(
+        "The contract of this runner is not the contract of the api. Restart the runner: make runner, or the runner action of the Ops page",
+      );
+      expect(fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: { reason: CONTRACT_STOP, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:01:00.000Z" },
+        usageLimit: null,
+      });
+      expect(log).toHaveBeenCalledWith(`claim: ${CONTRACT_STOP}. The runner stops claiming runs until 2026-10-26T09:01:00.000Z.`);
+
+      // Inside the wait the runner does not read the version again. After it, the check backs off as a stop does.
+      clock += 59_999;
+      await runner.claim();
+      expect(fake.health).toHaveBeenCalledTimes(1);
+      clock += 1;
+      await runner.claim();
+      expect(fake.health).toHaveBeenCalledTimes(2);
+      expect(fake.runs.claim).not.toHaveBeenCalled();
+      expect(fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: { reason: CONTRACT_STOP, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:03:00.000Z" },
+        usageLimit: null,
+      });
+    });
+
+    it("clears the version stop and claims when the api has the contract of this runner again", async () => {
+      const log = vi.fn();
+      let clock = 0;
+      const { fake, runner } = setup({ log, now: () => clock });
+      fake.health.mockResolvedValueOnce({ ok: true, contract: "other" });
+      await runner.claim();
+      expect(fake.runs.claim).not.toHaveBeenCalled();
+      clock = 60_000;
+      // The claim fails after the clear: the new stop starts a new series, not the series of the version stop.
+      fake.runs.claim.mockReset().mockRejectedValueOnce(unreadable({ id: 7 }));
+      await runner.claim();
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("The runner claims runs again."));
+      expect(fake.runner.report.mock.calls.map(([r]) => r.claimStop?.reason ?? null)).toEqual([
+        null,
+        CONTRACT_STOP,
+        null,
+        expect.stringMatching(/^The claimed run without an ID does not parse: /),
+      ]);
+      expect(fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: expect.objectContaining({ since: new Date(60_000).toISOString(), retryAt: new Date(120_000).toISOString() }),
+        usageLimit: null,
+      });
+    });
+
+    it("claims when GET /health fails", async () => {
+      const log = vi.fn();
+      const { fake, runner } = setup({ log });
+      fake.health.mockRejectedValueOnce(new Error("ECONNREFUSED"));
+      await runner.claim();
+      await runner.idle();
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done" });
+      expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }]]);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("the runner cannot read the contract version of the api"));
+    });
+
+    it("logs a failed read of the version once, and again after a read that succeeds", async () => {
+      const log = vi.fn();
+      const { fake, runner } = setup({ log, queue: [] });
+      const lines = () =>
+        log.mock.calls.map(([l]) => l as string).filter((l) => l.includes("cannot read the contract version of the api"));
+      fake.health.mockRejectedValueOnce(new Error("ECONNREFUSED")).mockRejectedValueOnce(new Error("ECONNREFUSED"));
+      await runner.claim();
+      await runner.claim();
+      expect(fake.runs.claim).toHaveBeenCalledTimes(2);
+      expect(lines()).toEqual([
+        "claim: the runner cannot read the contract version of the api, so it claims without the check: Error: ECONNREFUSED",
+      ]);
+      await runner.claim();
+      fake.health.mockRejectedValueOnce(new Error("ECONNRESET"));
+      await runner.claim();
+      expect(lines()).toHaveLength(2);
+      expect(lines()[1]).toContain("ECONNRESET");
+    });
+
+    it("claims when GET /health has no contract", async () => {
+      const { fake, runner } = setup();
+      fake.health.mockResolvedValueOnce({ ok: true });
+      await runner.claim();
+      await runner.idle();
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done" });
+      expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }]]);
+    });
+
+    it("lets the claim handle its error when GET /health fails", async () => {
+      const { fake, runner } = setup({ queue: [] });
+      fake.health.mockRejectedValueOnce(new Error("health: ECONNREFUSED"));
+      fake.runs.claim.mockRejectedValueOnce(new Error("claim: ECONNREFUSED"));
+      await expect(runner.claim()).rejects.toThrow("claim: ECONNREFUSED");
+      expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["fails", () => Promise.reject(new Error("health: ECONNREFUSED"))],
+      ["has no contract", () => Promise.resolve({ ok: true as const })],
+    ])("keeps the version stop and its series when GET /health %s after the wait", async (_, health) => {
+      const log = vi.fn();
+      let clock = 0;
+      const { fake, runner } = setup({ log, queue: [], now: () => clock });
+      fake.health.mockResolvedValueOnce({ ok: true, contract: "other" });
+      await runner.claim();
+      clock = 60_000;
+      fake.health.mockImplementationOnce(health);
+      fake.runs.claim.mockRejectedValueOnce(new Error("claim: ECONNREFUSED"));
+      await expect(runner.claim()).rejects.toThrow("claim: ECONNREFUSED");
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining("The runner claims runs again."));
+      expect(fake.runner.report.mock.calls.map(([r]) => r.claimStop?.reason ?? null)).toEqual([null, CONTRACT_STOP]);
+      fake.health.mockResolvedValueOnce({ ok: true, contract: "other" });
+      await runner.claim();
+      expect(fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: { reason: CONTRACT_STOP, since: new Date(0).toISOString(), retryAt: new Date(180_000).toISOString() },
+        usageLimit: null,
+      });
+    });
+
+    it("starts a new series for a stop for an unreadable claim after a version stop", async () => {
+      let clock = 0;
+      const { fake, runner } = setup({ queue: [], now: () => clock });
+      fake.health.mockResolvedValueOnce({ ok: true, contract: "other" });
+      await runner.claim();
+      clock = 60_000;
+      fake.health.mockResolvedValueOnce({ ok: true });
+      fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
+      await runner.claim();
+      expect(fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: {
+          reason: expect.stringMatching(/^The claimed run without an ID does not parse: /),
+          since: new Date(60_000).toISOString(),
+          retryAt: new Date(120_000).toISOString(),
+        },
+        usageLimit: null,
+      });
+    });
+
+    it("starts a new series for a version stop after a stop for an unreadable claim", async () => {
+      let clock = 0;
+      const { fake, runner } = setup({ queue: [], now: () => clock });
+      fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
+      await runner.claim();
+      expect(fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: expect.objectContaining({ since: new Date(0).toISOString(), retryAt: new Date(60_000).toISOString() }),
+        usageLimit: null,
+      });
+      clock = 60_000;
+      fake.health.mockResolvedValueOnce({ ok: true, contract: "other" });
+      await runner.claim();
+      expect(fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: { reason: CONTRACT_STOP, since: new Date(60_000).toISOString(), retryAt: new Date(120_000).toISOString() },
+        usageLimit: null,
+      });
+    });
+
+    it("a restarted runner has no stop, and compares again before its first claim", async () => {
+      const first = setup();
+      first.fake.health.mockResolvedValue({ ok: true, contract: "other" });
+      await first.runner.claim();
+      expect(first.fake.runs.claim).not.toHaveBeenCalled();
+
+      expect(first.fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: expect.objectContaining({ reason: CONTRACT_STOP }),
+        usageLimit: null,
+      });
+
+      // A new process: a new runner on the same api, which now has the contract of the runner. The api still
+      // has the stop of the first runner, and run1 is still in the queue.
+      const { fake } = first;
+      fake.health.mockClear().mockResolvedValue({ ok: true, contract: CONTRACT_VERSION });
+      fake.runner.report.mockClear();
+      const { runner } = setup({ queue: [], shared: first });
+      await runner.claim();
+      await runner.idle();
+      expect(fake.health).toHaveBeenCalledTimes(1);
+      expect(fake.runs.claim).toHaveBeenCalled();
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done" });
+      expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }]]);
+    });
   });
 
   it("serve claims runs until it stops", async () => {

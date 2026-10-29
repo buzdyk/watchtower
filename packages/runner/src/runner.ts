@@ -28,9 +28,11 @@ import {
   UnreadableRunError,
   type Wakeup,
 } from "@watchtower/contract";
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, failure, toReport } from "./checkout.ts";
 import { DEFAULT_CONFIG, type HandoffAfterDev, type MergeMain } from "./config.ts";
+import { contractReader } from "./contract-check.ts";
 import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import type { ChangeStream } from "./events.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
@@ -229,6 +231,11 @@ export const WAKE_TOPICS: ReadonlySet<string> = new Set(["runs", "wakeups"]);
 // The longest wait before a claim after a stop.
 const CLAIM_RETRY_MAX_MS = 60 * 60_000;
 
+// The reason of the claim stop when the contract of the runner is not the contract of the api. It has no
+// period at its end, as the other reasons: the log and the Dashboard add one.
+export const CONTRACT_STOP =
+  "The contract of this runner is not the contract of the api. Restart the runner: make runner, or the runner action of the Ops page";
+
 // The pause at a Claude usage limit when the SDK gives no reset time, or a reset time that is less than
 // USAGE_LIMIT_MIN_MS ahead.
 export const USAGE_LIMIT_DELAY_MS = 15 * 60_000;
@@ -377,9 +384,9 @@ export function createRunner({
   const readBefore = new Map<string, Run>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();
-  // Set when a claimed run has no readable ID: the runner cannot fail it, so it stops claiming. Else each claim
-  // sets one more run running for good. The cause can go away (a response cut off mid-body), so the runner
-  // claims again after a wait. delay: the wait of this stop. A readable run or no run clears it.
+  // Set when the runner stops claiming: a claimed run has no readable ID, the claim body cannot be read, or the
+  // api has another contract version. The runner claims again after a wait. delay: the wait of this stop. A
+  // readable run or no run clears it. The same version on GET /health also clears a version stop.
   let claimStop: { reason: string; since: number; retryAt: number; delay: number } | null = null;
   // The state of the claim that the API has, as JSON. Undefined before the first report that succeeded,
   // so that the first claim of a new runner clears a stop of the last one.
@@ -603,6 +610,16 @@ export function createRunner({
     const diskFull = await diskHeld();
     if (paused || diskFull) return;
     if (claimStop && now() < claimStop.retryAt) return;
+    const contract = await apiContract();
+    if (contract !== null && contract !== CONTRACT_VERSION) {
+      await stopClaim(CONTRACT_STOP);
+      return;
+    }
+    if (claimStop?.reason === CONTRACT_STOP && contract === CONTRACT_VERSION) {
+      log("claim: the contract of the api is the contract of this runner. The runner claims runs again.");
+      claimStop = null;
+      await reportClaim();
+    }
     while (working.size < maxRuns) {
       let r: Run | null;
       try {
@@ -696,9 +713,18 @@ export function createRunner({
     await failUnfailed();
   }
 
-  // The claim gave no run that the runner can fail by its ID. The runner stops claiming, and backs off
-  // with each stop in a row.
+  // The contract version of the api, before each claim. Null: the claim goes on, and a version stop stays until
+  // the claim clears it.
+  const apiContract = contractReader(
+    client,
+    log,
+    (err) => `claim: the runner cannot read the contract version of the api, so it claims without the check: ${err}`,
+  );
+
+  // The runner stops claiming, and backs off with each stop in a row. A version stop and a stop for an
+  // unreadable claim each have their own series.
   async function stopClaim(reason: string): Promise<void> {
+    if (claimStop && (claimStop.reason === CONTRACT_STOP) !== (reason === CONTRACT_STOP)) claimStop = null;
     const delay = claimStop ? Math.min(claimStop.delay * 2, CLAIM_RETRY_MAX_MS) : claimRetryMs;
     const at = now();
     claimStop = { reason: brief(reason), since: claimStop?.since ?? at, retryAt: at + delay, delay };
