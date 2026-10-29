@@ -474,12 +474,20 @@ describe("the supervisor", () => {
       const raw = newer("interrupted");
       const parseError = new z.ZodError([{ code: "custom", path: ["id"], message: "Invalid input", input: null }]);
       s.fake.runs.get.mockRejectedValue(new UnreadableRunError(null, raw, parseError));
-      s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk9", runId: "ops9", reason: "runner-restarted" })]);
+      s.fake.wakeups.pending.mockResolvedValue([
+        wakeup({ id: "wk9", runId: "ops9", reason: "runner-restarted" }),
+        wakeup({ id: "wk8", runId: "other", reason: "runner-restarted" }),
+      ]);
+      await tickAndWait(s.supervisor);
       await tickAndWait(s.supervisor);
       await tickAndWait(s.supervisor);
       await tickAndWait(s.supervisor);
       expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
-      expect(s.log.mock.calls.filter(([l]) => String(l).includes("does not parse"))).toHaveLength(1);
+      expect(s.fake.wakeups.ack).not.toHaveBeenCalled();
+      expect(s.log.mock.calls.map(([l]) => String(l)).filter((l) => l.startsWith("resume:"))).toEqual([
+        expect.stringMatching(/^resume: The run ops9 does not parse: /),
+        expect.stringMatching(/^resume: The run other does not parse: /),
+      ]);
     });
   });
 
