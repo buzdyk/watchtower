@@ -36,6 +36,9 @@ describe("runs", () => {
     });
     expect(body.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(body.updatedAt).toBe(body.createdAt);
+    // Run does not show the wakeup and the runner of the turn.
+    expect(body).not.toHaveProperty("turnWakeupId");
+    expect(body).not.toHaveProperty("turnRunner");
   });
 
   it("returns 400 for an implementation run in a watch without an issue", async () => {
@@ -567,10 +570,10 @@ describe("runs", () => {
         // Running for another wakeup: the first wakeup stays pending, a second interrupt adds a second one, and
         // the run runs for the second.
         const { run, wakeupId: firstId } = await interruptedRun(client, "WT-1");
-        await client.runs.update(run.id, { status: "running", error: null, wakeupId: firstId });
+        await client.runs.update(run.id, { status: "running", error: null, wakeupId: firstId, runner: RUNNER });
         await client.runs.interrupt(run.id, "The runner stopped.");
         const secondId = (await client.wakeups.pending()).find((w) => w.runId === run.id && w.id !== firstId)!.id;
-        await client.runs.update(run.id, { status: "running", error: null, wakeupId: secondId });
+        await client.runs.update(run.id, { status: "running", error: null, wakeupId: secondId, runner: RUNNER });
         // Running for no wakeup.
         const bare = await interruptedRun(client, "WT-2");
         await client.runs.update(bare.run.id, { status: "running", error: null });
@@ -579,10 +582,21 @@ describe("runs", () => {
           [run.id, firstId],
           [bare.run.id, bare.wakeupId],
         ]) {
-          const { status, body } = await call("PATCH", `/runs/${runId}`, { status: "running", error: null, wakeupId });
+          const { status, body } = await call("PATCH", `/runs/${runId}`, { status: "running", error: null, wakeupId, runner: RUNNER });
           expect(status).toBe(409);
           expect(body).toEqual({ error: RUN_IS_RUNNING });
         }
+      });
+
+      // A change with no runner is not a retry: no runner id ties it to the turn.
+      it("gives 409 RUN_IS_RUNNING for the wakeup of a turn with no runner, from no runner", async () => {
+        const { call, client } = await setup();
+        const { run, wakeupId } = await interruptedRun(client);
+        await client.runs.update(run.id, { status: "running", error: null, wakeupId });
+
+        const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "running", error: null, wakeupId });
+        expect(status).toBe(409);
+        expect(body).toEqual({ error: RUN_IS_RUNNING });
       });
 
       it("keeps the checks of a run that is not running, and stores the wakeup on success", async () => {
