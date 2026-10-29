@@ -52,7 +52,9 @@ When `/var/lib/docker` is low, the runner runs `make prune` (see `docs/stack.md`
 
 After the prune, `.data/runner.log` has its exit code and the end of its output. Then the runner checks the disks again, and the hold ends when the disk has space. While a prune runs, and for 1 hour after it ends, the runner starts no other prune. A low `/` starts no prune, because the prune frees only the docker disk. A person can still run `make prune`.
 
-When the prune does not end in 30 minutes, the runner kills it. A full docker disk can make dockerd hang. The log then has exit code 124, and the runner checks the disks again. When the runner stops, it kills the prune and the docker command that the prune runs. A SIGKILL of the runner does not kill the prune at once. The prune stops at its next line of output, because no process reads its output.
+When the prune does not end in 30 minutes, the runner kills it. A full docker disk can make dockerd hang. The log then has exit code 124, and the runner checks the disks again.
+
+When the runner stops, it kills the prune and the docker command that the prune runs. A SIGKILL of the runner does not kill the prune at once. The prune stops at its next line of output, because no process reads its output. A prune that hangs on dockerd writes no line, so it runs on with no time limit. The next runner can then start a second prune beside it.
 
 ## The claim backoff
 
