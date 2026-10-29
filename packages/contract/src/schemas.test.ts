@@ -26,6 +26,7 @@ import {
   RecordDecision,
   SaveDraftDoc,
   SuggestIssues,
+  Timestamp,
   UpdateQuestion,
   isUnfiledBlock,
   unfiledBlock,
@@ -40,6 +41,18 @@ const question = {
   ],
   recommendation: "sqlite",
 };
+
+describe("Timestamp", () => {
+  it("refuses the year 0000, which Postgres does not store, and takes the years 0001 to 9999", () => {
+    const zero = Timestamp.safeParse("0000-01-01T00:00:00Z");
+    expect(zero.success).toBe(false);
+    expect(zero.error?.issues[0]?.message).toBe("a year from 0001 to 9999");
+    expect(Timestamp.nullable().safeParse("0000-12-31T23:59:59.999Z").success).toBe(false);
+    for (const at of ["0001-01-01T00:00:00Z", "2026-10-29T06:00:00.000Z", "9999-12-31T23:59:59.999Z"]) {
+      expect(Timestamp.safeParse(at).success).toBe(true);
+    }
+  });
+});
 
 describe("CreateQuestion", () => {
   it("accepts a question and fills the defaults", () => {
