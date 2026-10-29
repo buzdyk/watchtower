@@ -65,17 +65,31 @@ describe("cli run", () => {
   }, 20_000);
 });
 
+// Runs cli serve with the env and returns the error of the exit. A closed port and a timeout: without
+// the guard, no runner reaches an api or stays up.
+function serve(env: Record<string, string>): Promise<unknown> {
+  return exec("node_modules/.bin/tsx", ["src/cli.ts", "serve"], {
+    cwd: dir,
+    timeout: 15_000,
+    env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", ...env },
+  }).catch((e: { code?: number; stderr?: string }) => e);
+}
+
+const guard = "serve: WATCHTOWER_RUN is set: a run of the runner never starts a runner.\n";
+
 describe("cli serve", () => {
   it("fails in a run of the runner, before the token check", async () => {
-    // A closed port and a timeout: without the guard, no runner reaches an api or stays up.
-    const error = await exec("node_modules/.bin/tsx", ["src/cli.ts", "serve"], {
-      cwd: dir,
-      timeout: 15_000,
-      env: { ...process.env, WATCHTOWER_RUN: "1", LINEAR_TOKEN: "x", WATCHTOWER_API_URL: "http://127.0.0.1:1" },
-    }).catch((e: { code?: number; stderr?: string }) => e);
-    expect(error).toMatchObject({
+    expect(await serve({ WATCHTOWER_RUN: "1", LINEAR_TOKEN: "x" })).toMatchObject({ code: 1, stderr: guard });
+  }, 20_000);
+
+  it("fails in a run of the runner also without a token", async () => {
+    expect(await serve({ WATCHTOWER_RUN: "1", LINEAR_TOKEN: "" })).toMatchObject({ code: 1, stderr: guard });
+  }, 20_000);
+
+  it("reads an empty WATCHTOWER_RUN as unset", async () => {
+    expect(await serve({ WATCHTOWER_RUN: "", LINEAR_TOKEN: "" })).toMatchObject({
       code: 1,
-      stderr: "serve: WATCHTOWER_RUN is set: a run of the runner never starts a runner.\n",
+      stderr: "serve needs LINEAR_TOKEN. Set it to a Linear API key.\n",
     });
   }, 20_000);
 });
