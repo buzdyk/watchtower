@@ -38,13 +38,14 @@ export function OpsPage() {
   // The timers of the clock can stop (a hidden tab, a sleep), so the time uses the later of the clock and the time now.
   const clock = useNow(CLOCK_MS);
   const [sending, setSending] = useState(false);
-  // The error of the last start that failed, with its action and the time of the press.
-  const [failure, setFailure] = useState<{ action: OpsAction; at: number; message: string } | null>(null);
+  // The error of the last start that failed, with its action and the createdAt of the op that the card of the action
+  // showed at the press (server time), or null when the card showed no op.
+  const [failure, setFailure] = useState<{ action: OpsAction; base: string | null; message: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const { data } = state;
 
   const start = async (action: OpsAction) => {
-    const at = Date.now();
+    const base = data?.last[action]?.createdAt ?? null;
     setSending(true);
     setFailure(null);
     // A screen reader reads the status only when its text changes. The same text again must first go away.
@@ -56,7 +57,7 @@ export function OpsPage() {
       const label = result.run.opsAction ? OPS_ACTIONS[result.run.opsAction] : "An op";
       setAnnouncement(result.started ? `${label} started.` : `${label} is active. Wait until it ends.`);
     } catch (err) {
-      setFailure({ action, at, message: err instanceof Error ? err.message : String(err) });
+      setFailure({ action, base, message: err instanceof Error ? err.message : String(err) });
     } finally {
       setSending(false);
     }
@@ -68,9 +69,11 @@ export function OpsPage() {
   const active = data ? Object.values(data.last).some((run) => run !== null && ACTIVE.includes(run.status)) : false;
   const disabled = !supervisorUp || active || sending;
   // A start can fail after the api made the op, for example when the response does not arrive. The error goes when a
-  // load shows an op of that action that the api made after the press.
+  // load shows an op of that action that the api made after the op that the card showed at the press. The check
+  // compares two server times: the browser clock can run behind or ahead of the server clock.
   const later = failure && data?.last[failure.action];
-  const error = failure && !(later && Date.parse(later.createdAt) > failure.at) ? failure.message : null;
+  const newer = later && (failure.base === null || Date.parse(later.createdAt) > Date.parse(failure.base));
+  const error = failure && !newer ? failure.message : null;
 
   return (
     <section className="page" aria-labelledby="page-title">
