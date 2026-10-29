@@ -5,6 +5,7 @@ import {
   type IssueBlocking,
   IssueCursor,
   IssueKey,
+  IssueListQuery,
   IssueSyncStatus,
   type IssueTitle,
   RemoveIssues,
@@ -17,8 +18,6 @@ import { notFound, now, readBody, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
 import { active } from "./runs.ts";
 import { sight } from "./sightings.ts";
-
-const ListQuery = Issue.pick({ status: true }).partial();
 
 // The millisecond precision of toISOString(), so a time that a route reads back is equal to the stored time.
 const iso = (at: string) => new Date(at).toISOString();
@@ -262,11 +261,11 @@ export function issueRoutes(db: Api) {
       return c.json(row satisfies Issue);
     })
     .get("/", async (c) => {
-      const { status } = validate(ListQuery, c.req.query());
+      const { status, keys } = validate(IssueListQuery, c.req.query());
       const rows = await db
         .select(issueColumns)
         .from(issues)
-        .where(status ? eq(issues.status, status) : undefined)
+        .where(and(status ? eq(issues.status, status) : undefined, keys ? inArray(issues.key, keys) : undefined))
         .orderBy(...listOrder);
       return c.json(rows satisfies Issue[]);
     });

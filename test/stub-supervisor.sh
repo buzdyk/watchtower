@@ -7,6 +7,6 @@ export STUB_DIR="$1"
 (cd "${STUB_CWD:-.}" && exec sh -c 'trap "echo \$\$ >> \"\$STUB_DIR/supervisor-stop\"; exit 0" TERM; while :; do sleep 0.1; done' cli.ts supervise) &
 child=$!
 trap 'kill -TERM "$child" 2>/dev/null' TERM
-env | grep -E '^(WORKTREE|WORKTREE_RUNNER|MAKEFLAGS|MFLAGS|MAKELEVEL|DATA|ENV_FILE|PRIMARY_ENV_FILE|WATCHTOWER_RUN)=' | sed 's/^/stub env /'
+env | grep -E '^(WORKTREE|WORKTREE_RUNNER|MAKE[A-Z_]*|MFLAGS|DATA|ENV_FILE|PRIMARY_ENV_FILE|WATCHTOWER_RUN|RUNNER|SUPERVISOR|RUNNER_CWD|DOCKER|COMPOSE|STOP_TIMEOUT|FOO)=' | sed 's/^/stub env /'
 echo "stub supervisor $$ api $WATCHTOWER_API_URL"
 while kill -0 "$child" 2>/dev/null; do wait "$child"; done

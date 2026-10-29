@@ -43,6 +43,26 @@ describe("sessionEnv", () => {
     expect(sessionEnv({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: value }, "implementation").CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe("1");
   });
 
+  // The names of the state of make, written out: the cases do not come from the list under test.
+  const makeState = [
+    "MAKEFLAGS",
+    "MFLAGS",
+    "MAKELEVEL",
+    "MAKEOVERRIDES",
+    "MAKE_TERMOUT",
+    "MAKE_TERMERR",
+    "WORKTREE",
+    "WORKTREE_RUNNER",
+    "DATA",
+    "ENV_FILE",
+    "PRIMARY_ENV_FILE",
+  ];
+  it.each(makeState)("gives the agent no %s of the make command that started the runner", (key) => {
+    const out = sessionEnv({ PATH: "/bin", [key]: "1" }, "implementation");
+    expect(out).not.toHaveProperty(key);
+    expect(out.PATH).toBe("/bin");
+  });
+
   it("keeps a runner env var that has the name of an Object method", () => {
     expect(sessionEnv({ constructor: "x", toString: "y" }, "implementation")).toMatchObject({ constructor: "x", toString: "y" });
   });

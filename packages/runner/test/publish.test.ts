@@ -191,8 +191,11 @@ describe("publish of a draft", () => {
       status: "Backlog",
       parent: "WT-12",
     });
-    // The create wrote the spec of new-a, and a cancel has no spec.
-    expect(linear.setDescription.mock.calls).toEqual([["WT-12", spec, undefined]]);
+    // Step 2 writes the spec of new-a also after the create, and a cancel has no spec.
+    expect(linear.setDescription.mock.calls).toEqual([
+      ["WT-12", spec, undefined],
+      ["WT-200", spec, "Retry"],
+    ]);
     expect(linear.setBlockedBy.mock.calls).toEqual([["WT-200", ["WT-14"]]]);
     expect(linear.setStatus.mock.calls).toEqual([
       ["WT-12", "Todo"],
@@ -292,7 +295,7 @@ describe("publish of a draft", () => {
     // The publish wrote WT-12 and new-a, so their new updatedAt is not a change of someone else.
     expect(state.draft.publishFailure).toBeNull();
     expect(linear.createIssue).toHaveBeenCalledTimes(1);
-    expect(linear.setDescription).toHaveBeenCalledTimes(1);
+    expect(linear.setDescription.mock.calls.map(([key]) => key)).toEqual(["WT-12", "WT-200"]);
     expect(linear.setBlockedBy).toHaveBeenCalledTimes(2);
     expect(state.draft.completedAt).not.toBeNull();
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", error: null });
@@ -312,6 +315,31 @@ describe("publish of a draft", () => {
     expect(state.draft.completedAt).not.toBeNull();
     expect(linear.created.size).toBe(1);
     expect(state.draft.docs.find((d) => d.ref === "new-a")?.linearKey).toBe("WT-200");
+  });
+
+  it("writes the doc saved again to the issue of an earlier click when the find misses it and the create returns it", async () => {
+    const { fake, linear, state, issues, click, publish } = setup();
+    // The first click makes WT-200 with the old spec, and the API does not store its key.
+    fake.drafts.markDoc.mockRejectedValueOnce(new Error("HTTP 503"));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "create", ref: "new-a" });
+    expect(issues.get("WT-200")!.description).toBe(spec);
+
+    // A new scoping run reads WT-200 as a member, and saves new-a again with a new spec.
+    state.draft.runId = "run2";
+    state.draft.members = [...issues.values()].map(epicMember);
+    const markdown = `${spec}\nAnd the logs.`;
+    await fake.drafts.save("WT-12", { runId: "run2", turn: "t2", ref: "new-a", action: "create", title: "Retry", markdown, blockedBy: [] });
+    // The find misses the issue of the first click, and the create returns it with its old text.
+    linear.findIssue.mockResolvedValueOnce(null);
+    click("w2");
+    await publish();
+    expect(state.draft.publishFailure).toBeNull();
+    expect(state.draft.completedAt).not.toBeNull();
+    expect(linear.created.size).toBe(1);
+    expect(issues.get("WT-200")!.description).toBe(markdown);
+    expect(linear.setDescription.mock.calls.filter(([key]) => key === "WT-200")).toEqual([["WT-200", markdown, "Retry"]]);
+    expect(state.draft.docs.find((d) => d.ref === "new-a")).toMatchObject({ linearKey: "WT-200", writtenAt: later });
   });
 
   it("tells to save the doc under a new ref on each click when the issue with its id is deleted", async () => {

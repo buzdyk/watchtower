@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import type { DiskSpace } from "@watchtower/contract";
+import { commandEnv, type Exec, type ExecResult, spawnExec } from "./ops.ts";
 
 export type Statfs = { bsize: number; blocks: number; bavail: number };
 
@@ -19,18 +20,27 @@ export type DiskPort = {
   // Reads the free space of each disk. A disk that the runner cannot read gives its error, not a throw.
   // The calls are serial: a check that starts while an earlier one runs gets "still hangs" for each path.
   check: () => Promise<DiskSpace[]>;
-  // Kills the live children of the checks. A check that runs settles at once with an error.
+  // Kills the live children of the checks, and the prune that runs. A check that runs settles at once with an error.
   stop?: () => void;
+  // Runs make prune in the checkout of the runner cli, with commandEnv (no WATCHTOWER_RUN) and the default PRUNE_AGE.
+  // Settles by the time limit: a prune that does not end in time is killed and exits 124.
+  prune?: () => Promise<ExecResult>;
 };
 
 // Docker keeps its images, containers and volumes in /var/lib/docker. The repo, the worktrees and the
 // Agent SDK sessions are on the disk of /. The two can be different disks.
-export const DISK_PATHS = ["/var/lib/docker", "/"];
+export const DOCKER_DISK = "/var/lib/docker";
+export const DISK_PATHS = [DOCKER_DISK, "/"];
 export const GIB = 1024 ** 3;
 export const MIN_FREE_ENV = "WATCHTOWER_DISK_MIN_FREE_GIB";
 const DEFAULT_MIN_FREE_GIB = 5;
 // The most time that the statfs of one path gets. A failing disk or a stuck mount can hang statfs.
 export const DISK_TIMEOUT_MS = 10_000;
+// After a prune, the runner starts no new prune for this time, also when the docker disk is still low.
+export const PRUNE_COOLDOWN_MS = 60 * 60_000;
+// The most time that a prune gets. On a full docker disk, dockerd can hang, and a docker command of the prune
+// does not return.
+export const PRUNE_TIMEOUT_MS = 30 * 60_000;
 // The report carries the limit in bytes as a safe integer, so the limit cannot be more than this.
 const MAX_MIN_FREE_GIB = Math.floor(Number.MAX_SAFE_INTEGER / GIB);
 
@@ -42,16 +52,28 @@ export function createDisk({
   paths = DISK_PATHS,
   timeoutMs = DISK_TIMEOUT_MS,
   readInChild = statfsInChild,
+  pruneCwd,
+  pruneTimeoutMs = PRUNE_TIMEOUT_MS,
+  exec = spawnExec,
+  env = process.env,
 }: {
   minFree: number;
   paths?: string[];
   timeoutMs?: number;
   readInChild?: ReadInChild;
+  // The checkout of the runner cli, where make prune runs. WATCHTOWER_REPO can be a product repo with no
+  // make prune. Without it, the port has no prune.
+  pruneCwd?: string;
+  pruneTimeoutMs?: number;
+  exec?: Exec;
+  env?: NodeJS.ProcessEnv;
 }): DiskPort {
   // The child of each path that has not exited. While it is alive, the path gets no new child.
   const live = new Map<string, DiskChild>();
   // The reads that run. stop() settles them.
   const pending = new Set<(error: string) => void>();
+  // stop() aborts it, and so kills the prune that runs.
+  const pruneStop = new AbortController();
   let stopped = false;
 
   async function read(path: string): Promise<DiskSpace> {
@@ -101,6 +123,10 @@ export function createDisk({
     });
   }
 
+  // The env of the prune has no PRUNE_AGE, so the prune uses the default of the Makefile.
+  const pruneEnv = commandEnv(env);
+  delete pruneEnv.PRUNE_AGE;
+
   return {
     minFree,
     check: () => Promise.all(paths.map(read)),
@@ -108,7 +134,20 @@ export function createDisk({
       stopped = true;
       for (const settle of [...pending]) settle("the runner stops");
       for (const child of live.values()) child.kill();
+      pruneStop.abort();
     },
+    ...(pruneCwd !== undefined && {
+      prune: async () => {
+        if (stopped) return { exitCode: 127, output: "the runner stops\n" };
+        // The time limit aborts the prune as stop() does, and the result says that the prune did not end.
+        const timeout = AbortSignal.timeout(pruneTimeoutMs);
+        const signal = AbortSignal.any([pruneStop.signal, timeout]);
+        const result = await exec("make", ["prune"], { cwd: pruneCwd, env: pruneEnv, signal });
+        if (!timeout.aborted || pruneStop.signal.aborted) return result;
+        const output = result.output.replace(/The operation was aborted\n$/, "");
+        return { exitCode: 124, output: `${output}make prune did not end in ${pruneTimeoutMs / 60_000} min\n` };
+      },
+    }),
   };
 }
 
