@@ -5,7 +5,8 @@ import type { OpsAction, RunStackService } from "@watchtower/contract";
 
 // The result of a command: its exit code, and its stdout and stderr in the order that they came.
 export type ExecResult = { exitCode: number; output: string };
-export type Exec = (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<ExecResult>;
+// timeout: the most milliseconds that the command runs. After it, the command is killed and the result is not 0.
+export type Exec = (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeout?: number }) => Promise<ExecResult>;
 
 // The fixed command of each ops action (ADR 0017), as steps. A step runs only when the step before it exits 0, as
 // with && in a shell. No input of the agent or of a route goes into a step.
@@ -31,6 +32,8 @@ export const SERVICES = ["watchtower-db", "watchtower-api", "watchtower-web", "w
 export const OUTPUT_TAIL = 4000;
 // The most lines of .data/runner.log that a result keeps.
 const LOG_LINES = 40;
+// The most time that git fetch origin main of op_check and op_execute runs, as the fetches of checkout.ts and github.ts.
+export const FETCH_TIMEOUT_MS = 60_000;
 
 export type CheckoutFacts = { branch: string; changedFiles: string[]; ahead: number; behind: number };
 
@@ -79,7 +82,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
   // Fetches origin main, so that the counts of checkout() are against the origin/main of now. Throws with the
   // tail of the git output when git fails.
   async function fetch(): Promise<void> {
-    const { exitCode, output } = await run("git", "fetch", "origin", "main");
+    const { exitCode, output } = await exec("git", ["fetch", "origin", "main"], { ...options, timeout: FETCH_TIMEOUT_MS });
     if (exitCode !== 0) throw new Error(tail(output.trim(), 500) || `git exited with ${exitCode}`);
   }
 
@@ -207,16 +210,30 @@ function lines(text: string): string[] {
   return text.split("\n").map((l) => l.trimEnd()).filter((l) => l !== "");
 }
 
-// Runs a command with no shell, and keeps the end of its output. A command that does not start exits 127.
-export const spawnExec: Exec = (file, args, { cwd, env }) =>
+// Runs a command with no shell, and keeps the end of its output. A command that does not start exits 127. A
+// command that runs longer than its timeout gets SIGKILL, and the result is exit 124 with a "timed out" line at the
+// end. The result does not wait for close: a child process of the command can keep the pipes open.
+export const spawnExec: Exec = (file, args, { cwd, env, timeout }) =>
   new Promise((resolve) => {
     let output = "";
     const keep = (chunk: Buffer) => {
       output = (output + chunk.toString("utf8")).slice(-4 * OUTPUT_TAIL);
     };
     const child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const done = (result: ExecResult) => {
+      if (timer) clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = timeout
+      ? setTimeout(() => {
+          child.kill("SIGKILL");
+          child.stdout.destroy();
+          child.stderr.destroy();
+          done({ exitCode: 124, output: `${output}${[file, ...args].join(" ")} timed out after ${timeout / 1000} s\n` });
+        }, timeout)
+      : null;
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
-    child.on("error", (err) => resolve({ exitCode: 127, output: `${output}${err.message}\n` }));
-    child.on("close", (code, signal) => resolve({ exitCode: code ?? (signal ? 128 : 1), output }));
+    child.on("error", (err) => done({ exitCode: 127, output: `${output}${err.message}\n` }));
+    child.on("close", (code, signal) => done({ exitCode: code ?? (signal ? 128 : 1), output }));
   });
