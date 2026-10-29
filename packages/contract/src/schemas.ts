@@ -462,8 +462,8 @@ export const PutRunStack = RunStack.omit({ reportedAt: true })
     path: ["error"],
   });
 
-// The error of a failed run before a chat turn on it.
-export const FailedBefore = z.object({ error: z.string().nullable() });
+// The status and the error of a done, failed or waiting run before a chat turn on it.
+export const ChatBefore = z.object({ status: z.enum(["done", "failed", "waiting"]), error: z.string().nullable() });
 
 export const Run = z.object({
   id: Id,
@@ -487,10 +487,10 @@ export const Run = z.object({
   // its blocker for a stacked run. Null: the base of the runner (main).
   base: z.string().nullable(),
   error: z.string().nullable(),
-  // The error of a failed run before a chat turn on it. A stop, a crash or a usage limit in that turn keeps
-  // it. The turn that completes the chat turn leaves the run failed with it when the turn does not fix the
-  // run. Null for the other turns.
-  failedBefore: FailedBefore.nullable(),
+  // The status and the error of the run before a chat turn on it. The change to running of the chat turn sets
+  // it, so a stop, a crash or a usage limit in that turn keeps it. A restart or usage-limit turn sends it again
+  // and ends as the chat turn would have ended. Null for the other turns.
+  chatBefore: ChatBefore.nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
   sdkSessionId: z.string().nullable(),
   // Null until the runner starts the agent.
@@ -622,15 +622,29 @@ export const UpdateRun = z
     error: z.string().nullable(),
     sdkSessionId: z.string().nullable(),
     // Only with the change to running. A change to running without it sets it null.
-    failedBefore: FailedBefore.nullable(),
+    chatBefore: ChatBefore.nullable(),
     // The runner sets it on a held run and clears it when the run is not held. A change to a status other
     // than queued clears it.
     heldBy: z.array(IssueKey),
     // Only on an ops run. The API drops them on the other kinds.
     summary: z.string().min(1).nullable(),
     opsFollowUp: OpsAction.nullable(),
+    // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
+    // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
+    wakeupId: Id,
+    // The runner process that sends the change: the runner of its lease. Only with wakeupId. A second runner
+    // that read the same wakeup is not a retry: it gets 409 RUN_IS_RUNNING.
+    runner: z.uuid(),
   })
-  .partial();
+  .partial()
+  .refine((input) => input.wakeupId === undefined || input.status === "running", {
+    message: "wakeupId needs status running",
+    path: ["wakeupId"],
+  })
+  .refine((input) => input.runner === undefined || input.wakeupId !== undefined, {
+    message: "runner needs wakeupId",
+    path: ["runner"],
+  });
 
 // The runner stopped before the turn of a running run ended. reason: why, for the error of the run.
 // resumeAt: the turn ended at a Claude usage limit. The wakeup is usage-limit, due at resumeAt. It is not
@@ -647,6 +661,8 @@ export const RUN_IS_RUNNING = "the run is running";
 // The error of the 409 of a change to waiting on a run that is not running. An ended or interrupted run does
 // not become waiting. A waiting run stays waiting, with no 409.
 export const RUN_IS_NOT_RUNNING = "the run is not running";
+// The error of the 409 of a change to running whose wakeupId is not a pending wakeup of the run.
+export const WAKEUP_NOT_PENDING = "the wakeup is not pending";
 
 // --- Issues ----------------------------------------------------------------
 
@@ -1387,6 +1403,7 @@ export type DoneWatch = z.infer<typeof DoneWatch>;
 export type StartedWatch = z.infer<typeof StartedWatch>;
 export type MergedWatch = z.input<typeof MergedWatch>;
 export type MergedWatchResult = z.infer<typeof MergedWatchResult>;
+export type ChatBefore = z.infer<typeof ChatBefore>;
 export type Run = z.infer<typeof Run>;
 export type RunStackService = z.infer<typeof RunStackService>;
 export type RunStack = z.infer<typeof RunStack>;

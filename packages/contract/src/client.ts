@@ -37,17 +37,32 @@ export class UnreadableBodyError extends Error {
   }
 }
 
-// The claim set a run running, and the contract of the caller cannot read it: for example a run kind that
-// is newer than the caller. runId is the ID from the raw response, or null when it has no readable ID.
+// The API gave a run that the contract of the caller cannot read: for example a run kind that is newer than
+// the caller. runId is the ID from the raw run, or null when it has no readable ID.
 export class UnreadableRunError extends Error {
   constructor(
     readonly runId: string | null,
     readonly raw: unknown,
     readonly parseError: z.ZodError,
   ) {
-    super(`The claimed run ${runId ?? "without an ID"} does not parse: ${parseError.message}`);
+    super(`The run ${runId ?? "without an ID"} does not parse: ${parseError.message}`);
     this.name = "UnreadableRunError";
   }
+}
+
+// The run of the raw JSON, or UnreadableRunError when it does not parse.
+function readRun(json: unknown): s.Run | UnreadableRunError {
+  const parsed = s.Run.safeParse(json);
+  if (parsed.success) return parsed.data;
+  const rawId = json !== null && typeof json === "object" ? (json as { id?: unknown }).id : undefined;
+  const runId = s.Id.safeParse(rawId);
+  return new UnreadableRunError(runId.success ? runId.data : null, json, parsed.error);
+}
+
+function readRunOrThrow(json: unknown): s.Run {
+  const r = readRun(json);
+  if (r instanceof UnreadableRunError) throw r;
+  return r;
 }
 
 export type ClientOptions = {
@@ -252,18 +267,31 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),
       // Newest first.
       list: (params: { issue?: string; status?: s.RunStatus } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
-      get: (runId: string) => call("GET", `/runs/${id(runId)}`, s.Run),
+      // The same list, read one run at a time: a run that does not parse goes into unreadable, and the other
+      // runs stay in runs, in the order of the API. For a caller that must go on past a run that a newer
+      // contract wrote.
+      listReadable: async (
+        params: { issue?: string; status?: s.RunStatus } = {},
+      ): Promise<{ runs: s.Run[]; unreadable: UnreadableRunError[] }> => {
+        const rows = z.array(z.unknown()).parse(await request("GET", `/runs${query(params)}`));
+        const runs: s.Run[] = [];
+        const unreadable: UnreadableRunError[] = [];
+        for (const row of rows) {
+          const r = readRun(row);
+          if (r instanceof UnreadableRunError) unreadable.push(r);
+          else runs.push(r);
+        }
+        return { runs, unreadable };
+      },
+      // UnreadableRunError when the run does not parse.
+      get: async (runId: string): Promise<s.Run> => readRunOrThrow(await request("GET", `/runs/${id(runId)}`)),
       // The oldest queued run, now running. Null on a 204: no run is queued. UnreadableRunError when the run does
       // not parse. UnreadableBodyError when the body is not JSON. Without kind: never an ops run (the runner).
       // kind ops: only an ops run (the supervisor).
       claim: async (params: s.ClaimQuery = {}): Promise<s.Run | null> => {
         const json = await request("POST", `/runs/claim${query(params)}`);
         if (json === undefined) return null;
-        const parsed = s.Run.safeParse(json);
-        if (parsed.success) return parsed.data;
-        const rawId = json !== null && typeof json === "object" ? (json as { id?: unknown }).id : undefined;
-        const runId = s.Id.safeParse(rawId);
-        throw new UnreadableRunError(runId.success ? runId.data : null, json, parsed.error);
+        return readRunOrThrow(json);
       },
       // Fails a run that the caller cannot read, for example after an UnreadableRunError. The response
       // holds the same run, so the client does not read it.

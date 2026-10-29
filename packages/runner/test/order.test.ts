@@ -14,6 +14,7 @@ import {
   issue,
   result,
   run,
+  serveRuns,
   wakeup,
   type Script,
 } from "./fakes.ts";
@@ -606,5 +607,50 @@ describe("the order of a dev run", () => {
     remote.state.earlier = [stackedRun({ status: "done" })];
     remote.github.remoteBranches.mockRejectedValue(new Error("git ls-remote: timeout"));
     await hinted(remote);
+  });
+});
+
+// A run that the contract cannot read (WT-240): a newer runner made it, with a kind or a status that this
+// contract does not know. The order and the check of the queue read the other runs and go on.
+describe("a run that the contract cannot read", () => {
+  const unknownKind = (issue: string, over: Record<string, unknown> = {}) => ({
+    ...run({ id: `deploy-${issue}`, issue, status: "done" }),
+    kind: "deploy",
+    ...over,
+  });
+  // A dev run of the issue with a branch and a status that this contract does not know.
+  const newerDev = (issue: string) => ({
+    ...run({ id: `newer-${issue}`, issue, kind: "implementation", branch: branchOf(issue), base: "greg/wt-3-work" }),
+    status: "paused",
+  });
+  const devRun = (issue: string, over: Partial<Run> = {}) =>
+    run({ id: `dev-${issue}`, issue, kind: "implementation", status: "done", branch: branchOf(issue), ...over });
+
+  it("the base of the issue skips a run of an unknown kind and takes the base of the dev run", async () => {
+    const { fake, order } = setup({ remote: ["main", "greg/wt-7-work"] });
+    serveRuns(fake, [unknownKind("WT-12"), devRun("WT-12", { base: "greg/wt-7-work" })]);
+    expect(await order.issueBase("WT-12")).toBe("greg/wt-7-work");
+  });
+
+  it("an unreadable dev run with a branch counts with its raw branch and base", async () => {
+    const { fake, order } = setup({ remote: ["main", "greg/wt-3-work"] });
+    serveRuns(fake, [unknownKind("WT-12"), newerDev("WT-12")]);
+    expect(await order.issueBase("WT-12")).toBe("greg/wt-3-work");
+  });
+
+  it("the check of the queue holds a run on a blocker whose dev run it cannot read, next to a run of an unknown kind", async () => {
+    const queued = run({ kind: "implementation", status: "queued", claimedAt: null });
+    const { fake, runner } = setup({ queue: [], blockers: [blocker("WT-7"), blocker("WT-8")], branches: ["WT-7", "WT-8"] });
+    serveRuns(fake, [queued, unknownKind("WT-7"), devRun("WT-7"), newerDev("WT-8")]);
+    await claimOnce(runner);
+    expect(fake.runs.update.mock.calls).toEqual([["run1", { heldBy: ["WT-7", "WT-8"] }]]);
+  });
+
+  it("the check of the queue skips a queued run that it cannot read and holds the others", async () => {
+    const queued = run({ kind: "implementation", status: "queued", claimedAt: null });
+    const { fake, runner } = setup({ queue: [], blockers: [blocker("WT-7"), blocker("WT-8")], branches: ["WT-7", "WT-8"] });
+    serveRuns(fake, [unknownKind("WT-30", { status: "queued" }), queued, devRun("WT-7"), devRun("WT-8")]);
+    await claimOnce(runner);
+    expect(fake.runs.update.mock.calls).toEqual([["run1", { heldBy: ["WT-7", "WT-8"] }]]);
   });
 });

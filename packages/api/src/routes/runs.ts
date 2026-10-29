@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, isNotNull, ne, notExists, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import {
@@ -15,6 +15,7 @@ import {
   RUN_IS_NOT_RUNNING,
   RUN_IS_RUNNING,
   UpdateRun,
+  WAKEUP_NOT_PENDING,
   type Activity,
   type Message,
   type RunStack,
@@ -80,7 +81,8 @@ export async function endOpsWatchAfterAck(tx: Store, wakeup: { runId: string; cr
 
 // The run with its last stack report, or with null when the run has no report.
 // Only an ops run has a summary and a follow-up. An old row of another kind can have a summary: the API drops it.
-export function toRun({ run: row, stack }: { run: RunRow; stack: StackRow | null }): Run {
+// Run does not show turnWakeupId and turnRunner: only the change to running reads them.
+export function toRun({ run: { turnWakeupId: _wakeup, turnRunner: _runner, ...row }, stack }: { run: RunRow; stack: StackRow | null }): Run {
   const run = row.kind === "ops" ? row : { ...row, summary: null, opsFollowUp: null };
   if (!stack) return { ...run, stack: null };
   const { runId: _, ...report } = stack;
@@ -115,6 +117,16 @@ const newestOfWorktree = (store: Reader) =>
         ),
       ),
   );
+
+// The wakeup is a wakeup of the run that no runner acked.
+const isPending = async (store: Reader, runId: string, wakeupId: string) =>
+  !!(await first(
+    store
+      .select({ id: wakeups.id })
+      .from(wakeups)
+      .where(and(eq(wakeups.id, wakeupId), eq(wakeups.runId, runId), isNull(wakeups.ackedAt)))
+      .limit(1),
+  ));
 
 // Throws 409 when another active run exists for the issue or in the watch. The store holds the rule: the
 // indexes runs_active_issue_unique and runs_active_watch_unique. A write that this check does not stop gets
@@ -213,7 +225,7 @@ export async function insertRun(
     .insert(runs)
     .values({ id: randomUUID(), ...run, kind, prompt, baseSha, status: "queued", createdAt: at, updatedAt: at })
     .returning(fields(runs));
-  return { ...row!, stack: null };
+  return toRun({ run: row!, stack: null });
 }
 
 export type RunRouteOptions = {
@@ -277,6 +289,19 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const input = await readBody(c, UpdateRun);
       const run = await db.write(async (tx): Promise<Run> => {
         const run = await requireRun(tx, c.req.param("id"));
+        const { wakeupId, runner = null } = input;
+        // The change to running with a wakeup is the lock of the turn of that wakeup: a runner that read the
+        // wakeup before another runner ended its turn gets 409. The global write lock (ADR 0014) keeps the
+        // wakeup pending until the write ends.
+        if (wakeupId !== undefined && !(await isPending(tx, run.id, wakeupId))) throw conflict(WAKEUP_NOT_PENDING);
+        // A retry of a change to running whose response was lost: the turn of the wakeup and of the runner has
+        // the lock. The run stays as it is, and the heartbeat is now, so the heartbeat check does not find the
+        // turn stale. Another runner that read the same wakeup before the ack of the turn is not a retry.
+        const retry = wakeupId !== undefined && run.turnWakeupId === wakeupId && runner !== null && run.turnRunner === runner;
+        if (input.status === "running" && run.status === "running" && retry) {
+          const [row] = await tx.update(runs).set({ lastHeartbeatAt: now() }).where(eq(runs.id, run.id)).returning(fields(runs));
+          return withStack(tx, row!);
+        }
         // A run has one agent turn at a time: the change to running is the lock of the turn.
         if (input.status === "running" && run.status === "running") throw conflict(RUN_IS_RUNNING);
         // Only a running run becomes waiting. A late change of a turn that another runner interrupted, or of a
@@ -296,14 +321,16 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         }
         // The change to running also sets the heartbeat. A waiting run keeps the heartbeat of its last turn,
         // and the heartbeat check of another runner must not find the new turn stale before its first beat.
-        // It also sets failedBefore for the new turn, null when the input has none, so that the error of an
-        // earlier chat turn on a failed run does not stay. Only a change to running sets failedBefore.
+        // It also sets chatBefore for the new turn, null when the input has none, so that the status of an
+        // earlier chat turn does not stay. Only a change to running sets chatBefore.
         // Only an ops run has a summary and a follow-up. The API drops them on the other kinds, as it drops each key
         // that it does not know.
-        const { failedBefore = null, summary, opsFollowUp, ...other } = input;
+        const { chatBefore = null, summary, opsFollowUp, wakeupId: _wakeup, runner: _runner, ...other } = input;
         const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
         const at = now();
-        const turn = input.status === "running" ? { lastHeartbeatAt: at, failedBefore } : {};
+        const turn = input.status === "running" ? { lastHeartbeatAt: at, chatBefore } : {};
+        // A change of status here sets turnWakeupId and turnRunner: those of a change to running, else null.
+        const turnWakeup = input.status ? { turnWakeupId: wakeupId ?? null, turnRunner: wakeupId ? runner : null } : {};
         // Only a queued run is held. A run that goes back to the queue waits for a new claim.
         const queue = input.status === "queued" ? { claimedAt: null } : input.status ? { heldBy: [] } : {};
         // The hold check of the runner reads the queue before it writes heldBy. A run that left the queue since
@@ -313,7 +340,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const change = (input.status ?? run.status) === "queued" ? set : rest;
         const [row] = await tx
           .update(runs)
-          .set({ ...queue, ...change, ...turn, updatedAt: at })
+          .set({ ...queue, ...change, ...turn, ...turnWakeup, updatedAt: at })
           .where(and(eq(runs.id, run.id), turnGate(input.status)))
           .returning(fields(runs));
         // The global write lock of db.write (ADR 0014) runs the writes one after the other on any pool

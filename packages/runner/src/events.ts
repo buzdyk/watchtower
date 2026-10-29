@@ -1,7 +1,8 @@
 import { type ChangeEvent, type ChangeTopic, isChangeTopic } from "@watchtower/contract";
 
-// An event of the stream of GET /events. ready: a new connection, so changes before it can be missed.
-export type StreamEvent = { kind: "ready" } | { kind: "change"; topic: ChangeTopic };
+// An event of the stream of GET /events. ready: a new connection, so changes before it can be missed. lost: the
+// connection after a ready ended, so changes until the next ready can be missed.
+export type StreamEvent = { kind: "ready" } | { kind: "lost" } | { kind: "change"; topic: ChangeTopic };
 
 // Reads the changes of the store until the signal aborts, and calls onEvent for each one.
 export type ChangeStream = (onEvent: (event: StreamEvent) => void, signal: AbortSignal) => Promise<void>;
@@ -35,14 +36,16 @@ export function sseChanges({
   return async (onEvent, signal) => {
     let wait = retryMs;
     while (!signal.aborted) {
+      let live = false;
       try {
-        await connect(onEvent, signal, () => (wait = retryMs));
+        await connect(onEvent, signal, () => ((wait = retryMs), (live = true)));
         if (signal.aborted) return;
         throw new Error("the stream ended");
       } catch (err) {
         if (signal.aborted) return;
         log(`events: ${err instanceof Error ? err.message : String(err)}. Connecting again in ${wait} ms.`);
       }
+      if (live) onEvent({ kind: "lost" });
       await pause(wait, signal);
       wait = Math.min(wait * 2, maxRetryMs);
     }

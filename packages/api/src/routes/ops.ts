@@ -56,7 +56,7 @@ export function opsRoutes(db: Api) {
             updatedAt: at,
           })
           .returning(fields(runs));
-        return { run: { ...row!, stack: null } satisfies Run, started: true };
+        return { run: toRun({ run: row!, stack: null }), started: true };
       });
       return c.json(result.run satisfies Run, result.started ? 201 : 409);
     })

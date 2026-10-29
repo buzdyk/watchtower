@@ -18,6 +18,9 @@ describe("ops", () => {
     const { call, client } = await setup();
     const res = await call("POST", "/ops", { action: "pull" });
     expect(res.status).toBe(201);
+    // Run does not show the wakeup and the runner of the turn.
+    expect(res.body).not.toHaveProperty("turnWakeupId");
+    expect(res.body).not.toHaveProperty("turnRunner");
     const run = Run.parse(res.body);
     expect(run).toMatchObject({ kind: "ops", opsAction: "pull", status: "queued", issue: null, prompt: "", stack: null });
     const watch = await client.watches.get(run.watchId);
