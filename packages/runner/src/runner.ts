@@ -1540,11 +1540,10 @@ export function createRunner({
     }
   }
 
-  // The error of the last open_pr call of the turn, also when the run has a PR: a failed push leaves the PR
-  // without the last commits. A call that pushed and that gh opened the PR of the run for, with a failed write
-  // after it, gives null: the PR has the commits. Else null when the run has a PR, or that the agent ended
-  // without a PR. A chat turn that did not call open_pr needs no PR: the agent can have handed back in an
-  // earlier turn.
+  // Null when the run ends with a PR, else the reason that it does not. The last open_pr call of the turn
+  // decides, also when the run has a PR: a failed call can leave the PR without the last commits. A call that
+  // pushed and got the PR of the run from gh, then failed a write, counts as a PR. With no open_pr call, a chat
+  // turn needs no PR: the agent can have handed back in an earlier turn.
   async function missingPr(r: Run, tools: Toolset, chat: boolean): Promise<string | null> {
     const pr = tools.pr();
     if (pr && "url" in pr) return null;
