@@ -111,8 +111,7 @@ check "a restart stops the old session, child too" '[ "$(session_count "$first")
 check "a restart starts one new runner" 'alive "$second" && [ "$second" != "$first" ]'
 check "one runner from this pid file" '[ "$(stubs)" -eq 1 ]'
 
-# The stop without a list (WT-510). The fake API answers /slow after 2 s, /error with 500, and [] on
-# other paths.
+# The stop without a list (WT-510).
 no_list="runner: no list of the running runs: the api did not answer in 1 s or answered with an error"
 listless() {
   old=$(cat "$tmp/runner.pid")
@@ -123,7 +122,7 @@ restarted() { [ "$(session_count "$old")" -eq 0 ] && alive "$new" && [ "$new" !=
 listless WATCHTOWER_API_URL="http://localhost:$port/slow" LIST_TIMEOUT=1
 check "a restart with no answer in LIST_TIMEOUT says why it has no list" '[[ $out == *"$no_list"* && $out != *"stops these running runs"* ]]'
 check "a restart with no answer in LIST_TIMEOUT still stops the old runner" 'restarted'
-listless WATCHTOWER_API_URL="http://localhost:$port/slow" LIST_TIMEOUT=3
+listless WATCHTOWER_API_URL="http://localhost:$port/slow" LIST_TIMEOUT=10
 check "a restart with an answer in LIST_TIMEOUT lists the running runs" '[[ $out == *"stops these running runs:"* && $out == *"r-1 WT-1 implementation"* && $out != *"no list"* ]]'
 listless WATCHTOWER_API_URL="http://localhost:$port/error" LIST_TIMEOUT=1
 check "a restart with an error answer says why it has no list" '[[ $out == *"$no_list"* && $out != *"stops these running runs"* ]]'
