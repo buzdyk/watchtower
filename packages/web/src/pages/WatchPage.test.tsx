@@ -2371,6 +2371,74 @@ describe("watch header", () => {
     expect(line.nextElementSibling).toBe(headerDone());
   });
 
+  it.each([
+    ["with an issue", {}],
+    ["with no issue", { issue: null }],
+  ] as const)("shows PR merged after the PR link of an open watch %s, and not on an open PR or a done watch", async (_, base) => {
+    const pr = "https://github.com/buzdyk/watchtower/pull/9";
+    const merged = "2026-10-21T11:00:00.000Z";
+    let current = {
+      ...withRuns(run({ status: "done" })),
+      ...base,
+      prUrl: pr,
+      prMergedAt: merged as string | null,
+      mergeDoneAt: null as string | null,
+      doneAt: null as string | null,
+    };
+    const client = fakeClient({
+      getWatch: async () => current,
+      getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages" }),
+    });
+    renderApp(client, "/watches/w1");
+    const heading = await screen.findByRole("heading", { level: 1, name: "issue" in base ? "Watch" : "Store the agent messages" });
+    const link = await screen.findByRole("link", { name: "Pull request #9" });
+    const badge = await screen.findByText("PR merged");
+    expect(link.nextElementSibling).toBe(badge);
+    expect(badge.parentElement).toBe(heading.parentElement);
+    cleanup();
+
+    // The merge closed the watch and the user reopened it: the badge shows.
+    current = { ...current, mergeDoneAt: merged };
+    renderApp(client, "/watches/w1");
+    const reopened = await screen.findByRole("link", { name: "Pull request #9" });
+    expect(reopened.nextElementSibling).toBe(await screen.findByText("PR merged"));
+    expect(headerDone()).toBeNull();
+    cleanup();
+
+    // The user marked the watch done after the merge: the done line shows instead.
+    current = { ...current, mergeDoneAt: null, doneAt: merged };
+    renderApp(client, "/watches/w1");
+    await waitFor(() => expect(headerDone()).not.toBeNull());
+    expect(screen.queryByText("PR merged")).not.toBeInTheDocument();
+    cleanup();
+
+    // The PR is open.
+    current = { ...current, prMergedAt: null, doneAt: null };
+    renderApp(client, "/watches/w1");
+    await screen.findByRole("link", { name: "Pull request #9" });
+    expect(screen.queryByText("PR merged")).not.toBeInTheDocument();
+    cleanup();
+
+    // The merge closed the watch: the done line shows instead.
+    current = { ...current, prMergedAt: merged, mergeDoneAt: merged, doneAt: merged };
+    renderApp(client, "/watches/w1");
+    await waitFor(() => expect(headerDone()).not.toBeNull());
+    expect(screen.queryByText("PR merged")).not.toBeInTheDocument();
+  });
+
+  it("keeps PR merged on one line next to a long title", async () => {
+    renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(run()), prUrl: "https://github.com/buzdyk/watchtower/pull/9", prMergedAt: "2026-10-21T11:00:00.000Z", doneAt: null }) }), "/watches/w1");
+    const badge = await screen.findByText("PR merged");
+    const line = badge.parentElement!;
+    // jsdom does no layout. In a flex line with no wrap, a badge that can shrink breaks its text onto two lines.
+    const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]*)\{([^{}]*)\}/g)]
+      .filter(([, selectors = ""]) => selectors.split(",").some((s) => s.trim() === `.${line.className} .badge`))
+      .map(([, , body]) => body)
+      .join(";");
+    expect(rules).toMatch(/flex-shrink:\s*0/);
+    expect(rules).toMatch(/white-space:\s*nowrap/);
+  });
+
   it("shows no done line in the header of an open watch, and drops it after Resume", async () => {
     const user = userEvent.setup();
     const done = { ...withRuns(run({ status: "done" })), doneAt: "2026-10-21T12:00:00.000Z" as string | null };
