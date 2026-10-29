@@ -83,8 +83,10 @@ then a compose stack that runs. These reads do not wait in the queue of the fetc
 them stops the fast-forward, the update returns at once, and a run that starts in the checkout
 does not wait for GitHub. The fetch of `origin/<base>` and the count then run in the background,
 in the queue of the fetches, and the skip reports after them. The background never
-fast-forwards. A checkout with only a compose stack that runs, at `origin/<base>` after the fetch,
-is current. When no local blocker stops the fast-forward, or a read of the local blockers fails,
+fast-forwards. After the fetch, the skip reads the branch and the changes to tracked files again,
+and their blocker is the reason. With no such blocker, a checkout at `origin/<base>` is current.
+While the background skip runs, an update starts no fast-forward. The next update after the skip
+reads the checkout again. When no local blocker stops the fast-forward, or a read of the local blockers fails,
 the update fetches `origin/<base>` first and then reads the checkout. A fetch moves only refs. A
 skip says how many commits of `origin/<base>` the checkout does not have, as of this fetch. After
 a failed fetch, the skip has no count, and its reason gives the error of the fetch.
