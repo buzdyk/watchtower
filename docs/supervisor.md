@@ -4,7 +4,7 @@ The supervisor runs the ops runs: the three fixed actions of the web app ([ADR 0
 
 ## Start and stop
 
-`make up` starts the supervisor when no supervisor of the checkout runs. The conditions are the same as for the runner: no start with `WATCHTOWER_RUN`, and in a worktree only with `WORKTREE_RUNNER=1`. `make supervisor` restarts it. No other target stops it: `make up`, `make down` and `make runner` leave it alive, because the supervisor runs `make up` and `make runner` itself.
+`make up` starts the supervisor when no supervisor of the checkout runs. The conditions are the same as for the runner: no start with `WATCHTOWER_RUN`, and in a worktree only with `WORKTREE_RUNNER=1`. `make supervisor` restarts it. With `WATCHTOWER_RUN`, `make supervisor` and `cli.ts supervise` fail: see [worktrees.md](worktrees.md#a-run-of-the-runner). No other target stops it: `make up`, `make down` and `make runner` leave it alive, because the supervisor runs `make up` and `make runner` itself.
 
 Its pid is in `.data/supervisor.pid`, and its log is `.data/supervisor.log`. `make status` shows it. A change to the code of the supervisor takes effect only after `make supervisor`.
 
