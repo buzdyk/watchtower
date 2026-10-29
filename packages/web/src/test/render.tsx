@@ -212,7 +212,7 @@ export function fakeClient(overrides: {
     },
     issues: {
       list: vi.fn<WebClient["issues"]["list"]>(overrides.issues ?? (() => Promise.resolve([]))),
-      // The key and the title of each issue of the issues override.
+      // From the issues override, so that a test sets its issues once for list and titles.
       titles: vi.fn<WebClient["issues"]["titles"]>(async () =>
         (overrides.issues ? await overrides.issues() : []).map(({ key, title }) => ({ key, title })),
       ),

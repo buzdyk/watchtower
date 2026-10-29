@@ -707,7 +707,7 @@ export const Issue = z.object({
   blockers: z.array(IssueBlocker),
 });
 
-// Only the key and the title of a synced issue, for the titles next to the issue keys in the web.
+// Only the key and the title of a synced issue.
 export const IssueTitle = Issue.pick({ key: true, title: true });
 
 // The Linear statuses of a closed issue. An issue in another status is closed when it has a closedAt: a team can

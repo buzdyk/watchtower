@@ -260,6 +260,15 @@ describe("issues", () => {
     expect((await client.issues.get("WT-1")).title).toBe("First");
   });
 
+  it("breaks a tie of updatedAt by the key, as GET /issues does", async () => {
+    const { call, client } = await setup();
+    const at = "2026-10-01T00:00:00.000Z";
+    await client.issues.upsert([issueInput({ key: "WT-1", updatedAt: at }), issueInput({ key: "WT-2", updatedAt: at })]);
+    const { body } = await call("GET", "/issues/titles");
+    expect(body.map((t: { key: string }) => t.key)).toEqual(["WT-2", "WT-1"]);
+    expect(body.map((t: { key: string }) => t.key)).toEqual((await client.issues.list()).map((i) => i.key));
+  });
+
   it("answers 404 for a key with no row, and 400 for a key that is not valid", async () => {
     const { call } = await setup();
     expect(await call("GET", "/issues/WT-404")).toEqual({ status: 404, body: { error: "issue not found" } });
