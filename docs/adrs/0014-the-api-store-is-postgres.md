@@ -30,10 +30,11 @@ The api connects through drizzle and the `pg` driver (node-postgres). It opens a
 connections. Each write of the api takes one global write lock: `write` in `db/index.ts` runs it in
 a transaction that first takes `pg_advisory_xact_lock(WRITE_LOCK)`. So the writes run one at a time,
 as on SQLite, also from the four connections of the pool or from a second api process. The routes
-that check, then write, depend on this. A route gets the store with the reads and `write` only, so
-a write outside `write` does not type-check. A read takes no lock. Partial unique indexes back the
+that check, then write, depend on this. A route gets the store with the reads and `write` only, so a
+write outside `write` does not type-check. A read takes no lock. Partial unique indexes back the
 main invariants: one active run for an issue and in a watch, and one watch that is not done for an
-issue. A write that breaks one of them gets 409. The migrator takes an advisory lock with another key.
+issue. A write that breaks one of them gets 409. The migrator takes an advisory lock with another
+key.
 
 The api tests use PGlite in the test process and need no container. PGlite is also PostgreSQL 18,
 so the tests and the stack run the same SQL. PGlite has one connection, so the concurrency tests
