@@ -8,7 +8,12 @@ import { MAKE_STATE } from "./run-env.ts";
 // The result of a command: its exit code, and its stdout and stderr in the order that they came.
 export type ExecResult = { exitCode: number; output: string };
 // timeout: the most milliseconds that the command runs. After it, the command is killed and the result is not 0.
-export type Exec = (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeout?: number }) => Promise<ExecResult>;
+// An abort of the signal kills the process group of the command, and the result settles at once.
+export type Exec = (
+  file: string,
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal },
+) => Promise<ExecResult>;
 
 // The fixed command of each ops action (ADR 0017), as steps. A step runs only when the step before it exits 0, as
 // with && in a shell. No input of the agent or of a route goes into a step.
@@ -271,18 +276,21 @@ function signalTree(tree: Tree, sig: NodeJS.Signals): void {
 // command that runs longer than its timeout gets SIGTERM, as with the timeout of execFile: git then removes its lock
 // files before it exits. Each signal of a timeout goes to the command and to its child processes: a helper of git,
 // as git-remote-https or ssh, then stops with git. KILL_GRACE_MS after SIGTERM, each of these processes that did
-// not exit gets SIGKILL, also when the command exited: a helper that does not exit on SIGTERM then stops too. The
-// command stays in the session of the caller: the stop of make supervisor waits for the session, and its SIGKILL
-// goes to the session. The result of a timeout is exit 124 with a "timed out" line at the end. After a timeout,
-// the result does not wait for close: a child process of the command can keep the pipes open.
-export const spawnExec: Exec = (file, args, { cwd, env, timeout }) =>
+// not exit gets SIGKILL, also when the command exited: a helper that does not exit on SIGTERM then stops too. With
+// no signal, the command stays in the session of the caller: the stop of make supervisor waits for the session, and
+// its SIGKILL goes to the session. The result of a timeout is exit 124 with a "timed out" line at the end. After a
+// timeout, the result does not wait for close: a child process of the command can keep the pipes open.
+// With a signal, the command runs in its own session and process group. An abort sends SIGTERM to the group, and
+// the result settles at once with exit code 127 and the abort error. A child that keeps the pipes open does not keep
+// this process alive.
+export const spawnExec: Exec = (file, args, { cwd, env, timeout, signal }) =>
   new Promise((resolve) => {
     let output = "";
     let timedOut = false;
     const keep = (chunk: Buffer) => {
       output = (output + chunk.toString("utf8")).slice(-4 * OUTPUT_TAIL);
     };
-    const child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(file, args, { cwd, env, detached: signal !== undefined, stdio: ["ignore", "pipe", "pipe"] });
     // The child processes of the command that get the signals of the timeout. The command gets them from
     // child.kill: after the command exits, child.kill sends nothing, also when its pid is reused.
     const tree: Tree = new Map();
@@ -319,5 +327,21 @@ export const spawnExec: Exec = (file, args, { cwd, env, timeout }) =>
     child.on("exit", () => {
       if (timedOut) timeoutResult();
     });
-    child.on("close", (code, signal) => done({ exitCode: code ?? (signal ? 128 : 1), output }));
+    child.on("close", (code, killSignal) => done({ exitCode: code ?? (killSignal ? 128 : 1), output }));
+    const abort = () => {
+      try {
+        if (child.pid !== undefined) process.kill(-child.pid, "SIGTERM");
+      } catch {
+        // ESRCH: the group has exited.
+      }
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
+      done({ exitCode: 127, output: `${output}The operation was aborted\n` });
+    };
+    if (signal?.aborted) abort();
+    else if (signal) {
+      signal.addEventListener("abort", abort, { once: true });
+      child.on("close", () => signal.removeEventListener("abort", abort));
+    }
   });

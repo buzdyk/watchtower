@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { readlinkSync } from "node:fs";
+import { readFileSync, readlinkSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
+import { cliCheckout } from "../src/cli-checkout.ts";
 import { run } from "./fakes.ts";
 
 const exec = promisify(execFile);
@@ -147,6 +148,13 @@ function supervise(env: Record<string, string>): Promise<{ code: number | null; 
     });
   });
 }
+
+describe("cliCheckout", () => {
+  // serve runs make prune there on a low docker disk.
+  it("is the checkout of the cli, whose Makefile has the prune target", () => {
+    expect(readFileSync(join(cliCheckout(), "Makefile"), "utf8")).toMatch(/^prune:/m);
+  });
+});
 
 describe("cli supervise", () => {
   it("fails in a run of the runner", async () => {
