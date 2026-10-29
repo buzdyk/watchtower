@@ -64,3 +64,18 @@ describe("cli run", () => {
     await expect(cli(["run", "WT-1", "--kind", "chat"])).rejects.toThrow();
   }, 20_000);
 });
+
+describe("cli serve", () => {
+  it("fails in a run of the runner, before the token check", async () => {
+    // A closed port and a timeout: without the guard, no runner reaches an api or stays up.
+    const error = await exec("node_modules/.bin/tsx", ["src/cli.ts", "serve"], {
+      cwd: dir,
+      timeout: 15_000,
+      env: { ...process.env, WATCHTOWER_RUN: "1", LINEAR_TOKEN: "x", WATCHTOWER_API_URL: "http://127.0.0.1:1" },
+    }).catch((e: { code?: number; stderr?: string }) => e);
+    expect(error).toMatchObject({
+      code: 1,
+      stderr: "serve: WATCHTOWER_RUN is set: a run of the runner never starts a runner.\n",
+    });
+  }, 20_000);
+});

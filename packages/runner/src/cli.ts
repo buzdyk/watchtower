@@ -58,6 +58,8 @@ switch (positionals[0]) {
 }
 
 async function serve(): Promise<void> {
+  // The same guard as the Makefile: a run of the runner never starts a second runner against the api.
+  if (process.env.WATCHTOWER_RUN) fail("serve: WATCHTOWER_RUN is set: a run of the runner never starts a runner.");
   const token = process.env.LINEAR_TOKEN;
   if (!token) fail("serve needs LINEAR_TOKEN. Set it to a Linear API key.");
   const maxRuns = Number(values["max-runs"] ?? 8);
