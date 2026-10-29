@@ -274,7 +274,7 @@ export function draftRoutes(db: Api) {
           const refs = canceled.length === 1 ? `${canceled[0]} is` : `${canceled.slice(0, -1).join(", ")} and ${canceled.at(-1)} are`;
           throw invalid("blockedBy", `${refs} canceled`);
         }
-        // A cancel doc has no edges, also a row that a save stored with blockers.
+        // A cancel doc has no edges, also an old row with blockers.
         const edges = new Map(docs.map((d) => [d.ref, d.action === "cancel" ? [] : mapped(d.blockedBy)]));
         edges.set(input.ref, blockedBy);
         if (input.action === "cancel") {

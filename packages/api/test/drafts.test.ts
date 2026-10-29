@@ -590,7 +590,7 @@ describe("draft publish", () => {
     expect(res.body.issues[0]).toEqual({ path: "blockedBy", message: "WT-2 and WT-3 are canceled" });
   });
 
-  it("stores no blockers for a cancel, so a cancel does not block a cancel", async () => {
+  it("stores no blockers for a cancel", async () => {
     const { client, save } = await opened();
     expect((await save({ ref: "WT-3", action: "cancel", markdown: "", blockedBy: ["WT-2"] })).status).toBe(200);
     expect((await save({ ref: "WT-2", action: "cancel", markdown: "" })).status).toBe(200);
