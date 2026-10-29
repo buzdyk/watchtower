@@ -519,6 +519,71 @@ describe("draft publish", () => {
     expect((await client.drafts.get("WT-1")).docs).toMatchObject([{ ref: "new-a", action: "create" }]);
   });
 
+  it("stores a blocker by the key of a new- doc as the new- ref", async () => {
+    const { save } = await created();
+    const { status, body } = await save({ ref: "new-b", action: "create", blockedBy: ["WT-200"] });
+    expect(status).toBe(200);
+    expect(body.docs[1]).toMatchObject({ ref: "new-b", blockedBy: ["new-a"] });
+  });
+
+  it("stores a blocker by the key and by the new- ref of the same doc once", async () => {
+    const { save } = await created();
+    const { status, body } = await save({ ref: "new-b", action: "create", blockedBy: ["WT-200", "new-a"] });
+    expect(status).toBe(200);
+    expect(body.docs[1]).toMatchObject({ ref: "new-b", blockedBy: ["new-a"] });
+  });
+
+  it("returns 400 for a new- doc blocked by its own key", async () => {
+    const { save } = await created();
+    const res = await save({ ref: "new-a", action: "create", blockedBy: ["WT-200"] });
+    expect(res.status).toBe(400);
+    expect(res.body.issues[0]).toMatchObject({ path: "blockedBy", message: "a cycle: new-a -> new-a" });
+  });
+
+  it("returns 400 for a cycle through the key of a new- doc", async () => {
+    const { save } = await created();
+    expect((await save({ ref: "new-b", action: "create" })).status).toBe(200);
+    expect((await save({ ref: "new-a", action: "create", blockedBy: ["new-b"] })).status).toBe(200);
+    const res = await save({ ref: "new-b", action: "create", blockedBy: ["WT-200"] });
+    expect(res.status).toBe(400);
+    expect(res.body.issues[0]).toMatchObject({ path: "blockedBy", message: "a cycle: new-a -> new-b -> new-a" });
+  });
+
+  it("returns 400 for a blocker whose doc is a cancel, also by the key of a new- doc", async () => {
+    const { save } = await created();
+    await save({ ref: "WT-3", action: "cancel", markdown: "" });
+    await save({ ref: "new-a", action: "cancel", markdown: "" });
+    const res = await save({ ref: "WT-2", action: "update", blockedBy: ["WT-3"] });
+    expect(res.status).toBe(400);
+    expect(res.body.issues[0]).toEqual({ path: "blockedBy", message: "WT-3 is canceled" });
+    const byKey = await save({ ref: "WT-2", action: "update", blockedBy: ["WT-200"] });
+    expect(byKey.body.issues[0]).toEqual({ path: "blockedBy", message: "new-a is canceled" });
+  });
+
+  it("returns 400 for a cancel of a ref that another doc is blocked by", async () => {
+    const { client, save } = await created();
+    await save({ ref: "WT-2", action: "update", blockedBy: ["WT-3"] });
+    await save({ ref: "WT-3", action: "update", blockedBy: ["WT-200"] });
+    const res = await save({ ref: "WT-3", action: "cancel", markdown: "" });
+    expect(res.status).toBe(400);
+    expect(res.body.issues[0]).toEqual({ path: "ref", message: "WT-3 blocks WT-2" });
+    const byKey = await save({ ref: "new-a", action: "cancel", markdown: "" });
+    expect(byKey.body.issues[0]).toEqual({ path: "ref", message: "new-a blocks WT-3" });
+    expect((await client.drafts.get("WT-1")).docs.every((d) => d.action !== "cancel")).toBe(true);
+  });
+
+  it("returns 409 for the parent while a child draft on the issue of a new- doc is not published", async () => {
+    const t = await created();
+    await t.rooted();
+    const run = await agentRun(t.client, "WT-200");
+    await t.client.drafts.open("WT-200", { runId: run.id, members: [{ key: "WT-200", updatedAt: members[0]!.updatedAt }] });
+    const res = await t.call("POST", "/drafts/WT-1/complete");
+    expect(res).toEqual({
+      status: 409,
+      body: { error: "WT-200 has its own draft that is not published: publish it first" },
+    });
+  });
+
   it("keeps the updatedAt of a write of the publish as linearUpdatedAt when the doc is saved again", async () => {
     const { client, run, save } = await opened();
     await save({ ref: "WT-2", action: "update" });
