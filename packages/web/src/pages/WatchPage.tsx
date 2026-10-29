@@ -1298,8 +1298,7 @@ function entryKey(e: Entry): string {
   return e.kind === "message" ? e.message.id : e.question.id;
 }
 
-// A withdrawn message: Back to unfiled withdrew the Fix here message before an agent got it. It stays in the
-// chat, muted, with a tag.
+// A withdrawn message went to no agent: Back to unfiled withdrew it.
 function UserMessage({ text, createdAt, withdrawn = false }: { text: string; createdAt: string; withdrawn?: boolean }) {
   return (
     <article className={withdrawn ? "card message message-user message-withdrawn" : "card message message-user"} aria-label="Your message">

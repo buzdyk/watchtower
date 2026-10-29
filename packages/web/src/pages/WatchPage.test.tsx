@@ -362,6 +362,7 @@ describe("watch chat", () => {
     expect(within(withdrawn).getByText("withdrawn")).toHaveClass("badge");
     expect(sent).not.toHaveClass("message-withdrawn");
     expect(within(sent).queryByText("withdrawn")).toBeNull();
+    expect(rulesOf("message-withdrawn").join()).toMatch(/color:\s*var\(--muted\)/);
   });
 
   it("shows the prompt of a run, a question and its answer as plain text", async () => {
