@@ -24,30 +24,29 @@ export function createSync({ client, linear, teams = TEAMS }: SyncDeps) {
     // Each call reads the cursor from the API, so a restart or an emptied store continues from it.
     const cursor = await client.issues.cursor();
     const from: Cursor = { at: cursor.at, keys: new Set(cursor.keys) };
-    const fetched: UpsertIssue[] = [];
+    let fetched: UpsertIssue[] = [];
     const gone: string[] = [];
     let after: string | null = null;
     do {
       signal?.throwIfAborted();
       const page: IssuePage = await abortable(linear.listIssues({ teams, updatedSince: from.at, after, signal }), signal);
+      // A gone key drops the copies of its issue from the earlier pages: Linear deleted the issue or moved
+      // it out after those pages. A copy on a later page is newer, for example after a restore, and stays.
+      const goneNow = new Set(page.gone);
+      fetched = fetched.filter((i) => !goneNow.has(i.key));
       fetched.push(...page.issues);
       gone.push(...page.gone);
       after = page.next;
     } while (after);
 
-    const removed = new Set(gone);
     // Before the upserts, so that a failed remove stops the sync before the cursor moves, and the next
     // sync gets these issues again. Their blocker rows go with the setBlockers below.
     if (gone.length) {
       signal?.throwIfAborted();
-      await client.issues.remove([...removed]);
+      await client.issues.remove([...new Set(gone)]);
     }
 
-    // A key in gone and in fetched came twice in this fetch: Linear deleted the issue or moved it out after
-    // the page that gave it. Its copy in fetched is older than that change, so the sync does not store it.
-    const fresh = fetched.filter(
-      (i) => !removed.has(i.key) && !(from.at && time(i.updatedAt) === time(from.at) && from.keys.has(i.key)),
-    );
+    const fresh = fetched.filter((i) => !(from.at && time(i.updatedAt) === time(from.at) && from.keys.has(i.key)));
     // Oldest first, so that a failed PUT leaves the cursor before the issues it did not store.
     fresh.sort((a, b) => time(a.updatedAt) - time(b.updatedAt));
     for (let i = 0; i < fresh.length; i += CHUNK) {
