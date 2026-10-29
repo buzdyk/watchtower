@@ -4,7 +4,7 @@ The supervisor runs the ops runs: the three fixed actions of the web app ([ADR 0
 
 ## Start and stop
 
-`make up` starts the supervisor when no supervisor of the checkout runs. The conditions are the same as for the runner: no start with `WATCHTOWER_RUN`, and in a worktree only with `WORKTREE_RUNNER=1`. `make supervisor` restarts it. No other target stops it: `make up`, `make down` and `make runner` leave it alive, because the supervisor runs `make up` and `make runner` itself.
+`make up` starts the supervisor when no supervisor of the checkout runs. The conditions are the same as for the runner: no start with `WATCHTOWER_RUN`, and in a worktree only with `WORKTREE_RUNNER=1`. `make supervisor` restarts it. With `WATCHTOWER_RUN`, `make supervisor` and `cli.ts supervise` fail: see [worktrees.md](worktrees.md#a-run-of-the-runner). No other target stops it: `make up`, `make down` and `make runner` leave it alive, because the supervisor runs `make up` and `make runner` itself.
 
 Its pid is in `.data/supervisor.pid`, and its log is `.data/supervisor.log`. `make status` shows it. A change to the code of the supervisor takes effect only after `make supervisor`.
 
@@ -26,7 +26,7 @@ The command runs in the checkout of the supervisor. Its env has no `WATCHTOWER_R
 
 The supervisor claims the ops runs and their wakeups, one run at a time. For each run it starts an Agent SDK session with only these tools:
 
-- `op_check` reads the running runs, the branch, the changed tracked files, the commits ahead of and behind `origin/main`, the compose services and the runner pid.
+- `op_check` reads the running runs, the branch, the changed tracked files, the commits ahead of and behind `origin/main`, the compose services and the runner pid. A running run that the contract cannot read is in the list with `unreadable: true`.
 - `op_execute` runs the command of the action once in a run. Before it runs, it posts "The supervisor runs `<command>`." in the chat of the watch. A later turn finds that message, so the command does not run again after a restart of the supervisor.
 - `op_health` reads the compose services, `GET /health` of the api and the runner lease. After `up` it waits up to 3 minutes for each service to be healthy. After `runner` it waits up to 1 minute for a new runner lease.
 - `ask_question` asks the user, as in the other runs.
@@ -60,7 +60,7 @@ The pull never resets, stashes or forces. When the fast-forward succeeds and `ma
 
 When the api does not answer, the supervisor tries each api call again every 2 seconds until the api answers. `make up` recreates the api, and `tsx watch` restarts it after a pull.
 
-When the supervisor stops, it interrupts the run of its turn. When it crashes, its run stays running with no heartbeat. The next supervisor interrupts an ops run after 3 missed heartbeats (90 seconds). The `runner-restarted` wakeup of the interrupt resumes the run. A command that ran in the cut turn has no result in the new turn, so the run then fails with the state that `op_health` reads.
+When the supervisor stops, it interrupts the run of its turn. When it crashes, its run stays running with no heartbeat. The next supervisor interrupts an ops run after 3 missed heartbeats (90 seconds). The `runner-restarted` wakeup of the interrupt resumes the run. The supervisor does not interrupt an ops run that its contract cannot read, and the wakeups of that run stay pending until the run reads: see [runner.md](runner.md#a-running-run-that-the-contract-cannot-read). A command that ran in the cut turn has no result in the new turn, so the run then fails with the state that `op_health` reads.
 
 A run with no Agent SDK session has no turn to resume. Example: the supervisor tried a claim again after the api claimed the run, and no turn started. Then the supervisor starts a new turn with the prompt of the action. The note of `op_execute` in the chat keeps the command to one run.
 

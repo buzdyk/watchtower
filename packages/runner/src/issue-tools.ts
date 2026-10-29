@@ -50,8 +50,9 @@ export function prTitle(key: string, title: string): string {
 export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = false }: { inReview?: boolean } = {}) {
   const { client, issue, run: r, linear, github } = ctx;
   let handedBack = false;
-  // The result of the last open_pr call of this turn: the PR URL, or the error of the tool.
-  let pr: { url: string } | { error: string } | null = null;
+  // The result of the last open_pr call of this turn: the PR URL, or the error of the tool. An error after the
+  // push has `pushed`, and the PR that gh gave before the error.
+  let pr: { url: string } | { error: string; pushed?: true; opened?: string } | null = null;
 
   const tools: SdkMcpToolDefinition<any>[] = [
     tool(
@@ -59,7 +60,8 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = f
       "Push the branch of this worktree and open a draft PR for the issue. Commit all changes first. The issue moves to In Review.",
       { title: z.string().min(1), body: z.string() },
       async ({ title, body }) => {
-        // The PR that gh opened, and whether the watch holds it.
+        // Whether the push went through, the PR that gh opened, and whether the watch holds it.
+        let pushed = false;
         let opened: string | undefined;
         let held = false;
         const result = await run(async () => {
@@ -77,6 +79,7 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = f
           }
           const decisions = await recordedDecisions(client, r.id, issue);
           await github.push({ cwd: r.worktree, branch: r.branch });
+          pushed = true;
           const prUrl = await github.openDraftPr({
             cwd: r.worktree,
             branch: r.branch,
@@ -87,9 +90,9 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = f
               .join("\n\n"),
           });
           opened = prUrl;
-          // The watch holds the PR. The run keeps the record that it opened the PR. The watch comes first: a run
-          // with a PR ends done, so a failed write to the watch must leave the run with no PR. For a PR that the
-          // watch has, with a new URL after a move of the repo, the watch keeps its URL and time.
+          // The watch holds the PR. The run keeps the record that it opened the PR. The watch comes first: a failed
+          // write to the watch must not give the run a new PR. For a PR that the watch has, with a new URL after a
+          // move of the repo, the watch keeps its URL and time.
           const current = (await client.watches.get(r.watchId)).prUrl;
           if (!current || !samePr(current, prUrl)) await client.watches.setPr(r.watchId, { prUrl });
           held = true;
@@ -103,7 +106,10 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = f
             ? { ...result, content: [{ type: "text", text: `The PR ${opened} is open. ${errorText(result)}` }] }
             : result;
         // A PR that the watch holds counts, also when a write after it failed.
-        pr = held && opened ? { url: opened } : { error: errorText(named) };
+        pr =
+          held && opened
+            ? { url: opened }
+            : { error: errorText(named), ...(pushed ? { pushed: true as const } : {}), ...(opened ? { opened } : {}) };
         return named;
       },
     ),

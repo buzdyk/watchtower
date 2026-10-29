@@ -1,5 +1,5 @@
 {
-  "id": "d4ce2cc7-06b7-4700-a992-62e975c011eb",
+  "id": "93094cde-ec27-482a-9f8e-5914dfd75a6b",
   "prevId": "4d97d857-e12a-448b-8cc3-e950ceb6d848",
   "version": "7",
   "dialect": "postgresql",
@@ -2023,8 +2023,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "failed_before": {
-          "name": "failed_before",
+        "chat_before": {
+          "name": "chat_before",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
@@ -2077,18 +2077,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'[]'::jsonb"
-        },
-        "turn_wakeup_id": {
-          "name": "turn_wakeup_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "turn_runner": {
-          "name": "turn_runner",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {

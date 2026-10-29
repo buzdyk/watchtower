@@ -309,13 +309,14 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         }
         // The change to running also sets the heartbeat. A waiting run keeps the heartbeat of its last turn,
         // and the heartbeat check of another runner must not find the new turn stale before its first beat.
-        // It also sets failedBefore for the new turn, null when the input has none, so that the error of an
-        // earlier chat turn on a failed run does not stay. Only a change to running sets failedBefore.
-        // Only an ops run has a summary and a follow-up. The API drops them on the other kinds, as any unknown key.
-        const { failedBefore = null, summary, opsFollowUp, wakeupId: _wakeup, runner: _runner, ...other } = input;
+        // It also sets chatBefore for the new turn, null when the input has none, so that the status of an
+        // earlier chat turn does not stay. Only a change to running sets chatBefore.
+        // Only an ops run has a summary and a follow-up. The API drops them on the other kinds, as it drops each key
+        // that it does not know.
+        const { chatBefore = null, summary, opsFollowUp, wakeupId: _wakeup, runner: _runner, ...other } = input;
         const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
         const at = now();
-        const turn = input.status === "running" ? { lastHeartbeatAt: at, failedBefore } : {};
+        const turn = input.status === "running" ? { lastHeartbeatAt: at, chatBefore } : {};
         // A change of status here sets turnWakeupId and turnRunner: those of a change to running, else null.
         const turnWakeup = input.status ? { turnWakeupId: wakeupId ?? null, turnRunner: wakeupId ? runner : null } : {};
         // Only a queued run is held. A run that goes back to the queue waits for a new claim.

@@ -58,6 +58,8 @@ switch (positionals[0]) {
 }
 
 async function serve(): Promise<void> {
+  // The same guard as the Makefile: a run of the runner never starts a second runner against the api.
+  if (process.env.WATCHTOWER_RUN) fail("serve: WATCHTOWER_RUN is set: a run of the runner never starts a runner.");
   const token = process.env.LINEAR_TOKEN;
   if (!token) fail("serve needs LINEAR_TOKEN. Set it to a Linear API key.");
   const maxRuns = Number(values["max-runs"] ?? 8);
@@ -115,6 +117,9 @@ async function serve(): Promise<void> {
 // The supervisor runs the ops runs in the checkout of this cli, outside the runner and outside compose (ADR 0017).
 // It needs no Linear token: the ops agent has only the ops tools.
 async function supervise(): Promise<void> {
+  // The same guard as the Makefile: a run of the runner never starts a second supervisor. Its ops commands
+  // drop WATCHTOWER_RUN (commandEnv), so they could start a runner.
+  if (process.env.WATCHTOWER_RUN) fail("supervise: WATCHTOWER_RUN is set: a run of the runner never starts a supervisor.");
   const checkout = fileURLToPath(new URL("../../../", import.meta.url)).replace(/\/$/, "");
   const shutdown = new AbortController();
   const supervisor = createSupervisor({

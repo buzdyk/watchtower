@@ -62,12 +62,13 @@ function setup(script: Script, store = createStore(), disk?: DiskPort) {
   const q = fakeQuery(script);
   const logs: string[] = [];
   const clock = store.clock;
+  const github = fakeGitHub();
   const runner = createRunner({
     client,
     query: q.query,
     toolset: q.toolset,
     linear: fakeLinear(),
-    github: fakeGitHub(),
+    github,
     worktrees: fakeWorktrees(),
     heartbeatMs: 60_000,
     disk,
@@ -75,7 +76,7 @@ function setup(script: Script, store = createStore(), disk?: DiskPort) {
     log: (line) => logs.push(line),
     now: () => clock.now,
   });
-  return { fake, runner, calls: q.calls, logs, store };
+  return { fake, runner, calls: q.calls, logs, store, github };
 }
 
 function createStore() {
@@ -92,10 +93,10 @@ function wire(fake: ReturnType<typeof fakeClient>["fake"], store: Store) {
   // The draft of WT-12 is published, so a turn of the scoping run ends it done.
   fake.drafts.get.mockResolvedValue(draft({ completedAt: iso(T0) }));
   fake.runs.get.mockImplementation(async () => store.current);
-  // As the API does: a change to running sets failedBefore, null when the input has none.
+  // As the API does: a change to running sets chatBefore, null when the input has none.
   fake.runs.update.mockImplementation(async (_id: string, raw: unknown) => {
     const input = raw as UpdateRun;
-    const turn = input.status === "running" ? { failedBefore: input.failedBefore ?? null } : {};
+    const turn = input.status === "running" ? { chatBefore: input.chatBefore ?? null } : {};
     return (store.current = { ...store.current, ...input, ...turn });
   });
   fake.runs.interrupt.mockImplementation(async (id: string, reason: string, more = {}) => {
@@ -480,9 +481,9 @@ describe("a usage limit", () => {
         error: null,
         wakeupId: "wc",
         runner: expect.any(String),
-        failedBefore: { error: EARLIER },
+        chatBefore: { status: "failed", error: EARLIER },
       });
-      expect(store.current).toMatchObject({ status: "interrupted", failedBefore: { error: EARLIER } });
+      expect(store.current).toMatchObject({ status: "interrupted", chatBefore: { status: "failed", error: EARLIER } });
       expect(store.pending).toEqual([expect.objectContaining({ reason: "usage-limit" })]);
 
       store.clock.now = RESET;
@@ -535,7 +536,7 @@ describe("a usage limit", () => {
       });
       await first.runner.poll();
       await vi.waitFor(() => expect(first.calls).toHaveLength(1));
-      expect(first.store.current).toMatchObject({ status: "running", error: null, failedBefore: { error: EARLIER } });
+      expect(first.store.current).toMatchObject({ status: "running", error: null, chatBefore: { status: "failed", error: EARLIER } });
 
       const second = setup(async function* () {
         yield init("sdk-1");
@@ -557,21 +558,221 @@ describe("a usage limit", () => {
       expect(first.store.current).toMatchObject({ status: "failed", error: EARLIER });
     });
 
-    it("clears the earlier error on the next change to running that has none", async () => {
+    it("sets chatBefore again on the next chat turn, and clears it on the change to running of a turn that is not a chat turn", async () => {
       const { fake, runner, store } = failedRun(async function* () {
         yield init("sdk-1");
         yield result();
       });
       await runner.poll();
       await runner.idle();
-      expect(store.current).toMatchObject({ status: "failed", failedBefore: { error: EARLIER } });
+      expect(store.current).toMatchObject({ status: "failed", chatBefore: { status: "failed", error: EARLIER } });
       // A later chat turn on the run, after an answer that made it waiting again: no earlier error.
       store.current = { ...store.current, status: "waiting", error: null };
       store.pending.push(wakeup({ id: "wc2", reason: "chat-reply", refId: "m1" }));
       await runner.poll();
       await runner.idle();
-      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null, wakeupId: "wc2", runner: expect.any(String) });
-      expect(store.current.failedBefore).toBeNull();
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", {
+        status: "running",
+        error: null,
+        wakeupId: "wc2",
+        runner: expect.any(String),
+        chatBefore: { status: "waiting", error: null },
+      });
+      expect(store.current.chatBefore).toEqual({ status: "waiting", error: null });
+      // The turn of an answer is not a chat turn and not a restart: its change to running has no chatBefore,
+      // and the API clears the chatBefore of the chat turn.
+      store.current = { ...store.current, status: "waiting" };
+      store.pending.push(wakeup({ id: "wa", reason: "question-answered", refId: "q1" }));
+      await runner.poll();
+      await runner.idle();
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null });
+      expect(store.current.chatBefore).toBeNull();
+    });
+  });
+
+  // A restart or usage-limit turn after a cut chat turn ends as the chat turn would have ended.
+  describe("in a chat turn that a stop cuts", () => {
+    const RESTART = /^The runner restarted before your last turn ended\./;
+    const impl = (over: Parameters<typeof run>[0] = {}) =>
+      run({ kind: "implementation", branch: "greg/wt-12-store-the-runs", worktree: "/wt", sdkSessionId: "sdk-1", ...over });
+    // A first turn that runs until the stop of the runner.
+    const untilStop: Script = async function* ({ options }) {
+      yield init("sdk-1");
+      await new Promise((_, reject) =>
+        options.abortController!.signal.addEventListener("abort", () => reject(new Error("aborted"))),
+      );
+    };
+    // The first runner starts the turn of the wakeup on the run, and stops in it.
+    async function cut(current: ReturnType<typeof run>, first: Wakeup) {
+      const ctx = setup(untilStop);
+      ctx.store.current = current;
+      ctx.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why?" })]);
+      ctx.store.pending.push(first);
+      await ctx.runner.poll();
+      await vi.waitFor(() => expect(ctx.calls).toHaveLength(1));
+      await ctx.runner.stop();
+      expect(ctx.store.current.status).toBe("interrupted");
+      expect(ctx.store.pending).toEqual([expect.objectContaining({ reason: "runner-restarted" })]);
+      return ctx;
+    }
+    const chatReply = wakeup({ id: "wc", reason: "chat-reply", refId: "m1" });
+    const answered = wakeup({ id: "wa", reason: "question-answered", refId: "q1" });
+
+    it("leaves a done implementation run with no PR done after a restart", async () => {
+      const first = await cut(impl({ status: "done" }), chatReply);
+      expect(first.store.current.chatBefore).toEqual({ status: "done", error: null });
+      const second = setup(async function* () {
+        yield init("sdk-1");
+        yield result();
+      }, first.store);
+      await second.runner.poll();
+      await second.runner.idle();
+      expect(second.calls[0]!.prompt).toMatch(RESTART);
+      expect(second.fake.runs.update.mock.calls).toEqual([
+        ["run1", { status: "running", error: null, chatBefore: { status: "done", error: null } }],
+        ["run1", { status: "done" }],
+      ]);
+      expect(first.store.current).toMatchObject({ status: "done", error: null });
+    });
+
+    it("leaves a done implementation run with no PR done after a usage limit in the chat turn", async () => {
+      let limit = true;
+      const { runner, calls, store, fake } = setup(async function* () {
+        yield init("sdk-1");
+        if (limit) {
+          yield rejected();
+          yield failed();
+        } else yield result();
+      });
+      store.current = impl({ status: "done" });
+      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why?" })]);
+      store.pending.push(chatReply);
+      await runner.poll();
+      await runner.idle();
+      expect(store.current).toMatchObject({ status: "interrupted", chatBefore: { status: "done", error: null } });
+
+      limit = false;
+      store.clock.now = RESET;
+      await runner.poll();
+      await runner.idle();
+      expect(calls[1]!.prompt).toBe(PROMPT);
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", {
+        status: "running",
+        error: null,
+        chatBefore: { status: "done", error: null },
+      });
+      expect(store.current).toMatchObject({ status: "done", error: null });
+    });
+
+    it("leaves a waiting run waiting after a restart, when the answer came while it was interrupted, and the answer then resumes it", async () => {
+      let open = true;
+      const first = await cut(impl({ status: "waiting" }), chatReply);
+      expect(first.store.current.chatBefore).toEqual({ status: "waiting", error: null });
+      // The user answers the question while the run is interrupted.
+      open = false;
+      first.store.pending.push(wakeup({ id: "wa", reason: "question-answered", refId: "q1" }));
+
+      const second = setup(async function* ({ call }) {
+        yield init("sdk-1");
+        if (second.calls.length === 2) await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      }, first.store);
+      second.fake.questions.list.mockImplementation(async (params) =>
+        params?.status === "open" ? (open ? [question({ status: "open", answer: null })] : []) : [question()],
+      );
+      await second.runner.poll();
+      await second.runner.idle();
+      expect(second.calls[0]!.prompt).toMatch(RESTART);
+      expect(second.fake.runs.update.mock.calls).toEqual([
+        ["run1", { status: "running", error: null, chatBefore: { status: "waiting", error: null } }],
+        ["run1", { status: "waiting" }],
+      ]);
+      expect(first.store.current.status).toBe("waiting");
+
+      await second.runner.poll();
+      await second.runner.idle();
+      expect(second.calls).toHaveLength(2);
+      expect(second.calls[1]!.prompt).toContain("Keep it local.");
+      expect(second.fake.runs.update).toHaveBeenNthCalledWith(3, "run1", { status: "running", error: null });
+      expect(first.store.current).toMatchObject({ status: "done", error: null, chatBefore: null });
+      expect(first.store.pending).toEqual([]);
+    });
+
+    it("does not say that the run still waits for the answer when the restart turn fails after the answer came while the run was interrupted", async () => {
+      const first = await cut(impl({ status: "waiting" }), chatReply);
+      // The user answers the question while the run is interrupted: no question is open.
+      first.store.pending.push(answered);
+      const second = setup(async function* () {
+        throw new Error("overloaded");
+      }, first.store);
+      second.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [question()]));
+      await second.runner.poll();
+      await second.runner.idle();
+      expect(second.calls[0]!.prompt).toMatch(RESTART);
+      expect(second.fake.runs.addMessage).toHaveBeenCalledWith("run1", {
+        text: "The agent could not reply: Error: overloaded. Your answer resumes it.",
+      });
+      expect(second.fake.runs.addMessage).not.toHaveBeenCalledWith("run1", {
+        text: expect.stringContaining("still waits for your answer"),
+      });
+      expect(second.fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+      expect(first.store.current.status).toBe("waiting");
+    });
+
+    it("leaves a done handoff run done after a restart when its PR merged while the run was interrupted, and tells the user in the chat", async () => {
+      const handoff = run({ kind: "handoff", status: "done", branch: "greg/wt-12", worktree: "/wt", sdkSessionId: "sdk-1" });
+      const first = await cut(handoff, chatReply);
+      expect(first.store.current.chatBefore).toEqual({ status: "done", error: null });
+      const second = setup(async function* () {
+        yield init("sdk-1");
+        yield result();
+      }, first.store);
+      second.github.findOpenPr.mockResolvedValue(null);
+      await second.runner.poll();
+      await second.runner.idle();
+      expect(second.calls).toHaveLength(0);
+      expect(second.fake.runs.addMessage).toHaveBeenCalledWith("run1", {
+        text: "The agent could not reply: greg/wt-12 has no open PR.",
+      });
+      expect(second.fake.runs.update.mock.calls.at(-1)).toEqual(["run1", { status: "done" }]);
+      expect(first.store.current).toMatchObject({ status: "done", error: null });
+    });
+
+    it("runs a restart turn with no chatBefore as a turn that is not a chat turn: an implementation run with no PR fails", async () => {
+      // The turn of an answer is not a chat turn: its change to running has no chatBefore.
+      const first = await cut(impl({ status: "waiting" }), answered);
+      expect(first.store.current.chatBefore).toBeNull();
+      const second = setup(async function* () {
+        yield init("sdk-1");
+        yield result();
+      }, first.store);
+      await second.runner.poll();
+      await second.runner.idle();
+      expect(second.fake.runs.update.mock.calls).toEqual([
+        ["run1", { status: "running", error: null }],
+        ["run1", { status: "failed", error: "The agent ended without a PR." }],
+      ]);
+    });
+
+    it("leaves a restart turn with no chatBefore waiting only when a question is open", async () => {
+      const first = await cut(impl({ status: "waiting" }), answered);
+      // The agent asked again in the cut turn.
+      const second = setup(async function* () {
+        yield init("sdk-1");
+        yield result();
+      }, first.store);
+      second.fake.questions.list.mockImplementation(async (params) =>
+        params?.status === "open" ? [question({ status: "open", answer: null })] : [],
+      );
+      await second.runner.poll();
+      await second.runner.idle();
+      expect(second.calls[0]!.prompt).toBe(
+        `The runner restarted before your last turn ended. Check the state of the worktree, then continue the work.\n${QUESTION_OPEN}`,
+      );
+      expect(second.fake.runs.update.mock.calls).toEqual([
+        ["run1", { status: "running", error: null }],
+        ["run1", { status: "waiting" }],
+      ]);
     });
   });
 

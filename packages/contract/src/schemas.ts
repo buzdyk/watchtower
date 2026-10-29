@@ -462,8 +462,8 @@ export const PutRunStack = RunStack.omit({ reportedAt: true })
     path: ["error"],
   });
 
-// The error of a failed run before a chat turn on it.
-export const FailedBefore = z.object({ error: z.string().nullable() });
+// The status and the error of a done, failed or waiting run before a chat turn on it.
+export const ChatBefore = z.object({ status: z.enum(["done", "failed", "waiting"]), error: z.string().nullable() });
 
 export const Run = z.object({
   id: Id,
@@ -487,10 +487,10 @@ export const Run = z.object({
   // its blocker for a stacked run. Null: the base of the runner (main).
   base: z.string().nullable(),
   error: z.string().nullable(),
-  // The error of a failed run before a chat turn on it. A stop, a crash or a usage limit in that turn keeps
-  // it. The turn that completes the chat turn leaves the run failed with it when the turn does not fix the
-  // run. Null for the other turns.
-  failedBefore: FailedBefore.nullable(),
+  // The status and the error of the run before a chat turn on it. The change to running of the chat turn sets
+  // it, so a stop, a crash or a usage limit in that turn keeps it. A restart or usage-limit turn sends it again
+  // and ends as the chat turn would have ended. Null for the other turns.
+  chatBefore: ChatBefore.nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
   sdkSessionId: z.string().nullable(),
   // Null until the runner starts the agent.
@@ -622,7 +622,7 @@ export const UpdateRun = z
     error: z.string().nullable(),
     sdkSessionId: z.string().nullable(),
     // Only with the change to running. A change to running without it sets it null.
-    failedBefore: FailedBefore.nullable(),
+    chatBefore: ChatBefore.nullable(),
     // The runner sets it on a held run and clears it when the run is not held. A change to a status other
     // than queued clears it.
     heldBy: z.array(IssueKey),
@@ -1400,6 +1400,7 @@ export type DoneWatch = z.infer<typeof DoneWatch>;
 export type StartedWatch = z.infer<typeof StartedWatch>;
 export type MergedWatch = z.input<typeof MergedWatch>;
 export type MergedWatchResult = z.infer<typeof MergedWatchResult>;
+export type ChatBefore = z.infer<typeof ChatBefore>;
 export type Run = z.infer<typeof Run>;
 export type RunStackService = z.infer<typeof RunStackService>;
 export type RunStack = z.infer<typeof RunStack>;

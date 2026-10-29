@@ -16,6 +16,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type {
   ActivityKind,
+  ChatBefore,
   ActivityStatus,
   AskStatus,
   CheckoutUpdateStatus,
@@ -262,8 +263,8 @@ export const runs = pgTable(
     // In a dev run: the branch on origin that its worktree started from, and that its PR goes into.
     base: text("base"),
     error: text("error"),
-    // The error of the run before a chat turn on the failed run. Only a change to running sets it.
-    failedBefore: jsonb("failed_before").$type<{ error: string | null }>(),
+    // The status and the error of the run before a chat turn on it. Only a change to running sets it.
+    chatBefore: jsonb("chat_before").$type<ChatBefore>(),
     // The report of an ops run (ADR 0017). Only an ops run sets it.
     summary: text("summary"),
     // The follow-up action of an ops run. Null for no follow-up and for the other kinds.
