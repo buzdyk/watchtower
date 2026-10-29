@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { drizzle } from "drizzle-orm/node-postgres";
 import { sql } from "drizzle-orm";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -38,12 +37,10 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
   const name = `wt_test_${randomUUID().replaceAll("-", "")}`;
   let admin: pg.Client;
   let url: string;
-  // Two api processes: each has its own pool of one connection, as openDb opens it.
+  // Two api processes: each has its own pool, as openDb opens it. Only the write lock keeps their writes apart.
   let one: Db & { $client: pg.Pool };
   let two: Db & { $client: pg.Pool };
-  // One api process with a pool of four connections.
-  let pooled: Db & { $client: pg.Pool };
-  const apps = {} as { one: App; two: App; pooled: App };
+  const apps = {} as { one: App; two: App };
 
   beforeAll(async () => {
     admin = new pg.Client({ connectionString: serverUrl });
@@ -54,16 +51,14 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
     url = parsed.toString();
     // The two processes start at the same time: the lock of the migrator makes the second apply nothing.
     [one, two] = await Promise.all([openDb(url), openDb(url)]);
-    pooled = drizzle({ client: new pg.Pool({ connectionString: url, max: 4 }), schema });
     // The tests do not call GET /events, so the feed does not start and opens no LISTEN connection.
     const changes = new ChangeFeed(() => Promise.reject(new Error("The concurrency tests do not listen.")));
     apps.one = createApp({ db: one, changes, activityRetentionDays: 1 });
     apps.two = createApp({ db: two, changes, activityRetentionDays: 1 });
-    apps.pooled = createApp({ db: pooled, changes, activityRetentionDays: 1 });
   });
 
   afterAll(async () => {
-    await Promise.all([one, two, pooled].filter(Boolean).map((db) => db.$client.end()));
+    await Promise.all([one, two].filter(Boolean).map((db) => db.$client.end()));
     if (admin) {
       // end() of pg-pool resolves before the sockets of its clients close. DROP DATABASE WITH (FORCE) ends each
       // backend that is still open, and its client gets an error (57P01) that no listener takes. Then vitest
@@ -96,10 +91,10 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
     return body.watch.id;
   }
 
-  // The pairs of apps that write at the same time: two processes, and two requests of one process with a pool.
+  // The pairs of apps that write at the same time: two processes, and two requests of one process on its pool.
   const pairs: [string, () => [App, App]][] = [
     ["two api processes", () => [apps.one, apps.two]],
-    ["one api process with a pool", () => [apps.pooled, apps.pooled]],
+    ["one api process", () => [apps.one, apps.one]],
   ];
 
   for (const [label, pair] of pairs) {
