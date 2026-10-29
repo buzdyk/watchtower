@@ -2204,7 +2204,12 @@ export function createRunner({
     let workedAt = -Infinity;
     const streaming = changes
       ? changes((event) => {
-          // A ready can follow missed changes, so it counts as a change of the runs.
+          // A ready can follow missed changes, so it counts as a change of the runs. After a lost, the count does
+          // not follow the changes of the runs until the next ready.
+          if (event.kind === "lost") {
+            streamed = false;
+            return;
+          }
           if (event.kind === "ready" || event.topic === "runs") runsSeen += 1;
           if (event.kind === "ready") streamed = true;
           if (event.kind === "ready" || WAKE_TOPICS.has(event.topic)) {

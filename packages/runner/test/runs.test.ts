@@ -4979,6 +4979,25 @@ describe("serve on the changes of the store", () => {
     await end(done);
   });
 
+  // With no connection, the stream gives no change of the runs. The stream can also stay down, so the polls try
+  // the wakeup again, as with no stream.
+  it("tries a blocked wakeup again when the connection of the stream is lost, before a new connection", async () => {
+    const { fake, stream, calls, start, end } = blockedServing();
+    fake.runs.update.mockRejectedValueOnce(conflict());
+    const done = start();
+    await stream.open;
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalled());
+    const polls = fake.wakeups.pending.mock.calls.length;
+    await vi.waitFor(() => expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThan(polls + 4));
+    expect(fake.runs.update).toHaveBeenCalledTimes(1);
+
+    stream.send({ kind: "lost" });
+    await vi.waitFor(() => expect(calls).toEqual(["turn"]));
+    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null });
+    await end(done);
+  });
+
   // The change of the runs comes after the reads of the resume and before its 409 is handled: it is not lost.
   it("tries a blocked wakeup again when the runs change during the resume that found the block", async () => {
     const { fake, stream, calls, start, end } = blockedServing();

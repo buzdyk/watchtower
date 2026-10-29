@@ -66,7 +66,9 @@ describe("sseChanges", () => {
     first.end();
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
     second.write("event: ready\ndata: {}\n\n");
-    await vi.waitFor(() => expect(events).toEqual([{ kind: "ready" }, { kind: "ready" }]));
+    // One lost for the end of the first connection. The failures before the second ready had no ready, so they
+    // give no lost.
+    await vi.waitFor(() => expect(events).toEqual([{ kind: "ready" }, { kind: "lost" }, { kind: "ready" }]));
     expect(logs).toEqual([
       "events: the stream ended. Connecting again in 10 ms.",
       "events: GET /events: HTTP 401. Connecting again in 20 ms.",
@@ -114,13 +116,15 @@ describe("sseChanges", () => {
     await running;
   });
 
-  it("ends without a log when the signal aborts", async () => {
+  it("ends without a log and without a lost when the signal aborts", async () => {
     const stream = streamResponse();
     const fetch = vi.fn(async () => stream.res);
-    const { logs, stop, running } = start(fetch);
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    const { events, logs, stop, running } = start(fetch);
+    stream.write("event: ready\ndata: {}\n\n");
+    await vi.waitFor(() => expect(events).toHaveLength(1));
     stop.abort();
     await running;
+    expect(events).toEqual([{ kind: "ready" }]);
     expect(logs).toEqual([]);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
