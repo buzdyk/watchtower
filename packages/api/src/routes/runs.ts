@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import {
@@ -236,10 +236,23 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       );
       return c.json(row satisfies Run, 201);
     })
+    // The runs, newest first. With an issue: each run on the issue, and each run whose watch is on the issue. A
+    // move of an issue keeps an active run on its previous key when the new key has an active run, also when its
+    // watch moves to the new key.
     .get("/", async (c) => {
       const { issue, status } = validate(ListQuery, c.req.query());
+      const onIssue = (key: string) =>
+        or(
+          eq(runs.issue, key),
+          exists(
+            db
+              .select({ id: watches.id })
+              .from(watches)
+              .where(and(eq(watches.id, runs.watchId), eq(watches.issue, key))),
+          ),
+        );
       const rows = await selectRuns(db)
-        .where(and(issue ? eq(runs.issue, issue) : undefined, status ? eq(runs.status, status) : undefined))
+        .where(and(issue ? onIssue(issue) : undefined, status ? eq(runs.status, status) : undefined))
         .orderBy(desc(runs.createdAt), desc(runs.seq));
       return c.json(rows.map(toRun) satisfies Run[]);
     })
