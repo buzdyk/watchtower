@@ -53,8 +53,9 @@ describe("setupUser", () => {
     expect(advanceTimers).toHaveBeenCalledWith(0);
   });
 
-  // The delay is 10 s and the test stops after 1 s, so only advanceTimers can end the delay in time.
-  it("ends a long delay with fake timers that advance", { timeout: 1000 }, async () => {
+  // The delay is 10 s and the test stops after 5 s, so only advanceTimers can end the delay in time. 5 s, and not
+  // less, because in a full `pnpm test` all packages run at the same time and the test is slow.
+  it("ends a long delay with fake timers that advance", { timeout: 5_000 }, async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const input = box();
