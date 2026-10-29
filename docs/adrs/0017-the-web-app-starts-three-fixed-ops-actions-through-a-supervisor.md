@@ -88,7 +88,9 @@ Rejected:
   Docker.
 - `make up` can recreate the api and the web app. The api runs `tsx watch` on a bind mount, so a
   pull that changes the code of the api restarts it. When the api does not answer, the supervisor
-  tries its api calls again until the api answers.
+  tries its api calls again until the api answers. A post of a chat message or of an activity
+  record that gets no answer in 5 s is the exception: it gets at most 3 tries, as in the runner,
+  and then the supervisor drops it.
 - `make runner` and `make up` stop the runs in a turn. The runs resume as WT-32 says. When
   `op_check` finds running runs, the agent asks the user before it executes. When the user does
   not approve, `op_execute` refuses.
